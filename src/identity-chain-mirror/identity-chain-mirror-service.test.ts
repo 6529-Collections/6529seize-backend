@@ -3152,7 +3152,7 @@ describe('IdentityChainMirror', () => {
     expect(feedRows(db.ratingEvents)).toEqual([[101, 5, 7, 7]]);
   });
 
-  it("marks the identity sync's time when its steps end without error, rows changed or not", async () => {
+  it('marks a run that reads the feed to its head, with or without rows to write', async () => {
     const { mirror, db, now, tick } = ratedWorld();
     expect((await mirror.run({ budgetMs: 60_000 })).error).toBeUndefined();
     expect(db.identitiesSyncedAt).toBe(now());
@@ -3164,7 +3164,7 @@ describe('IdentityChainMirror', () => {
     expect(db.identitiesSyncedAt).toBe(now());
   });
 
-  it('marks a page saved before an identity step throws, not the step or the run', async () => {
+  it('marks a page saved before an identity step throws, not the step', async () => {
     const { mirror, db, chain, alice, bob, now, tick } = ratedWorld();
     await mirror.run({ budgetMs: 60_000 });
     tick(60_000);
@@ -3820,8 +3820,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('waits for the next run when the reads lag behind the feed', async () => {
-    const { mirror, db, chain } = world();
+    const { mirror, db, chain, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 105,
@@ -3832,6 +3834,8 @@ describe('IdentityChainMirror', () => {
     chain.headHeldAt = 100;
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(101);
+    // Stopped before the head without an error: no mark.
+    expect(db.identitiesSyncedAt).toBe(synced);
     chain.headHeldAt = null;
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(106);
@@ -4235,8 +4239,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('stops without moving on when a pinned read is refused, and fails nothing', async () => {
-    const { mirror, db, chain, alice, bob, gateway } = world();
+    const { mirror, db, chain, alice, bob, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 101,
@@ -4281,6 +4287,8 @@ describe('IdentityChainMirror', () => {
       expect(report.failed).toEqual([]);
       expect(db.state?.next_height).toBe(101);
       expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+      // Stopped before the head without an error: no mark.
+      expect(db.identitiesSyncedAt).toBe(synced);
     }
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(102);
@@ -4688,8 +4696,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('ends the run without moving on at a feed page of another chain', async () => {
-    const { mirror, db, chain, gateway } = world();
+    const { mirror, db, chain, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 101,
@@ -4713,6 +4723,40 @@ describe('IdentityChainMirror', () => {
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.error).toBeUndefined();
     expect(db.state?.next_height).toBe(101);
+    // Stopped before the head without an error: no mark.
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it('marks by page only in a run that runs out of time before the head', async () => {
+    const { mirror, db, chain, gateway, now, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    for (const height of [101, 102, 103]) {
+      chain.feed.push({
+        from: height,
+        through: height,
+        next: height + 1,
+        blocks: [block(height, [])]
+      });
+    }
+    // Each read of the identity sync's feed takes half a minute.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        if (!opts?.families) tick(30_000);
+        return await changesOf(from, opts);
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const pages = db.marks.length;
+    const start = now();
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(103);
+    expect(db.marks.slice(pages)).toEqual([start + 30_000, start + 60_000]);
+    expect(caughtUp).not.toHaveBeenCalled();
+    // The next run reads the last page and finds the head.
+    await mirror.run({ budgetMs: 120_000 });
+    expect(db.state?.next_height).toBe(104);
+    expect(caughtUp).toHaveBeenCalledTimes(1);
   });
 
   it('writes a big feed page in part, leaving the rest to retry, and moves on', async () => {

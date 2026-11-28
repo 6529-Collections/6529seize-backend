@@ -123,8 +123,8 @@ interface Choice {
   /** Handle-less identities rows (no handle, no profile, no principal). */
   handleless?: { consolidation_key: string; profile_id: string }[];
   /**
-   * When the mirror's identity sync last saved a page or finished a run
-   * without error (default: now).
+   * When the mirror's identity sync last saved a page or read the feed to
+   * its head (default: now).
    */
   identitiesSyncedAt?: number | null;
   /** The network the reads' gateway client last read (default: none). */
@@ -1088,7 +1088,7 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     }
   });
 
-  it("answers 503 when the mirror's identity sync hasn't saved a page or finished a run within MIRROR_FRESH_MS", async () => {
+  it("answers 503 when the mirror's identity sync hasn't saved a page or caught up within MIRROR_FRESH_MS", async () => {
     const now = 1_000_000;
     const fresh = failing(unavailable('timeout'), {
       identitiesSyncedAt: now - MIRROR_FRESH_MS

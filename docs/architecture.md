@@ -1335,13 +1335,15 @@ or 504), the lookup is answered from the `identities` table, the rows it
 reads with the flag off, and the response carries
 `X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
 holds only while the mirror is fresh: its identity sync saved a page, or
-finished a run without error, within the last 20 minutes
+read the feed to its head, within the last 20 minutes
 (`identities_synced_at` in `identity_chain_mirror_state`, written with each
 page's place), and its tables are of the network the lookups' client last
 read (not compared before that client has read a head). Otherwise the lookup
 answers 503 (`IDENTITY_READS_UNAVAILABLE`). Only the identity sync sets that
 time: a save of the wallet bindings or the rating events follower doesn't,
-a page that fails moves nothing, and a relaunch clears it. A healthy run
+a page that fails moves nothing, a run that stops before the head without
+an error (reads behind the feed, a pin refused, a page of another chain)
+counts only the pages it saved, and a relaunch clears it. A healthy run
 can take up to the Lambda's 15-minute limit plus the work it does before
 the identity sync, so the window is wider than that: the fallback is for a
 mirror that stopped, not for a slow one. Handle
