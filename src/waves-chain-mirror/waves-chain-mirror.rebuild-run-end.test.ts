@@ -71,6 +71,33 @@ describe('rebuildRunEnd', () => {
     expect(rebuildRunEnd(aRun({ objects: pending }))).toBe('again');
   });
 
+  it('goes on while a member list is left unwritten, with no imported group pending', () => {
+    const left = emptyObjectsReport();
+    left.remap.left = 1;
+    expect(left.remap.imported.pending).toBe(0);
+    expect(rebuildRunEnd(aRun({ objects: left }))).toBe('again');
+    // A capped report with a list left is not a finished one.
+    const capped = emptyObjectsReport();
+    capped.remap.imported.capped = true;
+    capped.remap.left = 2;
+    expect(rebuildRunEnd(aRun({ objects: capped }))).toBe('again');
+  });
+
+  it('goes on while a group, a wave or a decision of the groups and waves pass is left', () => {
+    const groups = emptyObjectsReport();
+    groups.groups.left = 1;
+    expect(rebuildRunEnd(aRun({ objects: groups }))).toBe('again');
+    const waves = emptyObjectsReport();
+    waves.waves.left = 1;
+    expect(rebuildRunEnd(aRun({ objects: waves }))).toBe('again');
+    const decisions = emptyObjectsReport();
+    decisions.decisions.left = 1;
+    expect(rebuildRunEnd(aRun({ objects: decisions }))).toBe('again');
+    for (const report of [groups, waves, decisions]) {
+      expect(report.remap.imported.pending).toBe(0);
+    }
+  });
+
   it('goes on while the log, the full pass or a decision is left', () => {
     expect(rebuildRunEnd(aRun({ events: 3 }))).toBe('again');
     expect(

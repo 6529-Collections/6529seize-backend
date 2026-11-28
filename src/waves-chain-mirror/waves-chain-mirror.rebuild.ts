@@ -135,9 +135,10 @@ export interface MirrorRebuildDeps {
 
 /**
  * What a rebuild's run leaves: 'again' while the event log, a full pass,
- * a decision or an imported group's match is left; 'no_objects' when the
- * run has no groups and waves report (that pass failed), which is never
- * read as nothing left; else 'done'.
+ * a decision, a group, a wave, a group's member list or an imported
+ * group's match is left; 'no_objects' when the run has no groups and
+ * waves report (that pass failed), which is never read as nothing left;
+ * else 'done'.
  */
 export function rebuildRunEnd(
   last: WavesChainMirrorReport
@@ -146,7 +147,14 @@ export function rebuildRunEnd(
     return 'again';
   }
   if (!last.objects) return 'no_objects';
-  return last.objects.remap.imported.pending ? 'again' : 'done';
+  const { groups, waves, decisions, remap } = last.objects;
+  return remap.left ||
+    groups.left ||
+    waves.left ||
+    decisions.left ||
+    remap.imported.pending
+    ? 'again'
+    : 'done';
 }
 
 /**
