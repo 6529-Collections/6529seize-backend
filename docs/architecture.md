@@ -1346,11 +1346,11 @@ an error (reads behind the feed, a pin refused, a page of another chain) or
 throws after reaching it counts only the pages it saved, and a relaunch
 clears it. A mark says the identity sync is writing, not that its tables
 have caught up: a mirror working through a backlog marks with every page.
-The longest gap between marks in a healthy mirror runs from one run's last
-page to the next run's first (the rest of that run, the wait for the next
-one, then its delegation work, TDH resume, wallet bindings and level
-sweep); by the delegations loop's time budgets it stays under 20 minutes,
-and a mirror that stopped writing goes past it. Handle
+In normal operation the gap between marks is a few minutes, well under 20.
+Only stacked work can pass it: a run whose rating events, re-keying and
+profile site followers use the whole Lambda, followed by a TDH resume and a
+wallet bindings backlog. The lookups then answer 503 until the next mark.
+Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other

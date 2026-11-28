@@ -65,13 +65,11 @@ type MirrorChainState = Awaited<ReturnType<MirrorDb['mirrorChainState']>>;
  * a run caught up with the feed, for a lookup to be answered from its tables
  * while the gateway can't answer. A mark says the identity sync is writing,
  * not that its tables have caught up: a mirror working through a backlog
- * marks with every page and counts as fresh. With a mark on each page, the
- * longest gap in a healthy mirror runs from one run's last page to the next
- * run's first: the rest of that run (rating events, re-keying, the profile
- * site followers), the wait for the next run, then that run's delegation
- * work, TDH resume, wallet bindings and level sweep. By the delegations
- * loop's time budgets that stays under 20 minutes; a mirror that stopped
- * writing goes past it.
+ * marks with every page and counts as fresh. In normal operation the gap
+ * between marks is a few minutes, well under 20. Only stacked work can pass
+ * it: a run whose rating events, re-keying and profile site followers use
+ * the whole Lambda, followed by a TDH resume and a wallet bindings backlog.
+ * The lookups then answer 503 until the next mark.
  */
 export const MIRROR_FRESH_MS = 20 * 60 * 1000;
 
