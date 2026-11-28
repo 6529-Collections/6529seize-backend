@@ -3359,8 +3359,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('starts a full sync when the feed no longer holds its height', async () => {
-    const { mirror, db, gateway } = world();
+    const { mirror, db, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     // Three tries each for the bindings, then for the identities.
     for (let i = 0; i < 6; i++) {
       gateway.getChanges.mockRejectedValueOnce(
@@ -3369,6 +3371,8 @@ describe('IdentityChainMirror', () => {
     }
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.sync_phase).toBe('IDENTITIES');
+    // A full sync's start is no page, and the feed never reached its head.
+    expect(db.identitiesSyncedAt).toBe(synced);
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.sync_phase).toBeNull();
   });
@@ -4124,7 +4128,7 @@ describe('IdentityChainMirror', () => {
   });
 
   it('tries again next run what a feed page could not write', async () => {
-    const { mirror, db, chain, alice } = world();
+    const { mirror, db, chain, alice, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
     jest.spyOn(db, 'applyIdentityPlan').mockImplementationOnce(async () => {
       throw new Error('deadlock');
@@ -4152,7 +4156,15 @@ describe('IdentityChainMirror', () => {
     expect(db.state?.next_height).toBe(102);
     expect(db.state?.retry.principals).toEqual([alice.principalId]);
     expect(first.retryLeft).toBe(1);
+    // The next run retries the identity, then finds the reads behind the
+    // feed: a retry batch is no page, so nothing marks.
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    chain.feed.push({ from: 102, through: 105, next: 106, blocks: [] });
+    chain.headHeldAt = 101;
     const second = await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(102);
+    expect(db.identitiesSyncedAt).toBe(synced);
     expect(second.failed).toEqual([]);
     expect(second.retryLeft).toBe(0);
     expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
