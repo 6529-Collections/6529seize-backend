@@ -470,18 +470,21 @@ export class ChainIdentityReads {
 
   /**
    * Why the mirror's tables can't stand in for the chain now, or null when
-   * they can: the mirror saved its state within MIRROR_FRESH_MS of now, and
-   * its tables are of the network this instance's gateway client last read
-   * (not compared before the client has read a head).
+   * they can: the mirror's identity sync last finished a run without error
+   * within MIRROR_FRESH_MS of now (a save of the wallet bindings or the
+   * rating events alone doesn't count), and its tables are of the network
+   * this instance's gateway client last read (not compared before the
+   * client has read a head).
    */
   private async mirrorStaleness(): Promise<string | null> {
     const state = await this.mirrorChainState();
-    if (state?.updatedAt === null || state?.updatedAt === undefined) {
-      return 'NO MIRROR STATE';
+    const syncedAt = state?.identitiesSyncedAt ?? null;
+    if (!state || syncedAt === null) {
+      return state ? 'NO IDENTITY SYNC' : 'NO MIRROR STATE';
     }
-    const age = this.now() - state.updatedAt;
+    const age = this.now() - syncedAt;
     if (Math.abs(age) > MIRROR_FRESH_MS) {
-      return `MIRROR SAVED ${Math.round(age / 1000)} S AGO`;
+      return `IDENTITY SYNC ${Math.round(age / 1000)} S AGO`;
     }
     const seen = this.gateway.lastSeenNetwork();
     if (seen !== null && state.chainId?.toLowerCase() !== seen.toLowerCase()) {

@@ -300,8 +300,9 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   /**
    * The chain the mirror's tables are of, when its placeholder profiles
-   * were listed (null before) and when it last saved its state (ms); null
-   * before the mirror has a state. Only these three columns: the state
+   * were listed (null before), when it last saved its state and when its
+   * identity sync last finished a run without error (ms; null before);
+   * null before the mirror has a state. Only these four columns: the state
    * row's retry list can be large. The identity reads keep the answer for
    * the gateway's head time (ChainIdentityReads).
    */
@@ -309,22 +310,36 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     chainId: string | null;
     placeholdersAt: number | null;
     updatedAt: number | null;
+    identitiesSyncedAt: number | null;
   } | null> {
     const row = await this.db.oneOrNull<{
       chain_id: string | null;
       placeholders_at: number | string | null;
       updated_at: number | string | null;
+      identities_synced_at: number | string | null;
     }>(
-      `select chain_id, placeholders_at, updated_at from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} where id = :id`,
+      `select chain_id, placeholders_at, updated_at, identities_synced_at from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} where id = :id`,
       { id: STATE_ID }
     );
     return row
       ? {
           chainId: row.chain_id,
           placeholdersAt: numberOrNull(row.placeholders_at),
-          updatedAt: numberOrNull(row.updated_at)
+          updatedAt: numberOrNull(row.updated_at),
+          identitiesSyncedAt: numberOrNull(row.identities_synced_at)
         }
       : null;
+  }
+
+  /**
+   * The identity sync finished a run without error: its own column only,
+   * which no other save of the state writes.
+   */
+  async markIdentitiesSynced(now: number) {
+    await this.db.execute(
+      `update ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} set identities_synced_at = :now where id = :id`,
+      { id: STATE_ID, now }
+    );
   }
 
   async getState(conn?: Conn): Promise<MirrorState | null> {

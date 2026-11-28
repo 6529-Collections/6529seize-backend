@@ -641,6 +641,8 @@ export class IdentityChainMirror {
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
+      // The identity reads' freshness: only this step marks it.
+      await this.db.markIdentitiesSynced(this.now());
     } finally {
       // The rating events after the identity steps, also when one of them
       // threw; their own failures are reported, never thrown. They get

@@ -131,6 +131,7 @@ describeWithSeed(
   () => {
     it('keeps the mirror state and the principal mapping', async () => {
       expect(await db.getState()).toBeNull();
+      await db.markIdentitiesSynced(3);
       expect(await db.mirrorChainState()).toBeNull();
       const saved = {
         next_height: 101,
@@ -164,18 +165,37 @@ describeWithSeed(
       expect(await db.mirrorChainState()).toEqual({
         chainId: null,
         placeholdersAt: null,
-        updatedAt: 9
+        updatedAt: 9,
+        identitiesSyncedAt: null
       });
       await db.saveState(
         { ...saved, chain_id: 'chain', placeholders_at: 7 },
         10
       );
-      // The chain, the placeholders' listing and the last save alone,
-      // without the rest.
+      await db.markIdentitiesSynced(11);
+      // The wallet bindings' save and the rating events follower's leave
+      // the identity sync's time alone.
+      await db.saveState(
+        { ...saved, chain_id: 'chain', placeholders_at: 7 },
+        12
+      );
+      await db.saveRatingEventsCursor(
+        {
+          next: 8,
+          rebuildHeight: null,
+          rebuildAfter: null,
+          goneAt: null,
+          stuckRuns: 0
+        },
+        13
+      );
+      // The chain, the placeholders' listing, the last save and the
+      // identity sync's time alone, without the rest.
       expect(await db.mirrorChainState()).toEqual({
         chainId: 'chain',
         placeholdersAt: 7,
-        updatedAt: 10
+        updatedAt: 13,
+        identitiesSyncedAt: 11
       });
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       expect(await db.profileIdOfPrincipal(P)).toBe(ALICE);

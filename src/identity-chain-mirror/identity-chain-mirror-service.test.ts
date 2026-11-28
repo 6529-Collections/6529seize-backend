@@ -423,6 +423,11 @@ class FakeDb {
   async getState() {
     return this.state;
   }
+  /** identities_synced_at: no save of the state writes it. */
+  identitiesSyncedAt: number | null = null;
+  async markIdentitiesSynced(now: number) {
+    if (this.state) this.identitiesSyncedAt = now;
+  }
   async saveState(state: MirrorState) {
     // The rating events follower's columns are its own (saveRatingEventsCursor).
     this.state = {
@@ -980,6 +985,7 @@ function world(followers: ProfileSiteFollower[] = []) {
     changes,
     alice,
     bob,
+    now: () => now,
     tick: (ms: number) => {
       now += ms;
     }
@@ -3128,6 +3134,45 @@ describe('IdentityChainMirror', () => {
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.error).toBe('levels down');
     expect(feedRows(db.ratingEvents)).toEqual([[101, 5, 7, 7]]);
+  });
+
+  it("marks the identity sync's time when its steps end without error, rows changed or not", async () => {
+    const { mirror, db, now, tick } = ratedWorld();
+    expect((await mirror.run({ budgetMs: 60_000 })).error).toBeUndefined();
+    expect(db.identitiesSyncedAt).toBe(now());
+    tick(60_000);
+    // Nothing new on the feed: no row changes, and marked again.
+    const rows = structuredClone(db.rows);
+    expect((await mirror.run({ budgetMs: 60_000 })).error).toBeUndefined();
+    expect(db.rows).toEqual(rows);
+    expect(db.identitiesSyncedAt).toBe(now());
+  });
+
+  it("doesn't mark it when an identity step throws, though both followers save", async () => {
+    const { mirror, db, chain, alice, bob, tick } = ratedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    expect(synced).not.toBeNull();
+    tick(60_000);
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 7, ratingSet)
+        ])
+      ]
+    });
+    db.fixLevelsOffTheChain = jest.fn(async () => {
+      throw new Error('levels down');
+    }) as never;
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBe('levels down');
+    // The wallet bindings and the rating events moved on and saved.
+    expect(db.state?.bindings_next_height).toBe(102);
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.identitiesSyncedAt).toBe(synced);
   });
 
   it("writes no row past the identity sync's place", async () => {

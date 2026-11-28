@@ -124,6 +124,8 @@ interface Choice {
   handleless?: { consolidation_key: string; profile_id: string }[];
   /** When the mirror last saved its state (default: now). */
   mirrorSavedAt?: number | null;
+  /** When its identity sync last finished a run without error (default: now). */
+  identitiesSyncedAt?: number | null;
   /** The network the reads' gateway client last read (default: none). */
   lastSeen?: string | null;
 }
@@ -260,7 +262,11 @@ function setup({
       chainId: choice.mirrorChain === undefined ? 'chain' : choice.mirrorChain,
       placeholdersAt: (choice.placeholdersListed ?? true) ? 1 : null,
       updatedAt:
-        choice.mirrorSavedAt === undefined ? clock.now : choice.mirrorSavedAt
+        choice.mirrorSavedAt === undefined ? clock.now : choice.mirrorSavedAt,
+      identitiesSyncedAt:
+        choice.identitiesSyncedAt === undefined
+          ? clock.now
+          : choice.identitiesSyncedAt
     }))
   };
   const shadow = { mirrorFallback: jest.fn(), mirror503: jest.fn() };
@@ -1083,16 +1089,16 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     }
   });
 
-  it("answers 503 when the mirror hasn't saved its state in five minutes", async () => {
+  it("answers 503 when the mirror's identity sync hasn't finished a run in five minutes", async () => {
     const now = 1_000_000;
     const fresh = failing(unavailable('timeout'), {
-      mirrorSavedAt: now - MIRROR_FRESH_MS
+      identitiesSyncedAt: now - MIRROR_FRESH_MS
     });
     expect((await inRequest(() => fresh.reads.byWallet(W(2)))).source).toBe(
       'mirror'
     );
     const stale = failing(unavailable('timeout'), {
-      mirrorSavedAt: now - MIRROR_FRESH_MS - 1
+      identitiesSyncedAt: now - MIRROR_FRESH_MS - 1
     });
     const refused = await inRequest(() =>
       stale.reads.byWallet(W(2)).catch((error: unknown) => error)
@@ -1112,6 +1118,27 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
       CustomApiCompliantException
     );
     expect(none.rowsDb.getIdentityByProfileId).not.toHaveBeenCalled();
+  });
+
+  it("judges the mirror by its identity sync, not by a follower's later save", async () => {
+    const now = 1_000_000;
+    // Saved just now by a follower; the identity sync stale, or never run.
+    for (const identitiesSyncedAt of [now - MIRROR_FRESH_MS - 1, null]) {
+      const stale = failing(unavailable('timeout'), {
+        mirrorSavedAt: now,
+        identitiesSyncedAt
+      });
+      await expect(stale.reads.byHandle('alice')).rejects.toThrow(
+        "Identities can't be read right now"
+      );
+      expect(stale.rowsDb.getIdentityByHandle).not.toHaveBeenCalled();
+    }
+    // The identity sync fresh, the state's last save old: the mirror's tables.
+    const fresh = failing(unavailable('timeout'), {
+      mirrorSavedAt: now - MIRROR_FRESH_MS - 1,
+      identitiesSyncedAt: now
+    });
+    expect(await fresh.reads.byHandle('alice')).toEqual(row());
   });
 
   it("answers 503 when the mirror's tables aren't of the network the client last read", async () => {
@@ -1227,7 +1254,7 @@ describe("ChainIdentityReads: an identity's profile document", () => {
 
   it('answers 503 when the document fails and the mirror is stale', async () => {
     const { reads, gateway } = setup({
-      choice: { mirrorSavedAt: 1_000_000 - MIRROR_FRESH_MS - 1 }
+      choice: { identitiesSyncedAt: 1_000_000 - MIRROR_FRESH_MS - 1 }
     });
     gateway.getProfileDoc.mockRejectedValue(
       new ChainGatewayError('slow', null, 'timeout', '/v1/docs')

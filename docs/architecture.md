@@ -1334,13 +1334,14 @@ wallet, handle or profile id (a network error, a timeout, `not_held`,
 or 504), the lookup is answered from the `identities` table, the rows it
 reads with the flag off, and the response carries
 `X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
-holds only while the mirror is fresh: it saved its state
-(`identity_chain_mirror_state`) within the last five minutes, and its tables
-are of the network the lookups' client last read (not compared before that
-client has read a head). Otherwise the lookup answers 503
-(`IDENTITY_READS_UNAVAILABLE`). The save time also moves when only the
-wallet bindings or the rating events follower saves, so a mirror whose
-identity sync fails run after run can still count as fresh. Handle
+holds only while the mirror is fresh: its identity sync last finished a run
+without error within the last five minutes (`identities_synced_at` in
+`identity_chain_mirror_state`), and its tables are of the network the
+lookups' client last read (not compared before that client has read a head).
+Otherwise the lookup answers 503 (`IDENTITY_READS_UNAVAILABLE`). Only the
+identity sync sets that time: a save of the wallet bindings or the rating
+events follower alone doesn't, so a mirror whose identity sync fails run
+after run counts as stale five minutes after its last good run. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other
