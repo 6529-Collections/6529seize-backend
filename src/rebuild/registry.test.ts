@@ -28,11 +28,6 @@ describe('rebuild registry', () => {
       {
         step: 'identity.chain-mirror',
         field: 'before',
-        id: 'personal.settings'
-      },
-      {
-        step: 'identity.chain-mirror',
-        field: 'before',
         id: 'subs.legacy-history'
       },
       { step: 'identity.chain-mirror', field: 'before', id: 'subs.top-ups' },
@@ -80,6 +75,29 @@ describe('rebuild registry', () => {
           'owners_balances_consolidation',
           'owners_balances_memes_consolidation',
           'meme_lab_royalties'
+        ]
+      },
+      {
+        step: 'mint.chain',
+        tables: [
+          'distribution',
+          'distribution_normalized',
+          'distribution_photo',
+          'meme_card_drop_mappings',
+          'meme_collaboration_invitations',
+          'meme_collaborations',
+          'minting_claim_actions',
+          'minting_claims',
+          'minting_merkle_proofs',
+          'minting_merkle_roots',
+          'nextgen_allowlist',
+          'nextgen_allowlist_burn',
+          'nextgen_allowlist_collection',
+          'nextgen_burn_collection',
+          'rememes',
+          'royalties_upload',
+          'uploads_rememes',
+          'transactions_processed_distribution_blocks'
         ]
       },
       {

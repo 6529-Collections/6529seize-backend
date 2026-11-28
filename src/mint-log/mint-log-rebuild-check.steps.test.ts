@@ -1,95 +1,44 @@
-import { createHash } from 'node:crypto';
-import { TRANSACTIONS_PROCESSED_DISTRIBUTION_BLOCKS_TABLE } from '@/constants';
-import { mintManifest } from '@/rebuild/manifests/mint.manifest';
-import { RecordLogReader } from '@/signed-records/record-log/record-log-reader';
-import { LocalRecordsWaveReader } from '@/signed-records/record-log/records-wave-local-reader';
-import { rebuildMintLogInCheck } from './mint-log-rebuild-check.steps';
 import {
-  mintRebuiltTables,
-  rebuildMintLogFromRecordLog
-} from './mint-log-rebuild.run';
+  MINT_LOG_CARD_HEADS_TABLE,
+  MINT_LOG_HEAD_TABLE,
+  TRANSACTIONS_PROCESSED_DISTRIBUTION_BLOCKS_TABLE
+} from '@/constants';
+import { AREA_MANIFESTS } from '@/rebuild/manifests';
+import { mintManifest } from '@/rebuild/manifests/mint.manifest';
+import { mintRebuiltTables } from './mint-log-rebuild.run';
 
-jest.mock('@/signed-records/record-log/records-wave-local-reader', () => ({
-  LocalRecordsWaveReader: jest.fn()
-}));
-jest.mock('./mint-log-rebuild.run', () => ({
-  ...jest.requireActual('./mint-log-rebuild.run'),
-  rebuildMintLogFromRecordLog: jest.fn()
-}));
-
-const ENV = {
-  SIGNED_RECORDS_WAVE_ID: '00000000-0000-4000-8000-00000000f0a1',
-  SIGNED_RECORDS_SERVICE_PROFILE_ID: 'mint-steps-test-records-service',
-  SIGNED_RECORDS_SERVICE_WALLET: '0x00000000000000000000000000000000000000F1',
-  SIGNED_RECORDS_PROVIDER_KEYS: JSON.stringify([
-    {
-      id: 'mint-steps-test',
-      private_key: `0x${createHash('sha256')
-        .update('mint steps test: a provider key made only for this test')
-        .digest('hex')}`
-    }
-  ])
-};
-
-describe('the mint log rebuilder in the rebuild check', () => {
-  beforeEach(() => {
-    jest.mocked(LocalRecordsWaveReader).mockClear();
-    jest.mocked(rebuildMintLogFromRecordLog).mockReset();
-  });
-
-  it('declares exactly the tables the rebuild writes, and the cursor it sets', () => {
-    const step = mintManifest.rebuilders.find((it) => it.id === 'mint.log');
+describe('the mint area in the rebuild check', () => {
+  it("gives the planned mint.chain the log's minting tables and the cursor, and leaves the log's heads EXEMPT", () => {
+    // The mint log is off in production: its rebuild runs in no manifest.
+    // The minting tables it rebuilt go to mint.chain, planned, which will
+    // rebuild them from the 6529 chain; its two heads are EXEMPT.
+    const heads = [MINT_LOG_HEAD_TABLE, MINT_LOG_CARD_HEADS_TABLE];
+    const step = mintManifest.rebuilders.find((it) => it.id === 'mint.chain');
+    expect(step?.origin).toBe('planned');
     expect([...(step?.writes ?? [])].sort()).toEqual(
       [
-        ...mintRebuiltTables(),
+        ...mintRebuiltTables().filter((table) => !heads.includes(table)),
         TRANSACTIONS_PROCESSED_DISTRIBUTION_BLOCKS_TABLE
       ].sort()
     );
+    for (const table of heads) {
+      expect(mintManifest.tables[table]?.class).toBe('EXEMPT');
+    }
   });
 
-  it("reads the record log's heads from the records wave in 6529.io's drops", async () => {
-    jest.mocked(rebuildMintLogFromRecordLog).mockResolvedValue({
-      entries: 3,
-      cards: 1,
-      heads: { mint: { seq: 2, hash: 'h' } }
-    });
-
-    await rebuildMintLogInCheck(
-      { sources: { files: 'http://127.0.0.1:1', ethereum: null } },
-      ENV
+  it('runs with the mint log off: no area turns it or FEATURE_REMEMES_KEEP_ADDED on', () => {
+    // Production runs with the mint log off. Each step gets its own area's
+    // flags and the probe API gets all of them, so a log flag in any area
+    // would log that area's minting writes and turn the log on in the API.
+    const set = AREA_MANIFESTS.flatMap((manifest) =>
+      Object.keys(manifest.flags)
+        .filter(
+          (flag) =>
+            flag.startsWith('FEATURE_MINT_LOG_') ||
+            flag === 'FEATURE_REMEMES_KEEP_ADDED'
+        )
+        .map((flag) => `${manifest.area}: ${flag}`)
     );
-
-    expect(LocalRecordsWaveReader).toHaveBeenCalledTimes(1);
-    expect(LocalRecordsWaveReader).toHaveBeenCalledWith({
-      waveId: ENV.SIGNED_RECORDS_WAVE_ID,
-      profileId: ENV.SIGNED_RECORDS_SERVICE_PROFILE_ID,
-      wallet: ENV.SIGNED_RECORDS_SERVICE_WALLET.toLowerCase()
-    });
-    const [{ source }] = jest.mocked(rebuildMintLogFromRecordLog).mock.calls[0];
-    expect(source).toBeInstanceOf(RecordLogReader);
-  });
-
-  it('stops when the records wave is not configured', async () => {
-    await expect(
-      rebuildMintLogInCheck(
-        { sources: { files: 'http://127.0.0.1:1', ethereum: null } },
-        { ...ENV, SIGNED_RECORDS_WAVE_ID: undefined }
-      )
-    ).rejects.toThrow('The mint log rebuild reads the records wave');
-    expect(rebuildMintLogFromRecordLog).not.toHaveBeenCalled();
-  });
-
-  it('stops when the log holds no mint entry', async () => {
-    jest.mocked(rebuildMintLogFromRecordLog).mockResolvedValue({
-      entries: 0,
-      cards: 0,
-      heads: {}
-    });
-    await expect(
-      rebuildMintLogInCheck(
-        { sources: { files: 'http://127.0.0.1:1', ethereum: null } },
-        ENV
-      )
-    ).rejects.toThrow('The record log holds no mint entry');
+    expect(set).toEqual([]);
   });
 });

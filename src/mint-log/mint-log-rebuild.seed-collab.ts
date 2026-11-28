@@ -21,8 +21,8 @@ import {
 /**
  * The rebuild check's collaboration on a Main Stage artwork: profile 1
  * submits it with profile 2 invited, profile 2 accepts. The invitation and
- * the reply go through the collaboration service, so the mint log records
- * them on the artwork's own sequence.
+ * the reply go through the collaboration service, as production writes
+ * them.
  *
  * The wave and the artwork drop are plain rows (mint-log-rebuild.seed-rows.ts).
  * The two probe profiles are the identity seed's (identity.probe-profiles),
