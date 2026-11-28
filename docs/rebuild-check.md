@@ -383,7 +383,7 @@ The steps of a run:
    run has no identity world), the identity rebuilder's restore of the
    untaken placeholders' profiles, and the test fixtures' profiles row set
    and its one caller. The records service is one of the world's actors:
-   the mint and publish seeds read it by its wallet and write no profile.
+   the publish seed reads it by its wallet and writes no profile.
    Any other raw write fails the test until it is reviewed and listed;
    writes through the ORM are outside it.
 3. Copy the kept tables aside: EPHEMERAL, PROVIDER, EXEMPT, and, unless
@@ -582,10 +582,11 @@ to catch up, 12 for the walk) the rebuilder's timeout is 75 minutes.
 
 As the writer of `identities`, `profiles`, `address_consolidation_keys`
 and `identity_chain_principals`, the rebuilder names the rebuilders that
-read them in its `before`: `holdings.ethereum`, `personal.settings`,
-`subs.legacy-history`, `subs.top-ups`, `waves.chain-mirror` and
-`tdh.chain-days`. An edge to a step not yet in the tree is noted, not
-refused.
+read them in its `before`: `holdings.ethereum`, `subs.legacy-history`,
+`subs.top-ups`, `waves.chain-mirror` and `tdh.chain-days`. An edge to a
+step not yet in the tree is noted, not refused. The personal settings
+rebuilder, which reads them too, is to come from the 6529 chain; its edge
+goes back into this `before` when it lands.
 
 Until the freeze writes the real file and its SHA-256 is pinned
 (`FREEZE_PLACEHOLDERS_SHA256`), the steps read the world's fixture, which
