@@ -1335,7 +1335,7 @@ or 504), the lookup is answered from the `identities` table, the rows it
 reads with the flag off, and the response carries
 `X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
 holds only while the mirror is fresh: its identity sync saved a page, or
-ended a run caught up with the feed's head, within the last 20 minutes
+ended a run caught up with the feed's head, within the last 30 minutes
 (`identities_synced_at` in `identity_chain_mirror_state`, written with each
 page's place), and its tables are of the network the lookups' client last
 read (not compared before that client has read a head). Otherwise the lookup
@@ -1346,11 +1346,12 @@ an error (reads behind the feed, a pin refused, a page of another chain) or
 throws after reaching it counts only the pages it saved, and a relaunch
 clears it. A mark says the identity sync is writing, not that its tables
 have caught up: a mirror working through a backlog marks with every page.
-In normal operation the gap between marks is a few minutes, well under 20.
-Only stacked work can pass it: a run whose rating events, re-keying and
-profile site followers use the whole Lambda, followed by a TDH resume and a
-wallet bindings backlog. The lookups then answer 503 until the next mark.
-Handle
+In normal operation the gap between marks is a few minutes. The window
+covers the delegations loop's worst stacked run, about 24 minutes between
+marks on a healthy mirror (a run whose rating events, re-keying and profile
+site followers take the whole Lambda, followed by a TDH resume and a wallet
+bindings backlog): a 503 on a healthy mirror is worse than a read a little
+stale. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other

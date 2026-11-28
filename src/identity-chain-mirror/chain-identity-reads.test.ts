@@ -1119,15 +1119,20 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     expect(none.rowsDb.getIdentityByProfileId).not.toHaveBeenCalled();
   });
 
-  it('answers from the mirror while its identity sync saved a page in the last 20 minutes, 503 after', async () => {
+  it('answers from the mirror while its identity sync saved a page in the last 30 minutes, 503 after', async () => {
     const minutesAgo = (n: number) => 1_000_000 - n * 60_000;
-    // Pages 4.5 minutes apart, or a slow run's last page 20 minutes ago.
-    for (const identitiesSyncedAt of [minutesAgo(4.5), minutesAgo(20)]) {
+    // Pages 4.5 minutes apart, the worst stacked run's 24 minutes between
+    // marks, or a mark exactly 30 minutes old.
+    for (const identitiesSyncedAt of [
+      minutesAgo(4.5),
+      minutesAgo(24),
+      minutesAgo(30)
+    ]) {
       const fresh = failing(unavailable('timeout'), { identitiesSyncedAt });
       expect(await fresh.reads.byHandle('alice')).toEqual(row());
     }
-    // No page for over 20 minutes, or none since the mirror has a state.
-    for (const identitiesSyncedAt of [minutesAgo(20) - 1, null]) {
+    // No mark for over 30 minutes, or none since the mirror has a state.
+    for (const identitiesSyncedAt of [minutesAgo(30) - 1, null]) {
       const stale = failing(unavailable('timeout'), { identitiesSyncedAt });
       await expect(stale.reads.byHandle('alice')).rejects.toThrow(
         "Identities can't be read right now"

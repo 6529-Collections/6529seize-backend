@@ -66,12 +66,14 @@ type MirrorChainState = Awaited<ReturnType<MirrorDb['mirrorChainState']>>;
  * while the gateway can't answer. A mark says the identity sync is writing,
  * not that its tables have caught up: a mirror working through a backlog
  * marks with every page and counts as fresh. In normal operation the gap
- * between marks is a few minutes, well under 20. Only stacked work can pass
- * it: a run whose rating events, re-keying and profile site followers use
- * the whole Lambda, followed by a TDH resume and a wallet bindings backlog.
- * The lookups then answer 503 until the next mark.
+ * between marks is a few minutes. The delegations loop's worst stacked run
+ * puts about 24 minutes between marks on a healthy mirror: a run whose
+ * rating events, re-keying (which can use what is left of the Lambda's
+ * time) and profile site followers take the whole Lambda, followed by a TDH
+ * resume and a wallet bindings backlog. The window covers that, because a
+ * 503 on a healthy mirror is worse than a read a little stale.
  */
-export const MIRROR_FRESH_MS = 20 * 60 * 1000;
+export const MIRROR_FRESH_MS = 30 * 60 * 1000;
 
 /** At most one WARN line a minute per lookup kind and outcome. */
 const WARN_EVERY_MS = 60_000;
