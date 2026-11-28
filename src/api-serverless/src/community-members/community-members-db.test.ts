@@ -47,6 +47,62 @@ describe('CommunityMembersDb search', () => {
     }
   });
 
+  const orderByOfSort: Record<ApiCommunityMembersSortOption, string> = {
+    [ApiCommunityMembersSortOption.Display]: 'display',
+    [ApiCommunityMembersSortOption.Level]: 'cm.level_raw',
+    [ApiCommunityMembersSortOption.Tdh]: 'cm.tdh',
+    [ApiCommunityMembersSortOption.TdhRate]: 'cm.basetdh_rate',
+    [ApiCommunityMembersSortOption.Rep]: 'cm.rep',
+    [ApiCommunityMembersSortOption.Cic]: 'cm.cic',
+    [ApiCommunityMembersSortOption.Xtdh]: 'cm.xtdh',
+    [ApiCommunityMembersSortOption.XtdhRate]: 'cm.xtdh_rate',
+    [ApiCommunityMembersSortOption.XtdhOutgoing]: 'cm.granted_xtdh',
+    [ApiCommunityMembersSortOption.XtdhIncoming]:
+      '(cm.xtdh - (cm.produced_xtdh - cm.granted_xtdh))',
+    [ApiCommunityMembersSortOption.CombinedTdh]: '(cm.tdh + cm.xtdh)',
+    [ApiCommunityMembersSortOption.CombinedTdhRate]:
+      '(cm.basetdh_rate + cm.xtdh_rate)'
+  };
+
+  it.each(
+    Object.values(ApiCommunityMembersSortOption).flatMap((sort) =>
+      Object.values(PageSortDirection).map(
+        (direction) => [sort, direction] as const
+      )
+    )
+  )(
+    'breaks ties on the identity key in the sort direction (%s %s)',
+    async (sort, direction) => {
+      const execute = jest.fn().mockResolvedValue([]);
+      const userGroupsService = {
+        getSqlAndParamsByGroupId: jest.fn().mockResolvedValue({
+          sql: 'with user_groups_view as (select 1)',
+          params: {}
+        })
+      };
+      const db = new CommunityMembersDb(
+        () => ({ execute }) as unknown as SqlExecutor,
+        userGroupsService as never
+      );
+
+      await db.getCommunityMembers(
+        {
+          page: 3,
+          page_size: 20,
+          sort,
+          sort_direction: direction,
+          group_id: null,
+          param: null
+        },
+        {}
+      );
+
+      expect(execute.mock.calls[0][0]).toContain(
+        `order by ${orderByOfSort[sort]} ${direction}, cm.consolidation_key ${direction} limit 20 offset 40`
+      );
+    }
+  );
+
   it('returns zero when a count query unexpectedly returns no row', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const userGroupsService = {

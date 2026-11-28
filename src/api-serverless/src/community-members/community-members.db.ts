@@ -87,8 +87,10 @@ export class CommunityMembersDb extends LazyDbAccessCompatibleService {
     ];
     const orderByClause = expressionSorts.includes(sort) ? sort : `cm.${sort}`;
     const memberSearch = this.getMemberSearch(query.param);
+    // Every sort value can tie. The identity's primary key breaks ties in the
+    // same direction, so pages neither repeat nor skip a row.
     const sql = `
-      ${viewResult.sql} 
+      ${viewResult.sql}
       select
         ifnull(cm.handle, cm.primary_address) as display,
         ifnull(cm.handle, cm.primary_address) as detail_view_key,
@@ -106,7 +108,7 @@ export class CommunityMembersDb extends LazyDbAccessCompatibleService {
         cm.rep as rep,
         cm.pfp as pfp,
         cm.consolidation_key as consolidation_key
-      from ${UserGroupsService.GENERATED_VIEW} cm ${memberSearch.clause} order by ${orderByClause} ${query.sort_direction} limit ${query.page_size} offset ${offset}
+      from ${UserGroupsService.GENERATED_VIEW} cm ${memberSearch.clause} order by ${orderByClause} ${query.sort_direction}, cm.consolidation_key ${query.sort_direction} limit ${query.page_size} offset ${offset}
     `;
     const params = {
       ...viewResult.params,
