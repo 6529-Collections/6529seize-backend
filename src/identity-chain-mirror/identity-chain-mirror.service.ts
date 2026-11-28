@@ -481,6 +481,11 @@ export class IdentityChainMirror {
    * runs one again, cheap by primary key).
    */
   private filledWholeLog = false;
+  /**
+   * This run's identity sync read the feed to its head, and no page of a
+   * full sync was refused after that.
+   */
+  private caughtUp = false;
   private readonly ids: ProfileIds;
   private readonly bindings: WalletBindingsFollower;
   private readonly events: RatingEventsFollower;
@@ -607,6 +612,7 @@ export class IdentityChainMirror {
     this.highestPin = 0;
     this.seenTdhDay = null;
     this.seenTdhDayHeight = null;
+    this.caughtUp = false;
     const loaded = (await this.db.getState()) ?? this.emptyState();
     this.leftByEarlierRuns = loaded.retry;
     this.retry = {
@@ -641,6 +647,10 @@ export class IdentityChainMirror {
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
+      // The identity reads' freshness for a run whose identity steps all
+      // ended without error and that caught up with the feed's head, also
+      // with no page to save; each page saved marked it already.
+      if (this.caughtUp) await this.db.markIdentitiesSynced(this.now());
     } finally {
       // The rating events after the identity steps, also when one of them
       // threw; their own failures are reported, never thrown. They get
@@ -964,6 +974,16 @@ export class IdentityChainMirror {
     return await this.save({ ...state, placeholders_at: this.now() });
   }
 
+  /**
+   * A full sync page the node refused (a pinned height it no longer holds,
+   * or reads behind): the run goes on from it next time, and reads fresh by
+   * the pages it saved, not as caught up.
+   */
+  private notCaughtUp(state: MirrorState): MirrorState {
+    this.caughtUp = false;
+    return state;
+  }
+
   private async continueFullSync(
     initial: MirrorState,
     deadline: number,
@@ -1011,7 +1031,7 @@ export class IdentityChainMirror {
           read.last = identity.principalId;
         }
       });
-      if (!done) return state;
+      if (!done) return this.notCaughtUp(state);
       if (read.stopped) {
         return read.last === null
           ? state
@@ -1033,7 +1053,9 @@ export class IdentityChainMirror {
       if (state.sync_phase === 'DELEGATIONS') return state;
     }
     if (state.sync_phase === 'CONSOLIDATIONS' && this.now() < deadline) {
-      if (!(await pinned(() => this.fullSyncPairs(state)))) return state;
+      if (!(await pinned(() => this.fullSyncPairs(state)))) {
+        return this.notCaughtUp(state);
+      }
       state = await this.save(
         {
           ...state,
@@ -1223,7 +1245,7 @@ export class IdentityChainMirror {
     while (index < useCases.length) {
       if (this.now() >= deadline) return state;
       const useCase = useCases[index];
-      if (!(await this.pinReads(from))) return state;
+      if (!(await this.pinReads(from))) return this.notCaughtUp(state);
       const wanted = new Map<string, DelegationRowWrite[]>();
       const read = await this.unlessHeightGone(async () => {
         const records = await allPages((after) =>
@@ -1242,7 +1264,7 @@ export class IdentityChainMirror {
           }
         }
       });
-      if (!read) return state;
+      if (!read) return this.notCaughtUp(state);
       const after = state.sync_wallet_after;
       const wallets = Array.from(
         new Set<string>([
@@ -1503,11 +1525,11 @@ export class IdentityChainMirror {
         return await this.startFullSync(state, true);
       }
       if (read.atHead || read.nextHeight <= from) {
-        // Caught up: nothing more to read at the finalized height, also in
-        // a run with no page to save. A run that stops before this (out of
-        // time, reads behind the feed, a pin refused, a page of another
-        // chain) marks only the pages it saved.
-        await this.db.markIdentitiesSynced(this.now());
+        // Caught up: nothing more to read at the finalized height. The run
+        // marks it at its end if no later step throws. A run that stops
+        // before this (out of time, reads behind the feed, a pin refused, a
+        // page of another chain) marks only the pages it saved.
+        this.caughtUp = true;
         return state;
       }
       if (!(await this.readsReach(state, read))) return state;

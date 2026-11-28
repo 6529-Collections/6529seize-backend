@@ -61,13 +61,17 @@ type MirrorDb = ProfileIdChoiceDb &
 type MirrorChainState = Awaited<ReturnType<MirrorDb['mirrorChainState']>>;
 
 /**
- * How recently the mirror's identity sync must have saved a page, or read
- * the feed to its head, for a lookup to be answered from its tables
- * while the gateway can't answer. A healthy run can take up to the Lambda's
- * 15-minute limit plus the work it does before the identity sync, so the
- * window is wider than that: a 503 on a healthy mirror is worse than tables
- * up to 20 minutes behind, and the fallback is for a mirror that stopped,
- * not for a slow one.
+ * How recently the mirror's identity sync must have saved a page, or ended
+ * a run caught up with the feed, for a lookup to be answered from its tables
+ * while the gateway can't answer. A mark says the identity sync is writing,
+ * not that its tables have caught up: a mirror working through a backlog
+ * marks with every page and counts as fresh. With a mark on each page, the
+ * longest gap in a healthy mirror runs from one run's last page to the next
+ * run's first: the rest of that run (rating events, re-keying, the profile
+ * site followers), the wait for the next run, then that run's delegation
+ * work, TDH resume, wallet bindings and level sweep. By the delegations
+ * loop's time budgets that stays under 20 minutes; a mirror that stopped
+ * writing goes past it.
  */
 export const MIRROR_FRESH_MS = 20 * 60 * 1000;
 
@@ -188,7 +192,7 @@ export class ChainIdentityReads {
 
   /**
    * The mirror's state row (its chain, its placeholders' listing, its
-   * identity sync's last saved page or catch-up), read at most once per
+   * identity sync's last saved page or caught-up run), read at most once per
    * gateway head time
    * (CHAIN_GATEWAY_HEAD_TTL_MS) on this instance, not once per lookup; a
    * failed read isn't kept.
@@ -476,11 +480,11 @@ export class ChainIdentityReads {
 
   /**
    * Why the mirror's tables can't stand in for the chain now, or null when
-   * they can: the mirror's identity sync last saved a page, or read the
-   * feed to its head, within MIRROR_FRESH_MS of now (a save of the wallet
-   * bindings or the rating events doesn't count), and its tables are of the
-   * network this instance's gateway client last read (not compared before
-   * the client has read a head).
+   * they can: the mirror's identity sync last saved a page, or ended a run
+   * caught up with the feed, within MIRROR_FRESH_MS of now (a save of the
+   * wallet bindings or the rating events doesn't count), and its tables are
+   * of the network this instance's gateway client last read (not compared
+   * before the client has read a head).
    */
   private async mirrorStaleness(): Promise<string | null> {
     const state = await this.mirrorChainState();

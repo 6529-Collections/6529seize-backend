@@ -301,8 +301,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   /**
    * The chain the mirror's tables are of, when its placeholder profiles
    * were listed (null before) and when its identity sync last saved a page
-   * or read the feed to its head (ms; null before); null before the
-   * mirror has a state. Only these three columns: the state row's retry
+   * or ended a run caught up with the feed (ms; null before); null before
+   * the mirror has a state. Only these three columns: the state row's retry
    * list can be large. The identity reads keep the answer for the gateway's
    * head time (ChainIdentityReads).
    */
@@ -329,8 +329,9 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * The identity sync read the feed to its head: that column alone (the
-   * identity sync's own saves of the state write it too, page by page).
+   * A run's identity sync ended without error, caught up with the feed's
+   * head: that column alone (the identity sync's own saves of the state
+   * write it too, page by page).
    */
   async markIdentitiesSynced(now: number) {
     await this.db.execute(
