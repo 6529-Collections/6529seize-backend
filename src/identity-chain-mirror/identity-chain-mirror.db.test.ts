@@ -165,7 +165,6 @@ describeWithSeed(
       expect(await db.mirrorChainState()).toEqual({
         chainId: null,
         placeholdersAt: null,
-        updatedAt: 9,
         identitiesSyncedAt: null
       });
       await db.saveState(
@@ -189,14 +188,42 @@ describeWithSeed(
         },
         13
       );
-      // The chain, the placeholders' listing, the last save and the
-      // identity sync's time alone, without the rest.
+      // The chain, the placeholders' listing and the identity sync's time
+      // alone, without the rest.
       expect(await db.mirrorChainState()).toEqual({
         chainId: 'chain',
         placeholdersAt: 7,
-        updatedAt: 13,
         identitiesSyncedAt: 11
       });
+      // An identity sync page writes it with its place; a page rolled back
+      // writes neither; a relaunch clears it; a first save can write it.
+      const page = (next: number) => ({
+        ...saved,
+        chain_id: 'chain',
+        placeholders_at: 7,
+        next_height: next
+      });
+      const syncedAt = async () =>
+        (await db.mirrorChainState())?.identitiesSyncedAt;
+      await db.saveState(page(102), 14, undefined, { identitiesSyncedAt: 14 });
+      expect(await syncedAt()).toBe(14);
+      await expect(
+        inTx(async (conn) => {
+          await db.saveState(page(103), 15, conn, { identitiesSyncedAt: 15 });
+          throw new Error('rolled back');
+        })
+      ).rejects.toThrow('rolled back');
+      expect((await db.getState())?.next_height).toBe(102);
+      expect(await syncedAt()).toBe(14);
+      await db.saveState(page(102), 16, undefined, {
+        identitiesSyncedAt: null
+      });
+      expect(await syncedAt()).toBeNull();
+      await sqlExecutor.execute(
+        `delete from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}`
+      );
+      await db.saveState(page(102), 17, undefined, { identitiesSyncedAt: 17 });
+      expect(await syncedAt()).toBe(17);
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       expect(await db.profileIdOfPrincipal(P)).toBe(ALICE);
       // Asked of the writer, as the reads ask right after a choice.

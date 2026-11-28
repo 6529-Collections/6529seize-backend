@@ -641,7 +641,8 @@ export class IdentityChainMirror {
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
-      // The identity reads' freshness: only this step marks it.
+      // The identity reads' freshness, also after a run with no page to
+      // save (a quiet feed); each page the steps saved marked it already.
       await this.db.markIdentitiesSynced(this.now());
     } finally {
       // The rating events after the identity steps, also when one of them
@@ -815,8 +816,16 @@ export class IdentityChainMirror {
     };
   }
 
-  /** Saves the state with the keys left to try again. */
-  private async save(state: MirrorState): Promise<MirrorState> {
+  /**
+   * Saves the state with the keys left to try again. A save of the
+   * identity sync's own work (a page it wrote, a step it took) marks the
+   * identity reads' freshness in the same statement; the chain's first note
+   * and the placeholder listing, before any identity row is written, don't.
+   */
+  private async save(
+    state: MirrorState,
+    { marks = true }: { marks?: boolean } = {}
+  ): Promise<MirrorState> {
     const floor = Math.max(state.pin_floor ?? 0, this.highestPin);
     const saved: MirrorState = {
       ...state,
@@ -827,7 +836,13 @@ export class IdentityChainMirror {
         wallets: Array.from(this.retry.wallets)
       }
     };
-    await this.db.saveState(saved, this.now());
+    const now = this.now();
+    await this.db.saveState(
+      saved,
+      now,
+      undefined,
+      marks ? { identitiesSyncedAt: now } : {}
+    );
     return saved;
   }
 
@@ -889,7 +904,7 @@ export class IdentityChainMirror {
     const network = head.network?.toLowerCase() ?? null;
     if (network === null || state.chain_id === network) return state;
     if (state.chain_id === null) {
-      return await this.save({ ...state, chain_id: network });
+      return await this.save({ ...state, chain_id: network }, { marks: false });
     }
     for (let i = 0; i < NETWORK_CONFIRMATIONS; i++) {
       await this.sleep(NETWORK_CONFIRM_WAIT_MS);
@@ -921,7 +936,11 @@ export class IdentityChainMirror {
       await this.db.clearChainMadeMappings(conn);
       await this.db.clearLevelHeights(conn);
       await this.db.clearRatingEvents(conn);
-      await this.db.saveState(fresh, this.now(), conn);
+      // Not fresh: the identity tables are the old chain's until the
+      // identity sync runs on the new one.
+      await this.db.saveState(fresh, this.now(), conn, {
+        identitiesSyncedAt: null
+      });
     });
     this.retry = emptyRetrySets();
     this.leftByEarlierRuns = NO_RETRY;
@@ -943,7 +962,10 @@ export class IdentityChainMirror {
     while (after !== null) {
       after = await this.db.listPlaceholderProfiles(after, PLACEHOLDER_CHUNK);
     }
-    return await this.save({ ...state, placeholders_at: this.now() });
+    return await this.save(
+      { ...state, placeholders_at: this.now() },
+      { marks: false }
+    );
   }
 
   private async continueFullSync(

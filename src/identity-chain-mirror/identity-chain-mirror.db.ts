@@ -300,40 +300,37 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   /**
    * The chain the mirror's tables are of, when its placeholder profiles
-   * were listed (null before), when it last saved its state and when its
-   * identity sync last finished a run without error (ms; null before);
-   * null before the mirror has a state. Only these four columns: the state
-   * row's retry list can be large. The identity reads keep the answer for
-   * the gateway's head time (ChainIdentityReads).
+   * were listed (null before) and when its identity sync last saved a page
+   * or finished a run without error (ms; null before); null before the
+   * mirror has a state. Only these three columns: the state row's retry
+   * list can be large. The identity reads keep the answer for the gateway's
+   * head time (ChainIdentityReads).
    */
   async mirrorChainState(): Promise<{
     chainId: string | null;
     placeholdersAt: number | null;
-    updatedAt: number | null;
     identitiesSyncedAt: number | null;
   } | null> {
     const row = await this.db.oneOrNull<{
       chain_id: string | null;
       placeholders_at: number | string | null;
-      updated_at: number | string | null;
       identities_synced_at: number | string | null;
     }>(
-      `select chain_id, placeholders_at, updated_at, identities_synced_at from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} where id = :id`,
+      `select chain_id, placeholders_at, identities_synced_at from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} where id = :id`,
       { id: STATE_ID }
     );
     return row
       ? {
           chainId: row.chain_id,
           placeholdersAt: numberOrNull(row.placeholders_at),
-          updatedAt: numberOrNull(row.updated_at),
           identitiesSyncedAt: numberOrNull(row.identities_synced_at)
         }
       : null;
   }
 
   /**
-   * The identity sync finished a run without error: its own column only,
-   * which no other save of the state writes.
+   * The identity sync finished a run without error: that column alone (the
+   * identity sync's own saves of the state write it too, page by page).
    */
   async markIdentitiesSynced(now: number) {
     await this.db.execute(
@@ -387,19 +384,31 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     };
   }
 
-  async saveState(state: MirrorState, now: number, conn?: Conn) {
+  /**
+   * Saves the state. `identitiesSyncedAt` is the identity sync's own: only
+   * its saves pass it (the time of a page it saved, or null when it starts
+   * again on another chain), in the same statement as the page's place.
+   * Without it the column is left as it is, so a save of the wallet
+   * bindings never moves it.
+   */
+  async saveState(
+    state: MirrorState,
+    now: number,
+    conn?: Conn,
+    options: { identitiesSyncedAt?: number | null } = {}
+  ) {
     await this.db.execute(
       `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
          (id, next_height, sync_from_height, sync_phase, sync_after, last_full_sync_at,
           bindings_next_height, chain_id, placeholders_at, bindings_exact,
           levels_tdh_day, level_sweep_day, level_sweep_after, levels_day_height,
           sync_use_case, sync_wallet_after, pin_floor, off_chain_after,
-          retry_json, updated_at)
+          retry_json, updated_at, identities_synced_at)
        values (:id, :next_height, :sync_from_height, :sync_phase, :sync_after, :last_full_sync_at,
           :bindings_next_height, :chain_id, :placeholders_at, :bindings_exact,
           :levels_tdh_day, :level_sweep_day, :level_sweep_after, :levels_day_height,
           :sync_use_case, :sync_wallet_after, :pin_floor, :off_chain_after,
-          :retry_json, :now)
+          :retry_json, :now, :identitiesSyncedAt)
        on duplicate key update
          off_chain_after = values(off_chain_after),
          next_height = values(next_height),
@@ -419,13 +428,16 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
          sync_phase = values(sync_phase),
          sync_after = values(sync_after),
          last_full_sync_at = values(last_full_sync_at),
-         updated_at = values(updated_at)`,
+         updated_at = values(updated_at),
+         identities_synced_at = if(:marks, values(identities_synced_at), identities_synced_at)`,
       {
         id: STATE_ID,
         ...state,
         bindings_exact: state.bindings_exact ? 1 : 0,
         retry_json: retryJson(state.retry),
-        now
+        now,
+        identitiesSyncedAt: options.identitiesSyncedAt ?? null,
+        marks: options.identitiesSyncedAt === undefined ? 0 : 1
       },
       conn ? { wrappedConnection: conn } : undefined
     );

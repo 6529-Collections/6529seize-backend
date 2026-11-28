@@ -122,9 +122,10 @@ interface Choice {
   importEntryNotHeld?: boolean;
   /** Handle-less identities rows (no handle, no profile, no principal). */
   handleless?: { consolidation_key: string; profile_id: string }[];
-  /** When the mirror last saved its state (default: now). */
-  mirrorSavedAt?: number | null;
-  /** When its identity sync last finished a run without error (default: now). */
+  /**
+   * When the mirror's identity sync last saved a page or finished a run
+   * without error (default: now).
+   */
   identitiesSyncedAt?: number | null;
   /** The network the reads' gateway client last read (default: none). */
   lastSeen?: string | null;
@@ -261,8 +262,6 @@ function setup({
     mirrorChainState: jest.fn(async () => ({
       chainId: choice.mirrorChain === undefined ? 'chain' : choice.mirrorChain,
       placeholdersAt: (choice.placeholdersListed ?? true) ? 1 : null,
-      updatedAt:
-        choice.mirrorSavedAt === undefined ? clock.now : choice.mirrorSavedAt,
       identitiesSyncedAt:
         choice.identitiesSyncedAt === undefined
           ? clock.now
@@ -1089,7 +1088,7 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     }
   });
 
-  it("answers 503 when the mirror's identity sync hasn't finished a run in five minutes", async () => {
+  it("answers 503 when the mirror's identity sync hasn't saved a page or finished a run within MIRROR_FRESH_MS", async () => {
     const now = 1_000_000;
     const fresh = failing(unavailable('timeout'), {
       identitiesSyncedAt: now - MIRROR_FRESH_MS
@@ -1120,25 +1119,21 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     expect(none.rowsDb.getIdentityByProfileId).not.toHaveBeenCalled();
   });
 
-  it("judges the mirror by its identity sync, not by a follower's later save", async () => {
-    const now = 1_000_000;
-    // Saved just now by a follower; the identity sync stale, or never run.
-    for (const identitiesSyncedAt of [now - MIRROR_FRESH_MS - 1, null]) {
-      const stale = failing(unavailable('timeout'), {
-        mirrorSavedAt: now,
-        identitiesSyncedAt
-      });
+  it('answers from the mirror while its identity sync saved a page in the last 20 minutes, 503 after', async () => {
+    const minutesAgo = (n: number) => 1_000_000 - n * 60_000;
+    // Pages 4.5 minutes apart, or a slow run's last page 20 minutes ago.
+    for (const identitiesSyncedAt of [minutesAgo(4.5), minutesAgo(20)]) {
+      const fresh = failing(unavailable('timeout'), { identitiesSyncedAt });
+      expect(await fresh.reads.byHandle('alice')).toEqual(row());
+    }
+    // No page for over 20 minutes, or none since the mirror has a state.
+    for (const identitiesSyncedAt of [minutesAgo(20) - 1, null]) {
+      const stale = failing(unavailable('timeout'), { identitiesSyncedAt });
       await expect(stale.reads.byHandle('alice')).rejects.toThrow(
         "Identities can't be read right now"
       );
       expect(stale.rowsDb.getIdentityByHandle).not.toHaveBeenCalled();
     }
-    // The identity sync fresh, the state's last save old: the mirror's tables.
-    const fresh = failing(unavailable('timeout'), {
-      mirrorSavedAt: now - MIRROR_FRESH_MS - 1,
-      identitiesSyncedAt: now
-    });
-    expect(await fresh.reads.byHandle('alice')).toEqual(row());
   });
 
   it("answers 503 when the mirror's tables aren't of the network the client last read", async () => {
