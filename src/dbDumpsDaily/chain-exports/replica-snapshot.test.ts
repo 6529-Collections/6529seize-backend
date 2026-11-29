@@ -52,8 +52,9 @@ describe('replicaTarget', () => {
 
 /** The session a replica reads back by default: UTC, REPEATABLE-READ. */
 const SESSION_DEFAULTS = {
-  // The in-transaction SET's reply: in a transaction (1), autocommit (2).
-  serverStatus: 3,
+  // The in-transaction SET's reply, as MySQL 8.0 gives it: in a
+  // transaction (1), autocommit (2), a read-only transaction (0x2000).
+  serverStatus: 8195,
   tz: '+00:00',
   isolation: 'REPEATABLE-READ',
   tro: 1,
@@ -404,7 +405,7 @@ describe('openReadOnlySnapshot', () => {
       expect(lines).toHaveLength(1);
       const [line] = lines;
       expect(line).toBe(
-        '[READ ONLY SNAPSHOT CHECKED] [server_status 3 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 1 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
+        '[READ ONLY SNAPSHOT CHECKED] [server_status 8195 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 1 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
       );
       expect(line).not.toContain('replica-host');
       await snapshot.close();
@@ -427,6 +428,13 @@ describe('openReadOnlySnapshot', () => {
       expect(snapshot.evidence.transactionReadOnly).toBe(true);
       expect(snapshot.evidence.serverReadOnly).toBe(true);
       expect(snapshot.evidence.innodbReadOnly).toBe(false);
+    });
+
+    it('takes a SET reply with only the in-transaction and autocommit flags (3)', async () => {
+      const { pool } = fakePool(CLOCK, { serverStatus: 3 });
+      await expect(
+        openReadOnlySnapshot(target, () => pool)
+      ).resolves.toBeDefined();
     });
 
     it('takes a time zone and isolation given as Buffers', async () => {
@@ -452,12 +460,12 @@ describe('openReadOnlySnapshot', () => {
       [
         'a SET reply without the in-transaction flag',
         { serverStatus: 2 },
-        /^No transaction is open on the export's connection: the in-transaction SET's reply status reads 2 \(number\)/
+        /^The reply to the in-transaction SET doesn't show an open transaction: its status reads 2 \(number\)/
       ],
       [
         'a SET reply without a status',
         { serverStatus: undefined },
-        /^No transaction is open on the export's connection: the in-transaction SET's reply status reads undefined/
+        /^The reply to the in-transaction SET doesn't show an open transaction: its status reads undefined/
       ],
       [
         'a writable server',
@@ -518,7 +526,7 @@ describe('openReadOnlySnapshot', () => {
     it("refuses a clock it can't read, with the session's values", async () => {
       const { pool, connection } = fakePool({}, {});
       await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
-        /^The server's clock could not be read: undefined \[server_status 3 \(number\)\]/
+        /^The server's clock could not be read: undefined \[server_status 8195 \(number\)\]/
       );
       expect(connection.release).toHaveBeenCalled();
     });
@@ -536,7 +544,7 @@ describe('openReadOnlySnapshot', () => {
     it('puts the raw values in every refusal, after its own text', async () => {
       const { pool } = fakePool(CLOCK, { tro: 0, ro: 0, iro: 0 });
       await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
-        'DB_HOST_READ is not a read-only server (read_only and innodb_read_only both off): the export runs only on the read replica [server_status 3 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 0 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
+        'DB_HOST_READ is not a read-only server (read_only and innodb_read_only both off): the export runs only on the read replica [server_status 8195 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 0 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
       );
     });
   });
