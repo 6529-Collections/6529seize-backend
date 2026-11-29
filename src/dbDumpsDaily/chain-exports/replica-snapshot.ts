@@ -76,7 +76,14 @@ export interface ReadOnlyEvidence {
    * under a pinned sha256; it is only in the function's log.
    */
   readonly endpoint: 'reader';
-  /** The session's transaction access mode: true means READ ONLY. */
+  /**
+   * The session's @@SESSION.transaction_read_only as read inside the
+   * transaction. That is the session's default for its next transactions,
+   * not this one's own mode (READ ONLY in its START), so it usually reads
+   * false. Recorded only: the export can't write because its transaction is
+   * READ ONLY in its START and its executor runs only SELECTs; the server's
+   * read_only or innodb_read_only shows it reads the replica.
+   */
   readonly transactionReadOnly: boolean;
   /** The server's global read_only, or null when it couldn't be read. */
   readonly serverReadOnly: boolean | null;
@@ -130,7 +137,16 @@ const READ_STATEMENT = /^\s*(\(\s*)?(select|with)\b/i;
 
 /** Runs SELECTs on the snapshot's one connection; refuses anything else. */
 export class ReadOnlySnapshotExecutor extends SqlExecutor {
-  constructor(private readonly connection: mysql.PoolConnection) {
+  private connectionChecked: Promise<void> | null = null;
+
+  /**
+   * @param checked the session the snapshot's checks read: before the
+   * export's first query, the connection must still be the one they ran on.
+   */
+  constructor(
+    private readonly connection: mysql.PoolConnection,
+    private readonly checked: SessionValues
+  ) {
     super();
   }
 
@@ -142,6 +158,7 @@ export class ReadOnlySnapshotExecutor extends SqlExecutor {
     if (!READ_STATEMENT.test(sql)) {
       throw new Error('The export snapshot runs only SELECT statements');
     }
+    await this.sameConnection();
     return execSQLWithConnection<T>(
       sql,
       { connection: this.connection },
@@ -154,6 +171,25 @@ export class ReadOnlySnapshotExecutor extends SqlExecutor {
     _executable: (connectionHolder: ConnectionWrapper<any>) => Promise<T>
   ): Promise<T> {
     throw new Error('The export snapshot cannot open a write transaction');
+  }
+
+  /** Checked once, before the first query; a refusal stays for every later one. */
+  private sameConnection(): Promise<void> {
+    if (!this.connectionChecked) {
+      this.connectionChecked = (async () => {
+        const [row] = await query(
+          this.connection,
+          'SELECT CONNECTION_ID() AS cid'
+        );
+        if (text(row?.cid) !== text(this.checked.connectionId)) {
+          refuse(
+            `The export connection changed under the transaction: ${raw(this.checked.connectionId)} at the checks, ${raw(row?.cid)} now`,
+            this.checked
+          );
+        }
+      })();
+    }
+    return this.connectionChecked;
   }
 }
 
@@ -323,9 +359,137 @@ function query(connection: Queryable, sql: string): Promise<any[]> {
   );
 }
 
-function flag(value: unknown): boolean | null {
+/**
+ * A server flag as MySQL or a driver may give it: 1 or 0, '1' or '0',
+ * 'ON' or 'OFF', true or false, or a Buffer holding one of those. Null
+ * when it is missing or not one of them.
+ */
+export function flag(value: unknown): boolean | null {
   if (value === null || value === undefined) return null;
-  return Number(value) === 1;
+  if (typeof value === 'boolean') return value;
+  if (Buffer.isBuffer(value)) {
+    if (value.length === 1 && (value[0] === 0 || value[0] === 1)) {
+      return value[0] === 1;
+    }
+    return flag(value.toString('utf8'));
+  }
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    if (Number(value) === 1) return true;
+    return Number(value) === 0 ? false : null;
+  }
+  const text = String(value).trim().toUpperCase();
+  if (text === '1' || text === 'ON' || text === 'TRUE') return true;
+  if (text === '0' || text === 'OFF' || text === 'FALSE') return false;
+  return null;
+}
+
+/** A session value as text: a Buffer read as UTF-8, null when missing. */
+function text(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  return Buffer.isBuffer(value) ? value.toString('utf8') : String(value);
+}
+
+/** A value as the server gave it, with its JavaScript type, for the log. */
+function raw(value: unknown): string {
+  if (Buffer.isBuffer(value)) return `0x${value.toString('hex')} (Buffer)`;
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  return `${JSON.stringify(typeof value === 'bigint' ? String(value) : value)} (${typeof value})`;
+}
+
+/** The session the export's transaction runs in, as read inside it. */
+export interface SessionValues {
+  /** The status flags of the reply to the in-transaction SET. */
+  readonly serverStatus: unknown;
+  readonly tz: unknown;
+  readonly isolation: unknown;
+  readonly tro: unknown;
+  readonly ro: unknown;
+  readonly iro: unknown;
+  readonly connectionId: unknown;
+}
+
+/** The server's in-transaction flag in a reply's status (SERVER_STATUS_IN_TRANS). */
+const SERVER_STATUS_IN_TRANS = 1;
+
+const SESSION_SQL =
+  'SELECT @@SESSION.time_zone AS tz, @@SESSION.transaction_isolation AS isolation, @@SESSION.transaction_read_only AS tro, @@GLOBAL.read_only AS ro, CONNECTION_ID() AS cid';
+
+/** Read on its own: a server without it gives null, as before. */
+const INNODB_READ_ONLY_SQL = 'SELECT @@GLOBAL.innodb_read_only AS iro';
+
+function describeSession(values: SessionValues): string {
+  return `[server_status ${raw(values.serverStatus)}] [time_zone ${raw(values.tz)}] [isolation ${raw(values.isolation)}] [transaction_read_only ${raw(values.tro)}] [read_only ${raw(values.ro)}] [innodb_read_only ${raw(values.iro)}] [connection ${raw(values.connectionId)}]`;
+}
+
+/** Refuses with `message` followed by the session's raw values, and logs them. */
+function refuse(message: string, values: SessionValues): never {
+  const described = describeSession(values);
+  logger.warn(`[READ ONLY SNAPSHOT REFUSED] ${described}`);
+  throw new ReplicaGuardError(`${message} ${described}`);
+}
+
+/** Reads the session back on the transaction's connection. */
+async function readSession(
+  connection: Queryable,
+  serverStatus: unknown
+): Promise<SessionValues> {
+  const [row] = await query(connection, SESSION_SQL);
+  let iro: unknown = null;
+  try {
+    const [innodbRow] = await query(connection, INNODB_READ_ONLY_SQL);
+    iro = innodbRow?.iro;
+  } catch {
+    iro = null;
+  }
+  return {
+    serverStatus,
+    tz: row?.tz,
+    isolation: row?.isolation,
+    tro: row?.tro,
+    ro: row?.ro,
+    iro,
+    connectionId: row?.cid
+  };
+}
+
+/** Refuses unless the session is the replica's, in UTC, in REPEATABLE READ. */
+function checkSession(session: SessionValues): void {
+  // A reader endpoint can route to the writer when no reader is up: only
+  // a server that is itself read-only is the replica.
+  if (flag(session.ro) !== true && flag(session.iro) !== true) {
+    refuse(
+      'DB_HOST_READ is not a read-only server (read_only and innodb_read_only both off): the export runs only on the read replica',
+      session
+    );
+  }
+  // The in-transaction SET's reply must say a transaction is open where it
+  // ran: else the START went to another backend than the session's reads.
+  if (
+    typeof session.serverStatus !== 'number' ||
+    (session.serverStatus & SERVER_STATUS_IN_TRANS) === 0
+  ) {
+    refuse(
+      `No transaction is open on the export's connection: the in-transaction SET's reply status reads ${raw(session.serverStatus)}`,
+      session
+    );
+  }
+  if (text(session.tz) !== '+00:00') {
+    refuse(
+      `The export session's time_zone reads ${raw(session.tz)}, not '+00:00': its times would be read in another zone`,
+      session
+    );
+  }
+  if (text(session.isolation) !== 'REPEATABLE-READ') {
+    refuse(
+      `The export transaction's isolation reads ${raw(session.isolation)}, not REPEATABLE-READ`,
+      session
+    );
+  }
+  const connectionId = text(session.connectionId);
+  if (connectionId === null || connectionId === '') {
+    refuse("The export connection's id could not be read", session);
+  }
 }
 
 /**
@@ -371,44 +535,26 @@ export async function openReadOnlySnapshot(
     }
   };
   try {
-    await query(connection, "SET SESSION time_zone = '+00:00'");
+    // The isolation level applies to the next transaction, so it is set
+    // before it starts; the transaction's own READ ONLY is in its START.
     await query(
       connection,
       'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'
     );
-    await query(connection, 'SET SESSION TRANSACTION READ ONLY');
     await query(
       connection,
       'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'
     );
-    const [mode] = await query(
+    // Inside the transaction, on its own connection: a proxy in front of the
+    // reader may not keep a SET made before it on the same backend. The
+    // SET's reply says whether a transaction is open where it ran, and the
+    // session is then read back on that same connection.
+    const setReply: any = await query(
       connection,
-      'SELECT @@SESSION.transaction_read_only AS tro, @@GLOBAL.read_only AS ro'
+      "SET SESSION time_zone = '+00:00'"
     );
-    let innodb: boolean | null = null;
-    try {
-      const [row] = await query(
-        connection,
-        'SELECT @@GLOBAL.innodb_read_only AS iro'
-      );
-      innodb = flag(row?.iro);
-    } catch {
-      innodb = null;
-    }
-    const transactionReadOnly = flag(mode?.tro) === true;
-    const serverReadOnly = flag(mode?.ro);
-    if (!transactionReadOnly) {
-      throw new ReplicaGuardError(
-        'The export transaction did not start READ ONLY'
-      );
-    }
-    // A reader endpoint can route to the writer when no reader is up: only
-    // a server that is itself read-only is the replica.
-    if (serverReadOnly !== true && innodb !== true) {
-      throw new ReplicaGuardError(
-        'DB_HOST_READ is not a read-only server (read_only and innodb_read_only both off): the export runs only on the read replica'
-      );
-    }
+    const session = await readSession(connection, setReply?.serverStatus);
+    checkSession(session);
     // The snapshot's moment on the server's clock (the session is in UTC).
     const [clock] = await query(
       connection,
@@ -416,14 +562,20 @@ export async function openReadOnlySnapshot(
     );
     const snapshotMs = Number(clock?.ms);
     if (!Number.isSafeInteger(snapshotMs) || snapshotMs <= 0) {
-      throw new ReplicaGuardError("The server's clock could not be read");
+      refuse(
+        `The server's clock could not be read: ${raw(clock?.ms)}`,
+        session
+      );
     }
     const lag = await readReplicaLag(connection);
+    logger.info(`[READ ONLY SNAPSHOT CHECKED] ${describeSession(session)}`);
     const evidence: ReadOnlyEvidence = {
       endpoint: 'reader',
-      transactionReadOnly,
-      serverReadOnly,
-      innodbReadOnly: innodb,
+      // Recorded, not a gate: the export can't write because its transaction
+      // is READ ONLY in its START and its executor runs only SELECTs.
+      transactionReadOnly: flag(session.tro) === true,
+      serverReadOnly: flag(session.ro),
+      innodbReadOnly: flag(session.iro),
       snapshotAt: new Date(snapshotMs).toISOString(),
       replicaLagMs: lag.lagMs,
       replicaLagAgeMs: lag.ageMs,
@@ -432,7 +584,7 @@ export async function openReadOnlySnapshot(
       replicaLagAheadMs: lag.aheadMs
     };
     return {
-      executor: new ReadOnlySnapshotExecutor(connection),
+      executor: new ReadOnlySnapshotExecutor(connection, session),
       evidence,
       close: release
     };

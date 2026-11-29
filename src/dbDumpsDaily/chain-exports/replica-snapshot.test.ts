@@ -1,5 +1,7 @@
+import { Logger } from '@/logging';
 import {
   errorCode,
+  flag,
   isAcceptableUnreadableLag,
   NO_LAG_ROW,
   NULL_LAG,
@@ -48,14 +50,62 @@ describe('replicaTarget', () => {
   });
 });
 
-function fakePool(answers: Record<string, unknown[]> = {}) {
+/** The session a replica reads back by default: UTC, REPEATABLE-READ. */
+const SESSION_DEFAULTS = {
+  // The in-transaction SET's reply: in a transaction (1), autocommit (2).
+  serverStatus: 3,
+  tz: '+00:00',
+  isolation: 'REPEATABLE-READ',
+  tro: 1,
+  ro: 1,
+  iro: 0,
+  cid: 42
+};
+
+/**
+ * A pool of one fake connection. The session read-back answers from
+ * SESSION_DEFAULTS, overridden by `transaction_read_only` and
+ * `innodb_read_only` answers and then by `session`; the later connection id
+ * check answers `cidAgain` when given, else the same id.
+ */
+function fakePool(
+  answers: Record<string, unknown[]> = {},
+  session: Record<string, unknown> = {},
+  cidAgain?: unknown
+) {
   const statements: string[] = [];
+  const values: Record<string, unknown> = {
+    ...SESSION_DEFAULTS,
+    ...((answers.transaction_read_only?.[0] as object) ?? {}),
+    ...((answers.innodb_read_only?.[0] as object) ?? {}),
+    ...session
+  };
   const connection: any = {
-    query: jest.fn((sql: string, callback: any) => {
+    query: jest.fn((given: any, second: any, third?: any) => {
+      const sql: string = typeof given === 'string' ? given : given.sql;
+      const callback = typeof second === 'function' ? second : third;
       statements.push(sql);
+      if (sql === "SET SESSION time_zone = '+00:00'") {
+        return callback(null, { serverStatus: values.serverStatus });
+      }
+      if (sql.includes('@@SESSION.transaction_isolation')) {
+        return callback(null, [values]);
+      }
+      if (sql === 'SELECT @@GLOBAL.innodb_read_only AS iro') {
+        return values.iro === 'ERROR'
+          ? callback(new Error('ER_UNKNOWN_SYSTEM_VARIABLE'))
+          : callback(null, [{ iro: values.iro }]);
+      }
+      if (sql === 'SELECT CONNECTION_ID() AS cid') {
+        return callback(null, [
+          { cid: cidAgain === undefined ? values.cid : cidAgain }
+        ]);
+      }
       const key = Object.keys(answers).find((it) => sql.includes(it));
       callback(null, key ? answers[key] : []);
     }),
+    // The driver's query helper sets its own formatter here.
+    config: {},
     release: jest.fn()
   };
   const pool: any = {
@@ -80,12 +130,28 @@ describe('openReadOnlySnapshot', () => {
     expect(createPool).toHaveBeenCalledWith(
       expect.objectContaining({ host: 'replica-host', connectionLimit: 1 })
     );
-    expect(statements.slice(0, 4)).toEqual([
-      "SET SESSION time_zone = '+00:00'",
+    // Only the isolation level is set before the transaction starts; the
+    // time zone is set inside it, then the session is read back on the same
+    // connection.
+    expect(statements.slice(0, 5)).toEqual([
       'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ',
-      'SET SESSION TRANSACTION READ ONLY',
-      'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'
+      'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY',
+      "SET SESSION time_zone = '+00:00'",
+      'SELECT @@SESSION.time_zone AS tz, @@SESSION.transaction_isolation AS isolation, @@SESSION.transaction_read_only AS tro, @@GLOBAL.read_only AS ro, CONNECTION_ID() AS cid',
+      'SELECT @@GLOBAL.innodb_read_only AS iro'
     ]);
+    expect(statements).not.toContain('SET SESSION TRANSACTION READ ONLY');
+    // The connection is checked again just before the export's first query,
+    // and only once.
+    expect(statements).not.toContain('SELECT CONNECTION_ID() AS cid');
+    await snapshot.executor.execute('select 1 as one');
+    await snapshot.executor.execute('select 2 as two');
+    expect(
+      statements.filter((it) => it === 'SELECT CONNECTION_ID() AS cid')
+    ).toHaveLength(1);
+    expect(statements.indexOf('SELECT CONNECTION_ID() AS cid')).toBeLessThan(
+      statements.indexOf('select 1 as one')
+    );
     expect(snapshot.evidence).toEqual({
       endpoint: 'reader',
       transactionReadOnly: true,
@@ -287,7 +353,8 @@ describe('openReadOnlySnapshot', () => {
 
   it('keeps the refusal when the rollback also fails', async () => {
     const { pool, connection } = fakePool({
-      transaction_read_only: [{ tro: 0, ro: 1 }]
+      transaction_read_only: [{ tro: 0, ro: 0 }],
+      innodb_read_only: [{ iro: 0 }]
     });
     const query = connection.query;
     connection.query = jest.fn((sql: string, callback: any) =>
@@ -296,20 +363,204 @@ describe('openReadOnlySnapshot', () => {
         : query(sql, callback)
     );
     await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
-      /did not start READ ONLY/
+      /^DB_HOST_READ is not a read-only server/
     );
     expect(connection.release).toHaveBeenCalled();
   });
 
-  it('refuses and closes when the transaction is not read-only', async () => {
+  it('refuses and closes a writable server whose transaction is not read-only either', async () => {
     const { pool, connection } = fakePool({
-      transaction_read_only: [{ tro: 0, ro: 0 }]
+      transaction_read_only: [{ tro: 0, ro: 0 }],
+      innodb_read_only: [{ iro: 0 }]
     });
     await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
-      ReplicaGuardError
+      /^DB_HOST_READ is not a read-only server/
     );
     expect(connection.release).toHaveBeenCalled();
     expect(pool.end).toHaveBeenCalled();
+  });
+
+  describe('behind a proxy that may not keep a session SET', () => {
+    const CLOCK = { 'UNIX_TIMESTAMP(NOW(6))': [{ ms: 1795478405000 }] };
+    let info: jest.SpyInstance;
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      info = jest.spyOn(Logger.prototype, 'info');
+      warn = jest.spyOn(Logger.prototype, 'warn');
+    });
+    afterEach(() => {
+      info.mockRestore();
+      warn.mockRestore();
+    });
+
+    it('goes on when the transaction mode reads 0 on a read-only server, and logs the raw values', async () => {
+      const { pool } = fakePool(CLOCK, { tro: 0, ro: 1, iro: 0 });
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      expect(snapshot.evidence.transactionReadOnly).toBe(false);
+      expect(snapshot.evidence.serverReadOnly).toBe(true);
+      const lines = info.mock.calls
+        .map(([it]) => String(it))
+        .filter((it) => it.startsWith('[READ ONLY SNAPSHOT CHECKED]'));
+      expect(lines).toHaveLength(1);
+      const [line] = lines;
+      expect(line).toBe(
+        '[READ ONLY SNAPSHOT CHECKED] [server_status 3 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 1 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
+      );
+      expect(line).not.toContain('replica-host');
+      await snapshot.close();
+    });
+
+    it('goes on with an Aurora reader (innodb_read_only) whose transaction mode reads 0', async () => {
+      const { pool } = fakePool(CLOCK, { tro: 0, ro: 0, iro: 1 });
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      expect(snapshot.evidence.innodbReadOnly).toBe(true);
+      expect(snapshot.evidence.transactionReadOnly).toBe(false);
+    });
+
+    it.each([
+      ['a Buffer', Buffer.from([1]), Buffer.from([1])],
+      ["'ON'", 'ON', 'ON'],
+      ["'1'", '1', '1']
+    ])('reads flags given as %s', async (_name, tro, ro) => {
+      const { pool } = fakePool(CLOCK, { tro, ro, iro: 'OFF' });
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      expect(snapshot.evidence.transactionReadOnly).toBe(true);
+      expect(snapshot.evidence.serverReadOnly).toBe(true);
+      expect(snapshot.evidence.innodbReadOnly).toBe(false);
+    });
+
+    it('takes a time zone and isolation given as Buffers', async () => {
+      const { pool } = fakePool(CLOCK, {
+        tz: Buffer.from('+00:00'),
+        isolation: Buffer.from('REPEATABLE-READ')
+      });
+      await expect(
+        openReadOnlySnapshot(target, () => pool)
+      ).resolves.toBeDefined();
+    });
+
+    it.each([
+      ['another zone', { tz: '-05:00' }, /time_zone reads "-05:00" \(string\)/],
+      ["the server's zone", { tz: 'SYSTEM' }, /time_zone reads "SYSTEM"/],
+      ['no zone', { tz: undefined }, /time_zone reads undefined/],
+      [
+        'another isolation',
+        { isolation: 'READ-COMMITTED' },
+        /isolation reads "READ-COMMITTED" \(string\), not REPEATABLE-READ/
+      ],
+      ['no connection id', { cid: null }, /connection's id could not be read/],
+      [
+        'a SET reply without the in-transaction flag',
+        { serverStatus: 2 },
+        /^No transaction is open on the export's connection: the in-transaction SET's reply status reads 2 \(number\)/
+      ],
+      [
+        'a SET reply without a status',
+        { serverStatus: undefined },
+        /^No transaction is open on the export's connection: the in-transaction SET's reply status reads undefined/
+      ],
+      [
+        'a writable server',
+        { tro: 0, ro: 0, iro: 0 },
+        /^DB_HOST_READ is not a read-only server/
+      ],
+      [
+        'unreadable server flags',
+        { ro: 'maybe', iro: null },
+        /^DB_HOST_READ is not a read-only server/
+      ]
+    ])(
+      'refuses %s, logs the raw values and closes',
+      async (_name, session, message) => {
+        const { pool, connection, statements } = fakePool(CLOCK, session);
+        await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
+          message
+        );
+        await expect(
+          openReadOnlySnapshot(target, () => fakePool(CLOCK, session).pool)
+        ).rejects.toThrow(ReplicaGuardError);
+        const refused = warn.mock.calls
+          .map(([it]) => String(it))
+          .filter((it) => it.startsWith('[READ ONLY SNAPSHOT REFUSED]'));
+        expect(refused.length).toBeGreaterThan(0);
+        expect(refused[0]).toContain('[time_zone ');
+        expect(refused[0]).toContain('[connection ');
+        expect(refused[0]).not.toContain('replica-host');
+        expect(statements[statements.length - 1]).toBe('ROLLBACK');
+        expect(connection.release).toHaveBeenCalled();
+      }
+    );
+
+    it("refuses the export's first query, and every later one, when the connection changed", async () => {
+      const { pool, statements } = fakePool(CLOCK, {}, 43);
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      await expect(
+        snapshot.executor.execute('select 1 as one')
+      ).rejects.toThrow(
+        /connection changed under the transaction: 42 \(number\) at the checks, 43 \(number\) now \[server_status/
+      );
+      await expect(
+        snapshot.executor.execute('select 2 as two')
+      ).rejects.toThrow(ReplicaGuardError);
+      expect(statements).not.toContain('select 1 as one');
+      expect(statements).not.toContain('select 2 as two');
+      await snapshot.close();
+    });
+
+    it('takes the same connection id given as a number and as a string', async () => {
+      const { pool } = fakePool(CLOCK, { cid: 42 }, '42');
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      await expect(
+        snapshot.executor.execute('select 1 as one')
+      ).resolves.toBeDefined();
+    });
+
+    it("refuses a clock it can't read, with the session's values", async () => {
+      const { pool, connection } = fakePool({}, {});
+      await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
+        /^The server's clock could not be read: undefined \[server_status 3 \(number\)\]/
+      );
+      expect(connection.release).toHaveBeenCalled();
+    });
+
+    it('takes innodb_read_only as unknown when it cannot be read', async () => {
+      const { pool } = fakePool(CLOCK, { ro: 1, iro: 'ERROR' });
+      const snapshot = await openReadOnlySnapshot(target, () => pool);
+      expect(snapshot.evidence.innodbReadOnly).toBeNull();
+      const { pool: writable } = fakePool(CLOCK, { ro: 0, iro: 'ERROR' });
+      await expect(
+        openReadOnlySnapshot(target, () => writable)
+      ).rejects.toThrow(/^DB_HOST_READ is not a read-only server/);
+    });
+
+    it('puts the raw values in every refusal, after its own text', async () => {
+      const { pool } = fakePool(CLOCK, { tro: 0, ro: 0, iro: 0 });
+      await expect(openReadOnlySnapshot(target, () => pool)).rejects.toThrow(
+        'DB_HOST_READ is not a read-only server (read_only and innodb_read_only both off): the export runs only on the read replica [server_status 3 (number)] [time_zone "+00:00" (string)] [isolation "REPEATABLE-READ" (string)] [transaction_read_only 0 (number)] [read_only 0 (number)] [innodb_read_only 0 (number)] [connection 42 (number)]'
+      );
+    });
+  });
+});
+
+describe('flag', () => {
+  it.each([
+    [1, true],
+    [0, false],
+    ['1', true],
+    ['0', false],
+    ['ON', true],
+    ['off', false],
+    [true, true],
+    [false, false],
+    [Buffer.from([1]), true],
+    [Buffer.from([0]), false],
+    [Buffer.from('ON'), true],
+    [null, null],
+    [undefined, null],
+    [2, null],
+    ['maybe', null]
+  ])('reads %p as %p', (value, expected) => {
+    expect(flag(value)).toBe(expected);
   });
 });
 
@@ -321,12 +572,12 @@ describe('ReadOnlySnapshotExecutor', () => {
     'set autocommit = 1',
     'commit'
   ])('refuses %s', async (sql) => {
-    const executor = new ReadOnlySnapshotExecutor({} as never);
+    const executor = new ReadOnlySnapshotExecutor({} as never, {} as never);
     await expect(executor.execute(sql)).rejects.toThrow(/only SELECT/);
   });
 
   it('refuses to open a write transaction', async () => {
-    const executor = new ReadOnlySnapshotExecutor({} as never);
+    const executor = new ReadOnlySnapshotExecutor({} as never, {} as never);
     await expect(
       executor.executeNativeQueriesInTransaction(async () => 1)
     ).rejects.toThrow(/write transaction/);
