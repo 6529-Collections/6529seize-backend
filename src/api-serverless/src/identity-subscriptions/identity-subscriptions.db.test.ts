@@ -95,4 +95,27 @@ describe('IdentitySubscriptionsDb', () => {
       { wrappedConnection: connection }
     );
   });
+
+  it('orders subscribers by level, then by identity key, both descending', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new IdentitySubscriptionsDb(
+      () =>
+        ({
+          execute
+        }) as any
+    );
+
+    await repo.findSubscriberIdsAndActionsForTarget({
+      page: 3,
+      page_size: 20,
+      target_id: 'profile-1',
+      target_type: ActivityEventTargetType.IDENTITY
+    });
+
+    const [sql, params] = execute.mock.calls[0];
+    expect(sql.replace(/\s+/g, ' ')).toContain(
+      'order by i.level_raw desc, i.consolidation_key desc limit :limit offset :offset'
+    );
+    expect(params).toMatchObject({ limit: 20, offset: 40 });
+  });
 });
