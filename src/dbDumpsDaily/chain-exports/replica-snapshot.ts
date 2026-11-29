@@ -466,7 +466,7 @@ function checkSession(session: SessionValues): void {
   // The in-transaction SET's reply must show a transaction open where it
   // ran. One that doesn't (the START went to another backend, the
   // transaction ended, or something in between answered the SET itself)
-  // leaves the reads outside the snapshot.
+  // doesn't show the reads are in the snapshot, so the export refuses.
   if (
     typeof session.serverStatus !== 'number' ||
     (session.serverStatus & SERVER_STATUS_IN_TRANS) === 0
@@ -550,7 +550,7 @@ export async function openReadOnlySnapshot(
     );
     // Inside the transaction, on its own connection: a proxy in front of the
     // reader may not keep a SET made before it on the same backend. The
-    // SET's reply says whether a transaction is open where it ran, and the
+    // SET's reply shows whether a transaction is open where it ran, and the
     // session is then read back on that same connection.
     const setReply = (await query(
       connection,
