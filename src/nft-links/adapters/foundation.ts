@@ -1,5 +1,5 @@
 import type { AdapterResult, PlatformAdapter } from './types';
-import { Contract } from 'ethers';
+import { Contract, isError, isHexString } from 'ethers';
 
 import { fetchJsonWithTimeout } from '../lib/http';
 import { normalizeMetadataUri } from '../lib/uri';
@@ -37,11 +37,41 @@ const ERC721_METADATA_ABI = [
 
 const UINT256_MAX = (BigInt(1) << BigInt(256)) - BigInt(1);
 
-type MetadataJson = Record<string, any>;
+type MetadataJson = Record<string, unknown>;
 
-function pick<T>(...vals: Array<T | undefined | null>): T | undefined {
-  for (const v of vals) if (v !== undefined && v !== null) return v;
+function pickString(...vals: unknown[]): string | undefined {
+  for (const value of vals) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
   return undefined;
+}
+
+function mediaUrl(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const normalized = normalizeMetadataUri(pickString(value));
+    if (!normalized) continue;
+    try {
+      const url = new URL(normalized);
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        return normalized;
+      }
+    } catch {
+      // Invalid metadata fields are not usable media sources.
+    }
+  }
+  return undefined;
+}
+
+async function readTokenUri(nft: Contract, tokenId: string) {
+  try {
+    return pickString(await nft.tokenURI(BigInt(tokenId)));
+  } catch (error) {
+    // An unsupported/nonexistent token is distinct from an RPC outage.
+    if (isError(error, 'CALL_EXCEPTION') && isHexString(error.data, true)) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 export class FoundationAdapter implements PlatformAdapter {
@@ -83,14 +113,10 @@ export class FoundationAdapter implements PlatformAdapter {
         .filter((s) => /^\d+$/.test(s));
 
       for (const c of candidates) {
-        try {
-          const uri = await nft.tokenURI(BigInt(c)).catch(() => undefined);
-          if (uri && String(uri).length > 0) {
-            tokenId = String(c);
-            break;
-          }
-        } catch {
-          // ignore
+        const uri = await readTokenUri(nft, c);
+        if (uri) {
+          tokenId = c;
+          break;
         }
       }
     }
@@ -177,41 +203,35 @@ export class FoundationAdapter implements PlatformAdapter {
     }
 
     // Token metadata (only when we have tokenId)
-    let tokenUri: string | undefined;
-    let collectionName: string | undefined;
-    try {
-      [tokenUri, collectionName] = await Promise.all([
-        tokenId
-          ? nft.tokenURI(BigInt(tokenId)).catch(() => undefined)
-          : Promise.resolve(undefined),
-        nft.name().catch(() => undefined)
-      ]);
-    } catch {
-      // ignore
-    }
+    const [tokenUri, collectionName] = await Promise.all([
+      tokenId ? readTokenUri(nft, tokenId) : Promise.resolve(undefined),
+      // Collection naming is optional enrichment, not proof of missing media.
+      nft
+        .name()
+        .then(pickString)
+        .catch(() => undefined)
+    ]);
 
     let meta: MetadataJson | undefined;
     if (tokenUri) {
       const resolvedUri = normalizeMetadataUri(tokenUri);
       if (resolvedUri) {
-        try {
-          meta = await fetchJsonWithTimeout<MetadataJson>(resolvedUri, {
-            timeoutMs
-          });
-        } catch {
-          // ignore
+        const json = await fetchJsonWithTimeout<unknown>(resolvedUri, {
+          timeoutMs
+        });
+        if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+          throw new SyntaxError(
+            'Foundation token metadata must be a JSON object'
+          );
         }
+        meta = json as MetadataJson;
       }
     }
 
-    const title = pick<string>(meta?.name, meta?.title);
-    const description = pick<string>(meta?.description);
-    const imageUrl = normalizeMetadataUri(
-      pick<string>(meta?.image, meta?.image_url, meta?.imageUrl)
-    );
-    const animationUrl = normalizeMetadataUri(
-      pick<string>(meta?.animation_url, meta?.animationUrl)
-    );
+    const title = pickString(meta?.name, meta?.title);
+    const description = pickString(meta?.description);
+    const imageUrl = mediaUrl(meta?.image, meta?.image_url, meta?.imageUrl);
+    const animationUrl = mediaUrl(meta?.animation_url, meta?.animationUrl);
 
     const patch: any = {
       chain,
@@ -250,7 +270,8 @@ export class FoundationAdapter implements PlatformAdapter {
     };
 
     return {
-      patch
+      patch,
+      skipOpenGraph: true
     };
   }
   private getFoundationMarketAddress() {
