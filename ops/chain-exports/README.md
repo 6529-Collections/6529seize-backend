@@ -12,8 +12,8 @@ a job the function knows, or it fails. Each export:
 - reads in one `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`, sets
   the session to UTC inside it, and records the server's clock at the
   snapshot (`snapshot_at`). It refuses, logging the session's raw values as
-  `[READ ONLY SNAPSHOT REFUSED]`, when the reply to that SET shows no open
-  transaction, the session's time zone doesn't read `+00:00`, its isolation
+  `[READ ONLY SNAPSHOT REFUSED]`, when the reply to that SET doesn't show an
+  open transaction, the session's time zone doesn't read `+00:00`, its isolation
   doesn't read `REPEATABLE-READ`, the connection's id could not be read, the
   server's clock could not be read, or the connection changed before the
   first read;
