@@ -27,6 +27,8 @@ jest.mock('@/api/seize-settings', () => ({
   })
 }));
 
+const CONTRACT = '0x52908400098527886E0F7030069857D2E4169EE7';
+
 const getTdhForAddressMock = getTdhForAddress as jest.MockedFunction<
   typeof getTdhForAddress
 >;
@@ -41,14 +43,14 @@ describe('validateRememe', () => {
 
   it('returns an invalid response when token metadata fetch fails', async () => {
     mockGetContractMetadata.mockResolvedValue({
-      address: '0xcontract',
+      address: CONTRACT,
       contractDeployer: '0xdeployer'
     });
     mockGetNftMetadata.mockRejectedValue(new Error('metadata unavailable'));
 
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: ['1'],
         references: [1]
       }
@@ -60,7 +62,7 @@ describe('validateRememe', () => {
     expect(req.validatedBody).toEqual({
       valid: false,
       contract: {
-        address: '0xcontract',
+        address: CONTRACT,
         contractDeployer: '0xdeployer'
       },
       nfts: [
@@ -88,7 +90,7 @@ describe('validateRememe', () => {
 
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: ['1'],
         references: [1]
       }
@@ -97,7 +99,7 @@ describe('validateRememe', () => {
     await validateRememe(req, {}, jest.fn());
 
     expect(req.validatedBody.contract).toEqual({
-      address: '0xcontract',
+      address: CONTRACT,
       contractDeployer: '0xdeployer',
       tokenType: 'ERC721'
     });

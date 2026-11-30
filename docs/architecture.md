@@ -1642,9 +1642,11 @@ picker.
 HTTP 400 before any provider call. Its one-minute request cache is keyed only
 by the validated network, lowercase contract and owner, and page key, so
 unrelated query parameters share an entry. `POST /alchemy-proxy/token-metadata`
-keys its cache by the resolved network rather than the chain name. Provider
-failures on these three routes return HTTP 502 with a fixed message; provider
-error text is logged, not returned.
+keys its cache by the resolved network and checksummed addresses rather than
+the chain name or address casing. Each provider call on these three routes is
+cancelled after 15 seconds, retries and Retry-After waits included. Provider
+failures on these three routes return HTTP 502 with a fixed message; a
+sanitized summary of the provider error is logged, not returned.
 
 `POST /alchemy-proxy/contracts` accepts up to 50 Ethereum contract addresses
 and deduplicates case variants before lookup. It returns `{ contracts: [...] }`

@@ -12,6 +12,7 @@ jest.mock('@/api/request-cache', () => ({
 }));
 
 const ADDRESS = '0x0000000000000000000000000000000000000001';
+const BUDGET = { signal: expect.any(AbortSignal) };
 const mockBatch = jest.fn();
 const mockOwnerNfts = jest.fn();
 let server: Server;
@@ -79,9 +80,10 @@ describe('POST /token-metadata', () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ tokens: [{ id: 1 }] });
-    expect(mockBatch).toHaveBeenCalledWith([
-      { contractAddress: ADDRESS, tokenId: '7' }
-    ]);
+    expect(mockBatch).toHaveBeenCalledWith(
+      [{ contractAddress: ADDRESS, tokenId: '7' }],
+      BUDGET
+    );
   });
 
   it('accepts an address with token ids', async () => {
@@ -90,10 +92,25 @@ describe('POST /token-metadata', () => {
       tokenIds: ['1', 2]
     });
     expect(response.status).toBe(200);
-    expect(mockBatch).toHaveBeenCalledWith([
-      { contractAddress: ADDRESS, tokenId: '1' },
-      { contractAddress: ADDRESS, tokenId: '2' }
-    ]);
+    expect(mockBatch).toHaveBeenCalledWith(
+      [
+        { contractAddress: ADDRESS, tokenId: '1' },
+        { contractAddress: ADDRESS, tokenId: '2' }
+      ],
+      BUDGET
+    );
+  });
+
+  it('looks up token contracts by canonical checksum in any casing', async () => {
+    const checksummed = '0x52908400098527886E0F7030069857D2E4169EE7';
+    const response = await postTokenMetadata({
+      tokens: [{ contract: checksummed.toLowerCase(), tokenId: '7' }]
+    });
+    expect(response.status).toBe(200);
+    expect(mockBatch).toHaveBeenCalledWith(
+      [{ contractAddress: checksummed, tokenId: '7' }],
+      BUDGET
+    );
   });
 
   it('looks up the canonical checksum for an address in any casing', async () => {
@@ -103,9 +120,10 @@ describe('POST /token-metadata', () => {
     for (const address of [wrongChecksum, checksummed.toLowerCase()]) {
       const response = await postTokenMetadata({ address, tokenIds: ['1'] });
       expect(response.status).toBe(200);
-      expect(mockBatch).toHaveBeenLastCalledWith([
-        { contractAddress: checksummed, tokenId: '1' }
-      ]);
+      expect(mockBatch).toHaveBeenLastCalledWith(
+        [{ contractAddress: checksummed, tokenId: '1' }],
+        BUDGET
+      );
     }
   });
 
@@ -170,10 +188,11 @@ describe('GET /owner-nfts', () => {
       `${baseUrl}/owner-nfts?chainId=1&contract=${ADDRESS}&owner=${ADDRESS}`
     );
     expect(response.status).toBe(200);
-    expect(mockOwnerNfts).toHaveBeenCalledWith(ADDRESS, {
-      contractAddresses: [ADDRESS],
-      pageKey: undefined
-    });
+    expect(mockOwnerNfts).toHaveBeenCalledWith(
+      ADDRESS,
+      { contractAddresses: [ADDRESS], pageKey: undefined },
+      BUDGET
+    );
   });
 
   it.each([

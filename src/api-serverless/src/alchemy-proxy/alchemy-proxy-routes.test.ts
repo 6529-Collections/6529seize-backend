@@ -14,7 +14,7 @@ import { asyncRouter } from '@/api/async.router';
 import { getAlchemyInstance } from '@/alchemy';
 import { cacheRequest } from '@/api/request-cache';
 import { CustomApiCompliantException } from '@/exceptions';
-import '@/api/alchemy-proxy/alchemy-proxy.routes';
+import { ALCHEMY_PROXY_LOOKUP_BUDGET_MS } from '@/api/alchemy-proxy/alchemy-proxy.routes';
 
 const mockRouter = jest.mocked(asyncRouter).mock.results[0].value;
 const mockGetContractMetadata = jest.fn();
@@ -123,7 +123,9 @@ describe('retained contract-address fallback', () => {
     };
     mockGetContractMetadata.mockResolvedValue(metadata);
     const res = await request('/contract', { address: ADDRESS });
-    expect(mockGetContractMetadata).toHaveBeenCalledWith(ADDRESS);
+    expect(mockGetContractMetadata).toHaveBeenCalledWith(ADDRESS, {
+      signal: expect.any(AbortSignal)
+    });
     expect(res.json).toHaveBeenCalledWith({ ...metadata, _checksum: ADDRESS });
   });
 
@@ -140,6 +142,33 @@ describe('retained contract-address fallback', () => {
     mockGetContractMetadata.mockRejectedValue({ status: 404 });
     const res = await request('/contract', { address: ADDRESS });
     expect(res.json).toHaveBeenCalledWith(null);
+  });
+
+  it('bounds each provider call with an abort budget', async () => {
+    expect(ALCHEMY_PROXY_LOOKUP_BUDGET_MS).toBeLessThanOrEqual(15_000);
+    let signal: AbortSignal | undefined;
+    mockGetContractMetadata.mockImplementation(
+      (_address: string, request: { signal: AbortSignal }) => {
+        signal = request.signal;
+        return new Promise((_resolve, reject) =>
+          request.signal.addEventListener('abort', () =>
+            reject(new Error('canceled'))
+          )
+        );
+      }
+    );
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const pending = request('/contract', { address: ADDRESS });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(signal?.aborted).toBe(false);
+      jest.advanceTimersByTime(ALCHEMY_PROXY_LOOKUP_BUDGET_MS);
+      const res = await pending;
+      expect(signal?.aborted).toBe(true);
+      expect(res.status).toHaveBeenCalledWith(502);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('answers a generic 502 without the provider error text', async () => {
@@ -164,7 +193,9 @@ describe('retained contract-address fallback', () => {
         _checksum: CHECKSUMMED
       });
     }
-    expect(mockGetContractMetadata).toHaveBeenCalledWith(CHECKSUMMED);
+    expect(mockGetContractMetadata).toHaveBeenCalledWith(CHECKSUMMED, {
+      signal: expect.any(AbortSignal)
+    });
   });
 
   it('keys the cache on the validated lookup only', async () => {

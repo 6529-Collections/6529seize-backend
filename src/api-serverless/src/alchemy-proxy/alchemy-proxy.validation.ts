@@ -2,16 +2,18 @@ import { createHash } from 'node:crypto';
 import { ethers } from 'ethers';
 import * as Joi from 'joi';
 import { Network } from '@/ethereum-rpc/ethereum-rpc-network';
+import { ETH_ADDRESS_PATTERN, TOKEN_ID_PATTERN } from '@/api/nft-identifiers';
 
 /** Same bound as the web app's own token metadata route. */
 export const MAX_TOKENS_PER_REQUEST = 100;
 
-const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 const ENS_NAME_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i;
-// Decimal (up to uint256) or hex token ids, as accepted by the provider.
-const TOKEN_ID_PATTERN = /^(\d{1,78}|0x[0-9a-fA-F]{1,64})$/;
 
-const addressSchema = Joi.string().pattern(ADDRESS_PATTERN);
+const addressSchema = Joi.string().pattern(ETH_ADDRESS_PATTERN);
+/** An address rewritten to its canonical checksum, whatever its casing. */
+const checksummedAddressSchema = addressSchema.custom((value: string) =>
+  ethers.getAddress(value.toLowerCase())
+);
 const chainSchema = Joi.string().max(32).default('ethereum');
 const tokenIdSchema = Joi.alternatives()
   .try(
@@ -153,7 +155,7 @@ export interface TokenMetadataRequest {
 }
 
 export const tokenMetadataRequestSchema = Joi.object<TokenMetadataRequest>({
-  address: addressSchema.optional(),
+  address: checksummedAddressSchema.optional(),
   tokenIds: Joi.array()
     .items(tokenIdSchema.required())
     .max(MAX_TOKENS_PER_REQUEST)
@@ -161,7 +163,7 @@ export const tokenMetadataRequestSchema = Joi.object<TokenMetadataRequest>({
   tokens: Joi.array()
     .items(
       Joi.object({
-        contract: addressSchema.required(),
+        contract: checksummedAddressSchema.required(),
         tokenId: tokenIdSchema.required()
       })
     )
@@ -175,7 +177,8 @@ export const tokenMetadataRequestSchema = Joi.object<TokenMetadataRequest>({
 /**
  * A fixed-length cache key for a validated token metadata request. Only the
  * fields the handler reads contribute, so unrelated body fields do not
- * produce distinct entries.
+ * produce distinct entries, and validation has already checksummed the
+ * addresses, so their casing does not either.
  */
 export function tokenMetadataCacheKey(
   request: TokenMetadataRequest | undefined

@@ -304,13 +304,17 @@ async function postNftRest<T>(
   network: Network,
   apiKey: string,
   path: string,
-  body: unknown
+  body: unknown,
+  { signal }: AlchemyRequestOptions = {}
 ): Promise<T> {
   try {
     const response = await http.post<T>(
       `${getNftApiBaseUrl(network, apiKey)}/${path}`,
       body,
-      { headers: { 'Content-Type': 'application/json' } }
+      {
+        headers: { 'Content-Type': 'application/json' },
+        ...(signal ? { signal } : {})
+      }
     );
     return response.data;
   } catch (e) {
@@ -401,26 +405,30 @@ class AlchemyNftClient {
 
   async getNftsForOwner(
     owner: string,
-    options?: Record<string, unknown>
+    options?: Record<string, unknown>,
+    request?: AlchemyRequestOptions
   ): Promise<Record<string, any>> {
     return await getNftRest<Record<string, any>>(
       this.http,
       this.network,
       this.apiKey,
       'getNFTsForOwner',
-      { owner, ...options }
+      { owner, ...options },
+      request
     );
   }
 
   async getNftMetadataBatch(
-    tokens: { contractAddress: string; tokenId: string }[]
+    tokens: { contractAddress: string; tokenId: string }[],
+    request?: AlchemyRequestOptions
   ): Promise<{ nfts: Nft[] }> {
     return await postNftRest<{ nfts: Nft[] }>(
       this.http,
       this.network,
       this.apiKey,
       'getNFTMetadataBatch',
-      { tokens }
+      { tokens },
+      request
     );
   }
 }

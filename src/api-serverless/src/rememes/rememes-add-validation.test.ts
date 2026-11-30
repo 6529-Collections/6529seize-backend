@@ -42,13 +42,14 @@ jest.mock('@/api/wallet-signatures/structured-wallet-signatures', () => ({
 }));
 
 const ADDRESS = '0x0000000000000000000000000000000000000001';
+const CONTRACT = '0x52908400098527886E0F7030069857D2E4169EE7';
 
 function addBody(tokenIds: string[] = ['1']) {
   return {
     address: ADDRESS,
     signature: '0xsig',
     signature_message: 'message',
-    rememe: { contract: '0xcontract', token_ids: tokenIds, references: [1] }
+    rememe: { contract: CONTRACT, token_ids: tokenIds, references: [1] }
   };
 }
 
@@ -63,7 +64,7 @@ async function runAdd(body: unknown) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockGetContractMetadata.mockResolvedValue({
-    address: '0xcontract',
+    address: CONTRACT,
     contractDeployer: '0xdeployer'
   });
   mockGetNftMetadata.mockResolvedValue({ tokenId: '1' });
@@ -130,7 +131,7 @@ describe('validateRememeAdd', () => {
     });
     mockGetContractMetadata.mockImplementation(async () => {
       order.push('contract');
-      return { address: '0xcontract', contractDeployer: '0xdeployer' };
+      return { address: CONTRACT, contractDeployer: '0xdeployer' };
     });
 
     expect((await runAdd(addBody())).valid).toBe(true);
@@ -141,7 +142,7 @@ describe('validateRememeAdd', () => {
     jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
     jest.mocked(getTdhForAddress).mockResolvedValue(1);
     mockGetContractMetadata.mockResolvedValue({
-      address: '0xcontract',
+      address: CONTRACT,
       contractDeployer: ADDRESS.toUpperCase().replace('0X', '0x')
     });
 
@@ -165,6 +166,109 @@ describe('validateRememeAdd', () => {
     expect(mockGetNftMetadata).not.toHaveBeenCalled();
   });
 
+  it('looks a token with an error up once more with a provider refresh', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockImplementation(
+      async (_contract, tokenId, options) =>
+        options?.refreshCache
+          ? { tokenId, raw: { metadata: { name: 'fresh' } } }
+          : { tokenId, raw: { error: 'Token metadata unavailable' } }
+    );
+
+    const result = await runAdd(addBody(['1', '2']));
+
+    expect(result.valid).toBe(true);
+    expect(result.nfts.map((nft: any) => nft.raw.metadata.name)).toEqual([
+      'fresh',
+      'fresh'
+    ]);
+    const refreshed = mockGetNftMetadata.mock.calls
+      .filter(([, , options]) => options?.refreshCache === true)
+      .map(([, id]) => id)
+      .sort((a, b) => a.localeCompare(b));
+    expect(refreshed).toEqual(['1', '2']);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(4);
+  });
+
+  it('refreshes only tokens that came back with an error', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockImplementation(
+      async (_contract, tokenId, options) =>
+        tokenId === '2' && !options?.refreshCache
+          ? { tokenId, raw: { error: 'Token metadata unavailable' } }
+          : { tokenId, raw: { metadata: {} } }
+    );
+
+    const result = await runAdd(addBody(['1', '2', '3']));
+
+    expect(result.valid).toBe(true);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(4);
+    expect(mockGetNftMetadata).toHaveBeenCalledWith(
+      CONTRACT,
+      '2',
+      { refreshCache: true },
+      { signal: expect.any(AbortSignal) }
+    );
+  });
+
+  it('refreshes a token whose first lookup failed, at most once', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockRejectedValue(new Error('unavailable'));
+
+    const result = await runAdd(addBody(['1']));
+
+    expect(result.valid).toBe(false);
+    expect(result.nfts).toEqual([
+      { metadataError: 'Error fetching metadata for token_id 1: unavailable' }
+    ]);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the provider answer when the refresh fails', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockImplementation(
+      async (_contract, tokenId, options) => {
+        if (options?.refreshCache) throw new Error('refresh failed');
+        return { tokenId, raw: { error: 'Token does not exist' } };
+      }
+    );
+
+    const result = await runAdd(addBody(['1']));
+
+    expect(result.valid).toBe(false);
+    expect(result.nfts).toEqual([
+      { tokenId: '1', raw: { error: 'Token does not exist' } }
+    ]);
+  });
+
+  it('does not refresh a token that is already a rememe', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => ({
+      tokenId
+    }));
+    jest.mocked(rememeExists).mockResolvedValue(true);
+
+    const result = await runAdd(addBody(['1']));
+
+    expect(result.valid).toBe(false);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers repeated spellings of a token in place, looked up once', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => ({
+      tokenId,
+      raw: { metadata: {} }
+    }));
+
+    const result = await runAdd(addBody(['1', '01', '0x1']));
+
+    expect(result.valid).toBe(true);
+    expect(result.nfts.map((nft: any) => nft.tokenId)).toEqual(['1', '1', '1']);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadata.mock.calls[0][1]).toBe('1');
+  });
+
   it('answers an empty body without provider lookups', async () => {
     expect((await runAdd(undefined)).valid).toBe(false);
     expect(mockGetContractMetadata).not.toHaveBeenCalled();
@@ -175,7 +279,7 @@ describe('validateRememe token id bound', () => {
   it('rejects more than the maximum token ids without provider lookups', async () => {
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: Array.from({ length: MAX_REMEME_TOKEN_IDS + 1 }, (_, i) =>
           String(i)
         ),
@@ -190,7 +294,7 @@ describe('validateRememe token id bound', () => {
   it('accepts the maximum number of token ids', async () => {
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: Array.from({ length: MAX_REMEME_TOKEN_IDS }, (_, i) =>
           String(i)
         ),
@@ -206,32 +310,94 @@ describe('validateRememe token id bound', () => {
 describe('validateRememe token lookups', () => {
   async function runValidate(tokenIds: string[]) {
     const req: any = {
-      body: { contract: '0xcontract', token_ids: tokenIds, references: [1] }
+      body: { contract: CONTRACT, token_ids: tokenIds, references: [1] }
     };
     await validateRememe(req, {}, jest.fn());
     return req.validatedBody;
   }
 
-  it('looks up each repeated token id once, in first-seen order', async () => {
+  it('looks up each token once and answers every id in its place', async () => {
     mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => ({
       tokenId
     }));
 
-    const result = await runValidate(['2', '1', '2', '1', '3']);
+    const result = await runValidate(['2', '1', '2', '01', '3', '0x1']);
 
-    expect(result.nfts.map((nft: any) => nft.tokenId)).toEqual(['2', '1', '3']);
-    expect(mockGetNftMetadata).toHaveBeenCalledTimes(3);
+    expect(result.nfts.map((nft: any) => nft.tokenId)).toEqual([
+      '2',
+      '1',
+      '2',
+      '1',
+      '3',
+      '1'
+    ]);
+    expect(mockGetNftMetadata.mock.calls.map(([, id]) => id)).toEqual([
+      '2',
+      '1',
+      '3'
+    ]);
     expect(rememeExists).toHaveBeenCalledTimes(3);
   });
 
-  it('never refreshes the provider cache', async () => {
-    await runValidate(['1']);
-    expect(mockGetNftMetadata).toHaveBeenCalledWith(
-      '0xcontract',
-      '1',
-      undefined,
-      { signal: expect.any(AbortSignal) }
-    );
+  it('checks existing rememes under the canonical token id', async () => {
+    mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => ({
+      tokenId
+    }));
+    jest
+      .mocked(rememeExists)
+      .mockImplementation(async (_contract, tokenId) => tokenId === '1');
+
+    const result = await runValidate(['0x01']);
+
+    expect(rememeExists).toHaveBeenCalledWith(CONTRACT, '1');
+    expect(result.valid).toBe(false);
+    expect(result.nfts[0].raw.error).toBe('Rememe already exists');
+  });
+
+  it.each([
+    [{ contract: 'memes.eth' }],
+    [{ contract: `${CONTRACT}:1` }],
+    [{ token_ids: ['1:2'] }],
+    [{ token_ids: ['-1'] }],
+    [{ token_ids: [' 1'] }],
+    [{ token_ids: ['0X1'] }],
+    [{ token_ids: [`0x${'f'.repeat(65)}`] }],
+    [
+      {
+        token_ids: [
+          '115792089237316195423570985008687907853269984665640564039457584007913129639936'
+        ]
+      }
+    ]
+  ])('refuses %j before any lookup', async (override) => {
+    const req: any = {
+      body: {
+        contract: CONTRACT,
+        token_ids: ['1'],
+        references: [1],
+        ...override
+      }
+    };
+    await validateRememe(req, {}, jest.fn());
+    expect(req.validatedBody.valid).toBe(false);
+    expect(req.validatedBody.error).toEqual(expect.any(String));
+    expect(mockGetContractMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+  });
+
+  it('never refreshes the provider cache, even for a token with an error', async () => {
+    mockGetNftMetadata.mockResolvedValue({
+      tokenId: '1',
+      raw: { error: 'Token metadata unavailable' }
+    });
+
+    const result = await runValidate(['1']);
+
+    expect(result.valid).toBe(false);
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadata).toHaveBeenCalledWith(CONTRACT, '1', undefined, {
+      signal: expect.any(AbortSignal)
+    });
   });
 
   it('runs at most a few token lookups at once', async () => {

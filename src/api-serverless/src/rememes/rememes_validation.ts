@@ -11,6 +11,11 @@ import {
   isStructuredSignaturesRequired,
   verifyStructuredWalletSignature
 } from '@/api/wallet-signatures/structured-wallet-signatures';
+import {
+  canonicalTokenId,
+  ETH_ADDRESS_PATTERN,
+  TOKEN_ID_PATTERN
+} from '@/api/nft-identifiers';
 import { RememeProviderLookups } from './rememe-provider-lookups';
 
 /** Each token id costs provider lookups, so one request is bounded. */
@@ -25,10 +30,21 @@ function rejection(error: string): RememeRejection {
   return { valid: false, error };
 }
 
+/**
+ * A token id as sent: decimal or 0x hex within uint256. Validation keeps
+ * the value as sent (the wallet signature covers it); lookups use its
+ * canonical form.
+ */
+const tokenIdSchema = Joi.string()
+  .pattern(TOKEN_ID_PATTERN)
+  .custom((value: string, helpers) =>
+    canonicalTokenId(value) === null ? helpers.error('any.invalid') : value
+  );
+
 const rememeSchema = Joi.object({
-  contract: Joi.string().max(100).required(),
+  contract: Joi.string().pattern(ETH_ADDRESS_PATTERN).required(),
   token_ids: Joi.array()
-    .items(Joi.string().max(100))
+    .items(tokenIdSchema)
     .max(MAX_REMEME_TOKEN_IDS)
     .required(),
   references: Joi.array()
@@ -45,7 +61,9 @@ const rememeAddSchema = Joi.object({
 });
 
 export async function validateRememe(req: any, res: any, next: any) {
-  const validation = await validateRememeBody(req.body);
+  // Lookup budgets count from the request's arrival.
+  const startedAt = Date.now();
+  const validation = await validateRememeBody(req.body, { startedAt });
   req.validatedBody = validation;
   next();
 }
@@ -55,11 +73,15 @@ export async function validateRememe(req: any, res: any, next: any) {
  * lookup, so only signed submissions reach the metadata provider.
  */
 export async function validateRememeAdd(req: any, res: any, next: any) {
-  req.validatedBody = await validateRememeAddBody(req.body);
+  const startedAt = Date.now();
+  req.validatedBody = await validateRememeAddBody(req.body, startedAt);
   next();
 }
 
-async function validateRememeAddBody(body: any): Promise<any> {
+async function validateRememeAddBody(
+  body: any,
+  startedAt: number
+): Promise<any> {
   if (!body?.rememe) {
     return { valid: false, error: 'Empty request body' };
   }
@@ -81,7 +103,7 @@ async function validateRememeAddBody(body: any): Promise<any> {
   }
   // Provider lookups start only after the signature check, and the
   // contract deployer is looked up only for a signer without enough TDH.
-  const lookups = new RememeProviderLookups();
+  const lookups = new RememeProviderLookups({ startedAt });
   const submitter = await checkSubmitter(
     value.address,
     value.rememe.contract,
@@ -90,11 +112,13 @@ async function validateRememeAddBody(body: any): Promise<any> {
   if (!submitter.eligible) {
     return submitter.rejection;
   }
-  const rememeValidation = await validateRememeBody(
-    body.rememe,
+  // What is added is stored: tokens with an error are looked up once more
+  // with a provider metadata refresh.
+  const rememeValidation = await validateRememeBody(body.rememe, {
     lookups,
-    submitter.contract
-  );
+    knownContract: submitter.contract,
+    refreshOnError: true
+  });
   if (!rememeValidation.valid) {
     return rememeValidation;
   }
@@ -142,10 +166,23 @@ async function fetchContract(
   }
 }
 
+interface RememeBodyValidation {
+  startedAt?: number;
+  lookups?: RememeProviderLookups;
+  /** The contract record a deployer check already fetched. */
+  knownContract?: NftContract;
+  /** Look tokens with an error up once more, refreshing the provider. */
+  refreshOnError?: boolean;
+}
+
 async function validateRememeBody(
   body: any,
-  lookups?: RememeProviderLookups,
-  knownContract?: NftContract
+  {
+    startedAt,
+    lookups,
+    knownContract,
+    refreshOnError = false
+  }: RememeBodyValidation = {}
 ) {
   if (!body) {
     return {
@@ -168,7 +205,7 @@ async function validateRememeBody(
       error: error
     };
   }
-  const providerLookups = lookups ?? new RememeProviderLookups();
+  const providerLookups = lookups ?? new RememeProviderLookups({ startedAt });
   // /add passes the contract record its deployer check already fetched, so
   // a request never looks the contract up twice.
   const myContract =
@@ -178,8 +215,9 @@ async function validateRememeBody(
   }
   const myNfts = await lookupTokens(
     value.contract,
-    uniqueTokenIds(value.token_ids),
-    providerLookups
+    value.token_ids,
+    providerLookups,
+    refreshOnError
   );
   return {
     valid: !myNfts.some((n: any) => n.raw?.error || n.metadataError),
@@ -191,36 +229,76 @@ async function validateRememeBody(
   };
 }
 
-/** Repeated token ids are looked up and reported once, in first-seen order. */
-function uniqueTokenIds(tokenIds: string[]): string[] {
-  return Array.from(new Set(tokenIds));
-}
-
+/**
+ * One result per token id as sent, in the same order: ids naming the same
+ * token ("1", "01", "0x1") share one lookup and one result.
+ */
 async function lookupTokens(
   contract: string,
   tokenIds: string[],
-  lookups: RememeProviderLookups
+  lookups: RememeProviderLookups,
+  refreshOnError: boolean
 ): Promise<Nft[]> {
-  // lookupToken answers every failure itself, so every index is filled; an
+  // Validation admitted only ids with a canonical form.
+  const canonicalIds = tokenIds.map((id) => canonicalTokenId(id) ?? id);
+  const uniqueIds = Array.from(new Set(canonicalIds));
+  // lookupToken answers every failure itself, so every id gets a result; an
   // unexpected rejection would be rethrown by forEachConcurrent, not skipped.
-  const nfts: Nft[] = [];
+  const results = new Map<string, Nft>();
   await forEachConcurrent(
-    tokenIds.keys(),
-    async (index) => {
-      nfts[index] = await lookupToken(contract, tokenIds[index], lookups);
+    uniqueIds,
+    async (tokenId) => {
+      results.set(
+        tokenId,
+        await lookupToken(contract, tokenId, lookups, refreshOnError)
+      );
     },
     { concurrency: REMEME_LOOKUP_CONCURRENCY }
   );
-  return nfts;
+  return canonicalIds.map((tokenId) => results.get(tokenId) as Nft);
+}
+
+function lookupFailure(tokenId: string, error: any): Nft {
+  return {
+    metadataError: `Error fetching metadata for token_id ${tokenId}: ${error?.message}`
+  };
+}
+
+function hasLookupError(nft: Nft): boolean {
+  return Boolean(nft.metadataError || nft.raw?.error);
+}
+
+async function fetchNft(
+  contract: string,
+  tokenId: string,
+  lookups: RememeProviderLookups,
+  refresh: boolean
+): Promise<Nft> {
+  try {
+    return await lookups.nftMetadata(contract, tokenId, { refresh });
+  } catch (e: any) {
+    return lookupFailure(tokenId, e);
+  }
 }
 
 async function lookupToken(
   contract: string,
   tokenId: string,
-  lookups: RememeProviderLookups
+  lookups: RememeProviderLookups,
+  refreshOnError: boolean
 ): Promise<Nft> {
+  let nftMeta = await fetchNft(contract, tokenId, lookups, false);
+  if (refreshOnError && hasLookupError(nftMeta)) {
+    const refreshed = await fetchNft(contract, tokenId, lookups, true);
+    // A refresh that could not be made keeps the provider's first answer.
+    if (!refreshed.metadataError || nftMeta.metadataError) {
+      nftMeta = refreshed;
+    }
+  }
+  if (nftMeta.metadataError) {
+    return nftMeta;
+  }
   try {
-    const nftMeta = await lookups.nftMetadata(contract, tokenId);
     const exists = await rememeExists(contract, tokenId);
     if (exists) {
       nftMeta.raw = nftMeta.raw ?? {};
@@ -228,9 +306,7 @@ async function lookupToken(
     }
     return nftMeta;
   } catch (e: any) {
-    return {
-      metadataError: `Error fetching metadata for token_id ${tokenId}: ${e.message}`
-    };
+    return lookupFailure(tokenId, e);
   }
 }
 
