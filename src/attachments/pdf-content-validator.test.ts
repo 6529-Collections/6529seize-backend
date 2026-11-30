@@ -3,6 +3,7 @@ import { PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 import {
   MAX_PDF_INFLATED_STREAM_BYTES,
   MAX_PDF_INFLATED_TOTAL_BYTES,
+  MAX_PDF_XREF_ENTRIES,
   PdfContentViolationError,
   validatePdfContent
 } from '@/attachments/pdf-content-validator';
@@ -268,7 +269,76 @@ describe('validatePdfContent decompression budget', () => {
       'PDF object stream could not be decompressed safely'
     );
   });
+});
 
+describe('cross-reference stream entries', () => {
+  const MISMATCH =
+    'PDF cross-reference stream does not match its declared entries';
+
+  function xrefStream(dict: string, data: Buffer, compress = true): RawObject {
+    return {
+      dict: `<< /Type /XRef ${dict}${compress ? ' /Filter /FlateDecode' : ''} >>`,
+      stream: compress ? deflateSync(data) : data
+    };
+  }
+
+  it.each([
+    ['compressed', true],
+    ['uncompressed', false]
+  ])(
+    'refuses millions of entries declared over no data (%s) before pdf-lib reads them',
+    async (_name, compress) => {
+      await expectRefusedBeforeParsing(
+        buildPdf([
+          xrefStream('/Size 10000000 /W [1 2 1]', Buffer.alloc(0), compress)
+        ]),
+        MISMATCH
+      );
+    }
+  );
+
+  it.each([
+    ['a field wider than 8 bytes', '/Size 1 /W [1 9 0]'],
+    ['no field width at all', '/Size 1 /W [0 0 0]'],
+    ['two field widths', '/Size 1 /W [1 2]'],
+    ['a negative width', '/Size 1 /W [1 -2 1]'],
+    ['no field widths', '/Size 1'],
+    ['no entry count', '/W [1 2 1]'],
+    ['an odd /Index', '/Index [0 1 5] /W [1 2 1]'],
+    ['more /Index entries than data', '/Index [0 2 100 3] /W [1 2 1]']
+  ])('refuses %s', async (_name, dict) => {
+    await expectRefusedBeforeParsing(
+      buildPdf([xrefStream(dict, Buffer.alloc(16))]),
+      MISMATCH
+    );
+  });
+
+  it('accepts entries that fit the decoded data', async () => {
+    // Five entries of four bytes: free object 0 and four objects in use.
+    const data = Buffer.alloc(20);
+    for (let entry = 1; entry < 5; entry++) data[entry * 4] = 1;
+    data[0] = 0;
+    await expect(
+      validatePdfContent(
+        buildPdf([xrefStream('/Size 5 /Index [0 2 2 3] /W [1 2 1]', data)])
+      )
+    ).resolves.toMatchObject({ pageCount: 1 });
+  });
+
+  it('caps the entries the whole document may declare', async () => {
+    const half = Math.floor(MAX_PDF_XREF_ENTRIES / 2) + 1;
+    // One byte per entry: about 250 KB each, compressed to a few hundred bytes.
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        xrefStream(`/Size ${half} /W [1 0 0]`, Buffer.alloc(half)),
+        xrefStream(`/Size ${half} /W [1 0 0]`, Buffer.alloc(half))
+      ]),
+      'PDF cross-reference streams exceed the validation limit'
+    );
+  });
+});
+
+describe('validatePdfContent stream scope', () => {
   it('does not inflate or count large compressed images', async () => {
     const document = await PDFDocument.create();
     const page = document.addPage([100, 100]);

@@ -124,7 +124,9 @@ Processing retries:
 
 - a processing claim older than the processor's 900-second timeout plus a
   10-second margin belongs to an invocation that ran out of memory or time; a
-  later delivery takes it back with a conditional update, so only one wins
+  delivery up to the second takes it back with a conditional update, so only
+  one wins, and from the third delivery on such a claim fails the attachment,
+  so a file that crashes the processor twice is not processed again
 - a delivery that finds a younger claim is retried later rather than dropped;
   the very last delivery, which SQS does not retry, waits up to two minutes for
   a claim that is about to pass that age

@@ -369,7 +369,7 @@ describe('AttachmentsProcessingService deliveries', () => {
       notifier.notifyStatusTransition.mock.calls.map(
         ([update]: [Row]) => update.status
       );
-    return { row, db, uploader, download, deliver, notified };
+    return { row, db, uploader, notifier, download, deliver, notified };
   }
 
   it('claims a verifying attachment and publishes it', async () => {
@@ -415,7 +415,7 @@ describe('AttachmentsProcessingService deliveries', () => {
     expect(h.row.status).toBe(AttachmentStatus.READY);
   });
 
-  it.each([9, 10])(
+  it.each([3, 9, 10])(
     'fails an abandoned claim on delivery %i of 10 without processing it again',
     async (receiveCount) => {
       const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
@@ -521,9 +521,37 @@ describe('AttachmentsProcessingService deliveries', () => {
   });
 
   it('follows the deployed retry limit', async () => {
-    process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = '5';
+    // With three deliveries, the second is already one of the last two.
+    process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = '3';
     const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
-    await h.deliver(4);
+    await h.deliver(2);
     expect(h.row.status).toBe(AttachmentStatus.FAILED);
+  });
+
+  it('keeps READY when the ready write committed but its call failed', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    const lost = new Error('connection lost after commit');
+    h.db.updateAttachment.mockImplementationOnce(
+      async ({ patch }: { patch: Record<string, unknown> }) => {
+        Object.assign(h.row, patch);
+        throw lost;
+      }
+    );
+    await expect(h.deliver(10)).rejects.toBe(lost);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+    expect(h.row.verdict).toBe('VALIDATED_FOR_PUBLIC_IPFS');
+    expect(h.notified()).toEqual([AttachmentStatus.PROCESSING]);
+  });
+
+  it('keeps READY when only the ready notification failed', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    const unavailable = new Error('notification unavailable');
+    h.notifier.notifyStatusTransition.mockImplementation(
+      async (update: Row) => {
+        if (update.status === AttachmentStatus.READY) throw unavailable;
+      }
+    );
+    await expect(h.deliver(1)).rejects.toBe(unavailable);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
   });
 });

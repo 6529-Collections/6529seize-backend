@@ -1222,33 +1222,46 @@ describe('image format validation before publication', () => {
     }
   );
 
-  it('keeps the frames and only the orientation of a turned animated WebP', async () => {
-    failLosslessStrip();
-    const input = await animatedWebp(6);
-    expect(
-      (await Sharp(input, { animated: true }).metadata()).orientation
-    ).toBe(6);
-    const p = pipeline(
-      input,
-      'image/webp',
-      'true',
-      DropMediaUploadPurpose.CHAT
-    );
-    await p.process();
-    const published = p.publicSend.mock.calls[0][0].input.Body;
-    const after = await Sharp(published, { animated: true }).metadata();
-    expect(after).toMatchObject({
-      width: 8,
-      pageHeight: 6,
-      pages: 3,
-      orientation: 6
-    });
-    expect(after.xmp).toBeUndefined();
-    expectNoIdentifyingStrings(published);
-    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
-      expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
-    );
-  });
+  it.each([2, 3, 4, 5, 6, 7, 8])(
+    'keeps the frames, their order and only the orientation tag of an animated WebP with orientation %i',
+    async (orientation) => {
+      failLosslessStrip();
+      const input = await animatedWebp(orientation);
+      expect(
+        (await Sharp(input, { animated: true }).metadata()).orientation
+      ).toBe(orientation);
+      const p = pipeline(
+        input,
+        'image/webp',
+        'true',
+        DropMediaUploadPurpose.CHAT
+      );
+      await p.process();
+      const published = p.publicSend.mock.calls[0][0].input.Body;
+      const after = await Sharp(published, { animated: true }).metadata();
+      expect(after).toMatchObject({
+        width: 8,
+        pageHeight: 6,
+        pages: 3,
+        orientation,
+        delay: [100, 200, 300]
+      });
+      // Frames were filled darkest first; flipping the strip would reverse them.
+      const brightness = await Promise.all(
+        [0, 1, 2].map(
+          async (page) =>
+            (await Sharp(published, { page }).stats()).channels[0].mean
+        )
+      );
+      expect(brightness[0]).toBeLessThan(brightness[1]);
+      expect(brightness[1]).toBeLessThan(brightness[2]);
+      expect(after.xmp).toBeUndefined();
+      expectNoIdentifyingStrings(published);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+      );
+    }
+  );
 
   it('refuses an animated WebP whose frames exceed the re-encoding budget', async () => {
     failLosslessStrip();
@@ -1294,6 +1307,30 @@ describe('image format validation before publication', () => {
         })
       })
     );
+  });
+
+  it('derives how often it retries operational failures from the deployed limit', async () => {
+    const previous = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = '10';
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest.mocked(process.memoryUsage).mockReturnValue({
+      ...process.memoryUsage(),
+      rss: 2 * 1024 * 1024 * 1024
+    });
+    try {
+      const p = pipeline(fixture('png'), 'image/png');
+      await expect(p.process(3)).rejects.toThrow(
+        'PNG_PREVIEW_MEMORY_BUDGET_EXCEEDED'
+      );
+      await p.process(8);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.FAILED })
+      );
+    } finally {
+      if (previous === undefined)
+        delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+      else process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = previous;
+    }
   });
 
   it('retries worker memory failures and reports temporary processing failure after exhaustion', async () => {

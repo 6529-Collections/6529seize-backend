@@ -31,11 +31,6 @@ function resolveSelf(config: any, value: unknown): unknown {
     );
 }
 
-/**
- * The SQS event source polls with its own concurrency. Matching it to the
- * reserved concurrency keeps Lambda from receiving messages it would only
- * throttle back to the queue, burning their receive counts.
- */
 /** Workers that read their queue's retry limit, with their code default. */
 const WORKER_MAX_RECEIVE_COUNTS: Record<
   string,
@@ -51,6 +46,11 @@ const WORKER_MAX_RECEIVE_COUNTS: Record<
   }
 };
 
+/**
+ * The SQS event source polls with its own concurrency. Matching it to the
+ * reserved concurrency keeps Lambda from receiving messages it would only
+ * throttle back to the queue, burning their receive counts.
+ */
 describe.each([
   'dropMediaSanitizer',
   's3Uploader',

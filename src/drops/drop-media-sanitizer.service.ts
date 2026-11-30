@@ -78,7 +78,7 @@ export const DROP_MEDIA_SANITIZER_TIMEOUT_MS = Time.seconds(900).toMillis();
  * timeout has already ended (it started before writing the claim); the margin
  * covers clock differences between Lambda hosts.
  */
-const PRIOR_ATTEMPT_CLAIM_MS =
+export const PRIOR_ATTEMPT_CLAIM_MS =
   DROP_MEDIA_SANITIZER_TIMEOUT_MS + Time.seconds(10).toMillis();
 /** The queue's redrive maxReceiveCount (see its serverless.yaml). */
 export const DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = 5;
@@ -447,7 +447,13 @@ export class DropMediaSanitizerService {
     const isPermanentInputError =
       error instanceof PermanentMediaSanitizationError ||
       isUnprocessableResizeInput(error);
-    if (isPermanentInputError || approximateReceiveCount >= 3) {
+    // Operational failures are retried until two deliveries remain (the
+    // first three of five); a crashed attempt's claim is failed on those.
+    const lastOperationalAttempt = sanitizerMaxReceiveCount() - 2;
+    if (
+      isPermanentInputError ||
+      approximateReceiveCount >= lastOperationalAttempt
+    ) {
       const errorReason = imageProcessingErrorReason(error);
       await this.dropMediaUploadsDb.transitionStatus({
         id: upload.id,
@@ -804,10 +810,12 @@ function isAnimatedFormat(format: string | undefined): boolean {
 }
 
 /**
- * Re-encode without metadata, applying the orientation. libvips cannot turn a
- * multi-frame image by 90 degrees (orientations 5-8), so such an animation
- * keeps its stored frames and carries only the orientation tag, as the
- * lossless strip does.
+ * Re-encode without metadata, applying the orientation to a still image. A
+ * multi-frame image is one tall strip to libvips: it cannot turn it by 90
+ * degrees (orientations 5-8), and flipping it vertically (3 and 4) would
+ * reverse the frame order while the delays kept theirs. So an animation with
+ * any orientation keeps its stored frames and carries only the orientation
+ * tag, as the lossless strip does.
  */
 function reencodeImage(
   image: SharpInstance,
@@ -816,7 +824,7 @@ function reencodeImage(
 ): SharpInstance {
   const orientation = metadata.orientation ?? 1;
   const oriented =
-    isAnimatedFormat(format) && (metadata.pages ?? 1) > 1 && orientation >= 5
+    isAnimatedFormat(format) && (metadata.pages ?? 1) > 1 && orientation !== 1
       ? image.withExif({ IFD0: { Orientation: String(orientation) } })
       : image.rotate();
   return formatSharpOutput(oriented, format);

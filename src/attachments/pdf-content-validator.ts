@@ -5,6 +5,7 @@ import {
   PDFDict,
   PDFDocument,
   PDFName,
+  PDFNumber,
   PDFObject,
   PDFParser,
   PDFRawStream,
@@ -27,6 +28,16 @@ const MAX_PDF_PAGES = 100;
  */
 export const MAX_PDF_INFLATED_STREAM_BYTES = 16 * 1024 * 1024;
 export const MAX_PDF_INFLATED_TOTAL_BYTES = 32 * 1024 * 1024;
+/**
+ * pdf-lib builds a reference object (about 180 bytes of heap) for every
+ * entry a cross-reference stream declares in /Size or /Index, reading past
+ * the end of the decoded data without complaint. Declared entries must fit
+ * the decoded data, and the document may declare at most this many (about
+ * 90 MiB of heap); real documents within the page limit declare far fewer.
+ */
+export const MAX_PDF_XREF_ENTRIES = 500_000;
+/** pdf-lib reads each field as an integer of up to this many bytes. */
+const MAX_XREF_FIELD_BYTES = 8;
 const OBJECT_STREAM_TYPE = PDFName.of('ObjStm');
 const XREF_STREAM_TYPE = PDFName.of('XRef');
 const FLATE_DECODE = PDFName.of('FlateDecode');
@@ -160,6 +171,42 @@ function inflateWithinBudget(data: Uint8Array, limit: number): Buffer {
   return inflated;
 }
 
+/** A non-negative whole number, or null for anything else. */
+function wholeNumber(object: PDFObject | undefined): number | null {
+  if (!(object instanceof PDFNumber)) return null;
+  const value = object.asNumber();
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** Bytes per entry from /W: three widths, each 0-8 bytes, not all zero. */
+function xrefEntryBytes(dict: PDFDict): number | null {
+  const widths = dict.lookup(PDFName.of('W'));
+  if (!(widths instanceof PDFArray) || widths.size() !== 3) return null;
+  let total = 0;
+  for (let index = 0; index < widths.size(); index++) {
+    const width = wholeNumber(widths.lookup(index));
+    if (width === null || width > MAX_XREF_FIELD_BYTES) return null;
+    total += width;
+  }
+  return total > 0 ? total : null;
+}
+
+/** Entries pdf-lib will read: the /Index lengths when present, else /Size. */
+function xrefEntryCount(dict: PDFDict): number | null {
+  const index = dict.lookup(PDFName.of('Index'));
+  if (!(index instanceof PDFArray))
+    return wholeNumber(dict.lookup(PDFName.of('Size')));
+  if (index.size() % 2 !== 0) return null;
+  let count = 0;
+  for (let at = 0; at < index.size(); at += 2) {
+    const first = wholeNumber(index.lookup(at));
+    const length = wholeNumber(index.lookup(at + 1));
+    if (first === null || length === null) return null;
+    count += length;
+  }
+  return count;
+}
+
 /**
  * Sees every stream as pdf-lib's parser reads it and before it decodes any:
  * the same bytes, filters and Type lookup that decide what pdf-lib inflates.
@@ -169,6 +216,7 @@ class BoundedStreamParser extends PDFParser {
   hasObjectStreams = false;
   violation: PdfContentViolationError | null = null;
   private remainingInflatedBytes = MAX_PDF_INFLATED_TOTAL_BYTES;
+  private remainingXrefEntries = MAX_PDF_XREF_ENTRIES;
 
   override parseObject(): PDFObject {
     const object = super.parseObject();
@@ -177,7 +225,9 @@ class BoundedStreamParser extends PDFParser {
     if (type === OBJECT_STREAM_TYPE) this.hasObjectStreams = true;
     if (type === OBJECT_STREAM_TYPE || type === XREF_STREAM_TYPE) {
       try {
-        this.inflateWithinBudget(object);
+        const decodedBytes = this.inflateWithinBudget(object);
+        if (type === XREF_STREAM_TYPE)
+          this.admitXrefEntries(object.dict, decodedBytes);
       } catch (error) {
         if (error instanceof PdfContentViolationError) this.violation ??= error;
         throw error;
@@ -186,7 +236,8 @@ class BoundedStreamParser extends PDFParser {
     return object;
   }
 
-  private inflateWithinBudget(stream: PDFRawStream): void {
+  /** Returns the decoded length, which pdf-lib will read. */
+  private inflateWithinBudget(stream: PDFRawStream): number {
     const filters = flateFilterCount(stream);
     if (filters === null)
       throw new PdfContentViolationError(
@@ -201,6 +252,25 @@ class BoundedStreamParser extends PDFParser {
       this.remainingInflatedBytes -= inflated.length;
       data = inflated;
     }
+    return data.length;
+  }
+
+  private admitXrefEntries(dict: PDFDict, decodedBytes: number): void {
+    const entryBytes = xrefEntryBytes(dict);
+    const entries = xrefEntryCount(dict);
+    if (
+      entryBytes === null ||
+      entries === null ||
+      entries * entryBytes > decodedBytes
+    )
+      throw new PdfContentViolationError(
+        'PDF cross-reference stream does not match its declared entries'
+      );
+    if (entries > this.remainingXrefEntries)
+      throw new PdfContentViolationError(
+        'PDF cross-reference streams exceed the validation limit'
+      );
+    this.remainingXrefEntries -= entries;
   }
 }
 

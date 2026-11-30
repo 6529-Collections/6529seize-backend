@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import {
   DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT,
-  DROP_MEDIA_SANITIZER_TIMEOUT_MS
+  DROP_MEDIA_SANITIZER_TIMEOUT_MS,
+  PRIOR_ATTEMPT_CLAIM_MS
 } from '@/drops/drop-media-sanitizer.service';
+import { Time } from '@/time';
 
 describe('drop media sanitizer deployment', () => {
   const config = parse(
@@ -37,5 +39,15 @@ describe('drop media sanitizer deployment', () => {
       DROP_MEDIA_SANITIZER_TIMEOUT_MS
     );
     expect(queue.VisibilityTimeout).toBeGreaterThan(config.provider.timeout);
+  });
+
+  it('redelivers only after the earlier delivery claim is abandoned', () => {
+    // A redelivery comes at least the visibility timeout after the earlier
+    // delivery started, so that delivery's claim has passed the abandoned
+    // threshold unless writing it took longer than this margin; the last
+    // delivery waits out up to LAST_DELIVERY_CLAIM_WAIT_MS more.
+    expect(queue.VisibilityTimeout * 1000).toBeGreaterThanOrEqual(
+      PRIOR_ATTEMPT_CLAIM_MS + Time.seconds(20).toMillis()
+    );
   });
 });

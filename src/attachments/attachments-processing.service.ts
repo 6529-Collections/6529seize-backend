@@ -33,7 +33,8 @@ import { MAX_CSV_BYTES } from '@/attachments/attachment-limits';
 import {
   ABANDONED_PROCESSING_CLAIM_MS,
   abandonedProcessingClaimBefore,
-  attachmentsProcessingMaxReceiveCount
+  attachmentsProcessingMaxReceiveCount,
+  LAST_ABANDONED_CLAIM_RETAKE_DELIVERY
 } from '@/attachments/attachments-processing-claim';
 import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 
@@ -153,22 +154,30 @@ export class AttachmentsProcessingService {
         `Attachment processing failed ${attachmentId}: ${reason}`
       );
       const status = this.failureStatus(error, lastDelivery);
-      const blockedPatch = {
-        status,
+      const failedAt = Time.currentMillis();
+      const failurePatch = {
         error_reason: reason,
-        updated_at: Time.currentMillis(),
         ...(status === AttachmentStatus.FAILED
           ? { verdict: 'PROCESSING_FAILED' }
           : {})
       };
-      await this.attachmentsDb.updateAttachment({
+      // Only from this claim: a READY write that committed before its call
+      // failed (or a failed notification after it) must stay READY.
+      const recorded = await this.attachmentsDb.transitionAttachmentStatus({
         id: attachment.id,
-        patch: blockedPatch
+        fromStatus: AttachmentStatus.PROCESSING,
+        toStatus: status,
+        updatedAt: failedAt,
+        patch: failurePatch
       });
-      await this.statusNotifier.notifyStatusTransition({
-        ...attachment,
-        ...blockedPatch
-      });
+      if (recorded) {
+        await this.statusNotifier.notifyStatusTransition({
+          ...attachment,
+          ...failurePatch,
+          status,
+          updated_at: failedAt
+        });
+      }
       throw error;
     }
   }
@@ -179,8 +188,9 @@ export class AttachmentsProcessingService {
    * outcome itself). Conditional updates let only one delivery win. A recent
    * claim may still be running, so the delivery is retried later rather than
    * dropped; the very last delivery, which SQS will not retry, waits briefly
-   * for a claim that is about to qualify. On the last two deliveries an
-   * abandoned claim fails the attachment instead of being processed again.
+   * for a claim that is about to qualify. An abandoned claim is taken back
+   * only up to the second delivery; later (and on the last two deliveries)
+   * it fails the attachment instead of being processed again.
    */
   private async claimForProcessing(
     attachment: AttachmentEntity,
@@ -223,7 +233,10 @@ export class AttachmentsProcessingService {
       throw new Error(`Attachment ${attachment.id} is already processing`);
     }
     const abandonedBefore = abandonedProcessingClaimBefore(claim.now);
-    if (approximateReceiveCount >= maxReceiveCount - 1) {
+    if (
+      approximateReceiveCount > LAST_ABANDONED_CLAIM_RETAKE_DELIVERY ||
+      approximateReceiveCount >= maxReceiveCount - 1
+    ) {
       await this.failAbandonedProcessing(
         attachment,
         abandonedBefore,

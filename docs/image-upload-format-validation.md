@@ -29,9 +29,10 @@ Parts cannot change this field. The worker applies the captured policy.
 - `true`: strip identifying metadata losslessly (below), falling back to the
   existing orientation correction and re-encoding when the lossless result does
   not verify; the fallback is logged with its reason. Animated GIF and WebP
-  re-encode every frame, and the re-encoding budget counts every frame. libvips
-  cannot turn a multi-frame image by 90 degrees, so an animated WebP with EXIF
-  orientation 5-8 keeps its stored frames and only the orientation tag.
+  re-encode every frame, and the re-encoding budget counts every frame. An
+  animated WebP with any EXIF orientation keeps its stored frames and only the
+  orientation tag, as the lossless strip does: libvips treats the frames as one
+  strip, so turning or flipping it would reorder or fail on them.
 - Missing policy: retain sanitization for older in-flight private uploads.
 - AVIF: always convert to an oriented, metadata-free WebP as before, including
   decision entries (the published format is WebP).
