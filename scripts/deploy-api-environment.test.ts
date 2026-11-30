@@ -34,9 +34,14 @@ const currentEnvironment = {
   MEMBERSHIP_READ_MODE: 'retired'
 };
 
+// The fake keeps the function's environment and revision in files, so updates
+// and a concurrent operator change behave like Lambda: every successful update
+// moves the revision, and a configuration update for an older revision fails.
 const fakeCommands = `
 git() { printf 'fixture'; }
 sleep() { :; }
+mock_revision() { cat "$MOCK_REVISION_FILE" 2>/dev/null || printf 1; }
+bump_revision() { printf '%s' "$(( $(mock_revision) + 1 ))" > "$MOCK_REVISION_FILE"; }
 aws() {
   printf '%s\\n' "$*" >> "$MOCK_CALLS"
   if [ "$2" = "$MOCK_FAIL_OPERATION" ]; then
@@ -59,21 +64,44 @@ aws() {
         printf 'read failure %s\\n' "$UNMANAGED_VALUE" >&2
         return 254
       fi
-      if [ "$read_count" = 2 ] && [ -n "$MOCK_SECOND_ENVIRONMENT" ]; then
-        printf '%s' "$MOCK_SECOND_ENVIRONMENT"
-      else
+      if [ -n "$MOCK_RAW_READ" ]; then
         printf '%s' "$MOCK_ENVIRONMENT"
+        return 0
+      fi
+      [ -f "$MOCK_ENV_FILE" ] || printf '%s' "$MOCK_ENVIRONMENT" > "$MOCK_ENV_FILE"
+      variables="$(cat "$MOCK_ENV_FILE")"
+      if [ "$read_count" = 2 ] && [ -n "$MOCK_SECOND_ENVIRONMENT" ]; then
+        variables="$MOCK_SECOND_ENVIRONMENT"
+      fi
+      printf '{"Variables":%s,"RevisionId":"rev-%s"}' "$variables" "$(mock_revision)"
+      if [ "$read_count" = "$MOCK_OPERATOR_CHANGE_AFTER_READ" ]; then
+        jq -c '. + {E2EE_BLOB_STORE: "s3"}' "$MOCK_ENV_FILE" > "$MOCK_ENV_FILE.next"
+        mv "$MOCK_ENV_FILE.next" "$MOCK_ENV_FILE"
+        bump_revision
       fi
       ;;
     update-function-code)
+      bump_revision
       printf '{"Environment":{"Variables":{"UNMANAGED_SETTING":"%s"}}}' "$UNMANAGED_VALUE"
       ;;
     update-function-configuration)
       previous=''
+      requested_revision=''
+      submitted=''
       for argument in "$@"; do
-        if [ "$previous" = --environment ]; then cp "\${argument#file://}" "$MOCK_CAPTURE"; fi
+        case "$previous" in
+          --revision-id) requested_revision="$argument" ;;
+          --environment) submitted="\${argument#file://}" ;;
+        esac
         previous="$argument"
       done
+      if [ "$requested_revision" != "rev-$(mock_revision)" ]; then
+        printf '\\nAn error occurred (PreconditionFailedException) when calling the UpdateFunctionConfiguration operation: The Revision Id provided does not match the latest Revision Id.\\n' >&2
+        return 254
+      fi
+      cp "$submitted" "$MOCK_CAPTURE"
+      jq -c '.Variables' "$submitted" > "$MOCK_ENV_FILE"
+      bump_revision
       printf '{"Environment":{"Variables":{"UNMANAGED_SETTING":"%s"}}}' "$UNMANAGED_VALUE"
       ;;
   esac
@@ -143,6 +171,7 @@ function runDeployApi(
     secondReadEnvironment?: unknown;
     accountId?: string;
     failure?: AwsFailure;
+    operatorChangeAfterRead?: number;
   } = {}
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), 'deploy-api-env-'));
@@ -177,6 +206,12 @@ function runDeployApi(
         MOCK_FAIL_COUNT_FILE: `${posixDirectory}/failure-count.txt`,
         MOCK_ACCOUNT_ID: overrides.accountId ?? DEPLOY_ACCOUNT_ID,
         MOCK_ENVIRONMENT: mockEnvironment,
+        MOCK_RAW_READ: overrides.rawEnvironment === undefined ? '' : '1',
+        MOCK_ENV_FILE: `${posixDirectory}/function-environment.json`,
+        MOCK_REVISION_FILE: `${posixDirectory}/function-revision.txt`,
+        MOCK_OPERATOR_CHANGE_AFTER_READ: String(
+          overrides.operatorChangeAfterRead ?? 0
+        ),
         MOCK_SECOND_ENVIRONMENT:
           'secondReadEnvironment' in overrides
             ? JSON.stringify(overrides.secondReadEnvironment)
@@ -234,6 +269,13 @@ describe('API environment deployment', () => {
         'lambda wait function-updated-v2 --function-name seizeAPI --no-cli-pager'
       );
     }
+    // The second read follows the code update (revision 2), and the
+    // configuration update applies only to that revision.
+    expect(
+      result.calls.find((call) =>
+        call.includes('update-function-configuration')
+      )
+    ).toContain('--revision-id rev-2 ');
     expect(result.written.Variables).toEqual({
       DROP_FORGE_STAGE: 'prod',
       GIT_COMMIT: 'fixture',
@@ -381,7 +423,7 @@ describe('API environment deployment', () => {
     expect(result.leftovers).toEqual([]);
   });
 
-  it('retries a conflicting configuration update after the current update settles', () => {
+  it('re-reads the environment before each conflicting configuration retry', () => {
     const result = runDeployApi({
       failure: {
         operation: 'update-function-configuration',
@@ -401,8 +443,10 @@ describe('API environment deployment', () => {
       'get-function-configuration',
       'update-function-configuration',
       'wait',
+      'get-function-configuration',
       'update-function-configuration',
       'wait',
+      'get-function-configuration',
       'update-function-configuration',
       'wait'
     ]);
@@ -537,5 +581,108 @@ describe('API environment deployment', () => {
       'seizeAPI wait after configuration update failed (waiter timed out)'
     );
     expect(result.leftovers).toEqual([]);
+  });
+
+  it('keeps an operator change that caused a configuration conflict', () => {
+    // The operator's update lands right after the deployment's second read
+    // and is still in progress when the deployment tries to update.
+    const result = runDeployApi({
+      operatorChangeAfterRead: 2,
+      failure: {
+        operation: 'update-function-configuration',
+        times: 1,
+        text: awsError(
+          'ResourceConflictException',
+          'UpdateFunctionConfiguration'
+        )
+      }
+    });
+    expect(result.status).toBe(0);
+    expect(subcommands(result.calls).slice(4)).toEqual([
+      'get-function-configuration',
+      'update-function-configuration',
+      'wait',
+      'get-function-configuration',
+      'update-function-configuration',
+      'wait'
+    ]);
+    expect(result.written.Variables.E2EE_BLOB_STORE).toBe('s3');
+    expect(result.written.Variables.GIT_COMMIT).toBe('fixture');
+    expect(result.written.Variables.UNMANAGED_SETTING).toBe(valueNotForLogs);
+    expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
+  });
+
+  it('retries with a fresh read when the revision changed after the read', () => {
+    const result = runDeployApi({ operatorChangeAfterRead: 2 });
+    expect(result.status).toBe(0);
+    const configurationCalls = result.calls.filter((call) =>
+      call.includes('update-function-configuration')
+    );
+    expect(configurationCalls).toHaveLength(2);
+    expect(configurationCalls[0]).toContain('--revision-id rev-2 ');
+    expect(configurationCalls[1]).toContain('--revision-id rev-3 ');
+    expect(result.stderr).toContain(
+      'met a concurrent change (PreconditionFailedException); starting attempt 2 of 3'
+    );
+    expect(result.written.Variables.E2EE_BLOB_STORE).toBe('s3');
+    expect(result.written.Variables.GIT_COMMIT).toBe('fixture');
+    expect(result.leftovers).toEqual([]);
+  });
+
+  it('refuses to replace the environment without a readable revision', () => {
+    const result = runDeployApi({
+      rawEnvironment: JSON.stringify({ Variables: currentEnvironment })
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'The current seizeAPI revision could not be read'
+    );
+    expect(subcommands(result.calls)).toEqual([
+      'get-caller-identity',
+      'get-function-configuration'
+    ]);
+    expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
+  });
+
+  it('retries a conflicting code update after the current update settles', () => {
+    const result = runDeployApi({
+      failure: {
+        operation: 'update-function-code',
+        times: 1,
+        text: awsError('ResourceConflictException', 'UpdateFunctionCode')
+      }
+    });
+    expect(result.status).toBe(0);
+    expect(subcommands(result.calls)).toEqual([
+      'get-caller-identity',
+      'get-function-configuration',
+      'update-function-code',
+      'wait',
+      'update-function-code',
+      'wait',
+      'get-function-configuration',
+      'update-function-configuration',
+      'wait'
+    ]);
+    expect(result.stderr).toContain(
+      'seizeAPI code update met a concurrent change (ResourceConflictException); starting attempt 2 of 3'
+    );
+    expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
+  });
+
+  it('reports a waiter API error by its code only', () => {
+    const result = runDeployApi({
+      failure: {
+        operation: 'wait',
+        times: 1,
+        text: `Waiter FunctionUpdatedV2 failed: An error occurred (AccessDeniedException): User: arn:aws:sts::${DEPLOY_ACCOUNT_ID}:assumed-role/deploy/session is not authorized to perform: lambda:GetFunction`
+      }
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'seizeAPI wait after code update failed (AccessDeniedException)'
+    );
+    expect(result.stderr).not.toContain('arn:aws');
+    expect(result.written).toBeNull();
   });
 });
