@@ -31,7 +31,7 @@ the already-completed transaction. No new metadata transaction is needed.
 
 ## Timing and failure handling
 
-- Worker: 4096 MB, 900-second configured runtime, reserved concurrency two.
+- Worker: 8192 MB, 900-second configured runtime, reserved concurrency two.
 - Each lease lasts the invocation's remaining runtime plus 30 seconds, up to 930
   seconds. A hard kill cannot release it; a contender waits for its database-clock
   expiry instead of restarting an upload while the previous owner might run.

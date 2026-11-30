@@ -9,7 +9,7 @@ it('keeps continuation delivery separate from the application failure budget', (
   );
   expect(document.errors).toEqual([]);
   const config = document.toJS();
-  expect(config.provider.memorySize).toBe(4096);
+  expect(config.provider.memorySize).toBe(8192);
   expect(config.provider.timeout).toBe(900);
   expect(config.functions.claimsMediaArweaveUploader.reservedConcurrency).toBe(
     2
