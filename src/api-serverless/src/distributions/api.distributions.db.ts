@@ -10,13 +10,17 @@ import {
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
-import { fetchDistributionPhotosCount } from '@/api/distribution-photos/api.distribution_photos.db';
+import { fetchDistributionPhotoLinks } from '@/api/distribution-photos/api.distribution_photos.db';
 import { PaginatedResponse } from '@/api/api-constants';
 import { constructFilters, getSearchFilters } from '@/api/api-helpers';
 import { DistributionNormalized } from '@/api/generated/models/DistributionNormalized';
 import { DistributionOverview } from '@/api/generated/models/DistributionOverview';
 import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { checkIsNormalized } from '@/api/distributions/api.distributions.service';
+import {
+  fetchGitHubDistributionPublication,
+  hashDistributionPhotos
+} from '@/api/distributions/github-distribution-publication.db';
 import { fetchPaginated } from '@/db-api';
 import { sqlExecutor } from '@/sql-executor';
 
@@ -228,10 +232,10 @@ export async function fetchDistributionOverview(
 ): Promise<DistributionOverview> {
   const contractLower = contract.toLowerCase();
 
-  const photos_count = await fetchDistributionPhotosCount(
-    contractLower,
-    cardId
-  );
+  const [photos, publication] = await Promise.all([
+    fetchDistributionPhotoLinks(contractLower, cardId),
+    fetchGitHubDistributionPublication(contractLower, cardId)
+  ]);
 
   const distributionPhasesResult = await sqlExecutor.execute<{ phase: string }>(
     `SELECT DISTINCT phase FROM ${DISTRIBUTION_TABLE} WHERE contract = :contract AND card_id = :cardId`,
@@ -273,16 +277,23 @@ export async function fetchDistributionOverview(
     automaticAirdropsResult[0]?.team_addresses_count || 0;
   const team_airdrops_count = automaticAirdropsResult[0]?.team_total_count || 0;
 
-  if (distributionPhases.size === 0) {
-    return {
-      photos_count,
-      is_normalized: false,
-      artist_airdrops_addresses,
-      artist_airdrops_count,
-      team_airdrops_addresses,
-      team_airdrops_count
-    };
-  }
+  const overview = {
+    photos_count: photos.length,
+    github_publication: publication
+      ? {
+          folder: publication.folder,
+          photos_changed:
+            publication.photos_hash !== hashDistributionPhotos(photos)
+        }
+      : null,
+    artist_airdrops_addresses,
+    artist_airdrops_count,
+    team_airdrops_addresses,
+    team_airdrops_count
+  };
+
+  if (distributionPhases.size === 0)
+    return { ...overview, is_normalized: false };
 
   const normalizedResult = await sqlExecutor.execute<{ phases: string }>(
     `SELECT DISTINCT phases FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :cardId`,
@@ -293,14 +304,7 @@ export async function fetchDistributionOverview(
   );
 
   if (normalizedResult.length === 0) {
-    return {
-      photos_count,
-      is_normalized: false,
-      artist_airdrops_addresses,
-      artist_airdrops_count,
-      team_airdrops_addresses,
-      team_airdrops_count
-    };
+    return { ...overview, is_normalized: false };
   }
 
   const normalizedPhasesSet = new Set<string>();
@@ -317,12 +321,8 @@ export async function fetchDistributionOverview(
   );
 
   return {
-    photos_count,
-    is_normalized,
-    artist_airdrops_addresses,
-    artist_airdrops_count,
-    team_airdrops_addresses,
-    team_airdrops_count
+    ...overview,
+    is_normalized
   };
 }
 

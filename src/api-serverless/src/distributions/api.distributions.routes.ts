@@ -477,7 +477,7 @@ router.post(
       return;
     }
     const { contract, cardId } = params;
-    // The upload changes no table; its entry records the published files.
+    // The mint log records the published files. The API also saves its receipt.
     type GithubUpload = Awaited<
       ReturnType<typeof githubDistributionService.uploadDistributionForCard>
     >;
@@ -498,6 +498,7 @@ router.post(
       () =>
         githubDistributionService.uploadDistributionForCard(contract, cardId)
     );
+    await invalidateDistributionOverviewCache(contract, cardId);
     res.json(result);
   }
 );

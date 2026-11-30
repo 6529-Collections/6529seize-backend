@@ -7,9 +7,14 @@ import {
   fetchDistributionsByPhase,
   PhaseDistributionData
 } from '@/api/distributions/api.distributions.db';
+import {
+  hashDistributionPhotos,
+  saveGitHubDistributionPublication
+} from '@/api/distributions/github-distribution-publication.db';
 import { env } from '@/env';
 import { BadRequestException } from '@/exceptions';
 import { Logger } from '@/logging';
+import { sqlExecutor } from '@/sql-executor';
 
 interface PhotoUpload {
   fileName: string;
@@ -209,7 +214,9 @@ export class GitHubDistributionService {
       `Uploading to GitHub for card${cardId} (will replace existing folder)...`
     );
     const { uploadedFiles, deletedFiles } = await this.uploadDistributionFiles(
+      contract,
       cardId,
+      hashDistributionPhotos(photos),
       photoFilesForUpload,
       airdropFinalCsv,
       phaseCsvFiles
@@ -261,8 +268,10 @@ export class GitHubDistributionService {
     return fetch(`${API_BASE}/${this.owner}/${this.repo}${path}`, init);
   }
 
-  async uploadDistributionFiles(
+  private async uploadDistributionFiles(
+    contract: string,
     cardId: number,
+    photosHash: string,
     photos: PhotoUpload[],
     airdropFinalCsv: string,
     phaseCsvFiles: PhaseCsvFiles[]
@@ -397,15 +406,29 @@ export class GitHubDistributionService {
     }
     const newCommitData = (await newCommitResp.json()) as { sha: string };
 
-    const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sha: newCommitData.sha })
-    });
-    if (!updateRefResp.ok) {
-      throw new Error(
-        `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
-      );
-    }
+    // Serialize the final GitHub ref update and its receipt for this card.
+    // A failed ref update rolls back the receipt and preserves the last publish.
+    await sqlExecutor.executeNativeQueriesInTransaction(
+      async (connection) => {
+        await saveGitHubDistributionPublication(
+          contract,
+          cardId,
+          { folder: folderPath, photos_hash: photosHash },
+          { connection }
+        );
+        const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ sha: newCommitData.sha }),
+          signal: AbortSignal.timeout(15_000)
+        });
+        if (!updateRefResp.ok) {
+          throw new Error(
+            `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
+          );
+        }
+      },
+      { isolationLevel: 'READ COMMITTED' }
+    );
 
     const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
     this.logger.info(

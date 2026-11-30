@@ -364,6 +364,10 @@ export const mintManifest: AreaManifest = {
   },
   tables: {
     distribution: { class: 'INDEX' },
+    distribution_github_publications: {
+      class: 'EXEMPT',
+      why: 'Successful GitHub publishes retain the ordered photo-list hash in MySQL backups. The published PDF does not contain that list.'
+    },
     distribution_normalized: { class: 'INDEX' },
     distribution_photo: { class: 'INDEX' },
     minting_merkle_proofs: { class: 'INDEX' },

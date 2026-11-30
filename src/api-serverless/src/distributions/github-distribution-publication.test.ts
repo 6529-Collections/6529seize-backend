@@ -1,0 +1,160 @@
+import fetch, { Response } from 'node-fetch';
+import { fetchDistributionOverview } from './api.distributions.db';
+import { GitHubDistributionService } from './github-distribution.service';
+
+const mockSqlExecute = jest.fn();
+const mockSqlOneOrNull = jest.fn();
+const mockSqlTransaction = jest.fn();
+
+jest.mock('node-fetch', () => ({
+  __esModule: true,
+  ...jest.requireActual('node-fetch'),
+  default: jest.fn()
+}));
+jest.mock('@/sql-executor', () => ({
+  sqlExecutor: {
+    execute: (...args: unknown[]) => mockSqlExecute(...args),
+    oneOrNull: (...args: unknown[]) => mockSqlOneOrNull(...args),
+    executeNativeQueriesInTransaction: (...args: unknown[]) =>
+      mockSqlTransaction(...args)
+  }
+}));
+jest.mock('@/db-api', () => ({}));
+jest.mock('@/api/api-helpers', () => ({}));
+jest.mock('./api.distributions.service', () => ({
+  checkIsNormalized: () => true
+}));
+jest.mock('@/env', () => ({
+  env: {
+    getStringOrThrow: () => 'test-token',
+    getStringOrNull: () => null
+  }
+}));
+
+const CONTRACT = '0x00000000000000000000000000000000000000aB';
+const CARD_ID = 123;
+const originalPhoto = { link: 'https://photos.example/card-123-original.png' };
+const replacementPhoto = {
+  link: 'https://photos.example/card-123-replacement.png'
+};
+const fixturePng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1kAAAAASUVORK5CYII=',
+  'base64'
+);
+
+describe('GitHub distribution publication receipt', () => {
+  const service = new GitHubDistributionService();
+  const overview = () => fetchDistributionOverview(CONTRACT, CARD_ID);
+  const publish = () => service.uploadDistributionForCard(CONTRACT, CARD_ID);
+  const connection = {};
+  let photos: { link: string }[];
+  let pendingReceipt: { folder: string; photos_hash: string } | null;
+  let receipt: typeof pendingReceipt;
+  let updateRef: () => Response;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    photos = [originalPhoto];
+    pendingReceipt = null;
+    receipt = null;
+    updateRef = () => new Response(undefined, { status: 200 });
+
+    mockSqlOneOrNull.mockImplementation(async () => receipt);
+    mockSqlTransaction.mockImplementation(async (run) => {
+      try {
+        await run(connection);
+        receipt = pendingReceipt;
+      } finally {
+        pendingReceipt = null;
+      }
+    });
+    mockSqlExecute.mockImplementation(async (query, params, options) => {
+      if (query.includes('INSERT INTO distribution_github_publications')) {
+        expect(options.wrappedConnection).toBe(connection);
+        expect(params).toMatchObject({
+          contract: CONTRACT.toLowerCase(),
+          cardId: CARD_ID,
+          folder: 'card123'
+        });
+        pendingReceipt = {
+          folder: params.folder,
+          photos_hash: params.photos_hash
+        };
+        return [];
+      }
+      if (query.startsWith('SELECT link FROM')) return photos;
+      if (query.startsWith('SELECT DISTINCT phase FROM')) {
+        return [{ phase: 'Phase 0' }];
+      }
+      if (query.startsWith('SELECT DISTINCT phases FROM')) {
+        return [{ phases: '["Phase 0"]' }];
+      }
+      if (query.startsWith('SELECT wallet, COALESCE(SUM')) {
+        return [{ wallet: CONTRACT, count: 1 }];
+      }
+      if (query.includes('artist_addresses_count')) {
+        return [{ artist_addresses_count: 1, artist_total_count: 1 }];
+      }
+      if (query.startsWith('SELECT phase, wallet')) return [];
+      throw new Error(`Unexpected SQL: ${query}`);
+    });
+
+    jest.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(input.toString());
+      if (url.hostname === 'photos.example') return new Response(fixturePng);
+      if (url.pathname.includes('/contents/')) {
+        return new Response(undefined, { status: 404 });
+      }
+      if (init?.method === 'PATCH') return updateRef();
+      if (url.pathname.endsWith('/refs/heads/main')) {
+        return new Response(JSON.stringify({ object: { sha: 'parent' } }));
+      }
+      if (url.pathname.endsWith('/commits/parent')) {
+        return new Response(JSON.stringify({ tree: { sha: 'root' } }));
+      }
+      if (init?.method === 'POST') {
+        return new Response(JSON.stringify({ sha: 'created' }));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+  });
+
+  it('tracks photo changes and clears them only after a successful manual republish', async () => {
+    expect((await overview()).github_publication).toBeNull();
+
+    await publish();
+    expect((await overview()).github_publication).toEqual({
+      folder: 'card123',
+      photos_changed: false
+    });
+
+    photos = [replacementPhoto];
+    expect(await overview()).toMatchObject({
+      photos_count: 1,
+      github_publication: { folder: 'card123', photos_changed: true }
+    });
+
+    updateRef = () => new Response('non-fast-forward', { status: 422 });
+    await expect(publish()).rejects.toThrow('Failed to update ref: 422');
+    expect((await overview()).github_publication?.photos_changed).toBe(true);
+
+    updateRef = () => new Response(undefined, { status: 200 });
+    await publish();
+    expect((await overview()).github_publication?.photos_changed).toBe(false);
+  });
+
+  it('tracks the order used for the PDF when photos are reordered during publish', async () => {
+    photos = [originalPhoto, replacementPhoto];
+    updateRef = () => {
+      photos = [replacementPhoto, originalPhoto];
+      return new Response(undefined, { status: 200 });
+    };
+
+    await publish();
+
+    expect(await overview()).toMatchObject({
+      photos_count: 2,
+      github_publication: { folder: 'card123', photos_changed: true }
+    });
+  });
+});

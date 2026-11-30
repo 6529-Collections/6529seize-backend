@@ -3148,6 +3148,13 @@ handler runs queued checkpoints from the durable job. Reset Subscriptions clears
 subscriber results and retires previous jobs under the same preparation lock.
 A reset encountering an active worker step can be retried once that step exits.
 
+EMMA saves a GitHub publication receipt per contract and card when GitHub
+accepts the branch update. The receipt hashes the ordered photo URLs used for
+the published PDF. The distribution overview compares those URLs with the
+current photo list so operators can see when to republish manually. Publishing
+and replacing photos both invalidate the cached overview. Existing publications
+receive a receipt on their next successful manual publish.
+
 The `PAY_ARTIST` action stores the exact wei amount and designated payee in the
 existing launch ledger. Fresh paid-mint/subscription accounting must match confirmed
 indexed supply before reservation, and the positive payout cap is independent of
