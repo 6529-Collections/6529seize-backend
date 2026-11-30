@@ -38,17 +38,31 @@ const THROTTLE_ERRORS: readonly RegExp[] = [
   /throughput/i
 ];
 
+/** 429 as a number, or a status text starting with it ("429 Too Many..."). */
+function is429(value: unknown): boolean {
+  return value === 429 || (typeof value === 'string' && /^429\b/.test(value));
+}
+
 function isThrottled(error: unknown, texts: string[]): boolean {
   const record = asRecord(error);
-  const codes = [
-    record?.code,
-    record?.status,
-    record?.error?.code,
-    record?.info?.error?.code,
-    record?.info?.responseStatus
+  // The error, the JSON-RPC error it wraps, and the HTTP response, each
+  // with the fields providers and ethers put a status in.
+  const holders = [
+    record,
+    asRecord(record?.error),
+    asRecord(record?.info),
+    asRecord(record?.info?.error),
+    asRecord(record?.response),
+    asRecord(record?.error?.response)
   ];
+  const statuses = holders.flatMap((holder) => [
+    holder?.code,
+    holder?.status,
+    holder?.statusCode,
+    holder?.responseStatus
+  ]);
   return (
-    codes.some((code) => code === 429 || code === '429') ||
+    statuses.some(is429) ||
     texts.some((text) => THROTTLE_ERRORS.some((pattern) => pattern.test(text)))
   );
 }

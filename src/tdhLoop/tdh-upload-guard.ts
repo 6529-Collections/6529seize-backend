@@ -76,6 +76,12 @@ export class TdhUploadGuardDb
     return new Set(rows.map((row) => row.kind));
   }
 
+  // Each export's rows come from ONE select (fetchAllTDH,
+  // fetchAllConsolidatedTdh: a single find()), which InnoDB answers from one
+  // consistent snapshot. A partial write is one transaction (db.ts
+  // persistTDH, persistConsolidatedTDH): at the same block it replaces its
+  // keys' rows in place, so the select sees all of it or none of it, a
+  // complete set either way. Keep these reads single statements.
   async walletRows(block: number): Promise<TDH[]> {
     return (await fetchAllTDH(block)) as TDH[];
   }

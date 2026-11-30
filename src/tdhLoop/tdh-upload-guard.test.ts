@@ -366,6 +366,32 @@ describe('TdhUploadGuard', () => {
     expect(markers.held.size).toBe(0);
   });
 
+  it('uploads the whole re-inserted set after a partial write at the same block', async () => {
+    const { guard, store, uploader } = setup();
+    store.rows.wallets.add(BLOCK);
+    // delegationsLoop committed a partial write at the same block before the
+    // read: two keys merged into one, re-inserted at that block, and the
+    // other rows re-ranked, in one transaction. The block, the full write and
+    // the count read after it all still agree.
+    const rewritten = [
+      { consolidation_key: '0xa1-0xb2', block: BLOCK },
+      { consolidation_key: '0xc3', block: BLOCK }
+    ];
+    store.consolidatedRowsStored = rewritten;
+
+    await guard.uploadMissingForLatestBlock();
+
+    expect(uploader).toHaveBeenCalledTimes(1);
+    expect(uploader).toHaveBeenCalledWith(
+      BLOCK,
+      BLOCK_TIMESTAMP,
+      rewritten,
+      true,
+      true,
+      expect.anything()
+    );
+  });
+
   it('uploads nothing when the consolidated row count moved during the read', async () => {
     const { guard, store, markers, uploader } = setup();
     store.rows.wallets.add(BLOCK);

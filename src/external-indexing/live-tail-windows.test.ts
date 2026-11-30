@@ -49,6 +49,18 @@ describe('getLogs error categories', () => {
         info: { responseStatus: 429 },
         message: 'query returned more than 10000 results'
       }
+    ],
+    // A 429 status wins over range wording, wherever it is carried.
+    [{ error: { status: 429, message: 'block range too large' } }],
+    [{ status: 429, message: 'block range too large' }],
+    [{ statusCode: 429, message: 'block range too large' }],
+    [{ response: { status: 429 }, message: 'block range too large' }],
+    [
+      {
+        code: 'SERVER_ERROR',
+        info: { responseStatus: '429 Too Many Requests' },
+        message: 'block range too large'
+      }
     ]
   ])(
     'takes throttling %j for no range refusal: backoff, no shrinking',
