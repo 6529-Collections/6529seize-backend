@@ -1,10 +1,9 @@
-import { parentPort, workerData } from 'node:worker_threads';
 import {
   PdfContentViolationError,
   validatePdfContent
 } from './pdf-content-validator';
 
-/** What the worker sends back for one document. */
+/** What the validation process sends back for one document. */
 export type PdfValidationReply =
   | {
       readonly ok: true;
@@ -40,10 +39,11 @@ async function validateOne(original: Uint8Array): Promise<PdfValidationReply> {
 }
 
 // Bundled as its own entry (pdf-validation-worker.js) next to the Lambda
-// handler; see pdf-validation-runner.ts.
-if (parentPort) {
-  const port = parentPort;
-  void validateOne(workerData.original as Uint8Array).then((reply) =>
-    port.postMessage(reply)
-  );
+// handler and run as a child process; see pdf-validation-runner.ts.
+if (process.send) {
+  process.once('message', (message: { original: Uint8Array }) => {
+    void validateOne(message.original).then((reply) =>
+      process.send!(reply, () => process.exit(0))
+    );
+  });
 }

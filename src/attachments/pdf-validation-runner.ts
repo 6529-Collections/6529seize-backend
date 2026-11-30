@@ -1,6 +1,6 @@
+import { ChildProcess, fork } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { Worker } from 'node:worker_threads';
 import {
   PdfContentViolationError,
   validatePdfContent
@@ -11,15 +11,20 @@ import { Time } from '@/time';
 
 const logger = Logger.get('PDF_VALIDATION_RUNNER');
 
-/** The worker bundle the Lambda builds next to its handler (index.js). */
+/** The validation bundle each Lambda builds next to its handler (index.js). */
 export const PDF_VALIDATION_WORKER_FILE = 'pdf-validation-worker.js';
 /**
  * pdf-lib keeps module-level pools (names, references) that it never
- * empties, so each document is validated in a worker of its own, discarded
- * afterwards, with a heap limit that leaves room in the 1 GiB processor.
+ * empties, so each document is validated in a child process of its own,
+ * discarded afterwards. A process, not a worker thread: the Lambda runtime
+ * starts Node with --max-old-space-size, which overrides a worker's heap
+ * limit but not a child's own flag. This leaves room in the 1 GiB processor.
  */
 export const PDF_VALIDATION_HEAP_MB = 384;
 export const PDF_VALIDATION_TIMEOUT_MS = Time.minutes(5).toMillis();
+/** Enough of the child's stderr to recognise V8's out-of-memory report. */
+const MAX_DIAGNOSTIC_BYTES = 64 * 1024;
+const OUT_OF_MEMORY = /heap out of memory|Reached heap limit/;
 
 export type ValidatedPdf = {
   pageCount: number;
@@ -30,10 +35,10 @@ export type ValidatedPdf = {
 let reportedMissingWorker = false;
 
 /**
- * Validates one PDF in a discarded worker thread. Running out of the heap
- * limit or the time limit refuses the PDF; other worker failures stay
- * operational. Without a bundled worker (tests, a broken package) it falls
- * back to validating in this process and says so.
+ * Validates one PDF in a discarded child process. Exhausting its heap or the
+ * time limit refuses the PDF; other failures of the process stay
+ * operational. Without a bundled validation file (tests, a broken package)
+ * it validates in this process and says so once.
  */
 export async function validatePdfInWorker(
   original: Buffer,
@@ -47,17 +52,20 @@ export async function validatePdfInWorker(
     if (!reportedMissingWorker) {
       reportedMissingWorker = true;
       logger.error(
-        `PDF validation worker ${workerFile} is missing; validating in process`
+        `PDF validation bundle ${workerFile} is missing; validating in process`
       );
     }
     return validatePdfContent(original);
   }
-  const worker = new Worker(workerFile, {
-    workerData: { original },
-    resourceLimits: { maxOldGenerationSizeMb: heapMb }
+  const child = fork(workerFile, [], {
+    execArgv: [`--max-old-space-size=${heapMb}`],
+    serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    // Withhold credentials and Node hooks such as NODE_OPTIONS.
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }
   });
   try {
-    const reply = await replyOf(worker, timeoutMs);
+    const reply = await replyOf(child, original, timeoutMs);
     if (!reply.ok)
       throw reply.violation
         ? new PdfContentViolationError(reply.message)
@@ -74,15 +82,22 @@ export async function validatePdfInWorker(
         : original
     };
   } finally {
-    await worker.terminate();
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill('SIGKILL');
   }
 }
 
 function replyOf(
-  worker: Worker,
+  child: ChildProcess,
+  original: Buffer,
   timeoutMs: number
 ): Promise<PdfValidationReply> {
   return new Promise((resolve, reject) => {
+    let diagnostics = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (diagnostics.length < MAX_DIAGNOSTIC_BYTES)
+        diagnostics += chunk.toString();
+    });
     const timer = setTimeout(
       () =>
         reject(
@@ -92,24 +107,27 @@ function replyOf(
         ),
       timeoutMs
     );
-    const settle = () => clearTimeout(timer);
-    worker.once('message', (reply: PdfValidationReply) => {
-      settle();
+    child.once('message', (reply: PdfValidationReply) => {
+      clearTimeout(timer);
       resolve(reply);
     });
-    worker.once('error', (error: NodeJS.ErrnoException) => {
-      settle();
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    // After the process ends and its stderr is fully read.
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
       reject(
-        error.code === 'ERR_WORKER_OUT_OF_MEMORY'
+        OUT_OF_MEMORY.test(diagnostics)
           ? new PdfContentViolationError(
               'PDF needs more memory than validation allows'
             )
-          : error
+          : new Error(
+              `PDF validation process exited with ${signal ?? `code ${code}`}`
+            )
       );
     });
-    worker.once('exit', (code) => {
-      settle();
-      reject(new Error(`PDF validation worker exited with code ${code}`));
-    });
+    child.send({ original });
   });
 }

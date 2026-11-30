@@ -196,11 +196,13 @@ PDF validation:
   over either, or whose object streams use a filter other than Flate or end
   before their final compressed block, is blocked. Content and image streams
   are not inflated during validation
-- each PDF is validated in a worker thread of its own, discarded afterwards,
+- each PDF is validated in a child process of its own, discarded afterwards,
   so pdf-lib's module-level pools (names and references) never outlive one
-  document; the worker has a 384 MB heap limit and a five-minute limit, and
-  running out of either blocks the PDF instead of crashing the processor.
-  attachmentsProcessor and artworkDocumentationProcessor bundle the worker
+  document; the process gets its own 384 MB heap limit (a worker thread's
+  limit would be overridden by the heap flag the Lambda runtime sets), no
+  credentials, and a five-minute limit, and running out of heap or time
+  blocks the PDF instead of crashing the processor. attachmentsProcessor and
+  artworkDocumentationProcessor bundle the validation entry
   (`pdf-validation-worker.js`) next to their handler
 - pdf-lib keeps every object reference it creates in a pool it never empties;
   validation gives it a pool of its own, dropped afterwards, and blocks a PDF

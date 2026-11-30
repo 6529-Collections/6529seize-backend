@@ -50,7 +50,7 @@ function pdfNaming(names: number): Buffer {
 }
 
 describe('validatePdfInWorker', () => {
-  it('validates and normalizes in a worker, returning the derivative', async () => {
+  it('validates and normalizes in a child process, returning the derivative', async () => {
     const result = await validatePdfInWorker(await pdfWithObjectStreams(), {
       workerFile
     });
@@ -78,12 +78,18 @@ describe('validatePdfInWorker', () => {
     await expect(validation).rejects.toThrow(/blocked feature/);
   }, 30_000);
 
-  it('refuses a PDF that exhausts the worker heap without harming this process', async () => {
+  it('refuses a PDF that exhausts the validation heap without harming this process', async () => {
     // A million distinct names: about 7 MB of file, far more pdf-lib heap.
+    // A heap flag in this process's environment (as Lambda and CI set)
+    // must not lift the child's own limit.
+    const previous = process.env.NODE_OPTIONS;
+    process.env.NODE_OPTIONS = '--max-old-space-size=4096';
     const validation = validatePdfInWorker(pdfNaming(1_000_000), {
       workerFile,
       heapMb: 32
     });
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
     await expect(validation).rejects.toBeInstanceOf(PdfContentViolationError);
     await expect(validation).rejects.toThrow(
       'PDF needs more memory than validation allows'
@@ -100,7 +106,7 @@ describe('validatePdfInWorker', () => {
     ).rejects.toThrow('PDF could not be validated within the time limit');
   }, 30_000);
 
-  it('validates in process when no worker bundle is present', async () => {
+  it('validates in process when no validation bundle is present', async () => {
     await expect(
       validatePdfInWorker(pdfNaming(3), {
         workerFile: join(outdir, 'missing.js')
