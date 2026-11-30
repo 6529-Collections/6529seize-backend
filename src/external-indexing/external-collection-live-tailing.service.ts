@@ -39,6 +39,80 @@ const IFACE_ERC721 = new ethers.Interface([
 
 const CRYPTOPUNKS_MAINNET = '0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb';
 
+type LiveEvent = {
+  blockNumber: number;
+  logIndex: number;
+  tx: string;
+  tokenId: string;
+  from: string;
+  to: string;
+  timestampMs: number;
+};
+
+/** The transfer, ownership history and current owner rows of one event. */
+function liveEventRows(
+  collection: { partition: string; chain: number; contract: string },
+  ev: LiveEvent,
+  isSale: boolean,
+  prev: ExternalIndexedOwnership721Entity | undefined,
+  now: number
+): {
+  transfer: ExternalIndexedTransfersEntity;
+  history: ExternalIndexedOwnership721HistoryEntity;
+  current: ExternalIndexedOwnership721Entity;
+} {
+  const { partition, chain, contract } = collection;
+  return {
+    transfer: {
+      partition,
+      block_number: ev.blockNumber,
+      log_index: ev.logIndex,
+      chain,
+      contract,
+      token_id: Number(ev.tokenId),
+      from: ev.from,
+      to: ev.to,
+      amount: 1,
+      is_monetary_sale: isSale ? 1 : 0,
+      tx_hash: ev.tx,
+      time: ev.timestampMs,
+      sale_epoch_start: isSale ? 1 : 0,
+      created_at: now,
+      updated_at: now
+    },
+    history: {
+      partition,
+      token_id: ev.tokenId,
+      block_number: ev.blockNumber,
+      log_index: ev.logIndex,
+      owner: ev.to,
+      since_block: ev.blockNumber,
+      since_time: ev.timestampMs,
+      acquired_as_sale: isSale ? 1 : 0,
+      sale_epoch_start_block: isSale ? ev.blockNumber : null,
+      sale_epoch_tx: isSale ? ev.tx : null,
+      created_at: now,
+      updated_at: now
+    },
+    current: {
+      partition,
+      token_id: ev.tokenId,
+      owner: ev.to,
+      since_block: ev.blockNumber,
+      since_time: ev.timestampMs,
+      sale_epoch_start_block: isSale
+        ? ev.blockNumber
+        : (prev?.sale_epoch_start_block ?? ev.blockNumber),
+      sale_epoch_tx: isSale ? ev.tx : (prev?.sale_epoch_tx ?? null),
+      free_transfers_since_epoch: isSale
+        ? 0
+        : (prev?.free_transfers_since_epoch ?? 0) + 1,
+      created_at: prev?.created_at ?? now,
+      updated_at: now
+    }
+  };
+}
+
 export class ExternalCollectionLiveTailService {
   private readonly log = Logger.get(this.constructor.name);
 
@@ -336,7 +410,7 @@ export class ExternalCollectionLiveTailService {
     ctx: RequestContext,
     clog: Logger
   ): Promise<number> {
-    const { partition, chain, contract } = collection;
+    const { contract } = collection;
     const events = await this.normalizeTransferLogs(contract, rawLogs);
     const now = Time.currentMillis();
 
@@ -360,59 +434,17 @@ export class ExternalCollectionLiveTailService {
     for (const ev of events) {
       // Never classify mints as sales
       const isMint = ev.from === ethers.ZeroAddress;
-
       const isSale = isMint ? false : await getIsSale(ev.tx);
-
-      transfers.push({
-        partition,
-        block_number: ev.blockNumber,
-        log_index: ev.logIndex,
-        chain,
-        contract,
-        token_id: Number(ev.tokenId),
-        from: ev.from,
-        to: ev.to,
-        amount: 1,
-        is_monetary_sale: isSale ? 1 : 0,
-        tx_hash: ev.tx,
-        time: ev.timestampMs,
-        sale_epoch_start: isSale ? 1 : 0,
-        created_at: now,
-        updated_at: now
-      });
-
-      historyRows.push({
-        partition,
-        token_id: ev.tokenId,
-        block_number: ev.blockNumber,
-        log_index: ev.logIndex,
-        owner: ev.to,
-        since_block: ev.blockNumber,
-        since_time: ev.timestampMs,
-        acquired_as_sale: isSale ? 1 : 0,
-        sale_epoch_start_block: isSale ? ev.blockNumber : null,
-        sale_epoch_tx: isSale ? ev.tx : null,
-        created_at: now,
-        updated_at: now
-      });
-
-      const prev = currentByToken.get(ev.tokenId);
-      currentByToken.set(ev.tokenId, {
-        partition,
-        token_id: ev.tokenId,
-        owner: ev.to,
-        since_block: ev.blockNumber,
-        since_time: ev.timestampMs,
-        sale_epoch_start_block: isSale
-          ? ev.blockNumber
-          : (prev?.sale_epoch_start_block ?? ev.blockNumber),
-        sale_epoch_tx: isSale ? ev.tx : (prev?.sale_epoch_tx ?? null),
-        free_transfers_since_epoch: isSale
-          ? 0
-          : (prev?.free_transfers_since_epoch ?? 0) + 1,
-        created_at: prev?.created_at ?? now,
-        updated_at: now
-      });
+      const rows = liveEventRows(
+        collection,
+        ev,
+        isSale,
+        currentByToken.get(ev.tokenId),
+        now
+      );
+      transfers.push(rows.transfer);
+      historyRows.push(rows.history);
+      currentByToken.set(ev.tokenId, rows.current);
     }
 
     await this.indexingRepo.upsertTransfers(transfers, ctx);

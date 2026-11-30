@@ -182,6 +182,52 @@ describe('ExternalCollectionLiveTailService live tail windows', () => {
     ]);
   });
 
+  it('stores the transfer, history and owner rows of each event', async () => {
+    const { service, repo, getLogs, advanced } = setup();
+    const transferTopic =
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const word = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+    getLogs.mockResolvedValueOnce([
+      {
+        topics: [transferTopic, word(0xa1), word(0xb2), word(3)],
+        data: '0x',
+        blockNumber: HEAD + 10,
+        index: 4,
+        transactionHash: '0x' + 'f'.repeat(64)
+      }
+    ]);
+
+    await service.liveTailCycle();
+
+    const from = '0x' + 'a1'.padStart(40, '0');
+    const to = '0x' + 'b2'.padStart(40, '0');
+    expect(repo.upsertTransfers.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        partition: PARTITION,
+        block_number: HEAD + 10,
+        log_index: 4,
+        chain: 1,
+        contract: CONTRACT,
+        token_id: 3,
+        from,
+        to,
+        is_monetary_sale: 0
+      })
+    ]);
+    expect(repo.upsertOwnersHistory.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ token_id: '3', owner: to, acquired_as_sale: 0 })
+    ]);
+    expect(repo.upsertOwners.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        token_id: '3',
+        owner: to,
+        free_transfers_since_epoch: 1,
+        sale_epoch_start_block: HEAD + 10
+      })
+    ]);
+    expect(advanced).toEqual([HEAD + 2000]);
+  });
+
   it('moves a backing-off partition to the back of the order without asking for logs', async () => {
     const { service, repo, getLogs } = setup();
     getLogs.mockRejectedValue(
