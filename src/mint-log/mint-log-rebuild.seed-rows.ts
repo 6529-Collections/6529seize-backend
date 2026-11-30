@@ -14,8 +14,8 @@ import { aWave } from '@/tests/fixtures/wave.fixture';
 /**
  * Plain rows for the mint seed's waves and drops, as the other seeds write
  * waves (waves has no rebuilder yet). Each drop comes with the metrics its
- * creation writes in production. By default waves and drops also come with
- * the follows creating them writes: the creator's follow of the wave and its
+ * creation writes in production. Waves and drops also come with the
+ * follows creating them writes: the creator's follow of the wave and its
  * ALL group, each author's follow of their drop. The follows are plain rows:
  * the subscriber count a wave follow adds in production
  * (wave_metrics.subscribers_count) isn't written. The personal rebuild
@@ -106,9 +106,9 @@ async function applyCreatedDropMetrics(drop: {
 /**
  * The delta sets a wave's latest drop time whatever it was, so a drop
  * written after a newer one moves it back. Another seed's drops can come
- * between this seed's in a shared wave (the records wave), so the seed
- * checks once, at its end: each of its waves that has metrics must hold its
- * newest drop's time.
+ * between this seed's in a shared wave, so the seed checks once, at its
+ * end: each of its waves that has metrics must hold its newest drop's
+ * time.
  */
 export async function assertLatestDropTimes(
   waveIds: readonly string[]
@@ -142,7 +142,6 @@ export async function insertDrop(drop: {
   readonly createdAt: number;
   readonly dropType: DropType;
   readonly content: string;
-  readonly authorFollows?: boolean;
 }): Promise<void> {
   const created = await insertRow(DROPS_TABLE, {
     id: drop.id,
@@ -169,7 +168,6 @@ export async function insertDrop(drop: {
     quoted_drop_part_id: null,
     wave_id: drop.waveId
   });
-  if (drop.authorFollows === false) return;
   await insertRow(IDENTITY_SUBSCRIPTIONS_TABLE, {
     subscriber_id: drop.authorId,
     target_id: drop.id,
@@ -185,7 +183,6 @@ export async function insertWave(wave: {
   readonly id: string;
   readonly createdBy: string;
   readonly descriptionDropId: string;
-  readonly creatorFollows?: boolean;
 }): Promise<void> {
   const { serial_no: _serial, ...row } = aWave(
     {
@@ -197,29 +194,25 @@ export async function insertWave(wave: {
     { id: wave.id, name: wave.id }
   );
   await insertRow(WAVES_TABLE, row);
-  const follows = wave.creatorFollows !== false;
-  if (follows) {
-    await insertRow(IDENTITY_SUBSCRIPTIONS_TABLE, {
-      subscriber_id: wave.createdBy,
-      target_id: wave.id,
-      target_type: 'WAVE',
-      target_action: 'DROP_CREATED',
-      wave_id: wave.id,
-      subscribed_to_all_drops: false
-    });
-    await insertRow(WAVE_GROUP_NOTIFICATION_SUBSCRIPTIONS_TABLE, {
-      identity_id: wave.createdBy,
-      wave_id: wave.id,
-      mentioned_group: 'ALL'
-    });
-  }
+  await insertRow(IDENTITY_SUBSCRIPTIONS_TABLE, {
+    subscriber_id: wave.createdBy,
+    target_id: wave.id,
+    target_type: 'WAVE',
+    target_action: 'DROP_CREATED',
+    wave_id: wave.id,
+    subscribed_to_all_drops: false
+  });
+  await insertRow(WAVE_GROUP_NOTIFICATION_SUBSCRIPTIONS_TABLE, {
+    identity_id: wave.createdBy,
+    wave_id: wave.id,
+    mentioned_group: 'ALL'
+  });
   await insertDrop({
     id: wave.descriptionDropId,
     waveId: wave.id,
     authorId: wave.createdBy,
     createdAt: SEEDED_AT,
     dropType: DropType.CHAT,
-    content: 'A wave for the rebuild check.',
-    authorFollows: follows
+    content: 'A wave for the rebuild check.'
   });
 }
