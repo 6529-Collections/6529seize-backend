@@ -226,7 +226,12 @@ describe('validateRememe token lookups', () => {
 
   it('never refreshes the provider cache', async () => {
     await runValidate(['1']);
-    expect(mockGetNftMetadata).toHaveBeenCalledWith('0xcontract', '1');
+    expect(mockGetNftMetadata).toHaveBeenCalledWith(
+      '0xcontract',
+      '1',
+      undefined,
+      { signal: expect.any(AbortSignal) }
+    );
   });
 
   it('runs at most a few token lookups at once', async () => {

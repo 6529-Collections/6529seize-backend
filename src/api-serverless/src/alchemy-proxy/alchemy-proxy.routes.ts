@@ -21,6 +21,7 @@ import {
   tokenMetadataCacheKey,
   tokenMetadataRequestSchema
 } from '@/api/alchemy-proxy/alchemy-proxy.validation';
+import { providerErrorSummary } from '@/api/alchemy-proxy/provider-error-summary';
 
 const router = asyncRouter();
 const logger = Logger.get('ALCHEMY_PROXY');
@@ -51,8 +52,8 @@ function providerStatus(error: unknown): number | undefined {
 }
 
 /**
- * Provider failures answer with a fixed message: provider error text stays
- * in the server log and is never returned to the caller.
+ * Provider failures answer with a fixed message. A sanitized summary of the
+ * provider error goes to the server log and is never returned to the caller.
  */
 function providerFailure(
   res: Response,
@@ -60,7 +61,7 @@ function providerFailure(
   error: unknown
 ): Response {
   logger.warn(
-    `Provider lookup for ${operation} failed with status ${providerStatus(error) ?? 'unknown'}`
+    `Provider lookup for ${operation} failed with status ${providerStatus(error) ?? 'unknown'}: ${providerErrorSummary(error)}`
   );
   return res.status(502).json({ error: `Failed to fetch ${operation}` });
 }

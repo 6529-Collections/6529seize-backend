@@ -6,6 +6,7 @@ import {
   REMEME_LOOKUP_MAX_RETRIES,
   REMEME_LOOKUP_START_BUDGET_MS,
   REMEME_LOOKUP_TIMEOUT_MS,
+  REMEME_LOOKUP_TOTAL_BUDGET_MS,
   RememeProviderLookups,
   rememeContractCacheKey,
   rememeNftCacheKey
@@ -54,7 +55,9 @@ describe('RememeProviderLookups', () => {
 
   it('asks for token metadata without forcing a provider refresh', async () => {
     const nft = await new RememeProviderLookups().nftMetadata(CONTRACT, '7');
-    expect(mockGetNftMetadata).toHaveBeenCalledWith(CONTRACT, '7');
+    expect(mockGetNftMetadata).toHaveBeenCalledWith(CONTRACT, '7', undefined, {
+      signal: expect.any(AbortSignal)
+    });
     expect(nft).toEqual({ tokenId: '7', raw: { metadata: {} } });
   });
 
@@ -113,7 +116,7 @@ describe('RememeProviderLookups', () => {
 
   it('starts no provider call after the start budget, but still serves cached answers', async () => {
     let now = 1_000;
-    const lookups = new RememeProviderLookups(() => now);
+    const lookups = new RememeProviderLookups({ now: () => now });
     now += REMEME_LOOKUP_START_BUDGET_MS;
     await expect(lookups.nftMetadata(CONTRACT, '1')).resolves.toMatchObject({
       tokenId: '1'
@@ -128,5 +131,39 @@ describe('RememeProviderLookups', () => {
     await expect(lookups.nftMetadata(CONTRACT, '3')).resolves.toEqual({
       tokenId: '3'
     });
+  });
+
+  it('cancels every pending provider call at the total budget', async () => {
+    expect(REMEME_LOOKUP_TOTAL_BUDGET_MS).toBeLessThan(30_000);
+    const controller = new AbortController();
+    const signals: AbortSignal[] = [];
+    const pending = (_address: string, request: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        signals.push(request.signal);
+        request.signal.addEventListener('abort', () =>
+          reject(new Error('canceled'))
+        );
+      });
+    mockGetContractMetadata.mockImplementation(pending);
+    mockGetNftMetadata.mockImplementation((address, _id, _options, request) =>
+      pending(address, request)
+    );
+    const lookups = new RememeProviderLookups({ signal: controller.signal });
+
+    const contract = lookups.contractMetadata(CONTRACT);
+    const nft = lookups.nftMetadata(CONTRACT, '7');
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+
+    await expect(contract).rejects.toThrow(REMEME_LOOKUP_BUDGET_EXCEEDED);
+    await expect(nft).rejects.toThrow(REMEME_LOOKUP_BUDGET_EXCEEDED);
+    expect(signals).toEqual([controller.signal, controller.signal]);
+
+    // Nothing new reaches the provider once the budget is spent.
+    await expect(lookups.nftMetadata(CONTRACT, '8')).rejects.toThrow(
+      REMEME_LOOKUP_BUDGET_EXCEEDED
+    );
+    expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
+    expect(redisSetJson).not.toHaveBeenCalled();
   });
 });
