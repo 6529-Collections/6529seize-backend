@@ -142,8 +142,9 @@ PDF validation:
 - PDFs must parse successfully and have a parser-readable page count
 - before pdf-lib inflates object and cross-reference streams, validation
   inflates each with a bound: 16 MiB per stream and 32 MiB per document; a PDF
-  over either, or whose object streams use a filter other than Flate, is
-  blocked. Content and image streams are not inflated during validation
+  over either, or whose object streams use a filter other than Flate or end
+  before their final compressed block, is blocked. Content and image streams
+  are not inflated during validation
 - PDF files are validated and then published as the original PDF bytes when
   they pass validation
 

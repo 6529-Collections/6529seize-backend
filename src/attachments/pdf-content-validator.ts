@@ -1,4 +1,4 @@
-import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
+import { inflateRawSync } from 'node:zlib';
 import {
   EncryptedPDFError,
   PDFArray,
@@ -124,7 +124,10 @@ function flateFilterCount(stream: PDFRawStream): number | null {
 
 function inflateWithinBudget(data: Uint8Array, limit: number): Buffer {
   // pdf-lib reads the two-byte zlib header and ignores the Adler-32 trailer,
-  // so inflate the raw deflate data and accept a missing or partial trailer.
+  // so inflate the raw deflate data, which needs no trailer. The data must
+  // reach its final block: pdf-lib fails on most cut streams but pads a cut
+  // stored block to its declared length, which a partial inflate would not
+  // count, so an incomplete stream is refused.
   const method = data[0];
   const flags = data[1];
   if (
@@ -139,8 +142,7 @@ function inflateWithinBudget(data: Uint8Array, limit: number): Buffer {
   let inflated: Buffer;
   try {
     inflated = inflateRawSync(data.subarray(2), {
-      maxOutputLength: Math.max(1, limit),
-      finishFlush: zlibConstants.Z_SYNC_FLUSH
+      maxOutputLength: Math.max(1, limit)
     });
   } catch (error) {
     throw new PdfContentViolationError(

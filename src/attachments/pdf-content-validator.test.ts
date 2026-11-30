@@ -194,6 +194,32 @@ describe('validatePdfContent decompression budget', () => {
     );
   });
 
+  it.each([
+    [
+      'a cut stored block, which pdf-lib pads to its declared length',
+      // zlib header, then a final stored block declaring 65,535 bytes of
+      // which only 10 follow.
+      Buffer.concat([
+        Buffer.from([0x78, 0x9c, 0x01, 0xff, 0xff, 0x00, 0x00]),
+        Buffer.alloc(10, 0x20)
+      ])
+    ],
+    [
+      'a cut compressed block',
+      deflateSync(objectStreamContents(64 * 1024)).subarray(0, 64)
+    ]
+  ])('refuses an incomplete object stream: %s', async (_name, stream) => {
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode >>',
+          stream
+        }
+      ]),
+      'PDF object stream could not be decompressed safely'
+    );
+  });
+
   it('does not inflate or count large compressed images', async () => {
     const document = await PDFDocument.create();
     const page = document.addPage([100, 100]);
