@@ -1,5 +1,5 @@
 import { getTdhForAddress, rememeExists } from '@/db-api';
-import { validateRememe, validateTDH } from './rememes_validation';
+import { hasSubmissionTdh, validateRememe } from './rememes_validation';
 
 const mockGetContractMetadata = jest.fn();
 const mockGetNftMetadata = jest.fn();
@@ -105,28 +105,22 @@ describe('validateRememe', () => {
   });
 });
 
-describe('validateTDH', () => {
+describe('hasSubmissionTdh', () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  it('validates TDH when contract deployer metadata is missing', async () => {
-    getTdhForAddressMock.mockResolvedValue(101);
+  it('accepts addresses at or above the TDH threshold', async () => {
+    getTdhForAddressMock.mockResolvedValue(100);
 
-    await expect(validateTDH('0xabc')).resolves.toBe(true);
+    await expect(hasSubmissionTdh('0xabc')).resolves.toBe(true);
 
     expect(getTdhForAddressMock).toHaveBeenCalledWith('0xabc');
-  });
-
-  it('allows the contract deployer without checking TDH', async () => {
-    await expect(validateTDH('0xabc', '0xABC')).resolves.toBe(true);
-
-    expect(getTdhForAddressMock).not.toHaveBeenCalled();
   });
 
   it('rejects addresses below the TDH threshold', async () => {
     getTdhForAddressMock.mockResolvedValue(99);
 
-    await expect(validateTDH('0xabc')).resolves.toBe(false);
+    await expect(hasSubmissionTdh('0xabc')).resolves.toBe(false);
   });
 });

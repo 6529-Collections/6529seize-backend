@@ -41,7 +41,7 @@ router.get(`/country-check`, async function (req: Request, res: any) {
   });
 });
 
-router.post(`/cookies-consent`, function (req: Request, res: any) {
+router.post(`/cookies-consent`, async function (req: Request, res: any) {
   const ip = getIp(req);
 
   if (!ip) {
@@ -50,14 +50,13 @@ router.post(`/cookies-consent`, function (req: Request, res: any) {
     });
   }
 
-  saveCookiesConsent(ip).then(() => {
-    return res.status(200).send({
-      message: 'Cookies consent saved'
-    });
+  await saveCookiesConsent(ip);
+  return res.status(200).send({
+    message: 'Cookies consent saved'
   });
 });
 
-router.delete(`/cookies-consent`, function (req: Request, res: any) {
+router.delete(`/cookies-consent`, async function (req: Request, res: any) {
   const ip = getIp(req);
 
   if (!ip) {
@@ -66,9 +65,8 @@ router.delete(`/cookies-consent`, function (req: Request, res: any) {
     });
   }
 
-  deleteCookiesConsent(ip).then(() => {
-    return res.status(200).send({
-      message: 'Cookies consent deleted'
-    });
+  await deleteCookiesConsent(ip);
+  return res.status(200).send({
+    message: 'Cookies consent deleted'
   });
 });

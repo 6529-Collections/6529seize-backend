@@ -57,6 +57,13 @@ export type AssetTransfersResponse = {
 
 export type Nft = Record<string, any>;
 export type NftContract = Record<string, any>;
+/**
+ * Per-call options. Aborting `signal` cancels the active attempt and any
+ * pending retry wait, including one stretched by a Retry-After header.
+ */
+export type AlchemyRequestOptions = {
+  signal?: AbortSignal;
+};
 type AlchemyConfig = {
   network?: Network;
   apiKey?: string;
@@ -180,6 +187,10 @@ type JsonRpcEnvelope<T> = {
  * axios-retry helpers.
  */
 function isRetryableAlchemyError(error: AxiosError): boolean {
+  // A cancelled request is never retried.
+  if (error.code === 'ERR_CANCELED') {
+    return false;
+  }
   const status = error.response?.status ?? 0;
   return (
     axiosRetry.isNetworkError(error) ||
@@ -268,7 +279,8 @@ async function getNftRest<T>(
   network: Network,
   apiKey: string,
   path: string,
-  params: Record<string, unknown> = {}
+  params: Record<string, unknown> = {},
+  { signal }: AlchemyRequestOptions = {}
 ): Promise<T> {
   try {
     const response = await http.get<T>(
@@ -277,7 +289,8 @@ async function getNftRest<T>(
         params: toNftQueryParams(params),
         paramsSerializer: {
           serialize: serializeNftQueryParams
-        }
+        },
+        ...(signal ? { signal } : {})
       }
     );
     return response.data;
@@ -355,7 +368,8 @@ class AlchemyNftClient {
   async getNftMetadata(
     contractAddress: string,
     tokenId: string,
-    options?: Record<string, unknown>
+    options?: Record<string, unknown>,
+    request?: AlchemyRequestOptions
   ): Promise<Nft> {
     return await getNftRest<Nft>(
       this.http,
@@ -366,17 +380,22 @@ class AlchemyNftClient {
         contractAddress,
         tokenId,
         ...options
-      }
+      },
+      request
     );
   }
 
-  async getContractMetadata(contractAddress: string): Promise<NftContract> {
+  async getContractMetadata(
+    contractAddress: string,
+    request?: AlchemyRequestOptions
+  ): Promise<NftContract> {
     return await getNftRest<NftContract>(
       this.http,
       this.network,
       this.apiKey,
       'getContractMetadata',
-      { contractAddress }
+      { contractAddress },
+      request
     );
   }
 
