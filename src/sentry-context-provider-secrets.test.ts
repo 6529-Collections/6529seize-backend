@@ -87,4 +87,27 @@ describe('Lambda invocation errors', () => {
     expect(callback).toHaveBeenCalledWith(error, undefined);
     expect(runtimeLog(error)).not.toContain(SECRET);
   });
+
+  it('rethrows the original error when it cannot be redacted', async () => {
+    const { proxy, revoke } = Proxy.revocable(providerError(), {});
+    revoke();
+    const wrapped = wrapLambdaHandler(async () => {
+      throw proxy;
+    });
+    // Wrapped: resolving a promise with a revoked proxy would read its `then`.
+    const thrown = await Promise.resolve(wrapped({}, context, jest.fn())).catch(
+      (value: unknown) => ({ value })
+    );
+    expect(thrown.value).toBe(proxy);
+    const sync = wrapLambdaHandler(() => {
+      throw proxy;
+    });
+    let syncThrown: unknown;
+    try {
+      sync({}, context, jest.fn());
+    } catch (value) {
+      syncThrown = value;
+    }
+    expect(syncThrown).toBe(proxy);
+  });
 });

@@ -6,6 +6,7 @@ import {
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { numbers, Numbers } from './numbers';
 import { Time } from './time';
+import { reloadProviderSecrets } from './provider-secret-redaction';
 
 const SECRET = 'prod/lambdas';
 const LOAD_SECRETS_MAX_ATTEMPTS = 5;
@@ -190,6 +191,7 @@ export async function loadSecrets() {
     Object.keys(secretValue).forEach(function (key) {
       process.env[key] = secretValue[key];
     });
+    reloadProviderSecrets(); // Redact the provider keys just loaded at once.
   }
 
   if (!process.env.NODE_ENV) {

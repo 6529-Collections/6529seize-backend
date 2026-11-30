@@ -4,6 +4,7 @@ import {
   REDACTED,
   redactErrorInPlace,
   redactProviderSecrets,
+  redactProviderSecretsDeep,
   redactQueryString,
   reloadProviderSecrets
 } from '@/provider-secret-redaction';
@@ -231,9 +232,14 @@ describe('redactProviderSecrets', () => {
     );
   });
 
-  it('keeps public addresses in query strings but not other token values', () => {
-    const url = `https://api.6529.io/api/nfts?token=${ADDRESS}&key=${ADDRESS.toUpperCase()}`;
+  it('keeps public addresses only as token= values', () => {
+    const url = `https://api.6529.io/api/nfts?token=${ADDRESS.toUpperCase()}&limit=5`;
     expect(redactProviderSecrets(url)).toBe(url);
+    for (const name of ['apikey', 'api_key', 'key', 'secret', 'access_token']) {
+      expect(
+        redactProviderSecrets(`https://api.example.test/?${name}=${ADDRESS}`)
+      ).toBe(`https://api.example.test/?${name}=${REDACTED}`);
+    }
     const hash = `0x${'ab'.repeat(32)}`;
     expect(
       redactProviderSecrets(`https://api.example.test/?token=${hash}`)
@@ -437,5 +443,85 @@ describe('redactErrorInPlace', () => {
     expect((readOnly as Error & { detail: string }).detail).not.toContain(
       secret
     );
+  });
+
+  it('copies self-referencing and shared data once, quickly', () => {
+    const payload: Record<string, unknown> = { url };
+    for (let i = 0; i < 6; i++) payload[`self${i}`] = payload;
+    // Ten levels, each object shared by six fields of the one above.
+    let level: Record<string, unknown> = { url, root: payload };
+    for (let depth = 0; depth < 10; depth++) {
+      const parent: Record<string, unknown> = {};
+      for (let i = 0; i < 6; i++) parent[`child${i}`] = level;
+      level = parent;
+    }
+    const error = Object.assign(new Error(`failed ${url}`), {
+      payload,
+      tree: level
+    });
+    const started = Date.now();
+    expect(redactErrorInPlace(error)).toBe(error);
+    expect(Date.now() - started).toBeLessThan(1000);
+    const safe = error.payload as Record<string, unknown>;
+    expect(safe).not.toBe(payload);
+    expect(safe.url).not.toContain(secret);
+    expect(safe.self0).toBe(safe);
+    expect(payload.url).toBe(url);
+    expect(error.message).not.toContain(secret);
+
+    const deepStarted = Date.now();
+    const copy = redactProviderSecretsDeep({ payload, tree: level });
+    expect(Date.now() - deepStarted).toBeLessThan(1000);
+    expect(copy.payload.url).not.toContain(secret);
+  });
+
+  it('stops after a bounded amount of work', () => {
+    const { AggregateError: Aggregate } = globalThis as unknown as {
+      AggregateError: new (
+        errors: unknown[],
+        message: string
+      ) => Error & { errors: unknown[] };
+    };
+    const errors = Array.from(
+      { length: 20_000 },
+      (_, i) => new Error(`failed ${i} ${url}`)
+    );
+    const aggregate = new Aggregate(errors, `many ${url}`);
+    const list = aggregate.errors;
+    const started = Date.now();
+    expect(redactErrorInPlace(aggregate)).toBe(aggregate);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(aggregate.message).not.toContain(secret);
+    expect(aggregate.stack).not.toContain(secret);
+    expect(errors[0].message).not.toContain(secret);
+    // Errors are redacted in place, so their list needs no copy.
+    expect(aggregate.errors).toBe(list);
+  });
+
+  it('keeps the original error when redaction cannot read it', () => {
+    const { proxy, revoke } = Proxy.revocable(new Error(`failed ${url}`), {});
+    revoke();
+    expect(redactErrorInPlace(proxy)).toBe(proxy);
+
+    const error = Object.assign(new Error(`failed ${url}`), {
+      broken: proxy,
+      detail: { url, broken: proxy }
+    });
+    expect(redactErrorInPlace(error)).toBe(error);
+    expect(error.message).not.toContain(secret);
+    expect(error.broken).toBe(proxy);
+    expect(error.detail.url).not.toContain(secret);
+    expect(error.detail.broken).toBe(proxy);
+    expect(redactProviderSecretsDeep(proxy)).toBe(proxy);
+  });
+
+  it('copies arrays instead of changing them in place', () => {
+    const shared = [url, 'unrelated'];
+    const error = Object.assign(new Error('failed'), { urls: shared });
+    redactErrorInPlace(error);
+    expect(shared).toEqual([url, 'unrelated']);
+    expect(error.urls).not.toBe(shared);
+    expect(error.urls[0]).not.toContain(secret);
+    expect(error.urls[1]).toBe('unrelated');
   });
 });

@@ -30,6 +30,8 @@ const MIN_PATH_SECRET_LENGTH = 12;
 const ENV_RECHECK_MS = 1000;
 /** Sentry normalizes event data to depth 3; this leaves room for SDK hooks. */
 const MAX_DEPTH = 10;
+/** Values examined per deep redaction; beyond it, data passes unchanged. */
+const MAX_NODES = 5000;
 
 /**
  * A URL, with or without a word glued in front. Plain URLs end at whitespace,
@@ -50,13 +52,8 @@ const SECRET_QUERY_PARAM =
 const PUBLIC_ADDRESS = /^0x[\da-f]{40}$/i;
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 /** Fields an Error keeps as own, often non-enumerable, properties. */
-const ERROR_OWN_FIELDS = [
-  'message',
-  'stack',
-  'shortMessage',
-  'cause',
-  'errors'
-];
+const ERROR_TEXT_FIELDS = ['message', 'stack', 'shortMessage'];
+const ERROR_NESTED_FIELDS = ['cause', 'errors'];
 
 let configured:
   | { signature: string; pattern: RegExp | null; checkedAt: number }
@@ -88,42 +85,40 @@ export function redactQueryString(query: string): string {
   return bare ? safe.slice(1) : safe;
 }
 
-/** Redacts strings in arrays and plain objects; same reference if unchanged. */
-export function redactProviderSecretsDeep<T>(value: T, depth = 0): T {
-  if (typeof value === 'string') {
-    return redactProviderSecrets(value) as unknown as T;
+/**
+ * Redacts strings in arrays and plain objects, returning redacted copies (the
+ * same reference when nothing changed). Bounded: cycles and shared references
+ * are visited once and at most MAX_NODES values are examined. If anything
+ * goes wrong the value is returned as it was.
+ */
+export function redactProviderSecretsDeep<T>(value: T): T {
+  try {
+    return walk(value, newWalk(false), 0);
+  } catch {
+    return value;
   }
-  if (!value || typeof value !== 'object' || depth >= MAX_DEPTH) return value;
-  if (Array.isArray(value)) {
-    const items = value.map((item) =>
-      redactProviderSecretsDeep(item, depth + 1)
-    );
-    return items.some((item, index) => item !== value[index])
-      ? (items as unknown as T)
-      : value;
-  }
-  if (!isPlainObject(value)) return value;
-  let changed = false;
-  const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    copy[key] = redactProviderSecretsDeep(value[key], depth + 1);
-    changed ||= copy[key] !== value[key];
-  }
-  return changed ? (copy as T) : value;
 }
 
 /**
  * Redacts a thrown value before a runtime logs it: message, stack, ethers'
- * `shortMessage` and `info`, other own fields and the cause chain. Errors are
- * changed in place so callers keep the same object; nested plain data is
- * replaced with redacted copies rather than mutated. A thrown string is
- * returned redacted; other values are returned as they are.
+ * `shortMessage` and `info`, other own fields and the cause chain. Error
+ * objects (and the thrown object itself) are changed in place so callers keep
+ * the same object; arrays and plain data are replaced with redacted copies,
+ * never mutated. A thrown string is returned redacted. Bounded like
+ * redactProviderSecretsDeep, and it never throws: on any failure the original
+ * value is returned, so error handling is never worse than without it.
  */
 export function redactErrorInPlace<T>(error: T): T {
-  if (typeof error === 'string') {
-    return redactProviderSecrets(error) as unknown as T;
+  try {
+    if (typeof error === 'string') {
+      return redactProviderSecrets(error) as unknown as T;
+    }
+    if (error && typeof error === 'object') {
+      redactOwnFields(error, newWalk(true), 0);
+    }
+  } catch {
+    // Keep the original value; redaction must not replace the error.
   }
-  redactFieldsInPlace(error, 0, []);
   return error;
 }
 
@@ -258,8 +253,11 @@ function redactUrl(url: string): string {
   )}`;
 }
 
+/** `name` is the matched `?token=` / `&apikey=` prefix. */
 function redactQueryValue(match: string, name: string, value: string): string {
-  return PUBLIC_ADDRESS.test(value) ? match : `${name}${REDACTED}`;
+  const publicToken =
+    name.slice(1).toLowerCase() === 'token=' && PUBLIC_ADDRESS.test(value);
+  return publicToken ? match : `${name}${REDACTED}`;
 }
 
 /** `example.com.` names the same host as `example.com`. */
@@ -274,35 +272,103 @@ function isPlainObject(value: object): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-/** Errors and arrays are changed in place; other nested data is copied. */
-function redactFieldsInPlace(
-  target: unknown,
-  depth: number,
-  seen: object[]
-): void {
-  if (!target || typeof target !== 'object') return;
-  if (depth >= MAX_DEPTH || seen.includes(target)) return;
-  seen.push(target);
+/** One redaction pass: a shared work budget and the objects already seen. */
+interface Walk {
+  budget: number;
+  /** Array or plain object -> its result (a redacted copy, or itself). */
+  readonly results: WeakMap<object, unknown>;
+  /** Errors already redacted in place. */
+  readonly errors: WeakSet<object>;
+  readonly redactErrors: boolean;
+}
+
+function newWalk(redactErrors: boolean): Walk {
+  return {
+    budget: MAX_NODES,
+    results: new WeakMap(),
+    errors: new WeakSet(),
+    redactErrors
+  };
+}
+
+function walk<T>(value: T, state: Walk, depth: number): T {
+  if (state.budget <= 0) return value;
+  if (typeof value === 'string') {
+    state.budget--;
+    return redactProviderSecrets(value) as unknown as T;
+  }
+  if (!value || typeof value !== 'object' || depth >= MAX_DEPTH) return value;
+  if (value instanceof Error) {
+    if (state.redactErrors) redactOwnFields(value, state, depth);
+    return value;
+  }
+  const known = state.results.get(value);
+  if (known !== undefined) return known as T;
+  if (Array.isArray(value)) {
+    return copyIfChanged(value, [], state, depth) as unknown as T;
+  }
+  return isPlainObject(value)
+    ? (copyIfChanged(value, {}, state, depth) as unknown as T)
+    : value;
+}
+
+/**
+ * Fills `copy` from `source`. The copy is registered first, so a cycle back to
+ * `source` resolves to the copy; `source` itself is kept when nothing changed.
+ */
+function copyIfChanged(
+  source: object,
+  copy: Record<string, unknown> | unknown[],
+  state: Walk,
+  depth: number
+): object {
+  state.budget--;
+  state.results.set(source, copy);
+  const to = copy as Record<string, unknown>;
+  let changed = false;
+  for (const key of Object.keys(source)) {
+    const field = readField(source, key);
+    let safe = field;
+    try {
+      safe = walk(field, state, depth + 1);
+    } catch {
+      // An exotic value (for example a revoked proxy) is kept as it is.
+    }
+    to[key] = safe;
+    changed ||= safe !== field;
+  }
+  if (changed) return copy;
+  state.results.set(source, source);
+  return source;
+}
+
+/** Changes the target's own fields in place; a failing field is skipped. */
+function redactOwnFields(target: object, state: Walk, depth: number): void {
+  if (state.errors.has(target)) return;
+  state.errors.add(target);
+  state.budget--;
   for (const key of ownFieldNames(target)) {
-    const field = readField(target, key);
-    if (field instanceof Error || Array.isArray(field)) {
-      redactFieldsInPlace(field, depth + 1, seen);
-    } else {
-      writeField(target, key, field, redactProviderSecretsDeep(field));
+    if (state.budget <= 0) return;
+    try {
+      const field = readField(target, key);
+      writeField(target, key, field, walk(field, state, depth + 1));
+    } catch {
+      // An exotic field (for example a revoked proxy) stays as it is.
     }
   }
 }
 
+/** Message and stack first, so the work budget always covers them. */
 function ownFieldNames(target: object): string[] {
-  const names = Object.keys(target);
-  for (const name of ERROR_OWN_FIELDS) {
-    // An own field, enumerable or not (the lib target has no Object.hasOwn).
-    const own = Object.getOwnPropertyDescriptor(target, name) !== undefined;
-    if (own && !names.includes(name)) {
-      names.push(name);
-    }
-  }
-  return names;
+  const own = (name: string) =>
+    // Enumerable or not (the lib target has no Object.hasOwn).
+    Object.getOwnPropertyDescriptor(target, name) !== undefined;
+  const keys = Object.keys(target);
+  const first = ERROR_TEXT_FIELDS.filter(own);
+  const last = ERROR_NESTED_FIELDS.filter(
+    (name) => own(name) && !keys.includes(name)
+  );
+  return [...first, ...keys.filter((name) => !first.includes(name)), ...last];
 }
 
 function readField(target: object, key: string): unknown {
