@@ -8,7 +8,27 @@ import { getAcceptedMediaOrigins, getUserMediaOrigin } from '@/constants';
  */
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+/** Any CSS hex colour: #rgb, #rgba, #rrggbb or #rrggbbaa. */
+const CSS_HEX_COLOR_REGEX =
+  /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const BANNER_IMAGE_EXTENSION_REGEX = /\.(png|jpeg|jpg|gif|webp)$/i;
+
+/** A URL on an accepted media host: the host part of the banner check. */
+export function isMediaHostBannerUrl(value: string): boolean {
+  return getAcceptedMediaOrigins().some((origin) =>
+    value.startsWith(`${origin}/`)
+  );
+}
+
+/**
+ * Whether a banner value is safe to show whatever its form: a hex colour,
+ * or a URL on an accepted media host. The banner check below asks more of
+ * a new value (six digits, an image file, the pair); this is the part that
+ * keeps other hosts and other kinds of value out.
+ */
+export function isSafeProfileBannerValue(value: string): boolean {
+  return CSS_HEX_COLOR_REGEX.test(value) || isMediaHostBannerUrl(value);
+}
 
 /** A hex colour, or an image on an accepted media host. */
 export const ProfileBanner1Schema = Joi.string()
@@ -21,9 +41,7 @@ export const ProfileBanner1Schema = Joi.string()
     if (HEX_COLOR_REGEX.test(value)) {
       return value;
     }
-    if (
-      getAcceptedMediaOrigins().some((origin) => value.startsWith(`${origin}/`))
-    ) {
+    if (isMediaHostBannerUrl(value)) {
       if (!BANNER_IMAGE_EXTENSION_REGEX.test(value)) {
         return helpers.message({
           custom: `Banner URL must end with .png, .jpeg, .jpg, webp, or .gif`
@@ -38,9 +56,16 @@ export const ProfileBanner1Schema = Joi.string()
 
 export const ProfileBanner2Schema = Joi.string().optional().allow(null);
 
-export const ProfileWebsiteSchema = Joi.string().uri().optional().messages({
-  'string.uri': `Please enter a valid website link, starting with 'http://' or 'https://'.`
-});
+const WEBSITE_MESSAGE = `Please enter a valid website link, starting with 'http://' or 'https://'.`;
+
+/** An http or https link; no other scheme. */
+export const ProfileWebsiteSchema = Joi.string()
+  .uri({ scheme: ['http', 'https'] })
+  .optional()
+  .messages({
+    'string.uri': WEBSITE_MESSAGE,
+    'string.uriCustomScheme': WEBSITE_MESSAGE
+  });
 
 interface ProfileBanners {
   readonly banner_1?: string | null;

@@ -4876,6 +4876,69 @@ describe('IdentityChainMirror', () => {
     expect(await runOnce()).toEqual(first);
   });
 
+  it("gives the import's documents the safety checks only, and later ones every check", async () => {
+    // 6529.io's stored values: a three-digit colour and a statement type
+    // today's checks don't offer, beside a script website.
+    const doc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          banner1: '#123',
+          website: 'javascript:alert(1)',
+          'statement.CONTACT.FAX.0': '+1 555 0100',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'https://x.com/alice'
+        }
+      })
+    );
+    const runAt = async (version: number, updatedHeight: number) => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.importStart = 1;
+      chain.importDone = 60;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version, docCid: 'b-doc', updatedHeight } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(doc as never);
+      const statements: IdentityPlan['statements'][] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            statements.push(plan.statements);
+          }
+          return apply(plan);
+        });
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.failed).toEqual([]);
+      return {
+        docProblems: report.docProblems,
+        profile: db.profiles.get(ALICE_PROFILE),
+        statements
+      };
+    };
+    const types = (it: { statements: IdentityPlan['statements'][] }) =>
+      it.statements.flatMap((list) => (list ?? []).map((s) => s.type));
+
+    // Version 1, written while the import ran: the import's.
+    const imported = await runAt(1, 50);
+    expect(imported.profile).toMatchObject({ banner_1: '#123', website: null });
+    expect(types(imported)).toEqual(['FAX', 'X']);
+    expect(imported.docProblems).toEqual([expect.stringContaining('website')]);
+    expect(await runAt(1, 50)).toEqual(imported);
+
+    // A later version, or one written after the import: every check.
+    for (const [version, height] of [
+      [2, 70],
+      [1, 70]
+    ]) {
+      const edit = await runAt(version, height);
+      expect(edit.profile).toMatchObject({ banner_1: null, website: null });
+      expect(types(edit)).toEqual(['X']);
+      expect(edit.docProblems).toHaveLength(3);
+      expect(await runAt(version, height)).toEqual(edit);
+    }
+  });
+
   it('tries again the keys behind ones that keep failing', async () => {
     const { mirror, db, gateway } = world();
     await mirror.run({ budgetMs: 60_000 });

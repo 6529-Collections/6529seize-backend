@@ -62,6 +62,8 @@ export { covers, isInactive };
 import { toDelegationRow } from './delegation-rows';
 import {
   decodeProfileDoc,
+  IdentityImportHeights,
+  isImportedProfileDoc,
   ProfileDocFields,
   toProfileDocFields
 } from './profile-doc';
@@ -462,6 +464,11 @@ export class IdentityChainMirror {
   private seenTdhDay: number | null = null;
   /** The lowest chain height that day was seen at in this run. */
   private seenTdhDayHeight: number | null = null;
+  /**
+   * The identity import's heights, read at the start of each run: which
+   * profile documents are the import's (`isImportedProfileDoc`).
+   */
+  private importHeights: IdentityImportHeights | null = null;
   /** When the current pin was taken. */
   private pinnedAt = 0;
   /**
@@ -635,9 +642,13 @@ export class IdentityChainMirror {
       report.skipped = 'import_not_complete';
       return;
     }
+    this.importHeights = {
+      start: numberOrNull(importState.startHeight),
+      done: numberOrNull(importState.doneHeight)
+    };
     this.ids.setImportHeights(
-      numberOrNull(importState.startHeight),
-      numberOrNull(importState.doneHeight)
+      this.importHeights.start,
+      this.importHeights.done
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
@@ -1776,7 +1787,9 @@ export class IdentityChainMirror {
         return undefined;
       }
       const problems: string[] = [];
-      const fields = toProfileDocFields(decodeProfileDoc(bytes), problems);
+      const fields = toProfileDocFields(decodeProfileDoc(bytes), problems, {
+        imported: isImportedProfileDoc(identity, this.importHeights)
+      });
       problems.forEach((it) =>
         report.docProblems.push(`${identity.principalId}: ${it}`)
       );

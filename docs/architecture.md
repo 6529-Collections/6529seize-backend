@@ -1069,21 +1069,40 @@ already mapped are named from the mapping without reading their identity. A
 delegation expiry of 0 never expires. Profile documents come from the
 gateway's store; a value 6529.io can't hold (longer than its column, or a
 classification or statement group it doesn't have), or one 6529.io's API
-would refuse on a profile edit, is left out and reported in the run's
-`docProblems`, and the rest of the identity is written as the document
-gives it. The API's checks are its own code
-(`src/identity-chain-mirror/profile-doc-checks.ts`): the avatar must be an
-image on the media host or an ipfs:// link, the banners a hex colour pair or
-one media host image (the pair if the API takes it, else the first alone,
-else neither), the website a URI, and each statement must pass the CIC
-statement checks (its type for its group, links, Ninfa hosts, art link
-labels, value and comment lengths; one refused only for its comment is
-kept without it), with at most 20 NFT accounts and 100 statements kept in
-the order they are written. The media host comes from
-`FILE_SERVER_URL` and the avatar's ipfs form from
-`PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the delegations loop
-read from the same secret; the rebuild check's steps get neither (the prod
-CDN, any ipfs form), so the seed and the rebuilder write the same rows.
+checks refuse, is left out and reported in the run's `docProblems`, and
+the rest of the identity is written as the document gives it. The checks
+are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`),
+of two kinds:
+
+- SAFETY, for every document, the import's included: the avatar an image
+  on the media host (checked exactly) or an ipfs:// link; each banner a hex
+  colour or a URL on the media host; the website, and every link-like
+  statement (social media, NFT account and verification post statements,
+  WEBSITE and LINK), an http or https link.
+- FORMAT, for documents written after the import only: the rest of what
+  the API asks of a new value. The avatar's ipfs form, the banner pair
+  (six-digit colours or one image file; the pair if the API takes it, else
+  the first alone, else neither) and the CIC statement checks (its type
+  for its group, NFT account and Ninfa hosts, art link labels, value and
+  comment lengths; one refused only for its comment is kept without it),
+  with at most 20 NFT accounts and 100 statements kept in the order they
+  are written.
+
+A document is the import's (`isImportedProfileDoc`, from the chain alone)
+when its Profile record is version 1 and was written from the import's
+start height through its done height (`GET /v1/membership`, read every
+run): identity operations are refused while the import runs, and
+PROFILE_REPLACE counts the version up from 1. In the block the import
+completed in, its units run before that block's transactions, so a
+person's own version 1 there is taken as the import's too and gets the
+SAFETY checks only. 6529.io's API keeps its stored values as they are; the
+import's documents are those values, so only what SAFETY refuses is left
+out of them. The media host comes from `FILE_SERVER_URL` and the avatar's
+ipfs form from `PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the
+delegations loop read from the same secret; the rebuild check's steps get
+neither (the prod CDN, any ipfs form), and the import's heights and each
+Profile record are chain reads, so the seed and the rebuilder write the
+same rows and problems.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the

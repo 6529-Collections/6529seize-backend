@@ -4,6 +4,7 @@ import { BadRequestException } from '../exceptions';
 import {
   MAX_NFT_ACCOUNT_STATEMENTS,
   prepareCicStatementForInsert,
+  validateCicStatementLink,
   validateCicStatementValue,
   validateNftAccountStatementConstraints
 } from './cic-statement-validation';
@@ -255,5 +256,59 @@ describe('validateCicStatementValue', () => {
       ),
       { numRuns: 1000 }
     );
+  });
+});
+
+describe('validateCicStatementLink', () => {
+  const LINKS: [CicStatementGroup, string][] = [
+    [CicStatementGroup.SOCIAL_MEDIA_ACCOUNT, 'X'],
+    [CicStatementGroup.SOCIAL_MEDIA_ACCOUNT, 'LINKTREE'],
+    [CicStatementGroup.NFT_ACCOUNTS, 'OPENSEA'],
+    [CicStatementGroup.NFT_ACCOUNTS, 'LINK'],
+    [CicStatementGroup.SOCIAL_MEDIA_VERIFICATION_POST, 'LINK'],
+    [CicStatementGroup.CONTACT, 'WEBSITE'],
+    [CicStatementGroup.CONTACT, 'LINK']
+  ];
+  const check =
+    (
+      statement_group: CicStatementGroup,
+      statement_type: string,
+      statement_value: string
+    ) =>
+    () =>
+      validateCicStatementLink({
+        statement_group,
+        statement_type,
+        statement_value
+      });
+
+  it.each(LINKS)('takes an http or https %s %s link', (group, type) => {
+    for (const value of ['https://example.org/a', 'http://example.org']) {
+      expect(check(group, type, value)).not.toThrow();
+    }
+  });
+
+  it.each(LINKS)('refuses any other scheme as a %s %s', (group, type) => {
+    for (const value of [
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'mailto:alice@example.org',
+      'vbscript:msgbox',
+      'file:///etc/passwd',
+      'https://user:pass@example.org',
+      'not a link'
+    ]) {
+      expect(check(group, type, value)).toThrow(BadRequestException);
+    }
+  });
+
+  it('leaves text statements to their own rules', () => {
+    for (const [group, type] of [
+      [CicStatementGroup.CONTACT, 'DISCORD'],
+      [CicStatementGroup.CONTACT, 'EMAIL'],
+      [CicStatementGroup.GENERAL, 'BIO']
+    ] as const) {
+      expect(check(group, type, 'javascript:alert(1)')).not.toThrow();
+    }
   });
 });

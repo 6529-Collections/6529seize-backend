@@ -7,10 +7,20 @@ import {
   avatarRefusal,
   checkedBanners,
   checkedStatements,
+  DocChecks,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
-import { ProfileDocFields, toProfileDocFields } from './profile-doc';
+import {
+  isImportedProfileDoc,
+  ProfileDocFields,
+  toProfileDocFields
+} from './profile-doc';
+
+/** A document someone wrote after the import: SAFETY and FORMAT checks. */
+const NEW_EDIT: DocChecks = { imported: false };
+/** A document the import wrote: SAFETY checks only. */
+const IMPORTED: DocChecks = { imported: true };
 
 const CID_V0 = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
 const CID_V1 = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
@@ -116,9 +126,9 @@ const VALID_FIELDS: ProfileDocFields = {
   cms: null
 };
 
-function mapped(fields: Record<string, string>) {
+function mapped(fields: Record<string, string>, checks: DocChecks = NEW_EDIT) {
   const problems: string[] = [];
-  return { fields: toProfileDocFields(fields, problems), problems };
+  return { fields: toProfileDocFields(fields, problems, checks), problems };
 }
 
 describe('profile document values, checked as the API checks them', () => {
@@ -157,7 +167,11 @@ describe('profile document values, checked as the API checks them', () => {
   it.each([
     ['not a link', 'not a link'],
     ['a link with a space', 'https://exa mple.org'],
-    ['a relative link', '//example.org/alice']
+    ['a relative link', '//example.org/alice'],
+    ['a script link', 'javascript:alert(1)'],
+    ['a data link', 'data:text/html,hi'],
+    ['a mail link', 'mailto:alice@example.org'],
+    ['a file link', 'file:///etc/passwd']
   ])('leaves out a website that is %s', (_, website) => {
     const { fields, problems } = mapped({ ...VALID, website });
     expect(fields).toEqual({ ...VALID_FIELDS, website: null });
@@ -188,7 +202,7 @@ describe('profile document values, checked as the API checks them', () => {
       'a colour paired with something else',
       { banner1: '#112233', banner2: 'red' },
       [null, null],
-      ['banner1', 'banner2']
+      ['banner2', 'banner1']
     ],
     [
       'a colour with no second colour',
@@ -366,17 +380,17 @@ describe('profile document values, checked as the API checks them', () => {
 describe('the settings the media checks read', () => {
   it('takes the prod CDN, and only it, when FILE_SERVER_URL is unset', () => {
     const staged = `${STAGING_MEDIA}/pfp/a.webp`;
-    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`)).toBeNull();
-    expect(avatarRefusal(staged)).not.toBeNull();
+    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`, NEW_EDIT)).toBeNull();
+    expect(avatarRefusal(staged, NEW_EDIT)).not.toBeNull();
     const banner = { banner1: `${STAGING_MEDIA}/b.png`, banner2: null };
-    expect(checkedBanners(banner, [])).toEqual({
+    expect(checkedBanners(banner, [], NEW_EDIT)).toEqual({
       banner1: null,
       banner2: null
     });
     process.env.FILE_SERVER_URL = STAGING_MEDIA;
-    expect(avatarRefusal(staged)).toBeNull();
-    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`)).toBeNull();
-    expect(checkedBanners(banner, [])).toEqual(banner);
+    expect(avatarRefusal(staged, NEW_EDIT)).toBeNull();
+    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`, NEW_EDIT)).toBeNull();
+    expect(checkedBanners(banner, [], NEW_EDIT)).toEqual(banner);
   });
 
   it('takes any ipfs:// avatar form until the strict switch is on, without logging', () => {
@@ -491,7 +505,9 @@ describe('profile document checks, over random documents', () => {
         expect([null, doc.website]).toContain(fields.website);
         expect([null, doc.banner1]).toContain(fields.banner1);
         expect([null, doc.banner2]).toContain(fields.banner2);
-        if (fields.pfp !== null) expect(avatarRefusal(fields.pfp)).toBeNull();
+        if (fields.pfp !== null) {
+          expect(avatarRefusal(fields.pfp, NEW_EDIT)).toBeNull();
+        }
         if (fields.website !== null) {
           expect(websiteRefusal(fields.website)).toBeNull();
         }
@@ -499,10 +515,10 @@ describe('profile document checks, over random documents', () => {
           banner1: fields.banner1,
           banner2: fields.banner2
         };
-        expect(checkedBanners(banners, [])).toEqual(banners);
+        expect(checkedBanners(banners, [], NEW_EDIT)).toEqual(banners);
         // What is kept passes again as a whole, in the same order.
         const again: string[] = [];
-        expect(checkedStatements(named(fields), again)).toEqual(
+        expect(checkedStatements(named(fields), again, NEW_EDIT)).toEqual(
           fields.statements
         );
         expect(again).toEqual([]);
@@ -560,6 +576,192 @@ describe('profile document checks, over random documents', () => {
         ]);
       }),
       { numRuns: 200 }
+    );
+  });
+});
+
+describe('documents the import wrote: SAFETY checks only', () => {
+  /** 6529.io's stored values that today's FORMAT checks would refuse. */
+  const FORMAT_ONLY: Record<string, string> = {
+    ...VALID,
+    avatar: `ipfs://ipfs/${CID_V0}`,
+    banner1: '#fff',
+    banner2: `${CLOUDFRONT_LINK}/banners/old.svg`,
+    'statement.CONTACT.FAX.0': '+1 555 0100',
+    'statement.CONTACT.PHONE.0': '+1 555 0101',
+    'statement.CONTACT.PHONE.0.comment': 'c'.repeat(501),
+    'statement.GENERAL.BIO.0': 'b'.repeat(501),
+    'statement.NFT_ACCOUNTS.SUPER_RARE.0': 'http://superrare.com/alice',
+    'statement.NFT_ACCOUNTS.LINK.5': 'https://example.art/b',
+    'statement.NFT_ACCOUNTS.LINK.5.comment': 'OpenSea',
+    'statement.SOCIAL_MEDIA_ACCOUNT.X.5':
+      'https://twitter.com/a_handle_longer_than_15'
+  };
+
+  it('keeps every value a FORMAT check alone refuses, as the import wrote it', () => {
+    process.env.PROFILE_PICTURE_IPFS_URLS_STRICT = 'true';
+    const { fields, problems } = mapped(FORMAT_ONLY, IMPORTED);
+    expect(problems).toEqual([]);
+    expect(fields.pfp).toBe(FORMAT_ONLY.avatar);
+    expect([fields.banner1, fields.banner2]).toEqual([
+      '#fff',
+      `${CLOUDFRONT_LINK}/banners/old.svg`
+    ]);
+    const values = fields.statements.map((it) => it.value);
+    for (const key of Object.keys(FORMAT_ONLY)) {
+      if (key.startsWith('statement.') && !key.endsWith('.comment')) {
+        expect(values).toContain(FORMAT_ONLY[key]);
+      }
+    }
+    const phone = fields.statements.find((it) => it.value === '+1 555 0101');
+    expect(phone?.comment).toBe('c'.repeat(501));
+  });
+
+  it('refuses the same values in a document written after the import', () => {
+    process.env.PROFILE_PICTURE_IPFS_URLS_STRICT = 'true';
+    const { fields, problems } = mapped(FORMAT_ONLY, NEW_EDIT);
+    expect(fields.pfp).toBeNull();
+    expect([fields.banner1, fields.banner2]).toEqual([null, null]);
+    const phone = {
+      group: 'CONTACT',
+      type: 'PHONE',
+      value: '+1 555 0101',
+      comment: null
+    };
+    expect(fields.statements).toEqual(
+      [...VALID_FIELDS.statements, phone].sort(
+        (a, b) => a.group.localeCompare(b.group) || a.type.localeCompare(b.type)
+      )
+    );
+    const byName = (a: string, b: string) => a.localeCompare(b);
+    expect(problems.map((it) => it.split(':')[0]).sort(byName)).toEqual(
+      [
+        'avatar',
+        'banner1',
+        'banner2',
+        'statement.CONTACT.FAX.0',
+        'statement.CONTACT.PHONE.0.comment',
+        'statement.GENERAL.BIO.0',
+        'statement.NFT_ACCOUNTS.LINK.5',
+        'statement.NFT_ACCOUNTS.SUPER_RARE.0',
+        'statement.SOCIAL_MEDIA_ACCOUNT.X.5'
+      ].sort(byName)
+    );
+  });
+
+  it.each<[string, Record<string, string>, Partial<ProfileDocFields>]>([
+    ['a script website', { website: 'javascript:alert(1)' }, { website: null }],
+    ['a data website', { website: 'data:text/html,hi' }, { website: null }],
+    [
+      'a mail website',
+      { website: 'mailto:alice@example.org' },
+      { website: null }
+    ],
+    [
+      'an avatar on another host',
+      { avatar: 'https://example.com/a.png' },
+      { pfp: null }
+    ],
+    [
+      'an avatar on a look-alike host',
+      { avatar: `${CLOUDFRONT_LINK}.example/pfp.png` },
+      { pfp: null }
+    ],
+    ['a script avatar', { avatar: 'javascript:alert(1)' }, { pfp: null }],
+    [
+      'a banner on another host',
+      { banner1: 'https://example.com/b.png', banner2: '#112233' },
+      { banner1: null, banner2: '#112233' }
+    ],
+    [
+      'a banner that is CSS, not a colour',
+      { banner1: 'red;background:url(https://example.com/t.png)' },
+      { banner1: null }
+    ]
+  ])('leaves out %s', (_, patch, expected) => {
+    const { fields, problems } = mapped({ ...VALID, ...patch }, IMPORTED);
+    expect(fields).toEqual({ ...VALID_FIELDS, ...expected });
+    expect(problems).toHaveLength(1);
+  });
+
+  it.each([
+    ['SOCIAL_MEDIA_ACCOUNT.X', 'javascript:alert(1)'],
+    ['SOCIAL_MEDIA_ACCOUNT.LINKTREE', 'data:text/html,hi'],
+    ['NFT_ACCOUNTS.OPENSEA', 'javascript:alert(1)'],
+    ['NFT_ACCOUNTS.LINK', 'vbscript:msgbox'],
+    ['SOCIAL_MEDIA_VERIFICATION_POST.LINK', 'file:///etc/passwd'],
+    ['CONTACT.WEBSITE', 'mailto:alice@example.org'],
+    ['CONTACT.LINK', 'not a link']
+  ])('leaves out a %s statement that is not an http(s) link', (kind, value) => {
+    const key = `statement.${kind}.9`;
+    const { fields, problems } = mapped({ ...VALID, [key]: value }, IMPORTED);
+    expect(fields).toEqual(VALID_FIELDS);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].startsWith(`${key}: `)).toBe(true);
+  });
+
+  it('keeps text statements whatever their text', () => {
+    const { fields, problems } = mapped(
+      { ...VALID, 'statement.CONTACT.DISCORD.9': 'javascript:alert(1)' },
+      IMPORTED
+    );
+    expect(problems).toEqual([]);
+    expect(fields.statements.map((it) => it.value)).toContain(
+      'javascript:alert(1)'
+    );
+  });
+
+  it('keeps every value a new edit keeps, and gives the same answer every time', () => {
+    fc.assert(
+      fc.property(anyDoc, (doc) => {
+        const imported = mapped(doc, IMPORTED);
+        expect(mapped(doc, IMPORTED)).toEqual(imported);
+        const edit = mapped(doc, NEW_EDIT).fields;
+        for (const field of ['pfp', 'banner1', 'banner2', 'website'] as const) {
+          if (edit[field] !== null) {
+            expect(imported.fields[field]).toBe(edit[field]);
+          }
+        }
+        const kept = imported.fields.statements.map((it) => it.value);
+        for (const it of edit.statements) expect(kept).toContain(it.value);
+        const { pfp, website } = imported.fields;
+        if (pfp !== null) expect(avatarRefusal(pfp, IMPORTED)).toBeNull();
+        if (website !== null) expect(websiteRefusal(website)).toBeNull();
+        const again: string[] = [];
+        checkedStatements(named(imported.fields), again, IMPORTED);
+        expect(again).toEqual([]);
+      }),
+      { numRuns: 300 }
+    );
+  });
+});
+
+describe('isImportedProfileDoc', () => {
+  const heights = { start: 100, done: 120 };
+  const at = (version: number, updatedHeight: number) => ({
+    profile: { docCid: 'bafy', version, updatedHeight }
+  });
+
+  it('takes a version 1 written from the import start through its done block', () => {
+    for (const height of [100, 110, 119, 120]) {
+      expect(isImportedProfileDoc(at(1, height), heights)).toBe(true);
+    }
+  });
+
+  it('takes no later version, nor one written outside the import', () => {
+    expect(isImportedProfileDoc(at(2, 110), heights)).toBe(false);
+    expect(isImportedProfileDoc(at(1, 121), heights)).toBe(false);
+    expect(isImportedProfileDoc(at(1, 99), heights)).toBe(false);
+    expect(isImportedProfileDoc({ profile: null }, heights)).toBe(false);
+  });
+
+  it('takes none while the done height is unknown, and needs no start', () => {
+    expect(isImportedProfileDoc(at(1, 110), null)).toBe(false);
+    expect(isImportedProfileDoc(at(1, 110), { start: 100, done: null })).toBe(
+      false
+    );
+    expect(isImportedProfileDoc(at(1, 5), { start: null, done: 120 })).toBe(
+      true
     );
   });
 });

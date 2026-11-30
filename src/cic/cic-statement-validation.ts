@@ -460,6 +460,28 @@ function isHttpUrl(value: string): boolean {
 }
 
 /**
+ * Checks that a link-like statement (a social media, NFT account or
+ * verification post statement, or a WEBSITE or LINK one) is an http or https
+ * URL without credentials. Any other statement is text and passes.
+ */
+export function validateCicStatementLink(
+  statement: Pick<
+    CicStatementDraft,
+    'statement_group' | 'statement_type' | 'statement_value'
+  >
+): void {
+  if (
+    (URL_STATEMENT_GROUPS.has(statement.statement_group) ||
+      URL_STATEMENT_TYPES.has(statement.statement_type)) &&
+    !isHttpUrl(statement.statement_value)
+  ) {
+    throw new BadRequestException(
+      `Statement of type ${statement.statement_type} must be an http or https URL`
+    );
+  }
+}
+
+/**
  * Checks a new statement's type against its group, the URL requirement of
  * link-like statements and the comment length.
  */
@@ -470,15 +492,7 @@ export function validateCicStatementShape(statement: CicStatementDraft): void {
       `Statement type ${statement.statement_type} is not supported for group ${statement.statement_group}`
     );
   }
-  if (
-    (URL_STATEMENT_GROUPS.has(statement.statement_group) ||
-      URL_STATEMENT_TYPES.has(statement.statement_type)) &&
-    !isHttpUrl(statement.statement_value)
-  ) {
-    throw new BadRequestException(
-      `Statement of type ${statement.statement_type} must be an http or https URL`
-    );
-  }
+  validateCicStatementLink(statement);
   if (
     (statement.statement_comment?.length ?? 0) >
     MAX_CIC_STATEMENT_COMMENT_LENGTH

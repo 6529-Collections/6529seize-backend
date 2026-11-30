@@ -1,9 +1,11 @@
+import type { ChainIdentity } from '@/chain-gateway/chain-gateway.types';
 import { CicStatementGroup } from '@/entities/ICICStatement';
 import { ProfileClassification } from '@/entities/IProfile';
 import {
   avatarRefusal,
   checkedBanners,
   checkedStatements,
+  DocChecks,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
@@ -284,13 +286,15 @@ const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
  * in n order within a group and type; `bio` is the first GENERAL/BIO
  * statement (the import writes it so). A value 6529.io can't hold (longer
  * than its column, or a classification or statement group it doesn't know),
- * or one its API would refuse on a profile edit (`profile-doc-checks.ts`:
- * the avatar, banners, website and statements), is left out and named in
- * `problems`; the rest is written as the document gives it.
+ * or one the API's checks refuse (`profile-doc-checks.ts`: the avatar,
+ * banners, website and statements; SAFETY for every document, FORMAT too
+ * unless `checks.imported`), is left out and named in `problems`; the
+ * rest is written as the document gives it.
  */
 export function toProfileDocFields(
   fields: Record<string, string>,
-  problems: string[] = []
+  problems: string[] = [],
+  checks: DocChecks = { imported: false }
 ): ProfileDocFields {
   const fit = (
     name: string,
@@ -372,7 +376,8 @@ export function toProfileDocFields(
       banner1: fit('banner1', nonEmpty(fields.banner1), text),
       banner2: fit('banner2', nonEmpty(fields.banner2), text)
     },
-    problems
+    problems,
+    checks
   );
   return {
     displayName: fit(
@@ -383,7 +388,7 @@ export function toProfileDocFields(
     pfp: accepted(
       'avatar',
       fit('avatar', nonEmpty(fields.avatar), text),
-      avatarRefusal
+      (value) => avatarRefusal(value, checks)
     ),
     banner1: banners.banner1,
     banner2: banners.banner2,
@@ -403,7 +408,8 @@ export function toProfileDocFields(
     ),
     statements: checkedStatements(
       statements.map(({ order: _order, ...rest }) => rest),
-      problems
+      problems,
+      checks
     ),
     cms: profileDocCms(fields)
   };
@@ -420,3 +426,40 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   statements: [],
   cms: null
 };
+
+/** The identity import's heights, as `GET /v1/membership` gives them. */
+export interface IdentityImportHeights {
+  /** Its first block; null when the gateway doesn't say. */
+  readonly start: number | null;
+  /** The block it completed in; null while it runs (or unsaid). */
+  readonly done: number | null;
+}
+
+/**
+ * Whether an identity's profile document is the one the identity import
+ * wrote, from the chain alone, so every run and the rebuilder decide alike.
+ * The import writes each Profile record at version 1 (PROFILE_REPLACE then
+ * counts up from it); identity operations are refused while the import
+ * runs, so a version 1 written from its first block through the block it
+ * completed in is the import's. In that last block the import's units run
+ * before the block's transactions, so a person's own version 1 there (an
+ * IDENTITY_CREATE with a document, or a first PROFILE_REPLACE where the
+ * import wrote none) is taken as the import's too: it then gets the SAFETY
+ * checks only. Nothing else about the identity is read (the gateway can
+ * leave out an imported identity's legacy id), and with the import's done
+ * height unknown no document is the import's.
+ */
+export function isImportedProfileDoc(
+  identity: Pick<ChainIdentity, 'profile'>,
+  heights: IdentityImportHeights | null
+): boolean {
+  const profile = identity.profile;
+  if (!profile || !heights || heights.done === null) return false;
+  const height = Number(profile.updatedHeight);
+  return (
+    Number(profile.version) === 1 &&
+    Number.isSafeInteger(height) &&
+    (heights.start === null || height >= heights.start) &&
+    height <= heights.done
+  );
+}
