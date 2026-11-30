@@ -4,6 +4,7 @@ import { BadRequestException } from '@/exceptions';
 import {
   assertProfilePictureUrlChangeAllowed,
   describeIpfsUrlShape,
+  isAllowedNewProfilePictureUrl,
   isBareCidIpfsUrl,
   isMediaHostUrl,
   ProfilePictureUrlSchema
@@ -158,6 +159,31 @@ describe('profile picture ipfs:// URLs', () => {
 
     expect(validate(`ipfs://${CID_V0}`).error).toBeUndefined();
     expect(validate(`ipfs://${CID_V1}`).error).toBeUndefined();
+  });
+
+  it('decides the same without the log when a caller asks for none', () => {
+    const forms = [
+      `ipfs://ipfs/${CID_V0}`,
+      `ipfs://${CID_V1}/pfp.png`,
+      'ipfs://QmUploadedPicture'
+    ];
+    for (const url of forms) {
+      expect(isAllowedNewProfilePictureUrl(url, { log: false })).toBe(
+        isAllowedNewProfilePictureUrl(url)
+      );
+    }
+    process.env.PROFILE_PICTURE_IPFS_URLS_STRICT = 'true';
+    for (const url of forms) {
+      expect(isAllowedNewProfilePictureUrl(url, { log: false })).toBe(false);
+    }
+    expect(
+      isAllowedNewProfilePictureUrl(`ipfs://${CID_V1}`, { log: false })
+    ).toBe(true);
+    warn.mockClear();
+    for (const url of forms) {
+      isAllowedNewProfilePictureUrl(url, { log: false });
+    }
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it.each(['ipfs://', 'ipfs:/QmX', 'IPFS://' + CID_V0, 'ipns://' + CID_V1])(
