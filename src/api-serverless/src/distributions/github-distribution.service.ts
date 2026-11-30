@@ -9,6 +9,7 @@ import {
 } from '@/api/distributions/api.distributions.db';
 import {
   hashDistributionPhotos,
+  type GitHubDistributionPublication,
   reserveGitHubPublicationRevision,
   saveGitHubDistributionPublication
 } from '@/api/distributions/github-distribution-publication.db';
@@ -409,16 +410,34 @@ export class GitHubDistributionService {
     }
     const newCommitData = (await newCommitResp.json()) as { sha: string };
 
-    // Reserve after reading the GitHub parent ref and before the fast-forward
-    // update. A publish based on this commit must then reserve a higher revision.
+    await this.publishCommitWithReceipt(newCommitData.sha, contract, cardId, {
+      folder: folderPath,
+      photos_hash: photosHash
+    });
+
+    const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
+    this.logger.info(
+      `Single commit for card ${cardId}: ${uploadedFiles.length} files`
+    );
+    return { uploadedFiles, deletedFiles };
+  }
+
+  private async publishCommitWithReceipt(
+    commitSha: string,
+    contract: string,
+    cardId: number,
+    publication: GitHubDistributionPublication
+  ): Promise<void> {
+    // The parent ref was read before this reservation. A publish based on the new
+    // commit receives a higher revision. A failed ref update leaves a gap.
     const revision = await reserveGitHubPublicationRevision(
       contract,
       cardId,
-      folderPath
+      publication.folder
     );
     const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
       method: 'PATCH',
-      body: JSON.stringify({ sha: newCommitData.sha, force: false })
+      body: JSON.stringify({ sha: commitSha, force: false })
     });
     if (!updateRefResp.ok) {
       throw new Error(
@@ -426,10 +445,12 @@ export class GitHubDistributionService {
       );
     }
     try {
-      await saveGitHubDistributionPublication(contract, cardId, revision, {
-        folder: folderPath,
-        photos_hash: photosHash
-      });
+      await saveGitHubDistributionPublication(
+        contract,
+        cardId,
+        revision,
+        publication
+      );
     } catch (error) {
       this.logger.error(
         `GitHub accepted the publish for ${contract}#${cardId}, but saving the receipt failed`,
@@ -440,12 +461,6 @@ export class GitHubDistributionService {
         'Files were published to GitHub, but the publish status could not be saved. Retry to record the publish.'
       );
     }
-
-    const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
-    this.logger.info(
-      `Single commit for card ${cardId}: ${uploadedFiles.length} files`
-    );
-    return { uploadedFiles, deletedFiles };
   }
 
   private async listFolderContents(

@@ -4,7 +4,7 @@ import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { createHash } from 'node:crypto';
 
-interface GitHubDistributionPublication {
+export interface GitHubDistributionPublication {
   folder: string;
   photos_hash: string;
 }
@@ -32,7 +32,7 @@ export async function fetchGitHubDistributionPublication(
       { contract: contract.toLowerCase(), cardId },
       { wrappedConnection: ctx.connection }
     );
-    if (!publication || publication.photos_hash === null) return null;
+    if (typeof publication?.photos_hash !== 'string') return null;
     return { folder: publication.folder, photos_hash: publication.photos_hash };
   } finally {
     ctx.timer?.stop(timer);
