@@ -842,3 +842,117 @@ it('re-registers a lost header without letting a stale worker discard the new re
     jest.restoreAllMocks();
   }
 });
+
+describe('the signed transaction id hook', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('hands the signed id over before the header or any chunk is posted', async () => {
+    const { arweave, post } = setup();
+    const events: string[] = [];
+    post.mockImplementation(async (path: string) => {
+      events.push(`POST ${path}`);
+      return new Response('');
+    });
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+
+    const result = await new ArweaveUploadSession(logger, arweave).upload(
+      Buffer.alloc(600000, 7),
+      {} as JWKInterface,
+      'text/csv',
+      undefined,
+      undefined,
+      async (id) => {
+        expect(post).not.toHaveBeenCalled();
+        events.push(`signed ${id}`);
+      }
+    );
+
+    expect(result.transactionId).toBe(transactionId);
+    expect(events).toEqual([
+      `signed ${transactionId}`,
+      'POST tx',
+      'POST chunk',
+      'POST chunk',
+      'POST chunk'
+    ]);
+  });
+
+  it('posts nothing when the hook throws', async () => {
+    const { arweave, post } = setup();
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+
+    await expect(
+      new ArweaveUploadSession(logger, arweave).upload(
+        Buffer.alloc(600000, 7),
+        {} as JWKInterface,
+        'text/csv',
+        undefined,
+        undefined,
+        async () => {
+          throw new Error('marker write failed');
+        }
+      )
+    ).rejects.toThrow('marker write failed');
+    expect(post).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      `[ARWEAVE UPLOAD FAILED] [TX ${transactionId}] [ERROR marker write failed]`
+    );
+  });
+
+  it('runs before the first durable checkpoint, which a failed hook never reaches', async () => {
+    const { arweave, post } = setup();
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const onState = jest.fn();
+
+    await expect(
+      new ArweaveUploadSession(logger, arweave).upload(
+        bytes,
+        {} as JWKInterface,
+        'application/json',
+        { onState },
+        undefined,
+        async () => {
+          throw new Error('marker write failed');
+        }
+      )
+    ).rejects.toThrow('marker write failed');
+    expect(onState).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('posts nothing when the deadline passes while the hook runs', async () => {
+    jest.useFakeTimers();
+    const { arweave, post } = setup();
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    try {
+      const upload = new ArweaveUploadSession(logger, arweave, 100)
+        .upload(
+          Buffer.alloc(600000, 7),
+          {} as JWKInterface,
+          'text/csv',
+          undefined,
+          undefined,
+          async () => {
+            started.resolve();
+            await release.promise;
+          }
+        )
+        .catch((error) => error);
+      await started.promise;
+      await jest.advanceTimersByTimeAsync(101);
+      release.resolve();
+      expect(await upload).toMatchObject({
+        message: 'Arweave upload exceeded 100ms deadline'
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+    }
+  });
+});

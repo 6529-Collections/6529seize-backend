@@ -25,6 +25,11 @@ const FATAL_CHUNK_ERRORS = new Set([
 
 type UploadLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
 type UploadResult = { url: string; transactionId: string };
+/**
+ * Runs once the transaction is signed (or restored), before this session
+ * posts anything. If it throws, the upload stops with nothing posted.
+ */
+export type ArweaveOnSigned = (transactionId: string) => Promise<void>;
 type Operation = {
   path: string;
   method: 'GET' | 'POST';
@@ -183,7 +188,8 @@ export class ArweaveUploadSession {
     key: JWKInterface,
     contentType: string,
     hooks?: ArweaveUploadHooks,
-    tags?: Readonly<Record<string, string>>
+    tags?: Readonly<Record<string, string>>,
+    onSigned?: ArweaveOnSigned
   ): Promise<UploadResult> {
     this.hooks = hooks;
     const deadline = setTimeout(
@@ -194,7 +200,7 @@ export class ArweaveUploadSession {
       this.timeoutMs
     );
     try {
-      return await this.publish(data, key, contentType, tags);
+      return await this.publish(data, key, contentType, tags, onSigned);
     } catch (error) {
       const failure =
         this.stopped ??
@@ -314,7 +320,8 @@ export class ArweaveUploadSession {
     data: Buffer,
     key: JWKInterface,
     contentType: string,
-    tags?: Readonly<Record<string, string>>
+    tags?: Readonly<Record<string, string>>,
+    onSigned?: ArweaveOnSigned
   ): Promise<UploadResult> {
     const prepared = await this.prepare(data, key, contentType, tags);
     const transaction = prepared.transaction;
@@ -323,6 +330,9 @@ export class ArweaveUploadSession {
     this.signedHeader = JSON.stringify(
       new Transaction({ ...transaction, data: new Uint8Array(0) }).toJSON()
     );
+    // Before the header or any chunk is posted, so the caller can record the
+    // id first; the checkpoint below stops here if the deadline has passed.
+    await onSigned?.(transaction.id);
     // Re-emit the saved prefix before resuming; chunkIndex is a count of
     // acknowledged, durably checkpointed chunks, not a zero-based chunk ID.
     await this.checkpoint();

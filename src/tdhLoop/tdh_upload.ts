@@ -12,8 +12,10 @@ import {
   UploadFieldsWallet
 } from '../entities/IUpload';
 import { Logger } from '../logging';
-import { fetchAllOwnerBalances } from '../ownersBalancesLoop/db.owners_balances';
-import { equalIgnoreCase } from '../strings';
+import {
+  fetchAllConsolidatedOwnerBalances,
+  fetchAllOwnerBalances
+} from '../ownersBalancesLoop/db.owners_balances';
 import { Time } from '../time';
 import { uploadTdhCsvToArweave } from '@/tdhLoop/tdh-arweave-upload';
 import { JWKInterface } from 'arweave/node/lib/wallet';
@@ -21,21 +23,50 @@ import { JWKInterface } from 'arweave/node/lib/wallet';
 let logger: Logger;
 
 type TDHUpload = (UploadFieldsWallet | UploadFieldsConsolidation)[];
+type Balance = OwnerBalances | ConsolidatedOwnerBalances;
+
+export interface UploadTdhOptions {
+  /**
+   * Runs right before the paid Arweave upload, once the CSV is built and the
+   * key is read; a throw stops the upload, and nothing has been paid.
+   */
+  beforePaidUpload?: () => Promise<void>;
+  /**
+   * Runs with the Arweave transaction id once it is signed, before its
+   * header is posted; a throw stops the upload before anything is posted.
+   */
+  onSigned?: (transactionId: string) => Promise<void>;
+}
+
+/** The YYYYMMDD date an export of a block is filed under: the next day. */
+export function uploadDateString(blockTimestamp: Date): string {
+  return Time.fromDate(blockTimestamp)
+    .plusDays(1)
+    .toIsoDateString()
+    .replace(/-/g, '');
+}
 
 export async function uploadTDH(
   block: number,
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  useOwnerBalances: boolean
+  useOwnerBalances: boolean,
+  options: UploadTdhOptions = {}
 ): Promise<string> {
   logger = Logger.get(
     isConsolidation ? 'CONSOLIDATED_TDH_UPLOAD' : 'TDH_UPLOAD'
   );
 
-  const ownerBalances = useOwnerBalances
-    ? await fetchAllOwnerBalances()
-    : undefined;
+  // The consolidated CSV reads the consolidated balances, keyed by
+  // consolidation_key. The wallet balances have no such key: matched
+  // against them, every consolidated row kept its fallback columns.
+  let ownerBalances: Balance[] | undefined;
+  if (useOwnerBalances) {
+    ownerBalances = isConsolidation
+      ? await fetchAllConsolidatedOwnerBalances()
+      : await fetchAllOwnerBalances();
+  }
 
   logger.info(
     `[${isConsolidation ? 'CONSOLIDATED' : 'WALLETS'}_TDH] [BLOCK ${block}] [TDH ${tdh.length}] [OWNER BALANCES ${ownerBalances?.length ?? 'Not used'}]`
@@ -47,33 +78,66 @@ export async function uploadTDH(
     isConsolidation,
     ownerBalances
   );
-  return await persistUpload(tdhUpload, block, dateString, isConsolidation);
+  return await persistUpload(
+    tdhUpload,
+    block,
+    dateString,
+    isConsolidation,
+    options
+  );
 }
 
-function buildUpload(
+/**
+ * The balances by lowercased wallet (or consolidation key), the first row of
+ * a key winning, as the case-insensitive `find` over the list matched them.
+ */
+function balancesByKey(
+  ownerBalances: Balance[] | undefined,
+  isConsolidation: boolean
+): Map<string, Balance> | undefined {
+  if (!ownerBalances) {
+    return undefined;
+  }
+  const byKey = new Map<string, Balance>();
+  for (const balance of ownerBalances) {
+    const key = isConsolidation
+      ? (balance as ConsolidatedOwnerBalances).consolidation_key
+      : (balance as OwnerBalances).wallet;
+    if (!key) {
+      continue;
+    }
+    const normalised = key.toLowerCase();
+    if (!byKey.has(normalised)) {
+      byKey.set(normalised, balance);
+    }
+  }
+  return byKey;
+}
+
+function balanceFor(
+  byKey: Map<string, Balance> | undefined,
+  key: string | undefined
+): Balance | undefined {
+  return key ? byKey?.get(key.toLowerCase()) : undefined;
+}
+
+export function buildUpload(
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  ownerBalances?: OwnerBalances[] | ConsolidatedOwnerBalances[]
+  ownerBalances?: Balance[]
 ): {
   dateString: string;
   tdhUpload: TDHUpload;
 } {
-  const dateString = Time.fromDate(blockTimestamp)
-    .plusDays(1)
-    .toIsoDateString()
-    .replace(/-/g, '');
+  const dateString = uploadDateString(blockTimestamp);
+  const byKey = balancesByKey(ownerBalances, isConsolidation);
 
   const tdhUpload: TDHUpload = tdh.map((tdh) => {
-    let balance: OwnerBalances | ConsolidatedOwnerBalances | undefined;
+    let balance: Balance | undefined;
     const uniqueFields: any = {};
     if (isConsolidation) {
-      balance = ownerBalances?.find((om) =>
-        equalIgnoreCase(
-          (om as ConsolidatedOwnerBalances).consolidation_key,
-          (tdh as ConsolidatedTDH).consolidation_key
-        )
-      );
+      balance = balanceFor(byKey, (tdh as ConsolidatedTDH).consolidation_key);
       uniqueFields.consolidation_key = (
         tdh as ConsolidatedTDH
       ).consolidation_key;
@@ -82,9 +146,7 @@ function buildUpload(
       ).consolidation_display;
       uniqueFields.wallets = (tdh as ConsolidatedTDH).wallets;
     } else {
-      balance = ownerBalances?.find((om) =>
-        equalIgnoreCase((om as OwnerBalances).wallet, (tdh as TDH).wallet)
-      );
+      balance = balanceFor(byKey, (tdh as TDH).wallet);
       uniqueFields.wallet = (tdh as TDH).wallet;
     }
 
@@ -152,7 +214,8 @@ async function persistUpload(
   tdhUpload: TDHUpload,
   block: number,
   dateString: string,
-  isConsolidation: boolean
+  isConsolidation: boolean,
+  options: UploadTdhOptions
 ) {
   logger.info(`[CREATING CSV]`);
 
@@ -169,10 +232,12 @@ async function persistUpload(
     // JSON parser diagnostics can include fragments of the private key.
     throw new Error('ARWEAVE_KEY invalid JSON');
   }
+  await options.beforePaidUpload?.();
   const { url, transactionId } = await uploadTdhCsvToArweave(
     csv,
     arweaveKey,
-    logger
+    logger,
+    options.onSigned
   );
   const cloudfrontUrl = `${CLOUDFRONT_LINK}/arweave/${transactionId}`;
 
