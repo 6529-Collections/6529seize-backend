@@ -150,6 +150,10 @@ PDF validation:
   over either, or whose object streams use a filter other than Flate or end
   before their final compressed block, is blocked. Content and image streams
   are not inflated during validation
+- pdf-lib keeps every object reference it creates in a pool it never empties;
+  validation gives it a pool of its own, dropped afterwards, and blocks a PDF
+  that names more than 500,000 distinct objects (cross-reference tables and
+  streams, object headers and references alike)
 - PDF files are validated and then published as the original PDF bytes when
   they pass validation
 

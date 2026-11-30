@@ -3,9 +3,11 @@ import { PDFDocument, PDFName, PDFRef } from 'pdf-lib';
 import {
   MAX_PDF_INFLATED_STREAM_BYTES,
   MAX_PDF_INFLATED_TOTAL_BYTES,
+  MAX_PDF_OBJECT_REFERENCES,
   MAX_PDF_XREF_ENTRIES,
   PdfContentViolationError,
-  validatePdfContent
+  validatePdfContent,
+  withDocumentReferences
 } from '@/attachments/pdf-content-validator';
 
 const MiB = 1024 * 1024;
@@ -336,6 +338,120 @@ describe('cross-reference stream entries', () => {
       'PDF cross-reference streams exceed the validation limit'
     );
   });
+});
+
+describe('object references', () => {
+  const OVER_LIMIT = 'PDF names more objects than the validation limit';
+  const LIMIT = 50;
+
+  /** A valid page followed by a classic table of `entries` lines. */
+  function withClassicTable(entries: number): Buffer {
+    const pdf = buildPdf([]).toString('latin1');
+    const trailer = pdf.lastIndexOf('trailer');
+    const table = `xref\n0 ${entries}\n${'0 0 n\n'.repeat(entries)}`;
+    return Buffer.from(
+      `${pdf.slice(0, trailer)}${table}${pdf.slice(trailer)}`,
+      'latin1'
+    );
+  }
+
+  it('gives each validation a reference pool of its own, dropped afterwards', async () => {
+    // A tag pdf-lib's own pool has not seen.
+    const objectNumber = 987_654_321;
+    let scoped: PDFRef | undefined;
+    await withDocumentReferences(async () => {
+      scoped = PDFRef.of(objectNumber, 3);
+      expect(PDFRef.of(objectNumber, 3)).toBe(scoped);
+    });
+    expect(scoped).toBeInstanceOf(PDFRef);
+    expect(String(scoped)).toBe(`${objectNumber} 3 R`);
+    const pooled = PDFRef.of(objectNumber, 3);
+    expect(pooled).not.toBe(scoped);
+    expect(PDFRef.of(objectNumber, 3)).toBe(pooled);
+  });
+
+  it('counts each distinct reference once against the limit', async () => {
+    await expect(
+      withDocumentReferences(async () => {
+        for (let repeat = 0; repeat < 10; repeat++)
+          for (let objectNumber = 0; objectNumber < 3; objectNumber++)
+            PDFRef.of(objectNumber, 0);
+      }, 3)
+    ).resolves.toBeUndefined();
+    await expect(
+      withDocumentReferences(async () => {
+        for (let objectNumber = 0; objectNumber < 4; objectNumber++)
+          PDFRef.of(objectNumber, 0);
+      }, 3)
+    ).rejects.toThrow(OVER_LIMIT);
+  });
+
+  it('keeps the default limit well above real documents', () => {
+    expect(MAX_PDF_OBJECT_REFERENCES).toBe(500_000);
+  });
+
+  it('refuses a classic cross-reference table over the limit before loading it', async () => {
+    const load = jest.spyOn(PDFDocument, 'load');
+    try {
+      await expect(
+        validatePdfContent(withClassicTable(LIMIT + 1), {
+          maxObjectReferences: LIMIT
+        })
+      ).rejects.toThrow(OVER_LIMIT);
+      expect(load).not.toHaveBeenCalled();
+      await expect(
+        validatePdfContent(withClassicTable(LIMIT - 10), {
+          maxObjectReferences: LIMIT
+        })
+      ).resolves.toMatchObject({ pageCount: 1 });
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it('refuses object headers over the limit', async () => {
+    const objects = Array.from({ length: LIMIT }, () => ({ dict: 'null' }));
+    await expectRefusedBeforeParsingWith(buildPdf(objects), LIMIT);
+  });
+
+  it('refuses references over the limit', async () => {
+    const references = Array.from(
+      { length: LIMIT },
+      (_, index) => `${1000 + index} 0 R`
+    ).join(' ');
+    await expectRefusedBeforeParsingWith(
+      buildPdf([{ dict: `[${references}]` }]),
+      LIMIT
+    );
+  });
+
+  it('counts the references of a pdf-lib document with object streams', async () => {
+    const document = await PDFDocument.create();
+    for (let page = 0; page < 5; page++) document.addPage([100, 100]);
+    const pdf = Buffer.from(await document.save());
+    expect(pdf.toString('latin1')).toContain('/ObjStm');
+    await expect(validatePdfContent(pdf)).resolves.toMatchObject({
+      pageCount: 5,
+      normalized: true
+    });
+    await expect(
+      validatePdfContent(pdf, { maxObjectReferences: 5 })
+    ).rejects.toThrow(OVER_LIMIT);
+  });
+
+  async function expectRefusedBeforeParsingWith(pdf: Buffer, limit: number) {
+    const load = jest.spyOn(PDFDocument, 'load');
+    try {
+      const validation = validatePdfContent(pdf, {
+        maxObjectReferences: limit
+      });
+      await expect(validation).rejects.toBeInstanceOf(PdfContentViolationError);
+      await expect(validation).rejects.toThrow(OVER_LIMIT);
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
+  }
 });
 
 describe('validatePdfContent stream scope', () => {

@@ -13,12 +13,13 @@ export const ABANDONED_PROCESSING_CLAIM_MS =
 
 /**
  * The last delivery that takes back an abandoned claim and processes the file
- * again. Validation and upload are bounded (25 MiB PDF, 50 MiB CSV, a
- * decompression budget and a 120 s IPFS timeout), so a worker that still ran
- * out of memory or time twice on the same file is failing on that file: a
- * crash on the first delivery gets one more attempt, and a later abandoned
- * claim fails the attachment rather than crashing the processor up to eight
- * times.
+ * again; a later one fails the attachment instead, so a file that keeps
+ * crashing the processor is not retried up to eight times. Validation and
+ * upload are bounded (25 MiB PDF, 50 MiB CSV, a decompression budget and a
+ * 120 s IPFS timeout), so repeated crashes point at the file. A crash usually
+ * gets one more attempt this way, but not always: a claim that took 20 s or
+ * more to write is not yet abandoned when the second delivery arrives, and
+ * duplicate messages use up deliveries too.
  */
 export const LAST_ABANDONED_CLAIM_RETAKE_DELIVERY = 2;
 

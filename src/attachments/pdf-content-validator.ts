@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { inflateRawSync } from 'node:zlib';
 import {
   EncryptedPDFError,
@@ -9,6 +10,7 @@ import {
   PDFObject,
   PDFParser,
   PDFRawStream,
+  PDFRef,
   PDFStream
 } from 'pdf-lib';
 import { MAX_PDF_BYTES } from './attachment-limits';
@@ -36,6 +38,16 @@ export const MAX_PDF_INFLATED_TOTAL_BYTES = 32 * 1024 * 1024;
  * 90 MiB of heap); real documents within the page limit declare far fewer.
  */
 export const MAX_PDF_XREF_ENTRIES = 500_000;
+/**
+ * pdf-lib interns every object reference (object and generation number) in a
+ * module-level pool that it never empties. References from every PDF a warm
+ * worker validated would stay there, and one file can name millions of them:
+ * a classic cross-reference table needs about six bytes per entry. Validation
+ * gives pdf-lib a pool of its own, dropped when validation ends, and refuses a
+ * PDF that would put more than this many distinct references in it (about
+ * 65 MiB); real documents within the page limit use far fewer.
+ */
+export const MAX_PDF_OBJECT_REFERENCES = 500_000;
 /** pdf-lib reads each field as an integer of up to this many bytes. */
 const MAX_XREF_FIELD_BYTES = 8;
 const OBJECT_STREAM_TYPE = PDFName.of('ObjStm');
@@ -118,6 +130,69 @@ function checkObjects(document: PDFDocument): void {
       for (let index = 0; index < object.size(); index++)
         pending.push(object.get(index));
     }
+  }
+}
+
+interface ReferenceScope {
+  readonly references: Map<string, PDFRef>;
+  readonly limit: number;
+  violation: PdfContentViolationError | null;
+}
+
+const referenceScopes = new AsyncLocalStorage<ReferenceScope>();
+const pooledReference = PDFRef.of;
+
+// Every reference pdf-lib creates goes through PDFRef.of. Outside a
+// validation it still uses pdf-lib's own pool.
+PDFRef.of = (objectNumber: number, generationNumber = 0): PDFRef => {
+  const scope = referenceScopes.getStore();
+  return scope
+    ? scopedReference(scope, objectNumber, generationNumber)
+    : pooledReference(objectNumber, generationNumber);
+};
+
+function scopedReference(
+  scope: ReferenceScope,
+  objectNumber: number,
+  generationNumber: number
+): PDFRef {
+  const tag = `${objectNumber} ${generationNumber} R`;
+  const known = scope.references.get(tag);
+  if (known) return known;
+  if (scope.references.size >= scope.limit) {
+    scope.violation ??= new PdfContentViolationError(
+      'PDF names more objects than the validation limit'
+    );
+    throw scope.violation;
+  }
+  // pdf-lib's private constructor sets only these fields.
+  const reference: PDFRef = Object.assign(Object.create(PDFRef.prototype), {
+    objectNumber,
+    generationNumber,
+    tag
+  });
+  scope.references.set(tag, reference);
+  return reference;
+}
+
+/**
+ * Runs `work` with a reference pool of its own (see
+ * MAX_PDF_OBJECT_REFERENCES). pdf-lib catches some errors and throws its own,
+ * so a refused reference is reported here.
+ */
+export async function withDocumentReferences<T>(
+  work: () => Promise<T>,
+  limit = MAX_PDF_OBJECT_REFERENCES
+): Promise<T> {
+  const scope: ReferenceScope = {
+    references: new Map(),
+    limit,
+    violation: null
+  };
+  try {
+    return await referenceScopes.run(scope, work);
+  } catch (error) {
+    throw scope.violation ?? error;
   }
 }
 
@@ -293,11 +368,24 @@ async function inspectStreams(
   return { hasObjectStreams: parser.hasObjectStreams };
 }
 
-export async function validatePdfContent(original: Buffer): Promise<{
+type ValidatedPdf = {
   pageCount: number;
   displayBytes: Buffer;
   normalized: boolean;
-}> {
+};
+
+/** `maxObjectReferences` defaults to MAX_PDF_OBJECT_REFERENCES. */
+export async function validatePdfContent(
+  original: Buffer,
+  { maxObjectReferences }: { maxObjectReferences?: number } = {}
+): Promise<ValidatedPdf> {
+  return withDocumentReferences(
+    () => validateDocument(original),
+    maxObjectReferences
+  );
+}
+
+async function validateDocument(original: Buffer): Promise<ValidatedPdf> {
   if (!original.subarray(0, 5).equals(Buffer.from('%PDF-')))
     throw new PdfContentViolationError(
       'Uploaded file does not have a valid PDF signature'
