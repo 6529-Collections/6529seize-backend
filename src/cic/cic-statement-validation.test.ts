@@ -1,7 +1,10 @@
+import fc from 'fast-check';
 import { CicStatement, CicStatementGroup } from '../entities/ICICStatement';
+import { BadRequestException } from '../exceptions';
 import {
   MAX_NFT_ACCOUNT_STATEMENTS,
   prepareCicStatementForInsert,
+  validateCicStatementValue,
   validateNftAccountStatementConstraints
 } from './cic-statement-validation';
 
@@ -135,5 +138,96 @@ describe('CIC statement validation', () => {
       statement_value: 'http://example.com'
     });
     expect(prepareCicStatementForInsert(statement)).toBe(statement);
+  });
+});
+
+describe('validateCicStatementValue', () => {
+  // The patterns CicService held before the rules moved here, as reference.
+  // Composed from their parts, character for character.
+  const LOCAL = "[a-z0-9!#$%&'*+/=?^_`{|}~-]";
+  const LABEL = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
+  const ORIGINAL_EMAIL = new RegExp(
+    `^${LOCAL}+(?:\\.${LOCAL}+)*@(?:${LABEL}\\.)+${LABEL}$`
+  );
+  const HANDLE = 'a-zA-Z0-9_';
+  const ORIGINAL_X = new RegExp(
+    `^https:\\/\\/(www\\.)?(x|twitter)\\.com\\/[${HANDLE}]{3,15}$`
+  );
+
+  const accepts = (statement_type: string, statement_value: string) => {
+    try {
+      validateCicStatementValue({
+        statement_group:
+          statement_type === 'X'
+            ? CicStatementGroup.SOCIAL_MEDIA_ACCOUNT
+            : CicStatementGroup.CONTACT,
+        statement_type,
+        statement_value
+      });
+      return true;
+    } catch (error) {
+      expect(error).toBeInstanceOf(BadRequestException);
+      return false;
+    }
+  };
+
+  const emailChars = fc.constantFrom(
+    ..."abcz09!#$%&'*+/=?^_`{|}~-.@A \n".split('')
+  );
+  const emailLike = fc.oneof(
+    fc.stringOf(emailChars, { maxLength: 30 }),
+    fc
+      .tuple(
+        fc.stringOf(emailChars, { minLength: 1, maxLength: 12 }),
+        fc.stringOf(emailChars, { minLength: 1, maxLength: 12 })
+      )
+      .map(([local, domain]) => `${local}@${domain}`),
+    fc.string({ maxLength: 30 })
+  );
+
+  it('takes an email exactly when the original pattern did', () => {
+    for (const value of [
+      'alice@example.org',
+      'a.b+c@sub.example.co',
+      'a@b',
+      'a@b.c',
+      'a@@b.c',
+      'a@-b.c',
+      'a@b-.c',
+      '.a@b.c',
+      'a..b@c.d',
+      'A@b.c',
+      'a@b.c\n',
+      ''
+    ]) {
+      expect(accepts('EMAIL', value)).toBe(ORIGINAL_EMAIL.test(value));
+    }
+    fc.assert(
+      fc.property(emailLike, (value) => {
+        expect(accepts('EMAIL', value)).toBe(ORIGINAL_EMAIL.test(value));
+      }),
+      { numRuns: 2000 }
+    );
+  });
+
+  it('takes an X link exactly when the original pattern did', () => {
+    const handle = fc.stringOf(fc.constantFrom(...'aZ09_-é. '.split('')), {
+      maxLength: 17
+    });
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          'https://x.com/',
+          'https://www.twitter.com/',
+          'http://x.com/'
+        ),
+        handle,
+        (prefix, name) => {
+          const value = prefix + name;
+          expect(accepts('X', value)).toBe(ORIGINAL_X.test(value));
+        }
+      ),
+      { numRuns: 1000 }
+    );
   });
 });

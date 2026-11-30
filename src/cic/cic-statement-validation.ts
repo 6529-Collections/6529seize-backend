@@ -241,8 +241,27 @@ export function validateNftAccountStatementConstraints(
 }
 
 interface CicStatementValueRule {
-  readonly regexp: RegExp;
+  readonly regexp: Pick<RegExp, 'test'>;
   readonly errorMessageIfNotValid: string;
+}
+
+const EMAIL_LOCAL_PART =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
+const EMAIL_DOMAIN =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/**
+ * An email address as statements have always taken it: one pattern,
+ * `local@domain`, checked as its two sides around the @ (neither side may
+ * hold one).
+ */
+function isEmailAddress(value: string): boolean {
+  const at = value.indexOf('@');
+  return (
+    at >= 0 &&
+    EMAIL_LOCAL_PART.test(value.slice(0, at)) &&
+    EMAIL_DOMAIN.test(value.slice(at + 1))
+  );
 }
 
 /** The pattern a new statement's value must match, per statement type. */
@@ -250,7 +269,7 @@ const CIC_STATEMENT_VALUE_RULES: ReadonlyMap<string, CicStatementValueRule> =
   new Map(
     Object.entries({
       X: {
-        regexp: /^https:\/\/(www\.)?(x|twitter)\.com\/[a-zA-Z0-9_]{3,15}$/,
+        regexp: /^https:\/\/(www\.)?(x|twitter)\.com\/\w{3,15}$/,
         errorMessageIfNotValid:
           'X needs to start with https://x.com/ or https://twitter.com/ and the handle must be 3 to 15 characters long containing only letters, numbers, and underscores'
       },
@@ -322,8 +341,7 @@ const CIC_STATEMENT_VALUE_RULES: ReadonlyMap<string, CicStatementValueRule> =
         errorMessageIfNotValid: 'WeChat needs to be less than 100 characters'
       },
       EMAIL: {
-        regexp:
-          /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/,
+        regexp: { test: isEmailAddress },
         errorMessageIfNotValid: 'Email is not valid'
       },
       WEBSITE: {
