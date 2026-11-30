@@ -12,10 +12,14 @@ import { ConsolidatedTDH, TDH } from '@/entities/ITDH';
 import { Logger } from '@/logging';
 import { sendPriorityAlert } from '@/priority-alerts.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
-import { uploadTDH } from '@/tdhLoop/tdh_upload';
+import { uploadTDH, UploadTdhOptions } from '@/tdhLoop/tdh_upload';
+import {
+  S3TdhUploadMarkers,
+  TdhUploadKind,
+  TdhUploadMarkers
+} from '@/tdhLoop/tdh-upload-markers';
 
-/** The two daily TDH exports: `uploads` and `uploads_consolidation`. */
-export type TdhUploadKind = 'wallets' | 'consolidated';
+export type { TdhUploadKind } from '@/tdhLoop/tdh-upload-markers';
 
 const KINDS: readonly TdhUploadKind[] = ['wallets', 'consolidated'];
 
@@ -85,29 +89,42 @@ type Uploader = (
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  useOwnerBalances: boolean
+  useOwnerBalances: boolean,
+  options?: UploadTdhOptions
 ) => Promise<string>;
 
+/** Another run started this export: its marker is there. */
+class TdhUploadMarkerHeld extends Error {
+  constructor() {
+    super('TDH upload marker already held');
+    this.name = 'TdhUploadMarkerHeld';
+    // Compiled to ES5, a subclass of Error needs its prototype restored.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
 /**
- * Runs each paid Arweave export of a TDH block at most once.
+ * Runs each paid Arweave export of a TDH block at most once, also across a
+ * run that dies between the upload and its row.
  *
  * The TDH rows and their tdh_blocks row commit before the two uploads. An
  * upload that then fails used to be lost: a retry either saw the day as done
  * and skipped it, or computed the day again and paid for both uploads again.
- * The `uploads` and `uploads_consolidation` rows, written right after each
- * upload succeeds, are the marker. Each upload runs only when its row for
- * the block is missing, checked right before the paid call. tdhLoop runs
- * with reserved concurrency 1, so two runs never check at once.
- *
- * What it cannot see: an upload Arweave accepted whose row was never written
- * (the run died between the two). Closing that needs a durable record of the
- * attempt written before the upload, a schema change not made here.
+ * Now an export is uploaded only when, checked right before the paid call:
+ * - its `uploads` / `uploads_consolidation` row for the block is missing;
+ * - and no upload marker (tdh-upload-markers.ts) exists for it, and this run
+ *   creates one with a conditional write right before the Arweave call.
+ * A marker without a row means an earlier run started a paid upload and did
+ * not record it: it may have been paid. No run uploads it again; the guard
+ * alerts for an operator to check instead. A failure before the paid call
+ * (balances, CSV, key) leaves no marker, so the next run retries it.
  */
 export class TdhUploadGuard {
   private readonly logger = Logger.get('TDH_UPLOAD_GUARD');
 
   constructor(
     private readonly store: TdhUploadGuardStore,
+    private readonly markers: TdhUploadMarkers,
     private readonly upload: Uploader,
     private readonly alert: (error: unknown) => Promise<void>
   ) {}
@@ -199,25 +216,74 @@ export class TdhUploadGuard {
       this.logger.warn(`${prefix} [ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`);
       return;
     }
+    if (await this.markers.exists(kind, block)) {
+      await this.reportUnrecordedUpload(prefix, kind, block);
+      return;
+    }
     const message = `${prefix} [NO UPLOAD ROW] [UPLOADING ${rows.length} ROWS]`;
     if (stage === 'LOOP START') {
       this.logger.warn(message);
     } else {
       this.logger.info(message);
     }
-    await this.upload(
-      block,
-      blockTimestamp,
-      rows,
-      kind === 'consolidated',
-      true
-    );
+    let url: string;
+    try {
+      url = await this.upload(
+        block,
+        blockTimestamp,
+        rows,
+        kind === 'consolidated',
+        true,
+        {
+          beforePaidUpload: async () => {
+            if (!(await this.markers.claim(kind, block))) {
+              throw new TdhUploadMarkerHeld();
+            }
+          }
+        }
+      );
+    } catch (error) {
+      if (error instanceof TdhUploadMarkerHeld) {
+        await this.reportUnrecordedUpload(prefix, kind, block);
+        return;
+      }
+      throw error;
+    }
     this.logger.info(`${prefix} [UPLOADED]`);
+    try {
+      await this.markers.complete(kind, block, url);
+    } catch (error) {
+      // The row is the record; the marker's URL is for audits only.
+      this.logger.warn(`${prefix} [MARKER URL NOT WRITTEN]`, error);
+    }
+  }
+
+  /**
+   * A marker without its row: an earlier run started this paid upload and
+   * never recorded it. Not uploaded again; an operator checks.
+   */
+  private async reportUnrecordedUpload(
+    prefix: string,
+    kind: TdhUploadKind,
+    block: number
+  ): Promise<void> {
+    const marker = this.markers.describe(kind, block);
+    this.logger.error(
+      `${prefix} [UPLOAD MARKER WITHOUT UPLOAD ROW] [NOT UPLOADING AGAIN] [MANUAL CHECK] [MARKER ${marker}]`
+    );
+    await this.alert(
+      new Error(
+        `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
+          `Find the run's [ARWEAVE UPLOAD COMPLETE] [TX ...] log line: if the transaction exists, write its upload row; ` +
+          `if no transaction was posted, delete the marker ${marker} to allow one upload.`
+      )
+    );
   }
 }
 
 export const tdhUploadGuard = new TdhUploadGuard(
   new TdhUploadGuardDb(dbSupplier),
+  new S3TdhUploadMarkers(),
   uploadTDH,
   (error) => sendPriorityAlert('TDH Loop', error)
 );

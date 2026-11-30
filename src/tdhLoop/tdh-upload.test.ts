@@ -423,4 +423,37 @@ describe('uploadTDH balance source', () => {
     expect(mockFetchAllOwnerBalances).not.toHaveBeenCalled();
     expect(mockFetchAllConsolidatedOwnerBalances).not.toHaveBeenCalled();
   });
+
+  it('runs the hook after the CSV is built and right before the paid upload', async () => {
+    const order: string[] = [];
+    mockFetchAllOwnerBalances.mockImplementation(async () => {
+      order.push('balances');
+      return [];
+    });
+    mockUploadTdhCsvToArweave.mockImplementation(async () => {
+      order.push('upload');
+      return { url: 'https://example.invalid/tx', transactionId: 'tx' };
+    });
+
+    await uploadTDH(1, BLOCK_TIMESTAMP, [walletTdh(W3, 3)], false, true, {
+      beforePaidUpload: async () => {
+        order.push('hook');
+      }
+    });
+
+    expect(order).toEqual(['balances', 'hook', 'upload']);
+  });
+
+  it('does not upload when the hook throws', async () => {
+    await expect(
+      uploadTDH(1, BLOCK_TIMESTAMP, [walletTdh(W3, 3)], false, true, {
+        beforePaidUpload: async () => {
+          throw new Error('marker held');
+        }
+      })
+    ).rejects.toThrow('marker held');
+
+    expect(mockUploadTdhCsvToArweave).not.toHaveBeenCalled();
+    expect(mockPersistTdhUpload).not.toHaveBeenCalled();
+  });
 });

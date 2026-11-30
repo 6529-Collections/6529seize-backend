@@ -25,12 +25,21 @@ let logger: Logger;
 type TDHUpload = (UploadFieldsWallet | UploadFieldsConsolidation)[];
 type Balance = OwnerBalances | ConsolidatedOwnerBalances;
 
+export interface UploadTdhOptions {
+  /**
+   * Runs right before the paid Arweave upload, once the CSV is built and the
+   * key is read; a throw stops the upload, and nothing has been paid.
+   */
+  beforePaidUpload?: () => Promise<void>;
+}
+
 export async function uploadTDH(
   block: number,
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  useOwnerBalances: boolean
+  useOwnerBalances: boolean,
+  options: UploadTdhOptions = {}
 ): Promise<string> {
   logger = Logger.get(
     isConsolidation ? 'CONSOLIDATED_TDH_UPLOAD' : 'TDH_UPLOAD'
@@ -56,7 +65,13 @@ export async function uploadTDH(
     isConsolidation,
     ownerBalances
   );
-  return await persistUpload(tdhUpload, block, dateString, isConsolidation);
+  return await persistUpload(
+    tdhUpload,
+    block,
+    dateString,
+    isConsolidation,
+    options
+  );
 }
 
 /**
@@ -189,7 +204,8 @@ async function persistUpload(
   tdhUpload: TDHUpload,
   block: number,
   dateString: string,
-  isConsolidation: boolean
+  isConsolidation: boolean,
+  options: UploadTdhOptions
 ) {
   logger.info(`[CREATING CSV]`);
 
@@ -206,6 +222,7 @@ async function persistUpload(
     // JSON parser diagnostics can include fragments of the private key.
     throw new Error('ARWEAVE_KEY invalid JSON');
   }
+  await options.beforePaidUpload?.();
   const { url, transactionId } = await uploadTdhCsvToArweave(
     csv,
     arweaveKey,

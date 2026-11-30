@@ -213,19 +213,29 @@ Those logs summarize peer success/failure counts and statuses. Between complete
 chunk retry rounds, allow thirty seconds for fresh headers to propagate; this
 backoff is canceled when the same two-minute export deadline expires.
 
-Each export of a TDH block runs at most once. The `uploads` and
-`uploads_consolidation` rows, written right after an upload succeeds, are the
-marker: an upload runs only when its row for the block is missing, checked
-right before the paid call, and `tdhLoop` keeps reserved concurrency 1. A run
-first uploads any export the newest TDH block still lacks, from its stored
-rows, when a full TDH write made that block (`identity_tdh_sync_state` row
-`full_announce`); a block a partial write made is skipped. That recovery logs
+Each export of a TDH block is paid for at most once. An upload runs only when,
+checked right before the paid call, its `uploads` / `uploads_consolidation` row
+for the block is missing and no upload marker exists for it. The run then
+creates the marker with a conditional write (S3 `If-None-Match: *`) in the CSV
+mirror bucket (`AWS_6529_IMAGES_BUCKET_NAME`, key
+`tdh-upload-markers/<wallets|consolidated>/<block>.json`), and only then calls
+Arweave. Without the bucket, or when S3 cannot answer, nothing is uploaded.
+`tdhLoop` also keeps reserved concurrency 1. A run first uploads any export
+the newest TDH block still lacks, from its stored rows, when a full TDH write
+made that block (`identity_tdh_sync_state` row `full_announce`); a block a
+partial write made is skipped. That recovery logs
 `[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never stops the day's
 TDH run. After computing, a run skips an export its block already has and logs
-`[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`. An upload Arweave accepted whose
-row was never written (the run died between the two) is not seen; check the
-run logs for an upload without its `[TDH UPLOAD IN ... PERSISTED]` line before
-writing the row by hand.
+`[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
+
+A marker without its row means a run started the paid upload and did not
+record it: it may have been paid. No run uploads it again; each run logs
+`[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert. To resolve it,
+find that run's `[ARWEAVE UPLOAD COMPLETE] [TX <id>]` line. If the transaction
+exists, write its row (date, block, `https://ardrive.net/<id>`). If no
+transaction was posted, delete the marker; the next run uploads once. A
+failure before the paid call (balances, CSV, key) leaves no marker and is
+retried by the next run.
 
 Deploy only `tdhLoop` for upload-only changes; unchanged schema and xTDH
 dependencies do not need redeployment. Verify both `/api/uploads` and
