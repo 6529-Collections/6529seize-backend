@@ -206,13 +206,23 @@ To backfill a row:
    `primary_proceeds` from the payment, as the loop would have, and
    `value_usd` as `value` times its `eth_price_usd`.
 3. If it was a free airdrop, leave it as it is.
+4. Subscription redemptions take a zero-value mint from the null address for
+   an airdrop (`transactionsProcessingLoop/subscriptions.ts`), so a paid mint
+   committed at 0 may already have been charged against a subscriber's
+   balance. Look the transaction up in `subscriptions_redeemed`, and reverse
+   a wrong redemption by hand: the backfill does not undo it.
+5. Before correcting the distribution count, compare the row's block with
+   the distribution cursor (`transactions_processed_distribution_blocks`).
+   `transactionsProcessingLoop` counts `distribution_normalized.minted` only
+   from rows with `value > 0` above its cursor.
+   - **Cursor past the block:** the count never picks the row up. Correct
+     `minted` / `total_count` for the row's wallet and card by hand.
+   - **Cursor not yet at the block** (a Meme Lab mint above the newest memes
+     block, for one): the loop counts the backfilled row itself. A manual
+     correction would count it twice.
 
-A backfill reaches nothing downstream by itself.
-`transactionsProcessingLoop` counts `distribution_normalized.minted` only
-from rows with `value > 0` above its cursor, and its cursor has already passed
-that block. So the distribution count needs a manual `minted` / `total_count`
-correction for the row's wallet and card. Royalties and mint statistics
-computed from the row meanwhile may need correcting by hand too.
+Also, royalties and mint statistics computed from the row meanwhile may need
+correcting by hand.
 
 A mint whose transaction carries ETH keeps its value from the transaction.
 
@@ -244,14 +254,22 @@ upload runs only when all of these hold:
   `tdh-upload-markers/<stage>/<wallets|consolidated>/<date>.json`.
 
 `<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`. On Lambda it
-must be `prod` or `staging`, or nothing is claimed and nothing uploaded. The
-shared Lambda secret must not define `SENTRY_ENVIRONMENT`. `loadSecrets`
-copies every key of it into the environment, so such a key would override
-the function's value; every claim would then throw, and every export would be
-held (fail closed: an alert, nothing paid). Someone with access to the secret
-confirms this before a prod deploy. Once
-the Arweave transaction is signed, and before anything is posted, the run
-logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the id onto the marker. Without the bucket, or when S3 cannot answer, nothing is
+must be `prod` or `staging`. Otherwise the run fails closed before any claim:
+it alerts, and nothing is paid or uploaded.
+
+The shared Lambda secret must not define `SENTRY_ENVIRONMENT`. `loadSecrets`
+copies every key of it into the environment, so such a key overrides the
+function's own value:
+
+- one not ending in `_prod` / `_staging` makes every run fail closed before
+  any claim;
+- one that does silently selects that stage's markers.
+
+Someone with access to the secret confirms this before a prod deploy.
+
+Once the Arweave transaction is signed, and before anything is posted, the
+run logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the id onto the marker.
+Without the bucket, or when S3 cannot answer, nothing is
 uploaded. `tdhLoop` also keeps reserved concurrency 1.
 `populateHistoricConsolidatedTdh` uploads through the same gate.
 
