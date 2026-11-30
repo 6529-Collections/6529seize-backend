@@ -14949,6 +14949,8 @@ paths:
         available season and edition data. Mint status is determined separately.
       operationId: getMemesLatest
       security: []
+      parameters:
+        - $ref: "#/components/parameters/ApiPasswordHeader"
       responses:
         "200":
           description: Latest indexed Meme Card
@@ -14964,8 +14966,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "500":
           description: >-
-            The latest card could not be loaded or its metadata could not be
-            decoded
+            No card is indexed, the latest card could not be loaded, or its
+            stored metadata could not be decoded.
           content:
             application/json:
               schema:
@@ -14982,6 +14984,7 @@ paths:
       operationId: getMemesLite
       security: []
       parameters:
+        - $ref: "#/components/parameters/ApiPasswordHeader"
         - name: sort_direction
           in: query
           required: false
@@ -15014,6 +15017,8 @@ paths:
         includes the token ID range, card count, display label, and TDH boost.
       operationId: getNewMemesSeasons
       security: []
+      parameters:
+        - $ref: "#/components/parameters/ApiPasswordHeader"
       responses:
         "200":
           description: Meme Card seasons
@@ -24360,6 +24365,16 @@ components:
       description: >-
         Proposal-only capability for one saved draft; never accepted by wallet
         endpoints.
+  parameters:
+    ApiPasswordHeader:
+      name: x-6529-auth
+      in: header
+      required: false
+      description: >-
+        Required only on deployments where API password protection is enabled.
+        Other deployments accept anonymous requests.
+      schema:
+        type: string
   schemas:
     AirdropAddressResponse:
       type: object
@@ -40336,8 +40351,10 @@ components:
     ApiMemesLatest:
       type: object
       description: >-
-        Flat result of joining the latest NFT row with its extended Meme Card
-        row. Extended fields are null if the card has no extended row yet.
+        Flat result of a left join between the latest NFT row and its extended
+        Meme Card row. Every selected column has a key in the response. The
+        extended fields, including the joined id and created_at, have null
+        values when the card has no extended row yet.
       required:
         - id
         - contract
@@ -40669,6 +40686,19 @@ components:
           nullable: true
     ApiMemesLitePage:
       type: object
+      example:
+        count: 1
+        page: 1
+        next: null
+        data:
+          - id: 1
+            name: Example Meme Card
+            contract: "0x33FD426905F149f8376e227d0C9D3340AaD17aF1"
+            icon: https://example.com/meme-icon.webp
+            thumbnail: https://example.com/meme-thumbnail.webp
+            scaled: https://example.com/meme-scaled.webp
+            image: https://example.com/meme.webp
+            animation: null
       required:
         - data
       allOf:

@@ -13,7 +13,7 @@
 import { HttpFile } from '../http/http';
 
 /**
-* Flat result of joining the latest NFT row with its extended Meme Card row. Extended fields are null if the card has no extended row yet.
+* Flat result of a left join between the latest NFT row and its extended Meme Card row. Every selected column has a key in the response. The extended fields, including the joined id and created_at, have null values when the card has no extended row yet.
 */
 export class ApiMemesLatest {
     /**
