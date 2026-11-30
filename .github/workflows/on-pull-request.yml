@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -99,7 +99,7 @@ jobs:
           "$RUNNER_TEMP/ipfs-control-tools/bin/pip" install -r ops/ipfs/requirements-control.txt
           echo "$RUNNER_TEMP/ipfs-control-tools/bin" >> "$GITHUB_PATH"
       - name: Test backend shard
-        # Recycle Jest workers between suites before they reach the Node heap ceiling.
+        # Preserve the existing worker, heap and timeout limits on each runner.
         timeout-minutes: 45
         env:
           SHARD: ${{ matrix.shard }}
@@ -114,8 +114,7 @@ jobs:
             | sort -u > "pr-ci-jest-inventory/complete-$SHARD.txt"
           test -s "pr-ci-jest-inventory/complete-$SHARD.txt"
           NODE_ENV=test NODE_OPTIONS=--max-old-space-size=3072 \
-            ./bin/6529 exec jest --maxWorkers=2 --workerIdleMemoryLimit=2GB \
-            --shard="$SHARD/$SHARD_COUNT" \
+            ./bin/6529 exec jest --maxWorkers=2 --shard="$SHARD/$SHARD_COUNT" \
             --testSequencer=./scripts/pr-ci-jest-sequencer.cjs \
             --testResultsProcessor=./scripts/pr-ci-jest-results.cjs
           test -s "pr-ci-jest-inventory/shard-$SHARD.txt"
@@ -158,7 +157,7 @@ jobs:
           set -euo pipefail
           # All runners must agree on Jest's complete discovery inventory.
           # Shard 1 is the comparison baseline, not an independent test catalog.
-          for shard in 1 2 3 4 5 6; do
+          for shard in {1..12}; do
             test -s "pr-ci-jest-inventory/complete-$shard.txt"
             test -s "pr-ci-jest-inventory/shard-$shard.txt"
             diff -u pr-ci-jest-inventory/complete-1.txt \
