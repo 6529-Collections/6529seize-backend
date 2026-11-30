@@ -24,7 +24,11 @@ import {
   TdhUploadGuardStore,
   TdhUploadKind
 } from './tdh-upload-guard';
-import { TdhUploadMarkers, TdhUploadRef } from './tdh-upload-markers';
+import {
+  TdhUploadClaim,
+  TdhUploadMarkers,
+  TdhUploadRef
+} from './tdh-upload-markers';
 import { uploadDateString, UploadTdhOptions } from './tdh_upload';
 
 const BLOCK = 23_900_000;
@@ -89,27 +93,45 @@ class FakeStore implements TdhUploadGuardStore {
 }
 
 /** The S3 markers, in memory: key to the signed transaction id, if any. */
+/** Markers as S3 keeps them: each write gets a new ETag. */
 class FakeMarkers implements TdhUploadMarkers {
   readonly held = new Map<string, string | null>();
+  readonly etags = new Map<string, string>();
   readonly urls = new Map<string, string>();
   unavailable = false;
   recordFails = false;
+  releaseFails = false;
+  private writes = 0;
 
-  private key(ref: TdhUploadRef) {
+  key(ref: TdhUploadRef) {
     return `${ref.kind}@${ref.date}`;
   }
   describe(ref: TdhUploadRef) {
     return `tdh-upload-markers/local/${ref.kind}/${ref.date}.json`;
   }
-  async claim(ref: TdhUploadRef) {
+  /** Another writer's version of the marker (a claim or an id write). */
+  overwrite(ref: TdhUploadRef, transactionId: string | null) {
+    this.held.set(this.key(ref), transactionId);
+    this.etags.set(this.key(ref), `"etag-${++this.writes}"`);
+  }
+  async claim(ref: TdhUploadRef): Promise<TdhUploadClaim | null> {
     if (this.unavailable) throw new Error('S3 unavailable');
-    if (this.held.has(this.key(ref))) return false;
-    this.held.set(this.key(ref), null);
+    if (this.held.has(this.key(ref))) return null;
+    this.overwrite(ref, null);
+    return { etag: this.etags.get(this.key(ref)) };
+  }
+  async release(ref: TdhUploadRef, claim: TdhUploadClaim) {
+    if (this.releaseFails) throw new Error('S3 delete refused');
+    const key = this.key(ref);
+    if (!this.held.has(key)) return true;
+    if (this.etags.get(key) !== claim.etag) return false;
+    this.held.delete(key);
+    this.etags.delete(key);
     return true;
   }
   async record(ref: TdhUploadRef, transactionId: string) {
     if (this.recordFails) throw new Error('marker write failed');
-    this.held.set(this.key(ref), transactionId);
+    this.overwrite(ref, transactionId);
   }
   async complete(ref: TdhUploadRef, _transactionId: string, url: string) {
     this.urls.set(this.key(ref), url);
@@ -118,11 +140,13 @@ class FakeMarkers implements TdhUploadMarkers {
 
 /**
  * How an upload ends: 'before' fails before the paid call (balances, CSV,
- * key: no marker); 'unposted' fails after the marker and the signed id,
- * before Arweave takes the header; 'crash' dies after Arweave took (and was
- * paid for) the upload, before its row is written.
+ * key: no marker); 'unsigned' fails after the claim and before signing (a
+ * gateway error on the anchor or price: nothing posted); 'unposted' fails
+ * after the marker and the signed id, before Arweave takes the header;
+ * 'crash' dies after Arweave took (and was paid for) the upload, before its
+ * row is written.
  */
-type Failure = 'before' | 'unposted' | 'crash';
+type Failure = 'before' | 'unsigned' | 'unposted' | 'crash';
 
 function setup() {
   const store = new FakeStore();
@@ -135,6 +159,9 @@ function setup() {
   const failures = new Map<TdhUploadKind, Failure>();
   /** Calls made although the export already had its row. */
   const repeated: string[] = [];
+  /** Runs where an 'unsigned' upload fails, before the guard sees it. */
+  let onUnsigned: (kind: TdhUploadKind) => Promise<void> = async () =>
+    undefined;
   // Like uploadTDH: the claim hook runs right before the paid call, the
   // signed id is handed over before the header is posted, and the row is
   // written once the upload succeeded.
@@ -153,6 +180,10 @@ function setup() {
       failures.delete(kind);
       if (failure === 'before') throw new Error(`${kind} balances failed`);
       await options.beforePaidUpload?.();
+      if (failure === 'unsigned') {
+        await onUnsigned(kind);
+        throw new Error(`${kind} anchor request failed`);
+      }
       await options.onSigned?.(`tx-${kind}-${block}`);
       if (failure === 'unposted') throw new Error(`${kind} gateway down`);
       accepted[kind].push(block);
@@ -171,7 +202,10 @@ function setup() {
     repeated,
     uploader,
     alert,
-    guard
+    guard,
+    beforeUnsignedFailure: (run: (kind: TdhUploadKind) => Promise<void>) => {
+      onUnsigned = run;
+    }
   };
 }
 
@@ -308,6 +342,10 @@ describe('TdhUploadGuard', () => {
     );
     expect(error.message).toContain('GET /tx/<id>/status');
     expect(error.message).toContain(
+      'only once GET https://arweave.net/<id> returns all data_size bytes'
+    );
+    expect(error.message).toContain('(a second payment)');
+    expect(error.message).toContain(
       `if block ${BLOCK} is still the newest TDH block, delete the marker`
     );
     expect(error.message).toContain(
@@ -342,15 +380,79 @@ describe('TdhUploadGuard', () => {
     expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
   });
 
-  it('posts nothing when the signed id cannot be written to the marker', async () => {
-    const { guard, markers, accepted } = setup();
+  it('posts nothing when the signed id cannot be written to the marker, and releases the claim for the next run', async () => {
+    const { guard, markers, accepted, alert } = setup();
     markers.recordFails = true;
 
     await expect(computed(guard)).rejects.toThrow('marker write failed');
 
     expect(accepted).toEqual({ wallets: [], consolidated: [] });
-    // Claimed, no id: nothing was posted.
+    // Claimed, no id: nothing was posted, and the claim is gone.
+    expect(markers.held.has(`wallets@${DATE}`)).toBe(false);
+
+    markers.recordFails = false;
+    await guard.uploadMissingForLatestBlock();
+    expect(accepted).toEqual({ wallets: [BLOCK], consolidated: [BLOCK] });
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('releases its claim when the upload fails before signing, and the next run uploads it once', async () => {
+    const { guard, failures, markers, accepted, alert } = setup();
+    failures.set('wallets', 'unsigned');
+
+    await expect(computed(guard)).rejects.toThrow(
+      'wallets anchor request failed'
+    );
+    expect(markers.held.has(`wallets@${DATE}`)).toBe(false);
+    expect(accepted).toEqual({ wallets: [], consolidated: [] });
+
+    await guard.uploadMissingForLatestBlock();
+    await computed(guard);
+    await guard.uploadMissingForLatestBlock();
+
+    expect(accepted).toEqual({ wallets: [BLOCK], consolidated: [BLOCK] });
+    expect(markers.held.get(`wallets@${DATE}`)).toBe(`tx-wallets-${BLOCK}`);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('never releases a marker that changed after its claim', async () => {
+    const { guard, failures, markers, accepted, alert, beforeUnsignedFailure } =
+      setup();
+    failures.set('wallets', 'unsigned');
+    // Between this run's claim and its release the marker was written
+    // again: an id write that landed though it seemed to fail, or another
+    // run's claim after an operator removed this one.
+    beforeUnsignedFailure(async (kind) => {
+      markers.overwrite({ kind, date: DATE, block: BLOCK }, `tx-other-${kind}`);
+    });
+
+    await expect(computed(guard)).rejects.toThrow(
+      'wallets anchor request failed'
+    );
+    expect(markers.held.get(`wallets@${DATE}`)).toBe('tx-other-wallets');
+
+    // The next run uploads the other export, and holds this one.
+    await guard.uploadMissingForLatestBlock();
+    expect(accepted).toEqual({ wallets: [], consolidated: [BLOCK] });
+    expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
+  });
+
+  it('keeps the claim, and the export held, when the release fails', async () => {
+    const { guard, failures, markers, accepted, alert } = setup();
+    failures.set('wallets', 'unsigned');
+    markers.releaseFails = true;
+
+    // The upload's own error, not the release's.
+    await expect(computed(guard)).rejects.toThrow(
+      'wallets anchor request failed'
+    );
     expect(markers.held.get(`wallets@${DATE}`)).toBeNull();
+
+    markers.releaseFails = false;
+    // The next run uploads the other export, and holds this one.
+    await guard.uploadMissingForLatestBlock();
+    expect(accepted).toEqual({ wallets: [], consolidated: [BLOCK] });
+    expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
   });
 
   it('does not upload when another run claimed the marker first', async () => {
@@ -517,7 +619,7 @@ describe('TdhUploadGuard', () => {
     };
     const failure = fc.tuple(
       fc.constantFrom<TdhUploadKind>('wallets', 'consolidated'),
-      fc.constantFrom<Failure>('before', 'unposted', 'crash')
+      fc.constantFrom<Failure>('before', 'unsigned', 'unposted', 'crash')
     );
     const step = fc.record<Step>({
       stage: fc.constantFrom('start', 'compute'),
@@ -555,6 +657,10 @@ describe('TdhUploadGuard', () => {
           }
         }
         expect(repeated).toEqual([]);
+        // A failure before signing leaves no claim behind.
+        for (const id of Array.from(markers.held.values())) {
+          expect(id).not.toBeNull();
+        }
         // A first run with no failures leaves its block with both exports.
         const first = steps[0];
         if (first?.stage === 'compute' && first.fail.length === 0) {

@@ -1,4 +1,8 @@
-import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand
+} from '@aws-sdk/client-s3';
 
 const mockSend = jest.fn();
 jest.mock('@/s3.client', () => ({
@@ -38,9 +42,11 @@ describe('S3TdhUploadMarkers', () => {
   });
 
   it('claims with a conditional write keyed by kind and date, so one date is paid for once', async () => {
-    mockSend.mockResolvedValue({});
+    mockSend.mockResolvedValue({ ETag: '"claim-etag"' });
 
-    await expect(markers.claim(ref('consolidated'))).resolves.toBe(true);
+    await expect(markers.claim(ref('consolidated'))).resolves.toEqual({
+      etag: '"claim-etag"'
+    });
 
     expect(sent()).toBeInstanceOf(PutObjectCommand);
     expect(sent().input).toMatchObject({
@@ -60,7 +66,7 @@ describe('S3TdhUploadMarkers', () => {
     async (status) => {
       mockSend.mockRejectedValue(s3Error(status));
 
-      await expect(markers.claim(ref('wallets'))).resolves.toBe(false);
+      await expect(markers.claim(ref('wallets'))).resolves.toBeNull();
     }
   );
 
@@ -73,7 +79,7 @@ describe('S3TdhUploadMarkers', () => {
       return {};
     });
 
-    await expect(markers.claim(ref('wallets'))).resolves.toBe(true);
+    await expect(markers.claim(ref('wallets'))).resolves.not.toBeNull();
     expect(
       mockSend.mock.calls.filter(([c]) => c instanceof HeadObjectCommand)
     ).toHaveLength(0);
@@ -100,6 +106,46 @@ describe('S3TdhUploadMarkers', () => {
       transactionId: 'tx-1',
       url: 'https://ardrive.net/tx-1'
     });
+  });
+
+  it("releases only its own claim, with a delete conditional on the claim's ETag", async () => {
+    mockSend.mockResolvedValue({});
+
+    await expect(
+      markers.release(ref('wallets'), { etag: '"claim-etag"' })
+    ).resolves.toBe(true);
+
+    expect(sent()).toBeInstanceOf(DeleteObjectCommand);
+    expect(sent().input).toEqual({
+      Bucket: BUCKET,
+      Key: `tdh-upload-markers/prod/wallets/${DATE}.json`,
+      IfMatch: '"claim-etag"'
+    });
+  });
+
+  it.each([
+    [412, false],
+    [409, false],
+    [404, true]
+  ])(
+    'keeps a marker that changed since the claim, or a racing write or delete (HTTP %s: released %s)',
+    async (status, released) => {
+      mockSend.mockRejectedValue(s3Error(status));
+
+      await expect(
+        markers.release(ref('wallets'), { etag: '"claim-etag"' })
+      ).resolves.toBe(released);
+    }
+  );
+
+  it("never deletes without the claim's ETag, and fails when S3 cannot tell", async () => {
+    await expect(markers.release(ref('wallets'), {})).resolves.toBe(false);
+    expect(mockSend).not.toHaveBeenCalled();
+
+    mockSend.mockRejectedValue(s3Error(403, 'AccessDenied'));
+    await expect(
+      markers.release(ref('wallets'), { etag: '"claim-etag"' })
+    ).rejects.toThrow();
   });
 
   it('refuses to answer, and so to allow an upload, without a bucket', async () => {

@@ -20,6 +20,7 @@ import {
 } from '@/tdhLoop/tdh_upload';
 import {
   S3TdhUploadMarkers,
+  TdhUploadClaim,
   TdhUploadKind,
   TdhUploadMarkers,
   TdhUploadRef
@@ -156,7 +157,10 @@ class TdhUploadMarkerHeld extends Error {
  * A marker without a row means an earlier run started a paid upload and did
  * not record it: it may have been paid. No run uploads it again; the guard
  * alerts for an operator to check the id instead. A failure before the paid
- * call (balances, CSV, key) leaves no marker, so the next run retries it.
+ * call (balances, CSV, key) leaves no marker, so the next run retries it. So
+ * does a failure after the claim and before the signed id is on the marker
+ * (a gateway error before signing, a failed id write): nothing was posted,
+ * and the run releases its own claim with a conditional delete.
  */
 export class TdhUploadGuard {
   private readonly logger = Logger.get('TDH_UPLOAD_GUARD');
@@ -326,6 +330,11 @@ export class TdhUploadGuard {
     }
     let url: string;
     let transactionId = '';
+    // This run's claim, and whether the signed id is on it. Until it is,
+    // nothing has been posted: the session posts only after onSigned.
+    const attempt: { claim?: TdhUploadClaim; idRecorded: boolean } = {
+      idRecorded: false
+    };
     try {
       url = await this.upload(
         block,
@@ -337,15 +346,18 @@ export class TdhUploadGuard {
           // The claim is the gate: a conditional write, so an existing
           // marker (412) or a concurrent claim (409) holds the export.
           beforePaidUpload: async () => {
-            if (!(await this.markers.claim(ref))) {
+            const claim = await this.markers.claim(ref);
+            if (!claim) {
               throw new TdhUploadMarkerHeld();
             }
+            attempt.claim = claim;
           },
           // On the marker before the header is posted, so a run killed
           // later leaves the id to check on a gateway.
           onSigned: async (id) => {
             transactionId = id;
             await this.markers.record(ref, id);
+            attempt.idRecorded = true;
           }
         }
       );
@@ -353,6 +365,9 @@ export class TdhUploadGuard {
       if (error instanceof TdhUploadMarkerHeld) {
         await this.reportUnrecordedUpload(prefix, ref);
         return;
+      }
+      if (attempt.claim && !attempt.idRecorded) {
+        await this.releaseUnsignedClaim(prefix, ref, attempt.claim);
       }
       throw error;
     }
@@ -362,6 +377,36 @@ export class TdhUploadGuard {
     } catch (error) {
       // The row is the record; the marker's URL is for audits only.
       this.logger.warn(`${prefix} [MARKER URL NOT WRITTEN]`, error);
+    }
+  }
+
+  /**
+   * The upload failed before its signed id was on the marker, so before
+   * anything was posted: nothing was paid. The claim is released, so the
+   * next run uploads the export. If the marker changed since the claim, or
+   * the release fails, it stays, and the export is held for an operator.
+   */
+  private async releaseUnsignedClaim(
+    prefix: string,
+    ref: TdhUploadRef,
+    claim: TdhUploadClaim
+  ): Promise<void> {
+    const marker = this.markers.describe(ref);
+    try {
+      if (await this.markers.release(ref, claim)) {
+        this.logger.warn(
+          `${prefix} [FAILED BEFORE THE SIGNED ID: NOTHING POSTED] [MARKER RELEASED] [THE NEXT RUN UPLOADS IT]`
+        );
+        return;
+      }
+      this.logger.error(
+        `${prefix} [FAILED BEFORE THE SIGNED ID] [MARKER CHANGED SINCE THE CLAIM: KEPT] [MARKER ${marker}]`
+      );
+    } catch (error) {
+      this.logger.error(
+        `${prefix} [FAILED BEFORE THE SIGNED ID] [MARKER NOT RELEASED: KEPT] [MARKER ${marker}]`,
+        error
+      );
     }
   }
 
@@ -383,7 +428,9 @@ export class TdhUploadGuard {
       new Error(
         `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
           `Read the transaction id in the marker ${marker} (also logged as [ARWEAVE TX SIGNED] [TX ...]) and check GET /tx/<id>/status on an Arweave gateway. ` +
-          `200 or 202: it is (or will be) paid; write its upload row with https://ardrive.net/<id>. ` +
+          `202: pending; check again once mined. ` +
+          `200: the header is paid, but its data may be incomplete. Write its upload row (https://ardrive.net/<id>) only once GET https://arweave.net/<id> returns all data_size bytes (from GET /tx/<id>), the block's export with every stored row. ` +
+          `If not, it was paid but failed: nothing re-seeds its chunks, so, if block ${block} is still the newest TDH block, delete the marker and the next run uploads it again (a second payment). ` +
           `404 at least two hours after the run, or no id in the marker: nothing was paid; if block ${block} is still the newest TDH block, delete the marker and the next run uploads it once. ` +
           `For an older block no run uploads it again: see docs/deployment.md (TDH export uploads).`
       )

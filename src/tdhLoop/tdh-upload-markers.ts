@@ -1,4 +1,4 @@
-import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3 } from '@/s3.client';
 
 /** The two daily TDH exports: `uploads` and `uploads_consolidation`. */
@@ -14,20 +14,35 @@ export interface TdhUploadRef {
   block: number;
 }
 
+/** A run's own claim on a marker, as it wrote it. */
+export interface TdhUploadClaim {
+  /** The claimed marker's ETag, when the store returned one. */
+  etag?: string;
+}
+
 /**
  * Durable records that a paid TDH export was started, written before the
- * Arweave upload and never removed by the loop. A marker is keyed by kind
- * and date, as the upload row is, so one date is paid for once whatever
- * block a retry finds for it. With no upload row, a marker means an earlier
- * run may have paid for an upload it never recorded: no run uploads again,
- * and an operator checks instead.
+ * Arweave upload. A marker is keyed by kind and date, as the upload row is,
+ * so one date is paid for once whatever block a retry finds for it. The run
+ * that claimed a marker releases it only when it failed before the signed
+ * transaction id was on it, so before anything was posted. With no upload
+ * row, any other marker means an earlier run may have paid for an upload it
+ * never recorded: no run uploads again, and an operator checks instead.
  */
 export interface TdhUploadMarkers {
   /**
-   * Creates the marker if none exists: true when this call created it,
-   * false when one was already there. Throws when the store cannot tell.
+   * Creates the marker if none exists: this run's claim when this call
+   * created it, null when one was already there. Throws when the store
+   * cannot tell.
    */
-  claim(ref: TdhUploadRef): Promise<boolean>;
+  claim(ref: TdhUploadRef): Promise<TdhUploadClaim | null>;
+  /**
+   * Removes the marker only while it is still exactly this claim (a
+   * conditional delete), so never once an id was written onto it, nor
+   * another run's marker. True when it is gone; false when it stays.
+   * Throws when the store cannot tell.
+   */
+  release(ref: TdhUploadRef, claim: TdhUploadClaim): Promise<boolean>;
   /**
    * Writes the signed Arweave transaction id onto the claimed marker,
    * before the transaction is posted. Throws when it cannot.
@@ -81,8 +96,9 @@ export function markerStage(
  * in the bucket that already mirrors the TDH CSVs
  * (AWS_6529_IMAGES_BUCKET_NAME). A claim is an S3 conditional write
  * (If-None-Match: *), so of two writers only one creates the marker; it
- * needs s3:PutObject only, no lookup. Without the bucket there is no
- * marker, and so no upload.
+ * needs s3:PutObject only, no lookup. A release is a conditional delete
+ * (If-Match: the claim's ETag). Without the bucket there is no marker, and
+ * so no upload.
  */
 export class S3TdhUploadMarkers implements TdhUploadMarkers {
   constructor(
@@ -95,17 +111,41 @@ export class S3TdhUploadMarkers implements TdhUploadMarkers {
     return `${PREFIX}/${this.stage()}/${ref.kind}/${ref.date}.json`;
   }
 
-  async claim(ref: TdhUploadRef): Promise<boolean> {
+  async claim(ref: TdhUploadRef): Promise<TdhUploadClaim | null> {
     try {
-      await this.put(
+      const etag = await this.put(
         ref,
         { claimedAt: new Date().toISOString() },
         { IfNoneMatch: '*' }
       );
-      return true;
+      return { etag };
     } catch (error) {
       // 412: the marker exists. 409: a concurrent conditional write won.
       const status = statusOf(error);
+      if (status === 412 || status === 409) return null;
+      throw error;
+    }
+  }
+
+  async release(ref: TdhUploadRef, claim: TdhUploadClaim): Promise<boolean> {
+    // Without the claim's ETag there is no way to delete only that claim.
+    if (!claim.etag) return false;
+    try {
+      // Needs s3:DeleteObject and s3:GetObject on the marker. A refusal
+      // leaves the marker, so the export stays held for an operator.
+      await getS3().send(
+        new DeleteObjectCommand({
+          Bucket: this.requireBucket(),
+          Key: this.describe(ref),
+          IfMatch: claim.etag
+        })
+      );
+      return true;
+    } catch (error) {
+      const status = statusOf(error);
+      // 404: no marker any more. 412: it changed since the claim (an id
+      // was written onto it): it stays. 409: a concurrent write or delete.
+      if (status === 404) return true;
       if (status === 412 || status === 409) return false;
       throw error;
     }
@@ -131,12 +171,13 @@ export class S3TdhUploadMarkers implements TdhUploadMarkers {
     });
   }
 
+  /** Writes the marker; resolves to its new ETag, when S3 returns one. */
   private async put(
     ref: TdhUploadRef,
     fields: Record<string, string>,
     condition: { IfNoneMatch?: string } = {}
-  ): Promise<void> {
-    await getS3().send(
+  ): Promise<string | undefined> {
+    const written = await getS3().send(
       new PutObjectCommand({
         Bucket: this.requireBucket(),
         Key: this.describe(ref),
@@ -149,6 +190,7 @@ export class S3TdhUploadMarkers implements TdhUploadMarkers {
         ...condition
       })
     );
+    return written?.ETag;
   }
 
   private requireBucket(): string {

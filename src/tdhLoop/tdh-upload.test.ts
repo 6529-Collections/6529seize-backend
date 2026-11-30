@@ -157,10 +157,6 @@ function withoutBalanceColumns(row: object) {
 describe('TDH upload CSV rows', () => {
   const consolidated = [consolidatedTdh([W1, W2], 1), consolidatedTdh([W3], 2)];
   const walletBalances = [walletBalance(W1, 1), walletBalance(W3, 3)];
-  const consolidatedBalances = [
-    consolidatedBalance(`${W1}-${W2}`.toUpperCase().replace('0X', '0x'), 10),
-    consolidatedBalance(W3, 20)
-  ];
 
   it('before: the consolidated CSV matched wallet balances, and every row kept its fallbacks', () => {
     const { tdhUpload } = buildUpload(
@@ -190,57 +186,39 @@ describe('TDH upload CSV rows', () => {
     }
   });
 
-  it('after: the consolidated CSV takes its balance columns from the consolidated balances, matched without case', () => {
+  it('after: the consolidated CSV still takes its balance columns from its TDH rows, as of their block, whatever balances it is given', () => {
     const before = buildUpload(
       BLOCK_TIMESTAMP,
       consolidated,
       true,
       walletBalances
     ).tdhUpload;
+    // W3's single-wallet consolidation key equals its wallet: its live
+    // wallet balance row is not taken either.
+    const given = [...walletBalances, walletBalance(`${W1}-${W2}`, 10)];
     const after = buildUpload(
       BLOCK_TIMESTAMP,
       consolidated,
       true,
-      consolidatedBalances
+      given
     ).tdhUpload;
 
-    expect(after.map((row) => pick(row, BALANCE_COLUMNS))).toEqual([
-      {
-        total_balance: 1010 - 3,
-        memes_balance: 910,
-        unique_memes: 410,
-        memes_cards_sets: 4,
-        memes_cards_sets_minus1: 5,
-        memes_cards_sets_minus2: 6,
-        genesis: 3,
-        nakamoto: 1,
-        gradients_balance: 8,
-        nextgen_balance: 9
-      },
-      {
-        total_balance: 1020 - 3,
-        memes_balance: 920,
-        unique_memes: 420,
-        memes_cards_sets: 4,
-        memes_cards_sets_minus1: 5,
-        memes_cards_sets_minus2: 6,
-        genesis: 3,
-        nakamoto: 1,
-        gradients_balance: 8,
-        nextgen_balance: 9
-      }
-    ]);
-    // Every other column, the TDH values among them, is as it was.
-    expect(after.map(withoutBalanceColumns)).toEqual(
-      before.map(withoutBalanceColumns)
+    expect(after).toEqual(before);
+    expect(after.map((row) => pick(row, BALANCE_COLUMNS))).toEqual(
+      consolidated.map((tdh) => ({
+        total_balance: tdh.balance,
+        memes_balance: tdh.memes_balance,
+        unique_memes: tdh.unique_memes,
+        memes_cards_sets: tdh.memes_cards_sets,
+        memes_cards_sets_minus1: 0,
+        memes_cards_sets_minus2: 0,
+        genesis: tdh.genesis,
+        nakamoto: tdh.nakamoto,
+        gradients_balance: tdh.gradients_balance,
+        nextgen_balance: tdh.nextgen_balance
+      }))
     );
-    // Same header, rows and order in the CSV.
-    const [beforeHeader] = json2csv(before).split('\n');
-    const [afterHeader] = json2csv(after).split('\n');
-    expect(afterHeader).toEqual(beforeHeader);
-    expect(after.map((r) => (r as any).consolidation_key)).toEqual(
-      before.map((r) => (r as any).consolidation_key)
-    );
+    expect(json2csv(after)).toEqual(json2csv(before));
   });
 
   it('keeps the wallet CSV rows exactly as they were', () => {
@@ -287,7 +265,7 @@ describe('TDH upload CSV rows', () => {
     ]);
   });
 
-  it('picks the same balance row as a case-insensitive find over the list', () => {
+  it('takes the balance row a case-insensitive find over the list took for a wallet row, and none for a consolidated row', () => {
     const key = fc.constantFrom(W1, W2, W3, `${W1}-${W2}`, '');
     const anyCase = (k: string) =>
       fc
@@ -315,30 +293,22 @@ describe('TDH upload CSV rows', () => {
               ? consolidatedTdh([W1], i + 1, k)
               : walletTdh(k, i + 1)
           );
-          const list = balanceKeys.map(([k, seed]) =>
-            isConsolidation
-              ? consolidatedBalance(k, seed)
-              : walletBalance(k, seed)
-          );
+          const list = balanceKeys.map(([k, seed]) => walletBalance(k, seed));
           const rows = buildUpload(
             BLOCK_TIMESTAMP,
             tdh as TDH[] | ConsolidatedTDH[],
             isConsolidation,
-            list as OwnerBalances[] | ConsolidatedOwnerBalances[]
+            list
           ).tdhUpload;
           // Ranks 1..n: the rows keep the order of the TDH rows.
           tdh.forEach((t, i) => {
             const rowKey = isConsolidation
               ? (t as ConsolidatedTDH).consolidation_key
               : (t as TDH).wallet;
-            const found = list.find((b) =>
-              equalIgnoreCase(
-                isConsolidation
-                  ? (b as ConsolidatedOwnerBalances).consolidation_key
-                  : (b as OwnerBalances).wallet,
-                rowKey
-              )
-            );
+            // A consolidated row never takes a balance row.
+            const found = isConsolidation
+              ? undefined
+              : list.find((b) => equalIgnoreCase(b.wallet, rowKey));
             const row = rows[i];
             expect(row.memes_cards_sets_minus1).toBe(
               found?.memes_cards_sets_minus1 ?? 0
@@ -385,16 +355,15 @@ describe('uploadTDH balance source', () => {
     return mockUploadTdhCsvToArweave.mock.calls[0][0] as string;
   }
 
-  it('reads the consolidated balances for the consolidated CSV', async () => {
-    await uploadTDH(1, BLOCK_TIMESTAMP, [consolidatedTdh([W3], 2)], true, true);
+  it('reads no live balances for the consolidated CSV: its TDH rows hold them as of the block', async () => {
+    const rows = [consolidatedTdh([W3], 2)];
+    await uploadTDH(1, BLOCK_TIMESTAMP, rows, true, true);
 
-    expect(mockFetchAllConsolidatedOwnerBalances).toHaveBeenCalledTimes(1);
+    expect(mockFetchAllConsolidatedOwnerBalances).not.toHaveBeenCalled();
     expect(mockFetchAllOwnerBalances).not.toHaveBeenCalled();
-    expect(uploadedCsv()).toContain('memes_cards_sets_minus1');
-    // total_balance 1020 - 3 and memes_balance 920 come from the
-    // consolidated balance row.
-    expect(uploadedCsv()).toContain(',1017,');
-    expect(uploadedCsv()).toContain(',920,');
+    const expected = buildUpload(BLOCK_TIMESTAMP, rows, true).tdhUpload;
+    expect(expected[0].total_balance).toBe(rows[0].balance);
+    expect(uploadedCsv()).toEqual(json2csv(expected));
     expect(mockPersistConsolidatedTdhUpload).toHaveBeenCalledWith(
       1,
       '20261130',
