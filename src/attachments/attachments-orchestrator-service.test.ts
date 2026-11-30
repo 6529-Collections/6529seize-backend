@@ -12,7 +12,11 @@ jest.mock('@/attachments/attachments-s3-client', () => ({
   getAttachmentsS3: () => ({ send: mockS3Send })
 }));
 
-import { AttachmentsOrchestratorService } from '@/attachments/attachments-orchestrator.service';
+import {
+  AttachmentsOrchestratorService,
+  ORPHANED_PROCESSING_SWEEP_LIMIT
+} from '@/attachments/attachments-orchestrator.service';
+import { ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS } from '@/attachments/attachments-processing-claim';
 import { AttachmentEntity, AttachmentStatus } from '@/entities/IAttachment';
 import { Logger } from '@/logging';
 import { Time } from '@/time';
@@ -89,4 +93,207 @@ describe('AttachmentsOrchestratorService processing claims', () => {
     expect(mockEnqueueProcessing).not.toHaveBeenCalled();
     expect(mockS3Send).not.toHaveBeenCalled();
   });
+});
+
+describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
+  const NOW = 1_800_000_000_000;
+  // Ten deliveries of 930 s each, plus 30 minutes: about 3 hours 5 minutes.
+  const ORPHANED_AFTER =
+    10 * ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
+    Time.minutes(30).toMillis();
+  const originalLimit = process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+
+  type Row = {
+    id: string;
+    status: AttachmentStatus;
+    updated_at: number;
+    verdict?: string;
+    error_reason?: string;
+  };
+
+  beforeEach(() => {
+    delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+    jest.spyOn(Time, 'currentMillis').mockReturnValue(NOW);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalLimit === undefined)
+      delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+    else process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = originalLimit;
+  });
+
+  /** Rows whose query and conditional updates behave like the SQL. */
+  function sweepOver(rows: Row[]) {
+    const db = {
+      findProcessingAttachmentsUpdatedBefore: jest.fn(
+        async ({
+          updatedBefore,
+          limit
+        }: {
+          updatedBefore: number;
+          limit: number;
+        }) =>
+          rows
+            .filter(
+              (row) =>
+                row.status === AttachmentStatus.PROCESSING &&
+                row.updated_at < updatedBefore
+            )
+            .sort((left, right) => left.updated_at - right.updated_at)
+            .slice(0, limit)
+            .map((row) => ({ ...row }))
+      ),
+      transitionAttachmentStatus: jest.fn(
+        async ({
+          id,
+          fromStatus,
+          toStatus,
+          updatedAt,
+          updatedBefore,
+          patch
+        }: {
+          id: string;
+          fromStatus: AttachmentStatus;
+          toStatus: AttachmentStatus;
+          updatedAt: number;
+          updatedBefore?: number;
+          patch: Partial<Row>;
+        }) => {
+          const row = rows.find((candidate) => candidate.id === id)!;
+          if (row.status !== fromStatus) return false;
+          if (updatedBefore !== undefined && row.updated_at >= updatedBefore)
+            return false;
+          Object.assign(row, patch, {
+            status: toStatus,
+            updated_at: updatedAt
+          });
+          return true;
+        }
+      )
+    };
+    const notifier = { notifyStatusTransition: jest.fn() };
+    const service = new AttachmentsOrchestratorService(
+      db as never,
+      notifier as never
+    );
+    return { db, notifier, sweep: () => service.failOrphanedProcessing() };
+  }
+
+  const row = (id: string, status: AttachmentStatus, ageMs: number): Row => ({
+    id,
+    status,
+    updated_at: NOW - ageMs
+  });
+
+  it('fails a claim no processing message can still finish', async () => {
+    const stale = row('stale', AttachmentStatus.PROCESSING, ORPHANED_AFTER + 1);
+    const s = sweepOver([stale]);
+    await s.sweep();
+    expect(s.db.findProcessingAttachmentsUpdatedBefore).toHaveBeenCalledWith({
+      updatedBefore: NOW - ORPHANED_AFTER,
+      limit: ORPHANED_PROCESSING_SWEEP_LIMIT
+    });
+    expect(stale).toMatchObject({
+      status: AttachmentStatus.FAILED,
+      verdict: 'PROCESSING_INCOMPLETE',
+      error_reason: expect.stringContaining('did not finish'),
+      updated_at: NOW
+    });
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'stale',
+        status: AttachmentStatus.FAILED,
+        verdict: 'PROCESSING_INCOMPLETE'
+      })
+    );
+  });
+
+  it('leaves claims a processing message may still finish, and other statuses', async () => {
+    const rows = [
+      row('recent', AttachmentStatus.PROCESSING, ORPHANED_AFTER - 1),
+      row(
+        'just-abandoned',
+        AttachmentStatus.PROCESSING,
+        Time.hours(1).toMillis()
+      ),
+      row('verifying', AttachmentStatus.VERIFYING, Time.days(2).toMillis()),
+      row('ready', AttachmentStatus.READY, Time.days(2).toMillis())
+    ];
+    const before = rows.map((candidate) => ({ ...candidate }));
+    const s = sweepOver(rows);
+    await s.sweep();
+    expect(rows).toEqual(before);
+    expect(s.db.transitionAttachmentStatus).not.toHaveBeenCalled();
+    expect(s.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it('fails at most five claims per invocation, oldest first', async () => {
+    const rows = Array.from({ length: 7 }, (_, index) =>
+      row(
+        `stale-${index}`,
+        AttachmentStatus.PROCESSING,
+        ORPHANED_AFTER + Time.minutes(index + 1).toMillis()
+      )
+    );
+    const s = sweepOver(rows);
+    await s.sweep();
+    expect(ORPHANED_PROCESSING_SWEEP_LIMIT).toBe(5);
+    expect(
+      rows
+        .filter((candidate) => candidate.status === AttachmentStatus.FAILED)
+        .map((candidate) => candidate.id)
+        .sort((left, right) => left.localeCompare(right))
+    ).toEqual(['stale-2', 'stale-3', 'stale-4', 'stale-5', 'stale-6']);
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not fail a claim that changed after it was read', async () => {
+    const stale = row('stale', AttachmentStatus.PROCESSING, ORPHANED_AFTER + 1);
+    const s = sweepOver([stale]);
+    s.db.findProcessingAttachmentsUpdatedBefore.mockImplementationOnce(
+      async () => {
+        const read = { ...stale };
+        // A processor took the claim back between the read and the update.
+        stale.updated_at = NOW;
+        return [read];
+      }
+    );
+    await s.sweep();
+    expect(stale.status).toBe(AttachmentStatus.PROCESSING);
+    expect(s.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it('follows the deployed delivery limit', async () => {
+    process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = '3';
+    const s = sweepOver([]);
+    await s.sweep();
+    expect(s.db.findProcessingAttachmentsUpdatedBefore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updatedBefore:
+          NOW -
+          (3 * ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
+            Time.minutes(30).toMillis())
+      })
+    );
+  });
+
+  it.each([
+    ['the query', 'findProcessingAttachmentsUpdatedBefore'],
+    ['an update', 'transitionAttachmentStatus']
+  ] as const)(
+    'never throws when %s fails, and logs it',
+    async (_name, method) => {
+      const s = sweepOver([
+        row('stale', AttachmentStatus.PROCESSING, ORPHANED_AFTER + 1)
+      ]);
+      s.db[method].mockRejectedValueOnce(new Error('database unavailable'));
+      await expect(s.sweep()).resolves.toBeUndefined();
+      expect(Logger.prototype.error).toHaveBeenCalledWith(
+        'Orphaned attachment processing sweep failed',
+        expect.any(Error)
+      );
+    }
+  );
 });

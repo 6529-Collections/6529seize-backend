@@ -3,11 +3,13 @@ import { inflateRawSync } from 'node:zlib';
 import {
   EncryptedPDFError,
   PDFArray,
+  PDFContext,
   PDFDict,
   PDFDocument,
   PDFName,
   PDFNumber,
   PDFObject,
+  PDFObjectParser,
   PDFParser,
   PDFRawStream,
   PDFRef,
@@ -48,6 +50,19 @@ export const MAX_PDF_XREF_ENTRIES = 500_000;
  * 65 MiB); real documents within the page limit use far fewer.
  */
 export const MAX_PDF_OBJECT_REFERENCES = 500_000;
+/**
+ * pdf-lib parses one object per object-stream entry, at the entry's offset,
+ * however many entries name the same body. Entries across the document are
+ * capped here, apart from MAX_PDF_OBJECT_REFERENCES because each compressed
+ * object already makes two distinct references there; entries must also
+ * name distinct objects whose bodies do not overlap, so parsing them reads
+ * each decoded byte about once.
+ */
+export const MAX_PDF_OBJECT_STREAM_ENTRIES = 500_000;
+/** An object number, an offset and a separator after each: `0 0 `. */
+const MIN_OBJECT_STREAM_ENTRY_BYTES = 4;
+const OBJECT_STREAM_MISMATCH =
+  'PDF object stream does not match its declared objects';
 /** pdf-lib reads each field as an integer of up to this many bytes. */
 const MAX_XREF_FIELD_BYTES = 8;
 const OBJECT_STREAM_TYPE = PDFName.of('ObjStm');
@@ -282,6 +297,76 @@ function xrefEntryCount(dict: PDFDict): number | null {
   return count;
 }
 
+/** pdf-lib's own parser, with the members this check drives directly. */
+interface ObjectStreamReader {
+  readonly bytes: { offset(): number; moveTo(offset: number): void };
+  skipWhitespaceAndComments(): void;
+  parseRawInt(): number;
+  parseObject(): PDFObject;
+}
+
+function readObjectStreamEntries(
+  reader: ObjectStreamReader,
+  count: number,
+  first: number
+): { objectNumber: number; offset: number }[] {
+  const entries: { objectNumber: number; offset: number }[] = [];
+  try {
+    for (let index = 0; index < count; index++) {
+      reader.skipWhitespaceAndComments();
+      const objectNumber = reader.parseRawInt();
+      reader.skipWhitespaceAndComments();
+      entries.push({ objectNumber, offset: reader.parseRawInt() });
+    }
+  } catch {
+    throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+  }
+  // The entries list precedes the first object.
+  if (reader.bytes.offset() > first)
+    throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+  return entries;
+}
+
+/**
+ * Reads the entries as pdf-lib does, then parses each object in offset order
+ * and requires it to end before the next one starts. Duplicate numbers or
+ * offsets, or a body running into the next, are refused; an overrunning body
+ * is the only one read past its span.
+ */
+function checkObjectStreamLayout(
+  decoded: Uint8Array,
+  count: number,
+  first: number
+): void {
+  const reader = PDFObjectParser.forBytes(
+    decoded,
+    PDFContext.create()
+  ) as unknown as ObjectStreamReader;
+  const entries = readObjectStreamEntries(reader, count, first).sort(
+    (left, right) => left.offset - right.offset
+  );
+  const objectNumbers = new Set<number>();
+  for (let index = 0; index < entries.length; index++) {
+    const { objectNumber, offset } = entries[index];
+    const start = first + offset;
+    const end =
+      index + 1 < entries.length
+        ? first + entries[index + 1].offset
+        : decoded.length;
+    if (objectNumbers.has(objectNumber) || start >= end)
+      throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+    objectNumbers.add(objectNumber);
+    reader.bytes.moveTo(start);
+    try {
+      reader.parseObject();
+    } catch {
+      throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+    }
+    if (reader.bytes.offset() > end)
+      throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+  }
+}
+
 /**
  * Sees every stream as pdf-lib's parser reads it and before it decodes any:
  * the same bytes, filters and Type lookup that decide what pdf-lib inflates.
@@ -292,6 +377,7 @@ class BoundedStreamParser extends PDFParser {
   violation: PdfContentViolationError | null = null;
   private remainingInflatedBytes = MAX_PDF_INFLATED_TOTAL_BYTES;
   private remainingXrefEntries = MAX_PDF_XREF_ENTRIES;
+  private remainingObjectStreamEntries = MAX_PDF_OBJECT_STREAM_ENTRIES;
 
   override parseObject(): PDFObject {
     const object = super.parseObject();
@@ -300,9 +386,10 @@ class BoundedStreamParser extends PDFParser {
     if (type === OBJECT_STREAM_TYPE) this.hasObjectStreams = true;
     if (type === OBJECT_STREAM_TYPE || type === XREF_STREAM_TYPE) {
       try {
-        const decodedBytes = this.inflateWithinBudget(object);
+        const decoded = this.inflateWithinBudget(object);
         if (type === XREF_STREAM_TYPE)
-          this.admitXrefEntries(object.dict, decodedBytes);
+          this.admitXrefEntries(object.dict, decoded.length);
+        else this.admitObjectStream(object.dict, decoded);
       } catch (error) {
         if (error instanceof PdfContentViolationError) this.violation ??= error;
         throw error;
@@ -311,8 +398,8 @@ class BoundedStreamParser extends PDFParser {
     return object;
   }
 
-  /** Returns the decoded length, which pdf-lib will read. */
-  private inflateWithinBudget(stream: PDFRawStream): number {
+  /** Returns the decoded data, which pdf-lib will read. */
+  private inflateWithinBudget(stream: PDFRawStream): Uint8Array {
     const filters = flateFilterCount(stream);
     if (filters === null)
       throw new PdfContentViolationError(
@@ -327,7 +414,25 @@ class BoundedStreamParser extends PDFParser {
       this.remainingInflatedBytes -= inflated.length;
       data = inflated;
     }
-    return data.length;
+    return data;
+  }
+
+  private admitObjectStream(dict: PDFDict, decoded: Uint8Array): void {
+    const count = wholeNumber(dict.lookup(PDFName.of('N')));
+    const first = wholeNumber(dict.lookup(PDFName.of('First')));
+    if (
+      count === null ||
+      first === null ||
+      first > decoded.length ||
+      count * MIN_OBJECT_STREAM_ENTRY_BYTES > first + 1
+    )
+      throw new PdfContentViolationError(OBJECT_STREAM_MISMATCH);
+    if (count > this.remainingObjectStreamEntries)
+      throw new PdfContentViolationError(
+        'PDF object streams exceed the validation limit'
+      );
+    this.remainingObjectStreamEntries -= count;
+    checkObjectStreamLayout(decoded, count, first);
   }
 
   private admitXrefEntries(dict: PDFDict, decodedBytes: number): void {

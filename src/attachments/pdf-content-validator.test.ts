@@ -4,6 +4,7 @@ import {
   MAX_PDF_INFLATED_STREAM_BYTES,
   MAX_PDF_INFLATED_TOTAL_BYTES,
   MAX_PDF_OBJECT_REFERENCES,
+  MAX_PDF_OBJECT_STREAM_ENTRIES,
   MAX_PDF_XREF_ENTRIES,
   PdfContentViolationError,
   validatePdfContent,
@@ -336,6 +337,71 @@ describe('cross-reference stream entries', () => {
         xrefStream(`/Size ${half} /W [1 0 0]`, Buffer.alloc(half))
       ]),
       'PDF cross-reference streams exceed the validation limit'
+    );
+  });
+});
+
+describe('object stream entries', () => {
+  const MISMATCH = 'PDF object stream does not match its declared objects';
+
+  /** An object stream whose objects start right after `entries`. */
+  function objectStreamOf(
+    entries: string,
+    bodies: string,
+    count: number
+  ): RawObject {
+    return {
+      dict: `<< /Type /ObjStm /N ${count} /First ${entries.length} /Filter /FlateDecode >>`,
+      stream: deflateSync(Buffer.from(entries + bodies, 'latin1'))
+    };
+  }
+
+  /** Room for `count` entries and nothing else, compressed to a few KB. */
+  function emptyObjectStream(count: number): RawObject {
+    const first = count * 4;
+    return {
+      dict: `<< /Type /ObjStm /N ${count} /First ${first} /Filter /FlateDecode >>`,
+      stream: deflateSync(Buffer.alloc(first + 4, 0x20))
+    };
+  }
+
+  it('accepts separate bodies listed in any order', async () => {
+    await expect(
+      validatePdfContent(buildPdf([objectStreamOf('6 5 5 0 ', 'null true', 2)]))
+    ).resolves.toMatchObject({ pageCount: 1, normalized: true });
+  });
+
+  it.each([
+    ['more entries than its list has room for', '5 0 ', 'null', 1_000_000],
+    ['two entries for one object', '5 0 5 5 ', 'null null', 2],
+    ['two entries at one offset', '5 0 6 0 ', 'null', 2],
+    ['an entry past the data', '5 0 6 50 ', 'null null', 2],
+    ['a body running into the next', '5 0 6 2 ', '(a) null', 2],
+    ['an unreadable entries list', '5 x ', 'null', 1]
+  ])(
+    'refuses %s before pdf-lib parses it',
+    async (_name, entries, bodies, count) => {
+      await expectRefusedBeforeParsing(
+        buildPdf([objectStreamOf(entries, bodies, count)]),
+        MISMATCH
+      );
+    }
+  );
+
+  it('caps the entries one stream may declare', async () => {
+    await expectRefusedBeforeParsing(
+      buildPdf([emptyObjectStream(MAX_PDF_OBJECT_STREAM_ENTRIES + 1)]),
+      'PDF object streams exceed the validation limit'
+    );
+  });
+
+  it('counts entries across every stream in the document', async () => {
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        objectStreamOf('5 0 6 5 ', 'null true', 2),
+        emptyObjectStream(MAX_PDF_OBJECT_STREAM_ENTRIES - 1)
+      ]),
+      'PDF object streams exceed the validation limit'
     );
   });
 });

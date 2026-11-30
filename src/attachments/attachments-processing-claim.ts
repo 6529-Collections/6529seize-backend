@@ -40,3 +40,29 @@ export function attachmentsProcessingMaxReceiveCount(): number {
 export function abandonedProcessingClaimBefore(now: number): number {
   return now - ABANDONED_PROCESSING_CLAIM_MS;
 }
+
+/** What a failed abandoned claim records, for the owner and for operators. */
+export const ABANDONED_PROCESSING_FAILURE = {
+  verdict: 'PROCESSING_INCOMPLETE',
+  error_reason: 'Attachment processing did not finish. Upload the file again.'
+} as const;
+
+/** The processing queue's visibility timeout (see its serverless.yaml). */
+export const ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS =
+  Time.seconds(930).toMillis();
+
+/** Polling delays between a message becoming visible and its next delivery. */
+const PROCESSING_MESSAGE_DELIVERY_MARGIN_MS = Time.minutes(30).toMillis();
+
+/**
+ * A claim untouched this long has no processing message left: each of the
+ * queue's deliveries hides its message for the visibility timeout, and every
+ * take of the claim rewrites it. About 3 hours with the deployed queue.
+ */
+export function orphanedProcessingClaimMs(): number {
+  return (
+    attachmentsProcessingMaxReceiveCount() *
+      ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
+    PROCESSING_MESSAGE_DELIVERY_MARGIN_MS
+  );
+}

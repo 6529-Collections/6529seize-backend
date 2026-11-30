@@ -9,11 +9,17 @@ import {
 import { AttachmentEntity, AttachmentStatus } from '@/entities/IAttachment';
 import { Logger } from '@/logging';
 import { getAttachmentsS3 } from '@/attachments/attachments-s3-client';
-import { abandonedProcessingClaimBefore } from '@/attachments/attachments-processing-claim';
+import {
+  ABANDONED_PROCESSING_FAILURE,
+  abandonedProcessingClaimBefore,
+  orphanedProcessingClaimMs
+} from '@/attachments/attachments-processing-claim';
 import { Time } from '@/time';
 
 const GUARDDUTY_STATUS_TAG = 'GuardDutyMalwareScanStatus';
 const MAX_GUARDDUTY_POLL_ATTEMPTS = 20;
+/** Orphaned claims failed per invocation, so the sweep stays cheap. */
+export const ORPHANED_PROCESSING_SWEEP_LIMIT = 5;
 
 type FinalGuardDutyStatus =
   | 'NO_THREATS_FOUND'
@@ -136,6 +142,39 @@ export class AttachmentsOrchestratorService {
         error_reason: `GuardDuty scan failed (${guardDutyStatus})`
       }
     });
+  }
+
+  /**
+   * A processor that crashes on its last delivery leaves its claim with no
+   * message to finish it. Each invocation, after its own work, fails a few
+   * claims old enough that no processing message can still be in flight, so
+   * such an attachment ends at the next orchestration event from anyone. It
+   * never throws: the invocation's own result does not depend on it.
+   */
+  public async failOrphanedProcessing(): Promise<void> {
+    try {
+      const orphanedBefore = Time.currentMillis() - orphanedProcessingClaimMs();
+      const orphans =
+        await this.attachmentsDb.findProcessingAttachmentsUpdatedBefore({
+          updatedBefore: orphanedBefore,
+          limit: ORPHANED_PROCESSING_SWEEP_LIMIT
+        });
+      for (const attachment of orphans) {
+        await this.transitionAndNotify({
+          attachment,
+          fromStatus: AttachmentStatus.PROCESSING,
+          toStatus: AttachmentStatus.FAILED,
+          updatedBefore: orphanedBefore,
+          patch: { ...ABANDONED_PROCESSING_FAILURE }
+        });
+      }
+      if (orphans.length)
+        this.logger.warn(
+          `Failed ${orphans.length} attachment(s) whose processing never finished`
+        );
+    } catch (error) {
+      this.logger.error('Orphaned attachment processing sweep failed', error);
+    }
   }
 
   private async findAttachment({
@@ -285,11 +324,13 @@ export class AttachmentsOrchestratorService {
     attachment,
     fromStatus = AttachmentStatus.VERIFYING,
     toStatus,
+    updatedBefore,
     patch
   }: {
     attachment: AttachmentEntity;
     fromStatus?: AttachmentStatus;
     toStatus: AttachmentStatus;
+    updatedBefore?: number;
     patch: {
       guardduty_status?: FinalGuardDutyStatus;
       verdict: string;
@@ -302,6 +343,7 @@ export class AttachmentsOrchestratorService {
       fromStatus,
       toStatus,
       updatedAt,
+      updatedBefore,
       patch
     });
     if (!transitioned) {

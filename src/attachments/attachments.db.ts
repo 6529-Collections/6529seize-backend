@@ -161,6 +161,24 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * PROCESSING rows last updated before `updatedBefore`, oldest first. The
+   * status index narrows the scan to claims in flight, normally a handful.
+   */
+  async findProcessingAttachmentsUpdatedBefore(
+    { updatedBefore, limit }: { updatedBefore: number; limit: number },
+    connection?: ConnectionWrapper<any>
+  ): Promise<AttachmentEntity[]> {
+    return this.db.execute<AttachmentEntity>(
+      `select * from ${ATTACHMENTS_TABLE}
+       where status = :status and updated_at < :updatedBefore
+       order by updated_at
+       limit :limit`,
+      { status: AttachmentStatus.PROCESSING, updatedBefore, limit },
+      connection ? { wrappedConnection: connection } : undefined
+    );
+  }
+
   async findAttachmentById(
     id: string,
     connection?: ConnectionWrapper<any>

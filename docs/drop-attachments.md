@@ -124,9 +124,11 @@ Processing retries:
 
 - a processing claim older than the processor's 900-second timeout plus a
   10-second margin belongs to an invocation that ran out of memory or time; a
-  delivery up to the second takes it back with a conditional update, so only
-  one wins, and from the third delivery on such a claim fails the attachment,
-  so a file that crashes the processor twice is not processed again
+  delivery up to the second of a processing message takes it back with a
+  conditional update, so only one wins, and from that message's third
+  delivery on such a claim fails the attachment. The limit is per message: a
+  new processing message (see below) starts its own count and may take the
+  claim back again
 - a delivery that finds a younger claim is retried later rather than dropped;
   the very last delivery, which SQS does not retry, waits up to two minutes for
   a claim that is about to pass that age
@@ -134,7 +136,18 @@ Processing retries:
   `maxReceiveCount` is 10) an abandoned claim fails the attachment instead of
   being processed again, and an operational failure on the last delivery fails
   it instead of returning it to verifying
-- an orchestration message for an abandoned claim queues processing again
+- the orchestrator queues a new processing message for an abandoned claim
+  only when an orchestration event (an object-created event or an
+  orchestration retry) arrives for that attachment
+- a processor that crashes on the last delivery leaves no message to finish
+  its claim. After its own work, every orchestrator invocation (any upload or
+  orchestration retry, from anyone) fails up to five PROCESSING attachments
+  untouched for longer than a processing message can live: the queue's
+  `maxReceiveCount` times its 930-second visibility timeout, plus 30 minutes
+  (about three hours). It uses the same conditional transition and status
+  notification, and a failure of this sweep is logged without affecting the
+  invocation. Recovery is therefore driven by activity: such an attachment
+  fails at the next orchestration event after it qualifies, not on a timer
 - each IPFS add is aborted after 120 seconds, response included
 
 PDF validation:

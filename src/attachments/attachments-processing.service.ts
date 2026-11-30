@@ -32,6 +32,7 @@ import { Time } from '@/time';
 import { MAX_CSV_BYTES } from '@/attachments/attachment-limits';
 import {
   ABANDONED_PROCESSING_CLAIM_MS,
+  ABANDONED_PROCESSING_FAILURE,
   abandonedProcessingClaimBefore,
   attachmentsProcessingMaxReceiveCount,
   LAST_ABANDONED_CLAIM_RETAKE_DELIVERY
@@ -39,8 +40,6 @@ import {
 import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 
 const csvParser = require('csv-parser');
-const ABANDONED_PROCESSING_REASON =
-  'Attachment processing did not finish. Upload the file again.';
 
 const MAX_CSV_ROWS = 100_000;
 const MAX_CSV_COLUMNS = 256;
@@ -264,10 +263,7 @@ export class AttachmentsProcessingService {
     abandonedBefore: number,
     now: number
   ): Promise<void> {
-    const patch = {
-      verdict: 'PROCESSING_INCOMPLETE',
-      error_reason: ABANDONED_PROCESSING_REASON
-    };
+    const patch = { ...ABANDONED_PROCESSING_FAILURE };
     const failed = await this.attachmentsDb.transitionAttachmentStatus({
       id: attachment.id,
       fromStatus: AttachmentStatus.PROCESSING,

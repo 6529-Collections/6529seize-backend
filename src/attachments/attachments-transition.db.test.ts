@@ -95,3 +95,34 @@ describeWithSeed(
     });
   }
 );
+
+describeWithSeed(
+  'AttachmentsDb orphaned processing claims',
+  {
+    table: ATTACHMENTS_TABLE,
+    rows: [
+      attachment('oldest', AttachmentStatus.PROCESSING, 100),
+      attachment('older', AttachmentStatus.PROCESSING, 200),
+      attachment('old', AttachmentStatus.PROCESSING, 300),
+      attachment('recent', AttachmentStatus.PROCESSING, 5000),
+      attachment('old-verifying', AttachmentStatus.VERIFYING, 50),
+      attachment('old-ready', AttachmentStatus.READY, 50)
+    ]
+  },
+  () => {
+    const db = new AttachmentsDb(() => sqlExecutor);
+
+    it('reads only processing claims older than the cutoff, oldest first and limited', async () => {
+      const rows = await db.findProcessingAttachmentsUpdatedBefore({
+        updatedBefore: CUTOFF,
+        limit: 2
+      });
+      expect(rows.map((row) => row.id)).toEqual(['oldest', 'older']);
+      const all = await db.findProcessingAttachmentsUpdatedBefore({
+        updatedBefore: CUTOFF,
+        limit: 10
+      });
+      expect(all.map((row) => row.id)).toEqual(['oldest', 'older', 'old']);
+    });
+  }
+);

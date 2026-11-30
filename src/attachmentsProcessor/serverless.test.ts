@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import {
   ABANDONED_PROCESSING_CLAIM_MS,
+  ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS,
   ATTACHMENTS_PROCESSOR_TIMEOUT_MS,
   DEFAULT_ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT
 } from '@/attachments/attachments-processing-claim';
@@ -40,6 +41,10 @@ describe('attachments processor deployment', () => {
       ATTACHMENTS_PROCESSOR_TIMEOUT_MS
     );
     expect(queue.VisibilityTimeout).toBeGreaterThan(config.provider.timeout);
+    // The orchestrator's orphaned-claim sweep counts on this visibility.
+    expect(queue.VisibilityTimeout * 1000).toBe(
+      ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS
+    );
   });
 
   it('redelivers only after the earlier delivery claim is abandoned', () => {
