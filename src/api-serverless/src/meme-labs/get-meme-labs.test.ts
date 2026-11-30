@@ -6,6 +6,7 @@ import {
   NFTS_MEME_LAB_TABLE
 } from '@/constants';
 import { LabExtendedData, LabNFT } from '@/entities/INFT';
+import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { handleGetMemeLabs } from './get-meme-labs.handler';
 
@@ -75,7 +76,16 @@ describeWithSeed(
   [
     {
       table: NFTS_MEME_LAB_TABLE,
-      rows: [card, { ...card, id: 2, name: undefined, meme_references: [2, 4] }]
+      rows: [
+        card,
+        {
+          ...card,
+          id: 2,
+          name: undefined,
+          meme_references: [2, 4, 'invalid'],
+          metadata: { animation_details: 'legacy format' }
+        }
+      ]
     },
     { table: LAB_EXTENDED_DATA_TABLE, rows: [stats] },
     {
@@ -90,8 +100,14 @@ describeWithSeed(
     }
   ],
   () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('paginates base cards and omits unrequested sections', async () => {
+      const execute = jest.spyOn(sqlExecutor, 'execute');
       const result = await getCards({ page_size: '1', include_stats: 'false' });
+      expect(execute.mock.calls.map(([sql]) => sql).join('\n')).not.toMatch(
+        /nft\.metadata\b|nft\.floor_price\b|\bdistribution\b|\blab_extended_data\b/
+      );
       expect(result).toMatchObject({ count: 2, page: 1 });
       expect(result.data).toHaveLength(1);
       expect(result.data[0]).toMatchObject({
@@ -134,6 +150,8 @@ describeWithSeed(
       });
       expect(result.data[1]).toMatchObject({
         id: 2,
+        meme_references: [2, 4],
+        metadata: { animation_details: 'legacy format' },
         stats: null,
         market_data: { has_distribution: false }
       });
@@ -148,6 +166,8 @@ describeWithSeed(
       expect(result.count).toBe(1);
       expect(result.data.map(({ id }) => id)).toEqual([1]);
       expect(result.data[0]).not.toHaveProperty('stats');
+      const matchingReferences = await getCards({ meme_id: '2,3' });
+      expect(matchingReferences.data.map(({ id }) => id)).toEqual([1]);
       const noMatch = await getCards({ meme_id: '3,4' });
       expect(noMatch).toEqual({ count: 0, page: 1, next: null, data: [] });
     });

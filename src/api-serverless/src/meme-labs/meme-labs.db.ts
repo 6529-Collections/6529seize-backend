@@ -109,14 +109,37 @@ function pickColumns<T extends object, K extends keyof T>(
   ) as Pick<T, K>;
 }
 
-function parseMetadata(value: string | null): ApiMemeLab['metadata'] {
-  const metadata: Record<string, unknown> | null =
-    value === null ? null : JSON.parse(value);
-  const animationDetails = metadata?.animation_details;
-  if (metadata && typeof animationDetails === 'string' && animationDetails) {
-    metadata.animation_details = JSON.parse(animationDetails);
+function parseJson(value: string | null): unknown {
+  try {
+    return value === null ? null : JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseMetadata(
+  value: string | null
+): NonNullable<ApiMemeLab['metadata']> | null {
+  const parsed = parseJson(value);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const metadata = parsed as Record<string, unknown>;
+  const animationDetails = metadata.animation_details;
+  if (typeof animationDetails === 'string' && animationDetails) {
+    metadata.animation_details =
+      parseJson(animationDetails) ?? animationDetails;
   }
   return metadata;
+}
+
+function parseMemeReferences(value: string): number[] {
+  const parsed = parseJson(value);
+  return Array.isArray(parsed)
+    ? parsed.filter(
+        (id): id is number => typeof id === 'number' && Number.isSafeInteger(id)
+      )
+    : [];
 }
 
 function serializeCard(row: MemeLabRow, query: MemeLabsQuery): ApiMemeLab {
@@ -124,7 +147,7 @@ function serializeCard(row: MemeLabRow, query: MemeLabsQuery): ApiMemeLab {
     ...pickColumns(row, cardColumns),
     created_at: Date.parse(row.created_at),
     mint_date: row.mint_date === null ? null : Date.parse(row.mint_date),
-    meme_references: JSON.parse(row.meme_references),
+    meme_references: parseMemeReferences(row.meme_references),
     media: pickColumns(row, mediaColumns)
   };
   if (query.include_metadata) {
@@ -196,7 +219,7 @@ export async function fetchMemeLabs(query: MemeLabsQuery) {
     const parameter = `meme_id${index}`;
     filters = constructFilters(
       filters,
-      `JSON_CONTAINS(nft.meme_references, :${parameter}, '$')`
+      `JSON_CONTAINS(nft.meme_references, CAST(:${parameter} AS JSON), '$')`
     );
     params[parameter] = id;
   });
@@ -208,14 +231,12 @@ export async function fetchMemeLabs(query: MemeLabsQuery) {
   const page = await fetchPaginated<MemeLabRow>(
     `${NFTS_MEME_LAB_TABLE} nft`,
     params,
-    `nft.id ${query.sort_direction}`,
+    query.sort_direction === 'asc' ? 'nft.id asc' : 'nft.id desc',
     query.page_size,
     query.page,
     filters,
     selectFields(query),
-    joins,
-    undefined,
-    { skipJoinsOnCountQuery: !query.collection }
+    joins
   );
   return { ...page, data: page.data.map((row) => serializeCard(row, query)) };
 }
