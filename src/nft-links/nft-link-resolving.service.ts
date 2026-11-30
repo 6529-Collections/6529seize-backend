@@ -121,9 +121,8 @@ function preserveFoundationAsset(
   card: NormalizedNftCard,
   entity: NftLinkEntity
 ): NormalizedNftCard {
-  if (card.identifier.platform !== 'FOUNDATION' || !entity.full_data)
-    return card;
-  const cached = entity.full_data.asset;
+  const cached = entity.full_data?.asset;
+  if (card.identifier.platform !== 'FOUNDATION' || !cached) return card;
   return {
     ...card,
     asset: {

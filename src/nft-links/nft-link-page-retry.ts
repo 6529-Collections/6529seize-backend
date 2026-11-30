@@ -42,6 +42,8 @@ export class RequiredNftPageNotFoundError extends Error {
 }
 
 function retryCode(canonical: CanonicalLink): NftLinkPageRetryState['code'] {
+  // Foundation never requires marketplace HTML; only its typed missing-media
+  // outcome can persist retry state. Upstream faults keep ordinary retries.
   return canonical.platform === 'FOUNDATION' ? FOUNDATION_CODE : CODE;
 }
 

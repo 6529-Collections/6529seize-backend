@@ -1,5 +1,5 @@
 import type { AdapterResult, PlatformAdapter } from './types';
-import { Contract, isError } from 'ethers';
+import { Contract, isError, isHexString } from 'ethers';
 
 import { fetchJsonWithTimeout } from '../lib/http';
 import { normalizeMetadataUri } from '../lib/uri';
@@ -67,7 +67,7 @@ async function readTokenUri(nft: Contract, tokenId: string) {
     return pickString(await nft.tokenURI(BigInt(tokenId)));
   } catch (error) {
     // An unsupported/nonexistent token is distinct from an RPC outage.
-    if (isError(error, 'CALL_EXCEPTION') && typeof error.data === 'string') {
+    if (isError(error, 'CALL_EXCEPTION') && isHexString(error.data, true)) {
       return undefined;
     }
     throw error;

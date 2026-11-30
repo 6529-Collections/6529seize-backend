@@ -173,6 +173,16 @@ it('handles a confirmed tokenURI revert as unavailable metadata', async () => {
   );
 });
 
+it.each(['upstream timeout', '0xinvalid', '0x1'])(
+  'keeps malformed revert data retryable: %s',
+  async (data) => {
+    const failure = Object.assign(revert(), { data });
+    nft.tokenURI.mockRejectedValue(failure);
+    await expect(resolver.resolve(url, {})).rejects.toBe(failure);
+    expect(fetchTextWithTimeout).not.toHaveBeenCalled();
+  }
+);
+
 it.each([
   new Error('RPC transport failed'),
   Object.assign(new Error('RPC timed out'), { code: 'TIMEOUT' }),

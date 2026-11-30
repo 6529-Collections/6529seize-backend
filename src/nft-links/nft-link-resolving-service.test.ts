@@ -242,6 +242,27 @@ describe('NFT link refresh retries and persistence', () => {
     );
   });
 
+  it.each([{}, { asset: null }])(
+    'recovers a malformed cached Foundation card without discarding fresh media: %j',
+    async (fullData) => {
+      const page = validateLinkUrl(
+        'https://foundation.app/mint/eth/0x330e35276fc1f8cd4f6e4039dd0e3ebe7389d86f/1'
+      );
+      const { resolver, db, service } = setup();
+      const fresh = { ...card, identifier: page };
+      db.lockForProcessing.mockResolvedValue({
+        canonical_id: page.canonicalId,
+        is_locked_since: 123,
+        full_data: fullData
+      });
+      resolver.resolve.mockResolvedValue(fresh);
+      await service.attemptResolve(page.originalUrl, {});
+      expect(resolver.resolve).toHaveBeenCalledTimes(1);
+      expect(db.updateWithSuccess).toHaveBeenCalledWith(fresh, 123, {});
+      expect(db.updateWithFailure).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([
     new Error('RPC unavailable'),
     new HttpError(503, 'https://example.com/token.json', 'gateway unavailable'),
