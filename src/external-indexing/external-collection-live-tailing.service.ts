@@ -15,6 +15,13 @@ import {
   externalCollectionSaleDetector,
   ExternalCollectionSaleDetector
 } from './external-collection-sale-detector';
+import {
+  getLogsErrorCategory,
+  isGetLogsRangeError,
+  LiveTailWindows,
+  MIN_LIVE_TAIL_RANGE,
+  StuckLiveTailPartition
+} from './live-tail-windows';
 
 const PUNKS_ABI_EVENTS = [
   'event PunkTransfer(address indexed from, address indexed to, uint256 punkIndex)',
@@ -37,8 +44,72 @@ export class ExternalCollectionLiveTailService {
   constructor(
     private readonly indexingRepo: ExternalIndexingRepository,
     private readonly rpc: ExternalIndexerRpc,
-    private readonly saleDetector: ExternalCollectionSaleDetector
+    private readonly saleDetector: ExternalCollectionSaleDetector,
+    private readonly windows: LiveTailWindows = new LiveTailWindows()
   ) {}
+
+  /** Partitions whose last few getLogs windows all failed. */
+  public stuckPartitions(): StuckLiveTailPartition[] {
+    return this.windows.allStuck();
+  }
+
+  /**
+   * getLogs over [fromBlock, toBlock], halving the window down to
+   * MIN_LIVE_TAIL_RANGE while the provider refuses it as too wide.
+   */
+  private async getLogsShrinking(
+    contract: string,
+    fromBlock: number,
+    toBlock: number,
+    clog: Logger
+  ): Promise<{ logs: ethers.Log[]; toBlock: number; halved: boolean }> {
+    let to = toBlock;
+    let halved = false;
+    for (;;) {
+      try {
+        return {
+          logs: await this.getLogs(contract, fromBlock, to),
+          toBlock: to,
+          halved
+        };
+      } catch (e) {
+        const span = to - fromBlock + 1;
+        if (!isGetLogsRangeError(e) || span <= MIN_LIVE_TAIL_RANGE) throw e;
+        const next = Math.max(MIN_LIVE_TAIL_RANGE, Math.floor(span / 2));
+        clog.warn('getLogs window refused as too wide; halving', {
+          fromBlock,
+          range: span,
+          nextRange: next
+        });
+        to = fromBlock + next - 1;
+        halved = true;
+      }
+    }
+  }
+
+  private reportStuck(
+    perLog: Logger,
+    partition: string,
+    fromBlock: number,
+    action: 'BACKING OFF' | 'RETRIED'
+  ) {
+    const stuck = this.windows.stuck(partition);
+    if (!stuck) return;
+    perLog.warn('[LIVE TAIL PARTITION STUCK]', {
+      event: 'external_live_tail_partition_stuck',
+      partition,
+      fromBlock,
+      failures: stuck.failures,
+      range: stuck.range,
+      category: stuck.category,
+      stuckForSeconds: Math.max(
+        0,
+        Math.round((Time.currentMillis() - stuck.stuckSince) / 1000)
+      ),
+      retryAt: new Date(stuck.retryAt).toISOString(),
+      action
+    });
+  }
 
   private async getBestBlock(): Promise<number> {
     let tries = 0;
@@ -159,22 +230,46 @@ export class ExternalCollectionLiveTailService {
     fromBlock: number,
     toBlock: number,
     ctx: RequestContext
-  ): Promise<{ events: number; lastBlockProcessed: number }> {
+  ): Promise<{
+    events: number;
+    lastBlockProcessed: number;
+    failure?: string;
+    rangeLimitedTo?: number;
+  }> {
     const { partition, chain, contract } = collection;
     const clog = Logger.get(
       `${this.log.name} ${JSON.stringify({ chain, contract })}`
     );
 
-    let rawLogs: ethers.Log[] = [];
+    let rawLogs: ethers.Log[];
+    let rangeLimitedTo: number | undefined;
+    let processedTo = toBlock;
     try {
-      rawLogs = await this.getLogs(contract, fromBlock, toBlock);
+      const fetched = await this.getLogsShrinking(
+        contract,
+        fromBlock,
+        toBlock,
+        clog
+      );
+      rawLogs = fetched.logs;
+      if (fetched.halved) {
+        processedTo = fetched.toBlock;
+        rangeLimitedTo = processedTo - fromBlock + 1;
+      }
     } catch (e) {
-      clog.error('getLogs failed', { error: String(e), fromBlock, toBlock });
-      return { events: 0, lastBlockProcessed: fromBlock - 1 };
+      const failure = getLogsErrorCategory(e);
+      clog.error('getLogs failed', { category: failure, fromBlock, toBlock });
+      return {
+        events: 0,
+        lastBlockProcessed: fromBlock - 1,
+        failure,
+        // Refused even at the smallest window.
+        rangeLimitedTo: failure === 'RANGE' ? MIN_LIVE_TAIL_RANGE : undefined
+      };
     }
     if (rawLogs.length === 0) {
-      clog.info('No events in live range', { fromBlock, toBlock });
-      return { events: 0, lastBlockProcessed: toBlock };
+      clog.info('No events in live range', { fromBlock, toBlock: processedTo });
+      return { events: 0, lastBlockProcessed: processedTo, rangeLimitedTo };
     }
 
     const events = await this.normalizeTransferLogs(contract, rawLogs);
@@ -267,7 +362,11 @@ export class ExternalCollectionLiveTailService {
       tokensUpdated: currentByToken.size
     });
 
-    return { events: events.length, lastBlockProcessed: toBlock };
+    return {
+      events: events.length,
+      lastBlockProcessed: processedTo,
+      rangeLimitedTo
+    };
   }
 
   public async liveTailCycle() {
@@ -299,7 +398,10 @@ export class ExternalCollectionLiveTailService {
           last_indexed_block
         } = c;
         const fromBlock = Math.max(safe_head_block, last_indexed_block) + 1;
-        const toBlock = Math.min(fromBlock + range - 1, safeTarget);
+        const toBlock = Math.min(
+          fromBlock + this.windows.range(partition, range) - 1,
+          safeTarget
+        );
 
         const perLog = Logger.get(
           `${this.log.name} ${JSON.stringify({ chain, contract })}`
@@ -323,13 +425,21 @@ export class ExternalCollectionLiveTailService {
           continue;
         }
 
+        if (this.windows.isBackingOff(partition)) {
+          this.reportStuck(perLog, partition, fromBlock, 'BACKING OFF');
+          continue;
+        }
+
         try {
-          const { lastBlockProcessed } = await this.processLiveRange(
-            { partition, chain, contract },
-            fromBlock,
-            toBlock,
-            ctx
-          );
+          const { lastBlockProcessed, failure, rangeLimitedTo } =
+            await this.processLiveRange(
+              { partition, chain, contract },
+              fromBlock,
+              toBlock,
+              ctx
+            );
+          this.windows.record(partition, range, { failure, rangeLimitedTo });
+          this.reportStuck(perLog, partition, fromBlock, 'RETRIED');
 
           const safeTs =
             safeTarget > 0
@@ -352,12 +462,19 @@ export class ExternalCollectionLiveTailService {
           if (!ok)
             perLog.warn('Skipped advancing: snapshotting detected mid-cycle');
         } catch (e: any) {
-          perLog.error('Failed to process collection', { error: String(e) });
+          const failure = getLogsErrorCategory(e);
+          perLog.error('Failed to process collection', {
+            error: e?.name ?? 'Error',
+            category: failure
+          });
+          this.windows.record(partition, range, { failure });
+          this.reportStuck(perLog, partition, fromBlock, 'RETRIED');
         }
       }
 
       this.log.info(
-        `Live tail cycle complete: processed ${collections.length} collections`
+        `Live tail cycle complete: processed ${collections.length} collections`,
+        { stuckPartitions: this.stuckPartitions().length }
       );
     } finally {
       this.log.info(`[liveTailCycle timing report ${ctx.timer?.getReport()}]`);
