@@ -99,7 +99,7 @@ function budgetExceeded(): Error {
 }
 
 function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+  return error instanceof Error ? error : new Error('provider lookup failed');
 }
 
 /** Settles (never rejects) once the signal aborts. */
@@ -221,9 +221,13 @@ export class RememeProviderLookups {
     if (this.signal.aborted || this.now() > this.deadline) {
       return this.failAll(misses, results, budgetExceeded());
     }
-    for (const chunk of chunked(misses, REMEME_BATCH_MAX_TOKENS)) {
-      await this.fetchBatch(contract, chunk, refresh, keys, results);
-    }
+    // A request has at most 100 token ids, so this is a single call; any
+    // further chunks run alongside it under the same budget.
+    await Promise.all(
+      chunked(misses, REMEME_BATCH_MAX_TOKENS).map((chunk) =>
+        this.fetchBatch(contract, chunk, refresh, keys, results)
+      )
+    );
     return results;
   }
 
