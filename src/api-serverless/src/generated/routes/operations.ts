@@ -218,6 +218,7 @@ import { ApiMemeCardDropMapping } from '@/api/generated/models/ApiMemeCardDropMa
 import { ApiMemeCollaborationInviteRequest } from '@/api/generated/models/ApiMemeCollaborationInviteRequest';
 import { ApiMemeCollaborationResponseRequest } from '@/api/generated/models/ApiMemeCollaborationResponseRequest';
 import { ApiMemeCollaborationState } from '@/api/generated/models/ApiMemeCollaborationState';
+import { ApiMemeLabPage } from '@/api/generated/models/ApiMemeLabPage';
 import { ApiModerationAccess } from '@/api/generated/models/ApiModerationAccess';
 import { ApiModerationActionRequest } from '@/api/generated/models/ApiModerationActionRequest';
 import { ApiModerationCheckDetail } from '@/api/generated/models/ApiModerationCheckDetail';
@@ -2910,6 +2911,30 @@ export type GetMemeCardDropMappingRequest = Request<
   ApiResponse<GetMemeCardDropMappingResponse>,
   never,
   GetMemeCardDropMappingQuery,
+  Record<string, never>
+>;
+
+export type GetMemeLabsPathParams = Record<string, never>;
+
+export interface GetMemeLabsQuery {
+  "id"?: string;
+  "collection"?: string;
+  "meme_id"?: string;
+  "sort_direction"?: "asc" | "desc";
+  "page"?: number;
+  "page_size"?: number;
+  "include_stats"?: boolean;
+  "include_metadata"?: boolean;
+  "include_market_data"?: boolean;
+}
+
+export type GetMemeLabsResponse = ApiMemeLabPage;
+
+export type GetMemeLabsRequest = Request<
+  GetMemeLabsPathParams,
+  ApiResponse<GetMemeLabsResponse>,
+  never,
+  GetMemeLabsQuery,
   Record<string, never>
 >;
 
