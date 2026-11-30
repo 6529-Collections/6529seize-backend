@@ -1,6 +1,11 @@
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
-import { getPage, getPageSize, returnPaginatedResult } from '@/api/api-helpers';
+import {
+  getPage,
+  getPageSize,
+  giveReadReplicaTimeToCatchUp,
+  returnPaginatedResult
+} from '@/api/api-helpers';
 import { ApiResponse } from '@/api/api-response';
 import { asyncRouter } from '@/api/async.router';
 import { needsAuthenticatedUser } from '@/api/auth/auth';
@@ -89,6 +94,7 @@ async function invalidateDistributionPhotoCaches(
   contract: string,
   nftId: number
 ) {
+  await giveReadReplicaTimeToCatchUp();
   await Promise.allSettled([
     evictCacheForPathWithTimeout(contract, nftId, {
       label: 'distribution-photos',
