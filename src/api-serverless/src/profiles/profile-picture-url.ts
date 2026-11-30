@@ -83,14 +83,11 @@ export function describeIpfsUrlShape(value: string): string {
   return 'other_cid_form';
 }
 
-function checkIpfsUrl(value: string, log: boolean): boolean {
+function checkIpfsUrl(value: string): boolean {
   if (isBareCidIpfsUrl(value)) {
     return true;
   }
   const strict = isStrictIpfsFormEnforced();
-  if (!log) {
-    return !strict;
-  }
   logger.warn(
     `[PROFILE_PICTURE_IPFS_FORM] ${JSON.stringify({
       outcome: strict ? 'rejected' : 'accepted',
@@ -125,17 +122,12 @@ export const ProfilePictureUrlSchema = Joi.string().custom(
  * Whether a newly set `pfp_url` is allowed: an image on the media host
  * (checked exactly: scheme, host, no userinfo or port) or an ipfs:// link.
  * ipfs:// links that are not a bare CID are logged and, until the strict
- * switch is on, still accepted. `log: false` skips that log, for callers
- * that check stored values over and over (the identity mirror) rather than
- * a request: their counts would drown the requests' shapes.
+ * switch is on, still accepted.
  */
-export function isAllowedNewProfilePictureUrl(
-  value: string,
-  { log = true }: { readonly log?: boolean } = {}
-): boolean {
+export function isAllowedNewProfilePictureUrl(value: string): boolean {
   return (
     isMediaHostUrl(value) ||
-    (ANY_IPFS_URL_REGEX.test(value) && checkIpfsUrl(value, log))
+    (ANY_IPFS_URL_REGEX.test(value) && checkIpfsUrl(value))
   );
 }
 

@@ -4,8 +4,8 @@ import { isMediaHostUrl } from '@/api/profiles/profile-picture-url';
 
 /**
  * The checks POST /profiles applies to a profile's banners and website. The
- * identity mirror applies the same ones to profile documents, so a value
- * the API refuses can't reach 6529.io's rows from the chain either.
+ * identity mirror applies the website check and the banners' safety check
+ * (`isSafeProfileBannerValue`) to profile documents.
  */
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -138,10 +138,3 @@ export const checkProfileBannerPair: Joi.CustomValidator<ProfileBanners> = (
 
   return value;
 };
-
-/** The banners of a profile write on their own, checked as POST /profiles checks them. */
-export const ProfileBannersSchema: Joi.ObjectSchema<ProfileBanners> =
-  Joi.object<ProfileBanners>({
-    banner_1: ProfileBanner1Schema,
-    banner_2: ProfileBanner2Schema
-  }).custom(checkProfileBannerPair);

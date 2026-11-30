@@ -1,11 +1,20 @@
 import fc from 'fast-check';
+import * as Joi from 'joi';
 import { CLOUDFRONT_LINK } from '@/constants';
 import {
   isHttpWebsite,
+  checkProfileBannerPair,
   isSafeProfileBannerValue,
-  ProfileBannersSchema,
+  ProfileBanner1Schema,
+  ProfileBanner2Schema,
   ProfileWebsiteSchema
 } from './profile-write.schemas';
+
+/** The banners of a POST /profiles request, checked as the route checks them. */
+const ProfileBannersSchema = Joi.object({
+  banner_1: ProfileBanner1Schema,
+  banner_2: ProfileBanner2Schema
+}).custom(checkProfileBannerPair);
 
 const WEBSITE_MESSAGE = `Please enter a valid website link, starting with 'http://' or 'https://'.`;
 

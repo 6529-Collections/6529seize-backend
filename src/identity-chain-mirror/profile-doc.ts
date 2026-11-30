@@ -282,6 +282,12 @@ const CLASSIFICATIONS = new Set<string>(Object.values(ProfileClassification));
 const EVERY_CHECK: DocChecks = { imported: false };
 const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
 
+/** Counts kept while mapping a document, for the run's report. */
+export interface ProfileDocTally {
+  /** Bios left out for being longer than their column (16,000 characters). */
+  biosTooLong: number;
+}
+
 /**
  * The 6529.io columns from a document's fields. Statements are
  * `statement.<group>.<type>.<n>` with an optional `....<n>.comment`,
@@ -289,14 +295,16 @@ const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
  * statement (the import writes it so). A value 6529.io can't hold (longer
  * than its column, or a classification or statement group it doesn't know),
  * or one the API's checks refuse (`profile-doc-checks.ts`: the avatar,
- * banners, website and statements; SAFETY for every document, FORMAT too
- * unless `checks.imported`), is left out and named in `problems`; the
- * rest is written as the document gives it.
+ * banners, website and statements; SAFETY for every document, FORMAT for
+ * the statements other than the bio unless `checks.imported`), is left out
+ * and named in `problems`; the rest is written as the document gives it.
+ * A bio left out for its length is also counted in `tally`.
  */
 export function toProfileDocFields(
   fields: Record<string, string>,
   problems: string[] = [],
-  checks: DocChecks = EVERY_CHECK
+  checks: DocChecks = EVERY_CHECK,
+  tally: ProfileDocTally = { biosTooLong: 0 }
 ): ProfileDocFields {
   const fit = (
     name: string,
@@ -324,6 +332,15 @@ export function toProfileDocFields(
       fit(`${name} type`, type, PROFILE_DOC_WIDTHS.statementType) === null ||
       fit(name, value, PROFILE_DOC_WIDTHS.text) === null
     ) {
+      // A bio over its column is the one value a person paid for that the
+      // mirror can't hold: counted, beside its problem.
+      if (
+        group === 'GENERAL' &&
+        type === 'BIO' &&
+        value.length > PROFILE_DOC_WIDTHS.text
+      ) {
+        tally.biosTooLong++;
+      }
       return;
     }
     statements.push({
@@ -378,8 +395,7 @@ export function toProfileDocFields(
       banner1: fit('banner1', nonEmpty(fields.banner1), text),
       banner2: fit('banner2', nonEmpty(fields.banner2), text)
     },
-    problems,
-    checks
+    problems
   );
   return {
     displayName: fit(
@@ -390,7 +406,7 @@ export function toProfileDocFields(
     pfp: accepted(
       'avatar',
       fit('avatar', nonEmpty(fields.avatar), text),
-      (value) => avatarRefusal(value, checks)
+      avatarRefusal
     ),
     banner1: banners.banner1,
     banner2: banners.banner2,
