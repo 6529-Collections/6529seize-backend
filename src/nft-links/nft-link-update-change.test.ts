@@ -21,7 +21,11 @@ import { validateLinkUrl } from '@/nft-links/nft-link-resolver.validator';
 import { NormalizedNftCard } from '@/nft-links/types';
 import { NftLinkEntity } from '@/entities/INftLink';
 import { mapNftLinkEntityToApiLink } from '@/nft-links/nft-link-api.mapper';
-import { nftLinkUpdatedMessage } from '@/api/ws/ws-message';
+import {
+  nftLinkUpdatedMessage,
+  withDeliveryTimestamps
+} from '@/api/ws/ws-message';
+import { MAX_INLINE_IMAGE_URI_LENGTH } from '@/nft-links/lib/inline-data';
 import { ApiNftLinkData } from '@/api/generated/models/ApiNftLinkData';
 import {
   MEDIA_LINK_FRESHNESS_RESEND_MS,
@@ -77,6 +81,39 @@ function link(overrides: Partial<NftLinkEntity> = {}): NftLinkEntity {
     ...overrides
   } as NftLinkEntity;
 }
+
+it.each(['PENDING', 'READY'])(
+  'keeps full inline media in REST while emitting a compact %s WebSocket patch',
+  (previewStatus) => {
+    const prefix = 'data:image/png;base64,';
+    const source =
+      prefix + 'A'.repeat(MAX_INLINE_IMAGE_URI_LENGTH - prefix.length);
+    const original = mapNftLinkEntityToApiLink(
+      link({
+        platform: 'FOUNDATION',
+        media_uri: source,
+        media_preview_status: previewStatus,
+        media_preview_card_url:
+          previewStatus === 'READY' ? 'https://cdn.example/card.webp' : null,
+        media_preview_thumb_url: null,
+        media_preview_small_url: null
+      })
+    );
+    const frame = nftLinkUpdatedMessage(original);
+    const serialized = withDeliveryTimestamps(JSON.stringify(frame), {
+      serverReceivedAt: null,
+      sentAt: NOW
+    });
+    expect(original.media_uri).toBe(source);
+    expect(frame.data.media_uri).toBe(
+      previewStatus === 'READY' ? 'https://cdn.example/card.webp' : null
+    );
+    expect(frame.data.name).toBe(original.name);
+    expect(frame.data.media_preview).toEqual(original.media_preview);
+    expect(serialized).not.toContain(source);
+    expect(Buffer.byteLength(serialized, 'utf8')).toBeLessThan(32 * 1024);
+  }
+);
 
 describe('mediaLinkUpdateDecision', () => {
   const api = (overrides: Partial<NftLinkEntity> = {}) =>

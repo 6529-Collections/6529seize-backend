@@ -1543,6 +1543,24 @@ transport errors and metadata HTTP/JSON failures propagate unchanged through
 the existing retry and operational health policy. A confirmed EVM revert with
 returned revert data, an empty token URI, or successfully read metadata without
 media produces a typed, canonical-ID-scoped unavailable outcome instead.
+Inline `data:application/json` metadata is decoded locally (literal UTF-8,
+percent-encoded or base64), with a 2 MB decoded limit. Malformed or unsupported
+inline payloads use the unavailable outcome rather than HTTP retries. Embedded
+base64 PNG, JPEG, GIF and WebP images require matching file signatures and an
+encoded URI no longer than 65,535 characters to fit the existing media column.
+The 65,535-character URI cap limits embedded rasters to about 48 KiB decoded,
+even when the preview worker's general byte budget is larger. A configured
+preview byte limit below that size is also enforced. The worker decodes those
+images locally and runs the existing Sharp sanitization and WebP derivative
+pipeline. Inline SVG, HTML and other active content remain unsupported; external
+HTTPS media retains the existing network guards.
+The full inline source remains in storage and REST responses. `MEDIA_LINK_UPDATED`
+WebSocket patches substitute an existing preview card URL or null for inline
+`media_uri`, keeping image bytes out of the 32 KiB frame budget; clients retain
+their current preview when that field is null. A newly resolved inline image
+without a cached preview becomes visible on the next REST read. Preview queue
+messages carry only the canonical ID and source hash, and preview success logs
+do not include embedded image bytes.
 Collection naming and market reads remain optional enrichment.
 
 A Foundation media-unavailable refresh ends its immediate retry loop, stores

@@ -1,4 +1,6 @@
 import { Contract } from 'ethers';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { FoundationAdapter } from '@/nft-links/adapters/foundation';
 import { NftLinkResolver } from '@/nft-links/nft-link-resolver';
 import { getAdapterFor } from '@/nft-links/adapters/registry';
@@ -88,6 +90,49 @@ it('accepts usable media without a title or collection name', async () => {
   });
   expect(fetchTextWithTimeout).not.toHaveBeenCalled();
 });
+
+it.each(['utf8', 'percent', 'base64'])(
+  'resolves fully on-chain JSON and a raster image without HTTP: %s',
+  async (encoding) => {
+    const bytes = readFileSync(
+      join(__dirname, '../../../scripts/media-fixtures/png')
+    );
+    const image = `data:image/png;base64,${bytes.toString('base64')}`;
+    const json = JSON.stringify({ name: 'Castle in the Sky', image });
+    const uri =
+      encoding === 'base64'
+        ? `data:application/json;base64,${Buffer.from(json).toString('base64')}`
+        : `data:application/json;utf8,${encoding === 'percent' ? encodeURIComponent(json) : json}`;
+    nft.tokenURI.mockResolvedValue(uri);
+    await expect(resolver.resolve(url, {})).resolves.toMatchObject({
+      asset: {
+        title: 'Castle in the Sky',
+        media: { kind: 'image', imageUrl: image }
+      }
+    });
+    expect(fetchJsonWithTimeout).not.toHaveBeenCalled();
+    expect(fetchTextWithTimeout).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  'data:application/json;utf8,broken',
+  'data:application/json;base64,%%%',
+  'data:application/json,null',
+  'data:application/json,[]',
+  'data:text/html,<html></html>',
+  `data:application/json,${JSON.stringify({ image: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })}`
+])(
+  'classifies unusable inline content without network retries',
+  async (uri) => {
+    nft.tokenURI.mockResolvedValue(uri);
+    await expect(resolver.resolve(url, {})).rejects.toBeInstanceOf(
+      FoundationMediaUnavailableError
+    );
+    expect(fetchJsonWithTimeout).not.toHaveBeenCalled();
+    expect(fetchTextWithTimeout).not.toHaveBeenCalled();
+  }
+);
 
 it('keeps animation metadata and skips empty or non-string image aliases', async () => {
   jest.mocked(fetchJsonWithTimeout).mockResolvedValue({

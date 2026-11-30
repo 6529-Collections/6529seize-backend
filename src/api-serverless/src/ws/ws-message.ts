@@ -3,6 +3,7 @@ import { ApiProfileMin } from '../generated/models/ApiProfileMin';
 import { ApiNftLinkData } from '@/api/generated/models/ApiNftLinkData';
 import { ApiAttachment } from '@/api/generated/models/ApiAttachment';
 import { ApiDmUnreadConversationState } from '@/api/generated/models/ApiDmUnreadConversationState';
+import { isInlineDataUri } from '@/nft-links/lib/inline-data';
 
 export const WS_RECOVERY_CAPABILITY = 'resync_v1';
 
@@ -184,9 +185,17 @@ export function userIsTypingMessage(
 export function nftLinkUpdatedMessage(
   data: ApiNftLinkData
 ): WsMessage<ApiNftLinkData> {
+  // Original inline image sources can exceed API Gateway's 32 KiB frame cap.
+  // Keep the complete source in REST/storage; live patches use an existing
+  // derivative or null (the client retains its current preview in that case).
+  const mediaUri = data.media_uri;
+  const messageData =
+    mediaUri && isInlineDataUri(mediaUri)
+      ? { ...data, media_uri: data.media_preview?.card_url ?? null }
+      : data;
   return {
     type: WsMessageType.MEDIA_LINK_UPDATED,
-    data
+    data: messageData
   };
 }
 
