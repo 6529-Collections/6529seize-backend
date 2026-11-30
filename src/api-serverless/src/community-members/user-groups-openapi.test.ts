@@ -43,6 +43,12 @@ describe('get group by ID OpenAPI contract', () => {
     expect(jsonResponse('200')).toEqual({
       $ref: '#/components/schemas/ApiGroupDetails'
     });
+    expect(
+      spec.components.schemas.ApiGroupDetails.properties.created_by.oneOf
+    ).toEqual([
+      { type: 'object', nullable: true, enum: [null] },
+      { $ref: '#/components/schemas/ApiProfileMin' }
+    ]);
     for (const status of ['404', '503']) {
       expect(jsonResponse(status)).toEqual({
         $ref: '#/components/schemas/ApiErrorResponse'
