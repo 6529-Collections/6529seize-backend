@@ -317,6 +317,7 @@ function setup({
     ),
     gateway,
     mirrorDb,
+    mappingDb,
     rowsDb,
     shadow,
     clock,
@@ -902,6 +903,32 @@ describe('ChainIdentityReads', () => {
         undefined,
         { forcePool: DbPoolName.WRITE }
       );
+    });
+
+    it('answers none for an id a lagging replica offers but the writer maps to another principal', async () => {
+      // The writer maps the handle-less row's id to OTHER; a replica that
+      // hasn't applied that mapping still lists the row as unmapped, under
+      // Q's key.
+      const mapping = new Map<string, string>([[OTHER, ROW_V4]]);
+      const { reads, mirrorDb, mappingDb } = setup({
+        identities: new Map([[Q, made()]]),
+        mapping,
+        choice: { placeholders }
+      });
+      mirrorDb.handlelessRowsOf.mockImplementation(async () => [
+        { consolidation_key: W(7), profile_id: ROW_V4 }
+      ]);
+      expect(await reads.profileIdOf(made())).toBeNull();
+      // The choice took the row; the writer said whose it is.
+      expect(mirrorDb.handlelessRowsOf).toHaveBeenCalled();
+      expect(mappingDb.principalOfProfile).toHaveBeenLastCalledWith(
+        ROW_V4,
+        undefined,
+        { forcePool: DbPoolName.WRITE }
+      );
+      // Unmapped on the writer too, the row's id is Q's.
+      mapping.clear();
+      expect(await reads.profileIdOf(made())).toBe(ROW_V4);
     });
 
     it("reads the mapping again when the choice can't be made", async () => {

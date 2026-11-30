@@ -238,7 +238,7 @@ export class ChainIdentityReads {
         );
         if (mapped !== null) profileId = mapped;
         else if (failure) throw failure.error;
-        else profileId = chosen;
+        else profileId = await this.unclaimed(chosen, principalId);
       }
     }
     if (profileId === null) {
@@ -247,6 +247,25 @@ export class ChainIdentityReads {
       );
     }
     return profileId;
+  }
+
+  /**
+   * The chosen id, unless the writer already maps it to another principal:
+   * the choice reads its candidates (a handle-less row, a placeholder) on a
+   * replica, which may not have the mirror's newest mapping yet. Such an
+   * identity is answered as none until the mirror maps it.
+   */
+  private async unclaimed(
+    chosen: string | null,
+    principalId: string
+  ): Promise<string | null> {
+    if (chosen === null) return null;
+    const owner = await this.mapping.principalOfProfile(chosen, undefined, {
+      forcePool: DbPoolName.WRITE
+    });
+    return owner === null || owner.toLowerCase() === principalId
+      ? chosen
+      : null;
   }
 
   /**

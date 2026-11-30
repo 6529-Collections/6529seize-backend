@@ -88,6 +88,47 @@ describe('IdentityReadsShadow', () => {
     });
   });
 
+  it("counts a repeat again once the head read before it has run out, as the gateway client's cache does", () => {
+    const { shadow, lines, at } = setup({ ttl: 2_000 });
+    // The head is read at 1999 with A; it runs out at 3999.
+    at(1_999);
+    shadow.note('by_wallet', W(1));
+    // B at 2001: the same head, a new key.
+    at(2_001);
+    shadow.note('by_wallet', W(2));
+    // B at 3999: the head has run out, so it is read again and B, maybe
+    // under a new pinned height, is sent again.
+    at(3_999);
+    shadow.note('by_wallet', W(2));
+    at(60_000);
+    shadow.note('login', W(9));
+    expect(fields(lines[0].line)).toMatchObject({
+      by_wallet: '3',
+      // A + head read, B, then B + head read.
+      would_send: '5',
+      head_reads: '2'
+    });
+  });
+
+  it('counts a repeat under the same head once, whatever the clock reads', () => {
+    const { shadow, lines, at } = setup({ ttl: 2_000 });
+    // One head, read at 1999 and fresh until 3999: A again at 2001 and
+    // 3998 is served from the cache.
+    at(1_999);
+    shadow.note('by_wallet', W(1));
+    at(2_001);
+    shadow.note('by_wallet', W(1));
+    at(3_998);
+    shadow.note('by_wallet', W(1));
+    at(60_000);
+    shadow.note('login', W(9));
+    expect(fields(lines[0].line)).toMatchObject({
+      by_wallet: '3',
+      would_send: '2',
+      head_reads: '1'
+    });
+  });
+
   it('says the flag as it is when the line is written', () => {
     const flag = { on: false };
     const lines: string[] = [];

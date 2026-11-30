@@ -1359,10 +1359,12 @@ says what the lookups would ask the gateway, with the flag off or on. Each of
 the five call sites notes the lookup's kind (`login`, `by_wallet`,
 `by_handle`, `by_profile_id`, `availability`) and key, in memory only: no
 gateway call, no database read. A lookup is a would-send when its kind and
-key weren't seen on the instance in the current head window (the client
-answers a repeat from its cache), and counts two for a placeholder handle
-(`id-0x...`). Each window with any would-send adds one head read, which
-`would_send` includes. Once a minute each instance logs one line, written by
+key weren't seen on the instance since the head was last read (the client
+answers a repeat from its cache while its head is fresh), and counts two for
+a placeholder handle (`id-0x...`). As the client, the counter reads the head
+again on the first lookup after the last read's head TTL has run out: one
+more head read, which `would_send` includes, and every key counts again, as
+the pinned height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```
