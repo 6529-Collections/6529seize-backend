@@ -67,8 +67,10 @@ export class ArweaveFileUploader {
       this.logger,
       arweave,
       600_000,
-      true
-    ).upload(fileBuffer, arweaveKey as JWKInterface, contentType, hooks, tags);
+      true,
+      tags
+    ).upload(fileBuffer, arweaveKey as JWKInterface, contentType, hooks);
+
     return {
       url: arweaveContentUrl(result.transactionId),
       transaction_id: result.transactionId

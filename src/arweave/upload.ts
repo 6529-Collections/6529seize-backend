@@ -180,7 +180,8 @@ export class ArweaveUploadSession {
     private readonly logger: UploadLogger,
     private readonly client: Arweave = createArweaveClient(),
     private readonly timeoutMs = UPLOAD_TIMEOUT_MS,
-    private readonly inlineSmallUploads = false
+    private readonly inlineSmallUploads = false,
+    private readonly tags: Readonly<Record<string, string>> = {}
   ) {}
 
   async upload(
@@ -279,7 +280,7 @@ export class ArweaveUploadSession {
       key
     );
     transaction.addTag('Content-Type', contentType);
-    for (const [name, value] of Object.entries(tags ?? {})) {
+    for (const [name, value] of Object.entries(tags ?? this.tags)) {
       transaction.addTag(name, value);
     }
     await this.client.transactions.sign(transaction, key);
