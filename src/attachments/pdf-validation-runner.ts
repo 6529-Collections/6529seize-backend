@@ -118,14 +118,13 @@ function replyOf(
     // After the process ends and its stderr is fully read.
     child.once('close', (code, signal) => {
       clearTimeout(timer);
+      const ending = signal ?? `code ${code}`;
       reject(
         OUT_OF_MEMORY.test(diagnostics)
           ? new PdfContentViolationError(
               'PDF needs more memory than validation allows'
             )
-          : new Error(
-              `PDF validation process exited with ${signal ?? `code ${code}`}`
-            )
+          : new Error(`PDF validation process exited with ${ending}`)
       );
     });
     child.send({ original });
