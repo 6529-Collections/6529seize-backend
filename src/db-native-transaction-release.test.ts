@@ -24,11 +24,16 @@ jest.mock('typeorm', () => {
 });
 
 import { connect } from '@/db';
-import { sqlExecutor } from '@/sql-executor';
+import { SqlExecutor, sqlExecutor } from '@/sql-executor';
 
 describe('loop transactions release their pooled connection', () => {
+  // db.ts's executor, as connect() installs it. Taken here: the shared test
+  // setup puts its own executor back before each test.
+  let loopExecutor: SqlExecutor;
+
   beforeAll(async () => {
     await connect([]);
+    loopExecutor = sqlExecutor;
   });
 
   beforeEach(() => {
@@ -52,7 +57,7 @@ describe('loop transactions release their pooled connection', () => {
     const work = jest.fn();
 
     await expect(
-      sqlExecutor.executeNativeQueriesInTransaction(work)
+      loopExecutor.executeNativeQueriesInTransaction(work)
     ).rejects.toThrow('BEGIN failed');
 
     expect(work).not.toHaveBeenCalled();
@@ -64,7 +69,7 @@ describe('loop transactions release their pooled connection', () => {
     mockRunner.connect.mockRejectedValue(new Error('pool exhausted'));
 
     await expect(
-      sqlExecutor.executeNativeQueriesInTransaction(jest.fn())
+      loopExecutor.executeNativeQueriesInTransaction(jest.fn())
     ).rejects.toThrow('pool exhausted');
 
     expect(mockRunner.startTransaction).not.toHaveBeenCalled();
@@ -74,7 +79,7 @@ describe('loop transactions release their pooled connection', () => {
 
   it('still commits and releases once on success', async () => {
     await expect(
-      sqlExecutor.executeNativeQueriesInTransaction(async () => 'done')
+      loopExecutor.executeNativeQueriesInTransaction(async () => 'done')
     ).resolves.toBe('done');
 
     expect(mockRunner.commitTransaction).toHaveBeenCalledTimes(1);
@@ -83,7 +88,7 @@ describe('loop transactions release their pooled connection', () => {
 
   it('still rolls back and releases once when the work fails', async () => {
     await expect(
-      sqlExecutor.executeNativeQueriesInTransaction(async () => {
+      loopExecutor.executeNativeQueriesInTransaction(async () => {
         throw new Error('work failed');
       })
     ).rejects.toThrow('work failed');
