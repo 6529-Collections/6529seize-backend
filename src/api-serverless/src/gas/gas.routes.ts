@@ -33,19 +33,21 @@ router.get(
       logger.info(
         `[${collectionType.toUpperCase()} FROM_DATE ${query.from_date} TO_DATE ${query.to_date} - Fetched ${results.length}`
       );
+      const rows: ApiCollectionGasRow[] = results.map(
+        ({ token_id, contract, name, artist, thumbnail, gas }) => ({
+          token_id,
+          contract,
+          name,
+          artist,
+          thumbnail,
+          gas
+        })
+      );
       if (query.download) {
-        const rows = results.map(
-          ({ token_id, contract, name, artist, gas }) => ({
-            token_id,
-            contract,
-            name,
-            artist,
-            gas
-          })
-        );
-        return returnCSVResult(`gas_${collectionType}`, rows, res);
+        const csvRows = rows.map(({ thumbnail: _thumbnail, ...row }) => row);
+        return returnCSVResult(`gas_${collectionType}`, csvRows, res);
       }
-      return res.json(results);
+      return res.json(rows);
     } else {
       return res.status(404).send('Not found');
     }

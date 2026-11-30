@@ -77,6 +77,7 @@ describeWithSeed(
       table: TRANSACTIONS_TABLE,
       rows: [
         mint,
+        // The report counts the mint once even when indexed for two recipients.
         { ...mint, to_address: secondRecipient },
         {
           ...mint,
