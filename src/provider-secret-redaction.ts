@@ -22,8 +22,8 @@ const MIN_SECRET_LENGTH = 8;
 const MIN_PATH_SECRET_LENGTH = 12;
 
 const URL_TOKEN = /\b(?:https?|wss?):\/\/[^\s"'`<>\\]+/gi;
-const URL_PARTS = /^([a-z]+:\/\/)([^/?#]*)(.*)$/i;
-const PORT_SUFFIX = /:\d*$/;
+const SCHEME_SEPARATOR = '://';
+const AUTHORITY_END = /[/?#]/;
 const KEY_IN_PATH_HOST = /(?:^|\.)(?:alchemy\.com|alchemyapi\.io|infura\.io)$/i;
 const KEY_IN_PATH = /^(\/(?:nft\/)?v\d+\/)[^/?#]+/i;
 const SECRET_QUERY_PARAM =
@@ -70,7 +70,7 @@ function buildSecretPattern(): RegExp | null {
   // Longest first, so a secret that contains another is removed whole.
   secrets.sort((a, b) => b.length - a.length || a.localeCompare(b));
   return new RegExp(
-    secrets.map((it) => it.replace(REGEX_SPECIAL, '\\$&')).join('|'),
+    secrets.map((it) => it.replace(REGEX_SPECIAL, String.raw`\$&`)).join('|'),
     'g'
   );
 }
@@ -127,12 +127,26 @@ function safeEncode(value: string): string {
   }
 }
 
+/** Splits a URL_TOKEN match into scheme, authority and path/query/fragment. */
+function urlParts(url: string): [string, string, string] {
+  const authorityStart =
+    url.indexOf(SCHEME_SEPARATOR) + SCHEME_SEPARATOR.length;
+  const afterScheme = url.slice(authorityStart);
+  const authorityLength = afterScheme.search(AUTHORITY_END);
+  return authorityLength < 0
+    ? [url.slice(0, authorityStart), afterScheme, '']
+    : [
+        url.slice(0, authorityStart),
+        afterScheme.slice(0, authorityLength),
+        afterScheme.slice(authorityLength)
+      ];
+}
+
 function redactUrl(url: string): string {
-  const parts = URL_PARTS.exec(url);
-  if (!parts) return url;
-  const [, scheme, authority, rest] = parts;
+  const [scheme, authority, rest] = urlParts(url);
   const at = authority.lastIndexOf('@');
-  const host = authority.slice(at + 1).replace(PORT_SUFFIX, '');
+  // Host without port; an IPv6 literal is never a provider host.
+  const host = authority.slice(at + 1).split(':')[0];
   const safeAuthority =
     at >= 0 ? `${REDACTED}${authority.slice(at)}` : authority;
   const safePath = KEY_IN_PATH_HOST.test(host)

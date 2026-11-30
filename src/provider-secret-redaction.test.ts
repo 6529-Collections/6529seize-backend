@@ -151,6 +151,29 @@ describe('redactProviderSecrets', () => {
     );
   });
 
+  it.each([
+    ['a://' + '"'.repeat(100_000)],
+    ['https://a://' + '"'.repeat(100_000)],
+    ['https://' + 'a'.repeat(100_000)],
+    ['https://' + '@'.repeat(100_000)],
+    ['https://a' + ':'.repeat(100_000) + '@b'],
+    ['https://' + '.'.repeat(100_000) + 'alchemy.com/v2/k'],
+    ['https://x.alchemy.com/v2/' + '1'.repeat(100_000) + '"'],
+    ['https://x.infura.io/v' + '1'.repeat(100_000)],
+    ['https://a/' + '?key='.repeat(20_000)],
+    ['https://a/' + '&api_key=&'.repeat(10_000)],
+    ['https://'.repeat(12_500)],
+    ['http' + ':'.repeat(100_000)]
+  ])('redacts adversarial input in linear time (%#)', (input) => {
+    process.env.ALCHEMY_API_KEY = 'a'.repeat(31) + 'b';
+    process.env.ETHEREUM_RPC_URL = `https://rpc.example.test/${'a'.repeat(40)}`;
+    const started = Date.now();
+    redactProviderSecrets(input);
+    redactProviderSecrets(input.repeat(2));
+    // A quadratic pass over 100k+ characters takes seconds, not milliseconds.
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('removes the key from ethers RPC error messages and stacks', async () => {
     const secret = 'PlantedProviderKey0123456789abcd';
     process.env.ALCHEMY_API_KEY = secret;
