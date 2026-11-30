@@ -111,7 +111,17 @@ describeWithSeed(
     }
   ],
   () => {
+    /** Contracts with transfers on the chain their loop has not committed. */
+    let pending: Set<string>;
+    const originalQuietCheck = bound.quietCheck.isQuiet;
+
+    beforeEach(() => {
+      pending = new Set();
+      bound.quietCheck.isQuiet = async (contract) => !pending.has(contract);
+    });
+
     afterEach(() => {
+      bound.quietCheck.isQuiet = originalQuietCheck;
       jest.restoreAllMocks();
     });
 
@@ -152,13 +162,15 @@ describeWithSeed(
     });
 
     it('counts a mint the slower loop commits after the faster one moved ahead', async () => {
-      // The memes loop is at block 105 (a mint), the Meme Lab loop at 101.
+      // The memes loop is at block 105 (a mint), the Meme Lab loop at 101,
+      // with transfers on the chain it has not committed yet.
       await transfer(FIRST, 105);
       await transfer(LAB_SALE, 101, {
         from: SELLER,
         contract: LAB,
         value: 0.1
       });
+      pending.add(LAB);
       await updateDistributionMints();
       // Counted up to the slower loop's block: the memes mint waits.
       expect(await counts()).toEqual({ minted: 0, total: 1, cursor: 101 });
@@ -174,14 +186,37 @@ describeWithSeed(
         contract: LAB,
         value: 0.1
       });
+      pending.delete(LAB);
       await updateDistributionMints();
       await updateDistributionMints();
-      expect(await counts()).toEqual({ minted: 1, total: 2, cursor: 105 });
-      expect(await counts(LAB)).toEqual({ minted: 1, total: 2, cursor: 105 });
+      expect(await counts()).toEqual({ minted: 1, total: 2, cursor: 106 });
+      expect(await counts(LAB)).toEqual({ minted: 1, total: 2, cursor: 106 });
     });
 
-    it('stays a fixed distance behind the newest block while a contract is quiet', async () => {
-      // Meme Lab's last transfer is far behind: it is taken as quiet.
+    it('holds at a stalled loop however far behind, and counts its mints once it commits them', async () => {
+      // The Meme Lab loop is stalled at 101 with transfers left on the chain;
+      // the memes loop goes on to 500.
+      await transfer(LAB_SALE, 101, {
+        from: SELLER,
+        contract: LAB,
+        value: 0.1
+      });
+      pending.add(LAB);
+      await transfer(FIRST, 300);
+      await transfer(SECOND, 500);
+      await updateDistributionMints();
+      expect(await counts()).toEqual({ minted: 0, total: 1, cursor: 101 });
+
+      // The stall ends: it commits a mint at 400, far below the memes block.
+      await transfer(LAB_MINT, 400, { contract: LAB });
+      pending.delete(LAB);
+      await updateDistributionMints();
+      expect(await counts()).toEqual({ minted: 2, total: 3, cursor: 500 });
+      expect(await counts(LAB)).toEqual({ minted: 1, total: 2, cursor: 500 });
+    });
+
+    it('moves past a quiet contract at once', async () => {
+      // Meme Lab's last transfer is far behind, and the chain has none since.
       await transfer(LAB_SALE, 101, {
         from: SELLER,
         contract: LAB,
@@ -190,16 +225,11 @@ describeWithSeed(
       await transfer(FIRST, 300);
       await transfer(SECOND, 500);
       await updateDistributionMints();
-      const behind = 500 - bound.QUIET_CONTRACT_BLOCKS;
-      expect(await counts()).toEqual({ minted: 1, total: 2, cursor: behind });
+      expect(await counts()).toEqual({ minted: 2, total: 3, cursor: 500 });
 
       await transfer(THIRD, 700, { from: SELLER, value: 0.1 });
       await updateDistributionMints();
-      expect(await counts()).toEqual({
-        minted: 2,
-        total: 3,
-        cursor: 700 - bound.QUIET_CONTRACT_BLOCKS
-      });
+      expect(await counts()).toEqual({ minted: 2, total: 3, cursor: 700 });
     });
   }
 );

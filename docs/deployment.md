@@ -183,19 +183,41 @@ backfill succeeds. Retain the position column and values during a rollback.
 
 A mint (from the null address or Manifold) whose transaction carries no ETH
 may have been paid by an internal transfer, which only `trace_block` shows.
-When no trace provider answers for its block, the memes, Meme Lab and
-gradients transactions loops and `nextgenContractLoop` fail the batch instead
-of committing the mint at 0, and the next run (every minute) tries again. The
-contract's ingestion stalls at that block until a trace provider answers.
-The first stall of a block raises a priority alert naming the function, the
-block and short provider error categories, not provider messages; each
-attempt logs `[INTERNAL_TRANSFERS] [INGESTION STALLED]`. While it stalls, the
-contract's later transfers wait, and with them ownership, activity and
-balances, subscription redemptions, distribution mint counts, the TDH input
-of a day computed meanwhile, royalties, mint statistics and the Drop Forge
-scan. A NextGen stall holds its whole block range and the token
-reconciliation that runs in it. A paid mint with ETH value is not held: its
-value and proceeds come from the transaction.
+When no trace provider answers for its block after three rounds within the
+run, the memes, Meme Lab and gradients transactions loops and
+`nextgenContractLoop` fail the batch instead of committing the mint at 0, and
+the next run (every minute) tries again.
+
+The stall is bounded. It ends at 30 minutes after the block, and never later
+than 23:58 UTC of the block's day, so the 00:01 TDH run never reads a day
+whose transfers are still held. The deadline comes from the block's own
+timestamp, so it holds across cold starts. A block already past its deadline
+(a loop catching up) falls back on its first run, after those three rounds.
+
+At the deadline the mint is committed as before this change, at value 0: its
+ownership is right, and its value needs a manual backfill if it was paid by
+internal transfer.
+
+Alerts:
+
+- `<function> stalled at block N`: a priority alert at the first stall of a
+  block, with short provider error categories. Each attempt logs
+  `[INTERNAL_TRANSFERS] [INGESTION STALLED]`.
+- `<function> committed block N without traces`: a priority alert at the
+  fallback. Each row logs `[STALL ENDED] ... [MANUAL VALUE BACKFILL]` with its
+  transaction.
+
+While a block stalls, the contract's later transfers wait, and with them:
+
+- ownership, activity and balances;
+- subscription redemptions;
+- distribution mint counts (the distribution bound holds at a contract with
+  transfers it has not committed);
+- royalties, mint statistics and the Drop Forge scan.
+
+A NextGen stall holds its whole block range and the token reconciliation that
+runs in it. A paid mint with ETH value is not held: its value and proceeds
+come from the transaction.
 
 #### TDH export uploads
 
@@ -213,41 +235,62 @@ Those logs summarize peer success/failure counts and statuses. Between complete
 chunk retry rounds, allow thirty seconds for fresh headers to propagate; this
 backoff is canceled when the same two-minute export deadline expires.
 
-Each export of a TDH block is paid for at most once. An upload runs only when,
-checked right before the paid call, its `uploads` / `uploads_consolidation` row
-for the block is missing and no upload marker exists for it. The run then
-creates the marker with a conditional write (S3 `If-None-Match: *`) in the CSV
-mirror bucket (`AWS_6529_IMAGES_BUCKET_NAME`, key
-`tdh-upload-markers/<wallets|consolidated>/<block>.json`), and only then calls
-Arweave. Without the bucket, or when S3 cannot answer, nothing is uploaded.
-`tdhLoop` also keeps reserved concurrency 1. A run first uploads any export
-the newest TDH block still lacks, from its stored rows, when a full TDH write
-made that block (`identity_tdh_sync_state` row `full_announce`); a block a
-partial write made is skipped. That recovery logs
-`[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never stops the day's
-TDH run. After computing, a run skips an export its block already has and logs
-`[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
+Each export (kind and date) of a TDH block is paid for at most once. An
+upload runs only when all of these hold:
+
+- its `uploads` / `uploads_consolidation` row for the block is missing;
+- no row of that kind is filed under the export's date for another block;
+- the run creates its marker. The marker is created right before the Arweave
+  call with a conditional write (S3 `If-None-Match: *`, which needs
+  `s3:PutObject` only), in the CSV mirror bucket
+  (`AWS_6529_IMAGES_BUCKET_NAME`), under
+  `tdh-upload-markers/<stage>/<wallets|consolidated>/<date>.json`.
+
+`<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`, such as
+`prod` or `staging`. Once the Arweave transaction is signed, and before
+anything is posted, the run logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the
+id onto the marker. Without the bucket, or when S3 cannot answer, nothing is
+uploaded. `tdhLoop` also keeps reserved concurrency 1.
+`populateHistoricConsolidatedTdh` uploads through the same gate.
+
+A run first uploads any export the newest TDH block still lacks, from its
+stored rows, when a full TDH write made that block (`identity_tdh_sync_state`
+row `full_announce`). A block that a partial write made is skipped. That
+recovery logs `[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never
+stops the day's TDH run. After computing, a run skips an export its block
+already has, and logs `[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
 
 A marker without its row means a run started the paid upload and did not
-record it: it may have been paid. No run uploads it again; each run logs
-`[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert. To resolve it,
-find that run's `[ARWEAVE UPLOAD COMPLETE] [TX <id>]` line. If the transaction
-exists, write its row (date, block, `https://ardrive.net/<id>`).
+record it: it may have been paid. No run uploads it again. Each run logs
+`[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert. Do not delete
+anything before checking the transaction. Read the `transactionId` on the
+marker (or the run's `[ARWEAVE TX SIGNED] [TX <id>]` line), then check
+`GET https://arweave.net/tx/<id>/status`:
 
-If no transaction was posted and the block is still the newest TDH block,
-delete the marker; the next run uploads it once. A block that is no longer
-the newest is never uploaded again by a run: the loop exports only the newest
-block, and its consolidated table has moved on. Keep its marker. Filling that
-export is a one-off paid action for an operator:
+- **200 (mined) or 202 (pending):** the transaction is, or will be, paid. Write
+  its row (date, block, `https://ardrive.net/<id>`), and check that the file
+  serves.
+- **404 at least two hours after the run** (its anchor has expired, so it can
+  no longer be mined), **or no id on the marker** (it was never posted):
+  nothing was paid. If the block is still the newest TDH block, delete the
+  marker; the next run uploads it once.
+
+A block that is no longer the newest is never uploaded again by a run: the
+loop exports only the newest block, and its consolidated table has moved on.
+Keep its marker. Filling that export is a one-off paid action for an
+operator:
 
 1. Build the CSV from the block's stored rows: `tdh` rows at the block for
    wallets, `historic_tdh_consolidation` rows at the block for consolidated.
 2. Upload it once.
 3. Write its row.
 
-A failure before the paid call (balances, CSV, key) leaves no marker and is
-retried by the next run. A delegationsLoop write that makes a newer block
-while a run reads the stored rows skips the recovery upload without a marker.
+An export whose date already has an upload of another block is refused with a
+priority alert; check which block is that day's midnight block before
+replacing anything. A failure before the paid call (balances, CSV, key)
+leaves no marker and is retried by the next run. A delegationsLoop write that
+makes a newer block while a run reads the stored rows skips the recovery
+upload without a marker.
 
 Deploy only `tdhLoop` for upload-only changes; unchanged schema and xTDH
 dependencies do not need redeployment. Verify both `/api/uploads` and

@@ -5,10 +5,16 @@ jest.mock('@/s3.client', () => ({
   getS3: () => ({ send: (...args: unknown[]) => mockSend(...args) })
 }));
 
-import { S3TdhUploadMarkers } from './tdh-upload-markers';
+import {
+  markerStage,
+  S3TdhUploadMarkers,
+  TdhUploadKind
+} from './tdh-upload-markers';
 
 const BUCKET = 'example-bucket';
 const BLOCK = 23_900_000;
+const DATE = '20261130';
+const ref = (kind: TdhUploadKind) => ({ kind, date: DATE, block: BLOCK });
 
 function s3Error(status: number, name = 'S3ServiceException') {
   return Object.assign(new Error(name), {
@@ -17,27 +23,34 @@ function s3Error(status: number, name = 'S3ServiceException') {
   });
 }
 
+function sent(i = 0): PutObjectCommand {
+  return mockSend.mock.calls[i][0] as PutObjectCommand;
+}
+
 describe('S3TdhUploadMarkers', () => {
-  const markers = new S3TdhUploadMarkers(() => BUCKET);
+  const markers = new S3TdhUploadMarkers(
+    () => BUCKET,
+    () => 'prod'
+  );
 
   beforeEach(() => {
     mockSend.mockReset();
   });
 
-  it('claims with a conditional write, so only one writer creates the marker', async () => {
+  it('claims with a conditional write keyed by kind and date, so one date is paid for once', async () => {
     mockSend.mockResolvedValue({});
 
-    await expect(markers.claim('consolidated', BLOCK)).resolves.toBe(true);
+    await expect(markers.claim(ref('consolidated'))).resolves.toBe(true);
 
-    const [command] = mockSend.mock.calls[0] as [PutObjectCommand];
-    expect(command).toBeInstanceOf(PutObjectCommand);
-    expect(command.input).toMatchObject({
+    expect(sent()).toBeInstanceOf(PutObjectCommand);
+    expect(sent().input).toMatchObject({
       Bucket: BUCKET,
-      Key: `tdh-upload-markers/consolidated/${BLOCK}.json`,
+      Key: `tdh-upload-markers/prod/consolidated/${DATE}.json`,
       IfNoneMatch: '*'
     });
-    expect(JSON.parse(String(command.input.Body))).toMatchObject({
+    expect(JSON.parse(String(sent().input.Body))).toMatchObject({
       kind: 'consolidated',
+      date: DATE,
       block: BLOCK
     });
   });
@@ -47,53 +60,79 @@ describe('S3TdhUploadMarkers', () => {
     async (status) => {
       mockSend.mockRejectedValue(s3Error(status));
 
-      await expect(markers.claim('wallets', BLOCK)).resolves.toBe(false);
+      await expect(markers.claim(ref('wallets'))).resolves.toBe(false);
     }
   );
 
-  it('fails when the store cannot tell', async () => {
-    mockSend.mockRejectedValue(s3Error(503));
-
-    await expect(markers.claim('wallets', BLOCK)).rejects.toThrow();
-    mockSend.mockRejectedValue(s3Error(403, 'AccessDenied'));
-    await expect(markers.exists('wallets', BLOCK)).rejects.toThrow();
-  });
-
-  it('reads whether a marker exists', async () => {
-    mockSend.mockResolvedValueOnce({});
-    await expect(markers.exists('wallets', BLOCK)).resolves.toBe(true);
-    const [command] = mockSend.mock.calls[0] as [HeadObjectCommand];
-    expect(command).toBeInstanceOf(HeadObjectCommand);
-    expect(command.input).toEqual({
-      Bucket: BUCKET,
-      Key: `tdh-upload-markers/wallets/${BLOCK}.json`
+  it('never looks a marker up, so a 403 for a missing key (no s3:ListBucket) cannot stop a claim', async () => {
+    // S3 answers a HEAD of a missing key with 403 without s3:ListBucket.
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof HeadObjectCommand) {
+        throw s3Error(403, 'Forbidden');
+      }
+      return {};
     });
 
-    mockSend.mockRejectedValueOnce(s3Error(404, 'NotFound'));
-    await expect(markers.exists('wallets', BLOCK)).resolves.toBe(false);
+    await expect(markers.claim(ref('wallets'))).resolves.toBe(true);
+    expect(
+      mockSend.mock.calls.filter(([c]) => c instanceof HeadObjectCommand)
+    ).toHaveLength(0);
   });
 
-  it('notes the URL on the marker without a condition', async () => {
+  it('fails when the store cannot tell', async () => {
+    mockSend.mockRejectedValue(s3Error(503));
+    await expect(markers.claim(ref('wallets'))).rejects.toThrow();
+    mockSend.mockRejectedValue(s3Error(403, 'AccessDenied'));
+    await expect(markers.claim(ref('wallets'))).rejects.toThrow();
+  });
+
+  it('records the signed transaction id, and then the URL, on its own marker', async () => {
     mockSend.mockResolvedValue({});
 
-    await markers.complete('wallets', BLOCK, 'https://example.invalid/tx');
+    await markers.record(ref('wallets'), 'tx-1');
+    await markers.complete(ref('wallets'), 'tx-1', 'https://ardrive.net/tx-1');
 
-    const [command] = mockSend.mock.calls[0] as [PutObjectCommand];
-    expect(command.input.IfNoneMatch).toBeUndefined();
-    expect(JSON.parse(String(command.input.Body))).toMatchObject({
-      url: 'https://example.invalid/tx'
+    expect(sent(0).input.IfNoneMatch).toBeUndefined();
+    expect(JSON.parse(String(sent(0).input.Body))).toMatchObject({
+      transactionId: 'tx-1'
+    });
+    expect(JSON.parse(String(sent(1).input.Body))).toMatchObject({
+      transactionId: 'tx-1',
+      url: 'https://ardrive.net/tx-1'
     });
   });
 
   it('refuses to answer, and so to allow an upload, without a bucket', async () => {
     const unset = new S3TdhUploadMarkers(() => undefined);
 
-    await expect(unset.exists('wallets', BLOCK)).rejects.toThrow(
+    await expect(unset.claim(ref('wallets'))).rejects.toThrow(
       'no paid upload without a marker'
     );
-    await expect(unset.claim('wallets', BLOCK)).rejects.toThrow(
+    await expect(unset.record(ref('wallets'), 'tx')).rejects.toThrow(
       'no paid upload without a marker'
     );
     expect(mockSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('markerStage', () => {
+  it('keys markers by stage, shared by the functions of one stage', () => {
+    expect(markerStage('tdhLoop_prod')).toBe('prod');
+    expect(markerStage('populateHistoricConsolidatedTdh_prod')).toBe('prod');
+    expect(markerStage('tdhLoop_staging')).toBe('staging');
+    expect(markerStage(undefined)).toBe('local');
+    expect(markerStage('')).toBe('local');
+    expect(markerStage('tdhLoop_../x')).toBe('local');
+    const staging = new S3TdhUploadMarkers(
+      () => BUCKET,
+      () => markerStage('tdhLoop_staging')
+    );
+    const prod = new S3TdhUploadMarkers(
+      () => BUCKET,
+      () => markerStage('tdhLoop_prod')
+    );
+    expect(staging.describe(ref('wallets'))).not.toBe(
+      prod.describe(ref('wallets'))
+    );
   });
 });

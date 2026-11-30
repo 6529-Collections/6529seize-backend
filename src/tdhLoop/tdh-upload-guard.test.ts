@@ -13,7 +13,10 @@ jest.mock('../db', () => ({
 jest.mock('../priority-alerts.context', () => ({
   sendPriorityAlert: jest.fn()
 }));
-jest.mock('./tdh_upload', () => ({ uploadTDH: jest.fn() }));
+jest.mock('./tdh_upload', () => ({
+  uploadTDH: jest.fn(),
+  uploadDateString: jest.requireActual('./tdh_upload').uploadDateString
+}));
 
 import {
   TdhUploadGuard,
@@ -21,15 +24,20 @@ import {
   TdhUploadGuardStore,
   TdhUploadKind
 } from './tdh-upload-guard';
-import { TdhUploadMarkers } from './tdh-upload-markers';
-import { UploadTdhOptions } from './tdh_upload';
+import { TdhUploadMarkers, TdhUploadRef } from './tdh-upload-markers';
+import { uploadDateString, UploadTdhOptions } from './tdh_upload';
 
 const BLOCK = 23_900_000;
 const BLOCK_TIMESTAMP = new Date('2026-11-29T23:59:59.000Z');
+const DATE = '20261130';
 const WALLETS = [{ wallet: '0x00000000000000000000000000000000000000a1' }];
 const CONSOLIDATED = [
   { consolidation_key: '0x00000000000000000000000000000000000000a1' }
 ];
+
+/** A block's timestamp, at 12 seconds a block: 7200 blocks a day. */
+const timestampOf = (block: number) =>
+  new Date(BLOCK_TIMESTAMP.getTime() + (block - BLOCK) * 12_000);
 
 /** tdh_blocks, the two upload tables and the stored TDH rows, in memory. */
 class FakeStore implements TdhUploadGuardStore {
@@ -38,9 +46,10 @@ class FakeStore implements TdhUploadGuardStore {
     timestamp: BLOCK_TIMESTAMP
   };
   lastFull: number | null = BLOCK;
-  readonly rows: Record<TdhUploadKind, Set<number>> = {
-    wallets: new Set(),
-    consolidated: new Set()
+  /** Upload rows: block to date, per kind. */
+  readonly rows: Record<TdhUploadKind, Map<number, string>> = {
+    wallets: new Map(),
+    consolidated: new Map()
   };
   walletRowsStored: unknown[] = WALLETS;
   consolidatedRowsStored: unknown[] = CONSOLIDATED;
@@ -61,6 +70,11 @@ class FakeStore implements TdhUploadGuardStore {
       )
     );
   }
+  async uploadedBlocksOnDate(kind: TdhUploadKind, date: string) {
+    return Array.from(this.rows[kind].entries())
+      .filter(([, d]) => d === date)
+      .map(([block]) => block);
+  }
   async walletRows() {
     return this.walletRowsStored as TDH[];
   }
@@ -74,38 +88,39 @@ class FakeStore implements TdhUploadGuardStore {
   }
 }
 
-/** The S3 markers, in memory. */
+/** The S3 markers, in memory: key to the signed transaction id, if any. */
 class FakeMarkers implements TdhUploadMarkers {
-  readonly held = new Set<string>();
+  readonly held = new Map<string, string | null>();
   readonly urls = new Map<string, string>();
   unavailable = false;
+  recordFails = false;
 
-  private key(kind: TdhUploadKind, block: number) {
-    return `${kind}@${block}`;
+  private key(ref: TdhUploadRef) {
+    return `${ref.kind}@${ref.date}`;
   }
-  describe(kind: TdhUploadKind, block: number) {
-    return `tdh-upload-markers/${kind}/${block}.json`;
+  describe(ref: TdhUploadRef) {
+    return `tdh-upload-markers/local/${ref.kind}/${ref.date}.json`;
   }
-  async exists(kind: TdhUploadKind, block: number) {
+  async claim(ref: TdhUploadRef) {
     if (this.unavailable) throw new Error('S3 unavailable');
-    return this.held.has(this.key(kind, block));
-  }
-  async claim(kind: TdhUploadKind, block: number) {
-    if (this.unavailable) throw new Error('S3 unavailable');
-    if (this.held.has(this.key(kind, block))) return false;
-    this.held.add(this.key(kind, block));
+    if (this.held.has(this.key(ref))) return false;
+    this.held.set(this.key(ref), null);
     return true;
   }
-  async complete(kind: TdhUploadKind, block: number, url: string) {
-    this.urls.set(this.key(kind, block), url);
+  async record(ref: TdhUploadRef, transactionId: string) {
+    if (this.recordFails) throw new Error('marker write failed');
+    this.held.set(this.key(ref), transactionId);
+  }
+  async complete(ref: TdhUploadRef, _transactionId: string, url: string) {
+    this.urls.set(this.key(ref), url);
   }
 }
 
 /**
  * How an upload ends: 'before' fails before the paid call (balances, CSV,
- * key: no marker); 'unposted' fails after the marker, before Arweave takes
- * it; 'crash' dies after Arweave took (and was paid for) the upload, before
- * its row is written.
+ * key: no marker); 'unposted' fails after the marker and the signed id,
+ * before Arweave takes the header; 'crash' dies after Arweave took (and was
+ * paid for) the upload, before its row is written.
  */
 type Failure = 'before' | 'unposted' | 'crash';
 
@@ -120,12 +135,13 @@ function setup() {
   const failures = new Map<TdhUploadKind, Failure>();
   /** Calls made although the export already had its row. */
   const repeated: string[] = [];
-  // Like uploadTDH: the hook runs right before the paid call, and the row is
+  // Like uploadTDH: the claim hook runs right before the paid call, the
+  // signed id is handed over before the header is posted, and the row is
   // written once the upload succeeded.
   const uploader = jest.fn(
     async (
       block: number,
-      _ts: Date,
+      ts: Date,
       _rows: unknown[],
       isConsolidation: boolean,
       _useOwnerBalances: boolean,
@@ -137,10 +153,11 @@ function setup() {
       failures.delete(kind);
       if (failure === 'before') throw new Error(`${kind} balances failed`);
       await options.beforePaidUpload?.();
+      await options.onSigned?.(`tx-${kind}-${block}`);
       if (failure === 'unposted') throw new Error(`${kind} gateway down`);
       accepted[kind].push(block);
       if (failure === 'crash') throw new Error(`${kind} run died`);
-      store.rows[kind].add(block);
+      store.rows[kind].set(block, uploadDateString(ts));
       return `https://example.invalid/${kind}`;
     }
   );
@@ -161,7 +178,7 @@ function setup() {
 const computed = (guard: TdhUploadGuard, block = BLOCK) =>
   guard.uploadComputed(
     block,
-    BLOCK_TIMESTAMP,
+    timestampOf(block),
     WALLETS as unknown as TDH[],
     CONSOLIDATED as unknown as ConsolidatedTDH[]
   );
@@ -187,7 +204,10 @@ describe('TdhUploadGuard', () => {
       WALLETS,
       false,
       true,
-      expect.objectContaining({ beforePaidUpload: expect.any(Function) })
+      expect.objectContaining({
+        beforePaidUpload: expect.any(Function),
+        onSigned: expect.any(Function)
+      })
     );
     expect(uploader).toHaveBeenNthCalledWith(
       2,
@@ -196,27 +216,48 @@ describe('TdhUploadGuard', () => {
       CONSOLIDATED,
       true,
       true,
-      expect.objectContaining({ beforePaidUpload: expect.any(Function) })
+      expect.anything()
     );
     expect(accepted).toEqual({ wallets: [BLOCK], consolidated: [BLOCK] });
-    // The normal path leaves each marker with its upload's URL.
+    // Each marker carries its signed id and, at the end, its URL.
+    expect(markers.held.get(`wallets@${DATE}`)).toBe(`tx-wallets-${BLOCK}`);
     expect(markers.urls).toEqual(
       new Map([
-        [`wallets@${BLOCK}`, 'https://example.invalid/wallets'],
-        [`consolidated@${BLOCK}`, 'https://example.invalid/consolidated']
+        [`wallets@${DATE}`, 'https://example.invalid/wallets'],
+        [`consolidated@${DATE}`, 'https://example.invalid/consolidated']
       ])
     );
   });
 
   it('never uploads an export whose row is present, at the start or after a compute', async () => {
     const { guard, store, uploader } = setup();
-    store.rows.wallets.add(BLOCK);
-    store.rows.consolidated.add(BLOCK);
+    store.rows.wallets.set(BLOCK, DATE);
+    store.rows.consolidated.set(BLOCK, DATE);
 
     await guard.uploadMissingForLatestBlock();
     await computed(guard);
 
     expect(uploader).not.toHaveBeenCalled();
+  });
+
+  it('refuses an export whose date already has an upload of another block', async () => {
+    const { guard, store, uploader, alert, markers } = setup();
+    // A retry found another midnight block for the same day.
+    store.rows.wallets.set(BLOCK - 3, DATE);
+
+    await computed(guard);
+
+    expect(
+      uploader.mock.calls.filter(([, , , isConsolidation]) => !isConsolidation)
+    ).toHaveLength(0);
+    expect(markers.held.has(`wallets@${DATE}`)).toBe(false);
+    expect(alert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          `its date ${DATE} already has an upload of block ${BLOCK - 3}`
+        )
+      })
+    );
   });
 
   it('retries an export whose run failed before the paid call', async () => {
@@ -233,8 +274,8 @@ describe('TdhUploadGuard', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('never pays twice when a run dies after the upload and before its row', async () => {
-    const { guard, failures, accepted, alert, uploader } = setup();
+  it('never pays twice when a run dies after the upload and before its row, and leaves the id to check', async () => {
+    const { guard, failures, accepted, alert, markers } = setup();
     failures.set('consolidated', 'crash');
 
     await expect(computed(guard)).rejects.toThrow('consolidated run died');
@@ -245,26 +286,28 @@ describe('TdhUploadGuard', () => {
     await guard.uploadMissingForLatestBlock();
 
     expect(accepted).toEqual({ wallets: [BLOCK], consolidated: [BLOCK] });
-    // After the crash the consolidated export never reaches the uploader.
-    expect(
-      uploader.mock.calls.filter(([, , , isConsolidation]) => isConsolidation)
-    ).toHaveLength(1);
+    expect(markers.held.get(`consolidated@${DATE}`)).toBe(
+      `tx-consolidated-${BLOCK}`
+    );
     expect(alert).toHaveBeenCalledTimes(3);
     expect(alert).toHaveBeenCalledWith(manualCheck('consolidated'));
   });
 
-  it('alerts for a manual check, and does not upload, when a marker has no row', async () => {
-    const { guard, markers, uploader, alert, accepted } = setup();
-    markers.held.add(`wallets@${BLOCK}`);
+  it('alerts for a manual check, with the gateway check, and does not upload, when a marker has no row', async () => {
+    const { guard, markers, alert, accepted } = setup();
+    markers.held.set(`wallets@${DATE}`, 'tx-earlier');
 
     await computed(guard);
 
     expect(accepted).toEqual({ wallets: [], consolidated: [BLOCK] });
-    expect(uploader).toHaveBeenCalledTimes(1);
     expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
     const [error] = alert.mock.calls[0] as [Error];
     expect(error.message).toContain(
-      `still the newest TDH block, delete the marker tdh-upload-markers/wallets/${BLOCK}.json`
+      `Read the transaction id in the marker tdh-upload-markers/local/wallets/${DATE}.json`
+    );
+    expect(error.message).toContain('GET /tx/<id>/status');
+    expect(error.message).toContain(
+      `if block ${BLOCK} is still the newest TDH block, delete the marker`
     );
     expect(error.message).toContain(
       'For an older block no run uploads it again'
@@ -282,17 +325,25 @@ describe('TdhUploadGuard', () => {
     expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
   });
 
+  it('posts nothing when the signed id cannot be written to the marker', async () => {
+    const { guard, markers, accepted } = setup();
+    markers.recordFails = true;
+
+    await expect(computed(guard)).rejects.toThrow('marker write failed');
+
+    expect(accepted).toEqual({ wallets: [], consolidated: [] });
+    // Claimed, no id: nothing was posted.
+    expect(markers.held.get(`wallets@${DATE}`)).toBeNull();
+  });
+
   it('does not upload when another run claimed the marker first', async () => {
     const { guard, markers, accepted, alert } = setup();
-    // The marker appears between the check and the claim.
-    const exists = markers.exists.bind(markers);
-    jest
-      .spyOn(markers, 'exists')
-      .mockImplementationOnce(async (kind, block) => {
-        const found = await exists(kind, block);
-        markers.held.add(`${kind}@${block}`);
-        return found;
-      });
+    const claim = markers.claim.bind(markers);
+    jest.spyOn(markers, 'claim').mockImplementationOnce(async (ref) => {
+      // The other run's conditional write lands first.
+      markers.held.set(`${ref.kind}@${ref.date}`, null);
+      return claim(ref);
+    });
 
     await computed(guard);
 
@@ -300,14 +351,38 @@ describe('TdhUploadGuard', () => {
     expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
   });
 
-  it('does not upload while the markers cannot be read', async () => {
-    const { guard, markers, uploader } = setup();
+  it('does not upload while the marker store cannot be written', async () => {
+    const { guard, markers, accepted } = setup();
     markers.unavailable = true;
 
     await expect(computed(guard)).rejects.toThrow('S3 unavailable');
     await guard.uploadMissingForLatestBlock();
 
-    expect(uploader).not.toHaveBeenCalled();
+    expect(accepted).toEqual({ wallets: [], consolidated: [] });
+  });
+
+  it('routes a historic consolidated upload through the same gate', async () => {
+    const { guard, store, uploader, accepted, alert } = setup();
+    const old = BLOCK - 7200;
+
+    await guard.uploadHistoricConsolidated(
+      old,
+      timestampOf(old),
+      CONSOLIDATED as unknown as ConsolidatedTDH[]
+    );
+    // Again, for a block whose date already has its upload.
+    store.rows.consolidated.set(old - 1, uploadDateString(timestampOf(old)));
+    store.rows.consolidated.delete(old);
+    await guard.uploadHistoricConsolidated(
+      old,
+      timestampOf(old),
+      CONSOLIDATED as unknown as ConsolidatedTDH[]
+    );
+
+    expect(accepted.consolidated).toEqual([old]);
+    // Without owner balances, as the historic tool uploads.
+    expect(uploader.mock.calls[0][4]).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a block a partial write made alone', async () => {
@@ -352,7 +427,7 @@ describe('TdhUploadGuard', () => {
 
   it('uploads nothing from a read a partial write at a newer block may have torn', async () => {
     const { guard, store, markers, uploader, accepted } = setup();
-    store.rows.wallets.add(BLOCK);
+    store.rows.wallets.set(BLOCK, DATE);
     // delegationsLoop commits a partial write at the next block while the
     // consolidated rows are read: its replaced keys move to that block.
     store.duringConsolidatedRead = () => {
@@ -368,7 +443,7 @@ describe('TdhUploadGuard', () => {
 
   it('uploads the whole re-inserted set after a partial write at the same block', async () => {
     const { guard, store, uploader } = setup();
-    store.rows.wallets.add(BLOCK);
+    store.rows.wallets.set(BLOCK, DATE);
     // delegationsLoop committed a partial write at the same block before the
     // read: two keys merged into one, re-inserted at that block, and the
     // other rows re-ranked, in one transaction. The block, the full write and
@@ -394,7 +469,7 @@ describe('TdhUploadGuard', () => {
 
   it('uploads nothing when the consolidated row count moved during the read', async () => {
     const { guard, store, markers, uploader } = setup();
-    store.rows.wallets.add(BLOCK);
+    store.rows.wallets.set(BLOCK, DATE);
     store.consolidatedCount = CONSOLIDATED.length + 1;
 
     await guard.uploadMissingForLatestBlock();
@@ -417,7 +492,7 @@ describe('TdhUploadGuard', () => {
     );
   });
 
-  it('pays at most once per export and block over any runs, failures and crashes', async () => {
+  it('pays at most once per export and block (and date) over any runs, failures and crashes', async () => {
     type Step = {
       stage: 'start' | 'compute';
       block: number;
@@ -429,7 +504,8 @@ describe('TdhUploadGuard', () => {
     );
     const step = fc.record<Step>({
       stage: fc.constantFrom('start', 'compute'),
-      block: fc.constantFrom(BLOCK, BLOCK + 7200),
+      // Two days, and a second midnight block for the first one.
+      block: fc.constantFrom(BLOCK, BLOCK + 1, BLOCK + 7200),
       fail: fc.array(failure, { maxLength: 2 })
     });
     await fc.assert(
@@ -440,7 +516,7 @@ describe('TdhUploadGuard', () => {
           for (const [kind, how] of s.fail) failures.set(kind, how);
           if (s.stage === 'compute') {
             // A compute commits the block as the newest full write.
-            store.latest = { block: s.block, timestamp: BLOCK_TIMESTAMP };
+            store.latest = { block: s.block, timestamp: timestampOf(s.block) };
             store.lastFull = s.block;
             await computed(guard, s.block).catch(() => undefined);
           } else {
@@ -450,9 +526,15 @@ describe('TdhUploadGuard', () => {
         for (const kind of ['wallets', 'consolidated'] as const) {
           const blocks = accepted[kind];
           expect(new Set(blocks).size).toBe(blocks.length);
-          // Every paid upload had its marker first.
+          // At most one paid upload per date.
+          const dates = blocks.map((b) => uploadDateString(timestampOf(b)));
+          expect(new Set(dates).size).toBe(dates.length);
+          // Every paid upload had its marker, with its id, first.
           for (const block of blocks) {
-            expect(markers.held.has(`${kind}@${block}`)).toBe(true);
+            const date = uploadDateString(timestampOf(block));
+            expect(markers.held.get(`${kind}@${date}`)).toBe(
+              `tx-${kind}-${block}`
+            );
           }
         }
         expect(repeated).toEqual([]);
@@ -485,6 +567,18 @@ describe('TdhUploadGuardDb', () => {
     expect(sql).toContain('from uploads');
     expect(sql).toContain('from uploads_consolidation');
     expect(params).toEqual({ block: BLOCK });
+  });
+
+  it('reads the blocks an export is filed under for a date', async () => {
+    const execute = jest.fn().mockResolvedValue([{ block: String(BLOCK) }]);
+    const db = dbWith(execute, jest.fn());
+
+    await expect(
+      db.uploadedBlocksOnDate('consolidated', DATE)
+    ).resolves.toEqual([BLOCK]);
+    const [sql, params] = execute.mock.calls[0];
+    expect(sql).toContain('from uploads_consolidation where date = :date');
+    expect(params).toEqual({ date: DATE });
   });
 
   it('reads the newest full write block, and none for a zero', async () => {

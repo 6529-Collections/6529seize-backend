@@ -31,6 +31,19 @@ export interface UploadTdhOptions {
    * key is read; a throw stops the upload, and nothing has been paid.
    */
   beforePaidUpload?: () => Promise<void>;
+  /**
+   * Runs with the Arweave transaction id once it is signed, before its
+   * header is posted; a throw stops the upload before anything is posted.
+   */
+  onSigned?: (transactionId: string) => Promise<void>;
+}
+
+/** The YYYYMMDD date an export of a block is filed under: the next day. */
+export function uploadDateString(blockTimestamp: Date): string {
+  return Time.fromDate(blockTimestamp)
+    .plusDays(1)
+    .toIsoDateString()
+    .replace(/-/g, '');
 }
 
 export async function uploadTDH(
@@ -117,10 +130,7 @@ export function buildUpload(
   dateString: string;
   tdhUpload: TDHUpload;
 } {
-  const dateString = Time.fromDate(blockTimestamp)
-    .plusDays(1)
-    .toIsoDateString()
-    .replace(/-/g, '');
+  const dateString = uploadDateString(blockTimestamp);
   const byKey = balancesByKey(ownerBalances, isConsolidation);
 
   const tdhUpload: TDHUpload = tdh.map((tdh) => {
@@ -226,7 +236,8 @@ async function persistUpload(
   const { url, transactionId } = await uploadTdhCsvToArweave(
     csv,
     arweaveKey,
-    logger
+    logger,
+    options.onSigned
   );
   const cloudfrontUrl = `${CLOUDFRONT_LINK}/arweave/${transactionId}`;
 

@@ -1,28 +1,46 @@
-import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3 } from '@/s3.client';
 
 /** The two daily TDH exports: `uploads` and `uploads_consolidation`. */
 export type TdhUploadKind = 'wallets' | 'consolidated';
 
 /**
- * Durable records that a paid TDH export of a block was started, written
- * before the Arweave upload and never removed by the loop. With no
- * `uploads` row for the block, a marker means an earlier run may have paid
- * for an upload whose row it never wrote: no run uploads again, and an
- * operator checks instead.
+ * One export: its kind, the YYYYMMDD date its upload row is filed under (the
+ * row's key), and the block it exports.
+ */
+export interface TdhUploadRef {
+  kind: TdhUploadKind;
+  date: string;
+  block: number;
+}
+
+/**
+ * Durable records that a paid TDH export was started, written before the
+ * Arweave upload and never removed by the loop. A marker is keyed by kind
+ * and date, as the upload row is, so one date is paid for once whatever
+ * block a retry finds for it. With no upload row, a marker means an earlier
+ * run may have paid for an upload it never recorded: no run uploads again,
+ * and an operator checks instead.
  */
 export interface TdhUploadMarkers {
-  /** Whether a marker exists. Throws when the store cannot tell. */
-  exists(kind: TdhUploadKind, block: number): Promise<boolean>;
   /**
    * Creates the marker if none exists: true when this call created it,
    * false when one was already there. Throws when the store cannot tell.
    */
-  claim(kind: TdhUploadKind, block: number): Promise<boolean>;
+  claim(ref: TdhUploadRef): Promise<boolean>;
+  /**
+   * Writes the signed Arweave transaction id onto the claimed marker,
+   * before the transaction is posted. Throws when it cannot.
+   */
+  record(ref: TdhUploadRef, transactionId: string): Promise<void>;
   /** Notes the finished upload's URL on the marker, for audits. */
-  complete(kind: TdhUploadKind, block: number, url: string): Promise<void>;
+  complete(
+    ref: TdhUploadRef,
+    transactionId: string,
+    url: string
+  ): Promise<void>;
   /** Where the marker lives, for the operator's check. */
-  describe(kind: TdhUploadKind, block: number): string;
+  describe(ref: TdhUploadRef): string;
 }
 
 const PREFIX = 'tdh-upload-markers';
@@ -35,60 +53,44 @@ function statusOf(error: unknown): number | undefined {
   return record?.$metadata?.httpStatusCode;
 }
 
-function nameOf(error: unknown): string | undefined {
-  return error !== null && typeof error === 'object'
-    ? (error as { name?: string }).name
-    : undefined;
+/**
+ * The deployment's stage, the suffix of the Lambda's SENTRY_ENVIRONMENT
+ * (`tdhLoop_prod`, `populateHistoricConsolidatedTdh_staging`): markers of two
+ * stages sharing a bucket never meet, and two functions of one stage share
+ * them. `local` outside Lambda.
+ */
+export function markerStage(
+  sentryEnvironment = process.env.SENTRY_ENVIRONMENT
+): string {
+  const stage = (sentryEnvironment ?? '').split('_').pop() ?? '';
+  return /^[\w-]+$/.test(stage) ? stage : 'local';
 }
 
 /**
- * Markers as objects under `tdh-upload-markers/` in the bucket that already
- * mirrors the TDH CSVs (AWS_6529_IMAGES_BUCKET_NAME). A claim is an S3
- * conditional write (If-None-Match: *), so of two writers only one creates
- * the marker. Without the bucket there is no marker, and so no upload.
+ * Markers as objects under `tdh-upload-markers/<stage>/<kind>/<date>.json`
+ * in the bucket that already mirrors the TDH CSVs
+ * (AWS_6529_IMAGES_BUCKET_NAME). A claim is an S3 conditional write
+ * (If-None-Match: *), so of two writers only one creates the marker; it
+ * needs s3:PutObject only, no lookup. Without the bucket there is no
+ * marker, and so no upload.
  */
 export class S3TdhUploadMarkers implements TdhUploadMarkers {
   constructor(
     private readonly bucket: () => string | undefined = () =>
-      process.env.AWS_6529_IMAGES_BUCKET_NAME
+      process.env.AWS_6529_IMAGES_BUCKET_NAME,
+    private readonly stage: () => string = () => markerStage()
   ) {}
 
-  describe(kind: TdhUploadKind, block: number): string {
-    return `${PREFIX}/${kind}/${block}.json`;
+  describe(ref: TdhUploadRef): string {
+    return `${PREFIX}/${this.stage()}/${ref.kind}/${ref.date}.json`;
   }
 
-  async exists(kind: TdhUploadKind, block: number): Promise<boolean> {
+  async claim(ref: TdhUploadRef): Promise<boolean> {
     try {
-      await getS3().send(
-        new HeadObjectCommand({
-          Bucket: this.requireBucket(),
-          Key: this.describe(kind, block)
-        })
-      );
-      return true;
-    } catch (error) {
-      if (statusOf(error) === 404 || nameOf(error) === 'NotFound') {
-        return false;
-      }
-      throw error;
-    }
-  }
-
-  async claim(kind: TdhUploadKind, block: number): Promise<boolean> {
-    try {
-      await getS3().send(
-        new PutObjectCommand({
-          Bucket: this.requireBucket(),
-          Key: this.describe(kind, block),
-          Body: JSON.stringify({
-            kind,
-            block,
-            claimedAt: new Date().toISOString(),
-            service: process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local'
-          }),
-          ContentType: 'application/json',
-          IfNoneMatch: '*'
-        })
+      await this.put(
+        ref,
+        { claimedAt: new Date().toISOString() },
+        { IfNoneMatch: '*' }
       );
       return true;
     } catch (error) {
@@ -99,22 +101,42 @@ export class S3TdhUploadMarkers implements TdhUploadMarkers {
     }
   }
 
+  async record(ref: TdhUploadRef, transactionId: string): Promise<void> {
+    // The claim made this marker this run's own: overwriting it is safe.
+    await this.put(ref, {
+      transactionId,
+      signedAt: new Date().toISOString()
+    });
+  }
+
   async complete(
-    kind: TdhUploadKind,
-    block: number,
+    ref: TdhUploadRef,
+    transactionId: string,
     url: string
+  ): Promise<void> {
+    await this.put(ref, {
+      transactionId,
+      url,
+      completedAt: new Date().toISOString()
+    });
+  }
+
+  private async put(
+    ref: TdhUploadRef,
+    fields: Record<string, string>,
+    condition: { IfNoneMatch?: string } = {}
   ): Promise<void> {
     await getS3().send(
       new PutObjectCommand({
         Bucket: this.requireBucket(),
-        Key: this.describe(kind, block),
+        Key: this.describe(ref),
         Body: JSON.stringify({
-          kind,
-          block,
-          url,
-          completedAt: new Date().toISOString()
+          ...ref,
+          service: process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local',
+          ...fields
         }),
-        ContentType: 'application/json'
+        ContentType: 'application/json',
+        ...condition
       })
     );
   }

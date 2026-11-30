@@ -309,6 +309,34 @@ export class ExternalCollectionLiveTailService {
       return { events: 0, lastBlockProcessed: processedTo, rangeLimitedTo };
     }
 
+    try {
+      const events = await this.storeLiveEvents(
+        { partition, chain, contract },
+        rawLogs,
+        ctx,
+        clog
+      );
+      return { events, lastBlockProcessed: processedTo, rangeLimitedTo };
+    } catch (e) {
+      // A failure after the fetch keeps the window the fetch shrank to.
+      const failure = getLogsErrorCategory(e);
+      clog.error('Live events not stored', { category: failure, fromBlock });
+      return {
+        events: 0,
+        lastBlockProcessed: fromBlock - 1,
+        failure,
+        rangeLimitedTo
+      };
+    }
+  }
+
+  private async storeLiveEvents(
+    collection: { partition: string; chain: number; contract: string },
+    rawLogs: ethers.Log[],
+    ctx: RequestContext,
+    clog: Logger
+  ): Promise<number> {
+    const { partition, chain, contract } = collection;
     const events = await this.normalizeTransferLogs(contract, rawLogs);
     const now = Time.currentMillis();
 
@@ -399,11 +427,7 @@ export class ExternalCollectionLiveTailService {
       tokensUpdated: currentByToken.size
     });
 
-    return {
-      events: events.length,
-      lastBlockProcessed: processedTo,
-      rangeLimitedTo
-    };
+    return events.length;
   }
 
   public async liveTailCycle() {

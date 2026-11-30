@@ -146,6 +146,42 @@ describe('ExternalCollectionLiveTailService live tail windows', () => {
     ]);
   });
 
+  it('keeps a halved range when storing the events of that window fails', async () => {
+    const { service, getLogs, windows, advance } = setup();
+    const transferTopic =
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const word = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+    getLogs.mockRejectedValueOnce(rangeRefusal()).mockResolvedValueOnce([
+      {
+        topics: [transferTopic, word(1), word(2), word(3)],
+        data: '0x',
+        blockNumber: HEAD + 10,
+        index: 0,
+        transactionHash: '0x' + 'f'.repeat(64)
+      }
+    ]);
+    getLogs.mockResolvedValue([]);
+    // The block timestamp lookup fails while the events are stored.
+    const { getBlock } = (
+      service as unknown as {
+        rpc: { provider: { getBlock: jest.Mock } };
+      }
+    ).rpc.provider;
+    getBlock.mockRejectedValueOnce(
+      Object.assign(new Error('timeout'), { code: 'TIMEOUT' })
+    );
+
+    await service.liveTailCycle();
+    advance(RETRY_BASE_MS);
+    await service.liveTailCycle();
+
+    expect(windows()).toEqual([
+      [HEAD + 1, HEAD + 2000],
+      [HEAD + 1, HEAD + 1000],
+      [HEAD + 1, HEAD + 1000]
+    ]);
+  });
+
   it('moves a backing-off partition to the back of the order without asking for logs', async () => {
     const { service, repo, getLogs } = setup();
     getLogs.mockRejectedValue(

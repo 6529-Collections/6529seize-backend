@@ -13,11 +13,16 @@ import { ConsolidatedTDH, TDH } from '@/entities/ITDH';
 import { Logger } from '@/logging';
 import { sendPriorityAlert } from '@/priority-alerts.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
-import { uploadTDH, UploadTdhOptions } from '@/tdhLoop/tdh_upload';
+import {
+  uploadDateString,
+  uploadTDH,
+  UploadTdhOptions
+} from '@/tdhLoop/tdh_upload';
 import {
   S3TdhUploadMarkers,
   TdhUploadKind,
-  TdhUploadMarkers
+  TdhUploadMarkers,
+  TdhUploadRef
 } from '@/tdhLoop/tdh-upload-markers';
 
 export type { TdhUploadKind } from '@/tdhLoop/tdh-upload-markers';
@@ -38,6 +43,8 @@ export interface TdhUploadGuardStore {
   lastFullWriteBlock(): Promise<number | null>;
   /** The exports that already have a row for this block. */
   uploadedKinds(block: number): Promise<Set<TdhUploadKind>>;
+  /** The blocks whose export of this kind is filed under the date. */
+  uploadedBlocksOnDate(kind: TdhUploadKind, date: string): Promise<number[]>;
   walletRows(block: number): Promise<TDH[]>;
   consolidatedRows(block: number): Promise<ConsolidatedTDH[]>;
   /** How many consolidated rows carry this block now. */
@@ -62,6 +69,19 @@ export class TdhUploadGuardDb
     );
     const block = Number(row?.block ?? 0);
     return Number.isSafeInteger(block) && block > 0 ? block : null;
+  }
+
+  async uploadedBlocksOnDate(
+    kind: TdhUploadKind,
+    date: string
+  ): Promise<number[]> {
+    const table =
+      kind === 'wallets' ? UPLOADS_TABLE : CONSOLIDATED_UPLOADS_TABLE;
+    const rows = await this.db.execute<{ block: number | string }>(
+      `select block from ${table} where date = :date`,
+      { date }
+    );
+    return rows.map((row) => Number(row.block));
   }
 
   async uploadedKinds(block: number): Promise<Set<TdhUploadKind>> {
@@ -127,14 +147,16 @@ class TdhUploadMarkerHeld extends Error {
  * The TDH rows and their tdh_blocks row commit before the two uploads. An
  * upload that then fails used to be lost: a retry either saw the day as done
  * and skipped it, or computed the day again and paid for both uploads again.
- * Now an export is uploaded only when, checked right before the paid call:
+ * Now an export is uploaded only when:
  * - its `uploads` / `uploads_consolidation` row for the block is missing;
- * - and no upload marker (tdh-upload-markers.ts) exists for it, and this run
- *   creates one with a conditional write right before the Arweave call.
+ * - no row of that kind is filed under the export's date for another block;
+ * - and this run creates its upload marker (tdh-upload-markers.ts) with a
+ *   conditional write right before the Arweave call. The signed transaction
+ *   id goes onto the marker before the transaction is posted.
  * A marker without a row means an earlier run started a paid upload and did
  * not record it: it may have been paid. No run uploads it again; the guard
- * alerts for an operator to check instead. A failure before the paid call
- * (balances, CSV, key) leaves no marker, so the next run retries it.
+ * alerts for an operator to check the id instead. A failure before the paid
+ * call (balances, CSV, key) leaves no marker, so the next run retries it.
  */
 export class TdhUploadGuard {
   private readonly logger = Logger.get('TDH_UPLOAD_GUARD');
@@ -163,6 +185,26 @@ export class TdhUploadGuard {
       );
       await this.alert(error);
     }
+  }
+
+  /**
+   * populateHistoricConsolidatedTdh's consolidated export of a past block,
+   * under the same gate: never a block or date that already has its upload,
+   * never without its marker.
+   */
+  async uploadHistoricConsolidated(
+    block: number,
+    blockTimestamp: Date,
+    consolidated: ConsolidatedTDH[]
+  ): Promise<void> {
+    await this.uploadOnce(
+      'HISTORIC',
+      'consolidated',
+      block,
+      blockTimestamp,
+      consolidated,
+      false
+    );
   }
 
   /** After a run computed and committed `block`: its exports, each once. */
@@ -250,19 +292,26 @@ export class TdhUploadGuard {
   }
 
   private async uploadOnce(
-    stage: 'LOOP START' | 'AFTER COMPUTE',
+    stage: 'LOOP START' | 'AFTER COMPUTE' | 'HISTORIC',
     kind: TdhUploadKind,
     block: number,
     blockTimestamp: Date,
-    rows: TDH[] | ConsolidatedTDH[]
+    rows: TDH[] | ConsolidatedTDH[],
+    useOwnerBalances = true
   ): Promise<void> {
     const prefix = `[TDH UPLOAD GUARD] [${stage}] [BLOCK ${block}] [${kind.toUpperCase()}]`;
     if ((await this.store.uploadedKinds(block)).has(kind)) {
       this.logger.warn(`${prefix} [ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`);
       return;
     }
-    if (await this.markers.exists(kind, block)) {
-      await this.reportUnrecordedUpload(prefix, kind, block);
+    // The upload row's key is its date: an export of another block filed
+    // under the same date (a different midnight block on a retry) would be
+    // a second paid upload of that day.
+    const date = uploadDateString(blockTimestamp);
+    const ref: TdhUploadRef = { kind, block, date };
+    const sameDate = await this.store.uploadedBlocksOnDate(kind, date);
+    if (sameDate.length) {
+      await this.reportSameDateUpload(prefix, kind, block, date, sameDate);
       return;
     }
     const message = `${prefix} [NO UPLOAD ROW] [UPLOADING ${rows.length} ROWS]`;
@@ -272,31 +321,40 @@ export class TdhUploadGuard {
       this.logger.info(message);
     }
     let url: string;
+    let transactionId = '';
     try {
       url = await this.upload(
         block,
         blockTimestamp,
         rows,
         kind === 'consolidated',
-        true,
+        useOwnerBalances,
         {
+          // The claim is the gate: a conditional write, so an existing
+          // marker (412) or a concurrent claim (409) holds the export.
           beforePaidUpload: async () => {
-            if (!(await this.markers.claim(kind, block))) {
+            if (!(await this.markers.claim(ref))) {
               throw new TdhUploadMarkerHeld();
             }
+          },
+          // On the marker before the header is posted, so a run killed
+          // later leaves the id to check on a gateway.
+          onSigned: async (id) => {
+            transactionId = id;
+            await this.markers.record(ref, id);
           }
         }
       );
     } catch (error) {
       if (error instanceof TdhUploadMarkerHeld) {
-        await this.reportUnrecordedUpload(prefix, kind, block);
+        await this.reportUnrecordedUpload(prefix, ref);
         return;
       }
       throw error;
     }
     this.logger.info(`${prefix} [UPLOADED]`);
     try {
-      await this.markers.complete(kind, block, url);
+      await this.markers.complete(ref, transactionId, url);
     } catch (error) {
       // The row is the record; the marker's URL is for audits only.
       this.logger.warn(`${prefix} [MARKER URL NOT WRITTEN]`, error);
@@ -309,19 +367,39 @@ export class TdhUploadGuard {
    */
   private async reportUnrecordedUpload(
     prefix: string,
-    kind: TdhUploadKind,
-    block: number
+    ref: TdhUploadRef
   ): Promise<void> {
-    const marker = this.markers.describe(kind, block);
+    const { kind, block } = ref;
+    const marker = this.markers.describe(ref);
     this.logger.error(
       `${prefix} [UPLOAD MARKER WITHOUT UPLOAD ROW] [NOT UPLOADING AGAIN] [MANUAL CHECK] [MARKER ${marker}]`
     );
     await this.alert(
       new Error(
         `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
-          `Find the run's [ARWEAVE UPLOAD COMPLETE] [TX ...] log line: if the transaction exists, write its upload row. ` +
-          `If no transaction was posted and block ${block} is still the newest TDH block, delete the marker ${marker}: the next run uploads it once. ` +
-          `For an older block no run uploads it again: keep the marker and see docs/deployment.md (TDH export uploads).`
+          `Read the transaction id in the marker ${marker} (also logged as [ARWEAVE TX SIGNED] [TX ...]) and check GET /tx/<id>/status on an Arweave gateway. ` +
+          `200 or 202: it is (or will be) paid; write its upload row with https://ardrive.net/<id>. ` +
+          `404 at least two hours after the run, or no id in the marker: nothing was paid; if block ${block} is still the newest TDH block, delete the marker and the next run uploads it once. ` +
+          `For an older block no run uploads it again: see docs/deployment.md (TDH export uploads).`
+      )
+    );
+  }
+
+  /** An export of another block already holds this date: not paid again. */
+  private async reportSameDateUpload(
+    prefix: string,
+    kind: TdhUploadKind,
+    block: number,
+    date: string,
+    blocks: number[]
+  ): Promise<void> {
+    this.logger.error(
+      `${prefix} [DATE ${date} ALREADY UPLOADED AT BLOCK ${blocks.join(', ')}] [NOT UPLOADING] [MANUAL CHECK]`
+    );
+    await this.alert(
+      new Error(
+        `TDH ${kind} export of block ${block} is not uploaded: its date ${date} already has an upload of block ${blocks.join(', ')}. ` +
+          `Check which block is that day's midnight block before replacing anything.`
       )
     );
   }
