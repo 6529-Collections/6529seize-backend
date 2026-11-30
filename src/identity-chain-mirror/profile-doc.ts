@@ -304,7 +304,7 @@ export function toProfileDocFields(
   fields: Record<string, string>,
   problems: string[] = [],
   checks: DocChecks = EVERY_CHECK,
-  tally: ProfileDocTally = { biosTooLong: 0 }
+  tally?: ProfileDocTally
 ): ProfileDocFields {
   const fit = (
     name: string,
@@ -335,6 +335,7 @@ export function toProfileDocFields(
       // A bio over its column is the one value a person paid for that the
       // mirror can't hold: counted, beside its problem.
       if (
+        tally &&
         group === 'GENERAL' &&
         type === 'BIO' &&
         value.length > PROFILE_DOC_WIDTHS.text
