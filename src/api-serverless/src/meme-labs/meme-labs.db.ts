@@ -224,6 +224,8 @@ export async function fetchMemeLabs(query: MemeLabsQuery) {
     params[parameter] = id;
   });
 
+  // Stats has one row per card ID because ExtendedDataBase.id is its primary
+  // key. Sharing this join keeps both queries aligned when filtering by collection.
   const joins =
     query.include_stats || query.collection
       ? `LEFT JOIN ${LAB_EXTENDED_DATA_TABLE} stats ON stats.id = nft.id`
