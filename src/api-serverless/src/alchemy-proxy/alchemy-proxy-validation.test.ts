@@ -60,6 +60,23 @@ describe('tokenMetadataCacheKey', () => {
     expect(tokenMetadataCacheKey(undefined)).toBeNull();
   });
 
+  it('does not split the cache by address casing', () => {
+    const checksummed = '0x52908400098527886E0F7030069857D2E4169EE7';
+    const key = (body: object) =>
+      tokenMetadataCacheKey(tokenMetadataRequestSchema.validate(body).value);
+    expect(key({ address: checksummed.toLowerCase(), tokenIds: ['1'] })).toBe(
+      key({ address: checksummed, tokenIds: ['1'] })
+    );
+    expect(
+      key({ tokens: [{ contract: checksummed.toLowerCase(), tokenId: '1' }] })
+    ).toBe(key({ tokens: [{ contract: checksummed, tokenId: '1' }] }));
+    expect(
+      tokenMetadataRequestSchema.validate({
+        tokens: [{ contract: checksummed.toLowerCase(), tokenId: '1' }]
+      }).value?.tokens?.[0].contract
+    ).toBe(checksummed);
+  });
+
   it('does not split the cache by chain name', () => {
     const key = (chain: string) =>
       tokenMetadataCacheKey({ address: ADDRESS, tokenIds: ['1'], chain });

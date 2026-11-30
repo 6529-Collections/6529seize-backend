@@ -159,11 +159,86 @@ describe('RememeProviderLookups', () => {
     await expect(nft).rejects.toThrow(REMEME_LOOKUP_BUDGET_EXCEEDED);
     expect(signals).toEqual([controller.signal, controller.signal]);
 
-    // Nothing new reaches the provider once the budget is spent.
+    // Nothing new reaches Redis or the provider once the budget is spent.
+    jest.mocked(redisGet).mockClear();
     await expect(lookups.nftMetadata(CONTRACT, '8')).rejects.toThrow(
       REMEME_LOOKUP_BUDGET_EXCEEDED
     );
+    expect(redisGet).not.toHaveBeenCalled();
     expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
     expect(redisSetJson).not.toHaveBeenCalled();
+  });
+
+  it('cuts a hung cache read off at the total budget', async () => {
+    const controller = new AbortController();
+    jest.mocked(redisGet).mockReturnValue(new Promise(() => undefined));
+    const lookups = new RememeProviderLookups({ signal: controller.signal });
+
+    const nft = lookups.nftMetadata(CONTRACT, '7');
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+
+    await expect(nft).rejects.toThrow(REMEME_LOOKUP_BUDGET_EXCEEDED);
+    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+  });
+
+  it('counts both budgets from the request arrival', async () => {
+    const now = 1_000_000;
+    const lateForProvider = new RememeProviderLookups({
+      now: () => now,
+      startedAt: now - REMEME_LOOKUP_START_BUDGET_MS - 1
+    });
+    await expect(lateForProvider.nftMetadata(CONTRACT, '1')).rejects.toThrow(
+      REMEME_LOOKUP_BUDGET_EXCEEDED
+    );
+    expect(redisGet).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+
+    const pastTotal = new RememeProviderLookups({
+      now: () => now,
+      startedAt: now - REMEME_LOOKUP_TOTAL_BUDGET_MS
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await expect(pastTotal.nftMetadata(CONTRACT, '1')).rejects.toThrow(
+      REMEME_LOOKUP_BUDGET_EXCEEDED
+    );
+    expect(redisGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes on request: skips the cached answer and replaces it', async () => {
+    jest.mocked(redisGet).mockResolvedValue({ tokenId: '7', stale: true });
+
+    const nft = await new RememeProviderLookups().nftMetadata(CONTRACT, '7', {
+      refresh: true
+    });
+
+    expect(nft).toEqual({ tokenId: '7', raw: { metadata: {} } });
+    expect(redisGet).not.toHaveBeenCalled();
+    expect(mockGetNftMetadata).toHaveBeenCalledWith(
+      CONTRACT,
+      '7',
+      { refreshCache: true },
+      { signal: expect.any(AbortSignal) }
+    );
+    expect(redisSetJson).toHaveBeenCalledWith(
+      rememeNftCacheKey(CONTRACT, '7'),
+      nft,
+      REMEME_LOOKUP_CACHE_TTL
+    );
+  });
+});
+
+describe('rememe lookup cache keys', () => {
+  it('take only a validated address and a canonical decimal token id', () => {
+    expect(rememeNftCacheKey(CONTRACT, '12')).toBe(
+      `rememe-lookup:nft:${CONTRACT.toLowerCase()}:12`
+    );
+    for (const tokenId of ['01', '0x1', '1:2', '', '-1']) {
+      expect(() => rememeNftCacheKey(CONTRACT, tokenId)).toThrow();
+    }
+    for (const contract of ['memes.eth', `${CONTRACT}:1`, '0x12']) {
+      expect(() => rememeNftCacheKey(contract, '1')).toThrow();
+      expect(() => rememeContractCacheKey(contract)).toThrow();
+    }
   });
 });

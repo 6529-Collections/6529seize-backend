@@ -28,6 +28,15 @@ const logger = Logger.get('ALCHEMY_PROXY');
 const VALIDATED_TOKEN_METADATA = 'validatedTokenMetadataRequest';
 const VALIDATED_CONTRACT_LOOKUP = 'validatedContractLookup';
 const VALIDATED_OWNER_NFTS_LOOKUP = 'validatedOwnerNftsLookup';
+/**
+ * Each proxied provider call, retries and Retry-After waits included, is
+ * cancelled after this long, well within the API's 30-second limit.
+ */
+export const ALCHEMY_PROXY_LOOKUP_BUDGET_MS = 15_000;
+
+function proxyLookupBudget() {
+  return { signal: AbortSignal.timeout(ALCHEMY_PROXY_LOOKUP_BUDGET_MS) };
+}
 
 // Legacy proxy routes live outside /api; the generated router mounts inside it.
 router.post('/contracts', (req, res, next) => {
@@ -105,7 +114,10 @@ router.get(
     const { network, address } = validatedContractLookup(res);
     try {
       const alchemy = getAlchemyInstance(network);
-      const result = await alchemy.nft.getContractMetadata(address);
+      const result = await alchemy.nft.getContractMetadata(
+        address,
+        proxyLookupBudget()
+      );
       return res.json({ ...result, _checksum: address });
     } catch (error: unknown) {
       if (providerStatus(error) === 404) {
@@ -146,10 +158,11 @@ router.get(
     const { network, contract, owner, pageKey } = validatedOwnerNftsLookup(res);
     try {
       const alchemy = getAlchemyInstance(network);
-      const result = await alchemy.nft.getNftsForOwner(owner, {
-        contractAddresses: [contract],
-        pageKey
-      });
+      const result = await alchemy.nft.getNftsForOwner(
+        owner,
+        { contractAddresses: [contract], pageKey },
+        proxyLookupBudget()
+      );
       return res.json(result);
     } catch (error: unknown) {
       return providerFailure(res, 'NFTs for owner', error);
@@ -225,7 +238,10 @@ router.post(
     try {
       const network = resolveChainNetwork(chain);
       const alchemy = getAlchemyInstance(network);
-      const batchResult = await alchemy.nft.getNftMetadataBatch(tokensToFetch);
+      const batchResult = await alchemy.nft.getNftMetadataBatch(
+        tokensToFetch,
+        proxyLookupBudget()
+      );
       return res.json({ tokens: batchResult.nfts });
     } catch (error: unknown) {
       return providerFailure(res, 'token metadata', error);
