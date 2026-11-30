@@ -1,5 +1,6 @@
 import * as Joi from 'joi';
 import { getAcceptedMediaOrigins, getUserMediaOrigin } from '@/constants';
+import { isMediaHostUrl } from '@/api/profiles/profile-picture-url';
 
 /**
  * The checks POST /profiles applies to a profile's banners and website. The
@@ -22,12 +23,13 @@ export function isMediaHostBannerUrl(value: string): boolean {
 
 /**
  * Whether a banner value is safe to show whatever its form: a hex colour,
- * or a URL on an accepted media host. The banner check below asks more of
- * a new value (six digits, an image file, the pair); this is the part that
- * keeps other hosts and other kinds of value out.
+ * or a URL on an accepted media host, checked exactly (`isMediaHostUrl`:
+ * scheme and host, no userinfo, port or whitespace). The banner check below
+ * asks more of a new value (six digits, an image file, the pair); this is
+ * the part that keeps other hosts and other kinds of value out.
  */
 export function isSafeProfileBannerValue(value: string): boolean {
-  return CSS_HEX_COLOR_REGEX.test(value) || isMediaHostBannerUrl(value);
+  return CSS_HEX_COLOR_REGEX.test(value) || isMediaHostUrl(value);
 }
 
 /** A hex colour, or an image on an accepted media host. */
@@ -58,9 +60,13 @@ export const ProfileBanner2Schema = Joi.string().optional().allow(null);
 
 const WEBSITE_MESSAGE = `Please enter a valid website link, starting with 'http://' or 'https://'.`;
 
-/** An http or https link; no other scheme. */
+/**
+ * An http or https link, the scheme in any case (as URLs read it); no other
+ * scheme. Joi anchors a scheme pattern and drops its flags, hence the
+ * letter classes.
+ */
 export const ProfileWebsiteSchema = Joi.string()
-  .uri({ scheme: ['http', 'https'] })
+  .uri({ scheme: [/[hH][tT][tT][pP][sS]?/] })
   .optional()
   .messages({
     'string.uri': WEBSITE_MESSAGE,

@@ -13,14 +13,22 @@ describe('ProfileWebsiteSchema', () => {
     'https://example.org',
     'https://example.org/alice?tab=1#top',
     'http://example.org',
-    'http://localhost:8080/x'
-  ])('takes %s', (website) => {
+    'http://localhost:8080/x',
+    'HTTPS://example.org',
+    'Https://example.org/alice',
+    'hTtP://example.org',
+    'HTTP://EXAMPLE.ORG'
+  ])('takes %s, its scheme in any case', (website) => {
     expect(ProfileWebsiteSchema.validate(website).error).toBeUndefined();
   });
 
   it.each([
     'javascript:alert(1)',
     'JavaScript:alert(1)',
+    'JAVASCRIPT:alert(1)',
+    'httpsx://example.org',
+    'xhttps://example.org',
+    'HTTPX://example.org',
     'data:text/html,<script>alert(1)</script>',
     'mailto:alice@example.org',
     'vbscript:msgbox',
@@ -81,14 +89,33 @@ describe('banner checks', () => {
     }
   });
 
-  it('keeps every banner pair the API takes within what is safe', () => {
+  it('refuses as unsafe a media host URL with whitespace, a port or userinfo, which the prefix check takes', () => {
+    for (const value of [
+      `${CLOUDFRONT_LINK}/a b.png`,
+      `${CLOUDFRONT_LINK}/a.png) url(x.png`
+    ]) {
+      expect(
+        ProfileBannersSchema.validate({ banner_1: value }).error
+      ).toBeUndefined();
+      expect(isSafeProfileBannerValue(value)).toBe(false);
+    }
+    expect(isSafeProfileBannerValue(`${CLOUDFRONT_LINK}:8443/b.png`)).toBe(
+      false
+    );
+  });
+
+  it('keeps every banner pair the API takes without whitespace within what is safe', () => {
     const hex6 = fc
       .hexaString({ minLength: 6, maxLength: 6 })
       .map((it) => `#${it}`);
+    const path = fc.stringOf(fc.constantFrom(...'abcXYZ019-_./%~'.split('')), {
+      minLength: 1,
+      maxLength: 20
+    });
     const value = fc.oneof(
       hex6,
       fc.string(),
-      fc.string().map((it) => `${CLOUDFRONT_LINK}/${it}.png`)
+      path.map((it) => `${CLOUDFRONT_LINK}/${it}.png`)
     );
     fc.assert(
       fc.property(fc.option(value), fc.option(value), (banner1, banner2) => {

@@ -461,8 +461,9 @@ function isHttpUrl(value: string): boolean {
 
 /**
  * Checks that a link-like statement (a social media, NFT account or
- * verification post statement, or a WEBSITE or LINK one) is an http or https
- * URL without credentials. Any other statement is text and passes.
+ * verification post statement, or a WEBSITE or LINK one, in any case) is an
+ * http or https URL without credentials, its scheme in any case. Any other
+ * statement is text and passes.
  */
 export function validateCicStatementLink(
   statement: Pick<
@@ -472,7 +473,7 @@ export function validateCicStatementLink(
 ): void {
   if (
     (URL_STATEMENT_GROUPS.has(statement.statement_group) ||
-      URL_STATEMENT_TYPES.has(statement.statement_type)) &&
+      URL_STATEMENT_TYPES.has(statement.statement_type.toUpperCase())) &&
     !isHttpUrl(statement.statement_value)
   ) {
     throw new BadRequestException(

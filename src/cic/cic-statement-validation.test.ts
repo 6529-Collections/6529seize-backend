@@ -283,7 +283,13 @@ describe('validateCicStatementLink', () => {
       });
 
   it.each(LINKS)('takes an http or https %s %s link', (group, type) => {
-    for (const value of ['https://example.org/a', 'http://example.org']) {
+    for (const value of [
+      'https://example.org/a',
+      'http://example.org',
+      'HTTPS://example.org',
+      'Https://example.org/a',
+      'hTtP://example.org'
+    ]) {
       expect(check(group, type, value)).not.toThrow();
     }
   });
@@ -291,14 +297,28 @@ describe('validateCicStatementLink', () => {
   it.each(LINKS)('refuses any other scheme as a %s %s', (group, type) => {
     for (const value of [
       'javascript:alert(1)',
+      'JavaScript:alert(1)',
       'data:text/html,hi',
+      'DATA:text/html,hi',
       'mailto:alice@example.org',
       'vbscript:msgbox',
+      'httpsx://example.org',
       'file:///etc/passwd',
       'https://user:pass@example.org',
       'not a link'
     ]) {
       expect(check(group, type, value)).toThrow(BadRequestException);
+    }
+  });
+
+  it('reads WEBSITE and LINK types in any case', () => {
+    for (const type of ['website', 'Website', 'link', 'Link']) {
+      expect(
+        check(CicStatementGroup.CONTACT, type, 'javascript:alert(1)')
+      ).toThrow(BadRequestException);
+      expect(
+        check(CicStatementGroup.CONTACT, type, 'https://example.org')
+      ).not.toThrow();
     }
   });
 

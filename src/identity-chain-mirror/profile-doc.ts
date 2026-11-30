@@ -429,42 +429,49 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   cms: null
 };
 
-/** The identity import's heights, as `GET /v1/membership` gives them. */
-export interface IdentityImportHeights {
-  /** Its first block; null when the gateway doesn't say. */
-  readonly start: number | null;
-  /** The block it completed in; null while it runs (or unsaid). */
-  readonly done: number | null;
+/** A height or version as the gateway writes it: a number, or its digits. */
+function strictInteger(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string' && /^\d{1,15}$/.test(value)) {
+    return Number(value);
+  }
+  return null;
 }
 
 /**
  * Whether an identity's profile document is the one the identity import
- * wrote, from the chain alone, so every run and the rebuilder decide alike.
- * The import writes each Profile record at version 1, a JSON number (PROFILE_REPLACE then
- * counts up from it); identity operations are refused while the import
- * runs, so a version 1 written from its first block through the block it
- * completed in is the import's. In that last block the import's units run
- * before the block's transactions, so a person's own version 1 there (an
- * IDENTITY_CREATE with a document, or a first PROFILE_REPLACE where the
- * import wrote none) is taken as the import's too: it then gets the SAFETY
- * checks only. Nothing else about the identity is read (the gateway can
- * leave out an imported identity's legacy id). With either of the import's
- * heights unknown no document is the import's: every check applies.
+ * wrote, from the chain alone, so every run and the rebuilder decide alike:
+ * its Profile record is version 1 (the number, or the string "1") and was
+ * written at or below the import's done height. No identity existed before
+ * the import, identity operations are refused while it runs, and
+ * PROFILE_REPLACE counts the version up from 1, so below the done height
+ * only the import writes version 1 records. The import's start height is
+ * not read: a gateway can leave it out, or report a later one after a
+ * restart from a checkpoint, and it bounds nothing more.
+ *
+ * In the block the import completed in, its units run before that block's
+ * transactions, and a person's own version 1 there (an IDENTITY_CREATE with
+ * a document, or a first PROFILE_REPLACE where the import wrote none) is
+ * taken as the import's too, without asking the gateway for the import's
+ * document list (the profile site follower does ask): the SAFETY checks
+ * still apply to it, only the FORMAT checks are skipped. The caller decides
+ * what to do while the done height is unknown (`done` null): this says no.
  */
 export function isImportedProfileDoc(
   identity: Pick<ChainIdentity, 'profile'>,
-  heights: IdentityImportHeights | null
+  done: number | null
 ): boolean {
-  const profile = identity.profile;
-  const start = heights?.start ?? null;
-  const done = heights?.done ?? null;
-  if (!profile || start === null || done === null) return false;
-  const height = Number(profile.updatedHeight);
+  const profile = identity.profile as {
+    readonly version?: unknown;
+    readonly updatedHeight?: unknown;
+  } | null;
+  if (!profile || done === null) return false;
+  const height = strictInteger(profile.updatedHeight);
   return (
-    typeof profile.version === 'number' &&
-    profile.version === 1 &&
-    Number.isSafeInteger(height) &&
-    height >= start &&
+    (profile.version === 1 || profile.version === '1') &&
+    height !== null &&
     height <= done
   );
 }

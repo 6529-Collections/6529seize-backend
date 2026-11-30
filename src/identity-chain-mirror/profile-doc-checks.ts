@@ -34,8 +34,9 @@ import type { ProfileDocStatement } from './profile-doc';
  * - avatar: `isAllowlistedProfilePictureUrl` (an image on the media host,
  *   checked exactly, or an ipfs:// link);
  * - banners, each: `isSafeProfileBannerValue` (a hex colour, or a URL on the
- *   media host);
- * - website: `ProfileWebsiteSchema` (an http or https link);
+ *   media host, checked exactly);
+ * - website: `ProfileWebsiteSchema` (an http or https link, the scheme in
+ *   any case);
  * - statements: `validateCicStatementLink` (a link-like statement is an
  *   http or https link).
  *

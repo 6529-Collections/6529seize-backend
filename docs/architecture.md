@@ -1076,9 +1076,10 @@ of two kinds:
 
 - SAFETY, for every document, the import's included: the avatar an image
   on the media host (checked exactly) or an ipfs:// link; each banner a hex
-  colour or a URL on the media host; the website, and every link-like
-  statement (social media, NFT account and verification post statements,
-  WEBSITE and LINK), an http or https link.
+  colour or a URL on the media host (checked exactly); the website, and
+  every link-like statement (social media, NFT account and verification
+  post statements, WEBSITE and LINK in any case), an http or https link,
+  its scheme in any case.
 - FORMAT, for documents written after the import only: the rest of what
   the API asks of a new value. The avatar's ipfs form, the banner pair
   (six-digit colours or one image file; the pair if the API takes it, else
@@ -1089,13 +1090,19 @@ of two kinds:
   are written.
 
 A document is the import's (`isImportedProfileDoc`, from the chain alone)
-when its Profile record is version 1 and was written from the import's
-start height through its done height (`GET /v1/membership`, read every
-run): identity operations are refused while the import runs, and
-PROFILE_REPLACE counts the version up from 1. In the block the import
-completed in, its units run before that block's transactions, so a
-person's own version 1 there is taken as the import's too and gets the
-SAFETY checks only. 6529.io's API keeps its stored values as they are; the
+when its Profile record is version 1 (the number, or the string "1") and
+was written at or below the import's done height (`GET /v1/membership`,
+read every run): no identity existed before the import, identity
+operations are refused while it runs, and PROFILE_REPLACE counts the
+version up from 1. The start height isn't read (a gateway can leave it
+out, or report a later one after a restart from a checkpoint). In the
+block the import completed in, its units run before that block's
+transactions; a person's own version 1 there is taken as the import's
+too, without reading the import's document list as the profile site
+follower does, and gets the SAFETY checks only. While the gateway gives
+no done height, no profile document is applied: the profile columns and
+statements stay as they are, the run logs an error and notes it once in
+`docProblems`, and a later run applies them. 6529.io's API keeps its stored values as they are; the
 import's documents are those values, so only what SAFETY refuses is left
 out of them. The media host comes from `FILE_SERVER_URL` and the avatar's
 ipfs form from `PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the

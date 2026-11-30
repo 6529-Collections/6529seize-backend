@@ -62,7 +62,6 @@ export { covers, isInactive };
 import { toDelegationRow } from './delegation-rows';
 import {
   decodeProfileDoc,
-  IdentityImportHeights,
   isImportedProfileDoc,
   ProfileDocFields,
   toProfileDocFields
@@ -465,10 +464,13 @@ export class IdentityChainMirror {
   /** The lowest chain height that day was seen at in this run. */
   private seenTdhDayHeight: number | null = null;
   /**
-   * The identity import's heights, read at the start of each run: which
-   * profile documents are the import's (`isImportedProfileDoc`).
+   * The identity import's done height, read at the start of each run: which
+   * profile documents are the import's (`isImportedProfileDoc`). Null when
+   * the gateway leaves it out: documents are then not applied that run.
    */
-  private importHeights: IdentityImportHeights | null = null;
+  private importDone: number | null = null;
+  /** Whether this run has already reported documents held back. */
+  private docsHeldBack = false;
   /** When the current pin was taken. */
   private pinnedAt = 0;
   /**
@@ -642,13 +644,11 @@ export class IdentityChainMirror {
       report.skipped = 'import_not_complete';
       return;
     }
-    this.importHeights = {
-      start: numberOrNull(importState.startHeight),
-      done: numberOrNull(importState.doneHeight)
-    };
+    this.importDone = numberOrNull(importState.doneHeight);
+    this.docsHeldBack = false;
     this.ids.setImportHeights(
-      this.importHeights.start,
-      this.importHeights.done
+      numberOrNull(importState.startHeight),
+      this.importDone
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
@@ -1772,12 +1772,32 @@ export class IdentityChainMirror {
     return this.identities.get(key) ?? null;
   }
 
+  /**
+   * The identity's profile document, checked; null: it has none; undefined:
+   * leave the profile columns and statements as they are (the document
+   * can't be read, or can't be classed this run).
+   */
   private async docOf(
     identity: ChainIdentity,
     report: MirrorRunReport
   ): Promise<ProfileDocFields | null | undefined> {
     const cid = identity.profile?.docCid;
     if (!cid) return null;
+    if (this.importDone === null) {
+      // Which checks a document gets depends on the import's done height.
+      // Without it no document is applied: the rows stay as they are, and
+      // a later run (a full sync at the latest) applies them.
+      if (!this.docsHeldBack) {
+        this.docsHeldBack = true;
+        logger.error(
+          `[PROFILE DOCUMENTS NOT APPLIED] [THE IMPORT'S DONE HEIGHT IS UNKNOWN]`
+        );
+        report.docProblems.push(
+          "profile documents not applied this run: the import's done height is unknown"
+        );
+      }
+      return undefined;
+    }
     try {
       const bytes = await this.gateway.getProfileDoc(cid);
       if (!bytes) {
@@ -1788,7 +1808,7 @@ export class IdentityChainMirror {
       }
       const problems: string[] = [];
       const fields = toProfileDocFields(decodeProfileDoc(bytes), problems, {
-        imported: isImportedProfileDoc(identity, this.importHeights)
+        imported: isImportedProfileDoc(identity, this.importDone)
       });
       problems.forEach((it) =>
         report.docProblems.push(`${identity.principalId}: ${it}`)

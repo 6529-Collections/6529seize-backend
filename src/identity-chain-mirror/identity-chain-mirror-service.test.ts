@@ -4789,6 +4789,7 @@ describe('IdentityChainMirror', () => {
 
   it("writes an identity whose document has values 6529.io can't hold, naming them", async () => {
     const { mirror, db, chain, alice, gateway } = world();
+    chain.importDone = 10;
     chain.identities.set(alice.principalId, {
       ...alice,
       profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
@@ -4827,6 +4828,7 @@ describe('IdentityChainMirror', () => {
     );
     const runOnce = async () => {
       const { mirror, db, chain, alice, gateway } = world();
+      chain.importDone = 10;
       chain.identities.set(alice.principalId, {
         ...alice,
         profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
@@ -4889,10 +4891,17 @@ describe('IdentityChainMirror', () => {
         }
       })
     );
-    const runAt = async (version: number, updatedHeight: number) => {
+    const runAt = async (
+      version: number | string,
+      updatedHeight: number,
+      heights: { start: number | null; done: number | null } = {
+        start: 1,
+        done: 60
+      }
+    ) => {
       const { mirror, db, chain, alice, gateway } = world();
-      chain.importStart = 1;
-      chain.importDone = 60;
+      chain.importStart = heights.start;
+      chain.importDone = heights.done;
       chain.identities.set(alice.principalId, {
         ...alice,
         profile: { version, docCid: 'b-doc', updatedHeight } as never
@@ -4925,6 +4934,10 @@ describe('IdentityChainMirror', () => {
     expect(types(imported)).toEqual(['FAX', 'X']);
     expect(imported.docProblems).toEqual([expect.stringContaining('website')]);
     expect(await runAt(1, 50)).toEqual(imported);
+    // The same with the start height left out (a gateway may), or with the
+    // version written as the string "1".
+    expect(await runAt(1, 50, { start: null, done: 60 })).toEqual(imported);
+    expect(await runAt('1', 50)).toEqual(imported);
 
     // A later version, or one written after the import: every check.
     for (const [version, height] of [
@@ -4937,6 +4950,18 @@ describe('IdentityChainMirror', () => {
       expect(edit.docProblems).toHaveLength(3);
       expect(await runAt(version, height)).toEqual(edit);
     }
+
+    // With the done height unknown, no document is applied: the profile
+    // keeps what it had, and the run says so once.
+    const held = await runAt(1, 50, { start: 1, done: null });
+    const seeded = world().db.profiles.get(ALICE_PROFILE);
+    expect(held.profile?.banner_1).toBe(seeded?.banner_1 ?? null);
+    expect(held.profile?.website).toBe(seeded?.website ?? null);
+    expect(held.profile?.banner_1).not.toBe('#123');
+    expect(held.statements).toEqual([null]);
+    expect(held.docProblems).toEqual([
+      expect.stringContaining("the import's done height is unknown")
+    ]);
   });
 
   it('tries again the keys behind ones that keep failing', async () => {

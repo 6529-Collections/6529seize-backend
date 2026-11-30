@@ -700,6 +700,38 @@ describe('documents the import wrote: SAFETY checks only', () => {
     expect(problems[0].startsWith(`${key}: `)).toBe(true);
   });
 
+  it('keeps an http(s) website or link whatever the case of its scheme', () => {
+    const doc = {
+      ...VALID,
+      website: 'Https://Example.org/alice',
+      'statement.CONTACT.WEBSITE.0': 'HTTPS://example.org'
+    };
+    const imported = mapped(doc, IMPORTED);
+    expect(imported.problems).toEqual([]);
+    expect(imported.fields.website).toBe('Https://Example.org/alice');
+    expect(imported.fields.statements.map((it) => it.value)).toContain(
+      'HTTPS://example.org'
+    );
+    // A new edit: the website too; the WEBSITE statement's own value rule
+    // (FORMAT, as the API has it) still wants a lower-case scheme.
+    const edit = mapped(doc, NEW_EDIT);
+    expect(edit.fields.website).toBe('Https://Example.org/alice');
+    expect(edit.problems).toEqual([
+      expect.stringMatching(/^statement\.CONTACT\.WEBSITE\.0: /)
+    ]);
+  });
+
+  it('checks a link statement whose type is written in lower case', () => {
+    const key = 'statement.CONTACT.website.0';
+    const { fields, problems } = mapped(
+      { ...VALID, [key]: 'javascript:alert(1)' },
+      IMPORTED
+    );
+    expect(fields).toEqual(VALID_FIELDS);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].startsWith(`${key}: `)).toBe(true);
+  });
+
   it('keeps text statements whatever their text', () => {
     const { fields, problems } = mapped(
       { ...VALID, 'statement.CONTACT.DISCORD.9': 'javascript:alert(1)' },
@@ -737,38 +769,38 @@ describe('documents the import wrote: SAFETY checks only', () => {
 });
 
 describe('isImportedProfileDoc', () => {
-  const heights = { start: 100, done: 120 };
-  const at = (version: number, updatedHeight: number) => ({
-    profile: { docCid: 'bafy', version, updatedHeight }
-  });
+  const DONE = 120;
+  const at = (version: unknown, updatedHeight: unknown) =>
+    ({ profile: { docCid: 'bafy', version, updatedHeight } }) as never;
 
-  it('takes a version 1 written from the import start through its done block', () => {
-    for (const height of [100, 110, 119, 120]) {
-      expect(isImportedProfileDoc(at(1, height), heights)).toBe(true);
+  it('takes a version 1 written at or below the import done height', () => {
+    for (const height of [0, 1, 99, 110, 119, 120]) {
+      expect(isImportedProfileDoc(at(1, height), DONE)).toBe(true);
     }
   });
 
-  it('takes no later version, no version but the number 1, nor one written outside the import', () => {
-    expect(isImportedProfileDoc(at(2, 110), heights)).toBe(false);
-    expect(isImportedProfileDoc(at(1, 121), heights)).toBe(false);
-    expect(isImportedProfileDoc(at(1, 99), heights)).toBe(false);
-    expect(isImportedProfileDoc({ profile: null }, heights)).toBe(false);
-    for (const version of ['1', '1.0', ' 1 ', 1.5, Number.NaN]) {
-      const profile = { docCid: 'bafy', version, updatedHeight: 110 };
-      expect(isImportedProfileDoc({ profile } as never, heights)).toBe(false);
+  it('reads no start height: one a gateway leaves out or reports late changes nothing', () => {
+    // The import-era document below a (late) start is still the import's.
+    expect(isImportedProfileDoc(at(1, 50), DONE)).toBe(true);
+  });
+
+  it('takes version 1 as the number or the string "1", nothing looser', () => {
+    expect(isImportedProfileDoc(at('1', 110), DONE)).toBe(true);
+    for (const version of ['1.0', ' 1 ', '01', 1.5, 2, '2', Number.NaN, null]) {
+      expect(isImportedProfileDoc(at(version, 110), DONE)).toBe(false);
     }
   });
 
-  it('takes none while either of the import heights is unknown', () => {
+  it('takes a height only as a whole number or its digits', () => {
+    expect(isImportedProfileDoc(at(1, '110'), DONE)).toBe(true);
+    for (const height of [null, '', ' 110', '1e2', -1, 1.5, undefined]) {
+      expect(isImportedProfileDoc(at(1, height), DONE)).toBe(false);
+    }
+  });
+
+  it('takes nothing written after the import, no record, or with no done height', () => {
+    expect(isImportedProfileDoc(at(1, 121), DONE)).toBe(false);
+    expect(isImportedProfileDoc({ profile: null }, DONE)).toBe(false);
     expect(isImportedProfileDoc(at(1, 110), null)).toBe(false);
-    expect(isImportedProfileDoc(at(1, 110), { start: 100, done: null })).toBe(
-      false
-    );
-    expect(isImportedProfileDoc(at(1, 110), { start: null, done: 120 })).toBe(
-      false
-    );
-    expect(isImportedProfileDoc(at(1, 5), { start: null, done: 120 })).toBe(
-      false
-    );
   });
 });
