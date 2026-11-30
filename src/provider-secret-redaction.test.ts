@@ -6,6 +6,7 @@ import {
   redactProviderSecrets,
   redactProviderSecretsDeep,
   redactQueryString,
+  redactStoredText,
   reloadProviderSecrets
 } from '@/provider-secret-redaction';
 
@@ -244,6 +245,19 @@ describe('redactProviderSecrets', () => {
     expect(
       redactProviderSecrets(`https://api.example.test/?token=${hash}`)
     ).toBe(`https://api.example.test/?token=${REDACTED}`);
+  });
+
+  it('redacts stored error text served by the API', () => {
+    setEnv({ ALCHEMY_API_KEY: 'StoredProviderKey0123456789abcde' });
+    expect(redactStoredText('failed StoredProviderKey0123456789abcde')).toBe(
+      `failed ${REDACTED}`
+    );
+    expect(redactStoredText(null)).toBeNull();
+    expect(redactStoredText(undefined)).toBeNull();
+    expect(redactStoredText('')).toBe('');
+    expect(redactStoredText('Collection not indexed')).toBe(
+      'Collection not indexed'
+    );
   });
 
   it('redacts bare query strings', () => {

@@ -73,6 +73,16 @@ export function redactProviderSecrets(text: string): string {
   return withoutConfigured.replace(URL_TOKEN, redactUrlToken);
 }
 
+/**
+ * For stored error text the API serves. Rows written before redaction was in
+ * place may still hold provider credentials, so they are redacted on output.
+ */
+export function redactStoredText(
+  value: string | null | undefined
+): string | null {
+  return value ? redactProviderSecrets(value) : (value ?? null);
+}
+
 /** For a bare query string such as Sentry's `http.query` (with or without `?`). */
 export function redactQueryString(query: string): string {
   const text = redactProviderSecrets(query);
