@@ -182,6 +182,55 @@ describe('redactProviderSecrets', () => {
     );
   });
 
+  it('keeps the slashes of JSON-escaped URLs as they were', () => {
+    // User info redaction changes the authority only; every `\/` stays.
+    expect(redactProviderSecrets('"https:\\/\\/u:p@host\\/path\\/x"')).toBe(
+      `"https:\\/\\/${REDACTED}@host\\/path\\/x"`
+    );
+    // An unescaped `/` ends an escaped URL and is left as it is.
+    expect(redactProviderSecrets('https:\\/\\/u:p@host/path\\/x')).toBe(
+      `https:\\/\\/${REDACTED}@host/path\\/x`
+    );
+    expect(
+      redactProviderSecrets('https:\\/\\/x.alchemy.com\\/\\/v2\\/abc?key=a\\/b')
+    ).toBe(`https:\\/\\/x.alchemy.com\\/\\/v2\\/${REDACTED}?key=${REDACTED}`);
+  });
+
+  it('redacts a JSON-escaped URL exactly like its plain form', () => {
+    const segment = fc.oneof(
+      fc.constantFrom('v2', 'v3', 'nft', 'ws', 'prices', 'v1', 'getNFTs', ''),
+      key
+    );
+    const plainUrl = fc
+      .tuple(
+        fc.constantFrom('https', 'http', 'wss'),
+        fc.option(key, { nil: undefined }),
+        fc.constantFrom(
+          'eth-mainnet.g.alchemy.com',
+          'mainnet.infura.io',
+          'api.6529.io',
+          'rpc.example.test:8545'
+        ),
+        fc.array(segment, { maxLength: 5 }),
+        fc.option(fc.tuple(fc.constantFrom('apikey', 'token', 'chain'), key), {
+          nil: undefined
+        })
+      )
+      .map(([scheme, user, host, path, query]) => {
+        const auth = user ? `${user}:${user}@` : '';
+        const tail = query ? `?${query[0]}=${query[1]}&limit=20` : '';
+        return `${scheme}://${auth}${host}/${path.join('/')}${tail}`;
+      });
+    const escape = (text: string) => text.split('/').join('\\/');
+    fc.assert(
+      fc.property(plainUrl, (url) => {
+        expect(redactProviderSecrets(`"${escape(url)}"`)).toBe(
+          `"${escape(redactProviderSecrets(url))}"`
+        );
+      })
+    );
+  });
+
   it('keeps public addresses in query strings but not other token values', () => {
     const url = `https://api.6529.io/api/nfts?token=${ADDRESS}&key=${ADDRESS.toUpperCase()}`;
     expect(redactProviderSecrets(url)).toBe(url);
