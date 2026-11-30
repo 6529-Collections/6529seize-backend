@@ -75,6 +75,16 @@ function budgetExceeded(): Error {
   return new Error(REMEME_LOOKUP_BUDGET_EXCEEDED);
 }
 
+/** Settles (never rejects) once the signal aborts. */
+function whenAborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) =>
+    signal.addEventListener('abort', () => resolve(), { once: true })
+  );
+}
+
 export interface RememeProviderLookupsOptions {
   now?: () => number;
   /** When the request arrived; the budgets count from here. */
@@ -104,7 +114,7 @@ export class RememeProviderLookups {
   private readonly now: () => number;
   private readonly deadline: number;
   private readonly signal: AbortSignal;
-  private readonly abortReached: Promise<void>;
+  private abortWait: Promise<void> | null = null;
 
   constructor(options: RememeProviderLookupsOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -115,12 +125,6 @@ export class RememeProviderLookups {
       AbortSignal.timeout(
         Math.max(0, startedAt + REMEME_LOOKUP_TOTAL_BUDGET_MS - this.now())
       );
-    const signal = this.signal;
-    this.abortReached = signal.aborted
-      ? Promise.resolve()
-      : new Promise((resolve) =>
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        );
     this.alchemy = new Alchemy({
       ...ALCHEMY_SETTINGS,
       apiKey: process.env.ALCHEMY_API_KEY,
@@ -168,7 +172,7 @@ export class RememeProviderLookups {
     if (readCachedAnswer) {
       const read = await Promise.race([
         readCache<T>(key).then((hit) => ({ aborted: false, hit })),
-        this.abortReached.then(() => ({ aborted: true, hit: null }))
+        this.abortReached().then(() => ({ aborted: true, hit: null }))
       ]);
       if (read.aborted) {
         throw budgetExceeded();
@@ -190,7 +194,12 @@ export class RememeProviderLookups {
       throw error;
     }
     // The answer stands even if the cache write outlasts the budget.
-    await Promise.race([writeCache(key, value), this.abortReached]);
+    await Promise.race([writeCache(key, value), this.abortReached()]);
     return value;
+  }
+
+  private abortReached(): Promise<void> {
+    this.abortWait ??= whenAborted(this.signal);
+    return this.abortWait;
   }
 }
