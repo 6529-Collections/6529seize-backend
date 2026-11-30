@@ -471,6 +471,7 @@ jobs:
           # every exit path, including failures of later commands.
           env_workdir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/seize-api-env.XXXXXX")"
           trap 'rm -rf "$env_workdir"' EXIT
+          current_config="$env_workdir/current_config.json"
           current_env="$env_workdir/current_env.json"
           app_env="$env_workdir/app_env.json"
           artwork_env="$env_workdir/artwork_env.json"
@@ -480,23 +481,30 @@ jobs:
           REQUIRED_API_ENV_KEYS='["GIT_COMMIT","CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL","ATTACHMENTS_INGEST_S3_BUCKET","API_GATEWAY_WS_ENDPOINT"]'
           aws_error="$env_workdir/aws_error.txt"
           # The environment update below replaces the whole variable set, so
-          # fail the deploy unless the current set was read completely.
+          # fail the deploy unless the current set was read completely. The
+          # revision from the same read makes that update conditional on it.
           read_current_api_env() {
-            if ! aws lambda get-function-configuration --function-name seizeAPI --query 'Environment.Variables' --output json --no-cli-pager > "$current_env" 2>/dev/null; then
+            if ! aws lambda get-function-configuration --function-name seizeAPI --query '{Variables: Environment.Variables, RevisionId: RevisionId}' --output json --no-cli-pager > "$current_config" 2>/dev/null; then
               echo "::error::Could not read the current seizeAPI environment; refusing to replace it" >&2
               exit 1
             fi
             # jq accepts empty input without error, so check for a value first.
-            if ! grep -q '[^[:space:]]' "$current_env"; then
+            if ! grep -q '[^[:space:]]' "$current_config"; then
               echo "::error::The current seizeAPI environment read back empty; refusing to replace it" >&2
               exit 1
             fi
-            if ! missing_keys="$(jq -r --argjson required "$REQUIRED_API_ENV_KEYS" 'if type == "object" then ($required - keys) else $required end | join(",")' "$current_env" 2>/dev/null)"; then
+            if ! jq 'if type == "object" then .Variables else null end' "$current_config" > "$current_env" 2>/dev/null ||
+              ! current_revision="$(jq -r 'if type == "object" then .RevisionId // "" else "" end' "$current_config" 2>/dev/null)" ||
+              ! missing_keys="$(jq -r --argjson required "$REQUIRED_API_ENV_KEYS" 'if type == "object" then ($required - keys) else $required end | join(",")' "$current_env" 2>/dev/null)"; then
               echo "::error::The current seizeAPI environment is not valid JSON; refusing to replace it" >&2
               exit 1
             fi
             if [ -n "$missing_keys" ]; then
               echo "::error::The current seizeAPI environment is missing required keys ($missing_keys); refusing to replace it" >&2
+              exit 1
+            fi
+            if ! [[ "$current_revision" =~ ^[A-Za-z0-9-]{1,128}$ ]]; then
+              echo "::error::The current seizeAPI revision could not be read; refusing to replace the environment" >&2
               exit 1
             fi
           }
@@ -526,21 +534,50 @@ jobs:
               fail_api_deploy "wait after $updated_by"
             fi
           }
-          # Another update still in progress is retried a bounded number of
-          # times after it settles; every other failure stops the deployment.
-          update_api_function() {
-            local step="$1" operation="$2" attempt
-            shift 2
+          # An update that met a concurrent change (another update in progress,
+          # or a revision that changed after the read) is retried after that
+          # change settles, at most three attempts in all. Anything else stops.
+          retry_api_update() {
+            local step="$1" attempt="$2" summary
+            summary="$(aws_error_summary)"
+            case "$summary" in
+              ResourceConflictException|PreconditionFailedException) ;;
+              *) fail_api_deploy "$step" ;;
+            esac
+            if [ "$attempt" -ge 3 ]; then
+              fail_api_deploy "$step"
+            fi
+            echo "seizeAPI $step met a concurrent change ($summary); starting attempt $((attempt + 1)) of 3" >&2
+            wait_for_api_update "concurrent change"
+            sleep $((attempt * 10))
+          }
+          update_api_code() {
+            local attempt
             for attempt in 1 2 3; do
-              if aws lambda "$operation" --function-name seizeAPI "$@" --no-cli-pager > /dev/null 2> "$aws_error"; then
+              if aws lambda update-function-code --function-name seizeAPI --zip-file fileb://src/api-serverless/dist/index.zip --no-cli-pager > /dev/null 2> "$aws_error"; then
                 return 0
               fi
-              if [ "$attempt" -eq 3 ] || [ "$(aws_error_summary)" != ResourceConflictException ]; then
-                fail_api_deploy "$step"
+              retry_api_update "code update" "$attempt"
+            done
+          }
+          # Merge the deploy-managed keys into the environment just read.
+          build_api_env_config() {
+            jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaSanitizeVideos "$DROP_MEDIA_SANITIZE_VIDEOS" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_SANITIZE_VIDEOS: $dropMediaSanitizeVideos, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
+            jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
+            jq '{Variables: .}' "$artwork_env" > "$env_config"
+          }
+          # Every attempt re-reads the environment and its revision, merges into
+          # that read, and updates only that revision, so a concurrent change
+          # to keys this deployment does not manage is kept, not overwritten.
+          update_api_configuration() {
+            local attempt
+            for attempt in 1 2 3; do
+              read_current_api_env
+              build_api_env_config
+              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
+                return 0
               fi
-              echo "seizeAPI $step conflicted with an update in progress; starting attempt $((attempt + 1)) of 3" >&2
-              wait_for_api_update "conflicting update"
-              sleep $((attempt * 10))
+              retry_api_update "configuration update" "$attempt"
             done
           }
           GIT_COMMIT=$(git rev-parse HEAD)
@@ -562,14 +599,10 @@ jobs:
           CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL="https://sqs.${DEPLOY_REGION}.amazonaws.com/$DEPLOY_ACCOUNT_ID/claims-media-arweave-upload"
           # Check the environment before changing any code.
           read_current_api_env
-          update_api_function "code update" update-function-code --zip-file fileb://src/api-serverless/dist/index.zip
+          update_api_code
           wait_for_api_update "code update"
-          # Re-read after the code update so the merge uses the latest values.
-          read_current_api_env
-          jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaSanitizeVideos "$DROP_MEDIA_SANITIZE_VIDEOS" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_SANITIZE_VIDEOS: $dropMediaSanitizeVideos, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
-          jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
-          jq '{Variables: .}' "$artwork_env" > "$env_config"
-          update_api_function "configuration update" update-function-configuration --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT"
+          # The configuration update reads again, so it merges the latest values.
+          update_api_configuration
           wait_for_api_update "configuration update"
       - name: Deploy mediaResizerLoop
         if: github.event.inputs.service == 'mediaResizerLoop'
@@ -700,7 +733,7 @@ jobs:
           echo "API did not report healthy exact commit $expected_sha" >&2
           exit 1
       - name: Checkout CI wave notifier after early failure
-        if: failure() && hashFiles('scripts/notify-ci-wave.mjs') == ''
+        if: (failure() || cancelled()) && hashFiles('scripts/notify-ci-wave.mjs') == ''
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ github.workflow_sha }}
@@ -709,7 +742,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Notify about failure
         uses: sarisia/actions-status-discord@eb045afee445dc055c18d3d90bd0f244fd062708 # v1
-        if: failure()
+        if: failure() || cancelled()
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         with:
@@ -718,7 +751,7 @@ jobs:
           color: 0xff0000
 
       - name: Notify CI wave about failure
-        if: failure()
+        if: failure() || cancelled()
         continue-on-error: true
         env:
           CI_PIPELINES_ALERT_URL: ${{ vars.CI_PIPELINES_ALERT_URL }}
