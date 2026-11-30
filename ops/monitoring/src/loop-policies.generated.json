@@ -684,6 +684,18 @@
       ]
     },
     {
+      "service": "votingCreditReturnNotificationsLoop",
+      "intervalSeconds": 60,
+      "reservedConcurrency": 1,
+      "expectedOverlap": true,
+      "delaySeconds": 600,
+      "stallSeconds": 360,
+      "freshSeconds": 180,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
       "service": "waveDecisionExecutionLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -1406,6 +1418,18 @@
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "votingCreditReturnNotificationsLoop",
+      "intervalSeconds": 60,
+      "reservedConcurrency": 1,
+      "expectedOverlap": true,
+      "delaySeconds": 600,
+      "stallSeconds": 360,
+      "freshSeconds": 180,
       "operations": [
         "processing"
       ]
