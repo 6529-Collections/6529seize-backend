@@ -38,7 +38,7 @@ const MAX_DEPTH = 10;
  */
 const URL_TOKEN =
   /(?:https?|wss?):(?:\/\/[^\s"'`<>\\]+|\\\/\\\/(?:[^\s"'`<>\\/]|\\\/)+)/gi;
-const ESCAPED_SLASH = '\\/';
+const ESCAPED_SLASH = String.raw`\/`;
 const SCHEME_SEPARATOR = '://';
 const AUTHORITY_END = /[/?#]/;
 const KEY_IN_PATH_HOST = /(?:^|\.)(?:alchemy\.com|alchemyapi\.io|infura\.io)$/i;
@@ -296,10 +296,9 @@ function redactFieldsInPlace(
 function ownFieldNames(target: object): string[] {
   const names = Object.keys(target);
   for (const name of ERROR_OWN_FIELDS) {
-    if (
-      !names.includes(name) &&
-      Object.prototype.hasOwnProperty.call(target, name)
-    ) {
+    // An own field, enumerable or not (the lib target has no Object.hasOwn).
+    const own = Object.getOwnPropertyDescriptor(target, name) !== undefined;
+    if (own && !names.includes(name)) {
       names.push(name);
     }
   }
