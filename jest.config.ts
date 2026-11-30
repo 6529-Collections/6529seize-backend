@@ -30,6 +30,9 @@ const config: Config = {
   forceExit: true,
   // Reduce workers to minimize connection pool issues
   maxWorkers: '50%',
+  // Recycle workers before they accumulate enough state to hit the CI heap cap.
+  workerIdleMemoryLimit:
+    process.env.GITHUB_ACTIONS === 'true' ? '2GB' : undefined,
   // Suppress worker exit warnings (known issue with testcontainers)
   // Resources are properly cleaned up in globalTeardown
   detectOpenHandles: false
