@@ -111,6 +111,55 @@ describe('validatePdfContent decompression budget', () => {
     );
   });
 
+  it('refuses a cut compression bomb, measuring what it inflates before the cut', async () => {
+    const bomb = deflateSync(objectStreamContents(64 * MiB));
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode >>',
+          stream: bomb.subarray(0, Math.floor(bomb.length / 2))
+        }
+      ]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  describe('with the whole document budget spent', () => {
+    const half = MAX_PDF_INFLATED_TOTAL_BYTES / 2;
+    const spent = [
+      objectStream(objectStreamContents(half)),
+      objectStream(objectStreamContents(half))
+    ];
+
+    it('still accepts a stream that inflates to nothing', async () => {
+      expect(half).toBe(MAX_PDF_INFLATED_STREAM_BYTES);
+      await expect(
+        validatePdfContent(
+          buildPdf([
+            ...spent,
+            {
+              dict: '<< /Type /ObjStm /N 0 /First 0 /Filter /FlateDecode >>',
+              stream: deflateSync(Buffer.alloc(0))
+            }
+          ])
+        )
+      ).resolves.toMatchObject({ normalized: true });
+    });
+
+    it('refuses a stream that inflates to a single byte', async () => {
+      await expectRefusedBeforeParsing(
+        buildPdf([
+          ...spent,
+          {
+            dict: '<< /Type /ObjStm /N 0 /First 0 /Filter /FlateDecode >>',
+            stream: deflateSync(Buffer.from(' '))
+          }
+        ]),
+        'PDF object streams decompress beyond the validation limit'
+      );
+    });
+  });
+
   it('counts every object stream in the document against one total', async () => {
     const third = Math.floor(MAX_PDF_INFLATED_TOTAL_BYTES / 3) + 1024;
     expect(third).toBeLessThan(MAX_PDF_INFLATED_STREAM_BYTES);

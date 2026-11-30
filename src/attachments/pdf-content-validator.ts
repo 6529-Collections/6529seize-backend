@@ -141,6 +141,8 @@ function inflateWithinBudget(data: Uint8Array, limit: number): Buffer {
     );
   let inflated: Buffer;
   try {
+    // zlib needs a positive limit. With the budget spent (limit 0) a stream
+    // that inflates to nothing still passes and any byte fails below.
     inflated = inflateRawSync(data.subarray(2), {
       maxOutputLength: Math.max(1, limit)
     });
