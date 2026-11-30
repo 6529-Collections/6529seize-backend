@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { CLOUDFRONT_LINK } from '@/constants';
 import {
+  isHttpWebsite,
   isSafeProfileBannerValue,
   ProfileBannersSchema,
   ProfileWebsiteSchema
@@ -40,6 +41,57 @@ describe('ProfileWebsiteSchema', () => {
   ])('refuses %s, with the website message', (website) => {
     expect(ProfileWebsiteSchema.validate(website).error?.message).toBe(
       WEBSITE_MESSAGE
+    );
+  });
+
+  it.each([
+    'HTTPS:evil.com',
+    'https:evil.com',
+    'HTTP:/',
+    'http:/',
+    'HTTPS:///evil.com',
+    'https:///evil.com',
+    'Https:/evil.com',
+    'https:/evil.com',
+    'HTTPS://',
+    'https://'
+  ])('refuses %s, whatever the case of its scheme', (website) => {
+    expect(ProfileWebsiteSchema.validate(website).error?.message).toBe(
+      WEBSITE_MESSAGE
+    );
+  });
+
+  it('gives the same answer whatever the case of the scheme', () => {
+    const scheme = fc
+      .tuple(
+        fc.constantFrom('http', 'https', 'javascript', 'data'),
+        fc.array(fc.boolean(), { minLength: 10, maxLength: 10 })
+      )
+      .map(([name, upper]) =>
+        Array.from(name)
+          .map((it, i) => (upper[i] ? it.toUpperCase() : it))
+          .join('')
+      );
+    const rest = fc.oneof(
+      fc.constantFrom(
+        '//example.org',
+        '//example.org/a?b#c',
+        '/',
+        '///x.org',
+        'x.org',
+        '//',
+        ''
+      ),
+      fc.string({ maxLength: 20 })
+    );
+    fc.assert(
+      fc.property(scheme, rest, (name, tail) => {
+        const value = `${name}:${tail}`;
+        expect(isHttpWebsite(value)).toBe(
+          isHttpWebsite(`${name.toLowerCase()}:${tail}`)
+        );
+      }),
+      { numRuns: 500 }
     );
   });
 

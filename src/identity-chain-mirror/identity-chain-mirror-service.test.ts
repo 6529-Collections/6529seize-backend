@@ -4894,14 +4894,14 @@ describe('IdentityChainMirror', () => {
     const runAt = async (
       version: number | string,
       updatedHeight: number,
-      heights: { start: number | null; done: number | null } = {
+      heights: { start: number | null; done: unknown } = {
         start: 1,
         done: 60
       }
     ) => {
       const { mirror, db, chain, alice, gateway } = world();
       chain.importStart = heights.start;
-      chain.importDone = heights.done;
+      chain.importDone = heights.done as number | null;
       chain.identities.set(alice.principalId, {
         ...alice,
         profile: { version, docCid: 'b-doc', updatedHeight } as never
@@ -4953,15 +4953,21 @@ describe('IdentityChainMirror', () => {
 
     // With the done height unknown, no document is applied: the profile
     // keeps what it had, and the run says so once.
-    const held = await runAt(1, 50, { start: 1, done: null });
+    // So with one that isn't a whole height: text, "", a negative number
+    // or a float is unknown too, never a height every document is above.
     const seeded = world().db.profiles.get(ALICE_PROFILE);
-    expect(held.profile?.banner_1).toBe(seeded?.banner_1 ?? null);
-    expect(held.profile?.website).toBe(seeded?.website ?? null);
-    expect(held.profile?.banner_1).not.toBe('#123');
-    expect(held.statements).toEqual([null]);
-    expect(held.docProblems).toEqual([
-      expect.stringContaining("the import's done height is unknown")
-    ]);
+    for (const done of [null, 'sixty', '', -1, 60.5, Number.NaN]) {
+      const held = await runAt(1, 50, { start: 1, done });
+      expect(held.profile?.banner_1).toBe(seeded?.banner_1 ?? null);
+      expect(held.profile?.website).toBe(seeded?.website ?? null);
+      expect(held.profile?.banner_1).not.toBe('#123');
+      expect(held.statements).toEqual([null]);
+      expect(held.docProblems).toEqual([
+        expect.stringContaining("the import's done height is unknown")
+      ]);
+    }
+    // Its digits are a height.
+    expect(await runAt(1, 50, { start: 1, done: '60' })).toEqual(imported);
   });
 
   it('tries again the keys behind ones that keep failing', async () => {

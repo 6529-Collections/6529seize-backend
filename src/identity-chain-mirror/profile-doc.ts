@@ -429,8 +429,11 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   cms: null
 };
 
-/** A height or version as the gateway writes it: a number, or its digits. */
-function strictInteger(value: unknown): number | null {
+/**
+ * A height as the gateway writes it: a whole number from 0, or its digits;
+ * null for anything else (null, "", a float, a negative number, text).
+ */
+export function strictInteger(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
   }

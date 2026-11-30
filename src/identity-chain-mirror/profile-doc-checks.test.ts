@@ -14,6 +14,7 @@ import {
 import {
   isImportedProfileDoc,
   ProfileDocFields,
+  strictInteger,
   toProfileDocFields
 } from './profile-doc';
 
@@ -765,6 +766,30 @@ describe('documents the import wrote: SAFETY checks only', () => {
       }),
       { numRuns: 300 }
     );
+  });
+});
+
+describe('strictInteger', () => {
+  it('reads a whole height from 0, or its digits, and nothing else', () => {
+    expect(strictInteger(0)).toBe(0);
+    expect(strictInteger(60)).toBe(60);
+    expect(strictInteger('60')).toBe(60);
+    for (const value of [
+      null,
+      undefined,
+      '',
+      'sixty',
+      ' 60',
+      '6e1',
+      '-1',
+      -1,
+      60.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      '1234567890123456'
+    ]) {
+      expect(strictInteger(value)).toBeNull();
+    }
   });
 });
 

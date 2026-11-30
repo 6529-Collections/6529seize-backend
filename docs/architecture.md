@@ -1100,11 +1100,20 @@ block the import completed in, its units run before that block's
 transactions; a person's own version 1 there is taken as the import's
 too, without reading the import's document list as the profile site
 follower does, and gets the SAFETY checks only. While the gateway gives
-no done height, no profile document is applied: the profile columns and
-statements stay as they are, the run logs an error and notes it once in
-`docProblems`, and a later run applies them. 6529.io's API keeps its stored values as they are; the
-import's documents are those values, so only what SAFETY refuses is left
-out of them. The media host comes from `FILE_SERVER_URL` and the avatar's
+no done height (or one that isn't a whole number), no profile document is
+applied: the profile columns and statements stay as they are, and the run
+logs an error and notes it once in `docProblems`. A document held back is
+applied by the identity's next change on the feed or by the next full
+sync, every six hours; a full sync that runs while documents are held
+back still counts as one, so that can take about twelve hours. 6529.io's
+API keeps its stored values as they are; the import's documents are those
+values, so only what SAFETY refuses is left out of them. A document a
+person writes after the import gets the FORMAT checks whole, values they
+didn't change included, so until values unchanged from the import's own
+document are exempt (#2669), the profile pages the API serves may hide an
+imported profile's legacy values that fail them. Nothing is lost on the
+chain: the site writes each new document from the current one, every
+field kept, and the first full sync after that change restores them. The media host comes from `FILE_SERVER_URL` and the avatar's
 ipfs form from `PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the
 delegations loop read from the same secret; the rebuild check's steps get
 neither (the prod CDN, any ipfs form), and the import's heights and each

@@ -60,18 +60,37 @@ export const ProfileBanner2Schema = Joi.string().optional().allow(null);
 
 const WEBSITE_MESSAGE = `Please enter a valid website link, starting with 'http://' or 'https://'.`;
 
+const HTTP_URI = Joi.string().uri({ scheme: ['http', 'https'] });
+const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
 /**
- * An http or https link, the scheme in any case (as URLs read it); no other
- * scheme. Joi anchors a scheme pattern and drops its flags, hence the
- * letter classes.
+ * An http or https link, its scheme in any case: the link with its scheme
+ * in lower case passes Joi's http(s) URI check (whose other checks are
+ * written for a lower-case scheme), and `new URL` reads it as http or https
+ * with a host. So `HTTPS://example.org` passes, as `https://example.org`
+ * does, and `HTTPS:///example.org` fails, as `https:///example.org` does.
  */
+export function isHttpWebsite(value: string): boolean {
+  const lowered = value.replace(URI_SCHEME, (scheme) => scheme.toLowerCase());
+  if (HTTP_URI.validate(lowered).error) return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname !== ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** An http or https link, its scheme in any case; no other scheme. */
 export const ProfileWebsiteSchema = Joi.string()
-  .uri({ scheme: [/[hH][tT][tT][pP][sS]?/] })
+  .custom((value: string, helpers) =>
+    isHttpWebsite(value) ? value : helpers.error('string.uri')
+  )
   .optional()
-  .messages({
-    'string.uri': WEBSITE_MESSAGE,
-    'string.uriCustomScheme': WEBSITE_MESSAGE
-  });
+  .messages({ 'string.uri': WEBSITE_MESSAGE });
 
 interface ProfileBanners {
   readonly banner_1?: string | null;

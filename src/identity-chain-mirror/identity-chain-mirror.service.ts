@@ -63,6 +63,7 @@ import { toDelegationRow } from './delegation-rows';
 import {
   decodeProfileDoc,
   isImportedProfileDoc,
+  strictInteger,
   ProfileDocFields,
   toProfileDocFields
 } from './profile-doc';
@@ -644,11 +645,13 @@ export class IdentityChainMirror {
       report.skipped = 'import_not_complete';
       return;
     }
-    this.importDone = numberOrNull(importState.doneHeight);
+    // Only a whole height counts: anything else (text, "", a negative
+    // number or a float) is unknown, and documents are held back.
+    this.importDone = strictInteger(importState.doneHeight);
     this.docsHeldBack = false;
     this.ids.setImportHeights(
       numberOrNull(importState.startHeight),
-      this.importDone
+      numberOrNull(importState.doneHeight)
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
@@ -1786,7 +1789,8 @@ export class IdentityChainMirror {
     if (this.importDone === null) {
       // Which checks a document gets depends on the import's done height.
       // Without it no document is applied: the rows stay as they are, and
-      // a later run (a full sync at the latest) applies them.
+      // the identity's next feed change or the next full sync applies them
+      // (one that runs meanwhile still counts: up to about 12 hours).
       if (!this.docsHeldBack) {
         this.docsHeldBack = true;
         logger.error(
