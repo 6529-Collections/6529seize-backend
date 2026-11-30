@@ -115,6 +115,20 @@ import { ApiDropAndWave } from '@/api/generated/models/ApiDropAndWave';
 import { ApiDropBookmarksStatus } from '@/api/generated/models/ApiDropBookmarksStatus';
 import { ApiDropBoostV2 } from '@/api/generated/models/ApiDropBoostV2';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
+import { ApiDropForgeControlRequest } from '@/api/generated/models/ApiDropForgeControlRequest';
+import { ApiDropForgeFundingRequest } from '@/api/generated/models/ApiDropForgeFundingRequest';
+import { ApiDropForgeFundingResponse } from '@/api/generated/models/ApiDropForgeFundingResponse';
+import { ApiDropForgeJob } from '@/api/generated/models/ApiDropForgeJob';
+import { ApiDropForgeJobRequest } from '@/api/generated/models/ApiDropForgeJobRequest';
+import { ApiDropForgeLaunch } from '@/api/generated/models/ApiDropForgeLaunch';
+import { ApiDropForgeListPage } from '@/api/generated/models/ApiDropForgeListPage';
+import { ApiDropForgeManualRequest } from '@/api/generated/models/ApiDropForgeManualRequest';
+import { ApiDropForgeManualResponse } from '@/api/generated/models/ApiDropForgeManualResponse';
+import { ApiDropForgePlanRequest } from '@/api/generated/models/ApiDropForgePlanRequest';
+import { ApiDropForgePreparation } from '@/api/generated/models/ApiDropForgePreparation';
+import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
+import { ApiDropForgeSettings } from '@/api/generated/models/ApiDropForgeSettings';
+import { ApiDropForgeSettingsRequest } from '@/api/generated/models/ApiDropForgeSettingsRequest';
 import { ApiDropMetadataV2 } from '@/api/generated/models/ApiDropMetadataV2';
 import { ApiDropPartV2 } from '@/api/generated/models/ApiDropPartV2';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
@@ -149,6 +163,7 @@ import { ApiE2eeCreateBlobRequest } from '@/api/generated/models/ApiE2eeCreateBl
 import { ApiE2eeCreateGroupRequest } from '@/api/generated/models/ApiE2eeCreateGroupRequest';
 import { ApiE2eeDevice } from '@/api/generated/models/ApiE2eeDevice';
 import { ApiE2eeDeviceGroup } from '@/api/generated/models/ApiE2eeDeviceGroup';
+import { ApiE2eeDeviceInboxStatus } from '@/api/generated/models/ApiE2eeDeviceInboxStatus';
 import { ApiE2eeDeviceLookupRequest } from '@/api/generated/models/ApiE2eeDeviceLookupRequest';
 import { ApiE2eeDeviceLookupResponse } from '@/api/generated/models/ApiE2eeDeviceLookupResponse';
 import { ApiE2eeEligibilityRequest } from '@/api/generated/models/ApiE2eeEligibilityRequest';
@@ -182,6 +197,7 @@ import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlob
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
+import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
 import { ApiMarketBatchCapabilities } from '@/api/generated/models/ApiMarketBatchCapabilities';
 import { ApiMarketBatchPreflight } from '@/api/generated/models/ApiMarketBatchPreflight';
 import { ApiMarketBatchPreflightRequest } from '@/api/generated/models/ApiMarketBatchPreflightRequest';
@@ -245,6 +261,8 @@ import { ApiSaveEulaConsentResponse } from '@/api/generated/models/ApiSaveEulaCo
 import { ApiSaveProfileCmsPackageDraftRequest } from '@/api/generated/models/ApiSaveProfileCmsPackageDraftRequest';
 import { ApiSetCompetitionVoteRequest } from '@/api/generated/models/ApiSetCompetitionVoteRequest';
 import { ApiSetDropReplyCollapseRequest } from '@/api/generated/models/ApiSetDropReplyCollapseRequest';
+import { ApiSignedRecordsAnchor } from '@/api/generated/models/ApiSignedRecordsAnchor';
+import { ApiSignedRecordsOwners } from '@/api/generated/models/ApiSignedRecordsOwners';
 import { ApiSubmitProfileCmsAgentProposalRequest } from '@/api/generated/models/ApiSubmitProfileCmsAgentProposalRequest';
 import { ApiSubscriptionCoverage } from '@/api/generated/models/ApiSubscriptionCoverage';
 import { ApiTdhRules } from '@/api/generated/models/ApiTdhRules';
@@ -254,6 +272,7 @@ import { ApiUpdateCompetitionRequest } from '@/api/generated/models/ApiUpdateCom
 import { ApiUpdatePinnedWaveOrder } from '@/api/generated/models/ApiUpdatePinnedWaveOrder';
 import { ApiUpdateProfilePreferences } from '@/api/generated/models/ApiUpdateProfilePreferences';
 import { ApiUpdateWaveHubRequest } from '@/api/generated/models/ApiUpdateWaveHubRequest';
+import { ApiValidateMainStageTraitsRequest } from '@/api/generated/models/ApiValidateMainStageTraitsRequest';
 import { ApiValidateProfileCmsAgentCandidateRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentCandidateRequest';
 import { ApiValidateProfileCmsAgentPatchRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentPatchRequest';
 import { ApiValidateProfileCmsPackageRequest } from '@/api/generated/models/ApiValidateProfileCmsPackageRequest';
@@ -1565,6 +1584,256 @@ export type GetDmUnreadSnapshotRequest = Request<
   Record<string, never>
 >;
 
+export type GetDropForgeSettingsPathParams = Record<string, never>;
+
+export type GetDropForgeSettingsQuery = Record<string, never>;
+
+export type GetDropForgeSettingsResponse = ApiDropForgeSettings;
+
+export type GetDropForgeSettingsRequest = Request<
+  GetDropForgeSettingsPathParams,
+  ApiResponse<GetDropForgeSettingsResponse>,
+  never,
+  GetDropForgeSettingsQuery,
+  Record<string, never>
+>;
+
+export type PutDropForgeSettingsPathParams = Record<string, never>;
+
+export type PutDropForgeSettingsQuery = Record<string, never>;
+
+export type PutDropForgeSettingsResponse = ApiDropForgeSettings;
+
+export type PutDropForgeSettingsRequest = Request<
+  PutDropForgeSettingsPathParams,
+  ApiResponse<PutDropForgeSettingsResponse>,
+  ApiDropForgeSettingsRequest,
+  PutDropForgeSettingsQuery,
+  Record<string, never>
+>;
+
+export interface GetLatestDropForgeProcessPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export interface GetLatestDropForgeProcessQuery {
+  "plan_id"?: string;
+}
+
+export type GetLatestDropForgeProcessResponse = ApiDropForgeJob[];
+
+export type GetLatestDropForgeProcessRequest = Request<
+  GetLatestDropForgeProcessPathParams,
+  ApiResponse<GetLatestDropForgeProcessResponse>,
+  never,
+  GetLatestDropForgeProcessQuery,
+  Record<string, never>
+>;
+
+export interface CreateDropForgeDistributionJobPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type CreateDropForgeDistributionJobQuery = Record<string, never>;
+
+export type CreateDropForgeDistributionJobResponse = ApiDropForgeJob;
+
+export type CreateDropForgeDistributionJobRequest = Request<
+  CreateDropForgeDistributionJobPathParams,
+  ApiResponse<CreateDropForgeDistributionJobResponse>,
+  ApiDropForgeJobRequest,
+  CreateDropForgeDistributionJobQuery,
+  Record<string, never>
+>;
+
+export interface GetDropForgeDistributionJobPathParams {
+  "job_id": string;
+}
+
+export type GetDropForgeDistributionJobQuery = Record<string, never>;
+
+export type GetDropForgeDistributionJobResponse = ApiDropForgeJob;
+
+export type GetDropForgeDistributionJobRequest = Request<
+  GetDropForgeDistributionJobPathParams,
+  ApiResponse<GetDropForgeDistributionJobResponse>,
+  never,
+  GetDropForgeDistributionJobQuery,
+  Record<string, never>
+>;
+
+export interface GetDropForgeCompletedListPathParams {
+  "job_id": string;
+  "phase_id": string;
+  "list": "airdrops" | "airdrops_unconsolidated" | "allowlists";
+}
+
+export interface GetDropForgeCompletedListQuery {
+  "offset"?: number;
+}
+
+export type GetDropForgeCompletedListResponse = ApiDropForgeListPage;
+
+export type GetDropForgeCompletedListRequest = Request<
+  GetDropForgeCompletedListPathParams,
+  ApiResponse<GetDropForgeCompletedListResponse>,
+  never,
+  GetDropForgeCompletedListQuery,
+  Record<string, never>
+>;
+
+export interface GetDropForgePreparationPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type GetDropForgePreparationQuery = Record<string, never>;
+
+export type GetDropForgePreparationResponse = ApiDropForgePreparation;
+
+export type GetDropForgePreparationRequest = Request<
+  GetDropForgePreparationPathParams,
+  ApiResponse<GetDropForgePreparationResponse>,
+  never,
+  GetDropForgePreparationQuery,
+  Record<string, never>
+>;
+
+export type PostDropForgeFundingPathParams = Record<string, never>;
+
+export type PostDropForgeFundingQuery = Record<string, never>;
+
+export type PostDropForgeFundingResponse = ApiDropForgeFundingResponse;
+
+export type PostDropForgeFundingRequest = Request<
+  PostDropForgeFundingPathParams,
+  ApiResponse<PostDropForgeFundingResponse>,
+  ApiDropForgeFundingRequest,
+  PostDropForgeFundingQuery,
+  Record<string, never>
+>;
+
+export interface GetDropForgeLaunchPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type GetDropForgeLaunchQuery = Record<string, never>;
+
+export type GetDropForgeLaunchResponse = ApiDropForgeLaunch;
+
+export type GetDropForgeLaunchRequest = Request<
+  GetDropForgeLaunchPathParams,
+  ApiResponse<GetDropForgeLaunchResponse>,
+  never,
+  GetDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
+export interface PutDropForgeLaunchPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type PutDropForgeLaunchQuery = Record<string, never>;
+
+export type PutDropForgeLaunchResponse = ApiDropForgeLaunch;
+
+export type PutDropForgeLaunchRequest = Request<
+  PutDropForgeLaunchPathParams,
+  ApiResponse<PutDropForgeLaunchResponse>,
+  ApiDropForgePlanRequest,
+  PutDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
+export interface ControlDropForgeLaunchPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type ControlDropForgeLaunchQuery = Record<string, never>;
+
+export type ControlDropForgeLaunchResponse = ApiDropForgeLaunch;
+
+export type ControlDropForgeLaunchRequest = Request<
+  ControlDropForgeLaunchPathParams,
+  ApiResponse<ControlDropForgeLaunchResponse>,
+  ApiDropForgeControlRequest,
+  ControlDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
+export interface CoordinateDropForgeManualActionPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type CoordinateDropForgeManualActionQuery = Record<string, never>;
+
+export type CoordinateDropForgeManualActionResponse = ApiDropForgeManualResponse;
+
+export type CoordinateDropForgeManualActionRequest = Request<
+  CoordinateDropForgeManualActionPathParams,
+  ApiResponse<CoordinateDropForgeManualActionResponse>,
+  ApiDropForgeManualRequest,
+  CoordinateDropForgeManualActionQuery,
+  Record<string, never>
+>;
+
+export interface UpdateDropForgeMetadataPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type UpdateDropForgeMetadataQuery = Record<string, never>;
+
+export type UpdateDropForgeMetadataResponse = ApiDropForgeLaunch;
+
+export type UpdateDropForgeMetadataRequest = Request<
+  UpdateDropForgeMetadataPathParams,
+  ApiResponse<UpdateDropForgeMetadataResponse>,
+  never,
+  UpdateDropForgeMetadataQuery,
+  Record<string, never>
+>;
+
+export interface ReadyDropForgeLaunchPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type ReadyDropForgeLaunchQuery = Record<string, never>;
+
+export type ReadyDropForgeLaunchResponse = ApiDropForgeLaunch;
+
+export type ReadyDropForgeLaunchRequest = Request<
+  ReadyDropForgeLaunchPathParams,
+  ApiResponse<ReadyDropForgeLaunchResponse>,
+  never,
+  ReadyDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
+export interface RecoverDropForgeLaunchPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type RecoverDropForgeLaunchQuery = Record<string, never>;
+
+export type RecoverDropForgeLaunchResponse = ApiDropForgeLaunch;
+
+export type RecoverDropForgeLaunchRequest = Request<
+  RecoverDropForgeLaunchPathParams,
+  ApiResponse<RecoverDropForgeLaunchResponse>,
+  ApiDropForgeRecoveryRequest,
+  RecoverDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
 export type CreateProposalFramePathParams = Record<string, never>;
 
 export type CreateProposalFrameQuery = Record<string, never>;
@@ -1959,6 +2228,22 @@ export type E2eeGetDeviceGroupsRequest = Request<
   ApiResponse<E2eeGetDeviceGroupsResponse>,
   never,
   E2eeGetDeviceGroupsQuery,
+  Record<string, never>
+>;
+
+export interface E2eeGetDeviceInboxStatusPathParams {
+  "device_key": string;
+}
+
+export type E2eeGetDeviceInboxStatusQuery = Record<string, never>;
+
+export type E2eeGetDeviceInboxStatusResponse = ApiE2eeDeviceInboxStatus;
+
+export type E2eeGetDeviceInboxStatusRequest = Request<
+  E2eeGetDeviceInboxStatusPathParams,
+  ApiResponse<E2eeGetDeviceInboxStatusResponse>,
+  never,
+  E2eeGetDeviceInboxStatusQuery,
   Record<string, never>
 >;
 
@@ -3361,6 +3646,36 @@ export type GetGlobalRepCategoryWavesRequest = Request<
   Record<string, never>
 >;
 
+export type GetSignedRecordsAnchorPathParams = Record<string, never>;
+
+export type GetSignedRecordsAnchorQuery = Record<string, never>;
+
+export type GetSignedRecordsAnchorResponse = ApiSignedRecordsAnchor;
+
+export type GetSignedRecordsAnchorRequest = Request<
+  GetSignedRecordsAnchorPathParams,
+  ApiResponse<GetSignedRecordsAnchorResponse>,
+  never,
+  GetSignedRecordsAnchorQuery,
+  Record<string, never>
+>;
+
+export type GetSignedRecordsOwnersPathParams = Record<string, never>;
+
+export interface GetSignedRecordsOwnersQuery {
+  "wallets": string;
+}
+
+export type GetSignedRecordsOwnersResponse = ApiSignedRecordsOwners;
+
+export type GetSignedRecordsOwnersRequest = Request<
+  GetSignedRecordsOwnersPathParams,
+  ApiResponse<GetSignedRecordsOwnersResponse>,
+  never,
+  GetSignedRecordsOwnersQuery,
+  Record<string, never>
+>;
+
 export interface GetSubscriptionCoveragePathParams {
   "consolidation_key": string;
 }
@@ -4539,6 +4854,23 @@ export type ListCompetitionLeaderboardV3Request = Request<
   ApiResponse<ListCompetitionLeaderboardV3Response>,
   never,
   ListCompetitionLeaderboardV3Query,
+  Record<string, never>
+>;
+
+export interface ValidateMainStageTraitsV3PathParams {
+  "wave_id": string;
+  "competition_id": string;
+}
+
+export type ValidateMainStageTraitsV3Query = Record<string, never>;
+
+export type ValidateMainStageTraitsV3Response = ApiMainStageTraitValidation;
+
+export type ValidateMainStageTraitsV3Request = Request<
+  ValidateMainStageTraitsV3PathParams,
+  ApiResponse<ValidateMainStageTraitsV3Response>,
+  ApiValidateMainStageTraitsRequest,
+  ValidateMainStageTraitsV3Query,
   Record<string, never>
 >;
 

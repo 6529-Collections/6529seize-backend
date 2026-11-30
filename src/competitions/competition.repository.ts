@@ -1,10 +1,15 @@
 import { INDEFINITE_COMPETITION_PAUSE_END } from './competition-phase';
+import {
+  chainIdOf,
+  nativeCompetitionId
+} from '@/waves-chain-mirror/waves-chain-mirror.ids';
 import { competitionEntryVisibleSql } from '@/competitions/competition-entry-visibility';
 import {
   anonymousCompetitionEntrySql,
   competitionAnonymityViewerId
 } from '@/competitions/competition-anonymity';
 import {
+  CHAIN_DECISIONS_TABLE,
   COMPETITION_CAPABILITIES_TABLE,
   COMPETITION_CONFIG_VERSIONS_TABLE,
   COMPETITION_DECISIONS_TABLE,
@@ -198,6 +203,46 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
     );
   }
 
+  /**
+   * The chain's id of an imported competition, from the chain index's
+   * row; null when the index has none.
+   */
+  public async findImportedChainDecisionId(
+    competitionId: string,
+    ctx: RequestContext
+  ): Promise<string | null> {
+    const row = await this.timed(ctx, 'findImportedChainDecisionId', () =>
+      this.db.oneOrNull<{ decision_id: string }>(
+        `select decision_id from ${CHAIN_DECISIONS_TABLE}
+          where legacy_id = :competitionId limit 1`,
+        { competitionId },
+        dbOptions(ctx)
+      )
+    );
+    return chainIdOf(row?.decision_id);
+  }
+
+  /**
+   * 6529.io's id of a competition named by its chain id: an imported
+   * decision's own id, else the id a decision made on the chain is stored
+   * under.
+   */
+  public async findCompetitionIdOfChainId(
+    chainId: string,
+    ctx: RequestContext
+  ): Promise<string> {
+    const decisionId = chainId.toLowerCase();
+    const row = await this.timed(ctx, 'findCompetitionIdOfChainId', () =>
+      this.db.oneOrNull<{ legacy_id: string | null }>(
+        `select legacy_id from ${CHAIN_DECISIONS_TABLE}
+          where decision_id = :decisionId`,
+        { decisionId },
+        dbOptions(ctx)
+      )
+    );
+    return row?.legacy_id ?? nativeCompetitionId(decisionId);
+  }
+
   public async findCompetitionRecordById(
     id: string,
     ctx: RequestContext
@@ -316,6 +361,39 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
       const entry = byId.get(id);
       return entry ? [entry] : [];
     });
+  }
+
+  public async findFeedEntryReferences(
+    waveId: string,
+    dropIds: readonly string[],
+    mayReadDrafts: boolean,
+    ctx: RequestContext
+  ): Promise<{ drop_id: string; competition_id: string; entry_id: string }[]> {
+    if (dropIds.length === 0) return [];
+    const timerKey = `${this.constructor.name}->findFeedEntryReferences`;
+    ctx.timer?.start(timerKey);
+    try {
+      return await this.db.execute<{
+        drop_id: string;
+        competition_id: string;
+        entry_id: string;
+      }>(
+        `select e.drop_id, e.competition_id, e.id as entry_id
+         from ${COMPETITION_ENTRIES_TABLE} e
+         join ${COMPETITIONS_TABLE} c on c.id = e.competition_id and c.wave_id = e.wave_id
+         where e.drop_id in (:dropIds) and e.wave_id = :waveId
+           and (c.published_at is not null or :mayReadDrafts)
+           and ${competitionEntryVisibleSql('e')}
+           and not exists (
+             select 1 from ${COMPETITION_ENTRIES_TABLE} other
+             where other.drop_id = e.drop_id and other.id <> e.id
+           )`,
+        { waveId, dropIds, mayReadDrafts },
+        dbOptions(ctx)
+      );
+    } finally {
+      ctx.timer?.stop(timerKey);
+    }
   }
 
   public async listNativeEntries(

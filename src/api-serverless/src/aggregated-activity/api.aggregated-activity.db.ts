@@ -1,3 +1,4 @@
+import { creditTdh } from '@/rates/rating-credit';
 import { constructFilters, constructFiltersOR } from '../api-helpers';
 import {
   AGGREGATED_ACTIVITY_MEMES_TABLE,
@@ -11,12 +12,18 @@ import {
   MANIFOLD
 } from '@/constants';
 import { fetchPaginated } from '../../../db-api';
-import { calculateLevel } from '../../../profiles/profile-level';
+import {
+  calculateLevel,
+  getLevelFromScore
+} from '../../../profiles/profile-level';
+import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { MetricsCollector, MetricsContent } from '../tdh/api.tdh.db';
 import { sqlExecutor } from '../../../sql-executor';
 import { ApiAggregatedActivity } from '../generated/models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '../generated/models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '../generated/models/ApiAggregatedActivityPage';
+import type { ApiWalletAggregatedActivity } from '@/api/generated/models/ApiWalletAggregatedActivity';
+import type { ApiWalletAggregatedActivityMemes } from '@/api/generated/models/ApiWalletAggregatedActivityMemes';
 
 function getSearchFilters(search: string) {
   let walletFilters = '';
@@ -247,11 +254,15 @@ export const fetchAggregatedActivity = async (
     ''
   );
 
+  const onChain = isIdentityOnChain();
   results.data.forEach((d: any) => {
-    d.level = calculateLevel({
-      tdh: (d.boosted_tdh ?? 0) + (d.xtdh ?? 0),
-      rep: d.rep_score
-    });
+    // From switch-on the level is the chain's (level_raw, from the mirror).
+    d.level = onChain
+      ? getLevelFromScore(Number(d.level ?? 0))
+      : calculateLevel({
+          tdh: creditTdh(d.boosted_tdh ?? 0, d.xtdh),
+          rep: d.rep_score
+        });
   });
   return results;
 };
@@ -277,7 +288,7 @@ export const fetchMemesAggregatedActivityForConsolidationKey = async (
 };
 
 export async function fetchAggregatedActivityForWallet(wallet: string) {
-  return fetchSingleAggregatedActivity<ApiAggregatedActivity>(
+  return fetchSingleAggregatedActivity<ApiWalletAggregatedActivity>(
     'wallet',
     wallet,
     AGGREGATED_ACTIVITY_TABLE
@@ -285,7 +296,7 @@ export async function fetchAggregatedActivityForWallet(wallet: string) {
 }
 
 export async function fetchMemesAggregatedActivityForWallet(wallet: string) {
-  return fetchMemesAggregatedActivity<ApiAggregatedActivityMemes>(
+  return fetchMemesAggregatedActivity<ApiWalletAggregatedActivityMemes>(
     'wallet',
     wallet,
     AGGREGATED_ACTIVITY_MEMES_TABLE
@@ -300,7 +311,7 @@ async function fetchSingleAggregatedActivity<T>(
   const sql = `
     SELECT * from ${table} where ${key} = :value
     `;
-  const result = await sqlExecutor.execute(sql, { value });
+  const result = await sqlExecutor.execute<T>(sql, { value });
   if (result.length !== 1) {
     return null;
   }

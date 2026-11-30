@@ -4,7 +4,14 @@ import * as Joi from 'joi';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
-import { NewDropSchema, NewWaveDropSchema } from '@/api/drops/drop.validator';
+import {
+  DropMetadataListSchema,
+  NewDropSchema,
+  NewWaveDropSchema
+} from '@/api/drops/drop.validator';
+import { ApiValidateMainStageTraitsRequest } from '@/api/generated/models/ApiValidateMainStageTraitsRequest';
+import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
+import { checkMainStageTraits, mainStageTraitRules } from './main-stage-traits';
 import {
   WaveChatSchema,
   WaveScopeSchema,
@@ -37,6 +44,7 @@ import {
   UpdateCompetitionV3Request,
   ExecuteCompetitionActionV3Request,
   CreateCompetitionEntryV3Request,
+  ValidateMainStageTraitsV3Request,
   SetCompetitionVoteV3Request,
   GetCompetitionCreditBudgetV3Request,
   ListCompetitionMyVotesV3Request,
@@ -55,7 +63,10 @@ import { competitionVotingService } from './competition-voting.service';
 import { competitionEntryService } from './competition-entry.service';
 import { waveHubCreationService } from './wave-hub-creation.service';
 import { competitionActor } from './competition-command-access';
-import { toApiCompetition, toApiEntry } from './competitions-v3.handlers';
+import {
+  toApiCompetitionInScope,
+  toApiEntry
+} from './competitions-v3.handlers';
 import { enums } from '@/enums';
 import { toApiCompetitionAward } from './competition-award.mapper';
 import { readCompetitionEntryContexts } from '@/api/competitions/competition-entry-context.reader';
@@ -148,12 +159,10 @@ export async function handleCreateCompetitionV3(
       config: CompetitionDraftSchema.required()
     }).unknown(false)
   );
-  return toApiCompetition(
-    await competitionLifecycleService.create(
-      wave_id,
-      request,
-      await context(req)
-    )
+  const ctx = await context(req);
+  return toApiCompetitionInScope(
+    await competitionLifecycleService.create(wave_id, request, ctx),
+    ctx
   );
 }
 
@@ -169,13 +178,15 @@ export async function handleUpdateCompetitionV3(
       config: CompetitionDraftSchema.required()
     }).unknown(false)
   );
-  return toApiCompetition(
+  const ctx = await context(req);
+  return toApiCompetitionInScope(
     await competitionLifecycleService.update(
       wave_id,
       competition_id,
       request,
-      await context(req)
-    )
+      ctx
+    ),
+    ctx
   );
 }
 
@@ -189,14 +200,16 @@ export async function handleExecuteCompetitionActionV3(
       .required()
   });
   const request = getValidatedByJoiOrThrow(req.body, actionSchema);
-  return toApiCompetition(
+  const ctx = await context(req);
+  return toApiCompetitionInScope(
     await competitionLifecycleService.action(
       wave_id,
       competition_id,
       action,
       request,
-      await context(req)
-    )
+      ctx
+    ),
+    ctx
   );
 }
 
@@ -210,6 +223,29 @@ export async function handleGetCompetitionConfigurationV3(
     competition_id,
     await context(req)
   );
+}
+
+export async function handleValidateMainStageTraitsV3(
+  req: ValidateMainStageTraitsV3Request
+): Promise<ApiMainStageTraitValidation> {
+  noQuery(req.query);
+  const { wave_id, competition_id } = path(req.params);
+  const ctx = await context(req);
+  const competition = await competitionService.getCompetition(
+    wave_id,
+    competition_id,
+    ctx
+  );
+  const rules = mainStageTraitRules(competition.capabilities);
+  if (!rules)
+    throw new NotFoundException('Main Stage trait validation is unavailable');
+  const { metadata } = getValidatedByJoiOrThrow(
+    req.body,
+    Joi.object<ApiValidateMainStageTraitsRequest>({
+      metadata: DropMetadataListSchema.required()
+    }).required()
+  );
+  return { issues: checkMainStageTraits(metadata, rules).issues };
 }
 
 export async function handleCreateCompetitionEntryV3(
@@ -415,7 +451,7 @@ export async function handleGetDropCompetitionContextV3(
   );
   return {
     competition: result.competition
-      ? toApiCompetition(result.competition)
+      ? await toApiCompetitionInScope(result.competition, ctx)
       : null,
     entry: result.entry ? await toApiEntry(result.entry, ctx) : null,
     vote_summary:

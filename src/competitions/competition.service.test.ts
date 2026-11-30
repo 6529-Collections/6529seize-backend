@@ -1,4 +1,5 @@
 import { CompetitionCursorCodec } from '@/competitions/competition-cursor';
+import { AuthenticationContext } from '@/auth-context';
 import { CompetitionService } from '@/competitions/competition.service';
 import {
   CompetitionExecutionMode,
@@ -6,6 +7,7 @@ import {
   CompetitionType
 } from '@/entities/ICompetition';
 import { WaveType } from '@/entities/IWave';
+import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { BadRequestException, NotFoundException } from '@/exceptions';
 import { aWave } from '@/tests/fixtures/wave.fixture';
 import { assertCompetitionOpen } from '@/api/competitions/competition-command-access';
@@ -102,6 +104,8 @@ describe('CompetitionService', () => {
       .fn()
       .mockResolvedValue({ last_decision_time: null, decisions_done: 0 }),
     findCompetitionRecordById: jest.fn(),
+    findImportedChainDecisionId: jest.fn().mockResolvedValue(null),
+    findFeedEntryReferences: jest.fn().mockResolvedValue([]),
     parseCompetitionRecord: jest.fn((record) => record),
     findCapabilities: jest.fn().mockResolvedValue([]),
     findNativeEntry: jest.fn(),
@@ -121,6 +125,34 @@ describe('CompetitionService', () => {
     wavesDb as never,
     groupsService as never,
     new CompetitionCursorCodec()
+  );
+
+  it.each([false, true])(
+    'allows viewing draft feed entries only with delegated Wave read access (%s)',
+    async (canRead) => {
+      const types = [ProfileProxyActionType.CREATE_WAVE];
+      if (canRead) types.push(ProfileProxyActionType.READ_WAVE);
+      const ctx = {
+        authenticationContext: new AuthenticationContext({
+          authenticatedWallet: null,
+          authenticatedProfileId: 'delegate',
+          roleProfileId: wave.created_by,
+          activeProxyActions: types.map((type) => ({
+            id: type,
+            type,
+            credit_amount: null,
+            credit_spent: null
+          }))
+        })
+      };
+      await service.findFeedEntryReferences(wave, ['drop'], [], ctx);
+      expect(repository.findFeedEntryReferences).toHaveBeenCalledWith(
+        wave.id,
+        ['drop'],
+        canRead,
+        ctx
+      );
+    }
   );
 
   beforeEach(() => {
@@ -435,6 +467,60 @@ describe('CompetitionService', () => {
     } finally {
       activity.mockRestore();
     }
+  });
+
+  it("shows a decision the chain counts the eligibility an imported one shows, though 6529.io's runtime never runs it", async () => {
+    const chainMade = {
+      ...first,
+      execution_mode: CompetitionExecutionMode.DISABLED,
+      chain_id: `0x${'d1'.repeat(32)}`,
+      participation_config: {
+        ...first.participation_config,
+        group_id: 'entry-group'
+      },
+      voting_config: { ...first.voting_config, group_id: 'vote-group' }
+    };
+    repository.findCompetitionRecordById.mockResolvedValue(chainMade);
+    const read = async (eligible: string[], record: object = chainMade) => {
+      repository.findCompetitionRecordById.mockResolvedValue(record);
+      groupsService.getGroupsUserIsEligibleForByIds.mockResolvedValue(eligible);
+      return (
+        await service.getCompetition(wave.id, first.id, {
+          authenticationContext: {
+            isUserFullyAuthenticated: () => true,
+            isAuthenticatedAsProxy: () => false,
+            getActingAsId: () => 'profile-viewer',
+            hasRightsTo: () => true
+          }
+        } as never)
+      ).permissions;
+    };
+    // A member of both groups, in open periods.
+    expect(await read(['entry-group', 'vote-group'])).toMatchObject({
+      submit: true,
+      vote: true
+    });
+    // Not a member.
+    expect(await read([])).toMatchObject({ submit: false, vote: false });
+    // A member, after the periods ended.
+    const ended = {
+      ...chainMade,
+      participation_config: {
+        ...chainMade.participation_config,
+        ends_at: 1_000
+      },
+      voting_config: { ...chainMade.voting_config, ends_at: 1_000 }
+    };
+    expect(await read(['entry-group', 'vote-group'], ended)).toMatchObject({
+      submit: false,
+      vote: false
+    });
+    // Without a chain id, a DISABLED decision still offers nothing.
+    const { chain_id: _chainId, ...disabled } = chainMade;
+    expect(await read(['entry-group', 'vote-group'], disabled)).toMatchObject({
+      submit: false,
+      vote: false
+    });
   });
 
   it('resolves native-only access groups for detail and list permissions', async () => {

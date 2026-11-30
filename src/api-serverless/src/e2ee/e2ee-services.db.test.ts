@@ -1108,6 +1108,49 @@ describeWithSeed('E2EE delivery service', [], () => {
   });
 
   describe('roster windows', () => {
+    it('distinguishes a roster gap from a queued Welcome for the own device', async () => {
+      const alice = aProfile();
+      const desktop = await registerDevice(alice);
+      const phone = await registerDevice(alice);
+      const bob = aProfile();
+      const bobDevice = await registerDevice(bob);
+      const phoneInbox = () =>
+        services.groups.getDeviceInboxStatus(alice.id, phone.publicKey);
+
+      const empty = { has_pending_chats: false, has_queued_welcomes: false };
+      const unjoined = { has_pending_chats: true, has_queued_welcomes: false };
+      await expect(phoneInbox()).resolves.toEqual(empty);
+      const group = await createGroup(alice, desktop);
+      await expect(phoneInbox()).resolves.toEqual(unjoined);
+      await expect(
+        services.groups.getDeviceInboxStatus(bob.id, bobDevice.publicKey)
+      ).resolves.toEqual(empty);
+      await expectE2eeError(
+        services.groups.getDeviceInboxStatus(bob.id, phone.publicKey),
+        'E2EE_NOT_YOUR_DEVICE'
+      );
+
+      await commit(alice, group, desktop, {
+        rosterAdd: [phone.publicKey],
+        welcomeTargets: [phone.publicKey]
+      });
+      await expect(phoneInbox()).resolves.toEqual({
+        has_pending_chats: true,
+        has_queued_welcomes: true
+      });
+      const [welcome] = await services.groups.getWelcomes(
+        alice.id,
+        phone.publicKey
+      );
+      await services.groups.ackWelcome(alice.id, phone.publicKey, welcome.id);
+      await expect(phoneInbox()).resolves.toEqual(empty);
+      const tablet = await registerDevice(alice);
+      await expect(
+        services.groups.getDeviceInboxStatus(alice.id, tablet.publicKey)
+      ).resolves.toEqual(unjoined);
+      await expect(phoneInbox()).resolves.toEqual(empty);
+    });
+
     it('hides later items from removed devices and earlier items from new ones', async () => {
       const alice = aProfile();
       const bob = aProfile();
@@ -1182,6 +1225,13 @@ describeWithSeed('E2EE delivery service', [], () => {
           last_seq: 6
         })
       ]);
+      const newBobDevice = await registerDevice(bob);
+      await expect(
+        services.groups.getDeviceInboxStatus(bob.id, newBobDevice.publicKey)
+      ).resolves.toEqual({
+        has_pending_chats: false,
+        has_queued_welcomes: false
+      });
     });
 
     it('notifies roster profiles before and after, and wakes only hinted members', async () => {
@@ -1439,6 +1489,142 @@ describeWithSeed('E2EE delivery service', [], () => {
         profile_id: bob.id,
         status: 'NO_DEVICES',
         key_packages: []
+      });
+    });
+
+    describe('replacing the one-time pool (replace_one_time)', () => {
+      const fresh = (device: E2eeTestKey, count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          data: keyPackageBytes(`new-${device.publicKey}-${index}`),
+          last_resort: false,
+          expires_at: nowSeconds() + 30 * 86400
+        }));
+
+      it("replaces only the device's own unclaimed one-time KeyPackages", async () => {
+        const alice = aProfile();
+        const bob = aProfile();
+        const aliceDevice = await registerDevice(alice);
+        const bobPhone = await registerDevice(bob);
+        const bobLaptop = await registerDevice(bob);
+        await uploadKeyPackages(bob, bobPhone, 3, true);
+        await uploadKeyPackages(bob, bobLaptop, 2);
+        const claimPhone = async () =>
+          (
+            await services.devices.claimKeyPackages(alice.id, {
+              targets: [
+                { profile_id: bob.id, device_keys: [bobPhone.publicKey] }
+              ],
+              claimer_device_key: aliceDevice.publicKey
+            })
+          ).results[0].key_packages[0];
+        // One older KeyPackage is claimed before the pool is replaced.
+        const claimed = await claimPhone();
+        expect(keyPackageLabel(claimed.key_package)).toBe(
+          `kp-${bobPhone.publicKey}-0`
+        );
+
+        const status = await services.devices.uploadKeyPackages(
+          bob.id,
+          bobPhone.publicKey,
+          { key_packages: fresh(bobPhone, 2), replace_one_time: true }
+        );
+        expect(status.one_time_available).toBe(2);
+        // The last-resort KeyPackage is kept.
+        expect(status.last_resort_expires_at).toBe(nowSeconds() + 90 * 86400);
+        // Claims now get the new ones, then the kept last-resort one.
+        expect(keyPackageLabel((await claimPhone()).key_package)).toBe(
+          `new-${bobPhone.publicKey}-0`
+        );
+        expect(keyPackageLabel((await claimPhone()).key_package)).toBe(
+          `new-${bobPhone.publicKey}-1`
+        );
+        const last = await claimPhone();
+        expect(last.last_resort).toBe(true);
+        expect(keyPackageLabel(last.key_package)).toBe(
+          `last-resort-${bobPhone.publicKey}`
+        );
+        // The other device's pool is untouched.
+        expect(
+          await db.countOneTimeKeyPackages(bobLaptop.publicKey, nowSeconds())
+        ).toBe(2);
+      });
+
+      it("replaces only the uploaded suites' one-time KeyPackages", async () => {
+        const bob = aProfile();
+        const AES128 = E2EE_CIPHERSUITE;
+        const AES256 = E2EE_CIPHERSUITE_AES256;
+        const bobBoth = await registerV2Device(bob, [AES256, AES128]);
+        await uploadKeyPackages(bob, bobBoth, 2, false, AES128);
+        await uploadKeyPackages(bob, bobBoth, 3, false, AES256);
+        const upload = (suites: number[]) =>
+          services.devices.uploadKeyPackages(bob.id, bobBoth.publicKey, {
+            key_packages: suites.map((suite, index) => ({
+              data: keyPackageBytes(
+                `new-${bobBoth.publicKey}-${suite}-${index}`,
+                suite
+              ),
+              last_resort: false,
+              expires_at: nowSeconds() + 30 * 86400
+            })),
+            replace_one_time: true
+          });
+        // 0x004E's three are replaced by one; 0x004F's two stay.
+        expect((await upload([AES256])).one_time_available).toBe(3);
+        // Both suites uploaded: both pools are replaced.
+        expect((await upload([AES128, AES256])).one_time_available).toBe(2);
+      });
+
+      it('keeps the pool as it was when the upload fails', async () => {
+        const bob = aProfile();
+        const bobPhone = await registerDevice(bob);
+        await uploadKeyPackages(bob, bobPhone, 3, true);
+        const insert = jest
+          .spyOn(db, 'insertKeyPackages')
+          .mockRejectedValueOnce(new Error('insert failed'));
+        try {
+          await expect(
+            services.devices.uploadKeyPackages(bob.id, bobPhone.publicKey, {
+              key_packages: fresh(bobPhone, 2),
+              replace_one_time: true
+            })
+          ).rejects.toThrow('insert failed');
+        } finally {
+          insert.mockRestore();
+        }
+        // The delete was rolled back with the failed insert.
+        expect(
+          await db.countOneTimeKeyPackages(bobPhone.publicKey, nowSeconds())
+        ).toBe(3);
+      });
+
+      it("refuses to replace another profile's device's KeyPackages", async () => {
+        const alice = aProfile();
+        const bob = aProfile();
+        await registerDevice(alice);
+        const bobPhone = await registerDevice(bob);
+        await uploadKeyPackages(bob, bobPhone, 3);
+        await expectE2eeError(
+          services.devices.uploadKeyPackages(alice.id, bobPhone.publicKey, {
+            key_packages: fresh(bobPhone, 1),
+            replace_one_time: true
+          }),
+          'E2EE_NOT_YOUR_DEVICE'
+        );
+        expect(
+          await db.countOneTimeKeyPackages(bobPhone.publicKey, nowSeconds())
+        ).toBe(3);
+      });
+
+      it('appends as before without the flag', async () => {
+        const bob = aProfile();
+        const bobPhone = await registerDevice(bob);
+        await uploadKeyPackages(bob, bobPhone, 3);
+        const status = await services.devices.uploadKeyPackages(
+          bob.id,
+          bobPhone.publicKey,
+          { key_packages: fresh(bobPhone, 2) }
+        );
+        expect(status.one_time_available).toBe(5);
       });
     });
   });

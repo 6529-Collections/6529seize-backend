@@ -1,4 +1,5 @@
 import { getGroupsUserIsEligibleForReadContext } from '@/api/waves/wave-access.helpers';
+import { assertNotMovedOnChain } from '@/waves-freeze/waves-freeze-scope';
 import { optionalQueryString } from '@/api/query-values';
 import {
   legacyWaveCreation,
@@ -87,6 +88,7 @@ import { waveApiService } from './wave.api.service';
 import { SearchWavesParams } from './waves.api.db';
 import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveCurationRequest } from '@/api/generated/models/ApiWaveCurationRequest';
+import { WaveCurationSchema } from '@/api/curations/wave-curation.schema';
 import { curationsApiService } from '@/api/curations/curations.api.service';
 import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
 import waveRepRoutes from './wave-rep.routes';
@@ -97,12 +99,6 @@ import {
 } from './wave-score.service';
 
 const router = asyncRouter();
-
-const WaveCurationSchema = Joi.object<ApiWaveCurationRequest>({
-  name: Joi.string().trim().min(1).max(50).required(),
-  group_id: Joi.string().required(),
-  priority_order: Joi.number().integer().min(1).optional()
-});
 
 async function handleSimpleWaveAction(
   req: Request<{ id: string }, any, any, any, any>,
@@ -1018,6 +1014,8 @@ router.post(
     // Keep the administration guard while ignoring the legacy pause command.
     const ctx = { timer, authenticationContext };
     await waveApiService.updateWaveHub(id, {}, ctx);
+    // A moved wave's decisions pause on the 6529 chain, not here.
+    await assertNotMovedOnChain(id, ctx);
     const groups = await getGroupsUserIsEligibleForReadContext(
       userGroupsService,
       ctx
@@ -1040,6 +1038,8 @@ router.delete(
 
     const ctx = { timer, authenticationContext };
     await waveApiService.updateWaveHub(waveId, {}, ctx);
+    // A moved wave's decisions pause on the 6529 chain, not here.
+    await assertNotMovedOnChain(waveId, ctx);
     const groups = await getGroupsUserIsEligibleForReadContext(
       userGroupsService,
       ctx

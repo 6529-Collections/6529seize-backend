@@ -1,6 +1,7 @@
 import { PushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import {
   ACTIVITY_EVENTS_TABLE,
+  CHAIN_WAVES_TABLE,
   DROP_BOOSTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MENTIONED_WAVES_TABLE,
@@ -110,6 +111,10 @@ import {
   legacyGetView,
   waveHubSelectColumns
 } from '@/competitions/legacy-competition-get-facade';
+import {
+  legacyParticipatoryDropCountSql,
+  legacyParticipatoryDropExistsSql
+} from '@/competitions/legacy-typed-drops';
 import {
   ViewerGroupsCte,
   viewerGroupsCteBytes,
@@ -1208,10 +1213,15 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
     };
   }
 
+  /**
+   * A wave's hub row. `withoutMetrics` reads waves alone (last_drop_time
+   * 0), for a reader that must not depend on wave_metrics.
+   */
   public async findWaveHubById(
     id: string,
     forUpdate: boolean,
-    ctx: RequestContext
+    ctx: RequestContext,
+    options: { readonly withoutMetrics?: boolean } = {}
   ): Promise<WaveEntityWithLastDropTime | null> {
     const timerName = `${this.constructor.name}->findWaveHubById`;
     ctx.timer?.start(timerName);
@@ -1221,7 +1231,11 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
       }
       const row = await withoutLegacyCompetitionGetFacade(() =>
         this.db.oneOrNull<RawWaveEntityWithLastDropTime>(
-          `select ${waveHubSelectColumns()}, coalesce(wm.latest_drop_timestamp,0) as last_drop_time
+          options.withoutMetrics
+            ? `select ${waveHubSelectColumns()}, 0 as last_drop_time
+         from ${WAVES_TABLE} w
+         where w.id=:id ${forUpdate ? 'for update' : ''}`
+            : `select ${waveHubSelectColumns()}, coalesce(wm.latest_drop_timestamp,0) as last_drop_time
          from ${WAVES_TABLE} w
          left join ${WAVE_METRICS_TABLE} wm on wm.wave_id=w.id
          where w.id=:id ${forUpdate ? 'for update' : ''}`,
@@ -1614,21 +1628,25 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
   public async findActiveTdhVotingWaves(
     params: {
       readonly eligibleGroups: string[];
+      readonly mainStageWaveId: string | null;
       readonly now: number;
       readonly limit: number;
       readonly offset: number;
     },
     ctx: RequestContext
-  ): Promise<{ waves: WaveEntity[]; count: number }> {
+  ): Promise<{
+    waves: (WaveEntity & { activeSubmissionCount?: number })[];
+    count: number;
+  }> {
     const timerName = `${this.constructor.name}->findActiveTdhVotingWaves`;
     ctx.timer?.start(timerName);
     try {
       // Always the inlined group list: this scan is driven by the index
       // range it builds on visibility_group_id. A shared table would turn it
       // into a full scan of waves, which costs more than a pinned session.
-      const fromAndWhere = `from ${legacyGetView(WAVES_TABLE)} w
-        left join ${legacyGetView(WAVES_TABLE)} parent on parent.id = w.parent_wave_id
-        where coalesce(w.is_direct_message, false) = false
+      const from = `from ${legacyGetView(WAVES_TABLE)} w
+        left join ${legacyGetView(WAVES_TABLE)} parent on parent.id = w.parent_wave_id`;
+      const where = `where coalesce(w.is_direct_message, false) = false
           and coalesce(parent.is_direct_message, false) = false
           and w.type in ('RANK', 'APPROVE')
           and w.voting_credit_type in ('TDH', 'TDH_PLUS_XTDH', 'CARD_SET_TDH')
@@ -1640,24 +1658,49 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
             (select count(*) from ${legacyGetView(WAVES_DECISIONS_TABLE)} d where d.wave_id = w.id) < w.max_winners)
           and ${this.getWaveAndParentVisibilityFilter('w', 'parent', params.eligibleGroups, 'eligibleGroups')}`;
       const options = { wrappedConnection: ctx.connection };
-      // Preserve null for open-ended votes instead of using a numeric sentinel.
-      const deadline = `coalesce(least(w.voting_period_end, w.next_decision_time), w.voting_period_end, w.next_decision_time)`;
-      const counts = await this.db.execute<{ count: number }>(
-        `select count(*) as count ${fromAndWhere}`,
-        params,
-        options
-      );
-      const count = Number(counts[0]?.count ?? 0);
-      // Avoid a deep-offset sort when the requested page is already past the end.
-      if (params.offset >= count) return { waves: [], count };
-      // Match findWavesByIds: w.* is the complete projection, and parseWaveEntity
-      // below performs the same JSON normalization; no enrichment is lost.
-      const waves = await this.db.execute<RawWaveEntity>(
-        `select w.* ${fromAndWhere} order by (${deadline}) is null asc, ${deadline} asc, w.id asc limit :limit offset :offset`,
-        params,
-        options
-      );
-      return { waves: waves.map((wave) => this.parseWaveEntity(wave)), count };
+      return await withoutLegacyCompetitionGetFacade(async () => {
+        const counts = await this.db.execute<{ count: number }>(
+          `select count(*) as count ${from} ${where}`,
+          params,
+          options
+        );
+        const count = Number(counts[0]?.count ?? 0);
+        // Avoid a deep-offset sort when the requested page is already past the end.
+        if (params.offset >= count) return { waves: [], count };
+        // Sort on entry existence, then count submissions for the approval
+        // waves on the materialized page.
+        // Null-safe equality gives every wave the same priority without a configured Main Stage.
+        const waves = await this.db.execute<
+          RawWaveEntity & { active_submission_count: number | string | null }
+        >(
+          `select votes.*,
+             case when votes.type = 'APPROVE' then ${legacyParticipatoryDropCountSql('votes.id')}
+             end as active_submission_count
+           from (
+             select w.*, (w.id <=> :mainStageWaveId) as is_main_stage,
+               ${legacyParticipatoryDropExistsSql('w.id')} as has_active_entries,
+               coalesce(wm.wave_rep_total, 0) as total_wave_rep
+             ${from}
+             left join ${WAVE_METRICS_TABLE} wm on wm.wave_id = w.id
+             ${where}
+             order by is_main_stage desc, has_active_entries desc, total_wave_rep desc, w.id asc
+             limit :limit offset :offset
+           ) votes
+           order by votes.is_main_stage desc, votes.has_active_entries desc,
+                    votes.total_wave_rep desc, votes.id asc`,
+          params,
+          options
+        );
+        return {
+          waves: waves.map(({ active_submission_count, ...wave }) => ({
+            ...this.parseWaveEntity(wave),
+            ...(active_submission_count === null
+              ? {}
+              : { activeSubmissionCount: Number(active_submission_count) })
+          })),
+          count
+        };
+      });
     } finally {
       ctx.timer?.stop(timerName);
     }
@@ -1802,6 +1845,30 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
           {} as Record<string, WaveEntityWithLastDropTime>
         )
       );
+  }
+
+  /**
+   * The chain ids of imported waves, by 6529.io wave id, from the chain
+   * index's rows; a wave the index has no row of is left out.
+   */
+  async findChainIdsOfImportedWaves(
+    waveIds: string[],
+    ctx: RequestContext
+  ): Promise<Record<string, string>> {
+    const ids = waveIds.filter((id) => !/^0x[0-9a-fA-F]{64}$/.test(id));
+    if (!ids.length) return {};
+    const rows = await this.db.execute<{
+      legacy_id: string;
+      wave_id: string;
+    }>(
+      `select legacy_id, wave_id from ${CHAIN_WAVES_TABLE}
+        where legacy_id in (:ids)`,
+      { ids },
+      ctx.connection ? { wrappedConnection: ctx.connection } : undefined
+    );
+    return Object.fromEntries(
+      rows.map((row) => [row.legacy_id, row.wave_id.toLowerCase()])
+    );
   }
 
   async findVisibleParentWavesByChildWaveIds(

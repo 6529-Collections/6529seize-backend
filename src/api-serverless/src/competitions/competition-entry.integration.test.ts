@@ -38,6 +38,11 @@ import { competitionVotingService } from './competition-voting.service';
 import { createOrUpdateDrop } from '@/drops/create-or-update-drop.use-case';
 import * as pushNotifications from '@/api/push-notifications/push-notifications.service';
 import { apiDropV2Service } from '@/api/drops/api-drop-v2.service';
+import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
+import { competitionCommandRepository } from '@/competitions/competition-command.repository';
+import { Time } from '@/time';
+import { WavesFrozenException } from '@/waves-freeze/waves-freeze';
+import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
 import { PageSortDirection } from '@/api/page-request';
 import {
   withLegacyCompetitionGetFacade,
@@ -259,6 +264,71 @@ describeWithSeed(
       else process.env.API_BASE_URL = originalApiBaseUrl;
     });
 
+    describe('when the waves freeze starts during a lock wait', () => {
+      const freeze = Date.UTC(2026, 10, 25);
+      const names = ['FEATURE_WAVES_FROZEN', 'WAVES_FREEZE_AT'];
+      const saved: Record<string, string | undefined> = {};
+      beforeEach(() => {
+        for (const name of names) saved[name] = process.env[name];
+        delete process.env.FEATURE_WAVES_FROZEN;
+        process.env.WAVES_FREEZE_AT = new Date(freeze).toISOString();
+        // The hub's chat group has no group row, so the hub stays on
+        // 6529.io and is never frozen. Here it moves: which waves move is
+        // the waves scope's own test.
+        stubWavesScope();
+      });
+      afterEach(() => {
+        for (const name of names) {
+          if (saved[name] === undefined) delete process.env[name];
+          else process.env[name] = saved[name];
+        }
+      });
+
+      /** The freeze time passes once `method` has its lock. */
+      function freezeAfter(target: object, method: string) {
+        const now = jest
+          .spyOn(Time, 'currentMillis')
+          .mockReturnValue(freeze - 1);
+        const spyOn = jest.spyOn as (
+          object: object,
+          method: string
+        ) => jest.SpyInstance;
+        const original = (target as Record<string, any>)[method].bind(target);
+        spyOn(target, method).mockImplementation(async (...args: unknown[]) => {
+          const result = await original(...args);
+          now.mockReturnValue(freeze + 1);
+          return result;
+        });
+      }
+
+      async function entryRows() {
+        return sqlExecutor.execute(
+          `select id from ${tables.COMPETITION_ENTRIES_TABLE}`
+        );
+      }
+
+      it("refuses the entry before its drop is written (the author's profile lock)", async () => {
+        freezeAfter(moderationReviewDb, 'lockProfile');
+        const insertDrop = jest.spyOn(dropsDb, 'insertDrop');
+        await expect(
+          service.create(wave.id, competitionId, request(), ctx)
+        ).rejects.toBeInstanceOf(WavesFrozenException);
+        expect(insertDrop).not.toHaveBeenCalled();
+        expect(await entryRows()).toEqual([]);
+      });
+
+      it("refuses the entry after its drop is written (the drop's lock)", async () => {
+        freezeAfter(competitionCommandRepository, 'lockDrop');
+        const insertDrop = jest.spyOn(dropsDb, 'insertDrop');
+        await expect(
+          service.create(wave.id, competitionId, request(), ctx)
+        ).rejects.toBeInstanceOf(WavesFrozenException);
+        // The drop write was rolled back with the refused entry.
+        expect(insertDrop).toHaveBeenCalledTimes(1);
+        expect(await entryRows()).toEqual([]);
+      });
+    });
+
     it.each([false, true])(
       'reads native vote details through the legacy GET scope with primary=%s',
       async (primary) => {
@@ -370,6 +440,58 @@ describeWithSeed(
         expect(rows).toEqual([{ eligible: String(expected) }]);
       }
     );
+
+    it('enforces Main Stage traits and stores omitted defaults separately from the signed payload', async () => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        MAIN_STAGE_TRAIT_VALIDATION_ENABLED: 'true'
+      });
+      await sqlExecutor.execute(
+        `insert into ${tables.COMPETITION_CAPABILITIES_TABLE} (capability,competition_id,wave_id,assigned_at) values ('MAIN_STAGE',:competitionId,:waveId,1)`,
+        { competitionId, waveId: wave.id }
+      );
+      await updateParticipation({ signature_required: true });
+      requestMetadata = Object.entries({
+        title: 'Artwork',
+        description: 'Artwork description',
+        artist: 'Artist',
+        memeName: 'Freestyle',
+        palette: 'Color',
+        pointsPower: '1',
+        pointsWisdom: '2',
+        pointsLoki: '-2',
+        pointsSpeed: '0',
+        food: 'Pie'
+      }).map(([data_key, data_value]) => ({ data_key, data_value }));
+      await expect(
+        service.create(wave.id, competitionId, await signedRequest(), ctx)
+      ).rejects.toThrow('pointsSpeed (INVALID_POINTS)');
+
+      requestMetadata = requestMetadata.map((item) =>
+        item.data_key === 'pointsSpeed' ? { ...item, data_value: '1.5' } : item
+      );
+      const input = await signedRequest();
+      const entry = await service.create(wave.id, competitionId, input, ctx);
+      const metadata = (
+        await service.getContent(wave.id, competitionId, entry.id, ctx)
+      ).metadata;
+      expect(metadata).toEqual(
+        expect.arrayContaining([
+          { data_key: 'bonus', data_value: 'No' },
+          { data_key: 'pepe', data_value: 'false' },
+          { data_key: 'food', data_value: 'Pie' },
+          { data_key: 'pointsSpeed', data_value: '1.5' }
+        ])
+      );
+      const stored = await sqlExecutor.oneOrNull<{ signed_content: string }>(
+        `select signed_content from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:id`,
+        { id: entry.id }
+      );
+      expect(JSON.parse(stored!.signed_content)).toEqual(input.drop);
+      await expect(
+        service.create(wave.id, competitionId, input, ctx)
+      ).resolves.toEqual(entry);
+    });
 
     it('creates native submissions with obsolete vote tables physically absent', async () => {
       await sqlExecutor.execute(
