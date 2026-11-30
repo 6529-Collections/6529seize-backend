@@ -105,6 +105,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ strategy.job-total }}
           LC_ALL: C
+          PR_CI_PROFILE_DIR: pr-ci-jest-inventory/profile-${{ matrix.shard }}
         run: |
           set -euo pipefail
           rm -rf pr-ci-jest-inventory
@@ -114,13 +115,16 @@ jobs:
             | sort -u > "pr-ci-jest-inventory/complete-$SHARD.txt"
           test -s "pr-ci-jest-inventory/complete-$SHARD.txt"
           NODE_ENV=test NODE_OPTIONS=--max-old-space-size=3072 \
+            node scripts/pr-ci-profile-run.cjs -- \
             ./bin/6529 exec jest --maxWorkers=2 --shard="$SHARD/$SHARD_COUNT" \
+            --env=./scripts/pr-ci-jest-environment.cjs \
             --testSequencer=./scripts/pr-ci-jest-sequencer.cjs \
             --testResultsProcessor=./scripts/pr-ci-jest-results.cjs
           test -s "pr-ci-jest-inventory/shard-$SHARD.txt"
           test -s "pr-ci-jest-inventory/timings-$SHARD.json"
           ./bin/6529 run ci:assert-source-clean
       - name: Upload shard inventory and timings
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pr-ci-jest-inventory-${{ matrix.shard }}
