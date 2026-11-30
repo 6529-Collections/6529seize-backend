@@ -1529,6 +1529,15 @@ transport errors and metadata HTTP/JSON failures propagate unchanged through
 the existing retry and operational health policy. A confirmed EVM revert with
 returned revert data, an empty token URI, or successfully read metadata without
 media produces a typed, canonical-ID-scoped unavailable outcome instead.
+Inline `data:application/json` metadata is decoded locally (literal UTF-8,
+percent-encoded or base64), with a 2 MB decoded limit. Malformed or unsupported
+inline payloads use the unavailable outcome rather than HTTP retries. Embedded
+base64 PNG, JPEG, GIF and WebP images require matching file signatures and an
+encoded URI no longer than 65,535 characters to fit the existing media column.
+The preview worker decodes those images locally within its byte limit and runs
+the existing Sharp sanitization and WebP derivative pipeline. Inline SVG, HTML
+and other active content remain unsupported; external HTTPS media retains the
+existing network guards.
 Collection naming and market reads remain optional enrichment.
 
 A Foundation media-unavailable refresh ends its immediate retry loop, stores

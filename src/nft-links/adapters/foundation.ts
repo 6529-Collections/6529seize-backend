@@ -3,6 +3,11 @@ import { Contract, isError, isHexString } from 'ethers';
 
 import { fetchJsonWithTimeout } from '../lib/http';
 import { normalizeMetadataUri } from '../lib/uri';
+import {
+  isInlineDataUri,
+  readInlineMetadata,
+  readInlineRasterImage
+} from '../lib/inline-data';
 import { buildPrimaryAction } from '../lib/market';
 import { formatTokenAmount, getProvider } from '../lib/onchain';
 import { CanonicalLink } from '@/nft-links/types';
@@ -50,6 +55,7 @@ function mediaUrl(...values: unknown[]): string | undefined {
   for (const value of values) {
     const normalized = normalizeMetadataUri(pickString(value));
     if (!normalized) continue;
+    if (readInlineRasterImage(normalized)) return normalized;
     try {
       const url = new URL(normalized);
       if (url.protocol === 'https:' && !url.username && !url.password) {
@@ -216,15 +222,17 @@ export class FoundationAdapter implements PlatformAdapter {
     if (tokenUri) {
       const resolvedUri = normalizeMetadataUri(tokenUri);
       if (resolvedUri) {
-        const json = await fetchJsonWithTimeout<unknown>(resolvedUri, {
-          timeoutMs
-        });
-        if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+        const inline = isInlineDataUri(resolvedUri);
+        const json = inline
+          ? readInlineMetadata(resolvedUri)
+          : await fetchJsonWithTimeout<unknown>(resolvedUri, { timeoutMs });
+        if (json !== null && typeof json === 'object' && !Array.isArray(json)) {
+          meta = json as MetadataJson;
+        } else if (!inline) {
           throw new SyntaxError(
             'Foundation token metadata must be a JSON object'
           );
         }
-        meta = json as MetadataJson;
       }
     }
 
