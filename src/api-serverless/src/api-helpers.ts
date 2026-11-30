@@ -79,7 +79,7 @@ function hostnameOf(host: string): string {
  * wins; otherwise the request host is used only when it is a known API host
  * or a loopback address. Any other host yields root-relative links.
  */
-function paginationOrigin(req: Request): string {
+function paginationOrigin(req: Pick<Request, 'get' | 'protocol'>): string {
   const configured = normalizeWebAppOrigin(process.env.API_PUBLIC_ORIGIN);
   if (configured) {
     return configured;
@@ -115,7 +115,11 @@ function querySeparatorFor(search: string): string {
   return search.endsWith('&') ? '' : '&';
 }
 
-function fullUrl(req: Request, next: string | null) {
+export function nextPageUrl(
+  req: Pick<Request, 'originalUrl' | 'get' | 'protocol'>,
+  next: string | null,
+  currentPage?: number
+) {
   const hasNext = next === 'true';
 
   if (!hasNext) {
@@ -132,7 +136,7 @@ function fullUrl(req: Request, next: string | null) {
   const path = parsed.pathname.replace(/^\/+/, '/');
 
   if (params.has('page')) {
-    const page = normalizePage(params.get('page'));
+    const page = currentPage ?? normalizePage(params.get('page'));
     if (page >= MAX_PAGE) {
       return null;
     }
@@ -173,7 +177,7 @@ export function returnPaginatedResult<T>(
   request: Request<any, any, any, any>,
   response: Response
 ): Response {
-  result.next = fullUrl(request, result.next);
+  result.next = nextPageUrl(request, result.next);
   return response.json(result);
 }
 
