@@ -5,6 +5,7 @@ import {
   sanitizeProviderTransaction
 } from './sentry-privacy';
 import type { LambdaSentryEvent } from './sentry.context';
+import { reloadProviderSecrets } from '@/provider-secret-redaction';
 
 const sensitiveRequest = {
   method: 'POST',
@@ -181,6 +182,23 @@ describe('provider URL credentials', () => {
     expect(safe.spans[0].timestamp).toBe(99);
     expect(safe.spans[0].data['http.status_code']).toBe(200);
   });
+  it.each(['apikey=private-test-key&chain=1', '?apikey=private-test-key'])(
+    'redacts the bare http.query field (%s)',
+    (query) => {
+      const breadcrumb = {
+        category: 'http',
+        data: { url: 'https://rpc.example.test/', 'http.query': query }
+      };
+      const safe = sanitizeProviderBreadcrumb(breadcrumb);
+      expect(safe.data['http.query']).toContain('apikey=[redacted]');
+      expect(JSON.stringify(safe)).not.toContain('private-test-key');
+      const span = sanitizeProviderTransaction({ spans: [breadcrumb] });
+      expect(JSON.stringify(span)).not.toContain('private-test-key');
+      const plain = { data: { 'http.query': 'chain=1&limit=20' } };
+      expect(sanitizeProviderBreadcrumb(plain)).toBe(plain);
+    }
+  );
+
   it('preserves unrelated telemetry references', () => {
     const breadcrumb = {
       data: { url: 'https://api.6529.io/health', status_code: 200 }
@@ -205,6 +223,7 @@ describe('provider credentials in error events', () => {
   afterEach(() => {
     if (savedKey === undefined) delete process.env.ALCHEMY_API_KEY;
     else process.env.ALCHEMY_API_KEY = savedKey;
+    reloadProviderSecrets();
   });
 
   it('redacts exception values, messages, extra data, contexts and tags', () => {
@@ -246,6 +265,7 @@ describe('provider credentials in error events', () => {
         fc.string({ maxLength: 40 }),
         (key, prefix) => {
           process.env.ALCHEMY_API_KEY = key;
+          reloadProviderSecrets();
           const sanitized = sanitizeSentryEvent({
             exception: { values: [{ value: `${prefix}${key}` }] },
             extra: { key }

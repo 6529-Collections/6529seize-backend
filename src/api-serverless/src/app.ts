@@ -73,7 +73,7 @@ import * as Sentry from '@sentry/serverless';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
-import { sendApiError, toApiCompliantError } from '@/api/api-error-middleware';
+import { customErrorMiddleware } from '@/api/api-error-middleware';
 import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
@@ -494,19 +494,6 @@ async function postSentryAlertDrop({
       `Failed to enqueue Sentry alert push notifications for drop ${dropId}: ${error}`
     );
   }
-}
-
-function customErrorMiddleware() {
-  return (err: Error, _: Request, res: Response, next: NextFunction) => {
-    const apiError = toApiCompliantError(err);
-    if (apiError) {
-      sendApiError(apiError, res);
-      next();
-    } else {
-      res.status(500).send({ error: 'Something went wrong...' });
-      next(err);
-    }
-  };
 }
 
 function sentryFlusherMiddleware() {

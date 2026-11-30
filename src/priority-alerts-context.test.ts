@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { formatErrorMessage } from '@/priority-alerts.context';
+import { reloadProviderSecrets } from '@/provider-secret-redaction';
 
 const PROVIDER_URL = 'https://eth-mainnet.g.alchemy.com/v2/';
 const STACK_HEAD = 'Error: rpc failed\n';
@@ -11,6 +12,7 @@ describe('priority alert content', () => {
   afterEach(() => {
     if (savedKey === undefined) delete process.env.ALCHEMY_API_KEY;
     else process.env.ALCHEMY_API_KEY = savedKey;
+    reloadProviderSecrets();
   });
 
   it('keeps ordinary error details', () => {
@@ -45,6 +47,7 @@ describe('priority alert content', () => {
         }),
         (key, padding) => {
           process.env.ALCHEMY_API_KEY = key;
+          reloadProviderSecrets();
           const error = new Error('rpc failed');
           error.stack = `${STACK_HEAD}${'x'.repeat(padding)}${key}\n    at rpc.ts:1`;
           const content = formatErrorMessage(error);

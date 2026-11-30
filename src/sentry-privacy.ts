@@ -1,5 +1,9 @@
 import type * as Sentry from '@sentry/serverless';
-import { redactProviderSecrets } from '@/provider-secret-redaction';
+import {
+  redactProviderSecrets,
+  redactProviderSecretsDeep as redactStrings,
+  redactQueryString
+} from '@/provider-secret-redaction';
 
 type Event = Parameters<typeof Sentry.captureEvent>[0];
 type Exception = NonNullable<NonNullable<Event['exception']>['values']>[number];
@@ -7,41 +11,22 @@ type StackFrame = NonNullable<
   NonNullable<Exception['stacktrace']>['frames']
 >[number];
 
-/** Sentry normalizes event data to depth 3; this leaves room for SDK hooks. */
-const MAX_REDACTION_DEPTH = 10;
+/** Sentry's HTTP integrations record the query string without its URL. */
+const HTTP_QUERY = 'http.query';
 
 /** RPC credentials live in URL paths and user info, not just query strings. */
 function redactProviderUrl(value: string | undefined): string | undefined {
   return value === undefined ? undefined : redactProviderSecrets(value);
 }
 
-function isPlainObject(value: object): value is Record<string, unknown> {
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-/** Redacts nested strings; returns the same reference when nothing changed. */
-function redactStrings<T>(value: T, depth = 0): T {
-  if (typeof value === 'string') {
-    return redactProviderSecrets(value) as unknown as T;
-  }
-  if (!value || typeof value !== 'object' || depth >= MAX_REDACTION_DEPTH) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map((item) => redactStrings(item, depth + 1));
-    return items.some((item, index) => item !== value[index])
-      ? (items as unknown as T)
-      : value;
-  }
-  if (!isPlainObject(value)) return value;
-  let changed = false;
-  const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    copy[key] = redactStrings(value[key], depth + 1);
-    changed ||= copy[key] !== value[key];
-  }
-  return changed ? (copy as T) : value;
+function redactSpanData(
+  data: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  const safe = redactStrings(data);
+  const query = safe?.[HTTP_QUERY];
+  if (typeof query !== 'string') return safe;
+  const safeQuery = redactQueryString(query);
+  return safeQuery === query ? safe : { ...safe, [HTTP_QUERY]: safeQuery };
 }
 
 function redactUrlFields<
@@ -53,7 +38,7 @@ function redactUrlFields<
 >(value: T): T {
   const message = redactProviderUrl(value.message);
   const description = redactProviderUrl(value.description);
-  const data = redactStrings(value.data);
+  const data = redactSpanData(value.data);
   const changed =
     message !== value.message ||
     description !== value.description ||

@@ -7,8 +7,14 @@ import { ETHEREUM_RPC_ENV_NAMES } from '@/ethereum-rpc/ethereum-rpc.config';
  */
 export const REDACTED = '[redacted]';
 
-/** Environment keys whose values are provider keys themselves. */
-const KEY_ENV_NAMES: readonly string[] = ['ALCHEMY_API_KEY'];
+/** Environment keys whose values are provider keys or tokens themselves. */
+const KEY_ENV_NAMES: readonly string[] = [
+  'ALCHEMY_API_KEY',
+  'OPENSEA_API_KEY',
+  'RAPID_API_KEY',
+  'OPEN_AI_API_KEY',
+  'FINDIP_API_TOKEN'
+];
 /** Environment keys whose values are RPC URLs that may embed credentials. */
 const URL_ENV_NAMES: readonly string[] = [
   ...ETHEREUM_RPC_ENV_NAMES,
@@ -20,38 +26,125 @@ const WATCHED_ENV_NAMES = [...KEY_ENV_NAMES, ...URL_ENV_NAMES];
 const MIN_SECRET_LENGTH = 8;
 /** RPC path words (`v2`, `mainnet`, `eth`) are short; keys are not. */
 const MIN_PATH_SECRET_LENGTH = 12;
+/** How long one read of the watched environment is reused. */
+const ENV_RECHECK_MS = 1000;
+/** Sentry normalizes event data to depth 3; this leaves room for SDK hooks. */
+const MAX_DEPTH = 10;
 
-const URL_TOKEN = /\b(?:https?|wss?):\/\/[^\s"'`<>\\]+/gi;
+/**
+ * A URL, with or without a word glued in front. Plain URLs end at whitespace,
+ * quotes, angle brackets or a backslash; JSON-escaped ones (`https:\/\/`)
+ * contain only `\/` escapes. Each branch is unambiguous, so matching is linear.
+ */
+const URL_TOKEN =
+  /(?:https?|wss?):(?:\/\/[^\s"'`<>\\]+|\\\/\\\/(?:[^\s"'`<>\\/]|\\\/)+)/gi;
+const ESCAPED_SLASH = '\\/';
 const SCHEME_SEPARATOR = '://';
 const AUTHORITY_END = /[/?#]/;
 const KEY_IN_PATH_HOST = /(?:^|\.)(?:alchemy\.com|alchemyapi\.io|infura\.io)$/i;
-const KEY_IN_PATH = /^(\/(?:nft\/)?v\d+\/)[^/?#]+/i;
+/** `/v2/<key>`, `/nft/v3/<key>`, `/ws/v3/<key>`, `/prices/v1/<key>`, `//v2/<key>`. */
+const KEY_IN_PATH = /^(\/+(?:(?:nft|ws|prices)\/+)?v\d+\/+)[^/?#]+/i;
 const SECRET_QUERY_PARAM =
-  /([?&](?:api[_-]?key|key|access[_-]?token|auth[_-]?token|token|secret|password)=)[^&#]+/gi;
+  /([?&](?:api[_-]?key|key|access[_-]?token|auth[_-]?token|token|secret|password)=)([^&#]+)/gi;
+/** Contract and wallet addresses are public; they often appear as `token=`. */
+const PUBLIC_ADDRESS = /^0x[\da-f]{40}$/i;
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+/** Fields an Error keeps as own, often non-enumerable, properties. */
+const ERROR_OWN_FIELDS = [
+  'message',
+  'stack',
+  'shortMessage',
+  'cause',
+  'errors'
+];
 
-let configured: { signature: string; pattern: RegExp | null } | undefined;
+let configured:
+  | { signature: string; pattern: RegExp | null; checkedAt: number }
+  | undefined;
 
 /**
- * Removes provider credentials from free text: the configured key and the
- * credentials inside configured RPC URLs (read when called, never logged),
- * plus URL user info, Alchemy/Infura path keys and key-like query values in
- * any URL. Text without such values is returned unchanged; applying it twice
- * gives the same result as applying it once.
+ * Removes provider credentials from free text: configured provider keys and
+ * the credentials inside configured RPC URLs (never logged), plus URL user
+ * info, Alchemy/Infura path keys and key-like query values in any URL. Text
+ * without such values is returned unchanged; applying it twice gives the same
+ * result as applying it once.
  */
 export function redactProviderSecrets(text: string): string {
   if (!text) return text;
   const pattern = configuredSecretPattern();
   const withoutConfigured = pattern ? text.replace(pattern, REDACTED) : text;
-  return withoutConfigured.replace(URL_TOKEN, redactUrl);
+  return withoutConfigured.replace(URL_TOKEN, redactUrlToken);
+}
+
+/** For a bare query string such as Sentry's `http.query` (with or without `?`). */
+export function redactQueryString(query: string): string {
+  const text = redactProviderSecrets(query);
+  if (!text) return text;
+  const bare = !text.startsWith('?');
+  const safe = (bare ? `?${text}` : text).replace(
+    SECRET_QUERY_PARAM,
+    redactQueryValue
+  );
+  return bare ? safe.slice(1) : safe;
+}
+
+/** Redacts strings in arrays and plain objects; same reference if unchanged. */
+export function redactProviderSecretsDeep<T>(value: T, depth = 0): T {
+  if (typeof value === 'string') {
+    return redactProviderSecrets(value) as unknown as T;
+  }
+  if (!value || typeof value !== 'object' || depth >= MAX_DEPTH) return value;
+  if (Array.isArray(value)) {
+    const items = value.map((item) =>
+      redactProviderSecretsDeep(item, depth + 1)
+    );
+    return items.some((item, index) => item !== value[index])
+      ? (items as unknown as T)
+      : value;
+  }
+  if (!isPlainObject(value)) return value;
+  let changed = false;
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    copy[key] = redactProviderSecretsDeep(value[key], depth + 1);
+    changed ||= copy[key] !== value[key];
+  }
+  return changed ? (copy as T) : value;
+}
+
+/**
+ * Redacts a thrown value before a runtime logs it: message, stack, ethers'
+ * `shortMessage` and `info`, other own fields and the cause chain. Errors are
+ * changed in place so callers keep the same object; nested plain data is
+ * replaced with redacted copies rather than mutated. A thrown string is
+ * returned redacted; other values are returned as they are.
+ */
+export function redactErrorInPlace<T>(error: T): T {
+  if (typeof error === 'string') {
+    return redactProviderSecrets(error) as unknown as T;
+  }
+  redactFieldsInPlace(error, 0, []);
+  return error;
+}
+
+/** Re-reads the watched environment on the next call (tests, secret reloads). */
+export function reloadProviderSecrets(): void {
+  configured = undefined;
 }
 
 function configuredSecretPattern(): RegExp | null {
+  const now = Date.now();
+  // While nothing is configured (before secrets load), check on every call.
+  if (configured?.pattern && now - configured.checkedAt < ENV_RECHECK_MS) {
+    return configured.pattern;
+  }
   const signature = WATCHED_ENV_NAMES.map(
     (name) => process.env[name] ?? ''
   ).join('\u0000');
-  if (configured?.signature !== signature) {
-    configured = { signature, pattern: buildSecretPattern() };
+  if (configured?.signature === signature) {
+    configured.checkedAt = now;
+  } else {
+    configured = { signature, pattern: buildSecretPattern(), checkedAt: now };
   }
   return configured.pattern;
 }
@@ -127,7 +220,14 @@ function safeEncode(value: string): string {
   }
 }
 
-/** Splits a URL_TOKEN match into scheme, authority and path/query/fragment. */
+function redactUrlToken(token: string): string {
+  if (!token.includes(ESCAPED_SLASH)) return redactUrl(token);
+  const plain = token.split(ESCAPED_SLASH).join('/');
+  const safe = redactUrl(plain);
+  return safe === plain ? token : safe.split('/').join(ESCAPED_SLASH);
+}
+
+/** Splits a URL into scheme, authority and path/query/fragment. */
 function urlParts(url: string): [string, string, string] {
   const authorityStart =
     url.indexOf(SCHEME_SEPARATOR) + SCHEME_SEPARATOR.length;
@@ -146,7 +246,7 @@ function redactUrl(url: string): string {
   const [scheme, authority, rest] = urlParts(url);
   const at = authority.lastIndexOf('@');
   // Host without port; an IPv6 literal is never a provider host.
-  const host = authority.slice(at + 1).split(':')[0];
+  const host = withoutTrailingDots(authority.slice(at + 1).split(':')[0]);
   const safeAuthority =
     at >= 0 ? `${REDACTED}${authority.slice(at)}` : authority;
   const safePath = KEY_IN_PATH_HOST.test(host)
@@ -154,6 +254,86 @@ function redactUrl(url: string): string {
     : rest;
   return `${scheme}${safeAuthority}${safePath.replace(
     SECRET_QUERY_PARAM,
-    `$1${REDACTED}`
+    redactQueryValue
   )}`;
+}
+
+function redactQueryValue(match: string, name: string, value: string): string {
+  return PUBLIC_ADDRESS.test(value) ? match : `${name}${REDACTED}`;
+}
+
+/** `example.com.` names the same host as `example.com`. */
+function withoutTrailingDots(host: string): string {
+  let end = host.length;
+  while (end > 0 && host.charAt(end - 1) === '.') end--;
+  return host.slice(0, end);
+}
+
+function isPlainObject(value: object): value is Record<string, unknown> {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Errors and arrays are changed in place; other nested data is copied. */
+function redactFieldsInPlace(
+  target: unknown,
+  depth: number,
+  seen: object[]
+): void {
+  if (!target || typeof target !== 'object') return;
+  if (depth >= MAX_DEPTH || seen.includes(target)) return;
+  seen.push(target);
+  for (const key of ownFieldNames(target)) {
+    const field = readField(target, key);
+    if (field instanceof Error || Array.isArray(field)) {
+      redactFieldsInPlace(field, depth + 1, seen);
+    } else {
+      writeField(target, key, field, redactProviderSecretsDeep(field));
+    }
+  }
+}
+
+function ownFieldNames(target: object): string[] {
+  const names = Object.keys(target);
+  for (const name of ERROR_OWN_FIELDS) {
+    if (
+      !names.includes(name) &&
+      Object.prototype.hasOwnProperty.call(target, name)
+    ) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+function readField(target: object, key: string): unknown {
+  try {
+    return Reflect.get(target, key);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read-only fields (ethers defines some) are replaced when configurable. */
+function writeField(
+  target: object,
+  key: string,
+  before: unknown,
+  after: unknown
+): void {
+  if (after === before) return;
+  try {
+    (target as Record<string, unknown>)[key] = after;
+  } catch {
+    // Non-writable: redefine it below when allowed.
+  }
+  if (readField(target, key) === after) return;
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    if (descriptor?.configurable && 'value' in descriptor) {
+      Object.defineProperty(target, key, { ...descriptor, value: after });
+    }
+  } catch {
+    // A sealed or exotic object keeps its field; logging must not throw.
+  }
 }
