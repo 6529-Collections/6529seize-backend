@@ -94,7 +94,7 @@ import {
   WebSocketControlOperation
 } from '@/api/ws/ws-control-failure';
 import * as crypto from 'node:crypto';
-import { apiPasswordDigests, matchesApiPassword } from './api-password';
+import { apiPasswords, matchesApiPassword } from './api-password';
 import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import * as process from 'process';
 import * as SwaggerUI from 'swagger-ui-express';
@@ -637,7 +637,7 @@ function wireApp() {
   // client-supplied X-Forwarded-* headers are never trusted.
   app.disable('trust proxy');
 
-  const passwordDigests = apiPasswordDigests(process.env.API_PASSWORD);
+  const configuredPasswords = apiPasswords(process.env.API_PASSWORD);
 
   const requireLogin = async (req: any, res: any, next: any) => {
     if (req.method == 'OPTIONS') {
@@ -647,7 +647,7 @@ function wireApp() {
       process.env.ACTIVATE_API_PASSWORD === 'true'
     ) {
       const auth = req.headers['x-6529-auth'];
-      if (!matchesApiPassword(auth, passwordDigests)) {
+      if (!matchesApiPassword(auth, configuredPasswords)) {
         logger.info(`Unauthorized request for ${req.path}`);
         return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
       } else {

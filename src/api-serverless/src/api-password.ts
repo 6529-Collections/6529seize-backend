@@ -1,31 +1,49 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 
-function sha256(value: string): Buffer {
-  return createHash('sha256').update(value, 'utf8').digest();
+/** Longest password compared, in UTF-8 bytes; longer values never match. */
+export const MAX_API_PASSWORD_BYTES = 512;
+
+/** A password in a zero-filled buffer of fixed size, with its real length. */
+export interface ApiPasswordBytes {
+  readonly padded: Buffer;
+  readonly length: number;
 }
 
-/** SHA-256 digests of the comma-separated API_PASSWORD values. */
-export function apiPasswordDigests(configured: string | undefined): Buffer[] {
-  return configured ? configured.split(',').map(sha256) : [];
+function toPaddedBytes(value: string): ApiPasswordBytes {
+  const bytes = Buffer.from(value, 'utf8');
+  const padded = Buffer.alloc(MAX_API_PASSWORD_BYTES);
+  bytes.copy(padded, 0, 0, MAX_API_PASSWORD_BYTES);
+  return { padded, length: bytes.length };
+}
+
+/** The comma-separated API_PASSWORD values, ready for comparison. */
+export function apiPasswords(
+  configured: string | undefined
+): ApiPasswordBytes[] {
+  return configured ? configured.split(',').map(toPaddedBytes) : [];
 }
 
 /**
  * True when the supplied header value equals one of the configured
- * passwords. Fixed-length digests are compared in constant time, and every
- * configured password is compared, so timing does not reveal which one (or
- * how much of one) matched.
+ * passwords. Fixed-size buffers are compared with timingSafeEqual and the
+ * lengths separately, against every configured password without stopping
+ * early, so timing does not reveal which password (or how much of one)
+ * matched.
  */
 export function matchesApiPassword(
   supplied: unknown,
-  passwordDigests: readonly Buffer[]
+  passwords: readonly ApiPasswordBytes[]
 ): boolean {
   if (typeof supplied !== 'string' || supplied.length === 0) {
     return false;
   }
-  const suppliedDigest = sha256(supplied);
+  const candidate = toPaddedBytes(supplied);
   let matched = false;
-  for (const passwordDigest of passwordDigests) {
-    if (timingSafeEqual(suppliedDigest, passwordDigest)) {
+  for (const password of passwords) {
+    const sameBytes = timingSafeEqual(candidate.padded, password.padded);
+    const sameLength = candidate.length === password.length;
+    const withinLimit = password.length <= MAX_API_PASSWORD_BYTES;
+    if (sameBytes && sameLength && withinLimit) {
       matched = true;
     }
   }
