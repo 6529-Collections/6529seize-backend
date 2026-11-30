@@ -2,7 +2,7 @@ import { getTdhForAddress, rememeExists } from '@/db-api';
 import { hasSubmissionTdh, validateRememe } from './rememes_validation';
 
 const mockGetContractMetadata = jest.fn();
-const mockGetNftMetadata = jest.fn();
+const mockGetNftMetadataBatch = jest.fn();
 
 jest.mock('@/db-api', () => ({
   getTdhForAddress: jest.fn(),
@@ -13,7 +13,7 @@ jest.mock('@/alchemy-sdk', () => ({
   Alchemy: jest.fn().mockImplementation(() => ({
     nft: {
       getContractMetadata: mockGetContractMetadata,
-      getNftMetadata: mockGetNftMetadata
+      getNftMetadataBatch: mockGetNftMetadataBatch
     }
   })),
   Network: {
@@ -46,7 +46,9 @@ describe('validateRememe', () => {
       address: CONTRACT,
       contractDeployer: '0xdeployer'
     });
-    mockGetNftMetadata.mockRejectedValue(new Error('metadata unavailable'));
+    mockGetNftMetadataBatch.mockRejectedValue(
+      new Error('metadata unavailable')
+    );
 
     const req: any = {
       body: {
@@ -80,11 +82,8 @@ describe('validateRememe', () => {
       contractDeployer: '0xdeployer',
       tokenType: 'ERC721'
     });
-    mockGetNftMetadata.mockResolvedValue({
-      tokenId: '1',
-      raw: {
-        metadata: {}
-      }
+    mockGetNftMetadataBatch.mockResolvedValue({
+      nfts: [{ tokenId: '1', raw: { metadata: {} } }]
     });
     rememeExistsMock.mockResolvedValue(false);
 

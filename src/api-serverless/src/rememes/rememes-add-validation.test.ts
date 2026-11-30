@@ -8,7 +8,36 @@ import {
 } from './rememes_validation';
 
 const mockGetContractMetadata = jest.fn();
+/** One token's provider answer: (contract, tokenId, options, request). */
 const mockGetNftMetadata = jest.fn();
+const mockGetNftMetadataBatch = jest.fn();
+
+/**
+ * The batch call, answered token by token from mockGetNftMetadata; a token
+ * whose answer throws is left out, as the provider leaves out tokens it
+ * cannot answer.
+ */
+async function answerBatchPerToken(
+  tokens: { contractAddress: string; tokenId: string }[],
+  request: unknown,
+  options?: { refreshCache?: boolean }
+) {
+  const nfts: unknown[] = [];
+  for (const { contractAddress, tokenId } of tokens) {
+    try {
+      const nft = await mockGetNftMetadata(
+        contractAddress,
+        tokenId,
+        options?.refreshCache ? { refreshCache: true } : undefined,
+        request
+      );
+      nfts.push({ ...nft, tokenId });
+    } catch {
+      // Left out of the answer.
+    }
+  }
+  return { nfts };
+}
 
 jest.mock('@/db-api', () => ({
   getTdhForAddress: jest.fn(),
@@ -19,7 +48,7 @@ jest.mock('@/alchemy-sdk', () => ({
   Alchemy: jest.fn().mockImplementation(() => ({
     nft: {
       getContractMetadata: mockGetContractMetadata,
-      getNftMetadata: mockGetNftMetadata
+      getNftMetadataBatch: mockGetNftMetadataBatch
     }
   })),
   Network: { ETH_MAINNET: 'eth-mainnet' }
@@ -68,6 +97,7 @@ beforeEach(() => {
     contractDeployer: '0xdeployer'
   });
   mockGetNftMetadata.mockResolvedValue({ tokenId: '1' });
+  mockGetNftMetadataBatch.mockImplementation(answerBatchPerToken);
   jest.mocked(rememeExists).mockResolvedValue(false);
   jest.mocked(getTdhForAddress).mockResolvedValue(1000);
 });
@@ -81,7 +111,7 @@ describe('validateRememeAdd', () => {
       error: 'Invalid signature'
     });
     expect(mockGetContractMetadata).not.toHaveBeenCalled();
-    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadataBatch).not.toHaveBeenCalled();
   });
 
   it('rejects too many token ids before signature or provider work', async () => {
@@ -93,7 +123,7 @@ describe('validateRememeAdd', () => {
 
     expect(result.valid).toBe(false);
     expect(verifyStructuredWalletSignature).not.toHaveBeenCalled();
-    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadataBatch).not.toHaveBeenCalled();
   });
 
   it('looks up metadata and TDH for a signed submission', async () => {
@@ -119,7 +149,7 @@ describe('validateRememeAdd', () => {
       error: 'Insufficient TDH'
     });
     expect(mockGetContractMetadata).toHaveBeenCalledTimes(1);
-    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadataBatch).not.toHaveBeenCalled();
   });
 
   it('checks TDH before any provider lookup and skips the deployer lookup when TDH suffices', async () => {
@@ -163,7 +193,7 @@ describe('validateRememeAdd', () => {
       valid: false,
       error: 'Invalid Contract'
     });
-    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadataBatch).not.toHaveBeenCalled();
   });
 
   it('looks a token with an error up once more with a provider refresh', async () => {
@@ -188,6 +218,11 @@ describe('validateRememeAdd', () => {
       .sort((a, b) => a.localeCompare(b));
     expect(refreshed).toEqual(['1', '2']);
     expect(mockGetNftMetadata).toHaveBeenCalledTimes(4);
+    // Both failed tokens are refreshed together, in one more batch call.
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(2);
+    expect(mockGetNftMetadataBatch.mock.calls[1][2]).toMatchObject({
+      refreshCache: true
+    });
   });
 
   it('refreshes only tokens that came back with an error', async () => {
@@ -219,9 +254,13 @@ describe('validateRememeAdd', () => {
 
     expect(result.valid).toBe(false);
     expect(result.nfts).toEqual([
-      { metadataError: 'Error fetching metadata for token_id 1: unavailable' }
+      {
+        metadataError:
+          'Error fetching metadata for token_id 1: token missing from provider answer'
+      }
     ]);
     expect(mockGetNftMetadata).toHaveBeenCalledTimes(2);
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the provider answer when the refresh fails', async () => {
@@ -304,6 +343,7 @@ describe('validateRememe token id bound', () => {
     await validateRememe(req, {}, jest.fn());
     expect(req.validatedBody.valid).toBe(true);
     expect(mockGetNftMetadata).toHaveBeenCalledTimes(MAX_REMEME_TOKEN_IDS);
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -382,7 +422,7 @@ describe('validateRememe token lookups', () => {
     expect(req.validatedBody.valid).toBe(false);
     expect(req.validatedBody.error).toEqual(expect.any(String));
     expect(mockGetContractMetadata).not.toHaveBeenCalled();
-    expect(mockGetNftMetadata).not.toHaveBeenCalled();
+    expect(mockGetNftMetadataBatch).not.toHaveBeenCalled();
   });
 
   it('never refreshes the provider cache, even for a token with an error', async () => {
@@ -398,18 +438,16 @@ describe('validateRememe token lookups', () => {
     expect(mockGetNftMetadata).toHaveBeenCalledWith(CONTRACT, '1', undefined, {
       signal: expect.any(AbortSignal)
     });
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadataBatch.mock.calls[0][2]).not.toHaveProperty(
+      'refreshCache'
+    );
   });
 
-  it('runs at most a few token lookups at once', async () => {
-    let inFlight = 0;
-    let maxInFlight = 0;
-    mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => {
-      inFlight++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => setImmediate(resolve));
-      inFlight--;
-      return { tokenId };
-    });
+  it('looks up 100 cold tokens with one batch provider call', async () => {
+    mockGetNftMetadata.mockImplementation(async (_contract, tokenId) => ({
+      tokenId
+    }));
 
     const result = await runValidate(
       Array.from({ length: MAX_REMEME_TOKEN_IDS }, (_, i) => String(i))
@@ -418,8 +456,46 @@ describe('validateRememe token lookups', () => {
     expect(result.valid).toBe(true);
     expect(result.nfts).toHaveLength(MAX_REMEME_TOKEN_IDS);
     expect(result.nfts[42].tokenId).toBe('42');
+    // One contract call and one batch call.
+    expect(mockGetContractMetadata).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(1);
+    expect(mockGetNftMetadataBatch.mock.calls[0][0]).toHaveLength(
+      MAX_REMEME_TOKEN_IDS
+    );
+  });
+
+  it('runs at most a few existing-rememe checks at once', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    jest.mocked(rememeExists).mockImplementation(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight--;
+      return false;
+    });
+
+    const result = await runValidate(
+      Array.from({ length: MAX_REMEME_TOKEN_IDS }, (_, i) => String(i))
+    );
+
+    expect(result.valid).toBe(true);
+    expect(rememeExists).toHaveBeenCalledTimes(MAX_REMEME_TOKEN_IDS);
     expect(maxInFlight).toBe(REMEME_LOOKUP_CONCURRENCY);
     expect(REMEME_LOOKUP_CONCURRENCY).toBeLessThanOrEqual(5);
+  });
+
+  it('reports every token when the batch call fails', async () => {
+    mockGetNftMetadataBatch.mockRejectedValue(new Error('unavailable'));
+
+    const result = await runValidate(['1', '2']);
+
+    expect(result.valid).toBe(false);
+    expect(result.nfts).toEqual([
+      { metadataError: 'Error fetching metadata for token_id 1: unavailable' },
+      { metadataError: 'Error fetching metadata for token_id 2: unavailable' }
+    ]);
+    expect(rememeExists).not.toHaveBeenCalled();
   });
 
   it('reports a failed token lookup without failing the others', async () => {
@@ -434,7 +510,8 @@ describe('validateRememe token lookups', () => {
     expect(result.nfts).toEqual([
       { tokenId: '1' },
       {
-        metadataError: 'Error fetching metadata for token_id 2: unavailable'
+        metadataError:
+          'Error fetching metadata for token_id 2: token missing from provider answer'
       },
       { tokenId: '3' }
     ]);

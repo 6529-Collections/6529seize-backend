@@ -64,6 +64,13 @@ export type NftContract = Record<string, any>;
 export type AlchemyRequestOptions = {
   signal?: AbortSignal;
 };
+/** Body options of a batch metadata call. */
+export type NftMetadataBatchOptions = {
+  /** Ask the provider to fetch every token's metadata again. */
+  refreshCache?: boolean;
+  /** How long the provider waits for each token's metadata host. */
+  tokenUriTimeoutInMs?: number;
+};
 type AlchemyConfig = {
   network?: Network;
   apiKey?: string;
@@ -418,16 +425,21 @@ class AlchemyNftClient {
     );
   }
 
+  /**
+   * Up to 100 tokens per call (the provider's limit). Results are matched
+   * to tokens by contract and token id, not by position.
+   */
   async getNftMetadataBatch(
     tokens: { contractAddress: string; tokenId: string }[],
-    request?: AlchemyRequestOptions
+    request?: AlchemyRequestOptions,
+    options?: NftMetadataBatchOptions
   ): Promise<{ nfts: Nft[] }> {
     return await postNftRest<{ nfts: Nft[] }>(
       this.http,
       this.network,
       this.apiKey,
       'getNFTMetadataBatch',
-      { tokens },
+      { tokens, ...toNftQueryParams({ ...options }) },
       request
     );
   }
