@@ -474,6 +474,9 @@ async function inspectStreams(
       new PdfContentViolationError('PDF could not be parsed safely')
     );
   }
+  // pdf-lib swallows errors only around object headers, not the streams these
+  // limits check; refuse a recorded violation anyway, as for references.
+  if (parser.violation) throw parser.violation;
   return { hasObjectStreams: parser.hasObjectStreams };
 }
 
