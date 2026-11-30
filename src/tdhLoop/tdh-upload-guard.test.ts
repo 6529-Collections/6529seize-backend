@@ -342,7 +342,7 @@ describe('TdhUploadGuard', () => {
     );
     expect(error.message).toContain('GET /tx/<id>/status');
     expect(error.message).toContain(
-      'only once GET https://arweave.net/<id> returns all data_size bytes'
+      'only once at least two gateways return exactly data_size bytes'
     );
     expect(error.message).toContain('(a second payment)');
     expect(error.message).toContain(

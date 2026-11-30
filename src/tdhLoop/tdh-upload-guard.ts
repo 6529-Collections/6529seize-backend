@@ -429,8 +429,8 @@ export class TdhUploadGuard {
         `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
           `Read the transaction id in the marker ${marker} (also logged as [ARWEAVE TX SIGNED] [TX ...]) and check GET /tx/<id>/status on an Arweave gateway. ` +
           `202: pending; check again once mined. ` +
-          `200: the header is paid, but its data may be incomplete. Write its upload row (https://ardrive.net/<id>) only once GET https://arweave.net/<id> returns all data_size bytes (from GET /tx/<id>), the block's export with every stored row. ` +
-          `If not, it was paid but failed: nothing re-seeds its chunks, so, if block ${block} is still the newest TDH block, delete the marker and the next run uploads it again (a second payment). ` +
+          `200: the header is paid, but its data may be incomplete. Write its upload row (https://ardrive.net/<id>) only once at least two gateways return exactly data_size bytes (from GET /tx/<id>) for GET /<id>, checked again after a wait: one gateway can serve an empty response. A row count that differs from the stored rows never decides it. ` +
+          `If, after waiting, fewer than two do, it was paid but failed: nothing re-seeds its chunks, so, if block ${block} is still the newest TDH block, delete the marker and the next run uploads it again (a second payment). ` +
           `404 at least two hours after the run, or no id in the marker: nothing was paid; if block ${block} is still the newest TDH block, delete the marker and the next run uploads it once. ` +
           `For an older block no run uploads it again: see docs/deployment.md (TDH export uploads).`
       )
