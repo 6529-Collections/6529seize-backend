@@ -467,9 +467,10 @@ jobs:
           aws_error="$env_workdir/aws_error.txt"
           # The environment update below replaces the whole variable set, so
           # fail the deploy unless the current set was read completely. The
-          # revision from the same read makes that update conditional on it.
+          # revision and code digest from the same read make that update
+          # conditional on it and on the code being this deployment's package.
           read_current_api_env() {
-            if ! aws lambda get-function-configuration --function-name seizeAPI --query '{Variables: Environment.Variables, RevisionId: RevisionId}' --output json --no-cli-pager > "$current_config" 2>/dev/null; then
+            if ! aws lambda get-function-configuration --function-name seizeAPI --query '{Variables: Environment.Variables, RevisionId: RevisionId, CodeSha256: CodeSha256}' --output json --no-cli-pager > "$current_config" 2>/dev/null; then
               echo "::error::Could not read the current seizeAPI environment; refusing to replace it" >&2
               exit 1
             fi
@@ -480,6 +481,7 @@ jobs:
             fi
             if ! jq 'if type == "object" then .Variables else null end' "$current_config" > "$current_env" 2>/dev/null ||
               ! current_revision="$(jq -r 'if type == "object" then .RevisionId // "" else "" end' "$current_config" 2>/dev/null)" ||
+              ! current_code_sha="$(jq -r 'if type == "object" then .CodeSha256 // "" else "" end' "$current_config" 2>/dev/null)" ||
               ! missing_keys="$(jq -r --argjson required "$REQUIRED_API_ENV_KEYS" 'if type == "object" then ($required - keys) else $required end | join(",")' "$current_env" 2>/dev/null)"; then
               echo "::error::The current seizeAPI environment is not valid JSON; refusing to replace it" >&2
               exit 1
@@ -554,10 +556,16 @@ jobs:
           # Every attempt re-reads the environment and its revision, merges into
           # that read, and updates only that revision, so a concurrent change
           # to keys this deployment does not manage is kept, not overwritten.
+          # It stops instead when another writer replaced this deployment's
+          # code, so these settings and this commit label never reach that build.
           update_api_configuration() {
             local attempt
             for attempt in 1 2 3; do
               read_current_api_env
+              if [ "$current_code_sha" != "$api_package_sha" ]; then
+                echo "::error::Another writer changed the seizeAPI code after this deployment uploaded it; refusing to apply this deployment's configuration" >&2
+                exit 1
+              fi
               build_api_env_config
               if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
                 return 0
@@ -582,6 +590,12 @@ jobs:
             exit 1
           fi
           CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL="https://sqs.${DEPLOY_REGION}.amazonaws.com/$DEPLOY_ACCOUNT_ID/claims-media-arweave-upload"
+          # Lambda reports CodeSha256 as the base64 SHA-256 of the package.
+          if ! api_package_sha="$(openssl dgst -sha256 -binary src/api-serverless/dist/index.zip | base64 | tr -d '\n')" ||
+            ! [[ "$api_package_sha" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::Could not compute the seizeAPI package digest" >&2
+            exit 1
+          fi
           # Check the environment before changing any code.
           read_current_api_env
           update_api_code
