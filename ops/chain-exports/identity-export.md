@@ -268,6 +268,12 @@ The delegations loop runs every minute, during the freeze too. So:
 
 The job refuses, and writes nothing, when:
 
+- the replica's session isn't what the export reads in: the reply to the
+  time zone SET inside the transaction shows no open transaction, the
+  session's time zone doesn't read `+00:00`, its isolation doesn't read
+  `REPEATABLE-READ`, or the connection changed before the first read. The
+  refusal and the log's `[READ ONLY SNAPSHOT REFUSED]` line carry the raw
+  values; send that line with the refusal;
 - `IDENTITY_FREEZE_AT` is unset, is not a time, or is not `freezeAt`. It
   reads the setting as the profile site does (`Z` or `+00:00`, with or
   without milliseconds, or Unix milliseconds), from the `prod/lambdas`
@@ -599,8 +605,9 @@ replaced.
   read DB_HOST_READ. The reader's hostname is in neither the response, the
   manifest (whose `read.endpoint` is the same label) nor the pointer; it is
   only in the function's log, as `[READ REPLICA ...]`.
-  - `transactionReadOnly` is true;
-  - `serverReadOnly` or `innodbReadOnly` is true;
+  - `serverReadOnly` or `innodbReadOnly` is true (`transactionReadOnly`
+    is recorded only and usually false: the transaction is READ ONLY in its
+    own START);
   - `replicaLagMs` plus `replicaLagAgeMs`, plus 1 500 ms, is below
     `snapshotGapMs`, and `replicaLagCase` and `replicaLagAccepted` are
     `null`. Otherwise both name the case accepted, which must be in
