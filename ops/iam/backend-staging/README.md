@@ -4,8 +4,13 @@ The shared-role inventory below records the retired staging account. The
 [Drop Forge deployment policies](#drop-forge-deployment-policies) section
 documents the dedicated role in the active staging account.
 
+This README writes account IDs as placeholders: `<prod-account-id>` is the
+production account (also the account of the retired shared staging role) and
+`<staging-account-id>` is the active staging account. The policy documents in
+this directory contain the literal values.
+
 These customer-managed policies are intended only for
-`arn:aws:iam::987989283142:role/gha-backend-deploy-staging`.
+`arn:aws:iam::<prod-account-id>:role/gha-backend-deploy-staging`.
 The role trusts GitHub OIDC for the backend repository's `staging` environment.
 That environment permits only the `1a-staging` branch. The generated deployment
 workflow selects that environment and obtains staging credentials through OIDC.
@@ -15,7 +20,7 @@ authenticating, checks the assumed account against the ARN, and names the
 temporary session `backend-staging-<GitHub run ID>` for audit correlation.
 The account check is performed by the credential action when assuming the role;
 the earlier validation checks ARN syntax. Configure the role from account
-`987989283142` documented here.
+`<prod-account-id>` documented here.
 Staging has no legacy-key fallback. Production uses a separate OIDC role in the
 `production` GitHub environment, with policies and rollout evidence documented
 in [the production runbook](../backend-production/README.md).
@@ -157,7 +162,7 @@ References:
 
 ## Drop Forge deployment policies
 
-In active staging account `296096934726` in `eu-west-1`, create
+In active staging account `<staging-account-id>` in `eu-west-1`, create
 `gha-backend-deploy-drop-forge-staging` with `DropForgeDeployTrust.json`.
 Attach these customer-managed policies and set the GitHub `staging`
 environment's `AWS_DROP_FORGE_DEPLOY_ROLE_ARN` to the dedicated role ARN.

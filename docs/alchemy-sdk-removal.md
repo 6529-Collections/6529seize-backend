@@ -147,6 +147,9 @@ NFT REST shape.
 
 ## Deployment plan (`deploy.yml` services)
 
+This was the plan when the change shipped; services retired since then are
+omitted. `src/config/deploy-services.json` is the current service catalog.
+
 All lambdas that consume Alchemy (NFT metadata, asset transfers, JSON-RPC via
 `getAlchemyInstance`, or NFT REST) ship a new wrapper in their bundle and
 should be redeployed. The order below is the safest one — API last so any
@@ -193,8 +196,8 @@ that only had import-path tweaks. Group 1 is the must-ship list.
 ### Group 3 — no need to redeploy
 
 - `dbMigrationsLoop`, `dbDumpsDaily`, `s3Uploader`, `mediaResizerLoop`,
-  `dropVideoConversionInvokerLoop`, `ethPriceLoop`, `cloudwatchAlarmsToDiscordLoop`,
-  `pushNotificationsHandler`, `claimsBuilder`, `claimsMediaArweaveUploader`,
+  `dropVideoConversionInvokerLoop`, `ethPriceLoop`, `pushNotificationsHandler`,
+  `claimsBuilder`, `claimsMediaArweaveUploader`,
   `customReplayLoop`, `nextgenMediaImageResolutions`,
   `nextgenMediaProxyInterceptor`, `nextgenMediaUploader`, `nftLinkRefresherLoop`,
   `nftLinkMediaPreviewLoop`, `subscriptionsDaily`, `teamLoop`

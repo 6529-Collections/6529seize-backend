@@ -89,6 +89,12 @@ Find the new run by workflow, branch, service, and commit; follow that run to
 completion. The workflows resolve and verify the source commit and artifact
 identity automatically.
 
+Dispatch backend services one at a time per environment and wait for each run
+to finish before dispatching the next. `Deploy a service` allows one running
+and one pending run per environment: a newer pending dispatch for the same
+environment cancels the older pending one, so a burst of dispatches keeps only
+the first and the last. Keep to this until an explicit deployment queue exists.
+
 Backend dispatches can also supply `expected_source_sha`, the full lowercase
 40-character commit SHA reviewed for the release. When supplied, the workflow
 rejects a different resolved commit before checkout, builds, or AWS credential
@@ -208,6 +214,14 @@ The synchronous `dbMigrationsLoop` invocation waits up to 960 seconds for its
 900-second Lambda and disables AWS CLI retries for that invocation. If its response
 is lost, inspect the Lambda invocation logs and completion before retrying the
 workflow; a failed CLI response does not prove the migration stopped.
+
+A deploy job stops after 60 minutes. Post-deploy verification steps stop after
+15 minutes, except the `dbMigrationsLoop` invocation (20) and the Lambda@Edge
+distribution wait (40). A timed-out step fails the run like any other failure.
+The `api` deployment waits for each Lambda code and configuration update to
+finish, makes up to three attempts when an update conflicts with one still in
+progress, and logs only the AWS error code because update responses and some
+error messages contain environment values.
 
 Inspect the failing job and logs. Fix attributable failures on the development
 branch, merge the fix into the authorized target, and repeat only the required

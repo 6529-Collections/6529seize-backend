@@ -171,6 +171,11 @@ jobs:
   build-and-deploy:
     name: Build and deploy ${{ github.event.inputs.service }} to ${{ github.event.inputs.environment }}
     runs-on: ubuntu-latest
+    # Observed deployments finish in about 2-12 minutes. The bound leaves room
+    # for the 20-minute dbMigrationsLoop invocation step or the 40-minute
+    # Lambda@Edge verification step while stopping a hung run from holding
+    # the environment queue.
+    timeout-minutes: 60
     environment: ${{ github.event.inputs.environment == 'staging' && 'staging' || 'production' }}
     permissions:
       actions: read
@@ -473,6 +478,7 @@ jobs:
           # Key names written by every API deployment. Only names are checked
           # and reported; values never reach the log.
           REQUIRED_API_ENV_KEYS='["GIT_COMMIT","CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL","ATTACHMENTS_INGEST_S3_BUCKET","API_GATEWAY_WS_ENDPOINT"]'
+          aws_error="$env_workdir/aws_error.txt"
           # The environment update below replaces the whole variable set, so
           # fail the deploy unless the current set was read completely.
           read_current_api_env() {
@@ -494,6 +500,49 @@ jobs:
               exit 1
             fi
           }
+          # Update responses contain the function environment, and a rejected
+          # update can repeat the submitted values in its error message. Discard
+          # responses and log only the AWS error code or waiter outcome.
+          aws_error_summary() {
+            local error_text pattern='An error occurred \(([A-Za-z0-9]+)\)'
+            error_text="$(cat "$aws_error" 2>/dev/null || true)"
+            if [[ "$error_text" =~ $pattern ]]; then
+              printf '%s' "${BASH_REMATCH[1]}"
+            elif [[ "$error_text" == *'Max attempts exceeded'* ]]; then
+              printf 'waiter timed out'
+            elif [[ "$error_text" == *'terminal failure state'* ]]; then
+              printf 'function update failed'
+            fi
+          }
+          fail_api_deploy() {
+            local step="$1" summary
+            summary="$(aws_error_summary)"
+            echo "::error::seizeAPI $step failed (${summary:-details withheld because they can contain environment values})" >&2
+            exit 1
+          }
+          wait_for_api_update() {
+            local updated_by="$1"
+            if ! aws lambda wait function-updated-v2 --function-name seizeAPI --no-cli-pager 2> "$aws_error"; then
+              fail_api_deploy "wait after $updated_by"
+            fi
+          }
+          # Another update still in progress is retried a bounded number of
+          # times after it settles; every other failure stops the deployment.
+          update_api_function() {
+            local step="$1" operation="$2" attempt
+            shift 2
+            for attempt in 1 2 3; do
+              if aws lambda "$operation" --function-name seizeAPI "$@" --no-cli-pager > /dev/null 2> "$aws_error"; then
+                return 0
+              fi
+              if [ "$attempt" -eq 3 ] || [ "$(aws_error_summary)" != ResourceConflictException ]; then
+                fail_api_deploy "$step"
+              fi
+              echo "seizeAPI $step conflicted with an update in progress; starting attempt $((attempt + 1)) of 3" >&2
+              wait_for_api_update "conflicting update"
+              sleep $((attempt * 10))
+            done
+          }
           GIT_COMMIT=$(git rev-parse HEAD)
           VERSION_DESCRIPTION="$(git rev-parse --short HEAD) - $(date) - $(git rev-parse --abbrev-ref HEAD) - $(git show -s --format=%s)"
           if [ "$INPUT_ENVIRONMENT" = prod ]; then
@@ -513,14 +562,15 @@ jobs:
           CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL="https://sqs.${DEPLOY_REGION}.amazonaws.com/$DEPLOY_ACCOUNT_ID/claims-media-arweave-upload"
           # Check the environment before changing any code.
           read_current_api_env
-          aws lambda update-function-code --function-name seizeAPI --zip-file fileb://src/api-serverless/dist/index.zip --no-cli-pager > /dev/null 2>&1
-          sleep 10
+          update_api_function "code update" update-function-code --zip-file fileb://src/api-serverless/dist/index.zip
+          wait_for_api_update "code update"
           # Re-read after the code update so the merge uses the latest values.
           read_current_api_env
           jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaSanitizeVideos "$DROP_MEDIA_SANITIZE_VIDEOS" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_SANITIZE_VIDEOS: $dropMediaSanitizeVideos, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
           jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
           jq '{Variables: .}' "$artwork_env" > "$env_config"
-          aws lambda update-function-configuration --function-name seizeAPI --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2>&1
+          update_api_function "configuration update" update-function-configuration --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT"
+          wait_for_api_update "configuration update"
       - name: Deploy mediaResizerLoop
         if: github.event.inputs.service == 'mediaResizerLoop'
         run: |
@@ -544,6 +594,7 @@ jobs:
           popd
       - name: Verify immutable Lambda code
         if: ${{ !(github.event.inputs.service == 'dropMediaIngestStorage' || github.event.inputs.service == 'artworkDocumentationStorage') && !(github.event.inputs.service == 'nextgenMediaProxyInterceptor') }}
+        timeout-minutes: 15
         shell: bash
         env:
           VERIFICATION_TARGETS_BY_SERVICE: '{"api":["seizeAPI"],"aggregatedActivityLoop":["aggregatedActivityLoop"],"attachmentsOrchestrator":["attachmentsOrchestrator"],"attachmentsProcessor":["attachmentsProcessor"],"artCurationNftWatchLoop":["artCurationNftWatchLoop"],"claimsBuilder":["claimsBuilder"],"claimsMediaArweaveUploader":["claimsMediaArweaveUploader"],"customReplayLoop":["customReplayLoop"],"dbDumpsDaily":["dbDumpsDaily"],"dbMigrationsLoop":["dbMigrationsLoop"],"delegationsLoop":["delegationsLoop"],"discoverEnsLoop":["discoverEnsLoop"],"dropMediaIngestStorage":[],"dropMediaSanitizer":["dropMediaSanitizer"],"dropVideoConversionInvokerLoop":["dropVideoConversionInvokerLoop"],"ethPriceLoop":["ethPriceLoop"],"externalCollectionLiveTailingLoop":["externalCollectionLiveTailingLoop"],"externalCollectionSnapshottingLoop":["externalCollectionSnapshottingLoop"],"helpBotReplyLoop":["helpBotReplyLoop","helpBotDailyActivityCreditLoop"],"marketStatsLoop":["marketStatsMEMES","marketStatsLAB","marketStatsGRADIENT","marketStatsNEXTGEN"],"marketDepthStreamLoop":["marketDepthStreamLoop"],"mediaResizerLoop":["mediaResizerLoop"],"mintAnnouncementsLoop":["mintAnnouncementsLoop"],"newsletterLoop":["newsletterLoop"],"nextgenContractLoop":["nextgenContractLoop"],"nextgenMediaImageResolutions":["nextgenMediaImageResolutions"],"nextgenMediaProxyInterceptor":["nextgenMediaProxyInterceptor"],"nextgenMediaUploader":["nextgenMediaUploader"],"nextgenMetadataLoop":["nextgenMetadataLoop"],"nftHistoryLoop":["nftHistoryLoop"],"nftLinkRefresherLoop":["nftLinkRefresherLoop"],"nftLinkMediaPreviewLoop":["nftLinkMediaPreviewLoop"],"nftOwnersLoop":["nftOwnersLoop"],"nftsLoop":["nftsLoop"],"overRatesRevocationLoop":["overRatesRevocationLoop"],"ownersBalancesLoop":["ownersBalancesLoop"],"populateHistoricConsolidatedTdh":["populateHistoricConsolidatedTdh"],"pushNotificationsHandler":["pushNotificationsHandler"],"rateEventProcessingLoop":["rateEventProcessingLoop"],"releaseDigestLoop":["releaseDigestLoop"],"releaseNotesGenerationLoop":["releaseNotesGenerationLoop"],"refreshEnsLoop":["refreshENS"],"rememesLoop":["rememesS3Loop","rememesRefreshMetadataLoop","rememesFileLoop"],"royaltiesLoop":["royaltiesLoop"],"s3Uploader":["s3Uploader"],"subscriptionsDaily":["subscriptionsDaily","subscriptionCoverageReconciliationLoop"],"subscriptionsTopUpLoop":["subscriptionsTopUpLoop"],"xTdhGrantsReviewerLoop":["xTdhGrantsReviewerLoop"],"tdhHistoryLoop":["tdhHistoryLoop"],"tdhLoop":["tdhLoop"],"signedRecordLogLoop":["signedRecordLogCloser","signedRecordLogArchiver"],"teamLoop":["teamLoop"],"transactionsLoop":["memesTransactionsLoop","gradientsTransactionsLoop","memeLabTransactionsLoop"],"transactionsProcessingLoop":["transactionsProcessingLoop"],"votingCreditReturnNotificationsLoop":["votingCreditReturnNotificationsLoop"],"waveDecisionExecutionLoop":["waveDecisionExecutionLoop"],"waveLeaderboardSnapshotterLoop":["waveLeaderboardSnapshotterLoop"],"waveDropMetricsRefreshLoop":["waveDropMetricsRefreshLoop"],"waveScoreRefreshLoop":["waveScoreRefreshLoop"],"xTdhLoop":["xTdhLoop"],"artworkDocumentationStorage":[],"artworkDocumentationProcessor":["artworkDocumentationProcessor"],"websocketOutboundHandler":["websocketOutboundHandler"],"dropForgeLaunchHandler":["dropForgeLaunchHandler"],"memesDistributionHandler":["memesDistributionHandler"],"webSocketDeliveryLoop":["webSocketDeliveryLoop"],"waveFanoutWorker":["waveFanoutWorker"],"dropWriteOutboxLoop":["dropWriteOutboxLoop"]}'
@@ -572,6 +623,8 @@ jobs:
           done < <(jq -r '.[]' <<< "$targets")
       - name: Run lambda and validate result
         if: github.event.inputs.service == 'dbMigrationsLoop'
+        # The invocation itself may wait 960 seconds for the 900-second Lambda.
+        timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
@@ -600,6 +653,7 @@ jobs:
           fi
       - name: Verify resources-only CloudFormation stack
         if: (github.event.inputs.service == 'dropMediaIngestStorage' || github.event.inputs.service == 'artworkDocumentationStorage')
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -613,6 +667,8 @@ jobs:
           esac
       - name: Verify Lambda at Edge association
         if: (github.event.inputs.service == 'nextgenMediaProxyInterceptor')
+        # Longer than the CloudFront deployment waiter's own 35-minute limit.
+        timeout-minutes: 40
         shell: bash
         run: |
           set -euo pipefail
@@ -622,6 +678,7 @@ jobs:
           aws cloudfront get-distribution-config --id "$distribution_id"             | jq -r '.DistributionConfig.CacheBehaviors.Items[] | select(.PathPattern == "/mainnet/metadata/*" or .PathPattern == "/testnet/metadata/*") | .LambdaFunctionAssociations.Items[].LambdaFunctionARN'             | grep -Fx "$latest_arn"
       - name: Verify API health and exact version
         if: github.event.inputs.service == 'api'
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
