@@ -305,21 +305,30 @@ marker (or the run's `[ARWEAVE TX SIGNED] [TX <id>]` line), then check
 - **202 (pending):** check again once it is mined.
 - **200 (mined):** the header is paid, but the data may be incomplete: a run
   can die after the header and before its last chunk. Before writing the row,
-  check that the data is all there:
+  check the data:
   1. Read `data_size` from the header, `GET https://arweave.net/tx/<id>`.
-  2. Download the data, `GET https://arweave.net/<id>` (or
-     `https://ardrive.net/<id>`). It must be exactly `data_size` bytes.
-  3. It must be the block's export: a CSV whose `block` column is the block,
-     with one line per stored row of the block (`tdh` for wallets,
-     `tdh_consolidation` for consolidated) below its header line.
+  2. **The deciding check:** download the data, `GET https://<gateway>/<id>`,
+     from at least two gateways (`ardrive.net`, `turbo-gateway.com`,
+     `arweave.net`). Each must return exactly `data_size` bytes. One gateway
+     is never enough: `arweave.net` can serve an empty response for a
+     transaction that is complete elsewhere, and the uploading gateway can
+     still hold data the network lacks. Chunks can take hours to spread, so
+     check again later before deciding that it is incomplete.
+  3. **Advisory only:** the CSV's `block` column is the block, and its line
+     count is close to the block's stored rows (`tdh` for wallets,
+     `tdh_consolidation` for consolidated). Those rows can change after the
+     upload (a same-block partial write, such as consolidations merging), so a
+     complete export can miss this count. Look into a mismatch, but never
+     delete a marker for it alone.
 
-  If all three hold, write its row (date, block, `https://ardrive.net/<id>`).
-  If not, it was paid but failed. Nothing here re-seeds the chunks of a TDH
-  upload: that needs the exact original bytes, and the wallet CSV cannot be
-  rebuilt byte for byte, since its balance columns are live. So it is
-  uploaded again, and paid for a second time, deliberately: if the block is
-  still the newest TDH block, delete the marker, and the next run uploads it
-  once more. Note the abandoned id.
+  If two gateways return exactly `data_size` bytes, the data is complete:
+  write its row (date, block, `https://ardrive.net/<id>`). If, after waiting,
+  fewer than two do, it was paid but failed. Nothing here re-seeds the chunks
+  of a TDH upload: that needs the exact original bytes, and the wallet CSV
+  cannot be rebuilt byte for byte, since its balance columns are live. So it
+  is uploaded again, and paid for a second time, deliberately: if the block
+  is still the newest TDH block, delete the marker, and the next run uploads
+  it once more. Note the abandoned id.
 
 - **404 at least two hours after the run** (its anchor has expired, so it can
   no longer be mined), **or no id on the marker** (it was never posted; left
