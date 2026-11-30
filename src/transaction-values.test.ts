@@ -923,6 +923,24 @@ describe('ordinary RPC and trace isolation', () => {
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(2);
   });
 
+  it('remembers only the newest 100 stalled blocks it alerted', async () => {
+    const context = mintContext();
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    const stall = (block: number) =>
+      findTransactionValues([{ ...context.row, block }]).catch(() => null);
+
+    for (let block = 1000; block <= 1100; block++) await stall(block);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
+
+    // 1000 was dropped as the oldest; 1100 is still remembered.
+    await stall(1100);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
+    await stall(1000);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(102);
+  });
+
   it('takes a trace response that is not a list for no traces', async () => {
     const context = mintContext();
     context.row.block = 9;

@@ -432,8 +432,12 @@ async function traceBlock(
   }
 }
 
-/** Blocks this warm container already alerted as stalled. */
+/**
+ * Blocks this warm container already alerted as stalled, the newest
+ * MAX_ALERTED_STALLED_BLOCKS of them: a block leaves it once it traces again.
+ */
 const alertedStalledBlocks = new Set<number>();
+const MAX_ALERTED_STALLED_BLOCKS = 100;
 
 /**
  * A mint with no ETH value whose block has no traces: its value, if paid by
@@ -454,6 +458,11 @@ async function reportStalledMintBlock(
     return;
   }
   alertedStalledBlocks.add(error.block);
+  if (alertedStalledBlocks.size > MAX_ALERTED_STALLED_BLOCKS) {
+    // A Set keeps insertion order: the first is the oldest.
+    const oldest = alertedStalledBlocks.values().next().value;
+    if (oldest !== undefined) alertedStalledBlocks.delete(oldest);
+  }
   const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
   await sendPriorityAlertIfConfigured(
     `${service} stalled at block ${error.block}: no internal transfer traces`,
