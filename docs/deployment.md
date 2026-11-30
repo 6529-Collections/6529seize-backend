@@ -194,13 +194,25 @@ value 0, as before, so ownership and ingestion carry on. Each such row logs:
 The block raises one priority alert (`<function> committed block N without
 traces`), with provider error categories only, never provider messages.
 
+The `[TRACE VALUE MISSING]` lines live only in CloudWatch, under the
+function's log group with 60-day retention. Copy the list out promptly after
+an alert.
+
 To backfill a row:
 
 1. Read its transaction's traces once a provider answers (`trace_block` or
    `trace_transaction`).
 2. If it was paid through internal transfers, set its `value` and
-   `primary_proceeds` from the payment, as the loop would have.
+   `primary_proceeds` from the payment, as the loop would have, and
+   `value_usd` as `value` times its `eth_price_usd`.
 3. If it was a free airdrop, leave it as it is.
+
+A backfill reaches nothing downstream by itself.
+`transactionsProcessingLoop` counts `distribution_normalized.minted` only
+from rows with `value > 0` above its cursor, and its cursor has already passed
+that block. So the distribution count needs a manual `minted` / `total_count`
+correction for the row's wallet and card. Royalties and mint statistics
+computed from the row meanwhile may need correcting by hand too.
 
 A mint whose transaction carries ETH keeps its value from the transaction.
 
@@ -232,7 +244,12 @@ upload runs only when all of these hold:
   `tdh-upload-markers/<stage>/<wallets|consolidated>/<date>.json`.
 
 `<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`. On Lambda it
-must be `prod` or `staging`, or nothing is claimed and nothing uploaded. Once
+must be `prod` or `staging`, or nothing is claimed and nothing uploaded. The
+shared Lambda secret must not define `SENTRY_ENVIRONMENT`. `loadSecrets`
+copies every key of it into the environment, so such a key would override
+the function's value; every claim would then throw, and every export would be
+held (fail closed: an alert, nothing paid). Someone with access to the secret
+confirms this before a prod deploy. Once
 the Arweave transaction is signed, and before anything is posted, the run
 logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the id onto the marker. Without the bucket, or when S3 cannot answer, nothing is
 uploaded. `tdhLoop` also keeps reserved concurrency 1.
