@@ -1534,10 +1534,12 @@ percent-encoded or base64), with a 2 MB decoded limit. Malformed or unsupported
 inline payloads use the unavailable outcome rather than HTTP retries. Embedded
 base64 PNG, JPEG, GIF and WebP images require matching file signatures and an
 encoded URI no longer than 65,535 characters to fit the existing media column.
-The preview worker decodes those images locally within its byte limit and runs
-the existing Sharp sanitization and WebP derivative pipeline. Inline SVG, HTML
-and other active content remain unsupported; external HTTPS media retains the
-existing network guards.
+The 65,535-character URI cap limits embedded rasters to about 48 KiB decoded,
+even when the preview worker's general byte budget is larger. A configured
+preview byte limit below that size is also enforced. The worker decodes those
+images locally and runs the existing Sharp sanitization and WebP derivative
+pipeline. Inline SVG, HTML and other active content remain unsupported; external
+HTTPS media retains the existing network guards.
 The full inline source remains in storage and REST responses. `MEDIA_LINK_UPDATED`
 WebSocket patches substitute an existing preview card URL or null for inline
 `media_uri`, keeping image bytes out of the 32 KiB frame budget; clients retain
