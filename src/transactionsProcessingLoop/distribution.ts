@@ -5,7 +5,7 @@ import {
   NULL_ADDRESS,
   TRANSACTIONS_TABLE
 } from '@/constants';
-import { fetchMaxTransactionByBlockNumber, getDataSource } from '../db';
+import { getDataSource } from '../db';
 import { DistributionNormalized } from '../entities/IDistribution';
 import { Transaction } from '../entities/ITransaction';
 import { TransactionsProcessedDistributionBlock } from '../entities/ITransactionsProcessing';
@@ -15,6 +15,7 @@ import {
   getLastProcessingBlock,
   persistBlock
 } from './db.transactions_processing';
+import { fetchDistributionMintBound } from './distribution-mint-bound';
 
 const logger = Logger.get('TRANSACTIONS_PROCESSING_DISTRIBUTIONS');
 
@@ -23,22 +24,28 @@ export const updateDistributionMints = async (reset?: boolean) => {
     TransactionsProcessedDistributionBlock
   );
   const lastProcessingBlock = await getLastProcessingBlock(blockRepo, reset);
-  const maxBlockTransaction = await fetchMaxTransactionByBlockNumber();
-
-  if (!maxBlockTransaction) {
-    throw new Error('No max transaction block');
+  // The slowest of the memes and Meme Lab transactions loops (see
+  // distribution-mint-bound.ts), read once: mints are counted up to it and
+  // it is recorded as the cursor, so a mint either loop commits later lies
+  // above it and is counted by a later run. The highest block of every
+  // contract skipped the mints a slower loop committed below it. The mint
+  // log's rebuilder (mint-log-rebuild.ts) counts up to the same bound.
+  const bound = await fetchDistributionMintBound(sqlExecutor);
+  if (!bound) {
+    logger.info(`[NO MEMES OR MEME LAB TRANSACTIONS TO COUNT UP TO]`);
+    return;
   }
+  if (bound.block <= Number(lastProcessingBlock)) {
+    logger.info(
+      `[NOTHING NEW] [BOUND ${bound.block}] [CURSOR ${lastProcessingBlock}]`
+    );
+    return;
+  }
+  const cursor = {
+    block: bound.block,
+    transaction_date: new Date(bound.timestamp)
+  };
 
-  // Only up to the block this run records as processed: a mint committed in
-  // a later block after the read above is left to the next run, which starts
-  // after that block. Unbounded, it was counted now and again by the next run.
-  //
-  // One cursor for every contract: the highest block of all transactions.
-  // The transactions loops keep their own cursors and can be ahead of each
-  // other, so a mint a slower loop commits at or below this cursor later is
-  // not counted. A cursor per contract needs a contract column in the cursor
-  // table, a schema change. The mint log's rebuilder (mint-log-rebuild.ts)
-  // counts by the same rule: after the cursor, up to the highest block.
   const transactions: Transaction[] = await sqlExecutor.execute(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
     WHERE block > :lastProcessingBlock
@@ -48,7 +55,7 @@ export const updateDistributionMints = async (reset?: boolean) => {
     ORDER BY block asc;`,
     {
       lastProcessingBlock,
-      maxBlock: maxBlockTransaction.block,
+      maxBlock: bound.block,
       manifold: MANIFOLD,
       nullAddress: NULL_ADDRESS
     }
@@ -56,8 +63,8 @@ export const updateDistributionMints = async (reset?: boolean) => {
 
   if (transactions.length === 0) {
     logger.info(`[NO TRANSACTIONS TO PROCESS]`);
-    await persistBlock(blockRepo, maxBlockTransaction);
-    logger.info(`[BLOCK ${maxBlockTransaction.block} PERSISTED]`);
+    await persistBlock(blockRepo, cursor);
+    logger.info(`[BLOCK ${cursor.block} PERSISTED]`);
     return;
   }
 
@@ -70,8 +77,8 @@ export const updateDistributionMints = async (reset?: boolean) => {
     blockRepo = entityManager.getRepository(
       TransactionsProcessedDistributionBlock
     );
-    await persistBlock(blockRepo, maxBlockTransaction);
-    logger.info(`[BLOCK ${maxBlockTransaction.block} PERSISTED]`);
+    await persistBlock(blockRepo, cursor);
+    logger.info(`[BLOCK ${cursor.block} PERSISTED]`);
   });
 };
 
