@@ -1,3 +1,4 @@
+import { withoutHelpBotCreditsSql } from '@/rates/rating-credit';
 import { inSequence } from '@/db/in-sequence';
 import {
   ConnectionWrapper,
@@ -18,12 +19,15 @@ import {
   PROFILE_GROUP_CHANGES,
   PROFILE_GROUPS_TABLE,
   RATINGS_TABLE,
+  USER_GROUP_VISIBILITY_REQUESTS_TABLE,
   USER_GROUPS_TABLE,
   WAVE_CURATIONS_TABLE,
   WAVES_TABLE,
   XTDH_GRANT_TOKENS_TABLE,
   XTDH_GRANTS_TABLE
 } from '@/constants';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
+import { UserGroupVisibilityRequestEntity } from '@/entities/IUserGroupVisibilityRequest';
 import { RateMatter } from '../entities/IRating';
 import { randomUUID } from 'crypto';
 import { identitiesDb } from '../identities/identities.db';
@@ -297,9 +301,11 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
     connection: ConnectionWrapper<any>
   ): Promise<{ profile_group_id: string }> {
     const profile_group_id = randomUUID();
-    const distinctAddresses = collections.distinct(
-      addresses.map((w) => w.toLowerCase())
-    );
+    // In address order, so two writers listing the same addresses give them
+    // identities, and lock them, in the same order.
+    const distinctAddresses = collections
+      .distinct(addresses.map((w) => w.toLowerCase()))
+      .sort((a, b) => (a < b ? -1 : Number(a > b)));
     if (addresses.length) {
       const chunkSize = 100;
       for (let i = 0; i < distinctAddresses.length; i += chunkSize) {
@@ -309,23 +315,34 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
             chunkOfAddresses,
             connection
           );
+        // An address with no identity, or whose row has no profile id, gets
+        // one; a group never lists a null profile id.
         const missingIdentities = chunkOfAddresses.filter(
-          (a) => !identities[a]
+          (a) => !identities[a]?.identity.profile_id
         );
-        await identitiesDb.insertIdentitiesOnAddressesOnly(
+        const given = await identitiesDb.insertIdentitiesOnAddressesOnly(
           missingIdentities,
-          connection
+          connection,
+          Time.currentMillis()
         );
-        const profileIds = await identitiesDb
-          .getEverythingRelatedToIdentitiesByAddresses(
+        const current =
+          await identitiesDb.getEverythingRelatedToIdentitiesByAddresses(
             chunkOfAddresses,
             connection
-          )
-          .then((it) =>
-            collections.distinct(
-              Object.values(it).map((it) => it.identity.profile_id!)
-            )
           );
+        const profileIdOf = (a: string) =>
+          given.get(a) ?? current[a]?.identity.profile_id ?? null;
+        // An address held by an identity of several wallets that has no
+        // profile id can't be listed: refused, never left out.
+        const withoutProfile = chunkOfAddresses.filter((a) => !profileIdOf(a));
+        if (withoutProfile.length) {
+          throw new BadRequestException(
+            `These addresses have no profile to list in a group: ${withoutProfile.join(', ')}`
+          );
+        }
+        const profileIds = collections.distinct(
+          chunkOfAddresses.map((a) => profileIdOf(a)!)
+        );
         const alreadyInsertedProfileIds = await this.db
           .execute<{
             profile_id: string;
@@ -386,6 +403,73 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
         opts
       )
       .then((res) => res[0] ?? null);
+  }
+
+  async lockForVisibilityChange(
+    id: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<void> {
+    await this.db.execute(
+      `select id from ${USER_GROUPS_TABLE} where id=:id for update`,
+      { id },
+      { wrappedConnection: connection }
+    );
+  }
+
+  async reserveVisibilityRequest(
+    id: string,
+    payloadHash: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<boolean> {
+    const options = { wrappedConnection: connection };
+    await this.db.execute(
+      `insert into ${USER_GROUP_VISIBILITY_REQUESTS_TABLE} (id, payload_hash) values (:id, :payloadHash) on duplicate key update id=id`,
+      { id, payloadHash },
+      options
+    );
+    const receipt = await this.db.oneOrNull<UserGroupVisibilityRequestEntity>(
+      `select payload_hash, completed from ${USER_GROUP_VISIBILITY_REQUESTS_TABLE} where id=:id for update`,
+      { id },
+      options
+    );
+    if (!receipt)
+      throw new Error('Group visibility request receipt is missing');
+    if (receipt.payload_hash !== payloadHash) {
+      throw new CustomApiCompliantException(
+        409,
+        'Idempotency key was used for a different group save'
+      );
+    }
+    return Boolean(receipt.completed);
+  }
+
+  async completeVisibilityRequest(
+    id: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<void> {
+    await this.db.execute(
+      `update ${USER_GROUP_VISIBILITY_REQUESTS_TABLE} set completed=true where id=:id`,
+      { id },
+      { wrappedConnection: connection }
+    );
+  }
+
+  /**
+   * Reads a request's receipt from the primary, without reserving or
+   * locking it, so a receipt committed a moment ago is seen.
+   */
+  async findVisibilityRequest(
+    id: string,
+    ctx: RequestContext
+  ): Promise<Pick<
+    UserGroupVisibilityRequestEntity,
+    'payload_hash' | 'completed'
+  > | null> {
+    return this.db.oneOrNull(
+      `select payload_hash, completed from ${USER_GROUP_VISIBILITY_REQUESTS_TABLE} where id=:id`,
+      { id },
+      { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
+    );
   }
 
   async changeVisibilityAndSetId(
@@ -544,7 +628,7 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
         matter: string;
         rating: number;
       }>(
-        `select matter, sum(rating) as rating from ratings where rater_profile_id = :profileId group by 1`,
+        `select matter, sum(rating) as rating from ratings where rater_profile_id = :profileId${withoutHelpBotCreditsSql()} group by 1`,
         { profileId },
         { wrappedConnection: ctx?.connection }
       )

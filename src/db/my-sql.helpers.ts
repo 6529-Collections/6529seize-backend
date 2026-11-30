@@ -13,6 +13,7 @@ import { SqlOperationTiming } from '@/db/sql-operation-timing';
 import {
   closeAfterCommitScope,
   openAfterCommitScope,
+  runBeforeCommitChecks,
   runAfterCommitCallbacks
 } from '@/db/after-commit';
 import {
@@ -87,6 +88,14 @@ export const CustomTypeCaster: TypeCastFunction = (field, next) =>
   TinyIntToBooleanCaster(field, () =>
     BigIntToNumberCaster(field, () => MysqljsDefaultTypeCaster(field, next))
   );
+
+/**
+ * CustomTypeCaster for a connection that is itself mysqljs (`mysql`): the
+ * same two conversions, then mysqljs's own defaults, so no emulation step.
+ * Only dbDumpsDaily's replica snapshot still runs on mysqljs.
+ */
+export const MysqljsCustomTypeCaster: TypeCastFunction = (field, next) =>
+  TinyIntToBooleanCaster(field, () => BigIntToNumberCaster(field, next));
 
 const LegacyCompetitionGetTypeCaster: TypeCastFunction = (field, next) => {
   if (LEGACY_GET_BOOLEAN_FIELDS.has(field.name)) {
@@ -224,6 +233,7 @@ export async function execNativeTransactionally<T>(
     }
     openAfterCommitScope(connection);
     const result = await executable({ connection: connection });
+    runBeforeCommitChecks(connection);
     await new Promise<void>((resolve, reject) => {
       connection.commit((err: unknown) => {
         if (err) {
@@ -278,10 +288,14 @@ export async function execBudgetedNativeTransactionally<T>(
         };
       },
       budget,
-      (handle) => {
+      async (handle) => {
         scoped = handle;
         openAfterCommitScope(handle);
-        return executable({ connection: handle as PoolConnection });
+        const work = await executable({
+          connection: handle as PoolConnection
+        });
+        runBeforeCommitChecks(handle);
+        return work;
       }
     );
   } catch (e) {
