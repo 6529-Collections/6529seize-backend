@@ -317,7 +317,7 @@ export class NftLinkMediaPreviewService {
       );
       if (stored)
         this.logger.info(
-          `Generated NFT link previews for ${prepared.canonicalId} from ${downloaded.finalUrl}`
+          `Generated NFT link previews for ${prepared.canonicalId} from ${isInlineDataUri(downloaded.finalUrl) ? 'inline raster image' : downloaded.finalUrl}`
         );
     } catch (e: any) {
       const message = this.normalizeErrorMessage(e);

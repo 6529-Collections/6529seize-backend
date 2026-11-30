@@ -3,10 +3,12 @@
 export const MAX_INLINE_DATA_BYTES = 2_000_000;
 // The original media URI is persisted in nft_links.media_uri (MySQL TEXT).
 export const MAX_INLINE_IMAGE_URI_LENGTH = 65_535;
+// Allowlisted MIME types and encoding parameters fit comfortably in this cap.
+const MAX_INLINE_URI_HEADER_LENGTH = 128;
 
 function splitDataUri(uri: string) {
   const comma = uri.indexOf(',');
-  if (comma < 0 || comma > 128) return undefined;
+  if (comma < 0 || comma > MAX_INLINE_URI_HEADER_LENGTH) return undefined;
   const [mimeType, ...parameters] = uri
     .slice(5, comma)
     .toLowerCase()
@@ -16,6 +18,11 @@ function splitDataUri(uri: string) {
 
 export function isInlineDataUri(uri: string): boolean {
   return /^data:/i.test(uri);
+}
+
+function withoutBase64Padding(value: string): string {
+  if (value.endsWith('==')) return value.slice(0, -2);
+  return value.endsWith('=') ? value.slice(0, -1) : value;
 }
 
 function decodeBase64(payload: string, maxBytes: number): Buffer | undefined {
@@ -30,7 +37,8 @@ function decodeBase64(payload: string, maxBytes: number): Buffer | undefined {
   // silently changing an immutable on-chain payload.
   if (
     bytes.length > maxBytes ||
-    bytes.toString('base64').replace(/=+$/, '') !== payload.replace(/=+$/, '')
+    withoutBase64Padding(bytes.toString('base64')) !==
+      withoutBase64Padding(payload)
   ) {
     return undefined;
   }
@@ -45,7 +53,12 @@ function parseJson(text: string): unknown {
 }
 
 export function readInlineMetadata(uri: string): unknown {
-  if (!isInlineDataUri(uri) || uri.length > MAX_INLINE_DATA_BYTES * 3 + 128) {
+  // Percent encoding needs up to three characters per decoded byte. Base64
+  // uses its tighter 4/3 bound inside decodeBase64 before allocating a buffer.
+  if (
+    !isInlineDataUri(uri) ||
+    uri.length > MAX_INLINE_DATA_BYTES * 3 + MAX_INLINE_URI_HEADER_LENGTH
+  ) {
     return undefined;
   }
   const data = splitDataUri(uri);
@@ -74,17 +87,28 @@ export function readInlineMetadata(uri: string): unknown {
   }
 }
 
-const RASTER_SIGNATURES = {
-  'image/png': (bytes: Buffer) =>
-    bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
-  'image/jpeg': (bytes: Buffer) =>
-    bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')),
-  'image/gif': (bytes: Buffer) =>
-    ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')),
-  'image/webp': (bytes: Buffer) =>
-    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
-};
+const RASTER_SIGNATURES = new Map<string, (bytes: Buffer) => boolean>([
+  [
+    'image/png',
+    (bytes) =>
+      bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+  ],
+  [
+    'image/jpeg',
+    (bytes) => bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+  ],
+  [
+    'image/gif',
+    (bytes) =>
+      ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii'))
+  ],
+  [
+    'image/webp',
+    (bytes) =>
+      bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ]
+]);
 
 export function readInlineRasterImage(
   uri: string,
@@ -94,25 +118,21 @@ export function readInlineRasterImage(
     !isInlineDataUri(uri) ||
     uri.length > MAX_INLINE_IMAGE_URI_LENGTH ||
     uri.length >
-      4 * Math.ceil(Math.min(maxBytes, MAX_INLINE_DATA_BYTES) / 3) + 128
+      4 * Math.ceil(Math.min(maxBytes, MAX_INLINE_DATA_BYTES) / 3) +
+        MAX_INLINE_URI_HEADER_LENGTH
   ) {
     return undefined;
   }
   const data = splitDataUri(uri);
-  if (
-    !data ||
-    data.parameters.length !== 1 ||
-    data.parameters[0] !== 'base64' ||
-    !Object.prototype.hasOwnProperty.call(RASTER_SIGNATURES, data.mimeType)
-  ) {
+  if (data?.parameters.length !== 1 || data.parameters[0] !== 'base64') {
     return undefined;
   }
+  const matches = RASTER_SIGNATURES.get(data.mimeType);
+  if (!matches) return undefined;
   const bytes = decodeBase64(
     data.payload,
     Math.min(maxBytes, MAX_INLINE_DATA_BYTES)
   );
-  const matches =
-    RASTER_SIGNATURES[data.mimeType as keyof typeof RASTER_SIGNATURES];
   return bytes && matches(bytes)
     ? { bytes, contentType: data.mimeType }
     : undefined;

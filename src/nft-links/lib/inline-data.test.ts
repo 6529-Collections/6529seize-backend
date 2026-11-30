@@ -35,10 +35,21 @@ it.each([
   }
 );
 
+it.each(['eyJ4IjowfQ==', 'eyJ4IjowfQ'])(
+  'accepts canonical padded or unpadded base64 JSON: %s',
+  (payload) => {
+    expect(
+      readInlineMetadata(`data:application/json;base64,${payload}`)
+    ).toEqual({ x: 0 });
+  }
+);
+
 it.each([
   'data:application/json;utf8,not-json',
   'data:application/json,%zz',
   'data:application/json;base64,eyJuYW1lIjoiYSJ9!!',
+  'data:application/json;base64,eyJ4IjowfR==',
+  'data:application/json;base64,eyJ4IjowfQ===',
   'data:text/html,{"name":"wrong type"}',
   'data:application/json;unknown,{"name":"wrong encoding"}',
   'https://example.com/token.json',

@@ -1538,6 +1538,13 @@ The preview worker decodes those images locally within its byte limit and runs
 the existing Sharp sanitization and WebP derivative pipeline. Inline SVG, HTML
 and other active content remain unsupported; external HTTPS media retains the
 existing network guards.
+The full inline source remains in storage and REST responses. `MEDIA_LINK_UPDATED`
+WebSocket patches substitute an existing preview card URL or null for inline
+`media_uri`, keeping image bytes out of the 32 KiB frame budget; clients retain
+their current preview when that field is null. A newly resolved inline image
+without a cached preview becomes visible on the next REST read. Preview queue
+messages carry only the canonical ID and source hash, and preview success logs
+do not include embedded image bytes.
 Collection naming and market reads remain optional enrichment.
 
 A Foundation media-unavailable refresh ends its immediate retry loop, stores

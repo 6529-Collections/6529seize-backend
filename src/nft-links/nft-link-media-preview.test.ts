@@ -1,8 +1,49 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { nftLinkMediaPreviewService } from '@/nft-links/nft-link-media-preview.service';
+import {
+  NftLinkMediaPreviewService,
+  nftLinkMediaPreviewService
+} from '@/nft-links/nft-link-media-preview.service';
 import * as publicFetch from '@/http/public-fetch';
+import { env } from '@/env';
+import { NftLinksDb } from '@/nft-links/nft-links.db';
+import { SQS } from '@/sqs';
+import { validateLinkUrl } from '@/nft-links/nft-link-resolver.validator';
+
+it('queues only the canonical ID and source hash for inline images', async () => {
+  const source = `data:image/png;base64,${Buffer.alloc(40_000).toString('base64')}`;
+  const markPending = jest.fn().mockResolvedValue(true);
+  const send = jest.fn().mockResolvedValue(undefined);
+  const service = new NftLinkMediaPreviewService(
+    { markMediaPreviewPendingIfNeeded: markPending } as unknown as NftLinksDb,
+    { send } as unknown as SQS
+  );
+  const canonical = validateLinkUrl(
+    'https://foundation.app/mint/eth/0x79be6e08fa6f72f7ca8e25a4f752f96ee3ec4fe3/4'
+  );
+  const queue = jest.spyOn(env, 'getStringOrNull').mockReturnValue('queue');
+  try {
+    await service.onResolvedCard(
+      {
+        identifier: canonical,
+        asset: { media: { kind: 'image', imageUrl: source } },
+        market: { saleType: 'UNKNOWN' },
+        links: { viewUrl: canonical.viewUrl }
+      },
+      {}
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const message = send.mock.calls[0][0].message;
+    expect(message).toEqual({
+      canonicalId: canonical.canonicalId,
+      sourceHash: expect.stringMatching(/^[a-f\d]{64}$/)
+    });
+    expect(JSON.stringify(message)).not.toContain(source);
+  } finally {
+    queue.mockRestore();
+  }
+});
 
 it.each(['jpeg', 'png', 'webp', 'tiff', 'avif', 'svg', 'gif'])(
   'renders real %s NFT preview variants through the dynamic Sharp loader',
