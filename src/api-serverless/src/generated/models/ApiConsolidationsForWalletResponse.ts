@@ -15,6 +15,9 @@ import { ApiConsolidationWalletsPage } from '../models/ApiConsolidationWalletsPa
 import { HttpFile } from '../http/http';
 
 /**
+* The request\'s `show_incomplete` query flag selects the response model. Address arrays have at least one entry, and registration arrays may be empty.
+*/
+/**
  * @type ApiConsolidationsForWalletResponse
  * Type
  * @export
@@ -23,6 +26,7 @@ export type ApiConsolidationsForWalletResponse = ApiConsolidationRegistrationsPa
 
 /**
 * @type ApiConsolidationsForWalletResponseClass
+    * The request\'s `show_incomplete` query flag selects the response model. Address arrays have at least one entry, and registration arrays may be empty.
 * @export
 */
 export class ApiConsolidationsForWalletResponseClass {
