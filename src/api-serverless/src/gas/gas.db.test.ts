@@ -77,8 +77,13 @@ describeWithSeed(
       table: TRANSACTIONS_TABLE,
       rows: [
         mint,
-        // The report counts the mint once even when indexed for two recipients.
-        { ...mint, to_address: secondRecipient },
+        // The report counts this mint once across two indexed positions.
+        {
+          ...mint,
+          to_address: secondRecipient,
+          transaction_date: '2025-12-31 23:59:59',
+          block: firstBlock - 1
+        },
         {
           ...mint,
           transaction: 'distribution',
@@ -126,43 +131,70 @@ describeWithSeed(
   ],
   () => {
     it.each([
-      { range: 'date', bounds: [firstDay, lastDay, undefined, undefined] },
-      { range: 'block', bounds: [undefined, undefined, firstBlock, lastBlock] }
-    ] as const)('filters primary gas by $range', async ({ bounds }) => {
-      const [fromDate, toDate, fromBlock, toBlock] = bounds;
-      const results = await fetchGas(
-        'memes',
-        true,
-        undefined,
-        fromDate,
-        toDate,
-        fromBlock,
-        toBlock
-      );
-      const metadata = {
-        contract: MEMES_CONTRACT,
-        name: null,
-        artist: meme.artist,
-        thumbnail: null
-      };
-      expect(results).toEqual([
-        { ...metadata, token_id: 12, gas: 0.75 },
-        { ...metadata, token_id: 13, gas: 0 }
-      ]);
-    });
+      {
+        range: 'date bounds',
+        bounds: [firstDay, lastDay, undefined, undefined],
+        gas: 0.75
+      },
+      {
+        range: 'block bounds',
+        bounds: [undefined, undefined, firstBlock, lastBlock],
+        gas: 0.75
+      },
+      {
+        range: 'no bounds',
+        bounds: [undefined, undefined, undefined, undefined],
+        gas: 3.75
+      },
+      {
+        range: 'zero block bounds',
+        bounds: [undefined, undefined, 0, 0],
+        gas: 3.75
+      }
+    ] as const)(
+      'aggregates primary gas with $range',
+      async ({ bounds, gas }) => {
+        const [fromDate, toDate, fromBlock, toBlock] = bounds;
+        const results = await fetchGas(
+          'memes',
+          true,
+          undefined,
+          fromDate,
+          toDate,
+          fromBlock,
+          toBlock
+        );
+        const metadata = {
+          contract: MEMES_CONTRACT,
+          name: null,
+          artist: meme.artist,
+          thumbnail: null
+        };
+        expect(results).toEqual([
+          { ...metadata, token_id: 12, gas },
+          { ...metadata, token_id: 13, gas: 0 }
+        ]);
+      }
+    );
 
-    it('preserves the Meme Lab primary distribution rule with both ranges', async () => {
-      const [result] = await fetchGas(
-        'memelab',
-        true,
-        undefined,
-        firstDay,
-        lastDay,
-        firstBlock,
-        lastBlock
-      );
-      expect(result.gas).toBe(0.125);
-    });
+    it.each([
+      { mode: 'primary', primary: true, gas: 0.125 },
+      { mode: 'secondary', primary: false, gas: 0 }
+    ])(
+      'reports $mode gas for the Meme Lab distribution with both ranges',
+      async ({ primary, gas }) => {
+        const [result] = await fetchGas(
+          'memelab',
+          primary,
+          undefined,
+          firstDay,
+          lastDay,
+          firstBlock,
+          lastBlock
+        );
+        expect(result.gas).toBe(gas);
+      }
+    );
 
     it('preserves secondary gas with both ranges', async () => {
       const [result] = await fetchGas(
