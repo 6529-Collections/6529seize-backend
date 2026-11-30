@@ -445,7 +445,7 @@ describeWithSeed(
           groups.insertGroupEntriesAndGetGroupIds([...first, Z1], conn)
         )
       ).rejects.toThrow(
-        `These addresses have no profile to list in a group: ${Z1}`
+        `These addresses have no identity to list in a group: ${Z1}`
       );
       expect(await rowsOf(first[0])).toEqual([]);
       expect(
