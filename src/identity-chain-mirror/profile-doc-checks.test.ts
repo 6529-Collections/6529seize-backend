@@ -748,20 +748,27 @@ describe('isImportedProfileDoc', () => {
     }
   });
 
-  it('takes no later version, nor one written outside the import', () => {
+  it('takes no later version, no version but the number 1, nor one written outside the import', () => {
     expect(isImportedProfileDoc(at(2, 110), heights)).toBe(false);
     expect(isImportedProfileDoc(at(1, 121), heights)).toBe(false);
     expect(isImportedProfileDoc(at(1, 99), heights)).toBe(false);
     expect(isImportedProfileDoc({ profile: null }, heights)).toBe(false);
+    for (const version of ['1', '1.0', ' 1 ', 1.5, Number.NaN]) {
+      const profile = { docCid: 'bafy', version, updatedHeight: 110 };
+      expect(isImportedProfileDoc({ profile } as never, heights)).toBe(false);
+    }
   });
 
-  it('takes none while the done height is unknown, and needs no start', () => {
+  it('takes none while either of the import heights is unknown', () => {
     expect(isImportedProfileDoc(at(1, 110), null)).toBe(false);
     expect(isImportedProfileDoc(at(1, 110), { start: 100, done: null })).toBe(
       false
     );
+    expect(isImportedProfileDoc(at(1, 110), { start: null, done: 120 })).toBe(
+      false
+    );
     expect(isImportedProfileDoc(at(1, 5), { start: null, done: 120 })).toBe(
-      true
+      false
     );
   });
 });

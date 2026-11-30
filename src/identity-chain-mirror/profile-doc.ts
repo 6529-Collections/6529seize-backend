@@ -278,6 +278,8 @@ export const PROFILE_DOC_WIDTHS = {
 } as const;
 
 const CLASSIFICATIONS = new Set<string>(Object.values(ProfileClassification));
+/** A document written after the import: SAFETY and FORMAT checks. */
+const EVERY_CHECK: DocChecks = { imported: false };
 const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
 
 /**
@@ -294,7 +296,7 @@ const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
 export function toProfileDocFields(
   fields: Record<string, string>,
   problems: string[] = [],
-  checks: DocChecks = { imported: false }
+  checks: DocChecks = EVERY_CHECK
 ): ProfileDocFields {
   const fit = (
     name: string,
@@ -438,7 +440,7 @@ export interface IdentityImportHeights {
 /**
  * Whether an identity's profile document is the one the identity import
  * wrote, from the chain alone, so every run and the rebuilder decide alike.
- * The import writes each Profile record at version 1 (PROFILE_REPLACE then
+ * The import writes each Profile record at version 1, a JSON number (PROFILE_REPLACE then
  * counts up from it); identity operations are refused while the import
  * runs, so a version 1 written from its first block through the block it
  * completed in is the import's. In that last block the import's units run
@@ -446,20 +448,23 @@ export interface IdentityImportHeights {
  * IDENTITY_CREATE with a document, or a first PROFILE_REPLACE where the
  * import wrote none) is taken as the import's too: it then gets the SAFETY
  * checks only. Nothing else about the identity is read (the gateway can
- * leave out an imported identity's legacy id), and with the import's done
- * height unknown no document is the import's.
+ * leave out an imported identity's legacy id). With either of the import's
+ * heights unknown no document is the import's: every check applies.
  */
 export function isImportedProfileDoc(
   identity: Pick<ChainIdentity, 'profile'>,
   heights: IdentityImportHeights | null
 ): boolean {
   const profile = identity.profile;
-  if (!profile || !heights || heights.done === null) return false;
+  const start = heights?.start ?? null;
+  const done = heights?.done ?? null;
+  if (!profile || start === null || done === null) return false;
   const height = Number(profile.updatedHeight);
   return (
-    Number(profile.version) === 1 &&
+    typeof profile.version === 'number' &&
+    profile.version === 1 &&
     Number.isSafeInteger(height) &&
-    (heights.start === null || height >= heights.start) &&
-    height <= heights.done
+    height >= start &&
+    height <= done
   );
 }

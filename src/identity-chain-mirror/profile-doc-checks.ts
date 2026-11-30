@@ -137,7 +137,8 @@ function safeBanners(banners: DocBanners, problems: string[]): DocBanners {
  * The banners taken. Each must be safe; for a document after the import
  * the API's banner check follows: both when it takes the pair, else the
  * first alone when it takes that, else none (a second banner never stands
- * without a first). Each one left out is named in `problems`.
+ * without a first). Each one left out is named in `problems` once: by the
+ * SAFETY pass, or else by the FORMAT pass that runs on what it kept.
  */
 export function checkedBanners(
   given: DocBanners,
