@@ -44,6 +44,9 @@ class FakeStore implements TdhUploadGuardStore {
   };
   walletRowsStored: unknown[] = WALLETS;
   consolidatedRowsStored: unknown[] = CONSOLIDATED;
+  consolidatedCount: number | null = null;
+  /** Runs while the consolidated rows are read. */
+  duringConsolidatedRead: () => void = () => undefined;
 
   async latestBlock() {
     return this.latest;
@@ -62,7 +65,12 @@ class FakeStore implements TdhUploadGuardStore {
     return this.walletRowsStored as TDH[];
   }
   async consolidatedRows() {
-    return this.consolidatedRowsStored as ConsolidatedTDH[];
+    const rows = this.consolidatedRowsStored as ConsolidatedTDH[];
+    this.duringConsolidatedRead();
+    return rows;
+  }
+  async consolidatedRowCount() {
+    return this.consolidatedCount ?? this.consolidatedRowsStored.length;
   }
 }
 
@@ -256,7 +264,10 @@ describe('TdhUploadGuard', () => {
     expect(alert).toHaveBeenCalledWith(manualCheck('wallets'));
     const [error] = alert.mock.calls[0] as [Error];
     expect(error.message).toContain(
-      `delete the marker tdh-upload-markers/wallets/${BLOCK}.json`
+      `still the newest TDH block, delete the marker tdh-upload-markers/wallets/${BLOCK}.json`
+    );
+    expect(error.message).toContain(
+      'For an older block no run uploads it again'
     );
   });
 
@@ -337,6 +348,33 @@ describe('TdhUploadGuard', () => {
       expect.objectContaining({ message: 'wallets balances failed' })
     );
     expect(accepted).toEqual({ wallets: [], consolidated: [] });
+  });
+
+  it('uploads nothing from a read a partial write at a newer block may have torn', async () => {
+    const { guard, store, markers, uploader, accepted } = setup();
+    store.rows.wallets.add(BLOCK);
+    // delegationsLoop commits a partial write at the next block while the
+    // consolidated rows are read: its replaced keys move to that block.
+    store.duringConsolidatedRead = () => {
+      store.latest = { block: BLOCK + 7200, timestamp: BLOCK_TIMESTAMP };
+    };
+
+    await guard.uploadMissingForLatestBlock();
+
+    expect(uploader).not.toHaveBeenCalled();
+    expect(accepted).toEqual({ wallets: [], consolidated: [] });
+    expect(markers.held.size).toBe(0);
+  });
+
+  it('uploads nothing when the consolidated row count moved during the read', async () => {
+    const { guard, store, markers, uploader } = setup();
+    store.rows.wallets.add(BLOCK);
+    store.consolidatedCount = CONSOLIDATED.length + 1;
+
+    await guard.uploadMissingForLatestBlock();
+
+    expect(uploader).not.toHaveBeenCalled();
+    expect(markers.held.size).toBe(0);
   });
 
   it('never uploads an empty export', async () => {

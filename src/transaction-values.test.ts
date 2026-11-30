@@ -923,6 +923,38 @@ describe('ordinary RPC and trace isolation', () => {
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(2);
   });
 
+  it('asks each trace provider once per block in an invocation, also when they fail', async () => {
+    const context = mintContext();
+    context.row.block = 11;
+    const later = `0x${'b'.repeat(64)}`;
+    // The second row reaches the trace lookup after the first one failed.
+    context.getTransaction.mockImplementation(async (hash: string) => {
+      if (hash === later) await new Promise((r) => setTimeout(r, 20));
+      return {
+        hash,
+        value: ethers.parseEther('0.13058'),
+        gasPrice: BigInt(0)
+      };
+    });
+    context.primarySend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues(
+      [context.row, second],
+      Network.ETH_MAINNET,
+      true
+    );
+
+    expect(results).toHaveLength(2);
+    expect(context.primarySend).toHaveBeenCalledTimes(1);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+  });
+
   it('remembers only the newest 100 stalled blocks it alerted', async () => {
     const context = mintContext();
     context.fallbackSend.mockRejectedValue(
@@ -973,9 +1005,18 @@ describe('traceErrorCategory', () => {
   });
 
   it('never returns more than a short code', () => {
+    const rpcError = fc.record({
+      code: fc.oneof(fc.integer(), fc.string()),
+      message: fc.string()
+    });
+    const nested = fc.oneof(
+      rpcError,
+      fc.record({ error: rpcError }),
+      fc.record({ info: fc.record({ error: rpcError }) })
+    );
     fc.assert(
-      fc.property(fc.anything(), (error) => {
-        expect(traceErrorCategory(error)).toMatch(/^(?:[A-Z_]+|RPC_-?d+)$/);
+      fc.property(fc.oneof(fc.anything(), nested), (error) => {
+        expect(traceErrorCategory(error)).toMatch(/^(?:[A-Z_]+|RPC_-?\d+)$/);
       })
     );
   });

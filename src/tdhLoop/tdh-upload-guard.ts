@@ -1,5 +1,6 @@
 import {
   CONSOLIDATED_UPLOADS_TABLE,
+  CONSOLIDATED_WALLETS_TDH_TABLE,
   IDENTITY_TDH_SYNC_STATE_TABLE,
   UPLOADS_TABLE
 } from '@/constants';
@@ -39,6 +40,8 @@ export interface TdhUploadGuardStore {
   uploadedKinds(block: number): Promise<Set<TdhUploadKind>>;
   walletRows(block: number): Promise<TDH[]>;
   consolidatedRows(block: number): Promise<ConsolidatedTDH[]>;
+  /** How many consolidated rows carry this block now. */
+  consolidatedRowCount(block: number): Promise<number>;
 }
 
 export class TdhUploadGuardDb
@@ -75,6 +78,14 @@ export class TdhUploadGuardDb
 
   async walletRows(block: number): Promise<TDH[]> {
     return (await fetchAllTDH(block)) as TDH[];
+  }
+
+  async consolidatedRowCount(block: number): Promise<number> {
+    const row = await this.db.oneOrNull<{ cnt: number | string }>(
+      `select count(*) as cnt from ${CONSOLIDATED_WALLETS_TDH_TABLE} where block = :block`,
+      { block }
+    );
+    return Number(row?.cnt ?? 0);
   }
 
   async consolidatedRows(block: number): Promise<ConsolidatedTDH[]> {
@@ -200,8 +211,36 @@ export class TdhUploadGuard {
           `TDH upload guard: no ${kind} TDH rows stored for block ${block}`
         );
       }
+      if (!(await this.unchangedSinceLoad(kind, block, rows.length))) {
+        this.logger.warn(
+          `[TDH UPLOAD GUARD] [LOOP START] [BLOCK ${block}] [${kind.toUpperCase()}] [TDH WRITE DURING THE READ] [SKIPPING: NOT UPLOADED, NO MARKER]`
+        );
+        return;
+      }
       await this.uploadOnce('LOOP START', kind, block, timestamp, rows);
     }
+  }
+
+  /**
+   * After the rows are read: the block is still the newest and its full
+   * write's, and (consolidated) the table still holds as many rows for it.
+   * delegationsLoop's partial write at a new block moves the replaced keys'
+   * consolidated rows to that block, in one transaction with its tdh_blocks
+   * row, so a read that may have missed them sees a newer block here and
+   * uploads nothing.
+   */
+  private async unchangedSinceLoad(
+    kind: TdhUploadKind,
+    block: number,
+    loaded: number
+  ): Promise<boolean> {
+    const latest = await this.store.latestBlock();
+    if (latest?.block !== block) return false;
+    if ((await this.store.lastFullWriteBlock()) !== block) return false;
+    return (
+      kind !== 'consolidated' ||
+      (await this.store.consolidatedRowCount(block)) === loaded
+    );
   }
 
   private async uploadOnce(
@@ -274,8 +313,9 @@ export class TdhUploadGuard {
     await this.alert(
       new Error(
         `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
-          `Find the run's [ARWEAVE UPLOAD COMPLETE] [TX ...] log line: if the transaction exists, write its upload row; ` +
-          `if no transaction was posted, delete the marker ${marker} to allow one upload.`
+          `Find the run's [ARWEAVE UPLOAD COMPLETE] [TX ...] log line: if the transaction exists, write its upload row. ` +
+          `If no transaction was posted and block ${block} is still the newest TDH block, delete the marker ${marker}: the next run uploads it once. ` +
+          `For an older block no run uploads it again: keep the marker and see docs/deployment.md (TDH export uploads).`
       )
     );
   }

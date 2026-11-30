@@ -125,6 +125,70 @@ describe('ExternalCollectionLiveTailService live tail windows', () => {
     expect(logged()).not.toMatch(/secret-key|https?:/);
   });
 
+  it('keeps a halved range when a later, smaller window fails otherwise', async () => {
+    const { service, getLogs, windows, advance } = setup();
+    getLogs
+      .mockRejectedValueOnce(rangeRefusal())
+      .mockRejectedValueOnce(
+        Object.assign(new Error('timeout'), { code: 'TIMEOUT' })
+      )
+      .mockResolvedValue([]);
+
+    await service.liveTailCycle();
+    advance(RETRY_BASE_MS);
+    await service.liveTailCycle();
+
+    expect(windows()).toEqual([
+      [HEAD + 1, HEAD + 2000],
+      [HEAD + 1, HEAD + 1000],
+      // After the backoff: the halved window, not the refused 2,000 again.
+      [HEAD + 1, HEAD + 1000]
+    ]);
+  });
+
+  it('moves a backing-off partition to the back of the order without asking for logs', async () => {
+    const { service, repo, getLogs } = setup();
+    getLogs.mockRejectedValue(
+      Object.assign(new Error('timeout'), { code: 'TIMEOUT' })
+    );
+
+    await service.liveTailCycle();
+    repo.refreshLagMetrics.mockClear();
+    await service.liveTailCycle();
+
+    expect(getLogs).toHaveBeenCalledTimes(1);
+    expect(repo.refreshLagMetrics).toHaveBeenCalledWith(
+      expect.objectContaining({
+        partition: PARTITION,
+        lag_blocks: SAFE_TARGET - HEAD
+      }),
+      expect.anything()
+    );
+  });
+
+  it('counts a failed head advance once per attempt, so the partition can become stuck', async () => {
+    const { service, repo, getLogs, advance } = setup();
+    getLogs.mockResolvedValue([]);
+    repo.advanceHeadsIfNotSnapshotting.mockRejectedValue(
+      Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' })
+    );
+
+    let delay = RETRY_BASE_MS;
+    for (let i = 0; i < 3; i++) {
+      await service.liveTailCycle();
+      advance(delay);
+      delay *= 2;
+    }
+
+    expect(service.stuckPartitions()).toEqual([
+      expect.objectContaining({
+        partition: PARTITION,
+        failures: 3,
+        category: 'ER_LOCK_WAIT_TIMEOUT'
+      })
+    ]);
+  });
+
   it('backs off when even the smallest window is refused', async () => {
     const { service, getLogs, windows, advance } = setup();
     getLogs.mockRejectedValue(rangeRefusal());

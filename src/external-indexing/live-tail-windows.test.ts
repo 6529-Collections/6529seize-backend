@@ -28,6 +28,36 @@ describe('getLogs error categories', () => {
     );
   });
 
+  it.each([
+    [{ code: 429, message: 'rate limit exceeded' }],
+    [{ error: { code: 429, message: 'Too Many Requests' } }],
+    [
+      {
+        error: {
+          code: -32005,
+          message: 'project ID request rate exceeded'
+        }
+      }
+    ],
+    [
+      new Error(
+        'Your app has exceeded its compute units per second capacity, limit exceeded'
+      )
+    ],
+    [
+      {
+        info: { responseStatus: 429 },
+        message: 'query returned more than 10000 results'
+      }
+    ]
+  ])(
+    'takes throttling %j for no range refusal: backoff, no shrinking',
+    (error) => {
+      expect(isGetLogsRangeError(error)).toBe(false);
+      expect(getLogsErrorCategory(error)).not.toBe('RANGE');
+    }
+  );
+
   it('keeps other failures apart, by code only', () => {
     const leaky = Object.assign(
       new Error('missing response (url="https://rpc.example.invalid/key")'),

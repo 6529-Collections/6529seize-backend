@@ -232,10 +232,22 @@ A marker without its row means a run started the paid upload and did not
 record it: it may have been paid. No run uploads it again; each run logs
 `[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert. To resolve it,
 find that run's `[ARWEAVE UPLOAD COMPLETE] [TX <id>]` line. If the transaction
-exists, write its row (date, block, `https://ardrive.net/<id>`). If no
-transaction was posted, delete the marker; the next run uploads once. A
-failure before the paid call (balances, CSV, key) leaves no marker and is
-retried by the next run.
+exists, write its row (date, block, `https://ardrive.net/<id>`).
+
+If no transaction was posted and the block is still the newest TDH block,
+delete the marker; the next run uploads it once. A block that is no longer
+the newest is never uploaded again by a run: the loop exports only the newest
+block, and its consolidated table has moved on. Keep its marker. Filling that
+export is a one-off paid action for an operator:
+
+1. Build the CSV from the block's stored rows: `tdh` rows at the block for
+   wallets, `historic_tdh_consolidation` rows at the block for consolidated.
+2. Upload it once.
+3. Write its row.
+
+A failure before the paid call (balances, CSV, key) leaves no marker and is
+retried by the next run. A delegationsLoop write that makes a newer block
+while a run reads the stored rows skips the recovery upload without a marker.
 
 Deploy only `tdhLoop` for upload-only changes; unchanged schema and xTDH
 dependencies do not need redeployment. Verify both `/api/uploads` and

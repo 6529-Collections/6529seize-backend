@@ -18,6 +18,7 @@ import {
 import {
   getLogsErrorCategory,
   isGetLogsRangeError,
+  LiveTailWindowOutcome,
   LiveTailWindows,
   MIN_LIVE_TAIL_RANGE,
   StuckLiveTailPartition
@@ -62,7 +63,10 @@ export class ExternalCollectionLiveTailService {
     fromBlock: number,
     toBlock: number,
     clog: Logger
-  ): Promise<{ logs: ethers.Log[]; toBlock: number; halved: boolean }> {
+  ): Promise<
+    | { logs: ethers.Log[]; toBlock: number; halved: boolean }
+    | { error: unknown; span: number; halved: boolean }
+  > {
     let to = toBlock;
     let halved = false;
     for (;;) {
@@ -74,7 +78,9 @@ export class ExternalCollectionLiveTailService {
         };
       } catch (e) {
         const span = to - fromBlock + 1;
-        if (!isGetLogsRangeError(e) || span <= MIN_LIVE_TAIL_RANGE) throw e;
+        if (!isGetLogsRangeError(e) || span <= MIN_LIVE_TAIL_RANGE) {
+          return { error: e, span, halved };
+        }
         const next = Math.max(MIN_LIVE_TAIL_RANGE, Math.floor(span / 2));
         clog.warn('getLogs window refused as too wide; halving', {
           fromBlock,
@@ -84,6 +90,33 @@ export class ExternalCollectionLiveTailService {
         to = fromBlock + next - 1;
         halved = true;
       }
+    }
+  }
+
+  private async refreshLagWhileBackingOff(
+    partition: string,
+    lagBlocks: number,
+    safeTimestamp: () => Promise<number | undefined>,
+    ctx: RequestContext,
+    perLog: Logger
+  ): Promise<void> {
+    try {
+      const safeTs = await safeTimestamp();
+      const lagSeconds = safeTs
+        ? Math.max(0, Time.now().toSeconds() - safeTs)
+        : 0;
+      await this.indexingRepo.refreshLagMetrics(
+        {
+          partition,
+          lag_blocks: Math.max(0, lagBlocks),
+          lag_seconds: lagSeconds
+        },
+        ctx
+      );
+    } catch (e) {
+      perLog.warn('Lag of a backing-off partition not refreshed', {
+        category: getLogsErrorCategory(e)
+      });
     }
   }
 
@@ -241,31 +274,35 @@ export class ExternalCollectionLiveTailService {
       `${this.log.name} ${JSON.stringify({ chain, contract })}`
     );
 
-    let rawLogs: ethers.Log[];
     let rangeLimitedTo: number | undefined;
     let processedTo = toBlock;
-    try {
-      const fetched = await this.getLogsShrinking(
-        contract,
-        fromBlock,
-        toBlock,
-        clog
-      );
-      rawLogs = fetched.logs;
-      if (fetched.halved) {
-        processedTo = fetched.toBlock;
-        rangeLimitedTo = processedTo - fromBlock + 1;
-      }
-    } catch (e) {
-      const failure = getLogsErrorCategory(e);
+    const fetched = await this.getLogsShrinking(
+      contract,
+      fromBlock,
+      toBlock,
+      clog
+    );
+    if ('error' in fetched) {
+      const failure = getLogsErrorCategory(fetched.error);
       clog.error('getLogs failed', { category: failure, fromBlock, toBlock });
+      if (failure === 'RANGE') {
+        // Refused even at the smallest window.
+        rangeLimitedTo = MIN_LIVE_TAIL_RANGE;
+      } else if (fetched.halved) {
+        // Keep the halving that came before the failure.
+        rangeLimitedTo = fetched.span;
+      }
       return {
         events: 0,
         lastBlockProcessed: fromBlock - 1,
         failure,
-        // Refused even at the smallest window.
-        rangeLimitedTo: failure === 'RANGE' ? MIN_LIVE_TAIL_RANGE : undefined
+        rangeLimitedTo
       };
+    }
+    const rawLogs = fetched.logs;
+    if (fetched.halved) {
+      processedTo = fetched.toBlock;
+      rangeLimitedTo = processedTo - fromBlock + 1;
     }
     if (rawLogs.length === 0) {
       clog.info('No events in live range', { fromBlock, toBlock: processedTo });
@@ -388,6 +425,12 @@ export class ExternalCollectionLiveTailService {
       const reorgDepth = env.getIntOrThrow('NFT_INDEXER_REORG_DEPTH_BLOCKS');
       const safeTarget = best - reorgDepth;
       const range = env.getIntOrNull('NFT_INDEXER_LIVE_TAIL_RANGE') ?? 2000;
+      let safeTimestampOnce: Promise<number | undefined> | undefined;
+      const safeTimestamp = () =>
+        (safeTimestampOnce ??=
+          safeTarget > 0
+            ? this.getBlockTimestamp(safeTarget)
+            : Promise.resolve(undefined));
 
       for (const c of collections) {
         const {
@@ -427,9 +470,20 @@ export class ExternalCollectionLiveTailService {
 
         if (this.windows.isBackingOff(partition)) {
           this.reportStuck(perLog, partition, fromBlock, 'BACKING OFF');
+          // Refreshing its lag also moves it to the back of the selection
+          // order (updated_at), so partitions backing off cannot fill the
+          // batch and keep healthy ones out.
+          await this.refreshLagWhileBackingOff(
+            partition,
+            safeTarget - Math.max(safe_head_block, last_indexed_block),
+            safeTimestamp,
+            ctx,
+            perLog
+          );
           continue;
         }
 
+        let outcome: LiveTailWindowOutcome = {};
         try {
           const { lastBlockProcessed, failure, rangeLimitedTo } =
             await this.processLiveRange(
@@ -438,8 +492,7 @@ export class ExternalCollectionLiveTailService {
               toBlock,
               ctx
             );
-          this.windows.record(partition, range, { failure, rangeLimitedTo });
-          this.reportStuck(perLog, partition, fromBlock, 'RETRIED');
+          outcome = { failure, rangeLimitedTo };
 
           const safeTs =
             safeTarget > 0
@@ -467,9 +520,11 @@ export class ExternalCollectionLiveTailService {
             error: e?.name ?? 'Error',
             category: failure
           });
-          this.windows.record(partition, range, { failure });
-          this.reportStuck(perLog, partition, fromBlock, 'RETRIED');
+          // Once per attempt, keeping a range the window already shrank to.
+          outcome = { failure, rangeLimitedTo: outcome.rangeLimitedTo };
         }
+        this.windows.record(partition, range, outcome);
+        this.reportStuck(perLog, partition, fromBlock, 'RETRIED');
       }
 
       this.log.info(

@@ -326,8 +326,8 @@ async function getInternalTransfersForBlock(
     return cached;
   }
 
-  // Defer the factory to a microtask so the cache.set below runs first. A
-  // synchronous factory throw then evicts the already-stored promise.
+  // Defer the work to a microtask so the cache.set below runs first and the
+  // block's other rows share this one request.
   const request = Promise.resolve().then(async () => {
     const blockHex = ethers.toBeHex(blockNumber);
     const categories: string[] = [];
@@ -347,9 +347,10 @@ async function getInternalTransfersForBlock(
         `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
     }
-    // This cache is scoped to one findTransactionValues() invocation; a
-    // later row of the block asks again, and a later run starts afresh.
-    internalTransfersCache.delete(blockNumber);
+    // The failure stays cached for this findTransactionValues() invocation:
+    // the block's other rows reuse it rather than asking every provider
+    // again, even if one recovers mid-batch. A zero-value mint already fails
+    // the batch, and the next run, with a new cache, asks afresh.
     throw new TraceUnavailableError(blockNumber, categories);
   });
 

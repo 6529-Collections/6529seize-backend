@@ -19,11 +19,39 @@ const RANGE_ERRORS: readonly RegExp[] = [
   /too many (?:results|logs|blocks)/i,
   /more than \d+ (?:results|logs)/i,
   /response size/i,
-  /exceed(?:s|ed)? (?:the )?max(?:imum)?/i,
-  /limit exceeded/i,
+  /exceed(?:s|ed)? (?:the )?max(?:imum)? (?:block )?range/i,
+  /(?:results?|logs?|response) limit exceeded/i,
   /query timeout/i,
   /result window/i
 ];
+
+/**
+ * Throttling, which a shorter window does not help: it backs off instead,
+ * even when its wording also matches a range refusal.
+ */
+const THROTTLE_ERRORS: readonly RegExp[] = [
+  /rate.?limit/i,
+  /too many requests/i,
+  /request rate/i,
+  /compute units/i,
+  /capacity/i,
+  /throughput/i
+];
+
+function isThrottled(error: unknown, texts: string[]): boolean {
+  const record = asRecord(error);
+  const codes = [
+    record?.code,
+    record?.status,
+    record?.error?.code,
+    record?.info?.error?.code,
+    record?.info?.responseStatus
+  ];
+  return (
+    codes.some((code) => code === 429 || code === '429') ||
+    texts.some((text) => THROTTLE_ERRORS.some((pattern) => pattern.test(text)))
+  );
+}
 
 type ErrorRecord = Record<string, any> | undefined;
 
@@ -41,8 +69,10 @@ function errorTexts(error: unknown): string[] {
 }
 
 export function isGetLogsRangeError(error: unknown): boolean {
-  return errorTexts(error).some((text) =>
-    RANGE_ERRORS.some((pattern) => pattern.test(text))
+  const texts = errorTexts(error);
+  return (
+    !isThrottled(error, texts) &&
+    texts.some((text) => RANGE_ERRORS.some((pattern) => pattern.test(text)))
   );
 }
 
