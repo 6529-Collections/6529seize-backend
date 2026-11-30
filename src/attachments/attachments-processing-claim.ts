@@ -55,14 +55,23 @@ export const ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS =
 const PROCESSING_MESSAGE_DELIVERY_MARGIN_MS = Time.minutes(30).toMillis();
 
 /**
- * A claim untouched this long has no processing message left: each of the
- * queue's deliveries hides its message for the visibility timeout, and every
- * take of the claim rewrites it. About 3 hours with the deployed queue.
+ * On-time deliveries end within the queue's deliveries times its visibility
+ * timeout (about 3 hours), but a backed-up queue (throttling, an outage)
+ * delivers late. A claim stuck for a day costs far less than failing one
+ * whose message is still waiting, so the sweep never fails a younger claim.
+ */
+export const MIN_ORPHANED_PROCESSING_CLAIM_MS = Time.hours(24).toMillis();
+
+/**
+ * A claim untouched this long is taken to have no processing message left:
+ * each delivery hides its message for the visibility timeout and every take
+ * of the claim rewrites it. At least MIN_ORPHANED_PROCESSING_CLAIM_MS.
  */
 export function orphanedProcessingClaimMs(): number {
-  return (
+  return Math.max(
+    MIN_ORPHANED_PROCESSING_CLAIM_MS,
     attachmentsProcessingMaxReceiveCount() *
       ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
-    PROCESSING_MESSAGE_DELIVERY_MARGIN_MS
+      PROCESSING_MESSAGE_DELIVERY_MARGIN_MS
   );
 }

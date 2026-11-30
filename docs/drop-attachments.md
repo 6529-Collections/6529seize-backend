@@ -138,15 +138,29 @@ Processing retries:
   it instead of returning it to verifying
 - the orchestrator queues a new processing message for an abandoned claim
   only when an orchestration event (an object-created event or an
-  orchestration retry) arrives for that attachment
+  orchestration retry) arrives for that attachment. It then releases the
+  claim back to VERIFYING with a conditional update and a status
+  notification, so the new message claims it as usual (a processor that took
+  the claim back first keeps it)
 - a processor that crashes on the last delivery leaves no message to finish
   its claim. After its own work, every orchestrator invocation (any upload or
   orchestration retry, from anyone) fails up to five PROCESSING attachments,
-  oldest first, untouched for longer than a processing message can live: the
-  queue's `maxReceiveCount` times its 930-second visibility timeout, plus 30
-  minutes (about three hours). It uses the same conditional transition and
-  status notification, and a failure of this sweep is logged without
-  affecting the invocation. A larger backlog clears over several events
+  oldest first, untouched for 24 hours. With on-time deliveries a processing
+  message lives at most the queue's `maxReceiveCount` times its 930-second
+  visibility timeout (about two and a half hours), but a backed-up queue
+  (throttling or an outage) delivers late, and failing an attachment whose
+  message is still waiting is worse than leaving a dead claim for a day. A
+  queue configured to live longer than 24 hours raises the cutoff to its
+  deliveries times the visibility timeout, plus 30 minutes. The sweep uses
+  the same conditional transition and status notification, and a failure of
+  it is logged without affecting the invocation. A larger backlog clears over
+  several events
+- the sweep never fails an attachment requeued by the same invocation: the
+  release above takes it out of PROCESSING, and the sweep also skips the
+  invocation's requeued attachments in case the release did not apply. Once
+  released, no other invocation's sweep can fail it either; only a
+  concurrent sweep whose update lands between another invocation's requeue
+  and release, on a claim already a day old, still can
 - this recovery depends on attachment activity from anyone, not on a timer:
   with no uploads or orchestration retries, a stale attachment stays
   PROCESSING until the next event. A scheduled sweep is a planned follow-up;
@@ -154,7 +168,10 @@ Processing retries:
 - each IPFS add is aborted after 120 seconds, response included
 
 Recovering stale processing claims by hand (times are epoch milliseconds; the
-cutoff is now minus 11,100,000, that is 10 x 930 s + 30 minutes):
+cutoff is now minus 86,400,000, that is 24 hours; to retry one claim
+instead of failing it, send the `attachments-orchestration` queue a retry
+message for that attachment itself, in the format below, once its claim is
+older than 910 seconds):
 
 1. Find them:
 

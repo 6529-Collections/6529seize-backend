@@ -16,7 +16,10 @@ import {
   AttachmentsOrchestratorService,
   ORPHANED_PROCESSING_SWEEP_LIMIT
 } from '@/attachments/attachments-orchestrator.service';
-import { ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS } from '@/attachments/attachments-processing-claim';
+import {
+  ABANDONED_PROCESSING_CLAIM_MS,
+  ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS
+} from '@/attachments/attachments-processing-claim';
 import { AttachmentEntity, AttachmentStatus } from '@/entities/IAttachment';
 import { Logger } from '@/logging';
 import { Time } from '@/time';
@@ -40,16 +43,16 @@ describe('AttachmentsOrchestratorService processing claims', () => {
     } as unknown as AttachmentEntity;
     const db = {
       findAttachmentById: jest.fn().mockResolvedValue(attachment),
-      transitionAttachmentStatus: jest.fn()
+      transitionAttachmentStatus: jest.fn().mockResolvedValue(true)
     };
+    const notifier = { notifyStatusTransition: jest.fn() };
     const service = new AttachmentsOrchestratorService(
       db as never,
-      {
-        notifyStatusTransition: jest.fn()
-      } as never
+      notifier as never
     );
     return {
       db,
+      notifier,
       run: () =>
         service.handleRetryMessage({
           attachmentId: 'attachment',
@@ -72,7 +75,7 @@ describe('AttachmentsOrchestratorService processing claims', () => {
     expect(o.db.transitionAttachmentStatus).not.toHaveBeenCalled();
   });
 
-  it('requeues a claim that outlived the processor timeout for the processor to take back', async () => {
+  it('requeues a claim that outlived the processor timeout and releases it for the processor to claim', async () => {
     const o = orchestrate(
       AttachmentStatus.PROCESSING,
       Time.seconds(915).toMillis()
@@ -80,7 +83,35 @@ describe('AttachmentsOrchestratorService processing claims', () => {
     await o.run();
     expect(mockEnqueueProcessing).toHaveBeenCalledWith('attachment');
     expect(mockS3Send).not.toHaveBeenCalled();
-    expect(o.db.transitionAttachmentStatus).not.toHaveBeenCalled();
+    expect(o.db.transitionAttachmentStatus).toHaveBeenCalledWith({
+      id: 'attachment',
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.VERIFYING,
+      updatedAt: NOW,
+      updatedBefore: NOW - ABANDONED_PROCESSING_CLAIM_MS
+    });
+    // The message exists before the claim is released.
+    expect(mockEnqueueProcessing.mock.invocationCallOrder[0]).toBeLessThan(
+      o.db.transitionAttachmentStatus.mock.invocationCallOrder[0]
+    );
+    expect(o.notifier.notifyStatusTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'attachment',
+        status: AttachmentStatus.VERIFYING,
+        updated_at: NOW
+      })
+    );
+  });
+
+  it('does not notify when the claim changed before its release', async () => {
+    const o = orchestrate(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(915).toMillis()
+    );
+    o.db.transitionAttachmentStatus.mockResolvedValueOnce(false);
+    await o.run();
+    expect(mockEnqueueProcessing).toHaveBeenCalledWith('attachment');
+    expect(o.notifier.notifyStatusTransition).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -97,10 +128,12 @@ describe('AttachmentsOrchestratorService processing claims', () => {
 
 describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
   const NOW = 1_800_000_000_000;
-  // Ten deliveries of 930 s each, plus 30 minutes: about 3 hours 5 minutes.
-  const ORPHANED_AFTER =
+  // Ten deliveries of 930 s each, plus 30 minutes, is about 3 hours 5
+  // minutes: under the 24 hour floor, which therefore applies.
+  const ON_TIME_DELIVERIES =
     10 * ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
     Time.minutes(30).toMillis();
+  const ORPHANED_AFTER = Time.hours(24).toMillis();
   const originalLimit = process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
 
   type Row = {
@@ -113,6 +146,7 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
 
   beforeEach(() => {
     delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+    mockEnqueueProcessing.mockReset().mockResolvedValue(undefined);
     jest.spyOn(Time, 'currentMillis').mockReturnValue(NOW);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     jest.spyOn(Logger.prototype, 'error').mockImplementation();
@@ -127,6 +161,10 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
   /** Rows whose query and conditional updates behave like the SQL. */
   function sweepOver(rows: Row[]) {
     const db = {
+      findAttachmentById: jest.fn(async (id: string) => {
+        const found = rows.find((candidate) => candidate.id === id);
+        return found ? { ...found } : null;
+      }),
       findProcessingAttachmentsUpdatedBefore: jest.fn(
         async ({
           updatedBefore,
@@ -159,7 +197,7 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
           toStatus: AttachmentStatus;
           updatedAt: number;
           updatedBefore?: number;
-          patch: Partial<Row>;
+          patch?: Partial<Row>;
         }) => {
           const row = rows.find((candidate) => candidate.id === id)!;
           if (row.status !== fromStatus) return false;
@@ -178,7 +216,19 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
       db as never,
       notifier as never
     );
-    return { db, notifier, sweep: () => service.failOrphanedProcessing() };
+    return {
+      db,
+      notifier,
+      sweep: () => service.failOrphanedProcessing(),
+      orchestrate: (attachmentId: string) =>
+        service.handleRetryMessage({
+          attachmentId,
+          originalBucket: 'bucket',
+          originalKey: 'key',
+          uploadAttempt: 0,
+          scanAttempt: 0
+        })
+    };
   }
 
   const row = (id: string, status: AttachmentStatus, ageMs: number): Row => ({
@@ -213,6 +263,16 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
   it('leaves claims a processing message may still finish, and other statuses', async () => {
     const rows = [
       row('recent', AttachmentStatus.PROCESSING, ORPHANED_AFTER - 1),
+      row(
+        'twenty-hours',
+        AttachmentStatus.PROCESSING,
+        Time.hours(20).toMillis()
+      ),
+      row(
+        'past-on-time-deliveries',
+        AttachmentStatus.PROCESSING,
+        ON_TIME_DELIVERIES + 1
+      ),
       row(
         'just-abandoned',
         AttachmentStatus.PROCESSING,
@@ -265,17 +325,71 @@ describe('AttachmentsOrchestratorService orphaned processing sweep', () => {
     expect(s.notifier.notifyStatusTransition).not.toHaveBeenCalled();
   });
 
-  it('follows the deployed delivery limit', async () => {
-    process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = '3';
-    const s = sweepOver([]);
+  it.each([
+    ['3', ORPHANED_AFTER],
+    [
+      '100',
+      100 * ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
+        Time.minutes(30).toMillis()
+    ]
+  ])(
+    'follows a deployed delivery limit of %s, never below 24 hours',
+    async (limit, cutoffMs) => {
+      process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = limit;
+      const s = sweepOver([]);
+      await s.sweep();
+      expect(cutoffMs).toBeGreaterThanOrEqual(ORPHANED_AFTER);
+      expect(s.db.findProcessingAttachmentsUpdatedBefore).toHaveBeenCalledWith(
+        expect.objectContaining({ updatedBefore: NOW - cutoffMs })
+      );
+    }
+  );
+
+  it('never fails a claim the same invocation requeued', async () => {
+    const stuck = row(
+      'stuck',
+      AttachmentStatus.PROCESSING,
+      ORPHANED_AFTER + Time.hours(1).toMillis()
+    );
+    const s = sweepOver([stuck]);
+    await s.orchestrate('stuck');
     await s.sweep();
-    expect(s.db.findProcessingAttachmentsUpdatedBefore).toHaveBeenCalledWith(
+    expect(mockEnqueueProcessing).toHaveBeenCalledWith('stuck');
+    expect(stuck).toMatchObject({
+      status: AttachmentStatus.VERIFYING,
+      updated_at: NOW
+    });
+    expect(stuck.verdict).toBeUndefined();
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledTimes(1);
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledWith(
       expect.objectContaining({
-        updatedBefore:
-          NOW -
-          (3 * ATTACHMENTS_PROCESSING_VISIBILITY_TIMEOUT_MS +
-            Time.minutes(30).toMillis())
+        id: 'stuck',
+        status: AttachmentStatus.VERIFYING
       })
+    );
+  });
+
+  it('skips a requeued claim even when its release did not apply', async () => {
+    const stuck = row(
+      'stuck',
+      AttachmentStatus.PROCESSING,
+      ORPHANED_AFTER + Time.hours(1).toMillis()
+    );
+    const other = row(
+      'other',
+      AttachmentStatus.PROCESSING,
+      ORPHANED_AFTER + Time.hours(2).toMillis()
+    );
+    const s = sweepOver([stuck, other]);
+    s.db.transitionAttachmentStatus.mockResolvedValueOnce(false);
+    await s.orchestrate('stuck');
+    await s.sweep();
+    expect(mockEnqueueProcessing).toHaveBeenCalledWith('stuck');
+    expect(stuck.status).toBe(AttachmentStatus.PROCESSING);
+    expect(other.status).toBe(AttachmentStatus.FAILED);
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledTimes(1);
+    expect(s.notifier.notifyStatusTransition).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'other', status: AttachmentStatus.FAILED })
     );
   });
 
