@@ -91,6 +91,41 @@ estimates for matching paths, and suites without a usable estimate are
 assigned using a default. Removed paths drop out with discovery. The
 snapshot records the workflow run ID that supplied its suite timings.
 
+### PR test profiling
+
+The shard workflow enables `PR_CI_PROFILE_DIR` and the Node-based
+`scripts/pr-ci-jest-environment.cjs` environment. Normal local Jest runs retain
+their existing environment and do not collect profiles. Each shard's existing
+inventory artifact also includes a `profile-N/` directory, uploaded after
+failed tests as well as successful ones:
+
+- `suite-<hash>.json`: repository-relative suite path, worker ID, wall time,
+  worker-process CPU microseconds, hook and test-body durations, and shared
+  database reset/seeding durations. Failed operations are counted and timed.
+  `resetTablesSelected` counts tables selected for truncation, not completed
+  truncations. No SQL, row values, test titles, environment values, or credentials
+  are recorded.
+- `runner-metadata.json`: CPU model/count, memory capacity, and available cgroup
+  limits.
+- `runner-samples.jsonl`: five-second samples of CPU counters, available memory,
+  swap usage, per-device block IO counters, and Linux CPU/memory/IO pressure.
+  Devices and partitions are separate; do not sum their IO counters. Missing
+  Linux metrics are `null`.
+- `runner-summary.json`: average CPU execution, IO wait and stolen CPU time,
+  minimum available memory, and the child command's exit/signal result.
+
+Reset and seeding durations are subsets of hook durations; do not add all
+phases together. Test-body totals can overlap for concurrent tests. Suite wall
+time includes module loading and environment teardown; worker CPU excludes
+the MySQL process. Custom per-file Jest environments may omit suite profiles.
+Profiles use monotonic clocks outside Jest's fake timers. The command wrapper
+forwards cancellation, preserves command failure, and treats profiling-output
+failures as diagnostics rather than test failures. Queue time remains available
+from GitHub's workflow/job timestamps; it is outside runner sampling.
+Linux IO-wait counters are approximate and can regress; derived CPU percentages
+are `null` when counters regress. Interpret IO wait together with pressure and
+device counters, following the [kernel counter documentation](https://docs.kernel.org/filesystems/proc.html).
+
 The API has its own package and lockfile, so run API commands from its package
 directory:
 

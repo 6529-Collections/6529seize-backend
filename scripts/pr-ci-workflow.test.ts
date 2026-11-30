@@ -47,6 +47,29 @@ function runScript(
 }
 
 describe('parallel PR workflow', () => {
+  it('profiles the same shard command and uploads diagnostics after failed tests', () => {
+    const steps = workflow.jobs.test.steps;
+    const testStep = steps.find(
+      (step: { name?: string }) => step.name === 'Test backend shard'
+    );
+    const upload = steps.find(
+      (step: { name?: string }) =>
+        step.name === 'Upload shard inventory and timings'
+    );
+    expect(testStep.env.PR_CI_PROFILE_DIR).toBe(
+      'pr-ci-jest-inventory/profile-${{ matrix.shard }}'
+    );
+    expect(testStep.run).toContain('node scripts/pr-ci-profile-run.cjs --');
+    expect(testStep.run).toContain(
+      '--maxWorkers=2 --shard="$SHARD/$SHARD_COUNT"'
+    );
+    expect(testStep.run).toContain(
+      '--env=./scripts/pr-ci-jest-environment.cjs'
+    );
+    expect(upload.if).toBe('${{ always() }}');
+    expect(upload.with.path).toBe('pr-ci-jest-inventory/');
+  });
+
   it('runs six shards independently of builds and keeps the required gate', () => {
     expect(workflow.jobs.checks.needs).toBeUndefined();
     expect(workflow.jobs.test.needs).toBeUndefined();
