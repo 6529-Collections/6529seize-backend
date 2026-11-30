@@ -1,5 +1,8 @@
 import fetch from 'node-fetch';
-import { IpfsFileUploader } from '@/attachments/ipfs-file-uploader';
+import {
+  IPFS_UPLOAD_TIMEOUT_MS,
+  IpfsFileUploader
+} from '@/attachments/ipfs-file-uploader';
 
 jest.mock('node-fetch', () => jest.fn());
 
@@ -117,6 +120,57 @@ describe('IpfsFileUploader', () => {
         contentType: 'image/png'
       })
     ).rejects.toThrow('IPFS upload failed with status 503: rate limited');
+  });
+
+  it('bounds each add, response included, with a 120 second abort signal', async () => {
+    const signal = new AbortController().signal;
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(signal);
+    respond('{"Name":"","Hash":"QmRoot"}');
+    try {
+      await new IpfsFileUploader().uploadDirectory({
+        files: [
+          {
+            fileName: 'a.pdf',
+            fileBuffer: Buffer.from('pdf'),
+            contentType: 'application/pdf'
+          }
+        ]
+      });
+      expect(IPFS_UPLOAD_TIMEOUT_MS).toBe(120_000);
+      expect(timeout).toHaveBeenCalledWith(IPFS_UPLOAD_TIMEOUT_MS);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ signal })
+      );
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('fails a stalled add once its signal aborts', async () => {
+    const controller = new AbortController();
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(controller.signal);
+    fetchMock.mockImplementation(
+      (_url: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          );
+        })
+    );
+    try {
+      const upload = new IpfsFileUploader().uploadFile({
+        fileName: 'pfp.png',
+        fileBuffer: Buffer.from('png'),
+        contentType: 'image/png'
+      });
+      controller.abort();
+      await expect(upload).rejects.toThrow('aborted');
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('requires a configured endpoint', async () => {

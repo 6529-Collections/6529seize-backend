@@ -103,18 +103,25 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * Changes the status only while the row still has `fromStatus` and, when
+   * `updatedBefore` is given, was last updated before it, so that only one
+   * of several concurrent callers wins.
+   */
   async transitionAttachmentStatus(
     {
       id,
       fromStatus,
       toStatus,
       updatedAt,
+      updatedBefore,
       patch = {}
     }: {
       id: string;
       fromStatus: AttachmentStatus;
       toStatus: AttachmentStatus;
       updatedAt: number;
+      updatedBefore?: number;
       patch?: Omit<AttachmentPatch, 'status' | 'updated_at'>;
     },
     {
@@ -138,8 +145,14 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
       const result = await this.db.execute(
         `update ${ATTACHMENTS_TABLE}
          set ${assignments}
-         where id = :id and status = :fromStatus`,
-        { id, fromStatus, ...allowedPatch },
+         where id = :id and status = :fromStatus
+         ${updatedBefore === undefined ? '' : 'and updated_at < :updatedBefore'}`,
+        {
+          id,
+          fromStatus,
+          ...allowedPatch,
+          ...(updatedBefore === undefined ? {} : { updatedBefore })
+        },
         connection ? { wrappedConnection: connection } : undefined
       );
       return this.db.getAffectedRows(result) === 1;

@@ -120,6 +120,18 @@ Malware scanning:
 - status transitions use conditional updates so stale retry messages do not
   overwrite newer attachment states
 
+Processing retries:
+
+- a processing claim older than the processor's 900-second timeout plus a
+  10-second margin belongs to an invocation that ran out of memory or time; a
+  later delivery takes it back with a conditional update, so only one wins
+- a delivery that finds a younger claim is retried later rather than dropped
+- on the last two of the queue's 10 deliveries an abandoned claim fails the
+  attachment instead of being processed again, and an operational failure on
+  the last delivery fails it instead of returning it to verifying
+- an orchestration message for an abandoned claim queues processing again
+- each IPFS add is aborted after 120 seconds, response included
+
 PDF validation:
 
 - PDF signature must be valid
@@ -128,6 +140,10 @@ PDF validation:
   XFA, submit forms, and similar risky markers are blocked
 - file size and page limits are enforced
 - PDFs must parse successfully and have a parser-readable page count
+- before pdf-lib inflates object and cross-reference streams, validation
+  inflates each with a bound: 16 MiB per stream and 32 MiB per document; a PDF
+  over either, or whose object streams use a filter other than Flate, is
+  blocked. Content and image streams are not inflated during validation
 - PDF files are validated and then published as the original PDF bytes when
   they pass validation
 

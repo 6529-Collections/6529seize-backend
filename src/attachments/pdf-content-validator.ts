@@ -1,3 +1,4 @@
+import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
 import {
   EncryptedPDFError,
   PDFArray,
@@ -6,6 +7,7 @@ import {
   PDFName,
   PDFObject,
   PDFParser,
+  PDFRawStream,
   PDFStream
 } from 'pdf-lib';
 import { MAX_PDF_BYTES } from './attachment-limits';
@@ -13,6 +15,21 @@ import { MAX_PDF_BYTES } from './attachment-limits';
 export { MAX_PDF_BYTES };
 
 const MAX_PDF_PAGES = 100;
+/**
+ * pdf-lib inflates every object stream and cross-reference stream while it
+ * parses, in memory and without a limit, then builds an object for each
+ * entry: about 11 bytes of heap per inflated byte of small objects. Flate
+ * expands up to about 1,000 times, so the 25 MiB file cap alone does not bound
+ * it. These budgets keep the worst case well inside the 1 GiB
+ * attachmentsProcessor; real documents within the page limit inflate a few
+ * MiB. Validation never inflates content or image streams, so they do not
+ * count.
+ */
+export const MAX_PDF_INFLATED_STREAM_BYTES = 16 * 1024 * 1024;
+export const MAX_PDF_INFLATED_TOTAL_BYTES = 32 * 1024 * 1024;
+const OBJECT_STREAM_TYPE = PDFName.of('ObjStm');
+const XREF_STREAM_TYPE = PDFName.of('XRef');
+const FLATE_DECODE = PDFName.of('FlateDecode');
 const BLOCKED_MARKERS = [
   '/JS',
   '/JavaScript',
@@ -32,15 +49,6 @@ export class PdfContentViolationError extends Error {
     super(message);
     Object.setPrototypeOf(this, new.target.prototype);
   }
-}
-
-function normalizedText(bytes: Buffer): string {
-  return bytes
-    .toString('latin1')
-    .replace(/#([0-9a-fA-F]{2})/g, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16))
-    )
-    .toLowerCase();
 }
 
 function checkSize(bytes: Buffer): void {
@@ -102,31 +110,113 @@ function checkObjects(document: PDFDocument): void {
   }
 }
 
-/** The parser consumes ObjStm containers before exposing its context. Observe the public parse hook. */
-class ObjectStreamDetector extends PDFParser {
+/** The Flate filters pdf-lib would apply, or null when it would apply another. */
+function flateFilterCount(stream: PDFRawStream): number | null {
+  const filter = stream.dict.lookup(PDFName.of('Filter'));
+  if (filter === undefined) return 0;
+  if (filter === FLATE_DECODE) return 1;
+  if (!(filter instanceof PDFArray)) return null;
+  for (let index = 0; index < filter.size(); index++) {
+    if (filter.lookup(index) !== FLATE_DECODE) return null;
+  }
+  return filter.size();
+}
+
+function inflateWithinBudget(data: Uint8Array, limit: number): Buffer {
+  // pdf-lib reads the two-byte zlib header and ignores the Adler-32 trailer,
+  // so inflate the raw deflate data and accept a missing or partial trailer.
+  const method = data[0];
+  const flags = data[1];
+  if (
+    data.length < 2 ||
+    (method & 0x0f) !== 8 ||
+    ((method << 8) | flags) % 31 !== 0 ||
+    (flags & 0x20) !== 0
+  )
+    throw new PdfContentViolationError(
+      'PDF object stream could not be decompressed safely'
+    );
+  let inflated: Buffer;
+  try {
+    inflated = inflateRawSync(data.subarray(2), {
+      maxOutputLength: Math.max(1, limit),
+      finishFlush: zlibConstants.Z_SYNC_FLUSH
+    });
+  } catch (error) {
+    throw new PdfContentViolationError(
+      (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE'
+        ? 'PDF object streams decompress beyond the validation limit'
+        : 'PDF object stream could not be decompressed safely'
+    );
+  }
+  if (inflated.length > limit)
+    throw new PdfContentViolationError(
+      'PDF object streams decompress beyond the validation limit'
+    );
+  return inflated;
+}
+
+/**
+ * Sees every stream as pdf-lib's parser reads it and before it decodes any:
+ * the same bytes, filters and Type lookup that decide what pdf-lib inflates.
+ * Its parse catches errors from an object, so a refusal is kept here.
+ */
+class BoundedStreamParser extends PDFParser {
   hasObjectStreams = false;
+  violation: PdfContentViolationError | null = null;
+  private remainingInflatedBytes = MAX_PDF_INFLATED_TOTAL_BYTES;
 
   override parseObject(): PDFObject {
     const object = super.parseObject();
-    if (
-      object instanceof PDFStream &&
-      object.dict.lookup(PDFName.of('Type')) === PDFName.of('ObjStm')
-    )
-      this.hasObjectStreams = true;
+    if (!(object instanceof PDFRawStream)) return object;
+    const type = object.dict.lookup(PDFName.of('Type'));
+    if (type === OBJECT_STREAM_TYPE) this.hasObjectStreams = true;
+    if (type === OBJECT_STREAM_TYPE || type === XREF_STREAM_TYPE) {
+      try {
+        this.inflateWithinBudget(object);
+      } catch (error) {
+        if (error instanceof PdfContentViolationError) this.violation ??= error;
+        throw error;
+      }
+    }
     return object;
+  }
+
+  private inflateWithinBudget(stream: PDFRawStream): void {
+    const filters = flateFilterCount(stream);
+    if (filters === null)
+      throw new PdfContentViolationError(
+        'PDF object and cross-reference streams must use Flate compression'
+      );
+    let data: Uint8Array = stream.getContents();
+    for (let stage = 0; stage < filters; stage++) {
+      const inflated = inflateWithinBudget(
+        data,
+        Math.min(MAX_PDF_INFLATED_STREAM_BYTES, this.remainingInflatedBytes)
+      );
+      this.remainingInflatedBytes -= inflated.length;
+      data = inflated;
+    }
   }
 }
 
-async function hasObjectStreams(bytes: Buffer): Promise<boolean> {
-  // This is only a cheap candidate filter; the parser makes the structural decision.
-  if (!normalizedText(bytes).includes('/objstm')) return false;
-  const parser = new ObjectStreamDetector(bytes, 100, true);
+/**
+ * Parse with the decompression budget before pdf-lib inflates anything, and
+ * report whether the document uses object streams.
+ */
+async function inspectStreams(
+  bytes: Buffer
+): Promise<{ hasObjectStreams: boolean }> {
+  const parser = new BoundedStreamParser(bytes, 100, true);
   try {
     await parser.parseDocument();
   } catch {
-    throw new PdfContentViolationError('PDF could not be parsed safely');
+    throw (
+      parser.violation ??
+      new PdfContentViolationError('PDF could not be parsed safely')
+    );
   }
-  return parser.hasObjectStreams;
+  return { hasObjectStreams: parser.hasObjectStreams };
 }
 
 export async function validatePdfContent(original: Buffer): Promise<{
@@ -139,6 +229,7 @@ export async function validatePdfContent(original: Buffer): Promise<{
       'Uploaded file does not have a valid PDF signature'
     );
   checkSize(original);
+  const { hasObjectStreams } = await inspectStreams(original);
   let document: PDFDocument;
   try {
     document = await PDFDocument.load(original, {
@@ -166,7 +257,7 @@ export async function validatePdfContent(original: Buffer): Promise<{
     throw new PdfContentViolationError(
       `PDF exceeds the ${MAX_PDF_PAGES} page limit`
     );
-  if (!(await hasObjectStreams(original)))
+  if (!hasObjectStreams)
     return { pageCount, displayBytes: original, normalized: false };
   let displayBytes: Buffer;
   try {
@@ -179,7 +270,7 @@ export async function validatePdfContent(original: Buffer): Promise<{
     );
   }
   checkSize(displayBytes);
-  if (await hasObjectStreams(displayBytes))
+  if ((await inspectStreams(displayBytes)).hasObjectStreams)
     throw new PdfContentViolationError(
       'PDF object streams could not be normalized safely'
     );

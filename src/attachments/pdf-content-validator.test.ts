@@ -1,0 +1,223 @@
+import { deflateSync } from 'node:zlib';
+import { PDFDocument, PDFName, PDFRef } from 'pdf-lib';
+import {
+  MAX_PDF_INFLATED_STREAM_BYTES,
+  MAX_PDF_INFLATED_TOTAL_BYTES,
+  PdfContentViolationError,
+  validatePdfContent
+} from '@/attachments/pdf-content-validator';
+
+const MiB = 1024 * 1024;
+
+interface RawObject {
+  readonly dict: string;
+  readonly stream?: Buffer;
+}
+
+/** A one-page PDF whose extra objects are numbered from 4, written as given. */
+function buildPdf(extra: RawObject[]): Buffer {
+  const objects: RawObject[] = [
+    { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
+    { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+    { dict: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>' },
+    ...extra
+  ];
+  const parts: Buffer[] = [Buffer.from('%PDF-1.5\n')];
+  objects.forEach(({ dict, stream }, index) => {
+    parts.push(Buffer.from(`${index + 1} 0 obj\n`));
+    if (stream) {
+      const withLength = dict.replace(/>>$/, `/Length ${stream.length} >>`);
+      parts.push(
+        Buffer.from(`${withLength}\nstream\n`),
+        stream,
+        Buffer.from('\nendstream\n')
+      );
+    } else {
+      parts.push(Buffer.from(`${dict}\n`));
+    }
+    parts.push(Buffer.from('endobj\n'));
+  });
+  parts.push(
+    Buffer.from(
+      `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n%%EOF\n`
+    )
+  );
+  return Buffer.concat(parts);
+}
+
+/** One object (number 100) followed by padding that inflates to `bytes`. */
+function objectStreamContents(bytes: number): Buffer {
+  const header = Buffer.from('100 0 << /Synthetic 1 >>');
+  return Buffer.concat([header, Buffer.alloc(bytes - header.length, 0x20)]);
+}
+
+function objectStream(contents: Buffer, filter = '/FlateDecode'): RawObject {
+  return {
+    dict: `<< /Type /ObjStm /N 1 /First 6 /Filter ${filter} >>`,
+    stream: deflateSync(contents)
+  };
+}
+
+async function expectRefusedBeforeParsing(bytes: Buffer, message: string) {
+  const load = jest.spyOn(PDFDocument, 'load');
+  try {
+    const validation = validatePdfContent(bytes);
+    await expect(validation).rejects.toBeInstanceOf(PdfContentViolationError);
+    await expect(validation).rejects.toThrow(message);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    load.mockRestore();
+  }
+}
+
+describe('validatePdfContent decompression budget', () => {
+  it('keeps budgets that leave headroom in the 1 GiB processor', () => {
+    expect(MAX_PDF_INFLATED_STREAM_BYTES).toBe(16 * MiB);
+    expect(MAX_PDF_INFLATED_TOTAL_BYTES).toBe(32 * MiB);
+  });
+
+  it('accepts and normalizes a compressed object stream within the budget', async () => {
+    const pdf = buildPdf([objectStream(objectStreamContents(4 * MiB))]);
+    const result = await validatePdfContent(pdf);
+    expect(result).toMatchObject({ pageCount: 1, normalized: true });
+    const normalized = await PDFDocument.load(result.displayBytes);
+    expect(normalized.context.lookup(PDFRef.of(100))?.toString()).toContain(
+      '/Synthetic 1'
+    );
+  });
+
+  it('accepts a compressed object stream without its Adler-32 trailer, as pdf-lib does', async () => {
+    const compressed = deflateSync(objectStreamContents(1024));
+    const pdf = buildPdf([
+      {
+        dict: '<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode >>',
+        stream: compressed.subarray(0, compressed.length - 4)
+      }
+    ]);
+    await expect(validatePdfContent(pdf)).resolves.toMatchObject({
+      normalized: true
+    });
+  });
+
+  it('refuses a compression bomb before pdf-lib inflates it', async () => {
+    const bomb = objectStream(
+      objectStreamContents(MAX_PDF_INFLATED_STREAM_BYTES + 1)
+    );
+    // About 17 KB on disk.
+    expect(bomb.stream!.length).toBeLessThan(64 * 1024);
+    await expectRefusedBeforeParsing(
+      buildPdf([bomb]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  it('counts every object stream in the document against one total', async () => {
+    const third = Math.floor(MAX_PDF_INFLATED_TOTAL_BYTES / 3) + 1024;
+    expect(third).toBeLessThan(MAX_PDF_INFLATED_STREAM_BYTES);
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        objectStream(objectStreamContents(third)),
+        objectStream(objectStreamContents(third)),
+        objectStream(objectStreamContents(third))
+      ]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  it('bounds every stage of chained Flate filters', async () => {
+    const inner = deflateSync(
+      objectStreamContents(MAX_PDF_INFLATED_STREAM_BYTES + 1)
+    );
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /ObjStm /N 1 /First 6 /Filter [/FlateDecode /FlateDecode] >>',
+          stream: deflateSync(inner)
+        }
+      ]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  it('bounds cross-reference streams, which pdf-lib also inflates', async () => {
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /XRef /Size 5 /W [1 2 1] /Filter /FlateDecode >>',
+          stream: deflateSync(Buffer.alloc(MAX_PDF_INFLATED_STREAM_BYTES + 1))
+        }
+      ]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  it('resolves an indirect Type and Filter as pdf-lib does', async () => {
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        { dict: '/ObjStm' },
+        { dict: '/FlateDecode' },
+        {
+          dict: '<< /Type 4 0 R /N 1 /First 6 /Filter 5 0 R >>',
+          stream: deflateSync(
+            objectStreamContents(MAX_PDF_INFLATED_STREAM_BYTES + 1)
+          )
+        }
+      ]),
+      'PDF object streams decompress beyond the validation limit'
+    );
+  });
+
+  it('refuses object streams under a filter it cannot bound', async () => {
+    const contents = objectStreamContents(64);
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /ObjStm /N 1 /First 6 /Filter /ASCIIHexDecode >>',
+          stream: Buffer.from(`${contents.toString('hex')}>`)
+        }
+      ]),
+      'PDF object and cross-reference streams must use Flate compression'
+    );
+  });
+
+  it('refuses corrupt compressed object streams', async () => {
+    const compressed = deflateSync(objectStreamContents(1024));
+    compressed[2] = 0xff;
+    await expectRefusedBeforeParsing(
+      buildPdf([
+        {
+          dict: '<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode >>',
+          stream: compressed
+        }
+      ]),
+      'PDF object stream could not be decompressed safely'
+    );
+  });
+
+  it('does not inflate or count large compressed images', async () => {
+    const document = await PDFDocument.create();
+    const page = document.addPage([100, 100]);
+    const width = 4096;
+    const height = Math.ceil((MAX_PDF_INFLATED_TOTAL_BYTES + MiB) / width);
+    const image = document.context.register(
+      document.context.flateStream(Buffer.alloc(width * height, 0x80), {
+        Type: 'XObject',
+        Subtype: 'Image',
+        Width: width,
+        Height: height,
+        ColorSpace: 'DeviceGray',
+        BitsPerComponent: 8
+      })
+    );
+    page.node.set(
+      PDFName.of('Resources'),
+      document.context.obj({ XObject: { Image: image } })
+    );
+    const pdf = Buffer.from(await document.save({ useObjectStreams: false }));
+    await expect(validatePdfContent(pdf)).resolves.toMatchObject({
+      pageCount: 1,
+      displayBytes: pdf,
+      normalized: false
+    });
+  });
+});

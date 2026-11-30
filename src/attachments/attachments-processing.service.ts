@@ -30,8 +30,14 @@ import {
 } from '@/api/media/sanitize-file-name';
 import { Time } from '@/time';
 import { MAX_CSV_BYTES } from '@/attachments/attachment-limits';
+import {
+  abandonedProcessingClaimBefore,
+  attachmentsProcessingMaxReceiveCount
+} from '@/attachments/attachments-processing-claim';
 
 const csvParser = require('csv-parser');
+const ABANDONED_PROCESSING_REASON =
+  'Attachment processing did not finish. Upload the file again.';
 
 const MAX_CSV_ROWS = 100_000;
 const MAX_CSV_COLUMNS = 256;
@@ -55,7 +61,14 @@ export class AttachmentsProcessingService {
     private readonly statusNotifier: AttachmentsStatusNotifier
   ) {}
 
-  public async processAttachment(attachmentId: string): Promise<void> {
+  /**
+   * `approximateReceiveCount` is the SQS delivery number: the last delivery
+   * records a failure instead of leaving the attachment to be retried.
+   */
+  public async processAttachment(
+    attachmentId: string,
+    approximateReceiveCount = 1
+  ): Promise<void> {
     const attachment =
       await this.attachmentsDb.findAttachmentById(attachmentId);
     if (!attachment) {
@@ -64,30 +77,10 @@ export class AttachmentsProcessingService {
     if (!attachment.original_bucket || !attachment.original_key) {
       throw new Error(`Attachment ${attachmentId} is missing original storage`);
     }
-    if (attachment.status !== AttachmentStatus.VERIFYING) {
-      this.logger.info(
-        `Skipping attachment ${attachmentId} processing because status is ${attachment.status}`
-      );
+    if (!(await this.claimForProcessing(attachment, approximateReceiveCount)))
       return;
-    }
-    const processingAt = Time.currentMillis();
-    const transitioned = await this.attachmentsDb.transitionAttachmentStatus({
-      id: attachmentId,
-      fromStatus: AttachmentStatus.VERIFYING,
-      toStatus: AttachmentStatus.PROCESSING,
-      updatedAt: processingAt
-    });
-    if (!transitioned) {
-      this.logger.info(
-        `Skipping attachment ${attachmentId} processing because another worker claimed it`
-      );
-      return;
-    }
-    await this.statusNotifier.notifyStatusTransition({
-      ...attachment,
-      status: AttachmentStatus.PROCESSING,
-      updated_at: processingAt
-    });
+    const lastDelivery =
+      approximateReceiveCount >= attachmentsProcessingMaxReceiveCount();
 
     try {
       const fileBuffer = await this.downloadFromS3(attachment);
@@ -157,13 +150,14 @@ export class AttachmentsProcessingService {
       this.logger.error(
         `Attachment processing failed ${attachmentId}: ${reason}`
       );
-      const status = this.isContentViolationError(error)
-        ? AttachmentStatus.BLOCKED
-        : AttachmentStatus.VERIFYING;
+      const status = this.failureStatus(error, lastDelivery);
       const blockedPatch = {
         status,
         error_reason: reason,
-        updated_at: Time.currentMillis()
+        updated_at: Time.currentMillis(),
+        ...(status === AttachmentStatus.FAILED
+          ? { verdict: 'PROCESSING_FAILED' }
+          : {})
       };
       await this.attachmentsDb.updateAttachment({
         id: attachment.id,
@@ -175,6 +169,105 @@ export class AttachmentsProcessingService {
       });
       throw error;
     }
+  }
+
+  /**
+   * Claim a verifying attachment, or take back one whose PROCESSING claim
+   * belongs to an invocation that ran out of memory or time (it can record no
+   * outcome itself). Conditional updates let only one delivery win. A recent
+   * claim may still be running, so the delivery is retried later rather than
+   * dropped. On the last two deliveries an abandoned claim fails the
+   * attachment instead of being processed again.
+   */
+  private async claimForProcessing(
+    attachment: AttachmentEntity,
+    approximateReceiveCount: number
+  ): Promise<boolean> {
+    const now = Time.currentMillis();
+    if (attachment.status === AttachmentStatus.VERIFYING) {
+      const claimed = await this.attachmentsDb.transitionAttachmentStatus({
+        id: attachment.id,
+        fromStatus: AttachmentStatus.VERIFYING,
+        toStatus: AttachmentStatus.PROCESSING,
+        updatedAt: now
+      });
+      if (!claimed) {
+        this.logger.info(
+          `Skipping attachment ${attachment.id} processing because another worker claimed it`
+        );
+        return false;
+      }
+      await this.statusNotifier.notifyStatusTransition({
+        ...attachment,
+        status: AttachmentStatus.PROCESSING,
+        updated_at: now
+      });
+      return true;
+    }
+    if (attachment.status !== AttachmentStatus.PROCESSING) {
+      this.logger.info(
+        `Skipping attachment ${attachment.id} processing because status is ${attachment.status}`
+      );
+      return false;
+    }
+    const abandonedBefore = abandonedProcessingClaimBefore(now);
+    if (Number(attachment.updated_at) >= abandonedBefore) {
+      throw new Error(`Attachment ${attachment.id} is already processing`);
+    }
+    if (approximateReceiveCount >= attachmentsProcessingMaxReceiveCount() - 1) {
+      await this.failAbandonedProcessing(attachment, abandonedBefore, now);
+      return false;
+    }
+    const retaken = await this.attachmentsDb.transitionAttachmentStatus({
+      id: attachment.id,
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.PROCESSING,
+      updatedAt: now,
+      updatedBefore: abandonedBefore
+    });
+    if (retaken) {
+      this.logger.warn(
+        `Retrying attachment ${attachment.id}: an earlier attempt stopped without finishing`
+      );
+    }
+    return retaken;
+  }
+
+  private async failAbandonedProcessing(
+    attachment: AttachmentEntity,
+    abandonedBefore: number,
+    now: number
+  ): Promise<void> {
+    const patch = {
+      verdict: 'PROCESSING_INCOMPLETE',
+      error_reason: ABANDONED_PROCESSING_REASON
+    };
+    const failed = await this.attachmentsDb.transitionAttachmentStatus({
+      id: attachment.id,
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.FAILED,
+      updatedAt: now,
+      updatedBefore: abandonedBefore,
+      patch
+    });
+    if (!failed) return;
+    this.logger.error(
+      `Attachment ${attachment.id} failed: an earlier attempt stopped without finishing`
+    );
+    await this.statusNotifier.notifyStatusTransition({
+      ...attachment,
+      ...patch,
+      status: AttachmentStatus.FAILED,
+      updated_at: now
+    });
+  }
+
+  private failureStatus(
+    error: unknown,
+    lastDelivery: boolean
+  ): AttachmentStatus {
+    if (this.isContentViolationError(error)) return AttachmentStatus.BLOCKED;
+    return lastDelivery ? AttachmentStatus.FAILED : AttachmentStatus.VERIFYING;
   }
 
   private async downloadFromS3(attachment: AttachmentEntity): Promise<Buffer> {

@@ -9,6 +9,7 @@ import {
 import { AttachmentEntity, AttachmentStatus } from '@/entities/IAttachment';
 import { Logger } from '@/logging';
 import { getAttachmentsS3 } from '@/attachments/attachments-s3-client';
+import { abandonedProcessingClaimBefore } from '@/attachments/attachments-processing-claim';
 import { Time } from '@/time';
 
 const GUARDDUTY_STATUS_TAG = 'GuardDutyMalwareScanStatus';
@@ -87,7 +88,12 @@ export class AttachmentsOrchestratorService {
       return;
     }
 
-    if (this.isFinalOrClaimed(attachment.status)) {
+    if (attachment.status === AttachmentStatus.PROCESSING) {
+      await this.requeueAbandonedProcessing(attachment);
+      return;
+    }
+
+    if (this.isFinal(attachment.status)) {
       return;
     }
 
@@ -169,13 +175,33 @@ export class AttachmentsOrchestratorService {
     });
   }
 
-  private isFinalOrClaimed(status: AttachmentStatus): boolean {
+  private isFinal(status: AttachmentStatus): boolean {
     return [
       AttachmentStatus.READY,
       AttachmentStatus.BLOCKED,
-      AttachmentStatus.FAILED,
-      AttachmentStatus.PROCESSING
+      AttachmentStatus.FAILED
     ].includes(status);
+  }
+
+  /**
+   * A PROCESSING claim belongs to a running processor until the processor's
+   * timeout has ended its invocation. After that the processing message may
+   * be gone, so send another: the processor takes the claim back with a
+   * conditional update (or fails it on its last deliveries).
+   */
+  private async requeueAbandonedProcessing(
+    attachment: AttachmentEntity
+  ): Promise<void> {
+    if (
+      Number(attachment.updated_at) >=
+      abandonedProcessingClaimBefore(Time.currentMillis())
+    ) {
+      return;
+    }
+    this.logger.warn(
+      `Requeueing attachment ${attachment.id}: its processing claim outlived the processor timeout`
+    );
+    await enqueueAttachmentProcessing(attachment.id);
   }
 
   private async handleUploadingAttachment(
