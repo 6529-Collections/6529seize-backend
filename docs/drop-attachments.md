@@ -141,14 +141,47 @@ Processing retries:
   orchestration retry) arrives for that attachment
 - a processor that crashes on the last delivery leaves no message to finish
   its claim. After its own work, every orchestrator invocation (any upload or
-  orchestration retry, from anyone) fails up to five PROCESSING attachments
-  untouched for longer than a processing message can live: the queue's
-  `maxReceiveCount` times its 930-second visibility timeout, plus 30 minutes
-  (about three hours). It uses the same conditional transition and status
-  notification, and a failure of this sweep is logged without affecting the
-  invocation. Recovery is therefore driven by activity: such an attachment
-  fails at the next orchestration event after it qualifies, not on a timer
+  orchestration retry, from anyone) fails up to five PROCESSING attachments,
+  oldest first, untouched for longer than a processing message can live: the
+  queue's `maxReceiveCount` times its 930-second visibility timeout, plus 30
+  minutes (about three hours). It uses the same conditional transition and
+  status notification, and a failure of this sweep is logged without
+  affecting the invocation. A larger backlog clears over several events
+- this recovery depends on attachment activity from anyone, not on a timer:
+  with no uploads or orchestration retries, a stale attachment stays
+  PROCESSING until the next event. A scheduled sweep is a planned follow-up;
+  until then, operators can recover stale claims by hand (below)
 - each IPFS add is aborted after 120 seconds, response included
+
+Recovering stale processing claims by hand (times are epoch milliseconds; the
+cutoff is now minus 11,100,000, that is 10 x 930 s + 30 minutes):
+
+1. Find them:
+
+   ```sql
+   select id, owner_profile_id, updated_at
+   from attachments
+   where status = 'PROCESSING' and updated_at < :cutoff
+   order by updated_at;
+   ```
+
+2. Either fail each with the sweep's conditional update (this sends no status
+   notification; the owner sees the failure on the next read):
+
+   ```sql
+   update attachments
+   set status = 'FAILED', verdict = 'PROCESSING_INCOMPLETE',
+       error_reason = 'Attachment processing did not finish. Upload the file again.',
+       updated_at = :now
+   where id = :id and status = 'PROCESSING' and updated_at < :cutoff;
+   ```
+
+   or trigger orchestration events so the sweep does it, with notifications:
+   send the `attachments-orchestration` queue a retry message for an
+   attachment that is already READY, which the orchestrator leaves alone:
+   `{"attachment_id":"<id>","original_bucket":"<its original_bucket>","original_key":"<its original_key>","upload_attempt":0,"scan_attempt":0}`.
+   Each message fails up to five stale claims; repeat until the query in
+   step 1 returns nothing.
 
 PDF validation:
 
