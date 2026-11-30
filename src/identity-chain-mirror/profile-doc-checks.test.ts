@@ -236,6 +236,13 @@ describe('profile document values, checked as the API checks them', () => {
       { 'statement.SOCIAL_MEDIA_ACCOUNT.X.5': 'https://evil.example/alice' }
     ],
     [
+      'a Substack link on another host',
+      {
+        'statement.SOCIAL_MEDIA_ACCOUNT.SUBSTACK.0':
+          'https://evil.example/x.substack.com'
+      }
+    ],
+    [
       'an NFT account over http',
       { 'statement.NFT_ACCOUNTS.SUPER_RARE.0': 'http://superrare.com/alice' }
     ],

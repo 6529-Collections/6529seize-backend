@@ -1384,6 +1384,23 @@ describe('ChainRelayService.get, to its parties only', () => {
     expect((hidden as Error).message).toBe((missing as Error).message);
   });
 
+  it('still answers its creator posting a sent join again, through the same read', async () => {
+    const { service, gateway } = setup();
+    gateway.submit.mockRejectedValueOnce(outcomeUnknown());
+    await service.createPending(bothSigned(), ANCHOR.address);
+    gateway.getTx.mockResolvedValueOnce({ txId: TX, status: 'pending' });
+    const again = await service.createPending(
+      bothSigned(),
+      ANCHOR.address.toLowerCase()
+    );
+    expect(again.tx_id).toBe(TX);
+    expect(again.status).toBe('SUBMITTED');
+    // The read settled the unknown outcome from the chain, as get does.
+    expect(gateway.getTx).toHaveBeenCalledWith(TX);
+    expect(resultOf(again)).toMatchObject({ outcome: 'accepted' });
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
   it("asks nothing of the chain, and writes nothing, for another wallet's read", async () => {
     const { service, gateway, db } = setup();
     gateway.submit.mockRejectedValueOnce(outcomeUnknown());

@@ -309,7 +309,7 @@ const CIC_STATEMENT_VALUE_RULES: ReadonlyMap<string, CicStatementValueRule> =
           'Weibo needs go start with https://www.weibo.com/'
       },
       SUBSTACK: {
-        regexp: /^https:\/\/(.)+\.substack\.com(\/)?$/,
+        regexp: /^https:\/\/(?:[\w-]+\.)+substack\.com\/?$/,
         errorMessageIfNotValid:
           'Substack needs to be https://yourusername.substack.com/'
       },

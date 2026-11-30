@@ -210,6 +210,32 @@ describe('validateCicStatementValue', () => {
     );
   });
 
+  it('takes a Substack link only on a substack.com subdomain', () => {
+    for (const value of [
+      'https://alice.substack.com',
+      'https://alice.substack.com/',
+      'https://www.alice.substack.com/',
+      'https://alice-b.substack.com'
+    ]) {
+      expect(accepts('SUBSTACK', value)).toBe(true);
+    }
+    for (const value of [
+      'https://evilXsubstack.com',
+      'https://substack.com',
+      'https://evil.example/.substack.com',
+      'https://evil.example/x.substack.com',
+      'https://evil.example?.substack.com',
+      'https://evil.example#.substack.com',
+      'https://evil.example\\.substack.com',
+      'https://u@evil.example.substack.com',
+      'https://alice.substack.com.evil.example',
+      'https://alice.substack.com/p/post',
+      'http://alice.substack.com'
+    ]) {
+      expect(accepts('SUBSTACK', value)).toBe(false);
+    }
+  });
+
   it('takes an X link exactly when the original pattern did', () => {
     const handle = fc.stringOf(fc.constantFrom(...'aZ09_-é. '.split('')), {
       maxLength: 17
