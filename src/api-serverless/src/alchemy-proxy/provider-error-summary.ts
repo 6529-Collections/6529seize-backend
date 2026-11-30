@@ -4,7 +4,7 @@ const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 const KEY_LIKE_PATTERN = /[A-Za-z0-9_-]{24,}/g;
 
 function isControlCharacter(character: string): boolean {
-  const code = character.charCodeAt(0);
+  const code = character.codePointAt(0) ?? 0;
   return code < 0x20 || code === 0x7f;
 }
 
