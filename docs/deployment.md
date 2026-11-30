@@ -179,6 +179,24 @@ backfill succeeds. Retain the position column and values during a rollback.
 
 ### Operational failures
 
+#### Transaction ingestion without traces
+
+A mint (from the null address or Manifold) whose transaction carries no ETH
+may have been paid by an internal transfer, which only `trace_block` shows.
+When no trace provider answers for its block, the memes, Meme Lab and
+gradients transactions loops and `nextgenContractLoop` fail the batch instead
+of committing the mint at 0, and the next run (every minute) tries again. The
+contract's ingestion stalls at that block until a trace provider answers.
+The first stall of a block raises a priority alert naming the function, the
+block and short provider error categories, not provider messages; each
+attempt logs `[INTERNAL_TRANSFERS] [INGESTION STALLED]`. While it stalls, the
+contract's later transfers wait, and with them ownership, activity and
+balances, subscription redemptions, distribution mint counts, the TDH input
+of a day computed meanwhile, royalties, mint statistics and the Drop Forge
+scan. A NextGen stall holds its whole block range and the token
+reconciliation that runs in it. A paid mint with ETH value is not held: its
+value and proceeds come from the transaction.
+
 #### TDH export uploads
 
 `tdhLoop` uploads each wallet and consolidated CSV using `ardrive.net`, then

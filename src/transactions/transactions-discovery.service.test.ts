@@ -2,6 +2,7 @@ import { Alchemy, AssetTransfersWithMetadataResult } from '@/alchemy-sdk';
 import { Transaction } from '@/entities/ITransaction';
 import { TransactionsDiscoveryService } from '@/transactions/transactions-discovery.service';
 import { TransactionsDiscoveryDb } from '@/transactions/transactions.discovery.db';
+import { TraceUnavailableError } from '@/transaction_values';
 
 jest.mock('@/ens', () => ({
   discoverEns: jest.fn().mockResolvedValue(undefined)
@@ -269,6 +270,40 @@ describe('TransactionsDiscoveryService', () => {
     ).rejects.toThrow('No Alchemy transaction row for receipt transfer');
 
     expect(batchUpsertTransactions).not.toHaveBeenCalled();
+  });
+
+  it('commits the blocks before a block without traces and leaves that block to the next run', async () => {
+    const pages = [
+      [
+        makeErc1155Transfer('event-1', [{ tokenId: '0x87', value: '0x1' }]),
+        makeErc1155Transfer(
+          'event-2',
+          [{ tokenId: '0x88', value: '0x1' }],
+          '0x2'
+        )
+      ],
+      [
+        makeErc1155Transfer(
+          'event-3',
+          [{ tokenId: '0x89', value: '0x1' }],
+          '0x3'
+        )
+      ]
+    ];
+    const { service, batchUpsertTransactions, enhanceTransactionValues } =
+      createService(pages);
+    enhanceTransactionValues
+      .mockImplementationOnce(async (transactions) => transactions)
+      .mockRejectedValueOnce(new TraceUnavailableError(2, ['TIMEOUT']));
+
+    await expect(
+      service.getAndSaveTransactionsForContract(CONTRACT, 1, 3)
+    ).rejects.toBeInstanceOf(TraceUnavailableError);
+
+    expect(batchUpsertTransactions).toHaveBeenCalledTimes(1);
+    expect(
+      batchUpsertTransactions.mock.calls[0][0].map((t: Transaction) => t.block)
+    ).toEqual([1]);
   });
 
   it('does not reserve an identity for a transfer that maps to no rows', async () => {

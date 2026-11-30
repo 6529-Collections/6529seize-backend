@@ -14,6 +14,7 @@ import { findTransactionsByHash } from '@/db';
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { Logger } from '@/logging';
+import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
 import {
   getNextgenNetwork,
   NEXTGEN_CORE_CONTRACT,
@@ -329,43 +330,135 @@ async function getInternalTransfersForBlock(
   // synchronous factory throw then evicts the already-stored promise.
   const request = Promise.resolve().then(async () => {
     const blockHex = ethers.toBeHex(blockNumber);
-    const returnEmptyFailure = (): RpcInternalTransfersResponse => {
-      internalTransfersCache.delete(blockNumber);
-      return { transfers: [] };
-    };
-    // This cache is scoped to one findTransactionValues() invocation, so a
-    // transient trace_block miss here does not persist across future runs.
-    try {
-      const traces = await traceProvider().send('trace_block', [blockHex]);
-      return normalizeTraceInternalTransfers(traces);
-    } catch (e: any) {
-      if (fallbackTraceProvider) {
-        logger.debug(
-          `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [TRYING_FALLBACK=true] [ERROR=${e.message}]`
-        );
-        try {
-          const fallbackTraces = await fallbackTraceProvider().send(
-            'trace_block',
-            [blockHex]
+    const categories: string[] = [];
+    for (const provider of [traceProvider, fallbackTraceProvider]) {
+      if (!provider) continue;
+      const traced = await traceBlock(provider, blockHex);
+      if ('transfers' in traced) {
+        if (alertedStalledBlocks.delete(blockNumber)) {
+          logger.info(
+            `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACES AVAILABLE AGAIN]`
           );
-          return normalizeTraceInternalTransfers(fallbackTraces);
-        } catch (fallbackError: any) {
-          logger.error(
-            `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FALLBACK_FAILED] [ERROR=${fallbackError.message}]`
-          );
-          return returnEmptyFailure();
         }
+        return traced;
       }
-
-      logger.error(
-        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [ERROR=${e.message}]`
+      categories.push(traced.category);
+      logger.warn(
+        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
-      return returnEmptyFailure();
     }
+    // This cache is scoped to one findTransactionValues() invocation; a
+    // later row of the block asks again, and a later run starts afresh.
+    internalTransfersCache.delete(blockNumber);
+    throw new TraceUnavailableError(blockNumber, categories);
   });
 
   internalTransfersCache.set(blockNumber, request);
   return request;
+}
+
+/**
+ * No trace provider returned the block's internal transfers. Its message
+ * holds the block and short error categories, not the provider message.
+ */
+export class TraceUnavailableError extends Error {
+  constructor(
+    readonly block: number,
+    readonly categories: readonly string[]
+  ) {
+    super(
+      `Internal transfer traces unavailable for block ${block} [${categories.join(', ')}]`
+    );
+    this.name = 'TraceUnavailableError';
+    // Compiled to ES5, a subclass of Error needs its prototype restored.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+const TRACE_ERROR_CODES = new Set([
+  'TIMEOUT',
+  'NETWORK_ERROR',
+  'SERVER_ERROR',
+  'UNKNOWN_ERROR',
+  'BAD_DATA',
+  'UNSUPPORTED_OPERATION',
+  'CANCELLED',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+]);
+
+/**
+ * A short category for a trace failure: an ethers or socket error code, or
+ * the JSON-RPC error number. Provider messages are left out: they can
+ * include the provider endpoint.
+ */
+export function traceErrorCategory(error: unknown): string {
+  const record =
+    error !== null && typeof error === 'object'
+      ? (error as Record<string, any>)
+      : undefined;
+  if (typeof record?.code === 'string' && TRACE_ERROR_CODES.has(record.code)) {
+    return record.code;
+  }
+  for (const nested of [record, record?.error, record?.info?.error]) {
+    if (Number.isSafeInteger(nested?.code)) {
+      return `RPC_${nested.code}`;
+    }
+  }
+  return 'UNKNOWN';
+}
+
+async function traceBlock(
+  provider: () => RpcProvider,
+  blockHex: string
+): Promise<RpcInternalTransfersResponse | { category: string }> {
+  let traceProvider: RpcProvider;
+  try {
+    traceProvider = provider();
+  } catch {
+    return { category: 'PROVIDER_SETUP' };
+  }
+  try {
+    const traces = await traceProvider.send('trace_block', [blockHex]);
+    if (!Array.isArray(traces)) {
+      return { category: 'BAD_RESPONSE' };
+    }
+    return normalizeTraceInternalTransfers(traces);
+  } catch (e) {
+    return { category: traceErrorCategory(e) };
+  }
+}
+
+/** Blocks this warm container already alerted as stalled. */
+const alertedStalledBlocks = new Set<number>();
+
+/**
+ * A mint with no ETH value whose block has no traces: its value, if paid by
+ * internal transfer, cannot be known, so the batch is not committed and the
+ * next run retries. Alerts once per stalled block (per warm container); every
+ * attempt is logged.
+ */
+async function reportStalledMintBlock(
+  t: Transaction,
+  error: TraceUnavailableError
+): Promise<void> {
+  logger.error(
+    `[INTERNAL_TRANSFERS] [INGESTION STALLED] [BLOCK=${error.block}] [CATEGORIES=${error.categories.join(
+      ','
+    )}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [RETRIED NEXT RUN]`
+  );
+  if (alertedStalledBlocks.has(error.block)) {
+    return;
+  }
+  alertedStalledBlocks.add(error.block);
+  const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
+  await sendPriorityAlertIfConfigured(
+    `${service} stalled at block ${error.block}: no internal transfer traces`,
+    error
+  );
 }
 
 function normalizeTraceInternalTransfers(
@@ -804,15 +897,36 @@ async function applyMintInternalValues(
   t: Transaction,
   context: ResolveValueContext,
   rowUnits: bigint,
-  mintUnits: bigint
+  mintUnits: bigint,
+  transactionValueWei: bigint
 ) {
+  let internalTransfers: RpcInternalTransfersResponse;
   try {
-    const internalTransfers = await getInternalTransfersForBlock(
+    internalTransfers = await getInternalTransfersForBlock(
       t.block,
       context.traceProvider,
       context.fallbackTraceProvider,
       context.internalTransfersCache
     );
+  } catch (e) {
+    const unavailable =
+      e instanceof TraceUnavailableError
+        ? e
+        : new TraceUnavailableError(t.block, ['UNKNOWN']);
+    if (transactionValueWei <= BigInt(0)) {
+      // Paid by internal transfer or not paid at all: only the traces tell.
+      // Committed now, a paid mint would keep 0 forever and redemption
+      // would take it for an airdrop.
+      await reportStalledMintBlock(t, unavailable);
+      throw unavailable;
+    }
+    // The transaction's own value stands; primary proceeds fall back to it.
+    logger.warn(
+      `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [NO TRACES] [VALUE FROM THE TRANSACTION]`
+    );
+    return;
+  }
+  try {
     const txInternalTransfers = internalTransfers.transfers.filter((transfer) =>
       equalIgnoreCase(transfer.hash, t.transaction)
     );
@@ -916,7 +1030,8 @@ async function resolveValue(t: Transaction, context: ResolveValueContext) {
       t,
       context,
       groups.rowUnits,
-      groups.mintUnits
+      groups.mintUnits,
+      transactionValueWei
     );
 
     if (!t.primary_proceeds && t.value) {
