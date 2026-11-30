@@ -123,6 +123,13 @@ function preserveFoundationAsset(
 ): NormalizedNftCard {
   const cached = entity.full_data?.asset;
   if (card.identifier.platform !== 'FOUNDATION' || !cached) return card;
+  if (
+    cached.tokenId &&
+    card.asset.tokenId &&
+    cached.tokenId !== card.asset.tokenId
+  ) {
+    return card;
+  }
   return {
     ...card,
     asset: {

@@ -1541,8 +1541,9 @@ The existing `refresh_retry_state` JSON uses the distinct
 needed. Availability outcomes feed the existing provider-level unavailable
 metrics and surge alarms, while actual upstream failures remain in failure
 health. Successful media resolution clears the retry state; omitted descriptive
-fields retain their previously cached values. Foundation link acceptance and
-the frontend card/preview API shape remain unchanged.
+fields retain their previously cached values unless discovery identifies a
+different token. Foundation link acceptance and the frontend card/preview API
+shape remain unchanged.
 
 The Manifold adapter requires selected-token and token-asset responses to match the requested
 instance ID and rejects known ID mismatches on legacy responses too.

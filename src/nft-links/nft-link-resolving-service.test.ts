@@ -264,6 +264,50 @@ describe('NFT link refresh retries and persistence', () => {
   );
 
   it.each([
+    { cachedToken: '1', freshToken: '0', preserve: false },
+    { cachedToken: '0', freshToken: '1', preserve: false },
+    { cachedToken: '0', freshToken: '0', preserve: true },
+    { cachedToken: '1', freshToken: '1', preserve: true },
+    { cachedToken: undefined, freshToken: '1', preserve: true },
+    { cachedToken: '1', freshToken: undefined, preserve: true }
+  ])(
+    'preserves contract-only Foundation descriptions only for compatible token identity: %j',
+    async ({ cachedToken, freshToken, preserve }) => {
+      const page = validateLinkUrl(
+        'https://foundation.app/mint/eth/0x330e35276fc1f8cd4f6e4039dd0e3ebe7389d86f'
+      );
+      const { resolver, db, service } = setup();
+      const fresh = {
+        ...card,
+        identifier: page,
+        asset: { ...card.asset, tokenId: freshToken }
+      };
+      const descriptions = {
+        title: 'Cached token title',
+        description: 'Cached token description',
+        creator: { name: 'Cached creator' },
+        collection: { name: 'Cached collection' }
+      };
+      db.lockForProcessing.mockResolvedValue({
+        canonical_id: page.canonicalId,
+        is_locked_since: 123,
+        full_data: {
+          ...fresh,
+          asset: { ...fresh.asset, ...descriptions, tokenId: cachedToken }
+        }
+      });
+      resolver.resolve.mockResolvedValue(fresh);
+      await service.attemptResolve(page.originalUrl, {});
+      expect(db.updateWithSuccess).toHaveBeenCalledTimes(1);
+      const saved = db.updateWithSuccess.mock.calls[0][0];
+      expect(saved.asset).toEqual(
+        preserve ? { ...fresh.asset, ...descriptions } : fresh.asset
+      );
+      expect(db.updateWithFailure).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
     new Error('RPC unavailable'),
     new HttpError(503, 'https://example.com/token.json', 'gateway unavailable'),
     new HttpError(404, 'https://example.com/token.json', 'gateway missing')
