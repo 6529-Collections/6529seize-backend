@@ -10,6 +10,7 @@ import { RequestContext } from '@/request.context';
 import { env } from '@/env';
 import { getNftLinkResolutionBudget } from '@/nft-links/resolution-budget';
 import { requiredNftPage404 } from './nft-link-page-retry';
+import { FoundationMediaUnavailableError } from '@/nft-links/foundation-media-unavailable';
 
 export class NftLinkResolver {
   private isOgFetchAllowed(viewUrl: string): boolean {
@@ -21,7 +22,6 @@ export class NftLinkResolver {
           'superrare.com',
           'opensea.io',
           'testnets.opensea.io',
-          'foundation.app',
           'transient.xyz',
           'lab.transient.xyz',
           'gamma.io'
@@ -171,6 +171,9 @@ export class NftLinkResolver {
 
       budget?.check();
       if (!card.asset.media) {
+        if (canonical.platform === 'FOUNDATION') {
+          throw new FoundationMediaUnavailableError(canonical.canonicalId);
+        }
         throw new NftLinkResolverValidationError(
           `Unable to enrich ${url}. Missing media.`
         );

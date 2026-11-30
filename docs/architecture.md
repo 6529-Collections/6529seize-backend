@@ -1522,6 +1522,28 @@ in the metadata URI and consumed metadata strings use the standard 64-digit
 lowercase hexadecimal token ID. Existing URI normalization and bounded HTTP
 handling apply; this does not establish token existence or media availability.
 
+Foundation links resolve through on-chain `tokenURI` and token metadata only;
+the indefinitely closed Foundation marketplace is never fetched for Open Graph
+enrichment, including when only the title is missing. Required token-URI RPC
+transport errors and metadata HTTP/JSON failures propagate unchanged through
+the existing retry and operational health policy. A confirmed EVM revert with
+returned revert data, an empty token URI, or successfully read metadata without
+media produces a typed, canonical-ID-scoped unavailable outcome instead.
+Collection naming and market reads remain optional enrichment.
+
+A Foundation media-unavailable refresh ends its immediate retry loop, stores
+`MEDIA_UNAVAILABLE`, preserves the complete prior card, media URI, price,
+last-success time and preview derivatives, and releases its processing lock.
+It does not enqueue an empty preview or emit an individual operational error.
+The existing `refresh_retry_state` JSON uses the distinct
+`FOUNDATION_MEDIA_UNAVAILABLE` code and the same demand-driven 5-, 15- and
+60-minute bounded backoff as required-page failures; no schema change is
+needed. Availability outcomes feed the existing provider-level unavailable
+metrics and surge alarms, while actual upstream failures remain in failure
+health. Successful media resolution clears the retry state; omitted descriptive
+fields retain their previously cached values. Foundation link acceptance and
+the frontend card/preview API shape remain unchanged.
+
 The Manifold adapter requires selected-token and token-asset responses to match the requested
 instance ID and rejects known ID mismatches on legacy responses too.
 When present, it reads string metadata from `publicData.selectedToken`

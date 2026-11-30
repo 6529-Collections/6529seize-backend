@@ -43,6 +43,7 @@ import { HttpError } from './lib/http';
 import { categorizeNftLinkError } from '@/nft-links/nft-link-error-category';
 import type { NftRefreshObserver } from '@/nft-links/nft-refresh-observer';
 import type { OperationalDiagnostic } from '@/operational-errors';
+import { isFoundationMediaUnavailable } from '@/nft-links/foundation-media-unavailable';
 
 function nftResource(canonical: CanonicalLink): string | undefined {
   const identifiers = canonical.identifiers;
@@ -90,6 +91,7 @@ function stopsImmediateRetry(
 ): boolean {
   if (error instanceof NftLinkResolutionDeadlineError) return true;
   if (attempt === maxAttempts) return true;
+  if (isFoundationMediaUnavailable(error, canonical)) return true;
   return (
     error instanceof RequiredNftPageNotFoundError &&
     error.scopeHash === nftPageRetryScope(canonical)
@@ -101,9 +103,37 @@ function persistedPageRetry(
   error: unknown,
   attemptedAt: number
 ): ReturnType<typeof nextNftPageRetryState> | null {
+  if (isFoundationMediaUnavailable(error, canonical)) {
+    return nextNftPageRetryState(
+      entity,
+      nftPageRetryScope(canonical),
+      attemptedAt,
+      undefined,
+      'FOUNDATION_MEDIA_UNAVAILABLE'
+    );
+  }
   if (!(error instanceof RequiredNftPageNotFoundError)) return null;
   if (error.scopeHash !== nftPageRetryScope(canonical)) return null;
   return nextNftPageRetryState(entity, error.scopeHash, attemptedAt);
+}
+
+function preserveFoundationAsset(
+  card: NormalizedNftCard,
+  entity: NftLinkEntity
+): NormalizedNftCard {
+  if (card.identifier.platform !== 'FOUNDATION' || !entity.full_data)
+    return card;
+  const cached = entity.full_data.asset;
+  return {
+    ...card,
+    asset: {
+      ...card.asset,
+      title: card.asset.title ?? cached.title,
+      description: card.asset.description ?? cached.description,
+      creator: card.asset.creator ?? cached.creator,
+      collection: card.asset.collection ?? cached.collection
+    }
+  };
 }
 
 export class NftLinkResolvingService {
@@ -293,9 +323,11 @@ export class NftLinkResolvingService {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         budget?.check();
-        const card = await nftLinkResolutionStage(
-          `resolve_attempt_${attempt}`,
-          () => this.nftLinkResolver.resolve(url, ctx)
+        const card = preserveFoundationAsset(
+          await nftLinkResolutionStage(`resolve_attempt_${attempt}`, () =>
+            this.nftLinkResolver.resolve(url, ctx)
+          ),
+          entity
         );
         // Adapters may swallow individual RPC errors. Never persist a partial
         // result produced after cancellation as a successful refresh.
@@ -361,7 +393,10 @@ export class NftLinkResolvingService {
       success: false,
       error: lastError
     });
-    if (this.refreshObserver?.isExpectedFailure(lastError, canonical)) {
+    if (
+      isFoundationMediaUnavailable(lastError, canonical) ||
+      this.refreshObserver?.isExpectedFailure(lastError, canonical)
+    ) {
       this.logger.warn({
         event: 'nft_refresh_failed',
         ...refreshDiagnostic(canonical, lastError)
