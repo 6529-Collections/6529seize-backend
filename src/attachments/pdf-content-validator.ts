@@ -193,7 +193,8 @@ function scopedReference(
 /**
  * Runs `work` with a reference pool of its own (see
  * MAX_PDF_OBJECT_REFERENCES). pdf-lib catches some errors and throws its own,
- * so a refused reference is reported here.
+ * or none at all (it can skip an object whose header it could not read), so
+ * a refused reference is reported here even when `work` succeeds.
  */
 export async function withDocumentReferences<T>(
   work: () => Promise<T>,
@@ -204,11 +205,14 @@ export async function withDocumentReferences<T>(
     limit,
     violation: null
   };
+  let result: T;
   try {
-    return await referenceScopes.run(scope, work);
+    result = await referenceScopes.run(scope, work);
   } catch (error) {
     throw scope.violation ?? error;
   }
+  if (scope.violation) throw scope.violation;
+  return result;
 }
 
 /** The Flate filters pdf-lib would apply, or null when it would apply another. */

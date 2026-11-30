@@ -452,6 +452,23 @@ describe('object references', () => {
     ).rejects.toThrow(OVER_LIMIT);
   });
 
+  it('refuses after a limit that pdf-lib swallowed', async () => {
+    // pdf-lib's matchIndirectObjectHeader catches errors and can then skip
+    // the object, so the work itself may still succeed.
+    await expect(
+      withDocumentReferences(async () => {
+        for (let objectNumber = 0; objectNumber < 4; objectNumber++) {
+          try {
+            PDFRef.of(objectNumber, 0);
+          } catch {
+            // swallowed, as pdf-lib does
+          }
+        }
+        return 'parsed';
+      }, 3)
+    ).rejects.toThrow(OVER_LIMIT);
+  });
+
   it('keeps the default limit well above real documents', () => {
     expect(MAX_PDF_OBJECT_REFERENCES).toBe(500_000);
   });

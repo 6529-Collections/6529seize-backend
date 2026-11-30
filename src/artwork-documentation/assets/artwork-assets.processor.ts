@@ -185,7 +185,9 @@ export class ArtworkAssetsProcessor {
         } else technical.warnings.push('TIFF_CHARACTERIZATION_LIMIT');
       }
       if (asset.extension === 'pdf' && path) {
-        const validated = await validatePdfInWorker(await readFile(path));
+        const validated = await validatePdfInWorker(await readFile(path), {
+          signal: controller.signal
+        });
         technical.properties.page_count = validated.pageCount;
         technical.properties.pdf_object_stream_normalization_required =
           validated.normalized;
