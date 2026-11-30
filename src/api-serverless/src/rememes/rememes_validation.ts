@@ -1,8 +1,8 @@
 import { ethers, hashMessage } from 'ethers';
 import * as Joi from 'joi';
-import { ALCHEMY_SETTINGS } from '@/constants';
-import { Alchemy, Nft, NftContract } from '@/alchemy-sdk';
+import { Nft, NftContract } from '@/alchemy-sdk';
 import { getTdhForAddress, rememeExists } from '@/db-api';
+import { forEachConcurrent } from '@/for-each-concurrent';
 import { seizeSettings } from '@/api/seize-settings';
 import { equalIgnoreCase } from '@/strings';
 import {
@@ -11,10 +11,19 @@ import {
   isStructuredSignaturesRequired,
   verifyStructuredWalletSignature
 } from '@/api/wallet-signatures/structured-wallet-signatures';
+import { RememeProviderLookups } from './rememe-provider-lookups';
 
 /** Each token id costs provider lookups, so one request is bounded. */
 export const MAX_REMEME_TOKEN_IDS = 100;
+/** Token lookups run a few at a time. */
+export const REMEME_LOOKUP_CONCURRENCY = 5;
 const MAX_REMEME_REFERENCES = 1000;
+
+type RememeRejection = { valid: false; error: string };
+
+function rejection(error: string): RememeRejection {
+  return { valid: false, error };
+}
 
 const rememeSchema = Joi.object({
   contract: Joi.string().max(100).required(),
@@ -70,17 +79,24 @@ async function validateRememeAddBody(body: any): Promise<any> {
   if (!signatureValidation) {
     return { valid: false, error: 'Invalid signature' };
   }
-  const rememeValidation = await validateRememeBody(body.rememe);
+  // Provider lookups start only after the signature check, and the
+  // contract deployer is looked up only for a signer without enough TDH.
+  const lookups = new RememeProviderLookups();
+  const submitter = await checkSubmitter(
+    value.address,
+    value.rememe.contract,
+    lookups
+  );
+  if (!submitter.eligible) {
+    return submitter.rejection;
+  }
+  const rememeValidation = await validateRememeBody(
+    body.rememe,
+    lookups,
+    submitter.contract
+  );
   if (!rememeValidation.valid) {
     return rememeValidation;
-  }
-  const contract = rememeValidation.contract as NftContract | undefined;
-  const tdhValidation = await validateTDH(
-    value.address,
-    contract?.contractDeployer
-  );
-  if (!tdhValidation) {
-    return { valid: false, error: 'Insufficient TDH' };
   }
   return {
     ...rememeValidation,
@@ -89,7 +105,48 @@ async function validateRememeAddBody(body: any): Promise<any> {
   };
 }
 
-async function validateRememeBody(body: any) {
+type SubmitterCheck =
+  | { eligible: true; contract?: NftContract }
+  | { eligible: false; rejection: RememeRejection };
+
+/**
+ * A signer with enough TDH may submit any contract; a signer without it
+ * only a contract they deployed, which needs the provider's contract record.
+ */
+async function checkSubmitter(
+  address: string,
+  contractAddress: string,
+  lookups: RememeProviderLookups
+): Promise<SubmitterCheck> {
+  if (await hasSubmissionTdh(address)) {
+    return { eligible: true };
+  }
+  const contract = await fetchContract(contractAddress, lookups);
+  if (!contract) {
+    return { eligible: false, rejection: rejection('Invalid Contract') };
+  }
+  if (!isContractDeployer(address, contract.contractDeployer)) {
+    return { eligible: false, rejection: rejection('Insufficient TDH') };
+  }
+  return { eligible: true, contract };
+}
+
+async function fetchContract(
+  contractAddress: string,
+  lookups: RememeProviderLookups
+): Promise<NftContract | null> {
+  try {
+    return await lookups.contractMetadata(contractAddress);
+  } catch {
+    return null;
+  }
+}
+
+async function validateRememeBody(
+  body: any,
+  lookups?: RememeProviderLookups,
+  knownContract?: NftContract
+) {
   if (!body) {
     return {
       valid: false,
@@ -110,54 +167,65 @@ async function validateRememeBody(body: any) {
       valid: false,
       error: error
     };
-  } else {
-    const alchemy = new Alchemy({
-      ...ALCHEMY_SETTINGS,
-      apiKey: process.env.ALCHEMY_API_KEY
-    });
+  }
+  const providerLookups = lookups ?? new RememeProviderLookups();
+  const myContract =
+    knownContract ?? (await fetchContract(value.contract, providerLookups));
+  if (!myContract) {
+    return rejection('Invalid Contract');
+  }
+  const myNfts = await lookupTokens(
+    value.contract,
+    uniqueTokenIds(value.token_ids),
+    providerLookups
+  );
+  return {
+    valid: !myNfts.some((n: any) => n.raw?.error || n.metadataError),
+    contract: {
+      ...myContract,
+      address: myContract.address ?? value.contract
+    },
+    nfts: myNfts
+  };
+}
 
-    let myContract: NftContract;
-    try {
-      myContract = await alchemy.nft.getContractMetadata(value.contract);
-    } catch (e: any) {
-      return {
-        valid: false,
-        error: 'Invalid Contract'
-      };
+/** Repeated token ids are looked up and reported once, in first-seen order. */
+function uniqueTokenIds(tokenIds: string[]): string[] {
+  return Array.from(new Set(tokenIds));
+}
+
+async function lookupTokens(
+  contract: string,
+  tokenIds: string[],
+  lookups: RememeProviderLookups
+): Promise<Nft[]> {
+  const nfts: Nft[] = [];
+  await forEachConcurrent(
+    tokenIds.keys(),
+    async (index) => {
+      nfts[index] = await lookupToken(contract, tokenIds[index], lookups);
+    },
+    { concurrency: REMEME_LOOKUP_CONCURRENCY }
+  );
+  return nfts;
+}
+
+async function lookupToken(
+  contract: string,
+  tokenId: string,
+  lookups: RememeProviderLookups
+): Promise<Nft> {
+  try {
+    const nftMeta = await lookups.nftMetadata(contract, tokenId);
+    const exists = await rememeExists(contract, tokenId);
+    if (exists) {
+      nftMeta.raw = nftMeta.raw ?? {};
+      nftMeta.raw.error = 'Rememe already exists';
     }
-
-    const myNfts: Nft[] = await Promise.all(
-      value.token_ids.map(async (token_id: string) => {
-        try {
-          const nftMeta: any = await alchemy.nft.getNftMetadata(
-            value.contract,
-            token_id,
-            {
-              refreshCache: true
-            }
-          );
-          const exists = await rememeExists(value.contract, token_id);
-          if (exists) {
-            nftMeta.raw = nftMeta.raw ?? {};
-            nftMeta.raw.error = 'Rememe already exists';
-          }
-          delete nftMeta.contract;
-          return nftMeta;
-        } catch (e: any) {
-          return {
-            metadataError: `Error fetching metadata for token_id ${token_id}: ${e.message}`
-          };
-        }
-      })
-    );
-
+    return nftMeta;
+  } catch (e: any) {
     return {
-      valid: !myNfts.some((n: any) => n.raw?.error || n.metadataError),
-      contract: {
-        ...myContract,
-        address: myContract.address ?? value.contract
-      },
-      nfts: myNfts
+      metadataError: `Error fetching metadata for token_id ${tokenId}: ${e.message}`
     };
   }
 }
@@ -196,15 +264,11 @@ async function validateSignature(
   }
 }
 
-export async function validateTDH(address?: string, deployer?: string) {
-  if (!address) {
-    return false;
-  }
+function isContractDeployer(address: string, deployer?: string): boolean {
+  return !!deployer && equalIgnoreCase(address, deployer);
+}
 
-  if (deployer && equalIgnoreCase(address, deployer)) {
-    return true;
-  }
-
+export async function hasSubmissionTdh(address: string): Promise<boolean> {
   const tdh = await getTdhForAddress(address);
   return tdh >= seizeSettings().rememes_submission_tdh_threshold;
 }

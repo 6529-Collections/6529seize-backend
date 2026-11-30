@@ -34,6 +34,20 @@ describe('forward ENS through ordinary RPC', () => {
     expect(resolveName).toHaveBeenCalledTimes(1);
     expect(resolveName).toHaveBeenCalledWith('Example.eth');
   });
+  it('caches an unresolved name instead of asking RPC again', async () => {
+    resolveName.mockResolvedValue(null);
+    await expect(getWalletFromEns('missing.eth')).resolves.toBeNull();
+    await expect(getWalletFromEns('Missing.eth')).resolves.toBeNull();
+    await expect(getWalletFromEns('missing.eth')).resolves.toBeNull();
+    expect(resolveName).toHaveBeenCalledTimes(1);
+  });
+  it('asks RPC again once the cached entry expires', async () => {
+    resolveName.mockResolvedValue(null);
+    await getWalletFromEns('missing.eth');
+    mcache.del('ens2wallet-missing.eth');
+    await getWalletFromEns('missing.eth');
+    expect(resolveName).toHaveBeenCalledTimes(2);
+  });
   it('preserves missing-name and non-ENS results', async () => {
     resolveName.mockResolvedValue(null);
     await expect(getWalletFromEns('missing.eth')).resolves.toBeNull();

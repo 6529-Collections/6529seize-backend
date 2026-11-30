@@ -5,45 +5,74 @@ jest.mock('@/api/async.router', () => ({
 }));
 jest.mock('@/alchemy', () => ({ getAlchemyInstance: jest.fn() }));
 jest.mock('@/api/request-cache', () => ({
-  cacheRequest: jest.fn(() => jest.fn())
+  cacheRequest: jest.fn(
+    () => (_req: unknown, _res: unknown, next: () => void) => next()
+  )
 }));
 
 import { asyncRouter } from '@/api/async.router';
 import { getAlchemyInstance } from '@/alchemy';
+import { cacheRequest } from '@/api/request-cache';
 import { CustomApiCompliantException } from '@/exceptions';
 import '@/api/alchemy-proxy/alchemy-proxy.routes';
 
 const mockRouter = jest.mocked(asyncRouter).mock.results[0].value;
 const mockGetContractMetadata = jest.fn();
+const mockGetNftsForOwner = jest.fn();
 const ADDRESS = '0x0000000000000000000000000000000000000001';
+const CHECKSUMMED = '0x52908400098527886E0F7030069857D2E4169EE7';
 
-function handlerFor(path: string): RequestHandler {
+function routeFor(path: string): unknown[] {
   const route = mockRouter.get.mock.calls.find(
     (args: unknown[]) => args[0] === path
   );
   if (!route) throw new Error('Missing route: ' + path);
-  return route.at(-1);
+  return route;
 }
 
+function handlerFor(path: string): RequestHandler {
+  return routeFor(path).at(-1) as RequestHandler;
+}
+
+function cacheKeyFor(path: string): (req: Request) => string | null {
+  const handlers = routeFor(path).slice(1);
+  const cacheCall = jest
+    .mocked(cacheRequest)
+    .mock.results.findIndex((result) => handlers.includes(result.value));
+  const key = jest.mocked(cacheRequest).mock.calls[cacheCall][0]?.key;
+  if (!key) throw new Error('Missing cache key for ' + path);
+  return key;
+}
+
+/** Runs the route's middleware chain the way Express would. */
 async function request(path: string, query: Record<string, unknown> = {}) {
   const res = {
+    locals: {} as Record<string, unknown>,
     setHeader: jest.fn(),
     status: jest.fn().mockReturnThis(),
     json: jest.fn().mockReturnThis()
   };
-  await handlerFor(path)(
-    { query } as unknown as Request,
-    res as unknown as Response,
-    jest.fn()
-  );
+  const req = { query, res } as unknown as Request;
+  const handlers = routeFor(path).slice(1) as RequestHandler[];
+  for (const handler of handlers) {
+    let advanced = false;
+    await handler(req, res as unknown as Response, () => {
+      advanced = true;
+    });
+    if (!advanced) break;
+  }
   return res;
 }
 
 beforeEach(() => {
   jest.mocked(getAlchemyInstance).mockReset();
   mockGetContractMetadata.mockReset();
+  mockGetNftsForOwner.mockReset().mockResolvedValue({ ownedNfts: [] });
   jest.mocked(getAlchemyInstance).mockReturnValue({
-    nft: { getContractMetadata: mockGetContractMetadata }
+    nft: {
+      getContractMetadata: mockGetContractMetadata,
+      getNftsForOwner: mockGetNftsForOwner
+    }
   } as unknown as ReturnType<typeof getAlchemyInstance>);
 });
 
@@ -113,12 +142,99 @@ describe('retained contract-address fallback', () => {
     expect(res.json).toHaveBeenCalledWith(null);
   });
 
-  it('preserves the existing error status for upstream failure', async () => {
+  it('answers a generic 502 without the provider error text', async () => {
     mockGetContractMetadata.mockRejectedValue(
-      new Error('upstream unavailable')
+      Object.assign(new Error('upstream detail https://provider/key'), {
+        status: 500
+      })
     );
     const res = await request('/contract', { address: ADDRESS });
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'upstream unavailable' });
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Failed to fetch contract metadata'
+    });
+  });
+
+  it('looks up and answers the canonical checksum for any casing', async () => {
+    mockGetContractMetadata.mockResolvedValue({ name: 'Collection' });
+    for (const address of [CHECKSUMMED.toLowerCase(), CHECKSUMMED]) {
+      const res = await request('/contract', { address });
+      expect(res.json).toHaveBeenLastCalledWith({
+        name: 'Collection',
+        _checksum: CHECKSUMMED
+      });
+    }
+    expect(mockGetContractMetadata).toHaveBeenCalledWith(CHECKSUMMED);
+  });
+
+  it('keys the cache on the validated lookup only', async () => {
+    const key = cacheKeyFor('/contract');
+    const keys = new Set<string | null>();
+    for (const query of [
+      { address: CHECKSUMMED },
+      { address: CHECKSUMMED.toLowerCase() },
+      { address: CHECKSUMMED, chain: 'ethereum' },
+      { address: CHECKSUMMED, chain: 'other' },
+      { address: CHECKSUMMED, cacheBuster: '123' }
+    ]) {
+      const res = await request('/contract', query);
+      keys.add(key({ res } as unknown as Request));
+    }
+    expect(keys).toEqual(
+      new Set([`alchemy-contract:eth-mainnet:${CHECKSUMMED}`])
+    );
+  });
+});
+
+describe('owner NFTs', () => {
+  const query = { chainId: '1', contract: ADDRESS, owner: ADDRESS };
+
+  it.each([
+    ['1', 'eth-mainnet'],
+    ['11155111', 'eth-sepolia']
+  ])('serves chain %s from %s', async (chainId, network) => {
+    const res = await request('/owner-nfts', { ...query, chainId });
+    expect(getAlchemyInstance).toHaveBeenCalledWith(network);
+    expect(res.json).toHaveBeenCalledWith({ ownedNfts: [] });
+  });
+
+  it.each(['5', '137', '0', '-1'])(
+    'refuses chain %s before any provider lookup',
+    async (chainId) => {
+      const res = await request('/owner-nfts', { ...query, chainId });
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(getAlchemyInstance).not.toHaveBeenCalled();
+    }
+  );
+
+  it('answers a generic 502 without the provider error text', async () => {
+    mockGetNftsForOwner.mockRejectedValue(new Error('upstream detail'));
+    const res = await request('/owner-nfts', query);
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Failed to fetch NFTs for owner'
+    });
+  });
+
+  it('keys the cache on the validated lookup only', async () => {
+    const key = cacheKeyFor('/owner-nfts');
+    const keyFor = async (q: Record<string, unknown>) => {
+      const res = await request('/owner-nfts', q);
+      return key({ res } as unknown as Request);
+    };
+    const base = await keyFor(query);
+    expect(base).toMatch(/^alchemy-owner-nfts:[0-9a-f]{64}$/);
+    expect(await keyFor({ ...query, cacheBuster: '1' })).toBe(base);
+    expect(
+      await keyFor({ ...query, owner: CHECKSUMMED, contract: CHECKSUMMED })
+    ).toBe(
+      await keyFor({
+        ...query,
+        owner: CHECKSUMMED.toLowerCase(),
+        contract: CHECKSUMMED.toLowerCase()
+      })
+    );
+    expect(await keyFor({ ...query, pageKey: 'next' })).not.toBe(base);
+    expect(await keyFor({ ...query, chainId: '11155111' })).not.toBe(base);
   });
 });
