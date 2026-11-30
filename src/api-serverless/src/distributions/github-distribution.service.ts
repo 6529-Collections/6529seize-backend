@@ -13,7 +13,7 @@ import {
   saveGitHubDistributionPublication
 } from '@/api/distributions/github-distribution-publication.db';
 import { env } from '@/env';
-import { BadRequestException } from '@/exceptions';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { Logger } from '@/logging';
 
 interface PhotoUpload {
@@ -418,17 +418,28 @@ export class GitHubDistributionService {
     );
     const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
       method: 'PATCH',
-      body: JSON.stringify({ sha: newCommitData.sha })
+      body: JSON.stringify({ sha: newCommitData.sha, force: false })
     });
     if (!updateRefResp.ok) {
       throw new Error(
         `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
       );
     }
-    await saveGitHubDistributionPublication(contract, cardId, revision, {
-      folder: folderPath,
-      photos_hash: photosHash
-    });
+    try {
+      await saveGitHubDistributionPublication(contract, cardId, revision, {
+        folder: folderPath,
+        photos_hash: photosHash
+      });
+    } catch (error) {
+      this.logger.error(
+        `GitHub accepted the publish for ${contract}#${cardId}, but saving the receipt failed`,
+        error
+      );
+      throw new CustomApiCompliantException(
+        503,
+        'Files were published to GitHub, but the publish status could not be saved. Retry to record the publish.'
+      );
+    }
 
     const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
     this.logger.info(

@@ -1,4 +1,5 @@
 import { DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE } from '@/constants';
+import type { DistributionGitHubPublicationEntity } from '@/entities/IDistributionGitHubPublication';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { createHash } from 'node:crypto';
@@ -23,12 +24,16 @@ export async function fetchGitHubDistributionPublication(
   const timer = 'GitHubDistributionPublicationDb->fetchPublication';
   ctx.timer?.start(timer);
   try {
-    return await sqlExecutor.oneOrNull<GitHubDistributionPublication>(
+    const publication = await sqlExecutor.oneOrNull<
+      Pick<DistributionGitHubPublicationEntity, 'folder' | 'photos_hash'>
+    >(
       `SELECT folder, photos_hash FROM ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
        WHERE contract = :contract AND card_id = :cardId AND published_revision > 0`,
       { contract: contract.toLowerCase(), cardId },
       { wrappedConnection: ctx.connection }
     );
+    if (!publication || publication.photos_hash === null) return null;
+    return { folder: publication.folder, photos_hash: publication.photos_hash };
   } finally {
     ctx.timer?.stop(timer);
   }
@@ -42,6 +47,7 @@ export async function reserveGitHubPublicationRevision(
   const params = { contract: contract.toLowerCase(), cardId, folder };
   return sqlExecutor.executeNativeQueriesInTransaction(
     async (connection) => {
+      // The upsert holds the row write lock until this reservation commits.
       const options = { wrappedConnection: connection };
       await sqlExecutor.execute(
         `INSERT INTO ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
@@ -70,6 +76,7 @@ export async function saveGitHubDistributionPublication(
   revision: number,
   publication: GitHubDistributionPublication
 ): Promise<void> {
+  // A newer ref update may already have saved its receipt. Keep that receipt.
   await sqlExecutor.execute(
     `UPDATE ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
      SET folder = :folder, photos_hash = :photos_hash, published_revision = :revision

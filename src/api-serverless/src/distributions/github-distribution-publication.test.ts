@@ -188,6 +188,18 @@ describe('GitHub distribution publication receipt', () => {
     expect((await overview()).github_publication?.photos_changed).toBe(false);
   });
 
+  it('reports a partial success when GitHub accepts the files but the receipt fails to save', async () => {
+    beforeSaveReceipt = async () => {
+      throw new Error('database unavailable');
+    };
+
+    await expect(publish()).rejects.toThrow(
+      'Files were published to GitHub, but the publish status could not be saved.'
+    );
+    expect(branchHead).toBe('commit-1');
+    expect((await overview()).github_publication).toBeNull();
+  });
+
   it('tracks the order used for the PDF when photos are reordered during publish', async () => {
     photos = [originalPhoto, replacementPhoto];
     updateRef = () => {
