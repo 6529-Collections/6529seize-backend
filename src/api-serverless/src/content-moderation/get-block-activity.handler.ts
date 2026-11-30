@@ -32,7 +32,7 @@ export async function handleGetContentModerationBlockActivity(
   }
   const profileId = authenticationContext.getActingAsId();
   if (!profileId) {
-    throw new ForbiddenException('Please create a profile first');
+    throw new ForbiddenException('Please create an identity first');
   }
   return contentModerationService.getBlockActivity(profileId, query, {
     timer,

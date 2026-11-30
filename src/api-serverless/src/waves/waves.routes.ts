@@ -110,7 +110,7 @@ async function handleSimpleWaveAction(
   const authenticationContext = await getAuthenticationContext(req);
   const authenticatedProfileId = authenticationContext.getActingAsId();
   if (!authenticatedProfileId) {
-    throw new ForbiddenException(`Please create a profile first`);
+    throw new ForbiddenException(`Please create an identity first`);
   }
   if (options?.disallowProxy) {
     rejectProxySession(
@@ -135,7 +135,7 @@ router.post(
     const requestContext: RequestContext = { authenticationContext, timer };
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&
@@ -191,7 +191,7 @@ router.post(
     const authenticatedProfileId = authenticationContext.getActingAsId();
 
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const creatorProfile =
       await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
@@ -201,7 +201,7 @@ router.post(
         { timer, authenticationContext }
       );
     if (!creatorProfile) {
-      throw new NotFoundException(`Profile not found`);
+      throw new NotFoundException(`Identity not found`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&
@@ -339,7 +339,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req, timer);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&
@@ -449,7 +449,7 @@ router.delete(
     const authenticationContext = await getAuthenticationContext(req, timer);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&

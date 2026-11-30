@@ -11,7 +11,7 @@ export async function handleCreateProposalFrame(
 ): Promise<CreateProposalFrameResponse> {
   const profileId = await getAuthenticatedProfileIdOrNull(req);
   if (!profileId) {
-    throw new ForbiddenException('Please create a profile first');
+    throw new ForbiddenException('Please create an identity first');
   }
   return proposalFrameService.publish(req.body, profileId);
 }

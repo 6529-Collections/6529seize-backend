@@ -162,7 +162,7 @@ async function recipientMembership(request: MarketPrepareRequest) {
   const scope = await collectingDb.readAccountHoldings(request.profile_id);
   if (!scope.account.wallets.includes(request.wallet.toLowerCase()))
     throw new ForbiddenException(
-      'The paying wallet is no longer in this profile.'
+      'The paying wallet is no longer in this identity.'
     );
   return scope.account.wallets.includes(request.recipient.toLowerCase());
 }
@@ -317,7 +317,7 @@ export async function continueMarketOperation(
   if (!recipientInProfile && !request.acknowledge_external_recipient)
     throw new CustomApiCompliantException(
       409,
-      'The recipient has left this profile. Review it as a third-party recipient before continuing.',
+      'The recipient has left this identity. Review it as a third-party recipient before continuing.',
       'RECIPIENT_SCOPE_CHANGED'
     );
   let prepared: MarketPrepared;
@@ -456,7 +456,7 @@ export async function beginMarketTransactionAttempt(
   if (!recipientInProfile && !request.acknowledge_external_recipient)
     throw new CustomApiCompliantException(
       409,
-      'Review the changed recipient profile before requesting the wallet.',
+      'Review the changed recipient identity before requesting the wallet.',
       'RECIPIENT_SCOPE_CHANGED'
     );
   const prepared = operationPrepared(row);

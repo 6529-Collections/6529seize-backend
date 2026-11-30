@@ -45,15 +45,15 @@ export class ProfileWavesApiService {
         }
         if (wave.is_direct_message) {
           throw new ForbiddenException(
-            `Direct message waves cannot be profile waves`
+            `Direct message waves cannot be identity waves`
           );
         }
         if (wave.visibility_group_id !== null) {
-          throw new ForbiddenException(`Profile wave must be public`);
+          throw new ForbiddenException(`Identity wave must be public`);
         }
         if (wave.created_by !== profileId) {
           throw new ForbiddenException(
-            `You can only select a wave you created as your profile wave`
+            `You can only select a wave you created as your identity wave`
           );
         }
         const profileCurationId = request.profile_curation_id ?? null;
@@ -105,14 +105,14 @@ export class ProfileWavesApiService {
   ): Promise<string> {
     const authenticationContext = ctx.authenticationContext;
     if (!authenticationContext?.isUserFullyAuthenticated()) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {
-      throw new ForbiddenException(`Proxies cannot change profile waves`);
+      throw new ForbiddenException(`Proxies cannot change identity waves`);
     }
     const actingProfileId = authenticationContext.getActingAsId();
     if (!actingProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const targetProfileId =
       await identityFetcher.getProfileIdByIdentityKeyOrThrow(
@@ -120,7 +120,9 @@ export class ProfileWavesApiService {
         ctx
       );
     if (targetProfileId !== actingProfileId) {
-      throw new ForbiddenException(`You can only change your own profile wave`);
+      throw new ForbiddenException(
+        `You can only change your own identity wave`
+      );
     }
     return actingProfileId;
   }

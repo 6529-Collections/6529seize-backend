@@ -155,7 +155,7 @@ export async function rankCollectPurchases(input: {
       'Best cost per additional TDH among the observed candidates; market coverage is incomplete.',
       'Costs include signed listing fees and an estimated gas reserve. Every purchase needs a fresh executable quote.',
       'TDH uses the official rules and a verified snapshot. Future holdings, supply and rules may change.',
-      'A gift outside this profile does not add TDH to this profile.'
+      'A gift outside this identity does not add TDH to this identity.'
     ]
   };
 }

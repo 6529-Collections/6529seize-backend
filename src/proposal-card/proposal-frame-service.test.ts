@@ -210,7 +210,7 @@ describe('ProposalFrameService', () => {
     const media_url = `${CLOUDFRONT_LINK}/drops/0b4b5183-8c7f-480d-9e22-060911901c79/art.png`;
     await expect(
       service.publish(request({ media_url }), PROFILE)
-    ).rejects.toThrow('Use artwork uploaded by your profile');
+    ).rejects.toThrow('Use artwork uploaded by your identity');
     findByPublicUrl.mockResolvedValue({
       profile_id: PROFILE,
       status: DropMediaUploadStatus.READY,
@@ -225,7 +225,7 @@ describe('ProposalFrameService', () => {
     });
     await expect(
       service.publish(request({ media_url }), PROFILE)
-    ).rejects.toThrow('Use artwork uploaded by your profile');
+    ).rejects.toThrow('Use artwork uploaded by your identity');
   });
 
   it('rejects tracked MIME and owner mismatches', async () => {
@@ -235,7 +235,7 @@ describe('ProposalFrameService', () => {
       declared_mime_type: Mime.ImagePng
     });
     await expect(service.publish(request(), PROFILE)).rejects.toThrow(
-      'Use artwork uploaded by your profile'
+      'Use artwork uploaded by your identity'
     );
     findByPublicUrl.mockResolvedValue({
       profile_id: PROFILE,

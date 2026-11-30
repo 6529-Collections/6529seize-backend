@@ -656,7 +656,7 @@ export class CollectingDb {
     connection: ConnectionWrapper<unknown>
   ): Promise<CollectingAccount> {
     if (!profileId || profileId.length > 100)
-      throw new BadRequestException('Invalid profile ID');
+      throw new BadRequestException('Invalid identity ID');
     const options = { wrappedConnection: connection };
     const identities = await this.getDb().execute<{
       profile_id: string;
@@ -667,7 +667,7 @@ export class CollectingDb {
       options
     );
     if (!identities.length)
-      throw new NotFoundException('Collecting profile not found');
+      throw new NotFoundException('Collecting identity not found');
     if (identities.length !== 1)
       throw new CustomApiCompliantException(
         503,

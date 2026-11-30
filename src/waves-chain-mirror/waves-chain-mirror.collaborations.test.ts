@@ -70,7 +70,7 @@ const CASES = {
     profiles: [],
     reason: 'collaboration_profile_missing',
     delay: true,
-    thrown: 'All collaborating artists must have an available profile'
+    thrown: 'All collaborating artists must have an available identity'
   },
   'collaborators on an entry with no memeName': {
     fields: { metadata: [], collaboratorIds: ['collab-1'] },

@@ -487,7 +487,7 @@ describeWithSeed(
     it('rejects another identity, delegated consent, and stale artwork before changing state', async () => {
       await expect(
         service.respond('drop', invites[0].id, body('ACCEPT'), auth('C'), {})
-      ).rejects.toThrow('another profile');
+      ).rejects.toThrow('another identity');
       const proxy = new AuthenticationContext({
         authenticatedProfileId: 'A',
         authenticatedWallet: wallet(1),
@@ -496,7 +496,7 @@ describeWithSeed(
       });
       await expect(
         service.respond('drop', invites[0].id, body('ACCEPT'), proxy, {})
-      ).rejects.toThrow('own authenticated profile');
+      ).rejects.toThrow('own authenticated identity');
       await expect(
         service.respond(
           'drop',

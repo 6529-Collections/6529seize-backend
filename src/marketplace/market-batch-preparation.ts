@@ -186,7 +186,7 @@ export class MarketBatchPreparation {
       profileWallets.map((wallet) => wallet.toLowerCase())
     );
     if (!wallets.has(request.wallet))
-      unavailable('The paying wallet is no longer in this profile.');
+      unavailable('The paying wallet is no longer in this identity.');
     for (const item of request.items)
       for (const allocation of item.allocations)
         if (

@@ -679,7 +679,7 @@ describe('persisted collecting scans', () => {
         { recipient: 'w' }
       )
     ).rejects.toMatchObject({
-      message: 'Create a plan for your active profile.'
+      message: 'Create a plan for your active identity.'
     });
     await expect(
       createCollectPlan(

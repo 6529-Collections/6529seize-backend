@@ -164,7 +164,7 @@ export async function createCollectPlan(
   if (goal.profile_id !== profileId)
     throw new CustomApiCompliantException(
       403,
-      'Create a plan for your active profile.'
+      'Create a plan for your active identity.'
     );
   const analysis = await budget.waitFor(() =>
     collectingService.analyze({
@@ -282,7 +282,7 @@ export async function collectPlanRankingCandidates(
   if (collectingStateHash(current) !== collectingStateHash(payload.analysis))
     throw new CustomApiCompliantException(
       409,
-      'The profile or recipient changed. Refresh this plan.',
+      'The identity or recipient changed. Refresh this plan.',
       'HOLDINGS_CHANGED'
     );
   // Projection source is frozen at the official TDH snapshot. Do not rank newly

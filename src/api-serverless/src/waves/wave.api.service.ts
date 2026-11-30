@@ -215,7 +215,7 @@ export class WaveApiService {
   ): string {
     const actingAsId = authenticationContext.getActingAsId();
     if (!actingAsId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     return actingAsId;
   }
@@ -1471,7 +1471,7 @@ export class WaveApiService {
       );
       if (!profileId) {
         throw new NotFoundException(
-          `${referencedCreditorIdentity} doesn't have a profile`
+          `${referencedCreditorIdentity} doesn't have an identity`
         );
       }
     }
@@ -2126,7 +2126,7 @@ export class WaveApiService {
     const authenticatedUserId = authenticationContext.getActingAsId();
     if (!authenticatedUserId) {
       throw new ForbiddenException(
-        `You need to be authenticated and have a profile to delete a wave`
+        `You need to be authenticated and have an identity to delete a wave`
       );
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {
@@ -2275,7 +2275,7 @@ export class WaveApiService {
       .findSelectedWaveIdsByWaveIds([waveId], ctxWithConnection)
       .then((waveIds) => waveIds.has(waveId));
     if (isSelectedProfileWave && request.visibility.scope.group_id !== null) {
-      throw new BadRequestException(`Profile waves must remain public`);
+      throw new BadRequestException(`Identity waves must remain public`);
     }
     if (
       waveBeforeUpdate.type === WaveType.APPROVE &&
@@ -2335,7 +2335,7 @@ export class WaveApiService {
         waveId
       )
     ) {
-      throw new BadRequestException('Profile waves must remain public');
+      throw new BadRequestException('Identity waves must remain public');
     }
     if (waveHubAccessChanged(before, after)) {
       const privilegeGroups: WavePrivilegeGroup[] = [
@@ -2486,7 +2486,7 @@ export class WaveApiService {
     const authenticatedProfileId = authenticationContext.authenticatedProfileId;
     if (!authenticatedProfileId) {
       throw new ForbiddenException(
-        `You need to be authenticated and have a profile to update a wave`
+        `You need to be authenticated and have an identity to update a wave`
       );
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {
@@ -2664,14 +2664,14 @@ export class WaveApiService {
   ): Promise<ApiWave> {
     const authenticationContext = ctx.authenticationContext;
     if (!authenticationContext?.isUserFullyAuthenticated()) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {
       throw new ForbiddenException(`Proxies can't change pinned drops`);
     }
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const groupsUserIsEligibleFor =
       await this.userGroupsService.getGroupsUserIsEligibleFor(
@@ -2865,7 +2865,7 @@ export class WaveApiService {
         isDirectMessage = wave.is_direct_message === true;
         const actingAsId = ctx.authenticationContext?.getActingAsId();
         if (!actingAsId) {
-          throw new ForbiddenException(`Please create a profile first`);
+          throw new ForbiddenException(`Please create an identity first`);
         }
         readerId = actingAsId;
         await this.wavesApiDb.setWaveMuted(
@@ -2908,7 +2908,7 @@ export class WaveApiService {
         isDirectMessage = wave.is_direct_message === true;
         const actingAsId = ctx.authenticationContext?.getActingAsId();
         if (!actingAsId) {
-          throw new ForbiddenException(`Please create a profile first`);
+          throw new ForbiddenException(`Please create an identity first`);
         }
         readerId = actingAsId;
         await this.wavesApiDb.setWaveMuted(

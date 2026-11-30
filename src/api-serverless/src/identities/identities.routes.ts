@@ -222,7 +222,7 @@ router.get(
     const timer = Timer.getFromRequest(req);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     rejectProxySession(
       authenticationContext,
@@ -267,7 +267,7 @@ router.post(
     const timer = Timer.getFromRequest(req);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     rejectProxySession(
       authenticationContext,
@@ -310,7 +310,7 @@ router.delete(
     const timer = Timer.getFromRequest(req);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     rejectProxySession(
       authenticationContext,

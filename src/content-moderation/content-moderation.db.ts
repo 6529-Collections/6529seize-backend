@@ -258,7 +258,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<void> {
     if (blockerProfileId === blockedProfileId) {
-      throw new BadRequestException(`You can't block your own profile`);
+      throw new BadRequestException(`You can't block your own identity`);
     }
     await this.withTransaction(ctx.connection, async (connection) => {
       await this.assertProfileExists(blockedProfileId, connection);
@@ -1930,7 +1930,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     );
     if (!reporter) {
       throw new NotFoundException(
-        `Profile ${input.reporterProfileId} not found`
+        `Identity ${input.reporterProfileId} not found`
       );
     }
     const existing = await this.db.oneOrNull<{ id: string }>(
@@ -2002,7 +2002,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
       this.connectionOptions(connection)
     );
     if (!row) {
-      throw new NotFoundException(`Profile ${profileId} not found`);
+      throw new NotFoundException(`Identity ${profileId} not found`);
     }
   }
 

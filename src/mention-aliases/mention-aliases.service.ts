@@ -39,7 +39,7 @@ export class MentionAliasesService {
         connection
       );
       if (!ownerLocked) {
-        throw new NotFoundException('Profile not found.');
+        throw new NotFoundException('Identity not found.');
       }
       const count = await this.db.countByOwner(ownerProfileId, connection);
       if (count >= MAX_MENTION_ALIASES_PER_PROFILE) {
@@ -165,12 +165,12 @@ export class MentionAliasesService {
     }
     if (!memberProfileIds.length) {
       throw new BadRequestException(
-        'Mention shortcuts must contain at least one profile.'
+        'Mention shortcuts must contain at least one identity.'
       );
     }
     if (memberProfileIds.length > MAX_MEMBERS_PER_MENTION_ALIAS) {
       throw new BadRequestException(
-        `Mention shortcuts can contain up to ${MAX_MEMBERS_PER_MENTION_ALIAS} profiles.`
+        `Mention shortcuts can contain up to ${MAX_MEMBERS_PER_MENTION_ALIAS} identities.`
       );
     }
     return { alias, memberProfileIds };
@@ -205,7 +205,7 @@ export class MentionAliasesService {
     }
     if (existingProfileIds.length !== memberProfileIds.length) {
       throw new BadRequestException(
-        'One or more mention shortcut profiles no longer exist or do not have a handle.'
+        'One or more mention shortcut identities no longer exist or do not have a handle.'
       );
     }
   }

@@ -6,7 +6,7 @@ import type {
 import { BadRequestException } from '@/exceptions';
 
 const CURSOR_VERSION = 1;
-const INVALID_CURSOR_MESSAGE = 'Invalid profile wave activity cursor';
+const INVALID_CURSOR_MESSAGE = 'Invalid identity wave activity cursor';
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 interface CursorBase {

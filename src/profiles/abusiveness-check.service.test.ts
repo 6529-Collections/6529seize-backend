@@ -192,7 +192,7 @@ describe('AbusivenessCheckService durable moderation', () => {
         profile_type: 'PSEUDONYM',
         profile_id: ''
       })
-    ).rejects.toThrow('Profile ID is required');
+    ).rejects.toThrow('Identity ID is required');
     expect(reviews.start).not.toHaveBeenCalled();
   });
 });

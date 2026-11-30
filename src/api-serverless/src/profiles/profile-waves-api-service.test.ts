@@ -153,7 +153,7 @@ describe('ProfileWavesApiService', () => {
         }),
         timer: undefined
       })
-    ).rejects.toThrow(`Proxies cannot change profile waves`);
+    ).rejects.toThrow(`Proxies cannot change identity waves`);
   });
 
   it('rejects non-public waves', async () => {
@@ -176,7 +176,7 @@ describe('ProfileWavesApiService', () => {
         authenticationContext: AuthenticationContext.fromProfileId('profile-1'),
         timer: undefined
       })
-    ).rejects.toThrow(`Profile wave must be public`);
+    ).rejects.toThrow(`Identity wave must be public`);
   });
 
   it('clears a profile wave and reads identity back using the original identity key', async () => {

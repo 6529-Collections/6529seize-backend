@@ -48,7 +48,7 @@ describe('IdentitiesService subscriptions', () => {
         identityAddress: '0xtarget',
         actions: [ApiIdentitySubscriptionTargetAction.DropCreated]
       })
-    ).rejects.toThrow(`You can't follow a profile you have blocked`);
+    ).rejects.toThrow(`You can't follow an identity you have blocked`);
 
     expect(contentModerationDb.isProfileBlocked).toHaveBeenCalledWith(
       'viewer-profile',

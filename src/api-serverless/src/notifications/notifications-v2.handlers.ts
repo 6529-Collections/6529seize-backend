@@ -106,7 +106,7 @@ function assertCanAccessNotifications(
 ) {
   if (!authenticationContext.getActingAsId()) {
     throw new ForbiddenException(
-      `You need to create a profile before you can access notifications`
+      `You need to create an identity before you can access notifications`
     );
   }
   if (authenticationContext.isAuthenticatedAsProxy()) {

@@ -86,7 +86,7 @@ function validateReview(
     row.wallet.toLowerCase() !== actor.wallet
   )
     throw new ForbiddenException(
-      'Switch to the wallet and profile that created this trade.'
+      'Switch to the wallet and identity that created this trade.'
     );
   const prepared = operationPrepared(row);
   const attempt = operationSendAttempt(row);
@@ -132,7 +132,7 @@ async function assertMembership(request: MarketBatchPrepareRequest) {
   )
     throw new CustomApiCompliantException(
       409,
-      'Review the paying wallet and recipients in your current profile.',
+      'Review the paying wallet and recipients in your current identity.',
       'RECIPIENT_SCOPE_CHANGED'
     );
 }

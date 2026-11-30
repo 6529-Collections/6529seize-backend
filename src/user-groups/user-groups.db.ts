@@ -337,7 +337,7 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
         const withoutProfile = chunkOfAddresses.filter((a) => !profileIdOf(a));
         if (withoutProfile.length) {
           throw new BadRequestException(
-            `These addresses have no profile to list in a group: ${withoutProfile.join(', ')}`
+            `These addresses have no identity to list in a group: ${withoutProfile.join(', ')}`
           );
         }
         const profileIds = collections.distinct(

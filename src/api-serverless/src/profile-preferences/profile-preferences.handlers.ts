@@ -67,11 +67,11 @@ async function getProfileContext(
   const profileId = authenticationContext.getActingAsId();
   if (!profileId) {
     throw new ForbiddenException(
-      'You need to create a profile before you can manage profile preferences'
+      'You need to create an identity before you can manage identity preferences'
     );
   }
   if (authenticationContext.isAuthenticatedAsProxy()) {
-    throw new ForbiddenException('Proxies cannot manage profile preferences');
+    throw new ForbiddenException('Proxies cannot manage identity preferences');
   }
   return { profileId, ctx: { authenticationContext, timer } };
 }

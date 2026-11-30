@@ -174,7 +174,7 @@ export class MediaUploadBudgetService {
     await this.db.executeNativeQueriesInTransaction(async (connection) => {
       if (!(await this.db.lockProfile(profileId, connection))) {
         // Without a profiles row nothing serializes the reservations.
-        throw new ForbiddenException('Please create a profile first');
+        throw new ForbiddenException('Please create an identity first');
       }
       const usage = await this.db.usageSince(profileId, since, connection);
       const retryAfterSeconds =

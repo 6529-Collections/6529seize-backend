@@ -66,9 +66,7 @@ export class IdentityFetcher {
   ): Promise<string> {
     const id = await this.getProfileIdByIdentityKey({ identityKey }, ctx);
     if (!id) {
-      throw new NotFoundException(
-        `Profile not found for identity ${identityKey}`
-      );
+      throw new NotFoundException(`Identity not found for ${identityKey}`);
     }
     return id;
   }

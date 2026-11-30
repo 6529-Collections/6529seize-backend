@@ -2297,7 +2297,7 @@ export class CreateOrUpdateDropUseCase {
     );
     if (!resolvedProfileId) {
       throw new BadRequestException(
-        `Identity nomination ${normalizedInput} could not be resolved to a profile`
+        `Identity nomination ${normalizedInput} could not be resolved to an identity`
       );
     }
     return resolvedProfileId;

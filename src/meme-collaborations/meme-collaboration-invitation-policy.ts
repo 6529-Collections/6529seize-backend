@@ -39,7 +39,7 @@ export function validateCollaborationInvitees(
     )
   )
     throw new BadRequestException(
-      'This profile already has a collaboration invitation'
+      'This identity already has a collaboration invitation'
     );
   const occupied = current.filter(
     (item) => item.status === 'PENDING' || item.status === 'ACCEPTED'

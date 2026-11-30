@@ -196,7 +196,7 @@ router.post(
     const authorProfileId = authenticationContext.getActingAsId();
     if (!authorProfileId) {
       throw new ForbiddenException(
-        'You need to create a profile before you can create a drop'
+        'You need to create an identity before you can create a drop'
       );
     }
     if (
@@ -342,7 +342,7 @@ router.post(
     const timer = Timer.getFromRequest(req);
     const authenticationContext = await getAuthenticationContext(req, timer);
     if (!authenticationContext.isUserFullyAuthenticated()) {
-      throw new ForbiddenException(`Create a profile before updating a drop`);
+      throw new ForbiddenException(`Create an identity before updating a drop`);
     }
     assertProxyMayEditDrops(authenticationContext);
     const dropId = req.params.drop_id;
@@ -549,7 +549,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req, timer);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
+        `No identity found for authenticated user ${authenticationContext.authenticatedWallet}`
       );
     }
     const dropId = req.params.drop_id;
@@ -606,7 +606,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&
@@ -652,7 +652,7 @@ router.delete(
     const authenticationContext = await getAuthenticationContext(req);
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (
       authenticationContext.isAuthenticatedAsProxy() &&
@@ -707,7 +707,7 @@ router.post(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
+        `No identity found for authenticated user ${authenticationContext.authenticatedWallet}`
       );
     }
     if (
@@ -755,7 +755,7 @@ router.delete(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
+        `No identity found for authenticated user ${authenticationContext.authenticatedWallet}`
       );
     }
     if (
@@ -801,7 +801,7 @@ router.post(
     const identityId = authenticationContext.getActingAsId();
     if (!identityId) {
       throw new ForbiddenException(
-        `You need to create a profile before you can mark drops as unread`
+        `You need to create an identity before you can mark drops as unread`
       );
     }
     const dropId = req.params.drop_id;

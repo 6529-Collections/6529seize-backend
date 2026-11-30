@@ -299,7 +299,7 @@ describeWithSeed(
       ]);
       await expect(
         db.readAccountHoldings('missing-profile', { includeMemeLab: true })
-      ).rejects.toThrow('profile not found');
+      ).rejects.toThrow('identity not found');
       await sqlExecutor.execute(
         `DELETE FROM ${ADDRESS_CONSOLIDATION_KEY} WHERE address = :wallet`,
         { wallet: walletB }

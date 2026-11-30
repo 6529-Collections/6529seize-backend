@@ -46,7 +46,7 @@ const HASH_PATTERN = /^sha256:[a-f0-9]{64}$/;
 function requireAuthenticatedProfileId(ctx: CmsServiceContext): string {
   const profileId = ctx.authenticationContext.authenticatedProfileId;
   if (!profileId) {
-    throw new ForbiddenException('Please create a profile first.');
+    throw new ForbiddenException('Please create an identity first.');
   }
   return profileId;
 }
@@ -209,7 +209,7 @@ export class CmsApiService {
     }
     if (this.features.isIdentityFreezeOn()) {
       throw profileCmsFrozenError(
-        "Legacy CMS sites can't change while profiles move to the 6529 Network."
+        "Legacy CMS sites can't change while identities move to the 6529 Network."
       );
     }
   }
@@ -231,7 +231,7 @@ export class CmsApiService {
       LEGACY_CMS_MAX_SITES_PER_PROFILE
     ) {
       throw new BadRequestException(
-        `A profile can have at most ${LEGACY_CMS_MAX_SITES_PER_PROFILE} CMS sites.`
+        `An identity can have at most ${LEGACY_CMS_MAX_SITES_PER_PROFILE} CMS sites.`
       );
     }
     const now = Time.currentMillis();
@@ -331,7 +331,7 @@ export class CmsApiService {
         LEGACY_CMS_MAX_PUBLISHED_PACKAGES_PER_PROFILE
     ) {
       throw new BadRequestException(
-        `A profile can publish at most ${LEGACY_CMS_MAX_PUBLISHED_PACKAGES_PER_PROFILE} CMS packages.`
+        `An identity can publish at most ${LEGACY_CMS_MAX_PUBLISHED_PACKAGES_PER_PROFILE} CMS packages.`
       );
     }
     const publishedAt = Time.currentMillis();

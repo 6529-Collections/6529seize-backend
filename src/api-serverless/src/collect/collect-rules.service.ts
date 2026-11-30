@@ -54,7 +54,7 @@ export async function createRule(
     actor.wallet.toLowerCase() !== definition.funding_wallet.toLowerCase()
   )
     throw new ForbiddenException(
-      'Create a rule for your active profile and signing wallet.'
+      'Create a rule for your active identity and signing wallet.'
     );
   const scope = await collectingDb.readAccountHoldings(actor.profileId);
   if (
@@ -62,7 +62,7 @@ export async function createRule(
       (wallet) => wallet.toLowerCase() === actor.wallet.toLowerCase()
     )
   )
-    throw new ForbiddenException('The funding wallet is not in this profile.');
+    throw new ForbiddenException('The funding wallet is not in this identity.');
   const catalog = await collectingService.getCatalog();
   const keys = new Set(catalog.assets.map((asset) => asset.asset_key));
   if (definition.targets.some((target) => !keys.has(target.asset_key)))

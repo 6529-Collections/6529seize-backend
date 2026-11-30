@@ -1027,7 +1027,7 @@ async function resolveAuthenticatedRole(
   if (signingProfile == null) {
     if (role) {
       throw new BadRequestException(
-        `You need to create a profile before you can choose a role`
+        `You need to create an identity before you can choose a role`
       );
     }
   } else if (!role) {
@@ -1047,7 +1047,7 @@ async function resolveAuthenticatedRole(
       });
     if (!hasActiveAction) {
       throw new BadRequestException(
-        `Profile ${role} hasn't granted you any active proxy actions, so you can't authenticate as this role.`
+        `Identity ${role} hasn't granted you any active proxy actions, so you can't authenticate as this role.`
       );
     }
     chosenRole = roleId;

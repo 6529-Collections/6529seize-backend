@@ -61,7 +61,7 @@ function validateRequest(
     ![1, 30, 90, 365].includes(request.horizon_days)
   )
     throw new BadRequestException(
-      'A valid profile target and an in-profile recipient are required'
+      'A valid identity target and an in-identity recipient are required'
     );
   const age = now - Date.parse(source.input.snapshot_timestamp);
   if (!Number.isFinite(age) || age < 0 || age > 36 * 3600000)
@@ -226,7 +226,7 @@ function prepareTargetSearch(
   if (workUsed > LIMIT.replay_work || targetTimeExpired(deadline, workBudget))
     throw new CustomApiCompliantException(
       503,
-      'The profile exceeds the target analysis work window'
+      'The identity exceeds the target analysis work window'
     );
   assertCollectingTdhParity(source.input, source.official);
   workBudget.assertAvailable();

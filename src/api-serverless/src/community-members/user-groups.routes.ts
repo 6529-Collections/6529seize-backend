@@ -135,7 +135,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req, timer);
     const savingProfileId = authenticationContext.authenticatedProfileId;
     if (!savingProfileId) {
-      throw new ForbiddenException(`Please create a profile first.`);
+      throw new ForbiddenException(`Please create an identity first.`);
     }
     rejectProxySession(authenticationContext, `Proxies cannot create groups`);
     const apiUserGroup = getValidatedByJoiOrThrow(req.body, NewUserGroupSchema);
@@ -163,7 +163,7 @@ router.post(
     };
     const savingProfileId = authenticationContext.getActingAsId();
     if (!savingProfileId) {
-      throw new ForbiddenException(`Please create a profile first.`);
+      throw new ForbiddenException(`Please create an identity first.`);
     }
     rejectProxySession(
       authenticationContext,

@@ -917,7 +917,7 @@ export class DropsApiService {
   ): Promise<ApiCuratedProfileWaveDropsPage> {
     if (!(page >= 1) || !(page_size > 0)) {
       throw new BadRequestException(
-        `Curated profile wave drops pagination requires page >= 1 and page_size > 0`
+        `Curated identity wave drops pagination requires page >= 1 and page_size > 0`
       );
     }
     const entities = await this.dropsDb.findCuratedProfileWaveDrops(
@@ -1542,7 +1542,7 @@ export class DropsApiService {
       const boosterId = ctx.authenticationContext?.getActingAsId();
       if (!boosterId) {
         throw new ForbiddenException(
-          `Can't boost a drop without logging in and creating a profile`
+          `Can't boost a drop without logging in and creating an identity`
         );
       }
       const apiDrop = await this.findDropByIdOrThrow({ dropId }, ctx);
@@ -1636,7 +1636,7 @@ export class DropsApiService {
       const boosterId = ctx.authenticationContext?.getActingAsId();
       if (!boosterId) {
         throw new ForbiddenException(
-          `Can't delete a boost from drop without logging in and creating a profile`
+          `Can't delete a boost from drop without logging in and creating an identity`
         );
       }
       await this.findDropByIdOrThrow({ dropId }, ctx);

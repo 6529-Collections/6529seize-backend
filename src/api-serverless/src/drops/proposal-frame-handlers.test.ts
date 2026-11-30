@@ -20,7 +20,7 @@ describe('handleCreateProposalFrame', () => {
   it('requires a profile before publication', async () => {
     jest.mocked(getAuthenticatedProfileIdOrNull).mockResolvedValue(null);
     await expect(handleCreateProposalFrame(request)).rejects.toThrow(
-      'Please create a profile first'
+      'Please create an identity first'
     );
     expect(proposalFrameService.publish).not.toHaveBeenCalled();
   });

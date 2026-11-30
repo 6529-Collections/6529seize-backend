@@ -224,12 +224,12 @@ export function validateNftAccountStatementConstraints(
   );
   if (isDuplicate) {
     throw new BadRequestException(
-      'This NFT account URL is already on the profile'
+      'This NFT account URL is already on the identity'
     );
   }
   if (existingNftAccounts.length >= MAX_NFT_ACCOUNT_STATEMENTS) {
     throw new BadRequestException(
-      `Profiles can have at most ${MAX_NFT_ACCOUNT_STATEMENTS} NFT account links`
+      `Identities can have at most ${MAX_NFT_ACCOUNT_STATEMENTS} NFT account links`
     );
   }
 }
@@ -291,7 +291,7 @@ export function validateCicStatementCount(
     statement.statement_type === 'BIO';
   if (!isBio && existingStatements.length >= MAX_CIC_STATEMENTS_PER_PROFILE) {
     throw new BadRequestException(
-      `Profiles can have at most ${MAX_CIC_STATEMENTS_PER_PROFILE} statements`
+      `Identities can have at most ${MAX_CIC_STATEMENTS_PER_PROFILE} statements`
     );
   }
 }

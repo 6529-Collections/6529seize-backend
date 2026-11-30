@@ -154,7 +154,7 @@ export class PrePublicationModerationService {
     ) {
       throw new CustomApiCompliantException(
         403,
-        'This profile is currently suspended from posting.',
+        'This identity is currently suspended from posting.',
         PROFILE_SUSPENDED_REJECTION_CODE
       );
     }
@@ -221,7 +221,7 @@ export class PrePublicationModerationService {
       );
       throw new CustomApiCompliantException(
         403,
-        'This profile is currently suspended from posting. Contact support if you believe this is an error.',
+        'This identity is currently suspended from posting. Contact support if you believe this is an error.',
         PROFILE_SUSPENDED_REJECTION_CODE
       );
     }

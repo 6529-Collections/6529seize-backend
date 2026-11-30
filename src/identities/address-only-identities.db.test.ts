@@ -411,7 +411,7 @@ describeWithSeed(
       await expect(
         inTx((conn) => groups.insertGroupEntriesAndGetGroupIds([A, X], conn))
       ).rejects.toThrow(
-        `These addresses have no profile to list in a group: ${X}`
+        `These addresses have no identity to list in a group: ${X}`
       );
       // The transaction rolled back: A was given no row.
       expect(await rowsOf(A)).toEqual([]);

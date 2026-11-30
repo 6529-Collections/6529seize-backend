@@ -480,7 +480,7 @@ it('aggregates same-asset projection allocations while retaining individual pinn
 it('rejects an external recipient or parity mismatch before market reads', async () => {
   await expect(
     createCollectTdhTargetPlan(request({ recipient: seller }))
-  ).rejects.toThrow('in-profile');
+  ).rejects.toThrow('in-identity');
   const changed = source();
   changed.official.boosted_tdh++;
   jest.mocked(collectingDb.readTdhProjectionSource).mockResolvedValue(changed);

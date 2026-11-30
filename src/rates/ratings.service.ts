@@ -245,7 +245,7 @@ export class RatingsService {
       const authenticatedProfileId =
         request.authenticationContext.getActingAsId();
       if (!authenticatedProfileId) {
-        throw new ForbiddenException(`Create a profile before you rate`);
+        throw new ForbiddenException(`Create an identity before you rate`);
       }
       if (!request.authenticationContext.isAuthenticatedAsProxy()) {
         const { identityUpdate } = await this.updateRatingUnsafe({
@@ -336,7 +336,7 @@ export class RatingsService {
         getMattersWhereTargetIsProfile().includes(request.matter) &&
         request.matter_target_id === profileId
       ) {
-        throw new BadRequestException(`User can not rate their own profile`);
+        throw new BadRequestException(`User can not rate their own identity`);
       }
       if (!skipCreditCheck) {
         // Before the spent credit is read. Callers that already took it
@@ -1224,7 +1224,7 @@ export class RatingsService {
         }
         const actingAsId = authContext.getActingAsId();
         if (!actingAsId) {
-          throw new ForbiddenException(`Create a profile before you rate`);
+          throw new ForbiddenException(`Create an identity before you rate`);
         }
         const matter = enums.resolve(RateMatter, apiRequest.matter)!;
         // First lock of the transaction, before the rater's ratings are read.
@@ -1483,7 +1483,7 @@ export class RatingsService {
     // profile is created.
     const raterId = authenticationContext.getActingAsId();
     if (!raterId) {
-      throw new ForbiddenException(`Create a profile before you rate`);
+      throw new ForbiddenException(`Create an identity before you rate`);
     }
     const repAction = this.getBulkRepProxyAction(authenticationContext);
     const proposedCategories = collections.distinct(

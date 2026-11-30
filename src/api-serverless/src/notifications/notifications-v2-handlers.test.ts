@@ -137,7 +137,7 @@ describe('handleGetNotificationsV2', () => {
     const req = { query: {} } as any;
 
     await expect(handleGetNotificationsV2(req)).rejects.toThrow(
-      'You need to create a profile before you can access notifications'
+      'You need to create an identity before you can access notifications'
     );
     expect(mockGetNotificationsV2).not.toHaveBeenCalled();
   });
@@ -202,7 +202,7 @@ describe('handleGetNotificationsUnreadCountV2', () => {
     await expect(
       handleGetNotificationsUnreadCountV2({ query: {} } as any)
     ).rejects.toThrow(
-      'You need to create a profile before you can access notifications'
+      'You need to create an identity before you can access notifications'
     );
     expect(mockGetUnreadNotificationsCountV2).not.toHaveBeenCalled();
   });

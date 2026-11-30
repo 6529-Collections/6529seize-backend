@@ -108,7 +108,7 @@ describe('CIC statement validation', () => {
           statement_value: 'https://EXAMPLE.art/'
         })
       ])
-    ).toThrow('already on the profile');
+    ).toThrow('already on the identity');
   });
 
   it('rejects NFT account links above the profile limit', () => {

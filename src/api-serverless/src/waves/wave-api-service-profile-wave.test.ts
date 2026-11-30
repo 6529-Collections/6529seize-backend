@@ -102,7 +102,7 @@ describe('WaveApiService profile wave safeguards', () => {
         authenticationContext: AuthenticationContext.fromProfileId('profile-1'),
         timer: undefined
       } as any)
-    ).rejects.toThrow(`Profile waves must remain public`);
+    ).rejects.toThrow(`Identity waves must remain public`);
   });
 
   it('clears profile wave selection when deleting a wave', async () => {

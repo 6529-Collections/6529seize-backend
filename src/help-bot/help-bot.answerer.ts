@@ -1494,7 +1494,7 @@ function buildGenericHelpAnswer(question: string): string | null {
   if (!isGenericHelpRequest(normalizedQuestion)) {
     return null;
   }
-  return 'What do you need help with? I can answer public 6529 product questions about TDH, REP/CIC/NIC, Waves, drops, delegation, consolidations, subscriptions, profiles, The Memes, Meme Lab, Gradients, NextGen, the Stream review, public data, the API, and where to find things on 6529.io. Reply with a topic or question.';
+  return 'What do you need help with? I can answer public 6529 product questions about TDH, REP/CIC/NIC, Waves, drops, delegation, consolidations, subscriptions, identities, The Memes, Meme Lab, Gradients, NextGen, the Stream review, public data, the API, and where to find things on 6529.io. Reply with a topic or question.';
 }
 
 function buildSocialAnswer(question: string): string | null {

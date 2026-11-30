@@ -243,7 +243,7 @@ export function reserveCollectingRuleReview(
     wallet(review.recipient) !== rule.definition.recipient
   )
     ruleConflict(
-      'Review does not match the saved profile, funding wallet and recipient.'
+      'Review does not match the saved identity, funding wallet and recipient.'
     );
   if (
     !Number.isSafeInteger(review.valid_until) ||
@@ -286,7 +286,7 @@ export function assertCollectingRuleContinuation(
     wallet(review.recipient) !== wallet(pending.recipient)
   )
     ruleConflict(
-      'Refreshed review changed the saved profile, funding wallet or recipient.'
+      'Refreshed review changed the saved identity, funding wallet or recipient.'
     );
   if (
     !Number.isSafeInteger(review.valid_until) ||

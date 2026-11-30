@@ -68,7 +68,7 @@ router.get(
     const profile =
       await profilesService.getProfileAndConsolidationsByIdentity(identity);
     if (!profile) {
-      throw new NotFoundException('Profile not found');
+      throw new NotFoundException('Identity not found');
     }
     res.status(200).send(profile);
   }

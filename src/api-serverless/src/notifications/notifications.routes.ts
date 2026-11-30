@@ -71,7 +71,7 @@ router.get(
     const authenticationContext = await getAuthenticationContext(req);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -125,7 +125,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req, timer);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -150,7 +150,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -181,7 +181,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req, timer);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -215,7 +215,7 @@ router.get(
     const authenticationContext = await getAuthenticationContext(req);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -250,7 +250,7 @@ router.post(
     const authenticationContext = await getAuthenticationContext(req);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(
@@ -285,7 +285,7 @@ router.delete(
     const authenticationContext = await getAuthenticationContext(req);
     if (!authenticationContext.getActingAsId()) {
       throw new ForbiddenException(
-        `You need to create a profile before you can access notifications`
+        `You need to create an identity before you can access notifications`
       );
     }
     rejectProxySession(

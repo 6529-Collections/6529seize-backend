@@ -161,7 +161,7 @@ export function decideDirectMessageAdmission(
 }
 
 function recipientLabel(handle: string | null): string {
-  return handle ? `@${handle}` : 'this profile';
+  return handle ? `@${handle}` : 'this identity';
 }
 
 /** English fallback copy; clients localize from the error code instead. */

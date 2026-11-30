@@ -28,7 +28,7 @@ async function getDmUnreadRequestContext(
   const identityId = authenticationContext.getActingAsId();
   if (!identityId) {
     throw new ForbiddenException(
-      `You need to create a profile before you can access direct messages`
+      `You need to create an identity before you can access direct messages`
     );
   }
 

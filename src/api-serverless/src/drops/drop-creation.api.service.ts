@@ -733,7 +733,7 @@ export class DropCreationApiService {
     timer?.start('dropCreationApiService->deleteDrop');
     const authenticatedProfileId = authenticationContext?.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (authenticationContext?.isAuthenticatedAsProxy()) {
       throw new ForbiddenException(`Proxy is not allowed to delete drops`);
@@ -793,7 +793,7 @@ export class DropCreationApiService {
     const authenticationContext = ctx.authenticationContext;
     const authorId = authenticationContext?.getActingAsId();
     if (!authenticationContext || !authorId) {
-      throw new ForbiddenException('Please create a profile first');
+      throw new ForbiddenException('Please create an identity first');
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {
       throw new ForbiddenException(
@@ -1061,7 +1061,7 @@ export class DropCreationApiService {
     ctx.timer?.start('dropCreationApiService->toggleHideLinkPreview');
     const authenticatedProfileId = ctx.authenticationContext?.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     if (ctx.authenticationContext?.isAuthenticatedAsProxy()) {
       throw new ForbiddenException(

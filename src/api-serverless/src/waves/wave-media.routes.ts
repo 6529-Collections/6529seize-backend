@@ -32,7 +32,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       {
@@ -62,7 +62,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       {
@@ -92,7 +92,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       req.body,
@@ -119,7 +119,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       req.body,

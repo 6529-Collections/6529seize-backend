@@ -147,10 +147,10 @@ export async function createCollectDailyTdhPlan(
     assumptions: [
       'Best found within bounded searches of supported captured ETH listings; not a globally optimal price or daily rate.',
       'Base TDH per day is the nominal rate per complete held day. A new acquisition starts at zero TDH; integer rounding and daily snapshots affect the next published change.',
-      'Acquisitions are assumed to arrive now. Personal rates recompute the whole profile boost; the separately reported change to existing TDH is a stock revaluation at that time, not daily accrual.',
-      'Delivering to a wallet outside this profile gives this profile no TDH or boost benefit. The basket base rate is still shown for the acquired artwork.',
+      'Acquisitions are assumed to arrive now. Personal rates recompute the whole identity boost; the separately reported change to existing TDH is a stock revaluation at that time, not daily accrual.',
+      'Delivering to a wallet outside this identity gives this identity no TDH or boost benefit. The basket base rate is still shown for the acquired artwork.',
       'Purchase cost includes exact signed fees for the selected quantities; fees must not be added again. Gas is unknown until fresh atomic basket review and is outside the purchase budget.',
-      'Known catalog, supply and confirmed profile membership are frozen at the official snapshot. Only already eligible artwork is considered; subsequent mints, transfers or rule changes may change actual rates.',
+      'Known catalog, supply and confirmed identity membership are frozen at the official snapshot. Only already eligible artwork is considered; subsequent mints, transfers or rule changes may change actual rates.',
       'Listings are not reserved or prepared by this analysis. Review refreshes exact order identities, quantities, recipients, payments and simulation.',
       'Alternative orders from the same maker for the same artwork are not combined because they may share inventory. No plan exceeds the atomic order or per-artwork quantity limits.',
       'Partial or empty results describe captured coverage and bounded search, not impossibility. Unfilled offers provide no TDH and are outside this Collect now calculation.'

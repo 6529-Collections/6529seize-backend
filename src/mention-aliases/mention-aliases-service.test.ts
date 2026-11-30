@@ -115,7 +115,7 @@ describe('MentionAliasesService', () => {
         member_profile_ids: ['profile-without-handle']
       })
     ).rejects.toThrow(
-      'One or more mention shortcut profiles no longer exist or do not have a handle.'
+      'One or more mention shortcut identities no longer exist or do not have a handle.'
     );
   });
 
@@ -172,7 +172,7 @@ describe('MentionAliasesService', () => {
         alias: 'frens',
         member_profile_ids: ['profile-2']
       })
-    ).rejects.toThrow('Profile not found.');
+    ).rejects.toThrow('Identity not found.');
     expect(db.countByOwner).not.toHaveBeenCalled();
   });
 

@@ -54,7 +54,7 @@ async function getRequiredProfileId(req: Request): Promise<{
   }
   const profileId = authenticationContext.getActingAsId();
   if (!profileId) {
-    throw new ForbiddenException('Please create a profile first');
+    throw new ForbiddenException('Please create an identity first');
   }
   return { profileId, timer, authenticationContext };
 }
@@ -337,7 +337,7 @@ router.post(
     await assertModerationDeveloper({ timer, authenticationContext });
     throw new CustomApiCompliantException(
       409,
-      'Open the moderation profile check and review its latest revision before acting.',
+      'Open the moderation identity check and review its latest revision before acting.',
       'MODERATION_REVIEW_REQUIRED'
     );
   }

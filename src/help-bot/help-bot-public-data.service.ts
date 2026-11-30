@@ -856,7 +856,7 @@ function buildProfilesQuery(
       'ORDER BY i.tdh DESC, i.handle ASC',
       `LIMIT ${limit}`
     ]),
-    title: 'Highest Profile TDH',
+    title: 'Highest Identity TDH',
     canonicalPath: '/network/tdh',
     canonicalPathFromRows: canonicalProfilePathFromRows,
     canonicalLabelFromRows: canonicalProfileLabelFromRows

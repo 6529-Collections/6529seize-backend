@@ -108,7 +108,7 @@ export class IdentitiesService {
           )
         ) {
           throw new BadRequestException(
-            `You can't follow a profile you have blocked`
+            `You can't follow an identity you have blocked`
           );
         }
         const proposedActions = Object.values(acceptedActions).map((it) =>
@@ -244,9 +244,11 @@ export class IdentitiesService {
               if (wallets.some((it) => it.wallet === authenticatedWallet)) {
                 return it;
               }
-              throw new BadRequestException(`Not authorised to update profile`);
+              throw new BadRequestException(
+                `Not authorised to update identity`
+              );
             }
-            throw new BadRequestException(`Profile for ${identity} not found`);
+            throw new BadRequestException(`Identity for ${identity} not found`);
           });
         const thumbnailUri = await this.getOrCreatePfpFileUri(
           { meme, file },

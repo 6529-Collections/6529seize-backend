@@ -59,7 +59,7 @@ describe('legacy CMS publish: the freeze checked again at commit', () => {
         if (Time.currentMillis() >= clock.T) {
           throw new CustomApiCompliantException(
             423,
-            "Legacy CMS sites can't change while profiles move to the 6529 Network.",
+            "Legacy CMS sites can't change while identities move to the 6529 Network.",
             PROFILE_CMS_FROZEN_CODE
           );
         }

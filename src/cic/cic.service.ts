@@ -195,7 +195,7 @@ export class CicService {
     );
     if (!cicStatement) {
       throw new NotFoundException(
-        `CIC statement ${props.id} not found for profile ${props.profile_id}`
+        `CIC statement ${props.id} not found for identity ${props.profile_id}`
       );
     }
     return cicStatement;
