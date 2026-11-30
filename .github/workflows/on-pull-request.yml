@@ -99,7 +99,7 @@ jobs:
           "$RUNNER_TEMP/ipfs-control-tools/bin/pip" install -r ops/ipfs/requirements-control.txt
           echo "$RUNNER_TEMP/ipfs-control-tools/bin" >> "$GITHUB_PATH"
       - name: Test backend shard
-        # Preserve the existing worker, heap and timeout limits on each runner.
+        # Two workers leave memory for the shard's MySQL container.
         timeout-minutes: 45
         env:
           SHARD: ${{ matrix.shard }}
@@ -113,7 +113,7 @@ jobs:
             | sed "s|^${GITHUB_WORKSPACE}/||" \
             | sort -u > "pr-ci-jest-inventory/complete-$SHARD.txt"
           test -s "pr-ci-jest-inventory/complete-$SHARD.txt"
-          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=3072 \
+          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=4096 \
             ./bin/6529 exec jest --maxWorkers=2 --shard="$SHARD/$SHARD_COUNT" \
             --testSequencer=./scripts/pr-ci-jest-sequencer.cjs \
             --testResultsProcessor=./scripts/pr-ci-jest-results.cjs
