@@ -6,7 +6,11 @@ import { MerkleTree } from 'merkletreejs';
 
 const logger = Logger.get('nextgen.merkle-proof');
 
-/** Allowlist trees reused across proof requests, least recently used first. */
+/**
+ * Allowlist trees reused across proof requests, least recently used first.
+ * Bounded by count, not size: each entry holds a tree's leaves and layers
+ * (about two 32-byte buffers per leaf), for as long as the process lives.
+ */
 export const MAX_CACHED_MERKLE_TREES = 32;
 const merkleTreeCache = new Map<string, MerkleTree>();
 

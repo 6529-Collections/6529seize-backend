@@ -96,6 +96,30 @@ describe('POST /token-metadata', () => {
     ]);
   });
 
+  it('looks up the canonical checksum for an address in any casing', async () => {
+    const checksummed = '0x52908400098527886E0F7030069857D2E4169EE7';
+    // Mixed case with a wrong checksum: one letter's case flipped.
+    const wrongChecksum = checksummed.replace('E0F', 'e0F');
+    for (const address of [wrongChecksum, checksummed.toLowerCase()]) {
+      const response = await postTokenMetadata({ address, tokenIds: ['1'] });
+      expect(response.status).toBe(200);
+      expect(mockBatch).toHaveBeenLastCalledWith([
+        { contractAddress: checksummed, tokenId: '1' }
+      ]);
+    }
+  });
+
+  it('answers a generic 502 when the provider fails', async () => {
+    mockBatch.mockRejectedValue(new Error('upstream detail'));
+    const response = await postTokenMetadata({
+      tokens: [{ contract: ADDRESS, tokenId: '7' }]
+    });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: 'Failed to fetch token metadata'
+    });
+  });
+
   it('accepts exactly 100 tokens', async () => {
     const response = await postTokenMetadata({ tokens: manyTokens(100) });
     expect(response.status).toBe(200);

@@ -37,19 +37,17 @@ function isValidEthAddress(address: string): boolean {
   return /^0x[0-9a-fA-F]{40}$/.test(address);
 }
 
+/** The canonical checksum address; lowercasing first means it never throws. */
 function checksumAddress(address: string): string | null {
   if (!isValidEthAddress(address)) return null;
-  try {
-    return ethers.getAddress(address);
-  } catch {
-    return address;
-  }
+  return ethers.getAddress(address.toLowerCase());
 }
 
-function providerStatus(error: unknown): unknown {
-  return typeof error === 'object' && error !== null && 'status' in error
-    ? error.status
-    : undefined;
+function providerStatus(error: unknown): number | undefined {
+  if (typeof error === 'object' && error !== null && 'status' in error) {
+    return typeof error.status === 'number' ? error.status : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -62,7 +60,7 @@ function providerFailure(
   error: unknown
 ): Response {
   logger.warn(
-    `Provider lookup for ${operation} failed with status ${String(providerStatus(error))}`
+    `Provider lookup for ${operation} failed with status ${providerStatus(error) ?? 'unknown'}`
   );
   return res.status(502).json({ error: `Failed to fetch ${operation}` });
 }

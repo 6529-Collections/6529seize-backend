@@ -169,6 +169,8 @@ async function validateRememeBody(
     };
   }
   const providerLookups = lookups ?? new RememeProviderLookups();
+  // /add passes the contract record its deployer check already fetched, so
+  // a request never looks the contract up twice.
   const myContract =
     knownContract ?? (await fetchContract(value.contract, providerLookups));
   if (!myContract) {
@@ -199,6 +201,8 @@ async function lookupTokens(
   tokenIds: string[],
   lookups: RememeProviderLookups
 ): Promise<Nft[]> {
+  // lookupToken answers every failure itself, so every index is filled; an
+  // unexpected rejection would be rethrown by forEachConcurrent, not skipped.
   const nfts: Nft[] = [];
   await forEachConcurrent(
     tokenIds.keys(),
