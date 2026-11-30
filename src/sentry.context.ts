@@ -12,6 +12,7 @@ import {
   sanitizeProviderBreadcrumb,
   sanitizeProviderTransaction
 } from '@/sentry-privacy';
+import { redactErrorInPlace } from '@/provider-secret-redaction';
 
 const logger = Logger.get('SENTRY_CONTEXT');
 
@@ -64,21 +65,23 @@ export function wrapLambdaHandler(
           );
         }
       };
+      // The Lambda runtime logs rethrown errors itself; RPC errors carry
+      // provider URLs, so redact them (in place) before they leave.
       try {
         const result = handler(event, context, (error, value) => {
           if (error) report(error);
-          callback?.(error, value);
+          callback?.(redactErrorInPlace(error), value);
         });
         if (result && typeof result.then === 'function') {
           return result.catch((error: unknown) => {
             report(error);
-            throw error;
+            throw redactErrorInPlace(error);
           });
         }
         return result;
       } catch (error) {
         report(error);
-        throw error;
+        throw redactErrorInPlace(error);
       }
     });
   const bounded: Handler = (event, context, callback) =>
