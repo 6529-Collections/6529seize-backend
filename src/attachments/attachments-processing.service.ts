@@ -31,9 +31,11 @@ import {
 import { Time } from '@/time';
 import { MAX_CSV_BYTES } from '@/attachments/attachment-limits';
 import {
+  ABANDONED_PROCESSING_CLAIM_MS,
   abandonedProcessingClaimBefore,
   attachmentsProcessingMaxReceiveCount
 } from '@/attachments/attachments-processing-claim';
+import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 
 const csvParser = require('csv-parser');
 const ABANDONED_PROCESSING_REASON =
@@ -176,8 +178,9 @@ export class AttachmentsProcessingService {
    * belongs to an invocation that ran out of memory or time (it can record no
    * outcome itself). Conditional updates let only one delivery win. A recent
    * claim may still be running, so the delivery is retried later rather than
-   * dropped. On the last two deliveries an abandoned claim fails the
-   * attachment instead of being processed again.
+   * dropped; the very last delivery, which SQS will not retry, waits briefly
+   * for a claim that is about to qualify. On the last two deliveries an
+   * abandoned claim fails the attachment instead of being processed again.
    */
   private async claimForProcessing(
     attachment: AttachmentEntity,
@@ -210,19 +213,29 @@ export class AttachmentsProcessingService {
       );
       return false;
     }
-    const abandonedBefore = abandonedProcessingClaimBefore(now);
-    if (Number(attachment.updated_at) >= abandonedBefore) {
+    const maxReceiveCount = attachmentsProcessingMaxReceiveCount();
+    const claim = await awaitAbandonedClaim({
+      claimedAt: Number(attachment.updated_at),
+      abandonAfterMs: ABANDONED_PROCESSING_CLAIM_MS,
+      lastDelivery: approximateReceiveCount >= maxReceiveCount
+    });
+    if (!claim.abandoned) {
       throw new Error(`Attachment ${attachment.id} is already processing`);
     }
-    if (approximateReceiveCount >= attachmentsProcessingMaxReceiveCount() - 1) {
-      await this.failAbandonedProcessing(attachment, abandonedBefore, now);
+    const abandonedBefore = abandonedProcessingClaimBefore(claim.now);
+    if (approximateReceiveCount >= maxReceiveCount - 1) {
+      await this.failAbandonedProcessing(
+        attachment,
+        abandonedBefore,
+        claim.now
+      );
       return false;
     }
     const retaken = await this.attachmentsDb.transitionAttachmentStatus({
       id: attachment.id,
       fromStatus: AttachmentStatus.PROCESSING,
       toStatus: AttachmentStatus.PROCESSING,
-      updatedAt: now,
+      updatedAt: claim.now,
       updatedBefore: abandonedBefore
     });
     if (retaken) {

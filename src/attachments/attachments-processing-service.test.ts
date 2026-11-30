@@ -274,10 +274,18 @@ describe('AttachmentsProcessingService deliveries', () => {
   const NOW = 1_800_000_000_000;
   const ABANDONED = Time.seconds(915).toMillis();
   const originalLimit = process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+  let clock = NOW;
+  let sleep: jest.SpyInstance;
 
   beforeEach(() => {
     delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
-    jest.spyOn(Time, 'currentMillis').mockReturnValue(NOW);
+    clock = NOW;
+    jest.spyOn(Time, 'currentMillis').mockImplementation(() => clock);
+    sleep = jest
+      .spyOn(Time.prototype, 'sleep')
+      .mockImplementation(async function (this: Time) {
+        clock += this.toMillis();
+      });
     for (const level of ['info', 'warn', 'error'] as const)
       jest.spyOn(Logger.prototype, level).mockImplementation();
   });
@@ -460,6 +468,56 @@ describe('AttachmentsProcessingService deliveries', () => {
     );
     await expect(h.deliver(10)).rejects.toThrow('blocked');
     expect(h.row.status).toBe(AttachmentStatus.BLOCKED);
+  });
+
+  it('waits on the last delivery for an earlier claim about to qualify, then fails it', async () => {
+    // Written 900 s ago: a slow start on the earlier delivery, 10 s short.
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(900).toMillis()
+    );
+    await h.deliver(10);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(clock - NOW).toBe(Time.seconds(11).toMillis());
+    expect(h.db.transitionAttachmentStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: AttachmentStatus.FAILED,
+        updatedAt: clock,
+        updatedBefore: clock - Time.seconds(910).toMillis()
+      })
+    );
+    expect(h.row.status).toBe(AttachmentStatus.FAILED);
+    expect(h.download).not.toHaveBeenCalled();
+    expect(h.notified()).toEqual([AttachmentStatus.FAILED]);
+  });
+
+  it('leaves an attachment its claimant finished during the wait', async () => {
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(900).toMillis()
+    );
+    sleep.mockImplementation(async function (this: Time) {
+      clock += this.toMillis();
+      h.row.status = AttachmentStatus.READY;
+    });
+    await h.deliver(10);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+    expect(h.notified()).toEqual([]);
+  });
+
+  it.each([
+    ['a delivery SQS will retry', 9, 900],
+    ['a claim far from qualifying', 10, 600]
+  ])('does not wait for %s', async (_name, receiveCount, claimAgeSeconds) => {
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(claimAgeSeconds).toMillis()
+    );
+    await expect(h.deliver(receiveCount)).rejects.toThrow(
+      'is already processing'
+    );
+    expect(sleep).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(AttachmentStatus.PROCESSING);
   });
 
   it('follows the deployed retry limit', async () => {

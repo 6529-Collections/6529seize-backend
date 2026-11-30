@@ -94,8 +94,9 @@ describe('drop media sanitizer native loaders', () => {
     '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>'
   );
 
-  // libvips keeps the block for the whole process; restore it for the other
-  // test files this worker runs, which render SVG deliberately.
+  // libvips keeps the block for the whole process; the last test restores it
+  // for the other test files this worker runs, and this repeats that (it is
+  // idempotent) when a filter skips that test.
   afterAll(() => {
     Sharp.unblock({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
   });
@@ -124,11 +125,10 @@ describe('drop media sanitizer native loaders', () => {
     });
   });
 
-  it('unblocks SVG again for the rest of this process', async () => {
+  it('restores SVG for the other test files this worker runs', async () => {
     Sharp.unblock({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
     await expect(Sharp(svg).metadata()).resolves.toMatchObject({
       format: 'svg'
     });
-    Sharp.block({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
   });
 });

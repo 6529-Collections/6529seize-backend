@@ -1325,10 +1325,18 @@ describe('image format validation before publication', () => {
 describe('abandoned sanitizer claims', () => {
   const NOW = 1_800_000_000_000;
   const originalLimit = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+  let clock = NOW;
+  let sleep: jest.SpyInstance;
 
   beforeEach(() => {
     delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
-    jest.spyOn(Time, 'currentMillis').mockReturnValue(NOW);
+    clock = NOW;
+    jest.spyOn(Time, 'currentMillis').mockImplementation(() => clock);
+    sleep = jest
+      .spyOn(Time.prototype, 'sleep')
+      .mockImplementation(async function (this: Time) {
+        clock += this.toMillis();
+      });
     jest.spyOn(Logger.prototype, 'error').mockImplementation();
   });
   afterEach(() => {
@@ -1478,6 +1486,53 @@ describe('abandoned sanitizer claims', () => {
     await h.deliver(5);
     expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
     expect(h.sanitize).not.toHaveBeenCalled();
+  });
+
+  it('waits on the last delivery for an earlier claim about to qualify, then fails it', async () => {
+    // Written 900 s ago: a slow start on the earlier delivery, 10 s short.
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    await h.deliver(5);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(clock - NOW).toBe(Time.seconds(11).toMillis());
+    expect(h.uploadsDb.transitionStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        updatedBefore: clock - Time.seconds(910).toMillis()
+      })
+    );
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+    expect(h.sanitize).not.toHaveBeenCalled();
+    expect(h.notifier.notifyStatusTransition).toHaveBeenCalledWith('upload');
+  });
+
+  it('leaves an upload its claimant finished during the wait', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    sleep.mockImplementation(async function (this: Time) {
+      clock += this.toMillis();
+      h.row.status = DropMediaUploadStatus.READY;
+    });
+    await h.deliver(5);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a delivery SQS will retry', 4, 900],
+    ['a claim far from qualifying', 5, 600]
+  ])('does not wait for %s', async (_name, receiveCount, claimAgeSeconds) => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(claimAgeSeconds).toMillis()
+    );
+    await expect(h.deliver(receiveCount)).rejects.toThrow('already sanitizing');
+    expect(sleep).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.SANITIZING);
   });
 
   it('follows the deployed retry limit', async () => {

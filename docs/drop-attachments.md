@@ -125,10 +125,13 @@ Processing retries:
 - a processing claim older than the processor's 900-second timeout plus a
   10-second margin belongs to an invocation that ran out of memory or time; a
   later delivery takes it back with a conditional update, so only one wins
-- a delivery that finds a younger claim is retried later rather than dropped
-- on the last two of the queue's 10 deliveries an abandoned claim fails the
-  attachment instead of being processed again, and an operational failure on
-  the last delivery fails it instead of returning it to verifying
+- a delivery that finds a younger claim is retried later rather than dropped;
+  the very last delivery, which SQS does not retry, waits up to two minutes for
+  a claim that is about to pass that age
+- on the last two deliveries of the `attachments-processing` queue (its
+  `maxReceiveCount` is 10) an abandoned claim fails the attachment instead of
+  being processed again, and an operational failure on the last delivery fails
+  it instead of returning it to verifying
 - an orchestration message for an abandoned claim queues processing again
 - each IPFS add is aborted after 120 seconds, response included
 

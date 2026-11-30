@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { DEFAULT_ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT } from '@/attachments/attachments-processing-claim';
+import { DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT } from '@/drops/drop-media-sanitizer.service';
 
 const sourceRoot = join(__dirname, '..');
 
@@ -34,6 +36,21 @@ function resolveSelf(config: any, value: unknown): unknown {
  * reserved concurrency keeps Lambda from receiving messages it would only
  * throttle back to the queue, burning their receive counts.
  */
+/** Workers that read their queue's retry limit, with their code default. */
+const WORKER_MAX_RECEIVE_COUNTS: Record<
+  string,
+  { env: string; codeDefault: number }
+> = {
+  dropMediaSanitizer: {
+    env: 'DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT',
+    codeDefault: DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT
+  },
+  attachmentsProcessor: {
+    env: 'ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT',
+    codeDefault: DEFAULT_ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT
+  }
+};
+
 describe.each([
   'dropMediaSanitizer',
   's3Uploader',
@@ -64,4 +81,18 @@ describe.each([
       Number(resolveSelf(config, redrive.maxReceiveCount))
     ).toBeGreaterThanOrEqual(3);
   });
+
+  const worker = WORKER_MAX_RECEIVE_COUNTS[service];
+  if (worker) {
+    it('gives the worker the same retry limit as the queue and its code default', () => {
+      const [queueName] = event.arn['Fn::GetAtt'];
+      const queueLimit = resolveSelf(
+        config,
+        config.resources.Resources[queueName].Properties.RedrivePolicy
+          .maxReceiveCount
+      );
+      expect(resolveSelf(config, fn.environment[worker.env])).toBe(queueLimit);
+      expect(queueLimit).toBe(worker.codeDefault);
+    });
+  }
 });

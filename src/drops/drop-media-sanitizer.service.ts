@@ -52,6 +52,7 @@ import {
   DropMediaUploadStatus
 } from '@/entities/IDropMediaUpload';
 import { Logger } from '@/logging';
+import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 import { Time } from '@/time';
 import {
   dropMediaUploadStatusNotifier,
@@ -192,17 +193,20 @@ export class DropMediaSanitizerService {
       );
     }
 
-    const now = Time.currentMillis();
-    const priorAttemptBefore = now - PRIOR_ATTEMPT_CLAIM_MS;
-    if (
-      isFinalSanitizerAttempt(approximateReceiveCount) &&
-      Number(upload.updated_at) < priorAttemptBefore
-    ) {
-      await this.failAbandonedSanitization(upload, priorAttemptBefore);
+    const claim = await awaitAbandonedClaim({
+      claimedAt: Number(upload.updated_at),
+      abandonAfterMs: PRIOR_ATTEMPT_CLAIM_MS,
+      lastDelivery: approximateReceiveCount >= sanitizerMaxReceiveCount()
+    });
+    if (isFinalSanitizerAttempt(approximateReceiveCount) && claim.abandoned) {
+      await this.failAbandonedSanitization(
+        upload,
+        claim.now - PRIOR_ATTEMPT_CLAIM_MS
+      );
       return false;
     }
 
-    const staleBefore = now - SANITIZER_CLAIM_STALE_MS;
+    const staleBefore = claim.now - SANITIZER_CLAIM_STALE_MS;
     if (Number(upload.updated_at) >= staleBefore) {
       throw new Error(`Drop media upload ${upload.id} is already sanitizing`);
     }
@@ -218,7 +222,8 @@ export class DropMediaSanitizerService {
   /**
    * A worker that ran out of memory or time never records an outcome, so its
    * claim would outlive every delivery. On the last deliveries a claim from an
-   * earlier one fails the upload without decoding the file again; the
+   * earlier one fails the upload without decoding the file again (the very
+   * last delivery waits briefly for a claim that is about to qualify); the
    * conditional update lets only one delivery do so, and none after a newer
    * claim or outcome.
    */

@@ -177,10 +177,13 @@ operational. Detected invalid/unsupported formats mark the upload failed once;
 retrying a failed record does not publish it or repeat processing. Failed bytes
 remain private under the existing ingest retention policy.
 A worker that runs out of memory or time leaves its claim behind. On the last
-two of the queue's five deliveries, a claim older than the worker's 900-second
-timeout (plus a 10-second margin) fails the upload, through the usual failure
-notification, without decoding the file again; a conditional update lets only
-one delivery do so. Earlier deliveries keep the 20-minute stale-claim retry.
+two deliveries of the `drop-media-sanitizer` queue (its `maxReceiveCount` is
+5), a claim older than the worker's 900-second timeout (plus a 10-second
+margin) fails the upload, through the usual failure notification, without
+decoding the file again; a conditional update lets only one delivery do so. The
+very last delivery, which SQS does not retry, waits up to two minutes for a
+claim that is about to pass that age. Earlier deliveries keep the 20-minute
+stale-claim retry.
 Known permanent input rejections use warning logs and the upload's error/status
 fields; they do not emit an operational application-error alert. Unclassified,
 transport and storage failures retain operational error reporting, including when
