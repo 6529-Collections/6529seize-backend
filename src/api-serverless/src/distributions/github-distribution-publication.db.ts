@@ -9,6 +9,7 @@ interface GitHubDistributionPublication {
 }
 
 export function hashDistributionPhotos(photos: readonly { link: string }[]) {
+  // Both paths use the same saved URLs in the original PDF order.
   return createHash('sha256')
     .update(JSON.stringify(photos.map(({ link }) => link)))
     .digest('hex');
@@ -24,7 +25,7 @@ export async function fetchGitHubDistributionPublication(
   try {
     return await sqlExecutor.oneOrNull<GitHubDistributionPublication>(
       `SELECT folder, photos_hash FROM ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
-       WHERE contract = :contract AND card_id = :cardId`,
+       WHERE contract = :contract AND card_id = :cardId AND published_revision > 0`,
       { contract: contract.toLowerCase(), cardId },
       { wrappedConnection: ctx.connection }
     );
@@ -33,24 +34,46 @@ export async function fetchGitHubDistributionPublication(
   }
 }
 
+export async function reserveGitHubPublicationRevision(
+  contract: string,
+  cardId: number,
+  folder: string
+): Promise<number> {
+  const params = { contract: contract.toLowerCase(), cardId, folder };
+  return sqlExecutor.executeNativeQueriesInTransaction(
+    async (connection) => {
+      const options = { wrappedConnection: connection };
+      await sqlExecutor.execute(
+        `INSERT INTO ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
+           (contract, card_id, folder, issued_revision)
+         VALUES (:contract, :cardId, :folder, 1)
+         ON DUPLICATE KEY UPDATE issued_revision = issued_revision + 1`,
+        params,
+        options
+      );
+      const result = await sqlExecutor.oneOrNull<{ issued_revision: number }>(
+        `SELECT issued_revision FROM ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
+         WHERE contract = :contract AND card_id = :cardId`,
+        params,
+        options
+      );
+      if (!result) throw new Error('Missing GitHub publication revision');
+      return result.issued_revision;
+    },
+    { isolationLevel: 'READ COMMITTED' }
+  );
+}
+
 export async function saveGitHubDistributionPublication(
   contract: string,
   cardId: number,
-  publication: GitHubDistributionPublication,
-  ctx: RequestContext
+  revision: number,
+  publication: GitHubDistributionPublication
 ): Promise<void> {
-  const timer = 'GitHubDistributionPublicationDb->savePublication';
-  ctx.timer?.start(timer);
-  try {
-    await sqlExecutor.execute(
-      `INSERT INTO ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
-         (contract, card_id, folder, photos_hash)
-       VALUES (:contract, :cardId, :folder, :photos_hash)
-       ON DUPLICATE KEY UPDATE folder = :folder, photos_hash = :photos_hash`,
-      { contract: contract.toLowerCase(), cardId, ...publication },
-      { wrappedConnection: ctx.connection }
-    );
-  } finally {
-    ctx.timer?.stop(timer);
-  }
+  await sqlExecutor.execute(
+    `UPDATE ${DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE}
+     SET folder = :folder, photos_hash = :photos_hash, published_revision = :revision
+     WHERE contract = :contract AND card_id = :cardId AND published_revision < :revision`,
+    { contract: contract.toLowerCase(), cardId, revision, ...publication }
+  );
 }

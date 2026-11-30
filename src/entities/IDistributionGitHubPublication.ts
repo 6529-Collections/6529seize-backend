@@ -12,6 +12,12 @@ export class DistributionGitHubPublicationEntity {
   @Column({ type: 'varchar', length: 64 })
   readonly folder!: string;
 
-  @Column({ type: 'char', length: 64 })
-  readonly photos_hash!: string;
+  @Column({ type: 'char', length: 64, nullable: true })
+  readonly photos_hash!: string | null;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  readonly issued_revision!: number;
+
+  @Column({ type: 'int', unsigned: true, default: 0 })
+  readonly published_revision!: number;
 }

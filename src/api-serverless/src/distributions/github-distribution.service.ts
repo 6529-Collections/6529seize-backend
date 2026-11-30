@@ -9,12 +9,12 @@ import {
 } from '@/api/distributions/api.distributions.db';
 import {
   hashDistributionPhotos,
+  reserveGitHubPublicationRevision,
   saveGitHubDistributionPublication
 } from '@/api/distributions/github-distribution-publication.db';
 import { env } from '@/env';
 import { BadRequestException } from '@/exceptions';
 import { Logger } from '@/logging';
-import { sqlExecutor } from '@/sql-executor';
 
 interface PhotoUpload {
   fileName: string;
@@ -36,6 +36,7 @@ interface GitHubFileInfo {
 }
 
 const API_BASE = 'https://api.github.com/repos';
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export class GitHubDistributionService {
   private readonly logger = Logger.get(this.constructor.name);
@@ -182,6 +183,7 @@ export class GitHubDistributionService {
 
       this.logger.info(`Fetching photo ${i + 1}/${photos.length}: ${photoUrl}`);
       const photoResp = await fetch(photoUrl, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (compatible; 6529DistributionBot/1.0; +https://6529.io)',
@@ -258,6 +260,7 @@ export class GitHubDistributionService {
         : {};
     const init: NodeFetchRequestInit = {
       ...options,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github.v3+json',
@@ -406,29 +409,26 @@ export class GitHubDistributionService {
     }
     const newCommitData = (await newCommitResp.json()) as { sha: string };
 
-    // Serialize the final GitHub ref update and its receipt for this card.
-    // A failed ref update rolls back the receipt and preserves the last publish.
-    await sqlExecutor.executeNativeQueriesInTransaction(
-      async (connection) => {
-        await saveGitHubDistributionPublication(
-          contract,
-          cardId,
-          { folder: folderPath, photos_hash: photosHash },
-          { connection }
-        );
-        const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ sha: newCommitData.sha }),
-          signal: AbortSignal.timeout(15_000)
-        });
-        if (!updateRefResp.ok) {
-          throw new Error(
-            `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
-          );
-        }
-      },
-      { isolationLevel: 'READ COMMITTED' }
+    // Reserve after reading the GitHub parent ref and before the fast-forward
+    // update. A publish based on this commit must then reserve a higher revision.
+    const revision = await reserveGitHubPublicationRevision(
+      contract,
+      cardId,
+      folderPath
     );
+    const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: newCommitData.sha })
+    });
+    if (!updateRefResp.ok) {
+      throw new Error(
+        `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
+      );
+    }
+    await saveGitHubDistributionPublication(contract, cardId, revision, {
+      folder: folderPath,
+      photos_hash: photosHash
+    });
 
     const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
     this.logger.info(

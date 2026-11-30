@@ -3151,9 +3151,13 @@ A reset encountering an active worker step can be retried once that step exits.
 EMMA saves a GitHub publication receipt per contract and card when GitHub
 accepts the branch update. The receipt hashes the ordered photo URLs used for
 the published PDF. The distribution overview compares those URLs with the
-current photo list so operators can see when to republish manually. Publishing
-and replacing photos both invalidate the cached overview. Existing publications
-receive a receipt on their next successful manual publish.
+current photo list so operators can see when to republish manually. The API
+reserves a publication revision after reading the GitHub parent ref, then saves
+the receipt only after the fast-forward update succeeds. The revision prevents
+a delayed write from replacing a newer receipt. If saving fails after GitHub has
+accepted the update, the operator can retry the publish. Publishing and replacing
+photos invalidate the cached overview. Existing publications receive a receipt
+on their next successful manual publish.
 
 The `PAY_ARTIST` action stores the exact wei amount and designated payee in the
 existing launch ledger. Fresh paid-mint/subscription accounting must match confirmed

@@ -42,30 +42,55 @@ const fixturePng = Buffer.from(
   'base64'
 );
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe('GitHub distribution publication receipt', () => {
   const service = new GitHubDistributionService();
   const overview = () => fetchDistributionOverview(CONTRACT, CARD_ID);
   const publish = () => service.uploadDistributionForCard(CONTRACT, CARD_ID);
   const connection = {};
   let photos: { link: string }[];
-  let pendingReceipt: { folder: string; photos_hash: string } | null;
-  let receipt: typeof pendingReceipt;
+  let issuedRevision: number;
+  let publishedRevision: number;
+  let receipt: { folder: string; photos_hash: string } | null;
+  let reservingRevision: boolean;
+  let beforeSaveReceipt: (revision: number) => Promise<void>;
   let updateRef: () => Response;
+  let branchHead: string;
+  let commitCount: number;
 
   beforeEach(() => {
     jest.resetAllMocks();
     photos = [originalPhoto];
-    pendingReceipt = null;
+    issuedRevision = 0;
+    publishedRevision = 0;
     receipt = null;
+    reservingRevision = false;
+    beforeSaveReceipt = async () => {};
     updateRef = () => new Response(undefined, { status: 200 });
+    branchHead = 'parent';
+    commitCount = 0;
 
-    mockSqlOneOrNull.mockImplementation(async () => receipt);
+    mockSqlOneOrNull.mockImplementation(async (query, _params, options) => {
+      if (query.startsWith('SELECT issued_revision')) {
+        expect(options.wrappedConnection).toBe(connection);
+        return { issued_revision: issuedRevision };
+      }
+      expect(query).toContain('published_revision > 0');
+      return receipt;
+    });
     mockSqlTransaction.mockImplementation(async (run) => {
+      reservingRevision = true;
       try {
-        await run(connection);
-        receipt = pendingReceipt;
+        return await run(connection);
       } finally {
-        pendingReceipt = null;
+        reservingRevision = false;
       }
     });
     mockSqlExecute.mockImplementation(async (query, params, options) => {
@@ -76,10 +101,16 @@ describe('GitHub distribution publication receipt', () => {
           cardId: CARD_ID,
           folder: 'card123'
         });
-        pendingReceipt = {
-          folder: params.folder,
-          photos_hash: params.photos_hash
-        };
+        issuedRevision++;
+        return [];
+      }
+      if (query.includes('UPDATE distribution_github_publications')) {
+        expect(query).toContain('published_revision < :revision');
+        await beforeSaveReceipt(params.revision);
+        if (params.revision > publishedRevision) {
+          publishedRevision = params.revision;
+          receipt = { folder: params.folder, photos_hash: params.photos_hash };
+        }
         return [];
       }
       if (query.startsWith('SELECT link FROM')) return photos;
@@ -105,12 +136,26 @@ describe('GitHub distribution publication receipt', () => {
       if (url.pathname.includes('/contents/')) {
         return new Response(undefined, { status: 404 });
       }
-      if (init?.method === 'PATCH') return updateRef();
-      if (url.pathname.endsWith('/refs/heads/main')) {
-        return new Response(JSON.stringify({ object: { sha: 'parent' } }));
+      expect(init?.signal).toBeDefined();
+      if (init?.method === 'PATCH') {
+        expect(reservingRevision).toBe(false);
+        const response = updateRef();
+        if (response.ok) {
+          const update = JSON.parse(String(init.body)) as { sha: string };
+          branchHead = update.sha;
+        }
+        return response;
       }
-      if (url.pathname.endsWith('/commits/parent')) {
+      if (url.pathname.endsWith('/refs/heads/main')) {
+        return new Response(JSON.stringify({ object: { sha: branchHead } }));
+      }
+      if (url.pathname.endsWith(`/commits/${branchHead}`)) {
         return new Response(JSON.stringify({ tree: { sha: 'root' } }));
+      }
+      if (url.pathname.endsWith('/git/commits') && init?.method === 'POST') {
+        const commit = JSON.parse(String(init.body)) as { parents: string[] };
+        expect(commit.parents).toEqual([branchHead]);
+        return new Response(JSON.stringify({ sha: `commit-${++commitCount}` }));
       }
       if (init?.method === 'POST') {
         return new Response(JSON.stringify({ sha: 'created' }));
@@ -156,5 +201,29 @@ describe('GitHub distribution publication receipt', () => {
       photos_count: 2,
       github_publication: { folder: 'card123', photos_changed: true }
     });
+  });
+
+  it('keeps the newer receipt if GitHub accepts an earlier publish whose database write arrives late', async () => {
+    const firstSaveStarted = deferred();
+    const releaseFirstSave = deferred();
+    beforeSaveReceipt = async (revision) => {
+      if (revision === 1) {
+        firstSaveStarted.resolve();
+        await releaseFirstSave.promise;
+      }
+    };
+
+    const firstPublish = publish();
+    try {
+      await Promise.race([firstSaveStarted.promise, firstPublish]);
+      photos = [replacementPhoto];
+      await publish();
+      expect(publishedRevision).toBe(2);
+    } finally {
+      releaseFirstSave.resolve();
+      await firstPublish;
+    }
+
+    expect((await overview()).github_publication?.photos_changed).toBe(false);
   });
 });
