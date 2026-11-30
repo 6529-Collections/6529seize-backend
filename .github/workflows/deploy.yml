@@ -167,8 +167,9 @@ jobs:
     name: Build and deploy ${{ github.event.inputs.service }} to ${{ github.event.inputs.environment }}
     runs-on: ubuntu-latest
     # Observed deployments finish in about 2-12 minutes. The bound leaves room
-    # for a 16-minute dbMigrationsLoop invocation or a 35-minute CloudFront
-    # wait while stopping a hung run from holding the environment queue.
+    # for the 20-minute dbMigrationsLoop invocation step or the 40-minute
+    # Lambda@Edge verification step while stopping a hung run from holding
+    # the environment queue.
     timeout-minutes: 60
     environment: ${{ github.event.inputs.environment == 'staging' && 'staging' || 'production' }}
     permissions:
@@ -499,14 +500,15 @@ jobs:
             fi
           }
           fail_api_deploy() {
-            local summary
+            local step="$1" summary
             summary="$(aws_error_summary)"
-            echo "::error::seizeAPI $1 failed (${summary:-details withheld because they can contain environment values})" >&2
+            echo "::error::seizeAPI $step failed (${summary:-details withheld because they can contain environment values})" >&2
             exit 1
           }
           wait_for_api_update() {
+            local updated_by="$1"
             if ! aws lambda wait function-updated-v2 --function-name seizeAPI --no-cli-pager 2> "$aws_error"; then
-              fail_api_deploy "wait after $1"
+              fail_api_deploy "wait after $updated_by"
             fi
           }
           # Another update still in progress is retried a bounded number of
@@ -521,7 +523,7 @@ jobs:
               if [ "$attempt" -eq 3 ] || [ "$(aws_error_summary)" != ResourceConflictException ]; then
                 fail_api_deploy "$step"
               fi
-              echo "seizeAPI $step conflicted with an update in progress; retrying ($((attempt + 1)) of 3)" >&2
+              echo "seizeAPI $step conflicted with an update in progress; starting attempt $((attempt + 1)) of 3" >&2
               wait_for_api_update "conflicting update"
               sleep $((attempt * 10))
             done

@@ -406,7 +406,7 @@ describe('API environment deployment', () => {
       'update-function-configuration',
       'wait'
     ]);
-    expect(result.stderr).toContain('retrying (3 of 3)');
+    expect(result.stderr).toContain('starting attempt 3 of 3');
     expect(result.written.Variables.GIT_COMMIT).toBe('fixture');
     expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
     expect(result.leftovers).toEqual([]);
