@@ -41,7 +41,7 @@ describe('get group by ID OpenAPI contract', () => {
       }
     ]);
     expect(jsonResponse('200')).toEqual({
-      $ref: '#/components/schemas/ApiGroupFull'
+      $ref: '#/components/schemas/ApiGroupDetails'
     });
     for (const status of ['404', '503']) {
       expect(jsonResponse(status)).toEqual({
