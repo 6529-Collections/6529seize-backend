@@ -195,6 +195,20 @@ Those logs summarize peer success/failure counts and statuses. Between complete
 chunk retry rounds, allow thirty seconds for fresh headers to propagate; this
 backoff is canceled when the same two-minute export deadline expires.
 
+Each export of a TDH block runs at most once. The `uploads` and
+`uploads_consolidation` rows, written right after an upload succeeds, are the
+marker: an upload runs only when its row for the block is missing, checked
+right before the paid call, and `tdhLoop` keeps reserved concurrency 1. A run
+first uploads any export the newest TDH block still lacks, from its stored
+rows, when a full TDH write made that block (`identity_tdh_sync_state` row
+`full_announce`); a block a partial write made is skipped. That recovery logs
+`[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never stops the day's
+TDH run. After computing, a run skips an export its block already has and logs
+`[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`. An upload Arweave accepted whose
+row was never written (the run died between the two) is not seen; check the
+run logs for an upload without its `[TDH UPLOAD IN ... PERSISTED]` line before
+writing the row by hand.
+
 Deploy only `tdhLoop` for upload-only changes; unchanged schema and xTDH
 dependencies do not need redeployment. Verify both `/api/uploads` and
 `/api/consolidated_uploads` have the target snapshot date/block after invoking
