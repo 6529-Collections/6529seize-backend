@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
@@ -116,6 +116,126 @@ describe('validatePdfInWorker', () => {
 
   it('keeps headroom in the 1 GiB attachments processor', () => {
     expect(PDF_VALIDATION_HEAP_MB).toBe(384);
+  });
+});
+
+describe('validatePdfInWorker process handling', () => {
+  /** A stand-in validation process, written next to the real bundle. */
+  function childScript(name: string, onMessage: string): string {
+    const file = join(outdir, `${name}.js`);
+    writeFileSync(file, `process.once('message', () => {\n${onMessage}\n});\n`);
+    return file;
+  }
+
+  const FLOOD = `
+    const warning = 'Parsed number that is too large for some PDF readers: 1e400, not capping.\\n';
+    for (let line = 0; line < 4000; line++) process.stderr.write(warning);`;
+  const violation = 'PDF needs more memory than validation allows';
+
+  it('recognises a heap report after more than 64 KiB of warnings', async () => {
+    const workerFile = childScript(
+      'flood-then-report',
+      `${FLOOD}
+      process.stderr.write('FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n', () => process.exit(1));`
+    );
+    await expect(
+      validatePdfInWorker(Buffer.from('%PDF-'), { workerFile })
+    ).rejects.toThrow(violation);
+  }, 30_000);
+
+  it('treats an abort without a reply as running out of heap', async () => {
+    const workerFile = childScript('abort', `${FLOOD}\nprocess.abort();`);
+    const validation = validatePdfInWorker(Buffer.from('%PDF-'), {
+      workerFile
+    });
+    await expect(validation).rejects.toBeInstanceOf(PdfContentViolationError);
+    await expect(validation).rejects.toThrow(violation);
+  }, 30_000);
+
+  it('refuses a real heap exhaustion after a flood of warnings', async () => {
+    const workerFile = childScript(
+      'flood-then-exhaust',
+      `${FLOOD}
+      const held = [];
+      for (;;) held.push(new Array(100000).fill(Math.random()));`
+    );
+    await expect(
+      validatePdfInWorker(Buffer.from('%PDF-'), { workerFile, heapMb: 32 })
+    ).rejects.toThrow(violation);
+  }, 60_000);
+
+  it('keeps any other exit operational', async () => {
+    const workerFile = childScript('exit', 'process.exit(3);');
+    const validation = validatePdfInWorker(Buffer.from('%PDF-'), {
+      workerFile
+    });
+    await expect(validation).rejects.not.toBeInstanceOf(
+      PdfContentViolationError
+    );
+    await expect(validation).rejects.toThrow('exited with code 3');
+  }, 30_000);
+
+  it('passes native loader paths but no credentials or Node options', async () => {
+    const workerFile = childScript(
+      'environment',
+      `process.send({ ok: false, violation: false, message: JSON.stringify(process.env) });`
+    );
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      LD_LIBRARY_PATH: '/opt/lib',
+      DB_PASS: 'not-for-children',
+      NODE_OPTIONS: '--require=./hook.js'
+    });
+    let message = '';
+    try {
+      await validatePdfInWorker(Buffer.from('%PDF-'), { workerFile }).catch(
+        (error: Error) => {
+          message = error.message;
+        }
+      );
+    } finally {
+      process.env = saved;
+    }
+    const childEnv = JSON.parse(message);
+    expect(childEnv.LD_LIBRARY_PATH).toBe('/opt/lib');
+    expect(childEnv).not.toHaveProperty('DB_PASS');
+    expect(childEnv).not.toHaveProperty('NODE_OPTIONS');
+  }, 30_000);
+
+  it('kills the process and fails operationally when the caller aborts', async () => {
+    const workerFile = childScript(
+      'hang',
+      'setInterval(() => undefined, 1000);'
+    );
+    const controller = new AbortController();
+    const validation = validatePdfInWorker(Buffer.from('%PDF-'), {
+      workerFile,
+      signal: controller.signal
+    });
+    setTimeout(() => controller.abort(), 200);
+    await expect(validation).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(validation).rejects.not.toBeInstanceOf(
+      PdfContentViolationError
+    );
+  }, 30_000);
+
+  it('fails closed on Lambda when the bundle is missing', async () => {
+    const previous = process.env.AWS_LAMBDA_FUNCTION_NAME;
+    process.env.AWS_LAMBDA_FUNCTION_NAME = 'attachmentsProcessor';
+    try {
+      const validation = validatePdfInWorker(pdfNaming(3), {
+        workerFile: join(outdir, 'missing.js')
+      });
+      await expect(validation).rejects.toThrow(
+        'is missing from this Lambda package'
+      );
+      await expect(validation).rejects.not.toBeInstanceOf(
+        PdfContentViolationError
+      );
+    } finally {
+      if (previous === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      else process.env.AWS_LAMBDA_FUNCTION_NAME = previous;
+    }
   });
 });
 

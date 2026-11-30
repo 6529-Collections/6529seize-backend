@@ -199,9 +199,14 @@ PDF validation:
 - each PDF is validated in a child process of its own, discarded afterwards,
   so pdf-lib's module-level pools (names and references) never outlive one
   document; the process gets its own 384 MB heap limit (a worker thread's
-  limit would be overridden by the heap flag the Lambda runtime sets), no
-  credentials, and a five-minute limit, and running out of heap or time
-  blocks the PDF instead of crashing the processor. attachmentsProcessor and
+  limit would be overridden by the heap flag the Lambda runtime sets), only
+  the executable and native loader paths of the environment (no credentials
+  or Node options), and a five-minute limit. Running out of heap (V8's report
+  at the end of its stderr, or an abort) or time blocks the PDF instead of
+  crashing the processor. The child peaks at about 585 MiB at that heap
+  limit, which with the processor itself stays under its 1 GiB. On Lambda a
+  missing validation bundle fails validation operationally; tests and local
+  runs validate in process instead. attachmentsProcessor and
   artworkDocumentationProcessor bundle the validation entry
   (`pdf-validation-worker.js`) next to their handler
 - pdf-lib keeps every object reference it creates in a pool it never empties;

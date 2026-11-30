@@ -227,7 +227,7 @@ async function inspectEntry(
     if (ARTWORK_FORMATS[extension])
       inspectAssetHeader(result.prefix, extension);
     if (extension === 'pdf')
-      await validatePdfInWorker(Buffer.concat(pdfChunks));
+      await validatePdfInWorker(Buffer.concat(pdfChunks), { signal });
     return result.sha256;
   } finally {
     stream.destroy();
