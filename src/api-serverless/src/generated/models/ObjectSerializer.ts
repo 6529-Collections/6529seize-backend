@@ -638,10 +638,14 @@ export * from '../models/ApiMemeCollaborationState';
 export * from '../models/ApiMemeCollaboratorProfile';
 export * from '../models/ApiMemesExtendedData';
 export * from '../models/ApiMemesExtendedDataPage';
+export * from '../models/ApiMemesLatest';
+export * from '../models/ApiMemesLite';
+export * from '../models/ApiMemesLitePage';
 export * from '../models/ApiMemesMintStat';
 export * from '../models/ApiMemesMintStatsPage';
 export * from '../models/ApiMemesMintStatsTotals';
 export * from '../models/ApiMemesMintStatsYearly';
+export * from '../models/ApiMemesSeason';
 export * from '../models/ApiMentionAlias';
 export * from '../models/ApiMentionAliasMember';
 export * from '../models/ApiMentionAliasRequest';
@@ -1686,10 +1690,14 @@ import { ApiMemeCollaborationState } from '../models/ApiMemeCollaborationState';
 import { ApiMemeCollaboratorProfile } from '../models/ApiMemeCollaboratorProfile';
 import { ApiMemesExtendedData                                   , ApiMemesExtendedDataTokenTypeEnum                               } from '../models/ApiMemesExtendedData';
 import { ApiMemesExtendedDataPage } from '../models/ApiMemesExtendedDataPage';
+import { ApiMemesLatest } from '../models/ApiMemesLatest';
+import { ApiMemesLite } from '../models/ApiMemesLite';
+import { ApiMemesLitePage } from '../models/ApiMemesLitePage';
 import { ApiMemesMintStat } from '../models/ApiMemesMintStat';
 import { ApiMemesMintStatsPage } from '../models/ApiMemesMintStatsPage';
 import { ApiMemesMintStatsTotals } from '../models/ApiMemesMintStatsTotals';
 import { ApiMemesMintStatsYearly } from '../models/ApiMemesMintStatsYearly';
+import { ApiMemesSeason } from '../models/ApiMemesSeason';
 import { ApiMentionAlias } from '../models/ApiMentionAlias';
 import { ApiMentionAliasMember } from '../models/ApiMentionAliasMember';
 import { ApiMentionAliasRequest } from '../models/ApiMentionAliasRequest';
@@ -3007,10 +3015,14 @@ let typeMap: {[index: string]: any} = {
     "ApiMemeCollaboratorProfile": ApiMemeCollaboratorProfile,
     "ApiMemesExtendedData": ApiMemesExtendedData,
     "ApiMemesExtendedDataPage": ApiMemesExtendedDataPage,
+    "ApiMemesLatest": ApiMemesLatest,
+    "ApiMemesLite": ApiMemesLite,
+    "ApiMemesLitePage": ApiMemesLitePage,
     "ApiMemesMintStat": ApiMemesMintStat,
     "ApiMemesMintStatsPage": ApiMemesMintStatsPage,
     "ApiMemesMintStatsTotals": ApiMemesMintStatsTotals,
     "ApiMemesMintStatsYearly": ApiMemesMintStatsYearly,
+    "ApiMemesSeason": ApiMemesSeason,
     "ApiMentionAlias": ApiMentionAlias,
     "ApiMentionAliasMember": ApiMentionAliasMember,
     "ApiMentionAliasRequest": ApiMentionAliasRequest,
