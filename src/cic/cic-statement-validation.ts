@@ -88,6 +88,12 @@ const RESERVED_CUSTOM_LABELS = new Set(
 
 type CicStatementDraft = Omit<CicStatement, 'id' | 'crated_at'>;
 
+/** What the count and NFT account checks read of a profile's statements. */
+type ExistingCicStatement = Pick<
+  CicStatement,
+  'statement_group' | 'statement_value'
+>;
+
 function hasInvalidCustomLabelCharacter(label: string): boolean {
   return Array.from(label).some((character) => {
     const codePoint = character.codePointAt(0) ?? 0;
@@ -206,7 +212,7 @@ function getComparableArtLink(value: string): string | null {
 
 export function validateNftAccountStatementConstraints(
   statement: CicStatementDraft,
-  existingStatements: CicStatement[]
+  existingStatements: readonly ExistingCicStatement[]
 ): void {
   if (statement.statement_group !== CicStatementGroup.NFT_ACCOUNTS) {
     return;
@@ -230,6 +236,193 @@ export function validateNftAccountStatementConstraints(
   if (existingNftAccounts.length >= MAX_NFT_ACCOUNT_STATEMENTS) {
     throw new BadRequestException(
       `Profiles can have at most ${MAX_NFT_ACCOUNT_STATEMENTS} NFT account links`
+    );
+  }
+}
+
+interface CicStatementValueRule {
+  readonly regexp: RegExp;
+  readonly errorMessageIfNotValid: string;
+}
+
+/** The pattern a new statement's value must match, per statement type. */
+const CIC_STATEMENT_VALUE_RULES: ReadonlyMap<string, CicStatementValueRule> =
+  new Map(
+    Object.entries({
+      X: {
+        regexp: /^https:\/\/(www\.)?(x|twitter)\.com\/[a-zA-Z0-9_]{3,15}$/,
+        errorMessageIfNotValid:
+          'X needs to start with https://x.com/ or https://twitter.com/ and the handle must be 3 to 15 characters long containing only letters, numbers, and underscores'
+      },
+      FACEBOOK: {
+        regexp: /^https:\/\/(www\.)?facebook\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'Facebook needs go start with https://www.facebook.com/'
+      },
+      LINKED_IN: {
+        regexp: /^https:\/\/(www\.)?(linkedin\.com|linked\.in)\/(.)+/,
+        errorMessageIfNotValid:
+          'LinkedIn needs go start with https://www.linkedin.com/ or https://linked.in/'
+      },
+      INSTAGRAM: {
+        regexp: /^https:\/\/(www\.)?instagram\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'Instagram needs go start with https://www.instagram.com/'
+      },
+      TIK_TOK: {
+        regexp: /^https:\/\/(www\.)?tiktok\.com\/@(.)+/,
+        errorMessageIfNotValid:
+          'TikTok needs go start with https://www.tiktok.com/@'
+      },
+      GITHUB: {
+        regexp: /^https:\/\/(www\.)?github\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'GitHub needs go start with https://www.github.com/'
+      },
+      REDDIT: {
+        regexp: /^https:\/\/(www\.)?reddit\.com\/([ru])\/(.)+/,
+        errorMessageIfNotValid:
+          'Reddit needs go start with https://www.reddit.com/ followed by /r/ or /u/ and subreddit or username'
+      },
+      WEIBO: {
+        regexp: /^https:\/\/(www\.)?weibo\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'Weibo needs go start with https://www.weibo.com/'
+      },
+      SUBSTACK: {
+        regexp: /^https:\/\/(.)+\.substack\.com(\/)?$/,
+        errorMessageIfNotValid:
+          'Substack needs to be https://yourusername.substack.com/'
+      },
+      MEDIUM: {
+        regexp: /^https:\/\/(www\.)?medium\.com\/@(.)+/,
+        errorMessageIfNotValid:
+          'Medium needs to start with https://www.medium.com/@'
+      },
+      MIRROR_XYZ: {
+        regexp: /^https:\/\/(www\.)?mirror\.xyz\/(.)+/,
+        errorMessageIfNotValid:
+          'Mirror needs to start with https://www.mirror.xyz/'
+      },
+      YOUTUBE: {
+        regexp: /^https:\/\/(www\.)?youtube\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'Youtube needs to start with https://www.youtube.com/'
+      },
+      DISCORD: {
+        regexp: /^.{1,50}$/,
+        errorMessageIfNotValid: 'Discord needs to be less than 50 characters'
+      },
+      TELEGRAM: {
+        regexp: /^.{1,100}$/,
+        errorMessageIfNotValid: 'Telegram needs to be less than 100 characters'
+      },
+      WECHAT: {
+        regexp: /^.{1,100}$/,
+        errorMessageIfNotValid: 'WeChat needs to be less than 100 characters'
+      },
+      EMAIL: {
+        regexp:
+          /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/,
+        errorMessageIfNotValid: 'Email is not valid'
+      },
+      WEBSITE: {
+        regexp: /^http(s)?:\/\/.{1,2000}$/,
+        errorMessageIfNotValid:
+          "Website needs to start with http or https and URL can't be longer than 2000 characters"
+      },
+      LINK: {
+        regexp: /^http(s)?:\/\/.{1,2000}$/,
+        errorMessageIfNotValid:
+          "Link needs to start with http or https and URL can't be longer than 2000 characters"
+      },
+      SUPER_RARE: {
+        regexp: /^https:\/\/(www\.)?superrare\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'SuperRare needs to start with https://www.superrare.com/'
+      },
+      FOUNDATION: {
+        regexp: /^https:\/\/(www\.)?foundation\.app\/(.)+/,
+        errorMessageIfNotValid:
+          'Foundation needs to start with https://www.foundation.app/'
+      },
+      MAKERS_PLACE: {
+        regexp: /^https:\/\/(www\.)?makersplace\.com\/(.)+/,
+        errorMessageIfNotValid:
+          'MakersPlace needs to start with https://www.makersplace.com/'
+      },
+      KNOWN_ORIGIN: {
+        regexp: /^https:\/\/(www\.)?knownorigin\.io\/(.)+/,
+        errorMessageIfNotValid:
+          'KnownOrigin needs to start with https://www.knownorigin.io/'
+      },
+      PEPE_WTF: {
+        regexp: /^https:\/\/(www\.)?pepe\.wtf\/(.)+/,
+        errorMessageIfNotValid:
+          'Pepe.wtf needs to start with https://www.pepe.wtf/'
+      },
+      OPENSEA: {
+        regexp: /^https:\/\/(www\.)?opensea\.io\/(.)+/,
+        errorMessageIfNotValid:
+          'OpenSea needs to start with https://www.opensea.io/'
+      },
+      ART_BLOCKS: {
+        regexp: /^https:\/\/(www\.)?artblocks\.io\/(.)+/,
+        errorMessageIfNotValid:
+          'Art Blocks needs to start with https://www.artblocks.io/'
+      },
+      DECA_ART: {
+        regexp: /^https:\/\/(www\.)?deca\.art\/(.)+/,
+        errorMessageIfNotValid:
+          'Deca Art needs to start with https://www.deca.art/'
+      },
+      ON_CYBER: {
+        regexp: /^https:\/\/(www\.)?oncyber\.io\/(.)+/,
+        errorMessageIfNotValid:
+          'OnCyber needs to start with https://www.oncyber.io/'
+      },
+      THE_LINE: {
+        regexp: /^https:\/\/(www\.)?oncyber\.io\/line(.)+/,
+        errorMessageIfNotValid:
+          'The Line needs to start with https://www.oncyber.io/line'
+      }
+    })
+  );
+
+const MAX_CIC_STATEMENT_VALUE_LENGTH = 500;
+
+/**
+ * Checks a new statement's value: an NFT account link or Ninfa URL by its
+ * length, a type with a pattern by that pattern, and any other by its length.
+ */
+export function validateCicStatementValue({
+  statement_group,
+  statement_type,
+  statement_value
+}: Pick<
+  CicStatementDraft,
+  'statement_group' | 'statement_type' | 'statement_value'
+>): void {
+  if (
+    statement_group === CicStatementGroup.NFT_ACCOUNTS &&
+    (statement_type === 'LINK' || statement_type === NINFA_STATEMENT_TYPE)
+  ) {
+    if (statement_value.length > MAX_ART_LINK_LENGTH) {
+      throw new BadRequestException(
+        `Statement of type ${statement_type} can not be longer than ${MAX_ART_LINK_LENGTH} characters`
+      );
+    }
+    return;
+  }
+
+  const rule = CIC_STATEMENT_VALUE_RULES.get(statement_type);
+  if (rule) {
+    if (!rule.regexp.test(statement_value)) {
+      throw new BadRequestException(rule.errorMessageIfNotValid);
+    }
+  } else if (statement_value.length > MAX_CIC_STATEMENT_VALUE_LENGTH) {
+    throw new BadRequestException(
+      `Statement of type ${statement_type} can not be longer than ${MAX_CIC_STATEMENT_VALUE_LENGTH} characters`
     );
   }
 }
@@ -284,7 +477,7 @@ export function validateCicStatementShape(statement: CicStatementDraft): void {
  */
 export function validateCicStatementCount(
   statement: CicStatementDraft,
-  existingStatements: CicStatement[]
+  existingStatements: readonly ExistingCicStatement[]
 ): void {
   const isBio =
     statement.statement_group === CicStatementGroup.GENERAL &&

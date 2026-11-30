@@ -929,7 +929,10 @@ checks and signs.
 
 Every operation the API answers has `final`: true once nothing about it
 will change (the chain's tx is final, or it is `FAILED`, `CANCELLED` or
-`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final.
+`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final. Only a
+party reads a join there (the wallet that holds it, or one of its
+signers); to any other signed-in wallet it answers 404, as for a join that
+doesn't exist, and asks nothing of the chain.
 
 Every submit carries its draft's txId, the digest every signer signed: a
 direct submit's body needs `tx_id` (400 without it), and a held operation
@@ -1065,8 +1068,22 @@ its rows under the ids it could get stay, the target's other ratings
 already mapped are named from the mapping without reading their identity. A
 delegation expiry of 0 never expires. Profile documents come from the
 gateway's store; a value 6529.io can't hold (longer than its column, or a
-classification or statement group it doesn't have) is left out and reported
-in the run's `docProblems`, and the rest of the identity is written.
+classification or statement group it doesn't have), or one 6529.io's API
+would refuse on a profile edit, is left out and reported in the run's
+`docProblems`, and the rest of the identity is written as the document
+gives it. The API's checks are its own code
+(`src/identity-chain-mirror/profile-doc-checks.ts`): the avatar must be an
+image on the media host or an ipfs:// link, the banners a hex colour pair or
+one media host image (the pair if the API takes it, else the first alone,
+else neither), the website a URI, and each statement must pass the CIC
+statement checks (its type for its group, links, Ninfa hosts, art link
+labels, value and comment lengths; one refused only for its comment is
+kept without it), with at most 20 NFT accounts and 100 statements kept in
+the order they are written. The media host comes from
+`FILE_SERVER_URL` and the avatar's ipfs form from
+`PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the delegations loop
+read from the same secret; the rebuild check's steps get neither (the prod
+CDN, any ipfs form), so the seed and the rebuilder write the same rows.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the

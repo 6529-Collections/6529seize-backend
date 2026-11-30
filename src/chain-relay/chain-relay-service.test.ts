@@ -3,7 +3,8 @@ import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import {
   BadRequestException,
   CustomApiCompliantException,
-  ForbiddenException
+  ForbiddenException,
+  NotFoundException
 } from '@/exceptions';
 import {
   ChainPendingOperationsDb,
@@ -753,7 +754,7 @@ describe('ChainRelayService pending operations', () => {
     expect(gateway.submit).toHaveBeenCalledTimes(1);
     db.setStatus = setStatus;
     gateway.getTx.mockResolvedValueOnce({ txId: TX, status: 'pending' });
-    const settled = await service.get(TX);
+    const settled = await service.get(TX, ANCHOR.address);
     expect(resultOf(settled)).toMatchObject({ outcome: 'accepted' });
   });
 
@@ -1130,7 +1131,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
   it('records what the chain holds, and asks no more once it is final', async () => {
     const { service, gateway, tick } = await unknownJoin();
     gateway.getTx.mockResolvedValueOnce(finalTx);
-    const op = await service.get(TX);
+    const op = await service.get(TX, ANCHOR.address);
     expect(gateway.getTx).toHaveBeenCalledWith(TX);
     expect(op.status).toBe('SUBMITTED');
     expect(resultOf(op)).toEqual({
@@ -1141,7 +1142,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     });
     expect(op.last_error).toBeNull();
     tick(60_000);
-    await service.get(TX);
+    await service.get(TX, ANCHOR.address);
     expect(gateway.getTx).toHaveBeenCalledTimes(1);
   });
 
@@ -1154,7 +1155,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       result: { code: '0x2101', name: 'ADDRESS_BOUND' }
     };
     gateway.getTx.mockResolvedValueOnce(tx);
-    const op = await service.get(TX);
+    const op = await service.get(TX, ANCHOR.address);
     expect(op.status).toBe('FAILED');
     expect(resultOf(op)).toEqual({
       txId: TX,
@@ -1184,7 +1185,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
         height: 12,
         result
       });
-      const op = await service.get(TX);
+      const op = await service.get(TX, ANCHOR.address);
       expect(op.status).toBe('FAILED');
       // The code in capitals, as the node writes it.
       expect(op.last_error).toMatch(/\b0x(210E|0305) [A-Z_]+/);
@@ -1198,7 +1199,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     // Sent and taken: the node's answer, then the chain's.
     await service.createPending(bothSigned(), ANCHOR.address);
     gateway.getTx.mockResolvedValueOnce({ txId: TX, status: 'pending' });
-    const pooled = await service.get(TX);
+    const pooled = await service.get(TX, ANCHOR.address);
     expect(resultOf(pooled)).toEqual({
       txId: TX,
       accepted: true,
@@ -1207,11 +1208,11 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       checkedAt: START
     });
     tick(9_000);
-    await service.get(TX);
+    await service.get(TX, ANCHOR.address);
     expect(gateway.getTx).toHaveBeenCalledTimes(1);
     tick(1_000);
     gateway.getTx.mockResolvedValueOnce(finalTx);
-    const landed = await service.get(TX);
+    const landed = await service.get(TX, ANCHOR.address);
     expect(resultOf(landed)).toEqual({
       txId: TX,
       accepted: true,
@@ -1220,7 +1221,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       checkedAt: START + 10_000
     });
     tick(60_000);
-    await service.get(TX);
+    await service.get(TX, ANCHOR.address);
     expect(gateway.getTx).toHaveBeenCalledTimes(2);
   });
 
@@ -1231,7 +1232,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       if (txId === OTHER_TX) return tx;
       throw notHeld();
     });
-    const op = await service.get(TX);
+    const op = await service.get(TX, ANCHOR.address);
     expect(resultOf(op)).toEqual({
       txId: TX,
       outcome: 'accepted',
@@ -1246,14 +1247,18 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     // This backend's clock long past it, the chain's not: still unknown.
     tick(24 * 3_600_000);
     gateway.getTx.mockRejectedValueOnce(notHeld(EXPIRES + 60_000));
-    expect(resultOf(await service.get(TX)).outcome).toBe('unknown');
+    expect(resultOf(await service.get(TX, ANCHOR.address)).outcome).toBe(
+      'unknown'
+    );
     // An answer without its read time can't say either.
     tick(10_000);
     gateway.getTx.mockRejectedValueOnce(notHeld());
-    expect(resultOf(await service.get(TX)).outcome).toBe('unknown');
+    expect(resultOf(await service.get(TX, ANCHOR.address)).outcome).toBe(
+      'unknown'
+    );
     tick(10_000);
     gateway.getTx.mockRejectedValueOnce(notHeld(EXPIRES + 6 * 60_000));
-    const op = await service.get(TX);
+    const op = await service.get(TX, ANCHOR.address);
     expect(op.status).toBe('FAILED');
     expect(resultOf(op)).toEqual({
       txId: TX,
@@ -1268,7 +1273,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     tick(24 * 3_600_000);
     gateway.getTx.mockImplementationOnce(() => new Promise(() => undefined));
     const started = Date.now();
-    const waited = await service.get(TX);
+    const waited = await service.get(TX, ANCHOR.address);
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(resultOf(waited)).toMatchObject({
       outcome: 'unknown',
@@ -1279,7 +1284,9 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     gateway.getTx.mockRejectedValueOnce(
       new ChainGatewayError('down', null, 'network', '/v1/tx')
     );
-    expect(resultOf(await service.get(TX)).outcome).toBe('unknown');
+    expect(resultOf(await service.get(TX, ANCHOR.address)).outcome).toBe(
+      'unknown'
+    );
     expect(gateway.getTx).toHaveBeenCalledTimes(2);
   });
 
@@ -1296,8 +1303,8 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
           })
       )
       .mockResolvedValueOnce(finalTx);
-    const slow = service.get(TX);
-    const fast = await service.get(TX);
+    const slow = service.get(TX, ANCHOR.address);
+    const fast = await service.get(TX, ANCHOR.address);
     expect(resultOf(fast).tx).toEqual(finalTx);
     answerLate({ txId: TX, status: 'pending' });
     await slow;
@@ -1321,7 +1328,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       });
       throw notHeld(EXPIRES + 60 * 60_000);
     });
-    const op = await service.get(TX);
+    const op = await service.get(TX, ANCHOR.address);
     expect(op.status).toBe('SUBMITTED');
     expect(resultOf(op).outcome).toBe('accepted');
     // The send's own answer, after a read settled it from the chain.
@@ -1329,7 +1336,7 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
     await sent.service.createPending(joinInput(), ANCHOR.address);
     sent.gateway.getTx.mockResolvedValueOnce(finalTx);
     sent.gateway.submit.mockImplementationOnce(async () => {
-      await sent.service.get(TX);
+      await sent.service.get(TX, ANCHOR.address);
       throw new ChainGatewayError('busy', 503, 'busy', '/v1/submit');
     });
     const done = await sent.service.addSignature(
@@ -1344,6 +1351,53 @@ describe('ChainRelayService.get, of a sent join the chain has yet to settle', ()
       tx: finalTx,
       checkedAt: START
     });
+  });
+});
+
+describe('ChainRelayService.get, to its parties only', () => {
+  it('answers its creator and its signers, whatever the case of their address', async () => {
+    const { service } = setup();
+    await service.createPending(joinInput(), ANCHOR.address);
+    for (const wallet of [
+      ANCHOR.address,
+      JOINER.address,
+      JOINER.address.toLowerCase(),
+      JOINER.address.toUpperCase().replace('0X', '0x')
+    ]) {
+      const op = await service.get(TX, wallet);
+      expect(op.tx_id).toBe(TX);
+      expect(op.status).toBe('PENDING');
+    }
+  });
+
+  it("answers any other wallet as it answers a join that doesn't exist", async () => {
+    const { service } = setup();
+    const missing = await service
+      .get(TX, STRANGER.address)
+      .catch((e: unknown) => e);
+    expect(missing).toBeInstanceOf(NotFoundException);
+    await service.createPending(joinInput(), ANCHOR.address);
+    const hidden = await service
+      .get(TX.toUpperCase().replace('0X', '0x'), STRANGER.address)
+      .catch((e: unknown) => e);
+    expect(hidden).toBeInstanceOf(NotFoundException);
+    expect((hidden as Error).message).toBe((missing as Error).message);
+  });
+
+  it("asks nothing of the chain, and writes nothing, for another wallet's read", async () => {
+    const { service, gateway, db } = setup();
+    gateway.submit.mockRejectedValueOnce(outcomeUnknown());
+    await service.createPending(bothSigned(), ANCHOR.address);
+    const before = JSON.stringify(db.ops.get(TX));
+    gateway.getTx.mockClear();
+    await expect(service.get(TX, STRANGER.address)).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    expect(gateway.getTx).not.toHaveBeenCalled();
+    expect(JSON.stringify(db.ops.get(TX))).toBe(before);
+    // Its signer's read still asks the chain.
+    await service.get(TX, JOINER.address);
+    expect(gateway.getTx).toHaveBeenCalledWith(TX);
   });
 });
 

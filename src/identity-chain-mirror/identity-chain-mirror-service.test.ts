@@ -4812,6 +4812,70 @@ describe('IdentityChainMirror', () => {
     expect(db.profiles.get(ALICE_PROFILE)?.classification).toBeNull();
   });
 
+  it('writes the same rows for the same document every time, without the values the API refuses', async () => {
+    const doc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          avatar: 'https://example.com/pfp.png',
+          banner1: '#112233',
+          banner2: '#445566',
+          website: 'https://example.com',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'alice',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.1': 'https://x.com/alice'
+        }
+      })
+    );
+    const runOnce = async () => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(doc as never);
+      const statements: IdentityPlan['statements'][] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            statements.push(plan.statements);
+          }
+          return apply(plan);
+        });
+      const report = await mirror.run({ budgetMs: 60_000 });
+      return {
+        failed: report.failed,
+        docProblems: report.docProblems,
+        profile: db.profiles.get(ALICE_PROFILE),
+        rows: Array.from(db.rows.values()),
+        statements
+      };
+    };
+    const first = await runOnce();
+    expect(first.failed).toEqual([]);
+    expect(first.profile).toMatchObject({
+      pfp_url: null,
+      banner_1: '#112233',
+      banner_2: '#445566',
+      website: 'https://example.com'
+    });
+    expect(first.statements).toEqual([
+      [
+        {
+          group: 'SOCIAL_MEDIA_ACCOUNT',
+          type: 'X',
+          value: 'https://x.com/alice',
+          comment: null
+        }
+      ]
+    ]);
+    expect(first.docProblems).toEqual([
+      expect.stringContaining('avatar'),
+      expect.stringContaining('statement.SOCIAL_MEDIA_ACCOUNT.X.0')
+    ]);
+    expect(await runOnce()).toEqual(first);
+  });
+
   it('tries again the keys behind ones that keep failing', async () => {
     const { mirror, db, gateway } = world();
     await mirror.run({ budgetMs: 60_000 });

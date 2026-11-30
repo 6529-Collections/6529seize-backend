@@ -1,5 +1,12 @@
 import { CicStatementGroup } from '@/entities/ICICStatement';
 import { ProfileClassification } from '@/entities/IProfile';
+import {
+  avatarRefusal,
+  checkedBanners,
+  checkedStatements,
+  NamedDocStatement,
+  websiteRefusal
+} from './profile-doc-checks';
 /**
  * Profile documents: what a chain identity's profile says, kept off
  * the chain and named by CID. The chain holds only the CID; the gateway's
@@ -276,8 +283,10 @@ const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
  * `statement.<group>.<type>.<n>` with an optional `....<n>.comment`,
  * in n order within a group and type; `bio` is the first GENERAL/BIO
  * statement (the import writes it so). A value 6529.io can't hold (longer
- * than its column, or a classification or statement group it doesn't know)
- * is left out and named in `problems`; the rest is written.
+ * than its column, or a classification or statement group it doesn't know),
+ * or one its API would refuse on a profile edit (`profile-doc-checks.ts`:
+ * the avatar, banners, website and statements), is left out and named in
+ * `problems`; the rest is written as the document gives it.
  */
 export function toProfileDocFields(
   fields: Record<string, string>,
@@ -292,7 +301,7 @@ export function toProfileDocFields(
     problems.push(`${name}: ${value.length} characters, over ${width}`);
     return null;
   };
-  const statements: (ProfileDocStatement & { order: number })[] = [];
+  const statements: (NamedDocStatement & { order: number })[] = [];
   const statement = (
     name: string,
     group: string,
@@ -312,6 +321,7 @@ export function toProfileDocFields(
       return;
     }
     statements.push({
+      name,
       group,
       type,
       value,
@@ -347,16 +357,41 @@ export function toProfileDocFields(
     );
   }
   const { text } = PROFILE_DOC_WIDTHS;
+  const accepted = (
+    name: string,
+    value: string | null,
+    refusal: (value: string) => string | null
+  ): string | null => {
+    const refused = value === null ? null : refusal(value);
+    if (refused === null) return value;
+    problems.push(`${name}: ${refused}`);
+    return null;
+  };
+  const banners = checkedBanners(
+    {
+      banner1: fit('banner1', nonEmpty(fields.banner1), text),
+      banner2: fit('banner2', nonEmpty(fields.banner2), text)
+    },
+    problems
+  );
   return {
     displayName: fit(
       'displayName',
       nonEmpty(fields.displayName),
       PROFILE_DOC_WIDTHS.displayName
     ),
-    pfp: fit('avatar', nonEmpty(fields.avatar), text),
-    banner1: fit('banner1', nonEmpty(fields.banner1), text),
-    banner2: fit('banner2', nonEmpty(fields.banner2), text),
-    website: fit('website', nonEmpty(fields.website), text),
+    pfp: accepted(
+      'avatar',
+      fit('avatar', nonEmpty(fields.avatar), text),
+      avatarRefusal
+    ),
+    banner1: banners.banner1,
+    banner2: banners.banner2,
+    website: accepted(
+      'website',
+      fit('website', nonEmpty(fields.website), text),
+      websiteRefusal
+    ),
     classification:
       classification !== null && CLASSIFICATIONS.has(classification)
         ? classification
@@ -366,7 +401,10 @@ export function toProfileDocFields(
       nonEmpty(fields.subClassification),
       PROFILE_DOC_WIDTHS.subClassification
     ),
-    statements: statements.map(({ order: _order, ...rest }) => rest),
+    statements: checkedStatements(
+      statements.map(({ order: _order, ...rest }) => rest),
+      problems
+    ),
     cms: profileDocCms(fields)
   };
 }
