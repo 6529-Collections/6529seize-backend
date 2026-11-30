@@ -289,7 +289,8 @@ describe('TdhUploadGuard', () => {
     expect(markers.held.get(`consolidated@${DATE}`)).toBe(
       `tx-consolidated-${BLOCK}`
     );
-    expect(alert).toHaveBeenCalledTimes(3);
+    // Once per run: the retry's two passes, and the next run.
+    expect(alert).toHaveBeenCalledTimes(2);
     expect(alert).toHaveBeenCalledWith(manualCheck('consolidated'));
   });
 
@@ -312,6 +313,22 @@ describe('TdhUploadGuard', () => {
     expect(error.message).toContain(
       'For an older block no run uploads it again'
     );
+  });
+
+  it('alerts a held export once per run, not from both of its passes', async () => {
+    const { guard, markers, alert } = setup();
+    markers.held.set(`wallets@${DATE}`, 'tx-earlier');
+
+    for (let run = 0; run < 2; run++) {
+      await guard.uploadMissingForLatestBlock();
+      await computed(guard);
+    }
+
+    expect(
+      alert.mock.calls.filter(([e]) =>
+        String((e as Error).message).includes('TDH wallets export')
+      )
+    ).toHaveLength(2);
   });
 
   it('holds an export whose upload failed after its marker, even if nothing was paid', async () => {

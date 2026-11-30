@@ -57,12 +57,22 @@ function statusOf(error: unknown): number | undefined {
  * The deployment's stage, the suffix of the Lambda's SENTRY_ENVIRONMENT
  * (`tdhLoop_prod`, `populateHistoricConsolidatedTdh_staging`): markers of two
  * stages sharing a bucket never meet, and two functions of one stage share
- * them. `local` outside Lambda.
+ * them. On Lambda only `prod` and `staging` are accepted; elsewhere a
+ * malformed or missing stage is `local`.
  */
 export function markerStage(
-  sentryEnvironment = process.env.SENTRY_ENVIRONMENT
+  sentryEnvironment = process.env.SENTRY_ENVIRONMENT,
+  onLambda = !!process.env.AWS_LAMBDA_FUNCTION_NAME
 ): string {
   const stage = (sentryEnvironment ?? '').split('_').pop() ?? '';
+  if (onLambda) {
+    // A deployed function must name its stage: a wrong one would share or
+    // split markers, so no marker, and so no paid upload, without it.
+    if (stage === 'prod' || stage === 'staging') return stage;
+    throw new Error(
+      'TDH upload markers need SENTRY_ENVIRONMENT ending in _prod or _staging on Lambda'
+    );
+  }
   return /^[\w-]+$/.test(stage) ? stage : 'local';
 }
 

@@ -160,6 +160,8 @@ class TdhUploadMarkerHeld extends Error {
  */
 export class TdhUploadGuard {
   private readonly logger = Logger.get('TDH_UPLOAD_GUARD');
+  /** Held exports this run already alerted: its two passes alert once. */
+  private readonly alertedThisRun = new Set<string>();
 
   constructor(
     private readonly store: TdhUploadGuardStore,
@@ -176,6 +178,8 @@ export class TdhUploadGuard {
    * alerted, and never stops the day's TDH run.
    */
   async uploadMissingForLatestBlock(): Promise<void> {
+    // The first pass of a run: a held export alerts again each run.
+    this.alertedThisRun.clear();
     try {
       await this.resumeLatestBlock();
     } catch (error) {
@@ -374,6 +378,7 @@ export class TdhUploadGuard {
     this.logger.error(
       `${prefix} [UPLOAD MARKER WITHOUT UPLOAD ROW] [NOT UPLOADING AGAIN] [MANUAL CHECK] [MARKER ${marker}]`
     );
+    if (!this.firstAlertThisRun(`held:${kind}:${ref.date}`)) return;
     await this.alert(
       new Error(
         `TDH ${kind} export of block ${block} was started but has no upload row, and is not uploaded again. ` +
@@ -386,6 +391,12 @@ export class TdhUploadGuard {
   }
 
   /** An export of another block already holds this date: not paid again. */
+  private firstAlertThisRun(key: string): boolean {
+    if (this.alertedThisRun.has(key)) return false;
+    this.alertedThisRun.add(key);
+    return true;
+  }
+
   private async reportSameDateUpload(
     prefix: string,
     kind: TdhUploadKind,
@@ -396,6 +407,7 @@ export class TdhUploadGuard {
     this.logger.error(
       `${prefix} [DATE ${date} ALREADY UPLOADED AT BLOCK ${blocks.join(', ')}] [NOT UPLOADING] [MANUAL CHECK]`
     );
+    if (!this.firstAlertThisRun(`date:${kind}:${date}:${block}`)) return;
     await this.alert(
       new Error(
         `TDH ${kind} export of block ${block} is not uploaded: its date ${date} already has an upload of block ${blocks.join(', ')}. ` +

@@ -331,37 +331,21 @@ async function getInternalTransfersForBlock(
   const request = Promise.resolve().then(async () => {
     const blockHex = ethers.toBeHex(blockNumber);
     const categories: string[] = [];
-    // A few rounds over the providers, so a passing blip neither stalls
-    // the batch nor, past a block's deadline, commits a mint at 0.
-    for (let round = 0; round <= traceRetry.delaysMs.length; round++) {
-      if (round > 0) {
-        await new Promise((r) => setTimeout(r, traceRetry.delaysMs[round - 1]));
+    for (const provider of [traceProvider, fallbackTraceProvider]) {
+      if (!provider) continue;
+      const traced = await traceBlock(provider, blockHex);
+      if ('transfers' in traced) {
+        return traced;
       }
-      for (const provider of [traceProvider, fallbackTraceProvider]) {
-        if (!provider) continue;
-        const traced = await traceBlock(provider, blockHex);
-        if ('transfers' in traced) {
-          if (alertedStalledBlocks.delete(blockNumber)) {
-            logger.info(
-              `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACES AVAILABLE AGAIN]`
-            );
-          }
-          return traced;
-        }
-        categories.push(traced.category);
-        logger.warn(
-          `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [ROUND=${round + 1}] [CATEGORY=${traced.category}]`
-        );
-      }
+      categories.push(traced.category);
+      logger.warn(
+        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
+      );
     }
     // The failure stays cached for this findTransactionValues() invocation:
     // the block's other rows reuse it rather than asking every provider
-    // again, even if one recovers mid-batch. A zero-value mint already fails
-    // the batch, and the next run, with a new cache, asks afresh.
-    throw new TraceUnavailableError(
-      blockNumber,
-      Array.from(new Set(categories))
-    );
+    // again (each can take a provider timeout). The next run asks afresh.
+    throw new TraceUnavailableError(blockNumber, categories);
   });
 
   internalTransfersCache.set(blockNumber, request);
@@ -443,91 +427,42 @@ async function traceBlock(
   }
 }
 
-/** Pauses between the rounds of trace attempts; swappable in tests. */
-export const traceRetry = { delaysMs: [250, 750] };
-
-/** How long a block may hold its batch back for its traces. */
-export const TRACE_STALL_MS = 30 * 60_000;
-
-/**
- * When a block stops waiting for its traces: TRACE_STALL_MS after the
- * block, but never later than 23:58 UTC of its day, so the stall ends
- * before the 00:01 TDH run reads that day's transfers. From the block's own
- * timestamp: the same in every container, warm or cold.
- */
-export function traceStallDeadline(blockTimestampMs: number): number {
-  const day = new Date(blockTimestampMs);
-  const lastSafeMinute = Date.UTC(
-    day.getUTCFullYear(),
-    day.getUTCMonth(),
-    day.getUTCDate(),
-    23,
-    58
-  );
-  return Math.min(blockTimestampMs + TRACE_STALL_MS, lastSafeMinute);
-}
-
 /** Blocks this container alerted as committed without traces. */
-const alertedFallbackBlocks = new Set<number>();
+const alertedMissingValueBlocks = new Set<number>();
+const MAX_ALERTED_BLOCKS = 100;
 
-function remember(blocks: Set<number>, block: number): boolean {
-  if (blocks.has(block)) return false;
-  blocks.add(block);
-  if (blocks.size > MAX_ALERTED_STALLED_BLOCKS) {
+function rememberBlock(block: number): boolean {
+  if (alertedMissingValueBlocks.has(block)) return false;
+  alertedMissingValueBlocks.add(block);
+  if (alertedMissingValueBlocks.size > MAX_ALERTED_BLOCKS) {
     // A Set keeps insertion order: the first is the oldest.
-    const oldest = blocks.values().next().value;
-    if (oldest !== undefined) blocks.delete(oldest);
+    const oldest = alertedMissingValueBlocks.values().next().value;
+    if (oldest !== undefined) alertedMissingValueBlocks.delete(oldest);
   }
   return true;
 }
 
 /**
- * Past its deadline, a block's zero-value mint is committed as before this
- * stall existed, at value 0, so ownership and the day's TDH input are
- * complete; its value needs a manual backfill if it was paid by internal
- * transfer. Alerts once per block.
+ * A mint with no ETH value whose block has no traces is committed at value
+ * 0, as before: ownership stays right. If it was paid by internal transfer,
+ * its value and primary proceeds need a manual backfill, so each such row
+ * logs [TRACE VALUE MISSING] with its block, transaction and contract, and
+ * the block raises one priority alert (per container: a block, once
+ * committed, does not come back).
  */
-async function reportTraceFallback(
+async function reportMissingTraceValue(
   t: Transaction,
   error: TraceUnavailableError
 ): Promise<void> {
   logger.error(
-    `[INTERNAL_TRANSFERS] [STALL ENDED] [BLOCK=${error.block}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [COMMITTED WITH VALUE 0] [MANUAL VALUE BACKFILL]`
+    `[TRACE VALUE MISSING] [BLOCK=${error.block}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [CATEGORIES=${error.categories.join(
+      ','
+    )}] [COMMITTED WITH VALUE 0] [MANUAL VALUE BACKFILL]`
   );
-  if (!remember(alertedFallbackBlocks, error.block)) return;
+  if (!rememberBlock(error.block)) return;
   const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
   await sendPriorityAlertIfConfigured(
     `${service} committed block ${error.block} without traces: zero-value mints at value 0, backfill by hand`,
-    error
-  );
-}
-
-/**
- * Blocks this warm container already alerted as stalled, the newest
- * MAX_ALERTED_STALLED_BLOCKS of them: a block leaves it once it traces again.
- */
-const alertedStalledBlocks = new Set<number>();
-const MAX_ALERTED_STALLED_BLOCKS = 100;
-
-/**
- * A mint with no ETH value whose block has no traces: its value, if paid by
- * internal transfer, cannot be known, so the batch is not committed and the
- * next run retries. Alerts once per stalled block (per warm container); every
- * attempt is logged.
- */
-async function reportStalledMintBlock(
-  t: Transaction,
-  error: TraceUnavailableError
-): Promise<void> {
-  logger.error(
-    `[INTERNAL_TRANSFERS] [INGESTION STALLED] [BLOCK=${error.block}] [CATEGORIES=${error.categories.join(
-      ','
-    )}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [RETRIED NEXT RUN]`
-  );
-  if (!remember(alertedStalledBlocks, error.block)) return;
-  const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
-  await sendPriorityAlertIfConfigured(
-    `${service} stalled at block ${error.block}: no internal transfer traces`,
     error
   );
 }
@@ -986,16 +921,9 @@ async function applyMintInternalValues(
         : new TraceUnavailableError(t.block, ['UNKNOWN']);
     if (transactionValueWei <= BigInt(0)) {
       // Paid by internal transfer or not paid at all: only the traces tell.
-      // Committed now, a paid mint would keep 0 and redemption would take
-      // it for an airdrop, so the batch waits for traces, up to the block's
-      // deadline.
-      const blockTime = new Date(t.transaction_date).getTime();
-      if (Date.now() >= traceStallDeadline(blockTime)) {
-        await reportTraceFallback(t, unavailable);
-        return;
-      }
-      await reportStalledMintBlock(t, unavailable);
-      throw unavailable;
+      // Committed at value 0, as before; flagged for a manual backfill.
+      await reportMissingTraceValue(t, unavailable);
+      return;
     }
     // The transaction's own value stands; primary proceeds fall back to it.
     logger.warn(

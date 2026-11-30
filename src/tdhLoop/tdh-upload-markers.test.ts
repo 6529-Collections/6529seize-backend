@@ -117,12 +117,15 @@ describe('S3TdhUploadMarkers', () => {
 
 describe('markerStage', () => {
   it('keys markers by stage, shared by the functions of one stage', () => {
-    expect(markerStage('tdhLoop_prod')).toBe('prod');
-    expect(markerStage('populateHistoricConsolidatedTdh_prod')).toBe('prod');
-    expect(markerStage('tdhLoop_staging')).toBe('staging');
-    expect(markerStage(undefined)).toBe('local');
-    expect(markerStage('')).toBe('local');
-    expect(markerStage('tdhLoop_../x')).toBe('local');
+    expect(markerStage('tdhLoop_prod', true)).toBe('prod');
+    expect(markerStage('populateHistoricConsolidatedTdh_prod', true)).toBe(
+      'prod'
+    );
+    expect(markerStage('tdhLoop_staging', true)).toBe('staging');
+    // Off Lambda (local runs and tests): anything unusable is local.
+    expect(markerStage(undefined, false)).toBe('local');
+    expect(markerStage('', false)).toBe('local');
+    expect(markerStage('tdhLoop_../x', false)).toBe('local');
     const staging = new S3TdhUploadMarkers(
       () => BUCKET,
       () => markerStage('tdhLoop_staging')
@@ -135,4 +138,22 @@ describe('markerStage', () => {
       prod.describe(ref('wallets'))
     );
   });
+
+  it.each([undefined, '', 'tdhLoop', 'tdhLoop_local', 'tdhLoop_dev', 'x_../y'])(
+    'on Lambda refuses %j, before any claim',
+    async (sentryEnvironment) => {
+      expect(() => markerStage(sentryEnvironment, true)).toThrow(
+        'SENTRY_ENVIRONMENT ending in _prod or _staging'
+      );
+      mockSend.mockReset();
+      const markers = new S3TdhUploadMarkers(
+        () => BUCKET,
+        () => markerStage(sentryEnvironment, true)
+      );
+      await expect(markers.claim(ref('wallets'))).rejects.toThrow(
+        '_prod or _staging'
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+    }
+  );
 });

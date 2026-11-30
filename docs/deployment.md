@@ -183,41 +183,26 @@ backfill succeeds. Retain the position column and values during a rollback.
 
 A mint (from the null address or Manifold) whose transaction carries no ETH
 may have been paid by an internal transfer, which only `trace_block` shows.
-When no trace provider answers for its block after three rounds within the
-run, the memes, Meme Lab and gradients transactions loops and
-`nextgenContractLoop` fail the batch instead of committing the mint at 0, and
-the next run (every minute) tries again.
+When no trace provider answers for its block, the memes, Meme Lab and
+gradients transactions loops and `nextgenContractLoop` commit the mint at
+value 0, as before, so ownership and ingestion carry on. Each such row logs:
 
-The stall is bounded. It ends at 30 minutes after the block, and never later
-than 23:58 UTC of the block's day, so the 00:01 TDH run never reads a day
-whose transfers are still held. The deadline comes from the block's own
-timestamp, so it holds across cold starts. A block already past its deadline
-(a loop catching up) falls back on its first run, after those three rounds.
+```text
+[TRACE VALUE MISSING] [BLOCK=<n>] [TRANSACTION=<hash>] [CONTRACT=<address>] [CATEGORIES=<short provider error codes>] [COMMITTED WITH VALUE 0] [MANUAL VALUE BACKFILL]
+```
 
-At the deadline the mint is committed as before this change, at value 0: its
-ownership is right, and its value needs a manual backfill if it was paid by
-internal transfer.
+The block raises one priority alert (`<function> committed block N without
+traces`), with provider error categories only, never provider messages.
 
-Alerts:
+To backfill a row:
 
-- `<function> stalled at block N`: a priority alert at the first stall of a
-  block, with short provider error categories. Each attempt logs
-  `[INTERNAL_TRANSFERS] [INGESTION STALLED]`.
-- `<function> committed block N without traces`: a priority alert at the
-  fallback. Each row logs `[STALL ENDED] ... [MANUAL VALUE BACKFILL]` with its
-  transaction.
+1. Read its transaction's traces once a provider answers (`trace_block` or
+   `trace_transaction`).
+2. If it was paid through internal transfers, set its `value` and
+   `primary_proceeds` from the payment, as the loop would have.
+3. If it was a free airdrop, leave it as it is.
 
-While a block stalls, the contract's later transfers wait, and with them:
-
-- ownership, activity and balances;
-- subscription redemptions;
-- distribution mint counts (the distribution bound holds at a contract with
-  transfers it has not committed);
-- royalties, mint statistics and the Drop Forge scan.
-
-A NextGen stall holds its whole block range and the token reconciliation that
-runs in it. A paid mint with ETH value is not held: its value and proceeds
-come from the transaction.
+A mint whose transaction carries ETH keeps its value from the transaction.
 
 #### TDH export uploads
 
@@ -246,10 +231,10 @@ upload runs only when all of these hold:
   (`AWS_6529_IMAGES_BUCKET_NAME`), under
   `tdh-upload-markers/<stage>/<wallets|consolidated>/<date>.json`.
 
-`<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`, such as
-`prod` or `staging`. Once the Arweave transaction is signed, and before
-anything is posted, the run logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the
-id onto the marker. Without the bucket, or when S3 cannot answer, nothing is
+`<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`. On Lambda it
+must be `prod` or `staging`, or nothing is claimed and nothing uploaded. Once
+the Arweave transaction is signed, and before anything is posted, the run
+logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the id onto the marker. Without the bucket, or when S3 cannot answer, nothing is
 uploaded. `tdhLoop` also keeps reserved concurrency 1.
 `populateHistoricConsolidatedTdh` uploads through the same gate.
 
@@ -262,8 +247,9 @@ already has, and logs `[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
 
 A marker without its row means a run started the paid upload and did not
 record it: it may have been paid. No run uploads it again. Each run logs
-`[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert. Do not delete
-anything before checking the transaction. Read the `transactionId` on the
+`[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert (once per
+run, though both of its passes see it). Do not delete anything before
+checking the transaction. Read the `transactionId` on the
 marker (or the run's `[ARWEAVE TX SIGNED] [TX <id>]` line), then check
 `GET https://arweave.net/tx/<id>/status`:
 
@@ -291,6 +277,11 @@ replacing anything. A failure before the paid call (balances, CSV, key)
 leaves no marker and is retried by the next run. A delegationsLoop write that
 makes a newer block while a run reads the stored rows skips the recovery
 upload without a marker.
+
+On its first run after this deploy, `tdhLoop` uploads only what the newest
+full-write TDH block lacks. If `/api/uploads` and `/api/consolidated_uploads`
+both already carry that block, it uploads nothing before its own day's
+exports.
 
 Deploy only `tdhLoop` for upload-only changes; unchanged schema and xTDH
 dependencies do not need redeployment. Verify both `/api/uploads` and

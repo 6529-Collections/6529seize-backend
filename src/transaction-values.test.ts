@@ -8,11 +8,9 @@ import {
   findDiscoveredTransactionValues,
   findTransactionValues,
   reconcileTransactionTokenCounts,
-  traceErrorCategory,
-  traceRetry,
-  traceStallDeadline,
-  TRACE_STALL_MS
+  traceErrorCategory
 } from '@/transaction_values';
+import { Logger } from '@/logging';
 import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
 import { ethers } from 'ethers';
 import fc from 'fast-check';
@@ -758,13 +756,6 @@ describe('reconcileTransactionTokenCounts', () => {
 });
 
 describe('ordinary RPC and trace isolation', () => {
-  const delays = traceRetry.delaysMs;
-  beforeAll(() => {
-    traceRetry.delaysMs = [0, 0];
-  });
-  afterAll(() => {
-    traceRetry.delaysMs = delays;
-  });
   beforeEach(() => jest.clearAllMocks());
   afterEach(() => jest.restoreAllMocks());
 
@@ -803,6 +794,12 @@ describe('ordinary RPC and trace isolation', () => {
     return { row, ...ordinary, ordinarySend, primarySend, fallbackSend };
   }
 
+  const alerts = () =>
+    jest.mocked(sendPriorityAlertIfConfigured).mock.calls as [
+      string,
+      TraceUnavailableError
+    ][];
+
   it('keeps transactions and receipts on the configured RPC when 6529 tracing is selected', async () => {
     const context = mintContext();
     await findTransactionValues([context.row], Network.ETH_MAINNET, true);
@@ -814,7 +811,7 @@ describe('ordinary RPC and trace isolation', () => {
     expect(getAlchemyTraceProvider).not.toHaveBeenCalled();
   });
 
-  it('falls back only for traces, and holds a zero-value mint back when both trace services fail', async () => {
+  it('commits a zero-value mint at 0 and alerts for a backfill when both trace services fail', async () => {
     const context = mintContext();
     context.primarySend.mockRejectedValue(
       Object.assign(new Error('trace unavailable'), { code: 'TIMEOUT' })
@@ -822,32 +819,46 @@ describe('ordinary RPC and trace isolation', () => {
     context.fallbackSend.mockRejectedValue(
       Object.assign(new Error('fallback unavailable'), { code: 'SERVER_ERROR' })
     );
-    await expect(
-      findTransactionValues([context.row], Network.ETH_MAINNET, true)
-    ).rejects.toMatchObject({
-      name: 'TraceUnavailableError',
-      block: 1,
-      categories: ['TIMEOUT', 'SERVER_ERROR']
-    });
+    const [result] = await findTransactionValues(
+      [context.row],
+      Network.ETH_MAINNET,
+      true
+    );
+    expect(result).toMatchObject({ value: 0, primary_proceeds: 0 });
     expect(context.primarySend).toHaveBeenCalledWith('trace_block', ['0x01']);
     expect(context.fallbackSend).toHaveBeenCalledWith('trace_block', ['0x01']);
     expect(context.getTransactionReceipt).toHaveBeenCalledTimes(1);
     expect(context.ordinarySend).not.toHaveBeenCalled();
+    const [[title, error]] = alerts();
+    expect(title).toContain('committed block 1 without traces');
+    expect(error).toMatchObject({
+      name: 'TraceUnavailableError',
+      block: 1,
+      categories: ['TIMEOUT', 'SERVER_ERROR']
+    });
   });
 
-  it('holds a zero-value mint back when the Alchemy key is missing, keeping ordinary reads', async () => {
+  it('commits a zero-value mint at 0 when the Alchemy key is missing, keeping ordinary reads', async () => {
     const context = mintContext();
     context.row.block = 2;
     const { getAlchemyTraceProvider: realTraceProvider } = jest.requireActual<
       typeof import('@/ethereum-rpc/trace-provider')
     >('@/ethereum-rpc/trace-provider');
-    jest.mocked(getAlchemyTraceProvider).mockImplementation(realTraceProvider);
+    jest
+      .mocked(getAlchemyTraceProvider)
+      .mockImplementationOnce(realTraceProvider);
     const previousKey = process.env.ALCHEMY_API_KEY;
     delete process.env.ALCHEMY_API_KEY;
 
     try {
-      await expect(findTransactionValues([context.row])).rejects.toMatchObject({
-        name: 'TraceUnavailableError',
+      const [result] = await findTransactionValues([context.row]);
+      expect(result).toMatchObject({
+        transaction: HASH,
+        value: 0,
+        primary_proceeds: 0,
+        royalties: 0
+      });
+      expect(alerts()[0][1]).toMatchObject({
         block: 2,
         categories: ['PROVIDER_SETUP']
       });
@@ -871,7 +882,7 @@ describe('ordinary RPC and trace isolation', () => {
     expect(getAlchemyTraceProvider).not.toHaveBeenCalled();
   });
 
-  it('keeps a paid mint at its own value when traces are unavailable', async () => {
+  it('keeps a paid mint at its own value when traces are unavailable, without an alert', async () => {
     const context = mintContext();
     context.row.block = 3;
     context.getTransaction.mockResolvedValue({
@@ -890,46 +901,43 @@ describe('ordinary RPC and trace isolation', () => {
     expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
   });
 
-  it('alerts once per stalled block with its block and category, never the provider URL', async () => {
+  it('records each missing value, alerts once per block, and never shows the provider URL', async () => {
     const context = mintContext();
     context.row.block = 7;
-    const leaky = Object.assign(
-      new Error(
-        'server response 503 (request={ url: "https://eth-mainnet.example.invalid/v2/secret-key" })'
-      ),
-      { code: 'SERVER_ERROR' }
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'server response 503 (request={ url: "https://eth-mainnet.example.invalid/v2/secret-key" })'
+        ),
+        { code: 'SERVER_ERROR' }
+      )
     );
-    context.fallbackSend.mockRejectedValue(leaky);
+    const error = jest.spyOn(Logger.prototype, 'error');
 
-    // Two runs of the transactions loop meet the same stalled block.
+    // Two batches meet the same block (NextGen asks one transfer at a time).
     for (let run = 0; run < 2; run++) {
-      const failure = await findDiscoveredTransactionValues([
+      const [result] = await findDiscoveredTransactionValues([
         { ...context.row }
-      ]).catch((e: unknown) => e);
-      expect(failure).toBeInstanceOf(TraceUnavailableError);
-      expect((failure as Error).message).toBe(
-        'Internal transfer traces unavailable for block 7 [SERVER_ERROR]'
-      );
+      ]);
+      expect(result.value).toBe(0);
     }
 
-    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(1);
-    const [title, error] = jest.mocked(sendPriorityAlertIfConfigured).mock
-      .calls[0] as [string, Error];
-    expect(title).toContain('stalled at block 7');
-    expect(JSON.stringify({ title, message: error.message })).not.toMatch(
-      /secret-key|https?:/
+    expect(alerts()).toHaveLength(1);
+    const [[title, alerted]] = alerts();
+    expect(title).toContain('committed block 7 without traces');
+    expect(alerted.message).toBe(
+      'Internal transfer traces unavailable for block 7 [SERVER_ERROR]'
     );
-
-    // Traces come back: the block resolves, and a later stall alerts again.
-    context.fallbackSend.mockResolvedValue([]);
-    await expect(
-      findDiscoveredTransactionValues([{ ...context.row }])
-    ).resolves.toHaveLength(1);
-    context.fallbackSend.mockRejectedValue(leaky);
-    await expect(
-      findDiscoveredTransactionValues([{ ...context.row }])
-    ).rejects.toBeInstanceOf(TraceUnavailableError);
-    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(2);
+    const records = error.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith('[TRACE VALUE MISSING]'));
+    expect(records).toHaveLength(2);
+    expect(records[0]).toContain('[BLOCK=7]');
+    expect(records[0]).toContain(`[TRANSACTION=${HASH}]`);
+    expect(records[0]).toContain(`[CONTRACT=${MEMES_CONTRACT}]`);
+    expect(
+      JSON.stringify({ title, message: alerted.message, records })
+    ).not.toMatch(/secret-key|https?:/);
   });
 
   it('asks each trace provider once per block in an invocation, also when they fail', async () => {
@@ -960,130 +968,26 @@ describe('ordinary RPC and trace isolation', () => {
     );
 
     expect(results).toHaveLength(2);
-    // One sequence of rounds for the block, not one per row.
-    const rounds = traceRetry.delaysMs.length + 1;
-    expect(context.primarySend).toHaveBeenCalledTimes(rounds);
-    expect(context.fallbackSend).toHaveBeenCalledTimes(rounds);
+    expect(context.primarySend).toHaveBeenCalledTimes(1);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
   });
 
-  it('remembers only the newest 100 stalled blocks it alerted', async () => {
+  it('remembers only the newest 100 blocks it alerted', async () => {
     const context = mintContext();
     context.fallbackSend.mockRejectedValue(
       Object.assign(new Error('down'), { code: 'TIMEOUT' })
     );
-    const stall = (block: number) =>
-      findTransactionValues([{ ...context.row, block }]).catch(() => null);
+    const commit = (block: number) =>
+      findTransactionValues([{ ...context.row, block }]);
 
-    for (let block = 1000; block <= 1100; block++) await stall(block);
+    for (let block = 1000; block <= 1100; block++) await commit(block);
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
 
     // 1000 was dropped as the oldest; 1100 is still remembered.
-    await stall(1100);
+    await commit(1100);
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
-    await stall(1000);
+    await commit(1000);
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(102);
-  });
-
-  describe('bounded stall', () => {
-    const down = () =>
-      Object.assign(new Error('down'), { code: 'SERVER_ERROR' });
-
-    it('ends before the next TDH run: never later than 23:58 UTC of the block day', () => {
-      const at2345 = Date.parse('2026-11-30T23:45:00Z');
-      expect(traceStallDeadline(at2345)).toBe(
-        Date.parse('2026-11-30T23:58:00Z')
-      );
-      const at1200 = Date.parse('2026-11-30T12:00:00Z');
-      expect(traceStallDeadline(at1200)).toBe(at1200 + TRACE_STALL_MS);
-      fc.assert(
-        fc.property(
-          fc.integer({
-            min: Date.parse('2020-01-01T00:00:00Z'),
-            max: Date.parse('2030-01-01T00:00:00Z')
-          }),
-          (blockTime) => {
-            const deadline = traceStallDeadline(blockTime);
-            const day = new Date(blockTime);
-            const tdhRun = Date.UTC(
-              day.getUTCFullYear(),
-              day.getUTCMonth(),
-              day.getUTCDate() + 1,
-              0,
-              1
-            );
-            expect(deadline).toBeLessThanOrEqual(blockTime + TRACE_STALL_MS);
-            expect(deadline).toBeLessThan(tdhRun);
-          }
-        )
-      );
-    });
-
-    it('stalls a 23:45 block, then commits it at value 0 with one alert at 23:58', async () => {
-      const context = mintContext();
-      context.row.block = 21;
-      context.row.transaction_date = new Date('2026-11-30T23:45:00Z');
-      context.fallbackSend.mockRejectedValue(down());
-      const now = jest.spyOn(Date, 'now');
-
-      now.mockReturnValue(Date.parse('2026-11-30T23:50:00Z'));
-      await expect(
-        findTransactionValues([{ ...context.row }])
-      ).rejects.toBeInstanceOf(TraceUnavailableError);
-
-      now.mockReturnValue(Date.parse('2026-11-30T23:58:00Z'));
-      const [first] = await findTransactionValues([{ ...context.row }]);
-      const [again] = await findTransactionValues([{ ...context.row }]);
-
-      expect(first.value).toBe(0);
-      expect(again.value).toBe(0);
-      const titles = jest
-        .mocked(sendPriorityAlertIfConfigured)
-        .mock.calls.map(([title]) => title);
-      expect(
-        titles.filter((t) => t.includes('stalled at block 21'))
-      ).toHaveLength(1);
-      expect(
-        titles.filter((t) => t.includes('committed block 21 without traces'))
-      ).toHaveLength(1);
-    });
-
-    it('decides from the block timestamp alone, as a new container would', async () => {
-      // A block this process has never seen: no memory of a stall.
-      const context = mintContext();
-      context.row.block = 22;
-      context.row.transaction_date = new Date('2026-11-30T10:00:00Z');
-      context.fallbackSend.mockRejectedValue(down());
-      jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-11-30T10:31:00Z'));
-
-      const [result] = await findTransactionValues([context.row]);
-
-      expect(result.value).toBe(0);
-      expect(sendPriorityAlertIfConfigured).toHaveBeenCalledWith(
-        expect.stringContaining('committed block 22 without traces'),
-        expect.anything()
-      );
-    });
-
-    it('catching up on old blocks, tries again within the run before committing at 0', async () => {
-      const context = mintContext();
-      context.row.block = 23;
-      context.row.transaction_date = new Date('2026-11-30T07:00:00Z');
-      jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-11-30T10:00:00Z'));
-      // A blip: the first round fails, the second answers.
-      context.fallbackSend
-        .mockRejectedValueOnce(down())
-        .mockResolvedValueOnce([]);
-
-      await expect(findTransactionValues([context.row])).resolves.toHaveLength(
-        1
-      );
-      expect(context.fallbackSend).toHaveBeenCalledTimes(2);
-      expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
-    });
   });
 
   it('takes a trace response that is not a list for no traces', async () => {
@@ -1091,7 +995,10 @@ describe('ordinary RPC and trace isolation', () => {
     context.row.block = 9;
     context.fallbackSend.mockResolvedValue(null);
 
-    await expect(findTransactionValues([context.row])).rejects.toMatchObject({
+    const [result] = await findTransactionValues([context.row]);
+
+    expect(result.value).toBe(0);
+    expect(alerts()[0][1]).toMatchObject({
       block: 9,
       categories: ['BAD_RESPONSE']
     });

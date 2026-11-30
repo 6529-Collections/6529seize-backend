@@ -24,15 +24,13 @@ export const updateDistributionMints = async (reset?: boolean) => {
     TransactionsProcessedDistributionBlock
   );
   const lastProcessingBlock = await getLastProcessingBlock(blockRepo, reset);
-  // The slowest of the memes and Meme Lab transactions loops (see
-  // distribution-mint-bound.ts), read once: mints are counted up to it and
-  // it is recorded as the cursor, so a mint either loop commits later lies
-  // above it and is counted by a later run. The highest block of every
-  // contract skipped the mints a slower loop committed below it. The mint
-  // log's rebuilder (mint-log-rebuild.ts) counts up to the same bound.
+  // The newest memes block (distribution-mint-bound.ts), read once: mints
+  // are counted up to it and it is recorded as the cursor, so a mint
+  // committed later above it is counted by a later run, once. The mint log's
+  // rebuilder (mint-log-rebuild.ts) counts up to the same bound.
   const bound = await fetchDistributionMintBound(sqlExecutor);
   if (!bound) {
-    logger.info(`[NO MEMES OR MEME LAB TRANSACTIONS TO COUNT UP TO]`);
+    logger.info(`[NO MEMES TRANSACTIONS TO COUNT UP TO]`);
     return;
   }
   if (bound.block <= Number(lastProcessingBlock)) {
