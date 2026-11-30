@@ -2,6 +2,7 @@ import { ethers, hashMessage } from 'ethers';
 import * as Joi from 'joi';
 import { ALCHEMY_SETTINGS } from '@/constants';
 import { Alchemy, Nft, NftContract } from '@/alchemy-sdk';
+import { redactProviderSecrets } from '@/provider-secret-redaction';
 import { getTdhForAddress, rememeExists } from '@/db-api';
 import { seizeSettings } from '@/api/seize-settings';
 import { equalIgnoreCase } from '@/strings';
@@ -145,7 +146,7 @@ async function validateRememeBody(body: any) {
           return nftMeta;
         } catch (e: any) {
           return {
-            metadataError: `Error fetching metadata for token_id ${token_id}: ${e.message}`
+            metadataError: `Error fetching metadata for token_id ${token_id}: ${redactProviderSecrets(String(e?.message))}`
           };
         }
       })

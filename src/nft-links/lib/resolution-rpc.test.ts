@@ -13,6 +13,7 @@ import {
   withNftLinkResolutionBudget
 } from '@/nft-links/resolution-budget';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
+import { expectOffchainLookupRefused } from '@/tests/fixtures/offchain-lookup.fixture';
 
 describe('NFT link network cancellation', () => {
   let restoreNetwork: () => void;
@@ -136,6 +137,23 @@ describe('NFT link network cancellation', () => {
         'NFT link RPC transport failed'
       );
     });
+  });
+
+  it('never follows off-chain lookups from linked contracts', async () => {
+    const original = process.env.NFT_INDEXER_RPC;
+    process.env.NFT_INDEXER_RPC = url + '/headers';
+    try {
+      await withNftLinkResolutionBudget(2000, async () => {
+        const provider = getResolutionRpcProvider(
+          getNftLinkResolutionBudget()!
+        );
+        expect(provider.disableCcipRead).toBe(true);
+        await expectOffchainLookupRefused(provider);
+      });
+    } finally {
+      if (original === undefined) delete process.env.NFT_INDEXER_RPC;
+      else process.env.NFT_INDEXER_RPC = original;
+    }
   });
 
   it('rejects queued RPC work and destroys the provider if network discovery stalls', async () => {

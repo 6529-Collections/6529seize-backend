@@ -1,5 +1,6 @@
 import { Network } from '@/ethereum-rpc/ethereum-rpc-network';
 import { CustomApiCompliantException } from '@/exceptions';
+import { redactProviderSecrets } from '@/provider-secret-redaction';
 import { ethers } from 'ethers';
 import { NextFunction, Request, Response } from 'express';
 import { getAlchemyInstance } from '../../../alchemy';
@@ -88,7 +89,7 @@ router.get(
       }
       const message =
         error instanceof Error
-          ? error.message
+          ? redactProviderSecrets(error.message)
           : 'Failed to fetch contract metadata';
       return res.status(400).json({ error: message });
     }
@@ -126,7 +127,7 @@ router.get(
     } catch (error) {
       const message =
         error instanceof Error
-          ? error.message
+          ? redactProviderSecrets(error.message)
           : 'Failed to fetch NFTs for owner';
       return res.status(400).json({ error: message });
     }
@@ -206,7 +207,7 @@ router.post(
     } catch (error) {
       const message =
         error instanceof Error
-          ? error.message
+          ? redactProviderSecrets(error.message)
           : 'Failed to fetch token metadata';
       return res.status(400).json({ error: message });
     }

@@ -13,6 +13,7 @@ import { RequestContext } from '../request.context';
 import { ExternalIndexedOwnership721Entity } from '../entities/IExternalIndexedOwnership721';
 import { randomUUID } from 'crypto';
 import { ExternalIndexerRpc, externalIndexerRpc } from './external-indexer-rpc';
+import { redactProviderSecrets } from '../provider-secret-redaction';
 
 const CRYPTOPUNKS_MAINNET = '0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb';
 const ERC721_ABI = [
@@ -275,7 +276,8 @@ export class ExternalCollectionSnapshottingService {
       succeeded = true;
       log.info('Snapshot complete', { partition, atBlock });
     } catch (e: any) {
-      const msg = e?.message ?? String(e);
+      // Persisted and later shown with xTDH grant review results.
+      const msg = redactProviderSecrets(String(e?.message ?? e));
       log.error('Snapshot job failed', { name: e?.name, message: msg });
 
       await this.externalIndexingRepository.failSnapshotAndUnlockWithMessage(
