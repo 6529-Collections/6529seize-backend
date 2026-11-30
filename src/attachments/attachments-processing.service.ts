@@ -21,9 +21,9 @@ import { TextDecoder } from 'node:util';
 import { fromBuffer as fileTypeFromBuffer } from 'file-type';
 import {
   MAX_PDF_BYTES,
-  PdfContentViolationError,
-  validatePdfContent
+  PdfContentViolationError
 } from '@/attachments/pdf-content-validator';
+import { validatePdfInWorker } from '@/attachments/pdf-validation-runner';
 import {
   getFileExtension,
   slugifyBaseName
@@ -351,7 +351,7 @@ export class AttachmentsProcessingService {
   }
 
   private async validatePdf(fileBuffer: Buffer): Promise<Buffer> {
-    return (await validatePdfContent(fileBuffer)).displayBytes;
+    return (await validatePdfInWorker(fileBuffer)).displayBytes;
   }
 
   private async createSafeCsv(fileBuffer: Buffer): Promise<Buffer> {

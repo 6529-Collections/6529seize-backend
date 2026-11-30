@@ -7,10 +7,8 @@ import {
   hashAssetStream,
   inspectAssetHeader
 } from '@/artwork-documentation/assets/artwork-assets.inspection';
-import {
-  MAX_PDF_BYTES,
-  validatePdfContent
-} from '@/attachments/pdf-content-validator';
+import { MAX_PDF_BYTES } from '@/attachments/pdf-content-validator';
+import { validatePdfInWorker } from '@/attachments/pdf-validation-runner';
 import { AssetTechnicalMetadata } from '@/artwork-documentation/assets/artwork-assets.types';
 
 export const ARTWORK_ARCHIVE_POLICY = Object.freeze({
@@ -228,7 +226,8 @@ async function inspectEntry(
       reject('ARCHIVE_NESTING_UNSUPPORTED');
     if (ARTWORK_FORMATS[extension])
       inspectAssetHeader(result.prefix, extension);
-    if (extension === 'pdf') await validatePdfContent(Buffer.concat(pdfChunks));
+    if (extension === 'pdf')
+      await validatePdfInWorker(Buffer.concat(pdfChunks));
     return result.sha256;
   } finally {
     stream.destroy();
