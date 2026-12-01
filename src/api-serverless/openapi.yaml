@@ -7217,6 +7217,120 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+  /consolidations:
+    get:
+      tags:
+        - Consolidations
+      summary: List wallet consolidation groups
+      description: >-
+        Lists multi-wallet consolidation groups in descending order of boosted
+        TDH. Follow the returned next URL to read the next page.
+      operationId: getConsolidations
+      security: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+            maximum: 1000000
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 2000
+            minimum: 1
+            maximum: 2000
+        - name: block
+          in: query
+          required: false
+          description: Include only stored groups with a block at or below this number.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        "200":
+          description: A page of wallet consolidation groups
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiConsolidationsPage"
+        "400":
+          description: The block filter must be a single non-negative integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /consolidations/{wallet}:
+    get:
+      tags:
+        - Consolidations
+      summary: Get the consolidation group or registrations for a wallet
+      description: >-
+        The literal `show_incomplete=true` selects
+        `ApiConsolidationRegistrationsPage`, whose data contains confirmed and
+        unconfirmed registrations directly involving the wallet. An omitted flag
+        or any other value selects `ApiConsolidationWalletsPage`, whose data
+        contains the current group's addresses. An unmatched wallet returns an
+        empty registration array or a single-element address array containing
+        the supplied wallet, respectively. In both modes, count is the number of
+        returned entries, page is always 1 and next is always null.
+      operationId: getConsolidationsForWallet
+      security: []
+      parameters:
+        - name: wallet
+          in: path
+          required: true
+          description: >-
+            Ethereum wallet address. The legacy lookup accepts non-address
+            strings and treats unmatched values as wallets with no group.
+          schema:
+            type: string
+            example: "0x1111111111111111111111111111111111111111"
+        - name: show_incomplete
+          in: query
+          required: false
+          description: Return registration rows when set to true.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Wallet addresses or registration rows, depending on show_incomplete
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiConsolidationsForWalletResponse"
+              examples:
+                wallet_addresses:
+                  summary: Current group when show_incomplete is omitted or false
+                  value:
+                    count: 2
+                    page: 1
+                    next: null
+                    data:
+                      - "0x1111111111111111111111111111111111111111"
+                      - "0x2222222222222222222222222222222222222222"
+                registrations:
+                  summary: Stored registration rows when show_incomplete is true
+                  value:
+                    count: 1
+                    page: 1
+                    next: null
+                    data:
+                      - created_at: "2025-01-01T00:00:00.000Z"
+                        block: 21530000
+                        wallet1: "0x1111111111111111111111111111111111111111"
+                        wallet2: "0x2222222222222222222222222222222222222222"
+                        confirmed: false
+                        wallet1_registered_at: 1735689600
+                        wallet2_registered_at: null
+                        wallet1_display: example.eth
+                        wallet2_display: null
   /content-moderation/checks/access:
     get:
       tags:
@@ -13931,6 +14045,46 @@ paths:
           description: Invalid request
         "401":
           description: Authentication required
+  /groups/{group_id}:
+    get:
+      tags:
+        - Groups
+      summary: Get a group by ID
+      description: >-
+        Returns the saved group's criteria and its included and excluded
+        identity list IDs and counts. Non-private groups are readable without
+        authentication. A private group is readable by its creator or an
+        eligible member.
+      operationId: getGroupById
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - name: group_id
+          in: path
+          required: true
+          description: ID of the saved group.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The saved group and its criteria.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiGroupDetails"
+        "404":
+          description: The group does not exist or is unavailable to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          description: Membership eligibility is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /groups/{id}/visible:
     post:
       tags:
@@ -32267,6 +32421,28 @@ components:
       enum:
         - boosted
         - unboosted
+    ApiConsolidation:
+      type: object
+      required:
+        - consolidation_display
+        - consolidation_key
+        - wallets
+        - primary
+      properties:
+        consolidation_display:
+          type: string
+          description: Display label for the consolidation group.
+        consolidation_key:
+          type: string
+          description: Key identifying the consolidation group.
+        wallets:
+          type: array
+          items:
+            type: string
+        primary:
+          type: string
+          nullable: true
+          description: Highest-boosted-TDH wallet in the group, when available.
     ApiConsolidationPolicy:
       type: object
       required:
@@ -32293,6 +32469,99 @@ components:
         four_wallet_signing_opens_at:
           type: string
           description: Guided signing opens ten minutes after the activation cutoff.
+    ApiConsolidationRegistration:
+      type: object
+      required:
+        - created_at
+        - block
+        - wallet1
+        - wallet2
+        - confirmed
+        - wallet1_registered_at
+        - wallet2_registered_at
+        - wallet1_display
+        - wallet2_display
+      properties:
+        created_at:
+          type: string
+          description: ISO 8601 timestamp when the row was created.
+        block:
+          type: integer
+          format: int64
+          description: Block number stored for the registration pair.
+        wallet1:
+          type: string
+          description: Address that registered the first link in the pair.
+        wallet2:
+          type: string
+          description: Recipient address of the first link in the pair.
+        confirmed:
+          type: boolean
+          description: Whether wallet2 also registered a link back to wallet1.
+        wallet1_registered_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            Unix timestamp in seconds of the latest wallet1 registration, if
+            recorded.
+        wallet2_registered_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            Unix timestamp in seconds of the latest wallet2 registration, if
+            recorded.
+        wallet1_display:
+          type: string
+          nullable: true
+          description: ENS display name for wallet1, if available.
+        wallet2_display:
+          type: string
+          nullable: true
+          description: ENS display name for wallet2, if available.
+    ApiConsolidationRegistrationsPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiConsolidationRegistration"
+    ApiConsolidationsForWalletResponse:
+      description: >-
+        The request's `show_incomplete` query flag selects the response model.
+        Address arrays have at least one entry, and registration arrays may be
+        empty.
+      oneOf:
+        - $ref: "#/components/schemas/ApiConsolidationWalletsPage"
+        - $ref: "#/components/schemas/ApiConsolidationRegistrationsPage"
+    ApiConsolidationsPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiConsolidation"
+    ApiConsolidationWalletsPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          minItems: 1
+          items:
+            type: string
     ApiContentModerationAuditEntry:
       type: object
       required:
@@ -38009,6 +38278,49 @@ components:
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/ApiXTdhGrant"
+    ApiGroupDetails:
+      type: object
+      description: The full response from looking up one saved group by ID.
+      required:
+        - id
+        - name
+        - group
+        - created_at
+        - created_by
+        - visible
+        - is_private
+        - stays_on_site
+      properties:
+        stays_on_site:
+          type: boolean
+          description: >-
+            True when the group stays on 6529.io: it is hidden, private, a
+            direct message's group, or made after the waves freeze. False when
+            it moves to the 6529 chain.
+        id:
+          type: string
+        name:
+          type: string
+        group:
+          $ref: "#/components/schemas/ApiGroupDescription"
+        created_at:
+          description: Unix timestamp in milliseconds.
+          type: integer
+          format: int64
+        created_by:
+          description: The creator's profile summary, or null if unavailable.
+          oneOf:
+            - type: object
+              nullable: true
+              enum:
+                - null
+            - $ref: "#/components/schemas/ApiProfileMin"
+        visible:
+          type: boolean
+        is_private:
+          type: boolean
+        is_direct_message:
+          type: boolean
     ApiGroupFilterDirection:
       type: string
       enum:
