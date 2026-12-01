@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -34,14 +35,17 @@ const currentEnvironment = {
   MEMBERSHIP_READ_MODE: 'retired'
 };
 
-// The fake keeps the function's environment and revision in files, so updates
-// and a concurrent operator change behave like Lambda: every successful update
-// moves the revision, and a configuration update for an older revision fails.
+// The fake keeps the function's environment, revision and code digest in
+// files, so updates and concurrent writers behave like Lambda: every successful
+// update moves the revision, a configuration update for an older revision
+// fails, and a code update records the uploaded package's digest.
 const fakeCommands = `
 git() { printf 'fixture'; }
 sleep() { :; }
 mock_revision() { cat "$MOCK_REVISION_FILE" 2>/dev/null || printf 1; }
 bump_revision() { printf '%s' "$(( $(mock_revision) + 1 ))" > "$MOCK_REVISION_FILE"; }
+mock_code_sha() { cat "$MOCK_CODE_FILE" 2>/dev/null || printf 'previous-build'; }
+foreign_code_update() { printf 'foreign-build' > "$MOCK_CODE_FILE"; bump_revision; }
 aws() {
   printf '%s\\n' "$*" >> "$MOCK_CALLS"
   if [ "$2" = "$MOCK_FAIL_OPERATION" ]; then
@@ -73,16 +77,28 @@ aws() {
       if [ "$read_count" = 2 ] && [ -n "$MOCK_SECOND_ENVIRONMENT" ]; then
         variables="$MOCK_SECOND_ENVIRONMENT"
       fi
-      printf '{"Variables":%s,"RevisionId":"rev-%s"}' "$variables" "$(mock_revision)"
+      printf '{"Variables":%s,"RevisionId":"rev-%s","CodeSha256":"%s"}' "$variables" "$(mock_revision)" "$(mock_code_sha)"
       if [ "$read_count" = "$MOCK_OPERATOR_CHANGE_AFTER_READ" ]; then
         jq -c '. + {E2EE_BLOB_STORE: "s3"}' "$MOCK_ENV_FILE" > "$MOCK_ENV_FILE.next"
         mv "$MOCK_ENV_FILE.next" "$MOCK_ENV_FILE"
         bump_revision
       fi
+      if [ "$read_count" = "$MOCK_FOREIGN_CODE_AFTER_READ" ]; then foreign_code_update; fi
       ;;
     update-function-code)
+      previous=''
+      for argument in "$@"; do
+        if [ "$previous" = --zip-file ]; then package="\${argument#fileb://}"; fi
+        previous="$argument"
+      done
+      openssl dgst -sha256 -binary "$package" | base64 | tr -d '\\n' > "$MOCK_CODE_FILE"
       bump_revision
       printf '{"Environment":{"Variables":{"UNMANAGED_SETTING":"%s"}}}' "$UNMANAGED_VALUE"
+      ;;
+    wait)
+      wait_count=$(( $(cat "$MOCK_WAIT_COUNT" 2>/dev/null || printf 0) + 1 ))
+      printf '%s' "$wait_count" > "$MOCK_WAIT_COUNT"
+      if [ "$wait_count" = "$MOCK_FOREIGN_CODE_AFTER_WAIT" ]; then foreign_code_update; fi
       ;;
     update-function-configuration)
       previous=''
@@ -172,6 +188,9 @@ function runDeployApi(
     accountId?: string;
     failure?: AwsFailure;
     operatorChangeAfterRead?: number;
+    foreignCodeAfterRead?: number;
+    foreignCodeAfterWait?: number;
+    withoutPackage?: boolean;
   } = {}
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), 'deploy-api-env-'));
@@ -182,6 +201,11 @@ function runDeployApi(
   const mockEnvironment = currentEnvironmentDocument(overrides);
   try {
     spawnSync('bash', ['-c', `mkdir -p "${posixDirectory}/runner-temp"`]);
+    if (!overrides.withoutPackage) {
+      const packageDirectory = path.join(directory, 'src/api-serverless/dist');
+      mkdirSync(packageDirectory, { recursive: true });
+      writeFileSync(path.join(packageDirectory, 'index.zip'), 'api package');
+    }
     // Run the step from a file: some Windows shells truncate long `-c` scripts.
     writeFileSync(
       path.join(directory, 'deploy-api.sh'),
@@ -211,6 +235,14 @@ function runDeployApi(
         MOCK_REVISION_FILE: `${posixDirectory}/function-revision.txt`,
         MOCK_OPERATOR_CHANGE_AFTER_READ: String(
           overrides.operatorChangeAfterRead ?? 0
+        ),
+        MOCK_CODE_FILE: `${posixDirectory}/function-code-sha.txt`,
+        MOCK_WAIT_COUNT: `${posixDirectory}/wait-count.txt`,
+        MOCK_FOREIGN_CODE_AFTER_READ: String(
+          overrides.foreignCodeAfterRead ?? 0
+        ),
+        MOCK_FOREIGN_CODE_AFTER_WAIT: String(
+          overrides.foreignCodeAfterWait ?? 0
         ),
         MOCK_SECOND_ENVIRONMENT:
           'secondReadEnvironment' in overrides
@@ -686,5 +718,67 @@ describe('API environment deployment', () => {
     );
     expect(result.stderr).not.toContain('arn:aws');
     expect(result.written).toBeNull();
+  });
+
+  it('never configures a build that another writer uploaded after this code update', () => {
+    const result = runDeployApi({ foreignCodeAfterWait: 1 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Another writer changed the seizeAPI code after this deployment uploaded it'
+    );
+    expect(subcommands(result.calls)).toEqual([
+      'get-caller-identity',
+      'get-function-configuration',
+      'update-function-code',
+      'wait',
+      'get-function-configuration'
+    ]);
+    expect(result.written).toBeNull();
+    expect(result.leftovers).toEqual([]);
+  });
+
+  it('stops a configuration retry when another writer replaced the code between attempts', () => {
+    const result = runDeployApi({ foreignCodeAfterRead: 2 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Another writer changed the seizeAPI code after this deployment uploaded it'
+    );
+    expect(subcommands(result.calls)).toEqual([
+      'get-caller-identity',
+      'get-function-configuration',
+      'update-function-code',
+      'wait',
+      'get-function-configuration',
+      'update-function-configuration',
+      'wait',
+      'get-function-configuration'
+    ]);
+    expect(result.written).toBeNull();
+    expect(result.leftovers).toEqual([]);
+  });
+
+  it('retries the configuration while the code is still this deployment package', () => {
+    // The operator changes only the environment, so the code digest still
+    // matches and the retry applies this deployment's configuration.
+    const result = runDeployApi({ operatorChangeAfterRead: 2 });
+    expect(result.status).toBe(0);
+    expect(
+      subcommands(result.calls).filter(
+        (subcommand) => subcommand === 'update-function-configuration'
+      )
+    ).toHaveLength(2);
+    expect(result.stderr).not.toContain('Another writer changed');
+    expect(result.written.Variables.GIT_COMMIT).toBe('fixture');
+  });
+
+  it('fails before reading or changing anything without a package digest', () => {
+    const result = runDeployApi({ withoutPackage: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Could not compute the seizeAPI package digest'
+    );
+    expect(subcommands(result.calls)).toEqual(['get-caller-identity']);
+    expect(result.written).toBeNull();
+    expect(result.leftovers).toEqual([]);
   });
 });

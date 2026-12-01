@@ -355,7 +355,9 @@ The `api` deployment waits for each Lambda code and configuration update to
 finish and makes up to three attempts when an update meets a concurrent change.
 Each configuration attempt re-reads the environment, merges the deploy-managed
 keys into it, and applies only to the revision it read, so a concurrent manual
-change to other keys (for example `E2EE_BLOB_STORE`) is kept. The step logs
+change to other keys (for example `E2EE_BLOB_STORE`) is kept. If that read
+shows code other than the uploaded package (another writer updated the code),
+the deployment fails without changing the configuration. The step logs
 only the AWS error code because update responses and some error messages
 contain environment values.
 
