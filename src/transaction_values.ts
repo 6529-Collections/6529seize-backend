@@ -1745,6 +1745,7 @@ function attributeRowFromSeaportTx(
   let mergedConsiderationCurrencyTotal: bigint =
     chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     // find OrdersMatched logs and parse their orderHashes
@@ -1812,6 +1813,7 @@ function attributeRowFromSeaportTx(
           mergedCurrency = merged.currency;
           mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
           mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+          matchedGroupLeftOutOrders = merged.leftOutOrders;
           // Save group-level counts for fallback decision later
           matchedGroupDistinctTokenCount = siblingsAllDistinctTokens.size;
         }
@@ -1902,8 +1904,11 @@ function attributeRowFromSeaportTx(
         }
       }
       // Only apply buyer-outflow fallback when the matched group effectively involved ONE token total (no sweep/bundle).
+      // Not when the group also paid other rows of this card (other sellers).
       const safeToOverride =
-        matchedGroupDistinctTokenCount === 1 && buyerOut > 0;
+        matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
+        buyerOut > 0;
       if (safeToOverride && buyerOut > groupTotalCurrency) {
         // override groupTotalCurrency with on-chain ERC20 outflow from the buyer (single-token group only)
         groupTotalCurrency = buyerOut;

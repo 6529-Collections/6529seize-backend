@@ -201,6 +201,7 @@ function attributeSeaportTransferPrice({
   let mergedOfferCurrencyTotal = chosen.offerCurrencyTotal;
   let mergedConsiderationCurrencyTotal = chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     for (const log of receipt.logs) {
@@ -263,6 +264,7 @@ function attributeSeaportTransferPrice({
       mergedCurrency = merged.currency;
       mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
       mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+      matchedGroupLeftOutOrders = merged.leftOutOrders;
       matchedGroupDistinctTokenCount = siblingDistinctTokens.size;
       break;
     }
@@ -315,6 +317,7 @@ function attributeSeaportTransferPrice({
       });
       if (
         matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
         buyerOut > groupTotalCurrency
       ) {
         groupTotalCurrency = buyerOut;

@@ -32,7 +32,8 @@ function listing(
   seller: string,
   cards: number[],
   price: number,
-  royalty = 0
+  royalty = 0,
+  units = 1
 ): Order {
   const splits: Split[] = [
     { amount: milli(price - royalty), recipient: seller }
@@ -41,7 +42,7 @@ function listing(
   return {
     name,
     offerer: seller,
-    offerNfts: cards.map((id) => card(id)),
+    offerNfts: cards.map((id) => card(id, units)),
     considerationNfts: [],
     currencySplits: splits,
     currency: { itemType: 0, token: '0x' },
@@ -145,6 +146,51 @@ describe('mergeMatchedOrdersForToken', () => {
       value: 300,
       royalties: 30
     });
+  });
+
+  it('prices one row from all listings of the card by its seller', () => {
+    const one = listing('one', SELLER_1, [48], 100, 10, 1);
+    const two = listing('two', SELLER_1, [48], 400, 40, 2);
+    const buy = buyerOrder('buy', BUYER, [48, 48, 48], 500);
+
+    expect(price(one, [one, two, buy], 48, SELLER_1, BUYER)).toEqual({
+      value: 500,
+      royalties: 50
+    });
+  });
+
+  it('prices listings of a card per seller when one seller has several', () => {
+    const one = listing('one', SELLER_1, [48], 100, 10, 1);
+    const two = listing('two', SELLER_1, [48], 400, 40, 2);
+    const other = listing('other', SELLER_2, [48], 200, 20, 1);
+    const buy = buyerOrder('buy', BUYER, [48, 48, 48, 48], 700);
+    const orders = [one, two, other, buy];
+
+    expect(price(one, orders, 48, SELLER_1, BUYER)).toEqual({
+      value: 500,
+      royalties: 50
+    });
+    expect(price(other, orders, 48, SELLER_2, BUYER)).toEqual({
+      value: 200,
+      royalties: 20
+    });
+  });
+
+  it('reports orders it left out of the price', () => {
+    const a = listing('a', SELLER_1, [48], 100);
+    const b = listing('b', SELLER_2, [48], 200);
+    const buy = buyerOrder('buy', BUYER, [48, 48], 300);
+    const single = buyerOrder('single', BUYER, [48], 100);
+    const merge = (orders: Order[]) =>
+      mergeMatchedOrdersForToken({
+        chosen: a,
+        orders,
+        isThisToken: (i) => i.tokenId === '48',
+        parties: [SELLER_1, BUYER]
+      }).leftOutOrders;
+
+    expect(merge([a, b, buy])).toBe(true);
+    expect(merge([a, single])).toBe(false);
   });
 
   it('prices a one-card match at what the buyer paid', () => {

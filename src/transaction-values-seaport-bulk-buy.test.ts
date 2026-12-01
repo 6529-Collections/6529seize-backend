@@ -4,7 +4,11 @@ import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { getRpcProvider } from '@/rpc-provider';
 import { SEAPORT_IFACE } from '@/abis/seaport';
-import { MEMES_CONTRACT, ROYALTIES_ADDRESS } from '@/constants';
+import {
+  MEMES_CONTRACT,
+  ROYALTIES_ADDRESS,
+  WETH_TOKEN_ADDRESS
+} from '@/constants';
 import { findTransactionValues } from '@/transaction_values';
 import { ethers } from 'ethers';
 
@@ -186,18 +190,36 @@ const SELLER_3 = '0x00000000000000000000000000000000000000a3';
 const SYNTHETIC_HASH = `0x${'5'.repeat(64)}`;
 
 const eth = (amount: string) => ethers.parseEther(amount);
-const native = (amount: string, recipient: string) => ({
-  itemType: 0,
-  token: ethers.ZeroAddress,
+type Currency = 'eth' | 'weth';
+const currencyItem = (currency: Currency) =>
+  currency === 'eth'
+    ? { itemType: 0, token: ethers.ZeroAddress }
+    : { itemType: 1, token: WETH_TOKEN_ADDRESS };
+const payment = (amount: string, recipient: string, currency: Currency) => ({
+  ...currencyItem(currency),
   identifier: BigInt(0),
   amount: eth(amount),
   recipient
 });
-const memesCard = (tokenId: number) => ({
+const ERC20_TRANSFER = new ethers.Interface([
+  'event Transfer(address indexed from,address indexed to,uint256 value)'
+]);
+function wethTransferLog(to: string, amount: string) {
+  const encoded = ERC20_TRANSFER.encodeEventLog(
+    ERC20_TRANSFER.getEvent('Transfer')!,
+    [BUYER, to, eth(amount)]
+  );
+  return {
+    address: WETH_TOKEN_ADDRESS,
+    topics: encoded.topics,
+    data: encoded.data
+  };
+}
+const memesCard = (tokenId: number, units = 1) => ({
   itemType: 3,
   token: MEMES_CONTRACT,
   identifier: BigInt(tokenId),
-  amount: BigInt(1)
+  amount: BigInt(units)
 });
 
 function seaportLog(name: 'OrderFulfilled' | 'OrdersMatched', args: unknown[]) {
@@ -213,25 +235,31 @@ function listingLog(
   seller: string,
   tokenId: number,
   price: string,
-  royalty: string
+  royalty: string,
+  currency: Currency,
+  units: number
 ) {
   return seaportLog('OrderFulfilled', [
     orderHash,
     seller,
     ethers.ZeroAddress,
     BUYER,
-    [memesCard(tokenId)],
+    [memesCard(tokenId, units)],
     [
-      native((Number(price) - Number(royalty)).toFixed(6), seller),
-      native(royalty, ROYALTIES_ADDRESS)
+      payment(sellerProceeds(price, royalty), seller, currency),
+      payment(royalty, ROYALTIES_ADDRESS, currency)
     ]
   ]);
 }
 
-function transferLog(seller: string, tokenId: number) {
+function sellerProceeds(price: string, royalty: string): string {
+  return (Number(price) - Number(royalty)).toFixed(6);
+}
+
+function transferLog(seller: string, tokenId: number, units: number) {
   const encoded = TRANSFER_SINGLE.encodeEventLog(
     TRANSFER_SINGLE.getEvent('TransferSingle')!,
-    [SEAPORT, seller, BUYER, BigInt(tokenId), BigInt(1)]
+    [SEAPORT, seller, BUYER, BigInt(tokenId), BigInt(units)]
   );
   return {
     address: MEMES_CONTRACT,
@@ -253,13 +281,14 @@ function syntheticRow(seller: string, tokenId: number): Transaction {
 }
 
 function mockSweep(
-  listings: Array<[string, string, number, string, string]>,
-  paid: string
+  listings: Array<[string, string, number, string, string, number?]>,
+  paid: string,
+  currency: Currency = 'eth'
 ) {
   const buyerHash = `0x${'b'.repeat(64)}`;
   const logs = [
-    ...listings.map(([hash, seller, tokenId, price, royalty]) =>
-      listingLog(hash, seller, tokenId, price, royalty)
+    ...listings.map(([hash, seller, tokenId, price, royalty, units = 1]) =>
+      listingLog(hash, seller, tokenId, price, royalty, currency, units)
     ),
     seaportLog('OrderFulfilled', [
       buyerHash,
@@ -268,25 +297,32 @@ function mockSweep(
       BUYER,
       [
         {
-          itemType: 0,
-          token: ethers.ZeroAddress,
+          ...currencyItem(currency),
           identifier: BigInt(0),
           amount: eth(paid)
         }
       ],
-      listings.map(([, , tokenId]) => ({
-        ...memesCard(tokenId),
+      listings.map(([, , tokenId, , , units = 1]) => ({
+        ...memesCard(tokenId, units),
         recipient: BUYER
       }))
     ]),
     seaportLog('OrdersMatched', [[...listings.map(([h]) => h), buyerHash]]),
-    ...listings.map(([, seller, tokenId]) => transferLog(seller, tokenId))
+    ...listings.map(([, seller, tokenId, , , units = 1]) =>
+      transferLog(seller, tokenId, units)
+    ),
+    ...(currency === 'weth'
+      ? listings.flatMap(([, seller, , price, royalty]) => [
+          wethTransferLog(seller, sellerProceeds(price, royalty)),
+          wethTransferLog(ROYALTIES_ADDRESS, royalty)
+        ])
+      : [])
   ];
   jest.mocked(getRpcProvider).mockReturnValue({
     getTransaction: jest.fn().mockResolvedValue({
       hash: SYNTHETIC_HASH,
       from: BUYER,
-      value: eth(paid),
+      value: currency === 'eth' ? eth(paid) : BigInt(0),
       gasPrice: BigInt(0)
     }),
     getTransactionReceipt: jest.fn().mockResolvedValue({
@@ -320,6 +356,49 @@ describe('findTransactionValues for one card bought from several sellers', () =>
       [0.3, 0.03]
     ]);
     expect(results.reduce((acc, r) => acc + r.value, 0)).toBeCloseTo(0.6, 9);
+  });
+
+  it('prices one row from all listings of the card by its seller', async () => {
+    mockSweep(
+      [
+        [`0x${'1'.repeat(64)}`, SELLER_1, 48, '0.1', '0.01', 1],
+        [`0x${'2'.repeat(64)}`, SELLER_1, 48, '0.4', '0.04', 2],
+        [`0x${'3'.repeat(64)}`, SELLER_2, 48, '0.2', '0.02', 1]
+      ],
+      '0.7'
+    );
+    const merged = { ...syntheticRow(SELLER_1, 48), token_count: 3 };
+
+    const results = await findTransactionValues([
+      merged,
+      syntheticRow(SELLER_2, 48)
+    ]);
+
+    expect(results.map((r) => [r.value, r.royalties])).toEqual([
+      [0.5, 0.05],
+      [0.2, 0.02]
+    ]);
+  });
+
+  it('prices WETH copies from several sellers without royalties of other listings', async () => {
+    mockSweep(
+      [
+        [`0x${'1'.repeat(64)}`, SELLER_1, 48, '0.1', '0.01'],
+        [`0x${'2'.repeat(64)}`, SELLER_2, 48, '0.2', '0.02']
+      ],
+      '0.3',
+      'weth'
+    );
+
+    const results = await findTransactionValues([
+      syntheticRow(SELLER_1, 48),
+      syntheticRow(SELLER_2, 48)
+    ]);
+
+    expect(results.map((r) => [r.value, r.royalties])).toEqual([
+      [0.1, 0.01],
+      [0.2, 0.02]
+    ]);
   });
 
   it('prices the same card inside a mixed sweep per seller', async () => {

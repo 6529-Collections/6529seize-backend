@@ -23,6 +23,8 @@ export type MergedMatchedOrders<O extends SeaportMatchedOrder> = {
   currency: { itemType: number; token: string } | null;
   offerCurrencyTotal: bigint;
   considerationCurrencyTotal: bigint;
+  /** True when an order referencing this card was left out of the price. */
+  leftOutOrders: boolean;
 };
 
 type Share<O> = {
@@ -61,7 +63,6 @@ function pricingShares<O extends SeaportMatchedOrder>(
 ): Share<O>[] {
   const tokenUnits = (order: O) =>
     sumUnits(nftSide(order, isThisToken).filter(isThisToken));
-  const rowUnits = tokenUnits(chosen);
 
   // The row's own orders: the chosen one and those its seller or buyer made.
   // Other sellers' listings of the same card price their own rows.
@@ -74,15 +75,25 @@ function pricingShares<O extends SeaportMatchedOrder>(
     )
   ];
 
-  // Orders for exactly this row's units of this card describe its price in
-  // full: a listing and the buyer's order for that one card, or a bid and
-  // the seller's order that accepts it.
+  // One row holds all units the seller moved to the buyer, which may come
+  // from several of the seller's listings of this card.
+  const sellerUnits = sumUnits(
+    tied
+      .filter((order) => equalIgnoreCase(order.offerer, parties[0]))
+      .flatMap((order) => order.offerNfts.filter(isThisToken))
+  );
+  const rowUnits = sellerUnits > ZERO ? sellerUnits : tokenUnits(chosen);
+
+  // Single-card orders for no more than this row's units describe its price
+  // in full: the seller's listings and the buyer's order for just those, or a
+  // bid and the seller's order that accepts it. A buyer's order for more
+  // units also pays other sellers.
   const exact = tied.filter((order) => {
     const items = [...order.offerNfts, ...order.considerationNfts];
     return (
       items.length > 0 &&
       items.every(isThisToken) &&
-      tokenUnits(order) === rowUnits
+      tokenUnits(order) <= rowUnits
     );
   });
   if (exact.some(carriesCurrency)) {
@@ -94,7 +105,7 @@ function pricingShares<O extends SeaportMatchedOrder>(
   // is preferred over the buyer's order for the whole purchase.
   const shareOf = (order: O): Share<O> => ({
     order,
-    numerator: rowUnits,
+    numerator: order === chosen ? tokenUnits(chosen) : rowUnits,
     denominator: sumUnits(nftSide(order, isThisToken))
   });
   if (carriesCurrency(chosen)) {
@@ -112,8 +123,11 @@ function pricingShares<O extends SeaportMatchedOrder>(
  * for every card in the purchase. Merging every order that references a card
  * would price each row at the whole purchase, or at all listings of the same
  * card. Only the chosen order and orders made by the row's seller or buyer
- * count; orders for exactly this card and these units are used in full when
- * one of them carries currency, and otherwise only the row's share of units.
+ * count. The row's units are the seller's units of this card across their
+ * orders; single-card orders for no more than those units are used in full
+ * when one of them carries currency, and otherwise only the row's share of
+ * units counts. `leftOutOrders` tells callers that the group also paid for
+ * other rows of this card, so buyer-wide outflows must not stand in for it.
  *
  * Returned NFT items are this card's only, so callers must not prorate again.
  * Callers pass only orders that reference this card, and `chosen` is always
@@ -137,14 +151,14 @@ export function mergeMatchedOrdersForToken<O extends SeaportMatchedOrder>({
     currencySplits: [],
     currency: chosen.currency,
     offerCurrencyTotal: ZERO,
-    considerationCurrencyTotal: ZERO
+    considerationCurrencyTotal: ZERO,
+    leftOutOrders: false
   };
-  for (const { order, numerator, denominator } of pricingShares(
-    chosen,
-    orders,
-    isThisToken,
-    parties
-  )) {
+  const shares = pricingShares(chosen, orders, isThisToken, parties);
+  merged.leftOutOrders = orders.some(
+    (order) => !shares.some((share) => share.order === order)
+  );
+  for (const { order, numerator, denominator } of shares) {
     if (denominator === ZERO) continue;
     const scale = (amount: bigint) => (amount * numerator) / denominator;
     merged.offerNfts.push(...order.offerNfts.filter(isThisToken));
