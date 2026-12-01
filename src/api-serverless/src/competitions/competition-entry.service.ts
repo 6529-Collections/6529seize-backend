@@ -61,6 +61,7 @@ import { Logger } from '@/logging';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
   assertCompetitionEntryEditable,
+  competitionEntryEditByProxy,
   competitionEntryEditWaveMoved
 } from '@/competitions/competition-entry-edit-window';
 import { competitionDeliveryErrorCode } from '@/competitions/competition-delivery-diagnostics';
@@ -391,6 +392,7 @@ export class CompetitionEntryService {
       current.drop_id
     );
     let updatedDropId: string | null = null;
+    let pendingPushIds: number[] = [];
     const result = await competitionCommandRepository.command(
       actor,
       request.idempotency_key,
@@ -405,12 +407,14 @@ export class CompetitionEntryService {
           prepared,
           tx
         );
-        updatedDropId = updated.drop_id;
-        return updated;
+        updatedDropId = updated.entry.drop_id;
+        pendingPushIds = updated.pendingPushIds;
+        return updated.entry;
       },
       ctx
     );
-    if (updatedDropId) await this.afterUpdate(updatedDropId, ctx);
+    if (updatedDropId)
+      await this.afterUpdate(updatedDropId, pendingPushIds, ctx);
     return result;
   }
 
@@ -421,6 +425,10 @@ export class CompetitionEntryService {
     actor: string,
     ctx: RequestContext
   ): Promise<CompetitionEntry> {
+    // An edit resets other people's votes: only the artist's own session
+    // makes it, never a proxy acting for them.
+    if (ctx.authenticationContext?.isAuthenticatedAsProxy())
+      competitionEntryEditByProxy();
     const entry = await competitionRepository.findNativeEntry(
       competitionId,
       entryId,
@@ -442,7 +450,7 @@ export class CompetitionEntryService {
     actor: string,
     prepared: PreparedEntry,
     tx: RequestContext
-  ): Promise<CompetitionEntry> {
+  ): Promise<{ entry: CompetitionEntry; pendingPushIds: number[] }> {
     const { competition } = await lockNativeCompetition(
       waveId,
       competitionId,
@@ -509,7 +517,7 @@ export class CompetitionEntryService {
       Date.now(),
       tx
     );
-    await this.dropWriter.execute(model, false, {
+    const written = await this.dropWriter.execute(model, false, {
       ...tx,
       connection: tx.connection!,
       prePublication: prepared.preparation,
@@ -577,27 +585,53 @@ export class CompetitionEntryService {
       Date.now(),
       tx
     );
-    return (
-      (await competitionRepository.findNativeEntry(
-        competitionId,
-        entry.id,
-        tx
-      )) ?? entry
-    );
+    return {
+      entry:
+        (await competitionRepository.findNativeEntry(
+          competitionId,
+          entry.id,
+          tx
+        )) ?? entry,
+      pendingPushIds: written.replayed
+        ? []
+        : written.pending_push_notification_ids
+    };
   }
 
-  private async afterUpdate(dropId: string, ctx: RequestContext) {
-    try {
-      await wsListenersNotifier.notifyAboutDropUpdate(
-        await dropsService.findDropByIdOrThrow({ dropId }, ctx),
-        ctx
-      );
-    } catch (error) {
-      this.logger.warn(
-        'Native entry edit committed; chat notification delivery failed',
-        { drop_id: dropId, error_code: competitionDeliveryErrorCode(error) }
-      );
-    }
+  /** After commit, as afterCreate: pushes for the new content's mentions and the drop socket. */
+  private async afterUpdate(
+    dropId: string,
+    pendingPushIds: number[],
+    ctx: RequestContext
+  ): Promise<void> {
+    const effects = [
+      {
+        stage: 'push_handoff',
+        run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
+      },
+      {
+        stage: 'chat_socket',
+        run: async () =>
+          wsListenersNotifier.notifyAboutDropUpdate(
+            await dropsService.findDropByIdOrThrow({ dropId }, ctx),
+            ctx
+          )
+      }
+    ];
+    const results = await Promise.allSettled(
+      effects.map((effect) => effect.run())
+    );
+    results.forEach((result, index) => {
+      if (result.status === 'rejected')
+        this.logger.warn(
+          'Native entry edit committed; chat notification delivery failed',
+          {
+            drop_id: dropId,
+            stage: effects[index].stage,
+            error_code: competitionDeliveryErrorCode(result.reason)
+          }
+        );
+    });
   }
 
   private async prepare(

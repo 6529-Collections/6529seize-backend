@@ -1503,6 +1503,34 @@ describeWithSeed(
         ]);
       });
 
+      it('refuses an edit made through a proxy acting for the artist', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const proxy = {
+          authenticationContext: new AuthenticationContext({
+            authenticatedWallet: Wallet.createRandom().address,
+            authenticatedProfileId: 'proxy-profile',
+            roleProfileId: actor,
+            activeProxyActions: []
+          })
+        };
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              edit('By proxy'),
+              proxy
+            )
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_AUTHOR);
+      });
+
       it('refuses entries of a wave that moved to the 6529 Network', async () => {
         const entry = await service.create(
           wave.id,
@@ -1572,6 +1600,17 @@ describeWithSeed(
         });
         // The same signed edit replays as the same result, never twice.
         await service.update(wave.id, competitionId, entry.id, signed, ctx);
+        expect(await versions(entry.id)).toHaveLength(2);
+        // Its signature under a new command key is a spent nonce.
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            { ...signed, idempotency_key: randomUUID() },
+            ctx
+          )
+        ).rejects.toThrow('Signature nonce already consumed');
         expect(await versions(entry.id)).toHaveLength(2);
       });
     });

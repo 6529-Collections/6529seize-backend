@@ -463,8 +463,10 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     );
     await this.rows(
       'saveContent',
-      `insert into ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} (entry_id,version,competition_id,drop_id,content,signature_message,signature,signed_payload,signed_content,actor_id,created_at,votes_reset)
-      values (:entryId,:version,:competitionId,:dropId,:content,:message,:signature,:payload,:signedContent,:actorId,:now,:votesReset)`,
+      // votes_reset is written only by edits, so other revisions keep
+      // working while the column is being added by schema sync.
+      `insert into ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} (entry_id,version,competition_id,drop_id,content,signature_message,signature,signed_payload,signed_content,actor_id,created_at${votesReset === null ? '' : ',votes_reset'})
+      values (:entryId,:version,:competitionId,:dropId,:content,:message,:signature,:payload,:signedContent,:actorId,:now${votesReset === null ? '' : ',:votesReset'})`,
       {
         entryId: entry.id,
         version: Number(version.version),

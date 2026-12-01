@@ -68,6 +68,31 @@ describe('competition entry edit window', () => {
     );
   });
 
+  it('reads a submission time stored as a string and fails closed without one', () => {
+    const stored = { ...entry, submitted_at: String(submittedAt) as never };
+    expect(
+      codeOf(() =>
+        assertCompetitionEntryEditable(stored, 'author', submittedAt + 899_999)
+      )
+    ).toBeUndefined();
+    expect(
+      codeOf(() =>
+        assertCompetitionEntryEditable(stored, 'author', submittedAt + 900_000)
+      )
+    ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED);
+    for (const missing of [undefined, null, 'not-a-time']) {
+      expect(
+        codeOf(() =>
+          assertCompetitionEntryEditable(
+            { ...entry, submitted_at: missing as never },
+            'author',
+            submittedAt
+          )
+        )
+      ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED);
+    }
+  });
+
   it("refuses someone else's entry, even inside the window", () => {
     expect(
       codeOf(() =>

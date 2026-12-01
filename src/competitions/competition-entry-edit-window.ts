@@ -44,12 +44,23 @@ export function assertCompetitionEntryEditable(
       'Only active submissions can be edited',
       COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_ACTIVE
     );
-  if (now >= competitionEntryEditDeadline(entry))
+  const deadline = competitionEntryEditDeadline(entry);
+  // Fails closed: an unreadable submission time never keeps the window open.
+  if (!Number.isFinite(deadline) || now >= deadline)
     throw new CustomApiCompliantException(
       403,
       'Submissions can be edited only in the first 15 minutes after submitting',
       COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED
     );
+}
+
+/** An edit resets votes, so a proxy never makes it for the artist. */
+export function competitionEntryEditByProxy(): never {
+  throw new CustomApiCompliantException(
+    403,
+    'Edit your submission from your own profile, not through a proxy',
+    COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_AUTHOR
+  );
 }
 
 /** Entries of a wave that moved to the 6529 Network keep their votes on chain. */
