@@ -157,19 +157,21 @@ router.post(
   }
 );
 
+/** Writes a JSON body the way these allowlist routes always have. */
+function endWithJson(res: any, result: unknown) {
+  res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
+  res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
+  res.end(JSON.stringify(result));
+}
+
 router.get(`/merkle_roots/:merkle_root`, async function (req: any, res: any) {
   const merkleRoot = req.params.merkle_root;
 
-  db.fetchNextGenAllowlistCollection(merkleRoot).then((result) => {
-    if (result) {
-      result.merkle_tree = JSON.parse(result.merkle_tree);
-    } else {
-      result = null;
-    }
-    res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
-    res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
-    res.end(JSON.stringify(result));
-  });
+  const result = await db.fetchNextGenAllowlistCollection(merkleRoot);
+  if (result) {
+    result.merkle_tree = JSON.parse(result.merkle_tree);
+  }
+  endWithJson(res, result ?? null);
 });
 
 router.get(
@@ -186,17 +188,14 @@ router.get(
     const pageSize = getPageSize(req, DISTRIBUTION_PAGE_SIZE);
     const page = getPage(req);
 
-    db.fetchNextGenAllowlistByPhase(
+    const result = await db.fetchNextGenAllowlistByPhase(
       id,
       addresses,
       merkleRoot,
       pageSize,
       page
-    ).then((result) => {
-      res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
-      res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
-      res.end(JSON.stringify(result));
-    });
+    );
+    endWithJson(res, result);
   }
 );
 
@@ -206,11 +205,8 @@ router.get(
     const merkleRoot = req.params.merkle_root;
     const address = req.params.address;
 
-    db.fetchNextGenAllowlist(merkleRoot, address).then((result) => {
-      res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
-      res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
-      res.end(JSON.stringify(result));
-    });
+    const result = await db.fetchNextGenAllowlist(merkleRoot, address);
+    endWithJson(res, result);
   }
 );
 
@@ -224,11 +220,8 @@ router.get(
       return res.status(400).send({});
     }
 
-    db.fetchNextGenBurnAllowlist(merkleRoot, tokenId).then((result) => {
-      res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
-      res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
-      res.end(JSON.stringify(result));
-    });
+    const result = await db.fetchNextGenBurnAllowlist(merkleRoot, tokenId);
+    endWithJson(res, result);
   }
 );
 
