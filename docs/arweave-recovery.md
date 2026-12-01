@@ -5,6 +5,28 @@ the shared subsystem in `src/arweave/`.
 Canonical transaction identity and historical input URLs remain distinct from the
 active gateway endpoints used to retrieve or submit that transaction.
 
+## Scope of the shared transport
+
+The inventory covers backend-initiated content reads, native SDK queries and
+uploads for recognized Arweave references. Returning or storing an Arweave URL
+is not an outbound request. Rebuild readers of the local files source also do
+not contact public Arweave gateways.
+
+The shared CDN is a separate request path. Its checked-in adoption template
+(`ops/ipfs/cloudformation/adoption.yaml`) retains an `arweave.net` origin for
+`/arweave/*`, without an origin failover group. This TypeScript helper does not
+change that CloudFront behavior, and the template alone does not establish the
+currently deployed CDN configuration. CDN origin failover requires separate
+infrastructure work.
+
+Generic byte fetchers rotate gateways for failed transport, HTTP status or body
+reads. Downstream media-format checks only trigger another gateway when they
+run inside the recovery callback; this change does not move every existing
+format check. Claim media inspection and the S3 original-video mirror retain
+their existing post-download handling. Metadata, TDH CSV, rememe media, CMS
+publication and distribution-photo validation have their documented checks
+inside their attempts.
+
 ## Ownership and active gateways
 
 `gateways.ts` is the only active endpoint registry. Reads prefer ArDrive and

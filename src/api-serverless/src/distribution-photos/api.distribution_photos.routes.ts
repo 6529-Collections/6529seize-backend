@@ -257,7 +257,6 @@ const DistributionPhotoCompleteRequestSchema: Joi.ObjectSchema<DistributionPhoto
   Joi.object({
     photos: Joi.array()
       .required()
-      .min(1)
       .items(
         Joi.object({
           media_url: Joi.string().required()

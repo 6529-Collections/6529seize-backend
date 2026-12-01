@@ -1,8 +1,8 @@
 import { getTdhForAddress, rememeExists } from '@/db-api';
-import { validateRememe, validateTDH } from './rememes_validation';
+import { hasSubmissionTdh, validateRememe } from './rememes_validation';
 
 const mockGetContractMetadata = jest.fn();
-const mockGetNftMetadata = jest.fn();
+const mockGetNftMetadataBatch = jest.fn();
 
 jest.mock('@/db-api', () => ({
   getTdhForAddress: jest.fn(),
@@ -13,7 +13,7 @@ jest.mock('@/alchemy-sdk', () => ({
   Alchemy: jest.fn().mockImplementation(() => ({
     nft: {
       getContractMetadata: mockGetContractMetadata,
-      getNftMetadata: mockGetNftMetadata
+      getNftMetadataBatch: mockGetNftMetadataBatch
     }
   })),
   Network: {
@@ -26,6 +26,8 @@ jest.mock('@/api/seize-settings', () => ({
     rememes_submission_tdh_threshold: 100
   })
 }));
+
+const CONTRACT = '0x52908400098527886E0F7030069857D2E4169EE7';
 
 const getTdhForAddressMock = getTdhForAddress as jest.MockedFunction<
   typeof getTdhForAddress
@@ -41,14 +43,16 @@ describe('validateRememe', () => {
 
   it('returns an invalid response when token metadata fetch fails', async () => {
     mockGetContractMetadata.mockResolvedValue({
-      address: '0xcontract',
+      address: CONTRACT,
       contractDeployer: '0xdeployer'
     });
-    mockGetNftMetadata.mockRejectedValue(new Error('metadata unavailable'));
+    mockGetNftMetadataBatch.mockRejectedValue(
+      new Error('metadata unavailable')
+    );
 
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: ['1'],
         references: [1]
       }
@@ -60,7 +64,7 @@ describe('validateRememe', () => {
     expect(req.validatedBody).toEqual({
       valid: false,
       contract: {
-        address: '0xcontract',
+        address: CONTRACT,
         contractDeployer: '0xdeployer'
       },
       nfts: [
@@ -78,17 +82,14 @@ describe('validateRememe', () => {
       contractDeployer: '0xdeployer',
       tokenType: 'ERC721'
     });
-    mockGetNftMetadata.mockResolvedValue({
-      tokenId: '1',
-      raw: {
-        metadata: {}
-      }
+    mockGetNftMetadataBatch.mockResolvedValue({
+      nfts: [{ tokenId: '1', raw: { metadata: {} } }]
     });
     rememeExistsMock.mockResolvedValue(false);
 
     const req: any = {
       body: {
-        contract: '0xcontract',
+        contract: CONTRACT,
         token_ids: ['1'],
         references: [1]
       }
@@ -97,7 +98,7 @@ describe('validateRememe', () => {
     await validateRememe(req, {}, jest.fn());
 
     expect(req.validatedBody.contract).toEqual({
-      address: '0xcontract',
+      address: CONTRACT,
       contractDeployer: '0xdeployer',
       tokenType: 'ERC721'
     });
@@ -105,28 +106,22 @@ describe('validateRememe', () => {
   });
 });
 
-describe('validateTDH', () => {
+describe('hasSubmissionTdh', () => {
   afterEach(() => {
     jest.clearAllMocks();
   });
 
-  it('validates TDH when contract deployer metadata is missing', async () => {
-    getTdhForAddressMock.mockResolvedValue(101);
+  it('accepts addresses at or above the TDH threshold', async () => {
+    getTdhForAddressMock.mockResolvedValue(100);
 
-    await expect(validateTDH('0xabc')).resolves.toBe(true);
+    await expect(hasSubmissionTdh('0xabc')).resolves.toBe(true);
 
     expect(getTdhForAddressMock).toHaveBeenCalledWith('0xabc');
-  });
-
-  it('allows the contract deployer without checking TDH', async () => {
-    await expect(validateTDH('0xabc', '0xABC')).resolves.toBe(true);
-
-    expect(getTdhForAddressMock).not.toHaveBeenCalled();
   });
 
   it('rejects addresses below the TDH threshold', async () => {
     getTdhForAddressMock.mockResolvedValue(99);
 
-    await expect(validateTDH('0xabc')).resolves.toBe(false);
+    await expect(hasSubmissionTdh('0xabc')).resolves.toBe(false);
   });
 });
