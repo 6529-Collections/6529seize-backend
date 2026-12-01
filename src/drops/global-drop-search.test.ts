@@ -1,4 +1,5 @@
 import { DROPS_TABLE, DROPS_PARTS_TABLE } from '@/constants';
+import { withLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
 import { DropType } from '@/entities/IDrop';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -64,6 +65,52 @@ describeWithSeed(
     }
   ],
   () => {
+    it('matches the full search in the GET facade for a full recent page with tied timestamps and multiple parts', async () => {
+      await sqlExecutor.execute(
+        `UPDATE ${DROPS_TABLE} SET created_at = :createdAt`,
+        { createdAt: Date.now() }
+      );
+      await sqlExecutor.execute(
+        `INSERT INTO ${DROPS_PARTS_TABLE} (drop_id, drop_part_id, content) VALUES (:id, 1, 'Searchable message')`,
+        { id: `drop-${publicWave.id}` }
+      );
+      const search = { term: 'searchable mess', limit: 2, offset: 0 };
+      const execute = jest.spyOn(sqlExecutor, 'execute');
+      try {
+        await withLegacyCompetitionGetFacade(async () => {
+          const recent = await repo.searchDropsInWave(search, {});
+          expect(execute).toHaveBeenCalledTimes(1);
+          const full = await repo.searchDropsInWave(
+            { ...search, before: Number.MAX_SAFE_INTEGER },
+            {}
+          );
+          expect(recent.map((drop) => drop.id)).toEqual([
+            'drop-public-search',
+            'drop-child-search'
+          ]);
+          expect(recent).toEqual(full);
+        });
+      } finally {
+        execute.mockRestore();
+      }
+    });
+
+    it('returns an older lookahead row when there are only enough recent matches for the visible page', async () => {
+      await sqlExecutor.execute(
+        `UPDATE ${DROPS_TABLE} SET created_at = :createdAt WHERE id = :id`,
+        { createdAt: Date.now(), id: `drop-${publicWave.id}` }
+      );
+
+      const results = await repo.searchDropsInWave(
+        { term: 'searchable', limit: 2, offset: 0 },
+        {}
+      );
+      expect(results.map((drop) => drop.id)).toEqual([
+        'drop-public-search',
+        'drop-child-search'
+      ]);
+    });
+
     it('includes only public waves and excludes malformed DMs and invalid nesting for anonymous callers', async () => {
       const results = await repo.searchDropsInWave(
         { term: 'searchable', limit: 20, offset: 0 },
