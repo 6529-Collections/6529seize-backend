@@ -1,6 +1,7 @@
 # Backend Arweave recovery
 
-All backend Arweave network operations use the shared subsystem in `src/arweave/`.
+The audited backend Arweave network operations in the caller inventory below use
+the shared subsystem in `src/arweave/`.
 Canonical transaction identity and historical input URLs remain distinct from the
 active gateway endpoints used to retrieve or submit that transaction.
 
@@ -110,11 +111,13 @@ also record received bytes; they do not publish arbitrary URLs, payloads or keys
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `nftLinkRefresherLoop`       | NFT metadata reads through the shared resolver HTTP helper                                                           |
 | `nftLinkMediaPreviewLoop`    | Media downloads, idle detection, policy rejection handling                                                           |
-| `api` (`seizeAPI`)           | CMS verification/upload, claim-media inspection, health balance/price queries; API policies unchanged                |
+| `api` (`seizeAPI`)           | CMS verification/upload, claim-media inspection, distribution-photo reads, health balance/price queries; API policies unchanged |
 | `claimsBuilder`              | Claim-media inspection through safe fetch                                                                            |
 | `claimsMediaArweaveUploader` | Source-media reads and shared uploads                                                                                |
 | `nftsLoop`                   | Metadata reads and validation inside gateway attempts                                                                |
 | `nftHistoryLoop`             | Metadata reads, including approved sandbox redirects                                                                 |
+| `nextgenContractLoop`        | Collection-base-URI metadata reads for new and pending tokens, including Arweave URLs                                  |
+| `nextgenMetadataLoop`        | Refreshes the same NextGen metadata through shared Arweave recovery                                                    |
 | `s3Uploader`                 | Shared image/media retrieval                                                                                         |
 | `tdhHistoryLoop`             | CSV retrieval, HTTP/body/CSV validation inside fallback                                                              |
 | `rememesLoop`                | Source-media reads/probes and CSV uploads; includes `rememesS3Loop`, `rememesRefreshMetadataLoop`, `rememesFileLoop` |
@@ -143,6 +146,19 @@ API/non-Arweave reads keep their existing same-URL retry behavior. The parity
 CLI adds no Lambda deployment; the daily journal reader belongs to the existing
 `subscriptionsDaily` deploy unit.
 
+NextGen metadata uses the shared gateway policy for recognized Arweave URLs,
+including native URIs. Each attempt consumes and normalizes the JSON and checks
+the required name before accepting a gateway. Its Arweave download budget is
+30 seconds overall and ten seconds per attempt. Non-Arweave metadata keeps its
+existing three-attempt retry classification; its timeout includes reading the body.
+
+Distribution-photo publishing uses shared recovery before building its GitHub
+PDF. HTTP status, complete body reading and PNG/JPEG embedding validation happen
+inside each attempt, with a 15-second overall budget and five seconds per Arweave
+attempt. PDF images are identified by their bytes, so extensionless Arweave PNG
+URLs work. Non-Arweave photos retain a single fetch and the 15-second bound.
+Exhausted photo recovery stops before publishing files or saving a receipt.
+
 ## Verification and boundaries
 
 Run `./bin/6529 exec jest --config scripts/arweave-jest.config.cjs` for the
@@ -150,7 +166,9 @@ DB-independent recovery, native upload integrity, caller and loopback transport
 checks. The boundary test checks selected SDK creation/upload method names and
 recognized SDK receivers calling `api.post` on `tx` or `chunk` outside the shared
 subsystem. It is an AST guard, not an exhaustive detector of arbitrary direct
-HTTP submissions. Caller tests cover JSON validation, policy failures,
+HTTP reads or submissions. The focused suite also includes the NextGen reader,
+distribution-photo downloader and GitHub publication regressions; configurable
+URL consumers still require caller tracing during audits. Caller tests cover JSON validation, policy failures,
 content hashes, redirects, body-idle recovery, partial progress, lost responses,
 terminal errors and bounded cancellation. These tests never submit live uploads.
 
