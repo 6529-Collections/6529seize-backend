@@ -1907,6 +1907,10 @@ eligibility internally. Roll out this route removal by deploying `api`.
 `GET /api/delegations/minting/{wallet}` is retired. It served the former NextGen
 Pebbles profile Mints tab. Wallet Checker reads `GET /api/delegations/{wallet}`.
 
+`GET /api/profile-subclassifications` is retired. Profile saves validate the
+optional `sub_classification` against the backend catalog. Deploy `api` to roll
+out the route removal.
+
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
 wallet proofs. NextGen token pages use `GET /api/nextgen/tokens/:id` for
