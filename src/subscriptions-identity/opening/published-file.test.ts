@@ -45,30 +45,39 @@ it('rejects a wrong HTTP-200 body inside the attempt and accepts hash-matching b
 
 it('cancels a stalled body and recovers within the shared deadline', async () => {
   jest.useFakeTimers();
-  let firstSignal: AbortSignal | undefined;
-  transport.mockImplementationOnce(async (_url, options) => {
-    firstSignal = options?.signal as AbortSignal;
-    const response = new Response('');
-    jest.spyOn(response, 'text').mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          firstSignal!.addEventListener(
-            'abort',
-            () => reject(new Error('aborted')),
-            {
-              once: true
-            }
-          );
-        })
+  try {
+    let firstSignal: AbortSignal | undefined;
+    transport.mockImplementationOnce(async (_url, options) => {
+      firstSignal = options?.signal as AbortSignal;
+      const response = new Response('');
+      jest.spyOn(response, 'text').mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            firstSignal!.addEventListener(
+              'abort',
+              () => reject(new Error('aborted')),
+              {
+                once: true
+              }
+            );
+          })
+      );
+      return response;
+    });
+    transport.mockResolvedValueOnce(new Response(text));
+    const pending = fetchVerifiedPublishedFile(
+      uri,
+      expectedHash,
+      publicFetcher
     );
-    return response;
-  });
-  transport.mockResolvedValueOnce(new Response(text));
-  const pending = fetchVerifiedPublishedFile(uri, expectedHash, publicFetcher);
-  await jest.advanceTimersByTimeAsync(15_001);
-  await expect(pending).resolves.toBe(text);
-  expect(firstSignal?.aborted).toBe(true);
-  expect(transport).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(15_001);
+    await expect(pending).resolves.toBe(text);
+    expect(firstSignal?.aborted).toBe(true);
+    expect(transport).toHaveBeenCalledTimes(2);
+  } finally {
+    // Shared teardown hooks run before this file's afterEach and need real timers.
+    jest.useRealTimers();
+  }
 });
 
 it('fails after all gateways return bytes that do not match the journal', async () => {
