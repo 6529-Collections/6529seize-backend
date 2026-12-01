@@ -32,6 +32,9 @@ export class ApiGradient {
     */
     'metadata': { [key: string]: any; } | null;
     'tdh': number;
+    /**
+    * Raw TDH. The response key uses two underscores.
+    */
     'tdh__raw': number;
     /**
     * Rank by boosted TDH among matching Gradients, with token ID breaking ties.

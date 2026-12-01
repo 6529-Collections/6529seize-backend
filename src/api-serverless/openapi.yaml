@@ -16239,10 +16239,13 @@ paths:
             default: id
         - name: sort_direction
           in: query
-          description: ASC or DESC, case-insensitive. Unrecognized values use ASC.
+          description: >-
+            ASC or DESC. Existing clients can use any letter case, including
+            mixed case. Unrecognized values use ASC.
           schema:
             type: string
             default: ASC
+          example: dEsC
       responses:
         "200":
           description: A page of Gradients. No matching tokens yields an empty data array.
@@ -38233,6 +38236,7 @@ components:
         tdh__raw:
           type: integer
           format: int64
+          description: Raw TDH. The response key uses two underscores.
         tdh_rank:
           type: integer
           format: int64
