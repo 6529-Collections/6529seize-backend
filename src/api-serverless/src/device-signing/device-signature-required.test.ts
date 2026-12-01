@@ -177,7 +177,7 @@ describe('device signatures required from switch-on', () => {
     expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toBe((err as Error).message);
   });
 
-  it('tells a chat-drop rating in a moved wave that it cannot be sent there, without promising a fix', async () => {
+  it('tells a chat-drop rating in a moved wave to send a signed reaction instead', async () => {
     process.env[FLAG] = 'true';
     const { service: s } = service(
       { w: { is_direct_message: false } },
@@ -190,11 +190,13 @@ describe('device signatures required from switch-on', () => {
     expect(
       apiCompliantErrorBody(err as DeviceSignatureRequiredException)
     ).toEqual({
-      error: DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE,
+      error:
+        "Ratings of chat posts in waves that moved to the 6529 Network can't be sent here. " +
+        'Send a +1 or -1 reaction, signed by your device, instead.',
       code: 'DEVICE_SIGNATURE_REQUIRED'
     });
-    expect(DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE).not.toContain(
-      'device grant'
+    expect((err as Error).message).toBe(
+      DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE
     );
     // A proxy still hears that it can't write for the author.
     await expect(

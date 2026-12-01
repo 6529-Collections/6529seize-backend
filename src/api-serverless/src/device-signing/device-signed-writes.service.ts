@@ -64,11 +64,12 @@ export const DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE =
 
 /**
  * POST /drops/{id}/ratings takes no signature, so no device grant makes a
- * chat-drop rating in a moved wave pass there.
+ * chat-drop rating in a moved wave pass there. The same +1 or -1 can be
+ * sent as a device-signed reaction.
  */
 export const DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE =
   `Ratings of chat posts in waves that moved to the 6529 Network can't be sent here. ` +
-  `On 6529.io, sign in again on this device, then try again.`;
+  `Send a +1 or -1 reaction, signed by your device, instead.`;
 
 const requirementLogger = Logger.get('DEVICE_SIGNATURE_REQUIRED');
 let warnedNoSwitchOn = false;
