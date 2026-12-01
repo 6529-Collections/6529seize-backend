@@ -9,6 +9,8 @@ export class ExternalIndexerRpc {
       this.instance = new ethers.JsonRpcProvider(
         env.getStringOrThrow('NFT_INDEXER_RPC')
       );
+      // Indexed and linked contracts are untrusted; never follow off-chain lookups.
+      this.instance.disableCcipRead = true;
     }
     return this.instance;
   }

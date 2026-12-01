@@ -3,6 +3,7 @@ import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
 import { DropMediaEntity } from '@/entities/IDrop';
 import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
 import { dropMediaLayoutHints } from './drop-media-layout-hints';
+import { redactStoredText } from '@/provider-secret-redaction';
 
 function mapStatus(status: string | null | undefined): ApiDropMediaStatus {
   switch (status) {
@@ -26,7 +27,7 @@ export function mapDropMedia(media: DropMediaEntity): ApiDropMedia {
     mime_type: media.mime_type,
     media_upload_id: media.media_upload_id,
     media_status: mapStatus(media.media_status),
-    media_error: media.media_error ?? null,
+    media_error: redactStoredText(media.media_error),
     ...dropMediaLayoutHints(media)
   };
 }

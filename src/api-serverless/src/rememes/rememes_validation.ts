@@ -1,6 +1,7 @@
 import { ethers, hashMessage } from 'ethers';
 import * as Joi from 'joi';
 import { Nft, NftContract } from '@/alchemy-sdk';
+import { redactProviderSecrets } from '@/provider-secret-redaction';
 import { getTdhForAddress, rememeExists } from '@/db-api';
 import { forEachConcurrent } from '@/for-each-concurrent';
 import { seizeSettings } from '@/api/seize-settings';
@@ -253,7 +254,7 @@ async function lookupTokens(
 
 function lookupFailure(tokenId: string, error: any): Nft {
   return {
-    metadataError: `Error fetching metadata for token_id ${tokenId}: ${error?.message}`
+    metadataError: `Error fetching metadata for token_id ${tokenId}: ${redactProviderSecrets(String(error?.message))}`
   };
 }
 
