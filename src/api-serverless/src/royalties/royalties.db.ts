@@ -15,18 +15,7 @@ import { Time } from '../../../time';
 import { sqlExecutor } from '../../../sql-executor';
 import * as mysql from 'mysql';
 import { artistListRegExp } from '@/api/collection-report-query';
-
-export interface RoyaltyResponse {
-  token_id: number;
-  contract: string;
-  name: string;
-  artist: string;
-  thumbnail?: string;
-  volume: number;
-  proceeds: number;
-  artist_split: number;
-  artist_take: number;
-}
+import type { ApiCollectionRoyaltyRow } from '@/api/generated/models/ApiCollectionRoyaltyRow';
 
 export function getRoyaltiesSql(
   type: 'memes' | 'memelab',
@@ -198,7 +187,7 @@ export async function fetchRoyalties(
   toDate: string,
   fromBlock: number | undefined,
   toBlock: number | undefined
-): Promise<RoyaltyResponse[]> {
+): Promise<ApiCollectionRoyaltyRow[]> {
   const sql = getRoyaltiesSql(
     type,
     isPrimary,
