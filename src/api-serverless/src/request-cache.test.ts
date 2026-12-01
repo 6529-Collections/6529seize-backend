@@ -113,6 +113,26 @@ describe('cacheRequest', () => {
     });
   });
 
+  it('skips the cache when a custom key returns null', async () => {
+    await withServer({ key: () => null }, async (baseUrl, handlerCalls) => {
+      expect((await get(baseUrl)).cache).toBeNull();
+      expect((await get(baseUrl)).cache).toBeNull();
+      expect(handlerCalls()).toBe(2);
+      // Give a would-be store time to land: nothing is written.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(mockCacheStore.size).toBe(0);
+    });
+  });
+
+  it('uses a custom key instead of the URL', async () => {
+    await withServer({ key: () => 'custom-key' }, async (baseUrl) => {
+      expect((await get(baseUrl)).cache).toBe('MISS');
+      await waitForCacheEntries(1);
+      expect(Array.from(mockCacheStore.keys())).toEqual(['custom-key']);
+      expect((await get(baseUrl)).cache).toBe('HIT');
+    });
+  });
+
   it('shares one cache entry per URL when not auth dependent', async () => {
     await withServer({}, async (baseUrl, handlerCalls) => {
       expect((await get(baseUrl, 'Bearer first')).cache).toBe('MISS');

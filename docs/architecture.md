@@ -1733,10 +1733,23 @@ provider limitations, deployment order and verification.
 
 `GET /alchemy-proxy/contract` retains its existing address lookup: `address`
 must be `0x` followed by 40 hexadecimal characters; missing or malformed input
-returns HTTP 400. It uses V3 `getContractMetadata` and returns the provider
-metadata with `_checksum`, or JSON `null` when the provider returns 404. The
-route retains its five-minute request-cache middleware. FE uses this endpoint
-as fallback for its address-only picker.
+returns HTTP 400. It uses V3 `getContractMetadata` on mainnet and returns the
+provider metadata with `_checksum` (the canonical checksum of the address, in
+any input casing), or JSON `null` when the provider returns 404. The route
+retains its five-minute request-cache middleware, keyed only by network and
+checksum address. FE uses this endpoint as fallback for its address-only
+picker.
+
+`GET /alchemy-proxy/owner-nfts` serves chain IDs 1 (mainnet) and 11155111
+(Sepolia), the chains the web and desktop apps use; other chain IDs return
+HTTP 400 before any provider call. Its one-minute request cache is keyed only
+by the validated network, lowercase contract and owner, and page key, so
+unrelated query parameters share an entry. `POST /alchemy-proxy/token-metadata`
+keys its cache by the resolved network and checksummed addresses rather than
+the chain name or address casing. Each provider call on these three routes is
+cancelled after 15 seconds, retries and Retry-After waits included. Provider
+failures on these three routes return HTTP 502 with a fixed message; a
+sanitized summary of the provider error is logged, not returned.
 
 `POST /alchemy-proxy/contracts` accepts up to 50 Ethereum contract addresses
 and deduplicates case variants before lookup. It returns `{ contracts: [...] }`
