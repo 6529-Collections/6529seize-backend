@@ -656,7 +656,7 @@ describe('API environment deployment', () => {
     expect(configurationCalls[0]).toContain('--revision-id rev-2 ');
     expect(configurationCalls[1]).toContain('--revision-id rev-3 ');
     expect(result.stderr).toContain(
-      'met a concurrent change (PreconditionFailedException); starting attempt 2 of 3'
+      'met a concurrent change (PreconditionFailedException); waiting for it to settle'
     );
     expect(result.written.Variables.E2EE_BLOB_STORE).toBe('s3');
     expect(result.written.Variables.GIT_COMMIT).toBe('fixture');
@@ -699,7 +699,7 @@ describe('API environment deployment', () => {
       'wait'
     ]);
     expect(result.stderr).toContain(
-      'seizeAPI code update met a concurrent change (ResourceConflictException); starting attempt 2 of 3'
+      'seizeAPI code update met a concurrent change (ResourceConflictException); waiting for it to settle'
     );
     expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
   });
