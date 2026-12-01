@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { getRpcProvider } from '@/rpc-provider';
+import { SEAPORT_IFACE } from '@/abis/seaport';
+import { MEMES_CONTRACT, ROYALTIES_ADDRESS } from '@/constants';
 import { findTransactionValues } from '@/transaction_values';
 import { ethers } from 'ethers';
 
@@ -164,7 +166,7 @@ describe('findTransactionValues for a Seaport bulk buy', () => {
     expect(total).toBeCloseTo(sent, 6);
   });
 
-  it('keeps royalties from each listing', async () => {
+  it('keeps the royalties of each listing (unchanged by the fix)', async () => {
     const results = await findTransactionValues(rowsFromReceipt());
 
     const royaltiesByToken = new Map(
@@ -173,5 +175,172 @@ describe('findTransactionValues for a Seaport bulk buy', () => {
     expect(royaltiesByToken.get(61)).toBeCloseTo(0.0029325, 9);
     expect(royaltiesByToken.get(74)).toBeCloseTo(0.00483, 9);
     expect(royaltiesByToken.get(48)).toBe(0);
+  });
+});
+
+const SEAPORT = '0x0000000000000068f116a894984e2db1123eb395';
+const BUYER = '0x00000000000000000000000000000000000000b0';
+const SELLER_1 = '0x00000000000000000000000000000000000000a1';
+const SELLER_2 = '0x00000000000000000000000000000000000000a2';
+const SELLER_3 = '0x00000000000000000000000000000000000000a3';
+const SYNTHETIC_HASH = `0x${'5'.repeat(64)}`;
+
+const eth = (amount: string) => ethers.parseEther(amount);
+const native = (amount: string, recipient: string) => ({
+  itemType: 0,
+  token: ethers.ZeroAddress,
+  identifier: BigInt(0),
+  amount: eth(amount),
+  recipient
+});
+const memesCard = (tokenId: number) => ({
+  itemType: 3,
+  token: MEMES_CONTRACT,
+  identifier: BigInt(tokenId),
+  amount: BigInt(1)
+});
+
+function seaportLog(name: 'OrderFulfilled' | 'OrdersMatched', args: unknown[]) {
+  const encoded = SEAPORT_IFACE.encodeEventLog(
+    SEAPORT_IFACE.getEvent(name)!,
+    args
+  );
+  return { address: SEAPORT, topics: encoded.topics, data: encoded.data };
+}
+
+function listingLog(
+  orderHash: string,
+  seller: string,
+  tokenId: number,
+  price: string,
+  royalty: string
+) {
+  return seaportLog('OrderFulfilled', [
+    orderHash,
+    seller,
+    ethers.ZeroAddress,
+    BUYER,
+    [memesCard(tokenId)],
+    [
+      native((Number(price) - Number(royalty)).toFixed(6), seller),
+      native(royalty, ROYALTIES_ADDRESS)
+    ]
+  ]);
+}
+
+function transferLog(seller: string, tokenId: number) {
+  const encoded = TRANSFER_SINGLE.encodeEventLog(
+    TRANSFER_SINGLE.getEvent('TransferSingle')!,
+    [SEAPORT, seller, BUYER, BigInt(tokenId), BigInt(1)]
+  );
+  return {
+    address: MEMES_CONTRACT,
+    topics: encoded.topics,
+    data: encoded.data
+  };
+}
+
+function syntheticRow(seller: string, tokenId: number): Transaction {
+  return {
+    ...rowsFromReceipt()[0],
+    transaction: SYNTHETIC_HASH,
+    from_address: seller,
+    to_address: BUYER,
+    contract: MEMES_CONTRACT,
+    token_id: tokenId,
+    token_count: 1
+  };
+}
+
+function mockSweep(
+  listings: Array<[string, string, number, string, string]>,
+  paid: string
+) {
+  const buyerHash = `0x${'b'.repeat(64)}`;
+  const logs = [
+    ...listings.map(([hash, seller, tokenId, price, royalty]) =>
+      listingLog(hash, seller, tokenId, price, royalty)
+    ),
+    seaportLog('OrderFulfilled', [
+      buyerHash,
+      BUYER,
+      ethers.ZeroAddress,
+      BUYER,
+      [
+        {
+          itemType: 0,
+          token: ethers.ZeroAddress,
+          identifier: BigInt(0),
+          amount: eth(paid)
+        }
+      ],
+      listings.map(([, , tokenId]) => ({
+        ...memesCard(tokenId),
+        recipient: BUYER
+      }))
+    ]),
+    seaportLog('OrdersMatched', [[...listings.map(([h]) => h), buyerHash]]),
+    ...listings.map(([, seller, tokenId]) => transferLog(seller, tokenId))
+  ];
+  jest.mocked(getRpcProvider).mockReturnValue({
+    getTransaction: jest.fn().mockResolvedValue({
+      hash: SYNTHETIC_HASH,
+      from: BUYER,
+      value: eth(paid),
+      gasPrice: BigInt(0)
+    }),
+    getTransactionReceipt: jest.fn().mockResolvedValue({
+      gasUsed: BigInt(0),
+      logs
+    })
+  } as unknown as ReturnType<typeof getRpcProvider>);
+  jest.mocked(getClosestEthUsdPrice).mockResolvedValue(1);
+}
+
+describe('findTransactionValues for one card bought from several sellers', () => {
+  it('prices each copy at its own listing, royalties included', async () => {
+    mockSweep(
+      [
+        [`0x${'1'.repeat(64)}`, SELLER_1, 48, '0.1', '0.01'],
+        [`0x${'2'.repeat(64)}`, SELLER_2, 48, '0.2', '0.02'],
+        [`0x${'3'.repeat(64)}`, SELLER_3, 48, '0.3', '0.03']
+      ],
+      '0.6'
+    );
+
+    const results = await findTransactionValues([
+      syntheticRow(SELLER_1, 48),
+      syntheticRow(SELLER_2, 48),
+      syntheticRow(SELLER_3, 48)
+    ]);
+
+    expect(results.map((r) => [r.value, r.royalties])).toEqual([
+      [0.1, 0.01],
+      [0.2, 0.02],
+      [0.3, 0.03]
+    ]);
+  });
+
+  it('prices the same card inside a mixed sweep per seller', async () => {
+    mockSweep(
+      [
+        [`0x${'1'.repeat(64)}`, SELLER_1, 48, '0.1', '0.01'],
+        [`0x${'2'.repeat(64)}`, SELLER_2, 48, '0.2', '0.02'],
+        [`0x${'3'.repeat(64)}`, SELLER_3, 86, '0.05', '0.005']
+      ],
+      '0.35'
+    );
+
+    const results = await findTransactionValues([
+      syntheticRow(SELLER_1, 48),
+      syntheticRow(SELLER_2, 48),
+      syntheticRow(SELLER_3, 86)
+    ]);
+
+    expect(results.map((r) => [r.value, r.royalties])).toEqual([
+      [0.1, 0.01],
+      [0.2, 0.02],
+      [0.05, 0.005]
+    ]);
   });
 });

@@ -1,115 +1,216 @@
 import {
-  SeaportMatchedOrder,
-  selectMatchedOrdersPricingToken
+  mergeMatchedOrdersForToken,
+  SeaportMatchedOrder
 } from '@/seaport-matched-orders';
-import fc from 'fast-check';
 
 const CONTRACT = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
-const isToken48 = (item: { contract: string; tokenId: string }) =>
-  item.contract === CONTRACT && item.tokenId === '48';
-const nft = (tokenId: number) => ({
+const BUYER = '0x00000000000000000000000000000000000000b0';
+const BUYER_2 = '0x00000000000000000000000000000000000000b2';
+const SELLER_1 = '0x00000000000000000000000000000000000000a1';
+const SELLER_2 = '0x00000000000000000000000000000000000000a2';
+const SELLER_3 = '0x00000000000000000000000000000000000000a3';
+const ROYALTIES = '0x00000000000000000000000000000000000000c0';
+const MARKET_FEE = '0x00000000000000000000000000000000000000d0';
+
+// Amounts in thousandths of an ETH keep the examples readable.
+const milli = (n: number) => BigInt(n);
+
+type Split = { amount: bigint; recipient: string };
+type Order = SeaportMatchedOrder & {
+  name: string;
+  currencySplits: Split[];
+};
+
+const card = (tokenId: number, amount = 1) => ({
   contract: CONTRACT,
-  tokenId: `${tokenId}`
+  tokenId: `${tokenId}`,
+  amount: BigInt(amount)
 });
 
-function order(
+function listing(
   name: string,
-  offerTokens: number[],
-  considerationTokens: number[],
-  offerCurrency: bigint,
-  considerationCurrency: bigint
-): SeaportMatchedOrder & { name: string } {
+  seller: string,
+  cards: number[],
+  price: number,
+  royalty = 0
+): Order {
+  const splits: Split[] = [
+    { amount: milli(price - royalty), recipient: seller }
+  ];
+  if (royalty) splits.push({ amount: milli(royalty), recipient: ROYALTIES });
   return {
     name,
-    offerNfts: offerTokens.map(nft),
-    considerationNfts: considerationTokens.map(nft),
-    offerCurrencyTotal: offerCurrency,
-    considerationCurrencyTotal: considerationCurrency
+    offerer: seller,
+    offerNfts: cards.map((id) => card(id)),
+    considerationNfts: [],
+    currencySplits: splits,
+    currency: { itemType: 0, token: '0x' },
+    offerCurrencyTotal: BigInt(0),
+    considerationCurrencyTotal: milli(price)
   };
 }
 
-const names = (orders: Array<{ name: string }>) => orders.map((o) => o.name);
+function buyerOrder(
+  name: string,
+  buyer: string,
+  cards: number[],
+  paid: number,
+  fees: Split[] = []
+): Order {
+  return {
+    name,
+    offerer: buyer,
+    offerNfts: [],
+    considerationNfts: cards.map((id) => card(id)),
+    currencySplits: fees,
+    currency: { itemType: 1, token: '0xweth' },
+    offerCurrencyTotal: milli(paid),
+    considerationCurrencyTotal: fees.reduce((a, f) => a + f.amount, BigInt(0))
+  };
+}
 
-describe('selectMatchedOrdersPricingToken', () => {
-  it('leaves out the buyer order of a bulk buy', () => {
-    const listing = order('listing', [48], [], BigInt(0), BigInt(399));
-    const buyerOrder = order(
-      'buyer',
-      [],
-      [48, 86, 62],
-      BigInt(28771),
-      BigInt(0)
-    );
+function price(
+  chosen: Order,
+  orders: Order[],
+  tokenId: number,
+  from: string,
+  to: string
+) {
+  const merged = mergeMatchedOrdersForToken({
+    chosen,
+    orders,
+    isThisToken: (i) => i.contract === CONTRACT && i.tokenId === `${tokenId}`,
+    parties: [from, to]
+  });
+  const value =
+    merged.offerCurrencyTotal > merged.considerationCurrencyTotal
+      ? merged.offerCurrencyTotal
+      : merged.considerationCurrencyTotal;
+  const royalties = merged.currencySplits
+    .filter((s) => s.recipient === ROYALTIES)
+    .reduce((a, s) => a + s.amount, BigInt(0));
+  return { value: Number(value), royalties: Number(royalties) };
+}
 
-    expect(
-      names(selectMatchedOrdersPricingToken([listing, buyerOrder], isToken48))
-    ).toEqual(['listing']);
+describe('mergeMatchedOrdersForToken', () => {
+  it('prices a card of a mixed bulk buy at its own listing', () => {
+    const a = listing('a', SELLER_1, [48], 100, 10);
+    const b = listing('b', SELLER_2, [86], 200);
+    const buy = buyerOrder('buy', BUYER, [48, 86], 300);
+
+    expect(price(a, [a, buy], 48, SELLER_1, BUYER)).toEqual({
+      value: 100,
+      royalties: 10
+    });
+    expect(price(b, [b, buy], 86, SELLER_2, BUYER)).toEqual({
+      value: 200,
+      royalties: 0
+    });
   });
 
-  it('keeps both sides of a one-card match', () => {
-    const listing = order('listing', [48], [], BigInt(0), BigInt(99));
-    const buyerOrder = order('buyer', [], [48], BigInt(100), BigInt(0));
+  it('prices the same card bought from several sellers in a mixed sweep per seller', () => {
+    const a = listing('a', SELLER_1, [48], 100, 10);
+    const b = listing('b', SELLER_2, [48], 200, 20);
+    const c = listing('c', SELLER_3, [86], 50);
+    const buy = buyerOrder('buy', BUYER, [48, 48, 86], 350);
+    const ordersFor48 = [a, b, buy];
 
-    expect(
-      names(selectMatchedOrdersPricingToken([listing, buyerOrder], isToken48))
-    ).toEqual(['listing', 'buyer']);
+    expect(price(a, ordersFor48, 48, SELLER_1, BUYER)).toEqual({
+      value: 100,
+      royalties: 10
+    });
+    expect(price(b, ordersFor48, 48, SELLER_2, BUYER)).toEqual({
+      value: 200,
+      royalties: 20
+    });
+    expect(price(c, [c, buy], 86, SELLER_3, BUYER).value).toBe(50);
   });
 
-  it('keeps every order when no single-card order carries currency', () => {
-    const bundle = order('bundle', [48, 49], [], BigInt(0), BigInt(200));
-    const buyerOrder = order('buyer', [], [48, 49], BigInt(200), BigInt(0));
+  it('prices copies of one card bought from several sellers per seller', () => {
+    const a = listing('a', SELLER_1, [48], 100, 10);
+    const b = listing('b', SELLER_2, [48], 200, 20);
+    const c = listing('c', SELLER_3, [48], 300, 30);
+    const buy = buyerOrder('buy', BUYER, [48, 48, 48], 600);
+    const orders = [a, b, c, buy];
 
-    expect(
-      names(selectMatchedOrdersPricingToken([bundle, buyerOrder], isToken48))
-    ).toEqual(['bundle', 'buyer']);
+    expect(price(a, orders, 48, SELLER_1, BUYER)).toEqual({
+      value: 100,
+      royalties: 10
+    });
+    expect(price(b, orders, 48, SELLER_2, BUYER)).toEqual({
+      value: 200,
+      royalties: 20
+    });
+    expect(price(c, orders, 48, SELLER_3, BUYER)).toEqual({
+      value: 300,
+      royalties: 30
+    });
   });
 
-  it('never returns a multi-card order next to a priced single-card order', () => {
-    fc.assert(
-      fc.property(
-        fc.array(
-          fc.record({
-            offer: fc.array(fc.constantFrom(48, 49, 50), { maxLength: 3 }),
-            consideration: fc.array(fc.constantFrom(48, 49, 50), {
-              maxLength: 3
-            }),
-            offerCurrency: fc.bigInt({ min: BigInt(0), max: BigInt(10) }),
-            considerationCurrency: fc.bigInt({
-              min: BigInt(0),
-              max: BigInt(10)
-            })
-          }),
-          { maxLength: 6 }
-        ),
-        (specs) => {
-          const orders = specs.map((s, i) =>
-            order(
-              `o${i}`,
-              s.offer,
-              s.consideration,
-              s.offerCurrency,
-              s.considerationCurrency
-            )
-          );
-          const selected = selectMatchedOrdersPricingToken(orders, isToken48);
-          const singleTokenPriced = orders.some(
-            (o) =>
-              [...o.offerNfts, ...o.considerationNfts].length > 0 &&
-              [...o.offerNfts, ...o.considerationNfts].every(isToken48) &&
-              (o.offerCurrencyTotal > BigInt(0) ||
-                o.considerationCurrencyTotal > BigInt(0))
-          );
-          if (singleTokenPriced) {
-            expect(
-              selected.every((o) =>
-                [...o.offerNfts, ...o.considerationNfts].every(isToken48)
-              )
-            ).toBe(true);
-          } else {
-            expect(selected).toEqual(orders);
-          }
-        }
-      )
-    );
+  it('prices a one-card match at what the buyer paid', () => {
+    const a = listing('a', SELLER_1, [48], 99);
+    const buy = buyerOrder('buy', BUYER, [48], 100);
+
+    expect(price(a, [a, buy], 48, SELLER_1, BUYER).value).toBe(100);
+  });
+
+  it('prices an accepted bid at the gross bid, with its royalties', () => {
+    const bid = buyerOrder('bid', BUYER, [48], 1000, [
+      { amount: milli(25), recipient: MARKET_FEE },
+      { amount: milli(50), recipient: ROYALTIES }
+    ]);
+    const accept = listing('accept', SELLER_1, [48], 925);
+
+    expect(price(accept, [accept, bid], 48, SELLER_1, BUYER)).toEqual({
+      value: 1000,
+      royalties: 50
+    });
+  });
+
+  it('prices several bids accepted at once per bid', () => {
+    const accept = listing('accept', SELLER_1, [48, 49], 1350);
+    const bid1 = buyerOrder('bid1', BUYER, [48], 1000, [
+      { amount: milli(50), recipient: ROYALTIES }
+    ]);
+    const bid2 = buyerOrder('bid2', BUYER_2, [49], 500, [
+      { amount: milli(25), recipient: ROYALTIES }
+    ]);
+
+    expect(price(accept, [accept, bid1], 48, SELLER_1, BUYER)).toEqual({
+      value: 1000,
+      royalties: 50
+    });
+    expect(price(accept, [accept, bid2], 49, SELLER_1, BUYER_2)).toEqual({
+      value: 500,
+      royalties: 25
+    });
+  });
+
+  it('splits a bundle listing inside a sweep across the bundle only', () => {
+    const bundle = listing('bundle', SELLER_1, [48, 49], 300, 30);
+    const other = listing('other', SELLER_2, [86], 200);
+    const buy = buyerOrder('buy', BUYER, [48, 49, 86], 500);
+
+    expect(price(bundle, [bundle, buy], 48, SELLER_1, BUYER)).toEqual({
+      value: 150,
+      royalties: 15
+    });
+    expect(price(other, [other, buy], 86, SELLER_2, BUYER).value).toBe(200);
+  });
+
+  it('keeps only this card in the merged items', () => {
+    const bundle = listing('bundle', SELLER_1, [48, 49], 300);
+    const buy = buyerOrder('buy', BUYER, [48, 49], 300);
+
+    const merged = mergeMatchedOrdersForToken({
+      chosen: bundle,
+      orders: [bundle, buy],
+      isThisToken: (i) => i.tokenId === '48',
+      parties: [SELLER_1, BUYER]
+    });
+
+    expect(
+      [...merged.offerNfts, ...merged.considerationNfts].map((i) => i.tokenId)
+    ).toEqual(['48']);
   });
 });

@@ -1,5 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
-import { selectMatchedOrdersPricingToken } from '@/seaport-matched-orders';
+import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import { equalIgnoreCase } from '@/strings';
 import { ethers } from 'ethers';
 
@@ -251,24 +251,18 @@ function attributeSeaportTransferPrice({
         relevantSiblings.push(chosen);
       }
 
-      mergedCurrencySplits = [];
-      mergedOfferNfts = [];
-      mergedConsiderationNfts = [];
-      mergedCurrency = chosen.currency;
-      mergedOfferCurrencyTotal = BigInt(0);
-      mergedConsiderationCurrencyTotal = BigInt(0);
-
-      for (const sibling of selectMatchedOrdersPricingToken(
-        relevantSiblings,
-        tokenMatch
-      )) {
-        mergedOfferNfts.push(...sibling.offerNfts);
-        mergedConsiderationNfts.push(...sibling.considerationNfts);
-        mergedCurrency ??= sibling.currency;
-        mergedCurrencySplits.push(...sibling.currencySplits);
-        mergedOfferCurrencyTotal += sibling.offerCurrencyTotal;
-        mergedConsiderationCurrencyTotal += sibling.considerationCurrencyTotal;
-      }
+      const merged = mergeMatchedOrdersForToken({
+        chosen,
+        orders: relevantSiblings,
+        isThisToken: tokenMatch,
+        parties: [row.fromAddress, row.toAddress]
+      });
+      mergedCurrencySplits = merged.currencySplits;
+      mergedOfferNfts = merged.offerNfts;
+      mergedConsiderationNfts = merged.considerationNfts;
+      mergedCurrency = merged.currency;
+      mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
+      mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
       matchedGroupDistinctTokenCount = siblingDistinctTokens.size;
       break;
     }
