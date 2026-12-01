@@ -8,11 +8,7 @@ import {
   needsAuthenticatedUser
 } from '../auth/auth';
 import * as Joi from 'joi';
-import {
-  getAcceptedMediaOrigins,
-  getUserMediaOrigin,
-  PROFILE_HANDLE_REGEX
-} from '@/constants';
+import { PROFILE_HANDLE_REGEX } from '@/constants';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { BadRequestException, NotFoundException } from '../../../exceptions';
 import { initMulterSingleMiddleware } from '../multer-middleware';
@@ -52,6 +48,12 @@ import {
   identityReadsFromChain
 } from '@/identity-chain-mirror/chain-identity-reads';
 import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
+import {
+  checkProfileBannerPair,
+  ProfileBanner1Schema,
+  ProfileBanner2Schema,
+  ProfileWebsiteSchema
+} from '@/api/profiles/profile-write.schemas';
 
 const router = asyncRouter();
 
@@ -334,9 +336,6 @@ router.delete(
   }
 );
 
-const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
-const BANNER_IMAGE_EXTENSION_REGEX = /\.(png|jpeg|jpg|gif|webp)$/i;
-
 const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateProfileRequest> =
   Joi.object({
     handle: Joi.string()
@@ -347,75 +346,15 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
       .messages({
         'string.pattern.base': `Invalid username. Use 3-15 letters, numbers, or underscores.`
       }),
-    banner_1: Joi.string()
-      .optional()
-      .allow(null)
-      .custom((value, helpers) => {
-        if (value === null || value === undefined) {
-          return value;
-        }
-        if (HEX_COLOR_REGEX.test(value)) {
-          return value;
-        }
-        if (
-          getAcceptedMediaOrigins().some((origin) =>
-            value.startsWith(`${origin}/`)
-          )
-        ) {
-          if (!BANNER_IMAGE_EXTENSION_REGEX.test(value)) {
-            return helpers.message({
-              custom: `Banner URL must end with .png, .jpeg, .jpg, webp, or .gif`
-            });
-          }
-          return value;
-        }
-        return helpers.message({
-          custom: `Banner must be either a hex color code (e.g., #0f3BAc) or an image URL starting with ${getUserMediaOrigin()}/`
-        });
-      }),
-    banner_2: Joi.string().optional().allow(null),
-    website: Joi.string().uri().optional().messages({
-      'string.uri': `Please enter a valid website link, starting with 'http://' or 'https://'.`
-    }),
+    banner_1: ProfileBanner1Schema,
+    banner_2: ProfileBanner2Schema,
+    website: ProfileWebsiteSchema,
     classification: Joi.string()
       .valid(...Object.values(ApiProfileClassification))
       .required(),
     sub_classification: Joi.string().optional().allow(null).default(null),
     pfp_url: ProfilePictureUrlSchema.optional().allow(null).default(null)
-  }).custom((value, helpers) => {
-    const { banner_1, banner_2 } = value;
-
-    if (banner_1 === null || banner_1 === undefined) {
-      if (banner_2 !== null && banner_2 !== undefined) {
-        return helpers.message({
-          custom: `Banner 2 must be null or missing when banner 1 is not set`
-        });
-      }
-      return value;
-    }
-
-    if (HEX_COLOR_REGEX.test(banner_1)) {
-      if (banner_2 === null || banner_2 === undefined) {
-        return helpers.message({
-          custom: `Banner 2 is required when banner 1 is a hex color`
-        });
-      }
-      if (!HEX_COLOR_REGEX.test(banner_2)) {
-        return helpers.message({
-          custom: `Banner 2 must be a valid hex color code (e.g., #0f3BAc) when banner 1 is a hex color`
-        });
-      }
-      return value;
-    }
-
-    if (banner_2 !== null && banner_2 !== undefined) {
-      return helpers.message({
-        custom: `Banner 2 must be null or missing when banner 1 is a URL`
-      });
-    }
-
-    return value;
-  });
+  }).custom(checkProfileBannerPair);
 
 interface ApiUploadProfilePictureRequest {
   readonly meme?: number;

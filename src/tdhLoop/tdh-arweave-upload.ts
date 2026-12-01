@@ -21,6 +21,8 @@ const FATAL_CHUNK_ERRORS = new Set([
 
 type UploadLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
 type UploadResult = { url: string; transactionId: string };
+/** Runs once the transaction is signed, before its header is posted. */
+type OnSigned = (transactionId: string) => Promise<void>;
 type Operation = {
   path: string;
   method: 'GET' | 'POST';
@@ -115,7 +117,11 @@ class UploadSession {
 
   constructor(private readonly logger: UploadLogger) {}
 
-  async upload(csv: string, key: JWKInterface): Promise<UploadResult> {
+  async upload(
+    csv: string,
+    key: JWKInterface,
+    onSigned?: OnSigned
+  ): Promise<UploadResult> {
     const deadline = setTimeout(
       () =>
         this.stop(
@@ -126,7 +132,7 @@ class UploadSession {
       UPLOAD_TIMEOUT_MS
     );
     try {
-      return await this.publish(Buffer.from(csv), key);
+      return await this.publish(Buffer.from(csv), key, onSigned);
     } catch (error) {
       const failure =
         this.stopped ??
@@ -145,7 +151,8 @@ class UploadSession {
 
   private async publish(
     data: Buffer,
-    key: JWKInterface
+    key: JWKInterface,
+    onSigned?: OnSigned
   ): Promise<UploadResult> {
     const [anchor, reward] = await Promise.all([
       this.request({
@@ -176,6 +183,11 @@ class UploadSession {
     this.signedHeader = JSON.stringify(
       new Transaction({ ...transaction, data: new Uint8Array(0) }).toJSON()
     );
+    // Known before anything is posted, so a run killed later leaves the id
+    // to check on a gateway.
+    this.logger.info(`[ARWEAVE TX SIGNED] [TX ${transaction.id}]`);
+    await onSigned?.(transaction.id);
+    this.throwIfStopped();
     // Failover always resubmits the same signed header and immutable chunks.
     await this.request({
       path: 'tx',
@@ -354,7 +366,8 @@ class UploadSession {
 export async function uploadTdhCsvToArweave(
   csv: string,
   key: JWKInterface,
-  logger: UploadLogger
+  logger: UploadLogger,
+  onSigned?: OnSigned
 ): Promise<UploadResult> {
-  return new UploadSession(logger).upload(csv, key);
+  return new UploadSession(logger).upload(csv, key, onSigned);
 }

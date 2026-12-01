@@ -91,6 +91,8 @@ export const IDENTITY_CHAIN_FOUNDER_WAITS_TABLE =
   'identity_chain_founder_waits';
 export const TEAM_TABLE = 'team';
 export const DISTRIBUTION_TABLE = 'distribution';
+export const DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE =
+  'distribution_github_publications';
 export const DISTRIBUTION_PHOTO_TABLE = 'distribution_photo';
 export const DISTRIBUTION_NORMALIZED_TABLE = 'distribution_normalized';
 export const MINTING_MERKLE_ROOTS_TABLE = 'minting_merkle_roots';

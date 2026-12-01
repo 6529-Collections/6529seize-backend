@@ -4789,6 +4789,7 @@ describe('IdentityChainMirror', () => {
 
   it("writes an identity whose document has values 6529.io can't hold, naming them", async () => {
     const { mirror, db, chain, alice, gateway } = world();
+    chain.importDone = 10;
     chain.identities.set(alice.principalId, {
       ...alice,
       profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
@@ -4810,6 +4811,220 @@ describe('IdentityChainMirror', () => {
     ]);
     expect(db.profiles.get(ALICE_PROFILE)?.website).toBe('https://example.com');
     expect(db.profiles.get(ALICE_PROFILE)?.classification).toBeNull();
+  });
+
+  it('writes the same rows for the same document every time, without the values the API refuses', async () => {
+    const doc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          avatar: 'https://example.com/pfp.png',
+          banner1: '#112233',
+          banner2: '#445566',
+          website: 'https://example.com',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'alice',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.1': 'https://x.com/alice'
+        }
+      })
+    );
+    const runOnce = async () => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.importDone = 10;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(doc as never);
+      const statements: IdentityPlan['statements'][] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            statements.push(plan.statements);
+          }
+          return apply(plan);
+        });
+      const report = await mirror.run({ budgetMs: 60_000 });
+      return {
+        failed: report.failed,
+        docProblems: report.docProblems,
+        profile: db.profiles.get(ALICE_PROFILE),
+        rows: Array.from(db.rows.values()),
+        statements
+      };
+    };
+    const first = await runOnce();
+    expect(first.failed).toEqual([]);
+    expect(first.profile).toMatchObject({
+      pfp_url: null,
+      banner_1: '#112233',
+      banner_2: '#445566',
+      website: 'https://example.com'
+    });
+    expect(first.statements).toEqual([
+      [
+        {
+          group: 'SOCIAL_MEDIA_ACCOUNT',
+          type: 'X',
+          value: 'https://x.com/alice',
+          comment: null
+        }
+      ]
+    ]);
+    expect(first.docProblems).toEqual([
+      expect.stringContaining('avatar'),
+      expect.stringContaining('statement.SOCIAL_MEDIA_ACCOUNT.X.0')
+    ]);
+    expect(await runOnce()).toEqual(first);
+  });
+
+  it("gives the import's documents the safety checks only, and later ones the statements' FORMAT checks too", async () => {
+    // 6529.io's stored values: a three-digit colour and a statement type
+    // today's checks don't offer, beside a script website.
+    const doc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          banner1: '#123',
+          website: 'javascript:alert(1)',
+          'statement.CONTACT.FAX.0': '+1 555 0100',
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'https://x.com/alice'
+        }
+      })
+    );
+    const runAt = async (
+      version: number | string,
+      updatedHeight: number,
+      heights: { start: number | null; done: unknown } = {
+        start: 1,
+        done: 60
+      }
+    ) => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.importStart = heights.start;
+      chain.importDone = heights.done as number | null;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version, docCid: 'b-doc', updatedHeight } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(doc as never);
+      const statements: IdentityPlan['statements'][] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            statements.push(plan.statements);
+          }
+          return apply(plan);
+        });
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.failed).toEqual([]);
+      return {
+        docProblems: report.docProblems,
+        profile: db.profiles.get(ALICE_PROFILE),
+        statements
+      };
+    };
+    const types = (it: { statements: IdentityPlan['statements'][] }) =>
+      it.statements.flatMap((list) => (list ?? []).map((s) => s.type));
+
+    // Version 1, written while the import ran: the import's.
+    const imported = await runAt(1, 50);
+    expect(imported.profile).toMatchObject({ banner_1: '#123', website: null });
+    expect(types(imported)).toEqual(['FAX', 'X']);
+    expect(imported.docProblems).toEqual([expect.stringContaining('website')]);
+    expect(await runAt(1, 50)).toEqual(imported);
+    // The same with the start height left out (a gateway may), or with the
+    // version written as the string "1".
+    expect(await runAt(1, 50, { start: null, done: 60 })).toEqual(imported);
+    expect(await runAt('1', 50)).toEqual(imported);
+
+    // A later version, or one written after the import: the statements get
+    // the FORMAT checks too; a safe banner is kept whatever its form.
+    for (const [version, height] of [
+      [2, 70],
+      [1, 70]
+    ]) {
+      const edit = await runAt(version, height);
+      expect(edit.profile).toMatchObject({ banner_1: '#123', website: null });
+      expect(types(edit)).toEqual(['X']);
+      expect(edit.docProblems).toEqual([
+        expect.stringContaining('website'),
+        expect.stringContaining('statement.CONTACT.FAX.0')
+      ]);
+      expect(await runAt(version, height)).toEqual(edit);
+    }
+
+    // With the done height unknown, no document is applied: the profile
+    // keeps what it had, and the run says so once.
+    // So with one that isn't a whole height: text, "", a negative number
+    // or a float is unknown too, never a height every document is above.
+    const seeded = world().db.profiles.get(ALICE_PROFILE);
+    for (const done of [null, 'sixty', '', -1, 60.5, Number.NaN]) {
+      const held = await runAt(1, 50, { start: 1, done });
+      expect(held.profile?.banner_1).toBe(seeded?.banner_1 ?? null);
+      expect(held.profile?.website).toBe(seeded?.website ?? null);
+      expect(held.profile?.banner_1).not.toBe('#123');
+      expect(held.statements).toEqual([null]);
+      expect(held.docProblems).toEqual([
+        expect.stringContaining("the import's done height is unknown")
+      ]);
+    }
+    // Its digits are a height.
+    expect(await runAt(1, 50, { start: 1, done: '60' })).toEqual(imported);
+  });
+
+  it('keeps a long bio its column holds, and counts and logs one over it', async () => {
+    const runWithBio = async (bio: string) => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.importDone = 10;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version: 2, docCid: 'b-doc', updatedHeight: 50 } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(
+        Buffer.from(JSON.stringify({ fields: { bio } })) as never
+      );
+      const bios: string[] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            (plan.statements ?? [])
+              .filter((it) => it.type === 'BIO')
+              .forEach((it) => bios.push(it.value));
+          }
+          return apply(plan);
+        });
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      try {
+        const report = await mirror.run({ budgetMs: 60_000 });
+        const logged = warn.mock.calls
+          .map((it) => String(it[0]))
+          .filter((it) => it.includes('[PROFILE BIO LEFT OUT]'));
+        return { report, bios, logged };
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    const kept = await runWithBio('b'.repeat(2_000));
+    expect(kept.report.failed).toEqual([]);
+    expect(kept.bios).toEqual(['b'.repeat(2_000)]);
+    expect(kept.report.biosTooLong).toBe(0);
+    expect(kept.report.docProblems).toEqual([]);
+    expect(kept.logged).toEqual([]);
+
+    const long = await runWithBio('b'.repeat(16_001));
+    expect(long.report.failed).toEqual([]);
+    expect(long.bios).toEqual([]);
+    expect(long.report.biosTooLong).toBe(1);
+    expect(long.report.docProblems).toEqual([
+      expect.stringContaining('bio: 16001 characters, over 16000')
+    ]);
+    expect(long.logged).toEqual([
+      expect.stringContaining('OVER 16000 CHARACTERS')
+    ]);
   });
 
   it('tries again the keys behind ones that keep failing', async () => {

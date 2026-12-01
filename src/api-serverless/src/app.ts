@@ -73,7 +73,7 @@ import * as Sentry from '@sentry/serverless';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
-import { sendApiError, toApiCompliantError } from '@/api/api-error-middleware';
+import { customErrorMiddleware } from '@/api/api-error-middleware';
 import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
@@ -94,6 +94,7 @@ import {
   WebSocketControlOperation
 } from '@/api/ws/ws-control-failure';
 import * as crypto from 'node:crypto';
+import { apiPasswords, matchesApiPassword } from './api-password';
 import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import * as process from 'process';
 import * as SwaggerUI from 'swagger-ui-express';
@@ -499,19 +500,6 @@ async function postSentryAlertDrop({
   }
 }
 
-function customErrorMiddleware() {
-  return (err: Error, _: Request, res: Response, next: NextFunction) => {
-    const apiError = toApiCompliantError(err);
-    if (apiError) {
-      sendApiError(apiError, res);
-      next();
-    } else {
-      res.status(500).send({ error: 'Something went wrong...' });
-      next(err);
-    }
-  };
-}
-
 function sentryFlusherMiddleware() {
   return (err: Error, req: Request, res: Response, next: NextFunction) => {
     Sentry.flush(Time.seconds(2).toMillis()).then(() => {
@@ -640,9 +628,7 @@ function wireApp() {
   // client-supplied X-Forwarded-* headers are never trusted.
   app.disable('trust proxy');
 
-  const pass = process.env.API_PASSWORD
-    ? process.env.API_PASSWORD.split(',')
-    : [];
+  const configuredPasswords = apiPasswords(process.env.API_PASSWORD);
 
   const requireLogin = async (req: any, res: any, next: any) => {
     if (req.method == 'OPTIONS') {
@@ -652,7 +638,7 @@ function wireApp() {
       process.env.ACTIVATE_API_PASSWORD === 'true'
     ) {
       const auth = req.headers['x-6529-auth'];
-      if (!auth || !pass.includes(auth)) {
+      if (!matchesApiPassword(auth, configuredPasswords)) {
         logger.info(`Unauthorized request for ${req.path}`);
         return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
       } else {

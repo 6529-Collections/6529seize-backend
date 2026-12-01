@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { sqlExecutor } from '../../sql-executor';
 import * as mysql from 'mysql';
 import { resetTestDatabase } from '@/tests/_setup/testDatabase';
+import { profileDatabasePhase } from '@/tests/_setup/test-profiling';
 
 export interface Seed {
   table: string;
@@ -77,13 +78,19 @@ export function describeWithSeed(
     beforeEach(async () => {
       await lifecycle?.beforeSeed();
       await resetTestDatabase();
-      await sqlExecutor.executeNativeQueriesInTransaction(async (tx) => {
-        for (const { table, rows } of seedArr) {
-          for (const row of rows) {
-            await executeNativeQuery(tx.connection, buildInsertSql(table, row));
+      await profileDatabasePhase('databaseSeed', () =>
+        sqlExecutor.executeNativeQueriesInTransaction(async (tx) => {
+          for (const { table, rows } of seedArr) {
+            for (const row of rows) {
+              // Preserve fixture order on the single transaction connection.
+              await /* NOSONAR -- Required seed order. */ executeNativeQuery(
+                tx.connection,
+                buildInsertSql(table, row)
+              );
+            }
           }
-        }
-      });
+        })
+      );
     });
 
     body();

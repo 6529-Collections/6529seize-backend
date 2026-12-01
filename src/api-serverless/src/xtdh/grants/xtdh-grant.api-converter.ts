@@ -11,6 +11,7 @@ import { enums } from '../../../../enums';
 import { RequestContext } from '../../../../request.context';
 import { XTdhGrantSearchRequestApiModel } from './xtdh-grant-search-request.api-model';
 import { BadRequestException } from '../../../../exceptions';
+import { redactStoredText } from '../../../../provider-secret-redaction';
 import { ApiXTdhCreateGrant } from '../../generated/models/ApiXTdhCreateGrant';
 import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
 import { ApiXTdhGrantTargetChain } from '../../generated/models/ApiXTdhGrantTargetChain';
@@ -102,7 +103,8 @@ export class XTdhGrantApiConverter {
           status: model.status
         }),
         target_collection_name: model.target_collection_name,
-        error_details: model.error_details,
+        // Older rows can hold raw provider errors from collection indexing.
+        error_details: redactStoredText(model.error_details),
         created_at: model.created_at.toMillis(),
         updated_at: model.updated_at.toMillis(),
         valid_from: model.valid_from?.toMillis() ?? null,

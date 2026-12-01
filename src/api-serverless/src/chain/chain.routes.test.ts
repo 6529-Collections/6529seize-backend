@@ -10,9 +10,18 @@ const mockService = {
 };
 
 jest.mock('../auth/auth', () => ({
+  // Signed in: a request that names its wallet; any other answers 401, as
+  // the real middleware answers a request without a valid token.
   needsAuthenticatedUser:
-    () => (_req: unknown, _res: unknown, next: () => void) =>
-      next(),
+    () =>
+    (
+      req: { headers: Record<string, string | undefined> },
+      res: { status: (code: number) => { send: (body: unknown) => void } },
+      next: () => void
+    ) =>
+      req.headers['x-test-wallet']
+        ? next()
+        : res.status(401).send({ error: 'Unauthorized' }),
   getWalletOrThrow: (req: { headers: Record<string, string | undefined> }) => {
     const wallet = req.headers['x-test-wallet'];
     if (!wallet) throw new Error('Wallet not found');
@@ -29,6 +38,7 @@ import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { Wallet } from 'ethers';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import { NotFoundException } from '@/exceptions';
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import {
   PendingOperation,
@@ -335,6 +345,32 @@ describe('/chain routes', () => {
     expect((await call('GET', `/pending/${TX}`, ANCHOR)).body.status).toBe(
       'PENDING'
     );
+  });
+
+  describe('GET /chain/pending/:tx_id', () => {
+    it('asks the relay as the signed-in wallet, and answers a party its join', async () => {
+      mockService.get.mockResolvedValueOnce(op('PENDING'));
+      const answer = await call('GET', `/pending/${TX}`, JOINER);
+      expect(answer.status).toBe(200);
+      expect(answer.body.tx_id).toBe(TX);
+      expect(mockService.get).toHaveBeenCalledWith(TX, JOINER);
+    });
+
+    it('answers 404 to a wallet that is not a party, as to a join that does not exist', async () => {
+      mockService.get.mockRejectedValueOnce(
+        new NotFoundException(`No pending operation ${TX}`)
+      );
+      const answer = await call('GET', `/pending/${TX}`, STRANGER);
+      expect(answer.status).toBe(404);
+      expect(JSON.stringify(answer.body)).not.toContain(ANCHOR.slice(2));
+      expect(mockService.get).toHaveBeenCalledWith(TX, STRANGER);
+    });
+
+    it('still answers 401 without signing in, before asking the relay', async () => {
+      const answer = await call('GET', `/pending/${TX}`, '');
+      expect(answer.status).toBe(401);
+      expect(mockService.get).not.toHaveBeenCalled();
+    });
   });
 
   it('lists waiting joins with what the joining wallet signs', async () => {

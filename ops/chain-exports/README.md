@@ -9,9 +9,13 @@ a job the function knows, or it fails. Each export:
   and differ, and the server must itself be read-only (`read_only` or
   `innodb_read_only` on), so a reader endpoint that routes to the writer is
   refused;
-- reads in one `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY` with
-  the session in UTC, and records the server's clock at the snapshot
-  (`snapshot_at`);
+- reads in one `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`, sets
+  the session to UTC inside it, and records the server's clock at the
+  snapshot (`snapshot_at`). It refuses, logging the session's raw values as
+  `[READ ONLY SNAPSHOT REFUSED]`, when the reply to that SET shows no open
+  transaction, the session's time zone doesn't read `+00:00`, its isolation
+  doesn't read `REPEATABLE-READ`, or the connection changed before the first
+  read;
 - holds the snapshot to the freeze, which each job's event names in its own
   field: `frozenAt` in the profile site export, `freezeAt` in the identity
   export. It refuses a snapshot taken before the freeze or more than 90
@@ -514,10 +518,15 @@ time. The manifest and the response record the writes
     code or name only): send the switch owner this run's `prefix` and
     `manifestSha256`, and fetch fresh links by `prefix`, not `frozenAt`.
 - `endpoint` is `reader`, with `readOnly: true` and `evidence`: the export
-  read DB_HOST_READ. `evidence.transactionReadOnly` is true, and
-  `serverReadOnly` or `innodbReadOnly` is true. The reader's hostname is in
-  neither the response nor the manifest (whose `read.endpoint` is the same
-  label); it is only in the function's log, as `[READ REPLICA ...]`.
+  read DB_HOST_READ. `serverReadOnly` or `innodbReadOnly` is true.
+  `evidence.transactionReadOnly` is the session's `transaction_read_only` as
+  read inside the transaction, recorded only: the transaction is READ ONLY
+  in its own START, and that variable usually reads false. The function's
+  log has one `[READ ONLY SNAPSHOT CHECKED]` line with the session's raw
+  values (the SET's reply status, time zone, isolation, the three read-only
+  flags, the connection id). The reader's hostname is in neither the
+  response nor the manifest (whose `read.endpoint` is the same label); it is
+  only in the function's log, as `[READ REPLICA ...]`.
 - `bucketPrivacy.owner` is the function's own account.
 - `snapshotAt` and `snapshotGapMs`: the snapshot came at least 300 000 ms
   after the freeze (`snapshotGapSeconds` is the same, rounded).

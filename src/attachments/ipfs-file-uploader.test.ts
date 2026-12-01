@@ -1,5 +1,10 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import fetch from 'node-fetch';
-import { IpfsFileUploader } from '@/attachments/ipfs-file-uploader';
+import {
+  IPFS_UPLOAD_TIMEOUT_MS,
+  IpfsFileUploader
+} from '@/attachments/ipfs-file-uploader';
 
 jest.mock('node-fetch', () => jest.fn());
 
@@ -117,6 +122,94 @@ describe('IpfsFileUploader', () => {
         contentType: 'image/png'
       })
     ).rejects.toThrow('IPFS upload failed with status 503: rate limited');
+  });
+
+  it('bounds each add, response included, with a 120 second abort signal', async () => {
+    const signal = new AbortController().signal;
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(signal);
+    respond('{"Name":"","Hash":"QmRoot"}');
+    try {
+      await new IpfsFileUploader().uploadDirectory({
+        files: [
+          {
+            fileName: 'a.pdf',
+            fileBuffer: Buffer.from('pdf'),
+            contentType: 'application/pdf'
+          }
+        ]
+      });
+      expect(IPFS_UPLOAD_TIMEOUT_MS).toBe(120_000);
+      expect(timeout).toHaveBeenCalledWith(IPFS_UPLOAD_TIMEOUT_MS);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ signal })
+      );
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('aborts a response whose body stalls after its headers arrive', async () => {
+    const server = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        // Headers and a partial body, then nothing: the body never ends.
+        response.write('{"Name":"pfp.png","Hash":');
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve)
+    );
+    const { port } = server.address() as AddressInfo;
+    process.env.IPFS_API_ENDPOINT = `http://127.0.0.1:${port}`;
+    const realFetch = jest.requireActual('node-fetch');
+    fetchMock.mockImplementation(realFetch.default ?? realFetch);
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    // The 120 s timeout, shortened: the same signal reaches the body read.
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation(() => realTimeout(200));
+    try {
+      await expect(
+        new IpfsFileUploader().uploadFile({
+          fileName: 'pfp.png',
+          fileBuffer: Buffer.from('png'),
+          contentType: 'image/png'
+        })
+      ).rejects.toThrow(/abort/i);
+      expect(timeout).toHaveBeenCalledWith(IPFS_UPLOAD_TIMEOUT_MS);
+    } finally {
+      timeout.mockRestore();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }, 10_000);
+
+  it('fails a stalled add once its signal aborts', async () => {
+    const controller = new AbortController();
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(controller.signal);
+    fetchMock.mockImplementation(
+      (_url: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          );
+        })
+    );
+    try {
+      const upload = new IpfsFileUploader().uploadFile({
+        fileName: 'pfp.png',
+        fileBuffer: Buffer.from('png'),
+        contentType: 'image/png'
+      });
+      controller.abort();
+      await expect(upload).rejects.toThrow('aborted');
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('requires a configured endpoint', async () => {

@@ -5,7 +5,7 @@ import {
   NULL_ADDRESS,
   TRANSACTIONS_TABLE
 } from '@/constants';
-import { fetchMaxTransactionByBlockNumber, getDataSource } from '../db';
+import { getDataSource } from '../db';
 import { DistributionNormalized } from '../entities/IDistribution';
 import { Transaction } from '../entities/ITransaction';
 import { TransactionsProcessedDistributionBlock } from '../entities/ITransactionsProcessing';
@@ -15,6 +15,7 @@ import {
   getLastProcessingBlock,
   persistBlock
 } from './db.transactions_processing';
+import { fetchDistributionMintBound } from './distribution-mint-bound';
 
 const logger = Logger.get('TRANSACTIONS_PROCESSING_DISTRIBUTIONS');
 
@@ -23,20 +24,36 @@ export const updateDistributionMints = async (reset?: boolean) => {
     TransactionsProcessedDistributionBlock
   );
   const lastProcessingBlock = await getLastProcessingBlock(blockRepo, reset);
-  const maxBlockTransaction = await fetchMaxTransactionByBlockNumber();
-
-  if (!maxBlockTransaction) {
-    throw new Error('No max transaction block');
+  // The newest memes block (distribution-mint-bound.ts), read once: mints
+  // are counted up to it and it is recorded as the cursor, so a mint
+  // committed later above it is counted by a later run, once. The mint log's
+  // rebuilder (mint-log-rebuild.ts) counts up to the same bound.
+  const bound = await fetchDistributionMintBound(sqlExecutor);
+  if (!bound) {
+    logger.info(`[NO MEMES TRANSACTIONS TO COUNT UP TO]`);
+    return;
   }
+  if (bound.block <= Number(lastProcessingBlock)) {
+    logger.info(
+      `[NOTHING NEW] [BOUND ${bound.block}] [CURSOR ${lastProcessingBlock}]`
+    );
+    return;
+  }
+  const cursor = {
+    block: bound.block,
+    transaction_date: new Date(bound.timestamp)
+  };
 
   const transactions: Transaction[] = await sqlExecutor.execute(
-    `SELECT * FROM ${TRANSACTIONS_TABLE} 
-    WHERE block > :lastProcessingBlock 
+    `SELECT * FROM ${TRANSACTIONS_TABLE}
+    WHERE block > :lastProcessingBlock
+    AND block <= :maxBlock
     AND from_address IN (:manifold, :nullAddress)
     AND value > 0
     ORDER BY block asc;`,
     {
       lastProcessingBlock,
+      maxBlock: bound.block,
       manifold: MANIFOLD,
       nullAddress: NULL_ADDRESS
     }
@@ -44,8 +61,8 @@ export const updateDistributionMints = async (reset?: boolean) => {
 
   if (transactions.length === 0) {
     logger.info(`[NO TRANSACTIONS TO PROCESS]`);
-    await persistBlock(blockRepo, maxBlockTransaction);
-    logger.info(`[BLOCK ${maxBlockTransaction.block} PERSISTED]`);
+    await persistBlock(blockRepo, cursor);
+    logger.info(`[BLOCK ${cursor.block} PERSISTED]`);
     return;
   }
 
@@ -58,8 +75,8 @@ export const updateDistributionMints = async (reset?: boolean) => {
     blockRepo = entityManager.getRepository(
       TransactionsProcessedDistributionBlock
     );
-    await persistBlock(blockRepo, maxBlockTransaction);
-    logger.info(`[BLOCK ${maxBlockTransaction.block} PERSISTED]`);
+    await persistBlock(blockRepo, cursor);
+    logger.info(`[BLOCK ${cursor.block} PERSISTED]`);
   });
 };
 
@@ -68,12 +85,18 @@ async function processTransaction(
   entityManager: EntityManager
 ) {
   const filters = `
-    WHERE LOWER(${DISTRIBUTION_NORMALIZED_TABLE}.wallet) = LOWER("${transaction.to_address}")
-    AND LOWER(${DISTRIBUTION_NORMALIZED_TABLE}.contract) = LOWER("${transaction.contract}")
-    AND ${DISTRIBUTION_NORMALIZED_TABLE}.card_id = ${transaction.token_id}`;
+    WHERE LOWER(${DISTRIBUTION_NORMALIZED_TABLE}.wallet) = LOWER(?)
+    AND LOWER(${DISTRIBUTION_NORMALIZED_TABLE}.contract) = LOWER(?)
+    AND ${DISTRIBUTION_NORMALIZED_TABLE}.card_id = ?`;
+  const filterParams = [
+    transaction.to_address,
+    transaction.contract,
+    transaction.token_id
+  ];
 
   const distribution: DistributionNormalized[] = await entityManager.query(
-    `SELECT * FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters}`
+    `SELECT * FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters}`,
+    filterParams
   );
 
   if (distribution.length === 0) {
@@ -86,9 +109,10 @@ async function processTransaction(
     const newMinted = distribution[0].minted + transaction.token_count;
     const newTotal = newMinted + distribution[0].airdrops;
     await entityManager.query(
-      `UPDATE ${DISTRIBUTION_NORMALIZED_TABLE} 
-      SET minted = ${newMinted} , total_count = ${newTotal}
-      ${filters}`
+      `UPDATE ${DISTRIBUTION_NORMALIZED_TABLE}
+      SET minted = ?, total_count = ?
+      ${filters}`,
+      [newMinted, newTotal, ...filterParams]
     );
   }
 

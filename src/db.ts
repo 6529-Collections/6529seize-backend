@@ -377,12 +377,13 @@ async function execNativeTransactionally<T>(
     return result;
   }
   const queryRunner = AppDataSource.createQueryRunner();
-  await queryRunner.connect();
-  await queryRunner.startTransaction(options?.isolationLevel);
-  openAfterCommitScope(queryRunner);
-
   let committed: { result: T; afterCommit: (() => unknown)[] };
   try {
+    // Inside the try: a failed connect or BEGIN still releases the
+    // pooled connection in the finally below.
+    await queryRunner.connect();
+    await queryRunner.startTransaction(options?.isolationLevel);
+    openAfterCommitScope(queryRunner);
     const result = await executable({ connection: queryRunner });
     runBeforeCommitChecks(queryRunner);
     await queryRunner.commitTransaction();
