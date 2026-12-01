@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { Wallet } from 'ethers';
 import { kmsClient, KmsPort, kmsPortOf, parseKmsKeyArn } from '@/kms/kms-keys';
 import {
@@ -123,6 +124,8 @@ export interface BotDeviceGrantCliIo {
   /** SSM in a region (default credential chain). */
   readonly ssm: (region: string) => SsmPort;
   readonly writeFile: (path: string, text: string) => void;
+  /** The account of the default credential chain (STS GetCallerIdentity). */
+  readonly callerAccount: (region: string) => Promise<string>;
 }
 
 interface CliOptions {
@@ -248,6 +251,11 @@ async function kmsMain(
     throw new Error('Give --typed-data-out or --signature, not both');
   }
   const parameter = kmsParameterOf(options);
+  if (parameter && parameter.account !== deviceArn.account) {
+    throw new Error(
+      `--write-parameter is in account ${parameter.account} but --kms-device-key in ${deviceArn.account}; the signer takes device keys of its own account only`
+    );
+  }
   const now = io.now();
   const built = await buildKmsBotGrant({
     deviceKms: io.kms(deviceArn.region),
@@ -284,6 +292,13 @@ async function kmsMain(
   }
   const record = botSignerRecordOf(built, signed);
   if (parameter) {
+    // PutParameter writes to the credentials' account, whatever the ARN says.
+    const account = await io.callerAccount(parameter.region);
+    if (account !== parameter.account) {
+      throw new Error(
+        `The AWS credentials are of account ${account}, not of --write-parameter's ${parameter.account}; nothing was written`
+      );
+    }
     await writeBotSignerRecord(
       io.ssm(parameter.region),
       parameter.name,
@@ -404,7 +419,16 @@ function defaultIo(): BotDeviceGrantCliIo {
     newSeed: newEd25519Seed,
     kms: (region) => kmsPortOf(kmsClient(region)),
     ssm: (region) => ssmPortOf(ssmClient(region)),
-    writeFile: (path, text) => writeFileSync(path, text, { flag: 'wx' })
+    writeFile: (path, text) => writeFileSync(path, text, { flag: 'wx' }),
+    callerAccount: async (region) => {
+      const { Account } = await new STSClient({ region }).send(
+        new GetCallerIdentityCommand({})
+      );
+      if (!Account) {
+        throw new Error('STS returned no account for the AWS credentials');
+      }
+      return Account;
+    }
   };
 }
 

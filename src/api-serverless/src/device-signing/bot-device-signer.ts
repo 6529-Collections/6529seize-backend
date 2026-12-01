@@ -429,7 +429,15 @@ export class BotDeviceSigner {
   private async keyOf(
     botProfileId: string | null
   ): Promise<BotDeviceKey | null> {
-    if (botProfileId !== null && !this.keySource.mayHaveKey(botProfileId)) {
+    if (botProfileId === null) {
+      // No key can be this bot's: nothing is loaded.
+      this.warnOnce(
+        'profile null',
+        `[BOT DROPS UNSIGNED] [PROFILE unknown] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+      );
+      return null;
+    }
+    if (!this.keySource.mayHaveKey(botProfileId)) {
       // Not a bot that signs (WAVES_BOT_SIGNER_PROFILE_IDS): no AWS call.
       this.warnOnce(
         `profile ${botProfileId}`,
@@ -445,11 +453,11 @@ export class BotDeviceSigner {
       );
       return null;
     }
-    const key = botProfileId === null ? undefined : keys.get(botProfileId);
+    const key = keys.get(botProfileId);
     if (!key) {
       this.warnOnce(
         `profile ${botProfileId}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId ?? 'unknown'}] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId}] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
       );
       return null;
     }

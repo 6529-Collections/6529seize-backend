@@ -340,12 +340,14 @@ describe('KMS bot device keys', () => {
     async function leftOut(
       setUp: (aws: FakeBotAws) => void | Promise<void>
     ): Promise<string> {
+      const before = logSpies[2].mock.calls.length;
       const { aws, source } = kmsBot();
       await setUp(aws);
       const keys = await source.keys();
       expect(keys.size).toBe(0);
       expect(aws.callsOf('sign')).toHaveLength(0);
-      return logged(2);
+      // Only what this read logged.
+      return logSpies[2].mock.calls.slice(before).flat().join('\n');
     }
 
     it('leaves out a KMS key that is not the grant device key', async () => {
@@ -384,7 +386,9 @@ describe('KMS bot device keys', () => {
           keyUsage: 'ENCRYPT_DECRYPT'
         });
       });
-      expect(usage).toContain('SIGN_VERIFY');
+      expect(usage).toContain(
+        `[PROFILE ${BOT}] the device key is not an ECC_NIST_EDWARDS25519 SIGN_VERIFY key`
+      );
     });
 
     it('leaves out a grant another wallet signed', async () => {
@@ -665,7 +669,7 @@ describe('KMS bot device keys', () => {
 
     it('never statically imports the KMS source or the AWS SDK into the signer', () => {
       const staticImport =
-        /^import (?!type )[^;]*from '(\.\/bot-device-kms-keys|@\/kms\/|@aws-sdk\/)/m;
+        /^import (?!type )[^;]*from '(\.\/bot-device-kms-keys|@\/api\/device-signing\/bot-device-kms-keys|@\/kms\/|@aws-sdk\/)/m;
       for (const file of [
         'bot-device-signer.ts',
         'bot-device-keys.ts',
@@ -711,7 +715,48 @@ describe('KMS bot device keys', () => {
       expect(aws.callsOf('getParametersByPath')).toHaveLength(1);
     });
 
-    it('pauses signing for a minute after KMS fails or is slow', async () => {
+    it('never lets a late old read replace a newer one', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now, LIMITS);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const real = aws.ssm.bind(aws);
+      let calls = 0;
+      aws.ssm = (region, credentials) => {
+        const ssm = real(region, credentials);
+        return {
+          ...ssm,
+          getParametersByPath: async (input) => {
+            const answer = await ssm.getParametersByPath(input);
+            if (++calls === 1) {
+              await gate;
+            }
+            return answer;
+          }
+        };
+      };
+      expect((await source.keys()).size).toBe(0);
+      const renewed = await testBotDeviceKeyEntry({
+        issuedAt: new Date(TEST_NOW + 60_000)
+      });
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(renewed));
+      now += 61_000;
+      await source.keys();
+      await flush();
+      const newer = (await source.keys()).get(BOT)!.grant.id;
+      release();
+      await flush();
+      // The renewed grant, still, after the old read landed.
+      const kept = (await source.keys()).get(BOT)!;
+      expect(kept.grant.id).toBe(newer);
+      expect(JSON.parse(kept.grant.message)).toMatchObject({
+        issuedAt: Math.floor((TEST_NOW + 60_000) / 1000)
+      });
+    });
+
+    it('pauses signing for a minute after KMS fails, is slow or returns a bad signature', async () => {
       let now = TEST_NOW;
       const { aws, source } = kmsBot(() => now, LIMITS);
       const key = (await source.keys()).get(BOT)!;
@@ -731,6 +776,18 @@ describe('KMS bot device keys', () => {
       await expect(key.sign(`0x${'03'.repeat(32)}`)).resolves.toMatch(
         /^0x[0-9a-f]{128}$/
       );
+      // A signature that does not verify pauses signing too.
+      aws.kms = (region, credentials) => ({
+        ...real(region, credentials),
+        sign: async () => ({ $metadata: {}, Signature: new Uint8Array(64) })
+      });
+      await expect(key.sign(`0x${'04'.repeat(32)}`)).rejects.toThrow(
+        'does not verify'
+      );
+      aws.kms = real;
+      await expect(key.sign(`0x${'05'.repeat(32)}`)).rejects.toThrow(
+        'KMS signing is paused after a failure'
+      );
     });
 
     it('reads at most 10 pages of records', async () => {
@@ -739,7 +796,9 @@ describe('KMS bot device keys', () => {
         aws.parameters.set(`${TEST_SIGNER_PATH}/bot-${i}`, recordOf(entry));
       }
       expect((await source.keys()).size).toBe(0);
-      expect(logged(1)).toContain('more than 100 parameters under the path');
+      expect(logged(1)).toContain(
+        'more than 10 pages of parameters under the path'
+      );
       expect(aws.callsOf('getParametersByPath')).toHaveLength(10);
     });
 

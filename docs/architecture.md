@@ -2384,13 +2384,16 @@ Important API responsibilities:
   its KMS key (`GetPublicKey`) is the grant's device key, and signs event ids
   with KMS `Sign` (`ED25519_SHA_512`, `RAW`), verifying each signature
   locally. Other profiles never call AWS. A write waits at most 3 s for the
-  first read and 3 s for a signature, and a failure is remembered for a
+  first read and 3 s for each signing attempt (a write re-signs past a taken
+  sequence number, at most 8 attempts), and a failure is remembered for a
   minute; any STS, SSM or KMS failure happens before the write, which then
   runs unsigned with a warning. Without the two settings the legacy
   `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
-  grants with `6529 run waves:bot-device-grant -- --kms-device-key ...
-  --wallet ...`: the device's public key comes from KMS, the bot's existing
-  wallet signs the grant in its own wallet app, and the record goes to SSM.
+  grants with `6529 run waves:bot-device-grant -- --profile-id <id>
+  --kms-device-key <key ARN> --wallet <0x bot wallet> --write-parameter
+  <path ARN>/<id>`: the device's public key comes from KMS, the bot's
+  existing wallet signs the grant in its own wallet app, and the record goes
+  to SSM in the device key's account.
   Records must hold a bot grant the relays take: v2, scopes `post,react`,
   origin `6529.io`, no encrypted-messages key.
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,

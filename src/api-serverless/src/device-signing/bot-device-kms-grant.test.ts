@@ -55,11 +55,13 @@ function kmsIo(
   {
     env = {},
     readLine = () => Promise.reject(new Error('no input expected')),
-    now = NOW
+    now = NOW,
+    callerAccount = '111122223333'
   }: {
     env?: Record<string, string>;
     readLine?: () => Promise<string>;
     now?: Date;
+    callerAccount?: string;
   } = {}
 ) {
   const output: string[] = [];
@@ -76,7 +78,8 @@ function kmsIo(
     },
     kms: (region) => aws.kms(region),
     ssm: (region) => aws.ssm(region),
-    writeFile: (path, text) => files.set(path, text)
+    writeFile: (path, text) => files.set(path, text),
+    callerAccount: async () => callerAccount
   };
   return { io, output, messages, files };
 }
@@ -399,6 +402,16 @@ describe('waves:bot-device-grant with a KMS device key', () => {
       /must end with/
     ],
     [
+      'a parameter in another account than the device key',
+      () => undefined,
+      [
+        ...KMS_ARGS,
+        '--write-parameter',
+        PARAMETER_ARN.replace('111122223333', '444455556666')
+      ],
+      /--write-parameter is in account 444455556666 but --kms-device-key in 111122223333/
+    ],
+    [
       'a parameter that is no ARN',
       () => undefined,
       [...KMS_ARGS, '--write-parameter', PARAMETER],
@@ -430,6 +443,30 @@ describe('waves:bot-device-grant with a KMS device key', () => {
     await expect(main(args, cli.io)).rejects.toThrow(error);
     expect(cli.output).toEqual([]);
     expect(aws.callsOf('putParameter')).toHaveLength(0);
+  });
+
+  it('writes nothing when the AWS credentials are of another account', async () => {
+    const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
+    const first = kmsIo(aws);
+    await main([...KMS_ARGS, '--typed-data-out', 'grant.json'], first.io);
+    const signature = await holderSigns(first.files.get('grant.json')!);
+    const cli = kmsIo(aws, { callerAccount: '444455556666' });
+    await expect(
+      main(
+        [
+          ...KMS_ARGS,
+          '--issued-at',
+          String(NOW_SECONDS),
+          '--signature',
+          signature,
+          '--write-parameter',
+          PARAMETER_ARN
+        ],
+        cli.io
+      )
+    ).rejects.toThrow(/credentials are of account 444455556666/);
+    expect(aws.callsOf('putParameter')).toHaveLength(0);
+    expect(cli.output).toEqual([]);
   });
 
   it('refuses a wallet private key in KMS mode', async () => {

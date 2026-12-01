@@ -194,6 +194,8 @@ export class KmsKeySource implements BotDeviceKeySource {
   /** Public keys checked once per key per process. */
   private readonly publicKeys = new Map<string, KmsEd25519PublicKey>();
   private readonly logged = new Set<string>();
+  /** Counts reads, so an old read that lands late never replaces a newer. */
+  private generation = 0;
   /** After a failed signature, sign nothing until then (unix ms). */
   private signPausedUntil = 0;
   private readonly credentials: AwsCredentialsProvider = () =>
@@ -242,10 +244,12 @@ export class KmsKeySource implements BotDeviceKeySource {
   }
 
   private async refresh(): Promise<ReadonlyMap<string, BotDeviceKey>> {
+    const generation = ++this.generation;
     const work = this.load();
     try {
       return this.store(
-        await within(work, this.limits.loadMs, 'reading the signer records')
+        await within(work, this.limits.loadMs, 'reading the signer records'),
+        generation
       );
     } catch (error) {
       const kept = this.loaded?.keys ?? new Map<string, BotDeviceKey>();
@@ -253,19 +257,26 @@ export class KmsKeySource implements BotDeviceKeySource {
       this.logger.warn(
         `[BOT SIGNER RECORDS NOT READ] ${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`
       );
-      // A read that finishes after the limit still counts.
-      work.then((late) => this.store(late)).catch(() => undefined);
+      // A read that finishes after the limit still counts, unless a newer
+      // read has started since.
+      work.then((late) => this.store(late, generation)).catch(() => undefined);
       return kept;
     }
   }
 
-  private store({
-    keys,
-    retrySoon
-  }: {
-    keys: ReadonlyMap<string, BotDeviceKey>;
-    retrySoon: boolean;
-  }): ReadonlyMap<string, BotDeviceKey> {
+  private store(
+    {
+      keys,
+      retrySoon
+    }: {
+      keys: ReadonlyMap<string, BotDeviceKey>;
+      retrySoon: boolean;
+    },
+    generation: number
+  ): ReadonlyMap<string, BotDeviceKey> {
+    if (generation !== this.generation) {
+      return keys;
+    }
     this.loaded = {
       keys,
       refreshAt: this.now() + (retrySoon ? RETRY_MS : RECORDS_TTL_MS)
@@ -322,7 +333,7 @@ export class KmsKeySource implements BotDeviceKeySource {
     do {
       if (++pages > MAX_RECORD_PAGES) {
         throw new Error(
-          `more than ${MAX_RECORD_PAGES * 10} parameters under the path`
+          `more than ${MAX_RECORD_PAGES} pages of parameters under the path`
         );
       }
       const page = await ssm.getParametersByPath({
@@ -420,9 +431,8 @@ export class KmsKeySource implements BotDeviceKeySource {
         );
       }
       const message = Buffer.from(eventId.slice(2), 'hex');
-      let Signature: Uint8Array | undefined;
       try {
-        ({ Signature } = await within(
+        const { Signature } = await within(
           this.aws.kms(region, this.credentials).sign({
             KeyId: keyArn,
             Message: message,
@@ -431,21 +441,23 @@ export class KmsKeySource implements BotDeviceKeySource {
           }),
           this.limits.signMs,
           'KMS signing'
-        ));
+        );
+        if (Signature?.byteLength !== ED25519_SIGNATURE_BYTES) {
+          throw new Error('KMS returned no 64-byte Ed25519 signature');
+        }
+        const signature = Buffer.from(Signature);
+        // A wrong key, or a wrong message, never reaches a write.
+        if (!verify(null, message, publicKey.key, signature)) {
+          throw new Error(
+            "KMS's signature does not verify with the device key"
+          );
+        }
+        return `0x${signature.toString('hex')}`;
       } catch (error) {
         // Not again on every write: those go out unsigned meanwhile.
         this.signPausedUntil = this.now() + RETRY_MS;
         throw error;
       }
-      if (Signature?.byteLength !== ED25519_SIGNATURE_BYTES) {
-        throw new Error('KMS returned no 64-byte Ed25519 signature');
-      }
-      const signature = Buffer.from(Signature);
-      // A wrong key, or a wrong message, never reaches a write.
-      if (!verify(null, message, publicKey.key, signature)) {
-        throw new Error("KMS's signature does not verify with the device key");
-      }
-      return `0x${signature.toString('hex')}`;
     };
   }
 

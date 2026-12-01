@@ -138,6 +138,7 @@ describe('waves:bot-device-grant', () => {
       writeFile: () => {
         throw new Error('no file expected');
       },
+      callerAccount: () => Promise.reject(new Error('no AWS expected')),
       ...overrides,
       output,
       messages
