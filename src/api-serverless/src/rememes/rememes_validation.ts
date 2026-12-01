@@ -21,7 +21,7 @@ import { RememeProviderLookups } from './rememe-provider-lookups';
 
 /** Each token id costs provider lookups, so one request is bounded. */
 export const MAX_REMEME_TOKEN_IDS = 100;
-/** Token lookups run a few at a time. */
+/** Existing-rememe checks run a few at a time. */
 export const REMEME_LOOKUP_CONCURRENCY = 5;
 const MAX_REMEME_REFERENCES = 1000;
 
@@ -232,7 +232,8 @@ async function validateRememeBody(
 
 /**
  * One result per token id as sent, in the same order: ids naming the same
- * token ("1", "01", "0x1") share one lookup and one result.
+ * token ("1", "01", "0x1") share one lookup and one result. Token metadata
+ * comes in batch calls, so 100 tokens cost one provider call.
  */
 async function lookupTokens(
   contract: string,
@@ -243,19 +244,11 @@ async function lookupTokens(
   // Validation admitted only ids with a canonical form.
   const canonicalIds = tokenIds.map((id) => canonicalTokenId(id) ?? id);
   const uniqueIds = Array.from(new Set(canonicalIds));
-  // lookupToken answers every failure itself, so every id gets a result; an
-  // unexpected rejection would be rethrown by forEachConcurrent, not skipped.
-  const results = new Map<string, Nft>();
-  await forEachConcurrent(
-    uniqueIds,
-    async (tokenId) => {
-      results.set(
-        tokenId,
-        await lookupToken(contract, tokenId, lookups, refreshOnError)
-      );
-    },
-    { concurrency: REMEME_LOOKUP_CONCURRENCY }
-  );
+  const results = await fetchNfts(contract, uniqueIds, lookups, false);
+  if (refreshOnError) {
+    await refreshFailedTokens(contract, uniqueIds, lookups, results);
+  }
+  await markExistingRememes(contract, uniqueIds, results);
   return canonicalIds.map((tokenId) => results.get(tokenId) as Nft);
 }
 
@@ -265,50 +258,86 @@ function lookupFailure(tokenId: string, error: any): Nft {
   };
 }
 
-function hasLookupError(nft: Nft): boolean {
-  return Boolean(nft.metadataError || nft.raw?.error);
+function hasLookupError(nft: Nft | undefined): boolean {
+  return Boolean(nft?.metadataError || nft?.raw?.error);
 }
 
-async function fetchNft(
+/** Every id gets metadata or a metadataError entry. */
+async function fetchNfts(
   contract: string,
-  tokenId: string,
+  tokenIds: string[],
   lookups: RememeProviderLookups,
   refresh: boolean
-): Promise<Nft> {
+): Promise<Map<string, Nft>> {
+  let answers: Map<string, Nft | Error>;
   try {
-    return await lookups.nftMetadata(contract, tokenId, { refresh });
+    answers = await lookups.nftMetadataBatch(contract, tokenIds, { refresh });
   } catch (e: any) {
-    return lookupFailure(tokenId, e);
+    answers = new Map(tokenIds.map((tokenId) => [tokenId, e]));
+  }
+  return new Map(
+    tokenIds.map((tokenId) => {
+      const answer = answers.get(tokenId);
+      return [
+        tokenId,
+        answer === undefined || answer instanceof Error
+          ? lookupFailure(tokenId, answer ?? new Error('no answer'))
+          : answer
+      ];
+    })
+  );
+}
+
+/**
+ * /add stores what it adds, so tokens that came back with an error are
+ * looked up once more, together, with a provider metadata refresh. A
+ * refresh that could not be made keeps the provider's first answer.
+ */
+async function refreshFailedTokens(
+  contract: string,
+  tokenIds: string[],
+  lookups: RememeProviderLookups,
+  results: Map<string, Nft>
+): Promise<void> {
+  const failed = tokenIds.filter((tokenId) =>
+    hasLookupError(results.get(tokenId))
+  );
+  if (failed.length === 0) {
+    return;
+  }
+  const refreshed = await fetchNfts(contract, failed, lookups, true);
+  for (const tokenId of failed) {
+    const fresh = refreshed.get(tokenId) as Nft;
+    if (!fresh.metadataError || results.get(tokenId)?.metadataError) {
+      results.set(tokenId, fresh);
+    }
   }
 }
 
-async function lookupToken(
+/** Existing-rememe checks run a few at a time. */
+async function markExistingRememes(
   contract: string,
-  tokenId: string,
-  lookups: RememeProviderLookups,
-  refreshOnError: boolean
-): Promise<Nft> {
-  let nftMeta = await fetchNft(contract, tokenId, lookups, false);
-  if (refreshOnError && hasLookupError(nftMeta)) {
-    const refreshed = await fetchNft(contract, tokenId, lookups, true);
-    // A refresh that could not be made keeps the provider's first answer.
-    if (!refreshed.metadataError || nftMeta.metadataError) {
-      nftMeta = refreshed;
-    }
-  }
-  if (nftMeta.metadataError) {
-    return nftMeta;
-  }
-  try {
-    const exists = await rememeExists(contract, tokenId);
-    if (exists) {
-      nftMeta.raw = nftMeta.raw ?? {};
-      nftMeta.raw.error = 'Rememe already exists';
-    }
-    return nftMeta;
-  } catch (e: any) {
-    return lookupFailure(tokenId, e);
-  }
+  tokenIds: string[],
+  results: Map<string, Nft>
+): Promise<void> {
+  const found = tokenIds.filter(
+    (tokenId) => !results.get(tokenId)?.metadataError
+  );
+  await forEachConcurrent(
+    found,
+    async (tokenId) => {
+      try {
+        if (await rememeExists(contract, tokenId)) {
+          const nftMeta = results.get(tokenId) as Nft;
+          nftMeta.raw = nftMeta.raw ?? {};
+          nftMeta.raw.error = 'Rememe already exists';
+        }
+      } catch (e: any) {
+        results.set(tokenId, lookupFailure(tokenId, e));
+      }
+    },
+    { concurrency: REMEME_LOOKUP_CONCURRENCY }
+  );
 }
 
 async function validateSignature(
