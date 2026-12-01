@@ -282,6 +282,11 @@ function isSigner(op: PendingOperation, wallet: string): boolean {
   return op.signers.some((it) => it.signer === me);
 }
 
+/** A party is one of the operation's signers; its creator is one too. */
+function isParty(op: PendingOperation, wallet: string): boolean {
+  return op.created_by === lower(wallet) || isSigner(op, wallet);
+}
+
 /**
  * The codes in the client's REFUSALS that refuse the operation itself: it
  * wasn't taken and won't be as it is. The rest of that list is the gateway
@@ -979,7 +984,7 @@ export class ChainRelayService {
     // A join already held needs no checks again; one already sent is
     // answered as it stands.
     const held = await this.db.find(txId);
-    if (held && isSent(held)) return await this.get(txId);
+    if (held && isSent(held)) return await this.get(txId, wallet);
     if (!held) {
       await this.checkWindow(join);
       await this.checkMembership(join);
@@ -1057,7 +1062,7 @@ export class ChainRelayService {
       if (!isInsertRace(error)) throw error;
       state = await hold();
     }
-    if (state === 'sent') return await this.get(txId);
+    if (state === 'sent') return await this.get(txId, wallet);
     return await this.submitIfComplete(txId);
   }
 
@@ -1147,13 +1152,19 @@ export class ChainRelayService {
   }
 
   /**
-   * An operation. One sent whose outcome the chain has yet to make final
-   * (unknown, or accepted but not final in a block) is asked of the chain
-   * first, at most every 10 s, so the answer is final once the chain can
-   * say.
+   * An operation, to one of its parties (its creator or a signer). To any
+   * other wallet it is not found, as one that doesn't exist, so its
+   * existence isn't shown either. One sent whose outcome the chain has yet
+   * to make final (unknown, or accepted but not final in a block) is asked
+   * of the chain first, at most every 10 s, so the answer is final once the
+   * chain can say.
    */
-  async get(txId: string): Promise<PendingOperation> {
-    const op = await this.getOrThrow(lower(txId));
+  async get(txId: string, wallet: string): Promise<PendingOperation> {
+    const id = lower(txId);
+    const op = await this.db.find(id);
+    if (!op || !isParty(op, wallet)) {
+      throw new NotFoundException(`No pending operation ${id}`);
+    }
     const open = openResultOf(op);
     return open ? await this.settle(op, open) : op;
   }
@@ -1181,9 +1192,8 @@ export class ChainRelayService {
     return op;
   }
 
-  /** A party is one of the operation's signers; its creator is one too. */
   private assertParty(op: PendingOperation, wallet: string) {
-    if (op.created_by !== lower(wallet) && !isSigner(op, wallet)) {
+    if (!isParty(op, wallet)) {
       throw new ForbiddenException('You are not a signer of this operation');
     }
   }

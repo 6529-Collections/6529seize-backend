@@ -916,3 +916,45 @@ it('re-registers a lost header without letting a stale worker discard the new re
     jest.restoreAllMocks();
   }
 });
+
+it.each(['recorded', 'deadline'])(
+  'waits for the signed-id callback before publication: %s',
+  async (outcome) => {
+    jest.useFakeTimers();
+    const { arweave, post, sign } = setup();
+    const entered = deferred<void>();
+    const recorded = deferred<void>();
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const onSigned = jest.fn(async (id: string) => {
+      expect(id).toBe(transactionId);
+      entered.resolve();
+      await recorded.promise;
+    });
+    try {
+      const upload = new ArweaveUploadSession(logger, arweave, 100)
+        .upload(bytes, {} as JWKInterface, 'text/csv', undefined, onSigned)
+        .catch((error) => error);
+      await entered.promise;
+      expect(post).not.toHaveBeenCalled();
+      if (outcome === 'recorded') {
+        recorded.resolve();
+        expect(await upload).toMatchObject({ transactionId });
+        expect(post).toHaveBeenCalled();
+      } else {
+        await jest.advanceTimersByTimeAsync(101);
+        expect(await upload).toMatchObject({
+          message: 'Arweave upload exceeded 100ms deadline'
+        });
+        recorded.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(post).not.toHaveBeenCalled();
+      }
+      expect(onSigned).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+    } finally {
+      recorded.resolve();
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  }
+);

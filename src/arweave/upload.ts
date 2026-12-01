@@ -183,7 +183,8 @@ export class ArweaveUploadSession {
     data: Buffer,
     key: JWKInterface,
     contentType: string,
-    hooks?: ArweaveUploadHooks
+    hooks?: ArweaveUploadHooks,
+    onSigned?: (transactionId: string) => Promise<void>
   ): Promise<UploadResult> {
     this.hooks = hooks;
     const deadline = setTimeout(
@@ -194,7 +195,7 @@ export class ArweaveUploadSession {
       this.timeoutMs
     );
     try {
-      return await this.publish(data, key, contentType);
+      return await this.publish(data, key, contentType, onSigned);
     } catch (error) {
       const failure =
         this.stopped ??
@@ -209,25 +210,31 @@ export class ArweaveUploadSession {
     }
   }
 
+  private async runHook(
+    hook: (signal: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    this.throwIfStopped();
+    const signal = this.controller.signal;
+    let onAbort!: () => void;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(this.stopped ?? new Error('Upload cancelled'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      await Promise.race([hook(signal), cancelled]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+    this.throwIfStopped();
+  }
+
   private async checkpoint(): Promise<void> {
     this.throwIfStopped();
     if (this.state && this.hooks) {
-      const signal = this.controller.signal;
-      let onAbort!: () => void;
-      const cancelled = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(this.stopped ?? new Error('Upload cancelled'));
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
-      try {
-        await Promise.race([
-          this.hooks.onState(structuredClone(this.state), { signal }),
-          cancelled
-        ]);
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-      }
+      const state = structuredClone(this.state);
+      const hooks = this.hooks;
+      await this.runHook((signal) => hooks.onState(state, { signal }));
     }
-    this.throwIfStopped();
   }
 
   private async prepare(
@@ -312,7 +319,8 @@ export class ArweaveUploadSession {
   private async publish(
     data: Buffer,
     key: JWKInterface,
-    contentType: string
+    contentType: string,
+    onSigned?: (transactionId: string) => Promise<void>
   ): Promise<UploadResult> {
     const prepared = await this.prepare(data, key, contentType);
     const transaction = prepared.transaction;
@@ -321,6 +329,9 @@ export class ArweaveUploadSession {
     this.signedHeader = JSON.stringify(
       new Transaction({ ...transaction, data: new Uint8Array(0) }).toJSON()
     );
+    // TDH records the signed id durably before any header or chunk is posted.
+    this.logger.info(`[ARWEAVE TX SIGNED] [TX ${transaction.id}]`);
+    if (onSigned) await this.runHook(() => onSigned(transaction.id));
     // Re-emit the saved prefix before resuming; chunkIndex is a count of
     // acknowledged, durably checkpointed chunks, not a zero-based chunk ID.
     await this.checkpoint();
