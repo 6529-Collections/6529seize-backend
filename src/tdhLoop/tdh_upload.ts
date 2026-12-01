@@ -2,20 +2,14 @@ import { json2csv } from 'json-2-csv';
 import { CLOUDFRONT_LINK } from '@/constants';
 import { s3ObjectExists, s3UploadObject } from '@/helpers/s3_helpers';
 import { persistConsolidatedTdhUpload, persistTdhUpload } from '../db';
-import {
-  ConsolidatedOwnerBalances,
-  OwnerBalances
-} from '../entities/IOwnerBalances';
+import { OwnerBalances } from '../entities/IOwnerBalances';
 import { ConsolidatedTDH, TDH } from '../entities/ITDH';
 import {
   UploadFieldsConsolidation,
   UploadFieldsWallet
 } from '../entities/IUpload';
 import { Logger } from '../logging';
-import {
-  fetchAllConsolidatedOwnerBalances,
-  fetchAllOwnerBalances
-} from '../ownersBalancesLoop/db.owners_balances';
+import { fetchAllOwnerBalances } from '../ownersBalancesLoop/db.owners_balances';
 import { Time } from '../time';
 import { uploadTdhCsvToArweave } from '@/tdhLoop/tdh-arweave-upload';
 import { JWKInterface } from 'arweave/node/lib/wallet';
@@ -23,7 +17,6 @@ import { JWKInterface } from 'arweave/node/lib/wallet';
 let logger: Logger;
 
 type TDHUpload = (UploadFieldsWallet | UploadFieldsConsolidation)[];
-type Balance = OwnerBalances | ConsolidatedOwnerBalances;
 
 export interface UploadTdhOptions {
   /**
@@ -58,15 +51,13 @@ export async function uploadTDH(
     isConsolidation ? 'CONSOLIDATED_TDH_UPLOAD' : 'TDH_UPLOAD'
   );
 
-  // The consolidated CSV reads the consolidated balances, keyed by
-  // consolidation_key. The wallet balances have no such key: matched
-  // against them, every consolidated row kept its fallback columns.
-  let ownerBalances: Balance[] | undefined;
-  if (useOwnerBalances) {
-    ownerBalances = isConsolidation
-      ? await fetchAllConsolidatedOwnerBalances()
-      : await fetchAllOwnerBalances();
-  }
+  // Only the wallet CSV reads the live wallet balances, as before. The
+  // consolidated CSV takes its balance columns from the consolidated TDH
+  // rows, as of their block (see buildUpload).
+  const ownerBalances =
+    useOwnerBalances && !isConsolidation
+      ? await fetchAllOwnerBalances()
+      : undefined;
 
   logger.info(
     `[${isConsolidation ? 'CONSOLIDATED' : 'WALLETS'}_TDH] [BLOCK ${block}] [TDH ${tdh.length}] [OWNER BALANCES ${ownerBalances?.length ?? 'Not used'}]`
@@ -88,21 +79,18 @@ export async function uploadTDH(
 }
 
 /**
- * The balances by lowercased wallet (or consolidation key), the first row of
- * a key winning, as the case-insensitive `find` over the list matched them.
+ * The wallet balances by lowercased wallet, the first row of a wallet
+ * winning, as the case-insensitive `find` over the list matched them.
  */
-function balancesByKey(
-  ownerBalances: Balance[] | undefined,
-  isConsolidation: boolean
-): Map<string, Balance> | undefined {
+function balancesByWallet(
+  ownerBalances: OwnerBalances[] | undefined
+): Map<string, OwnerBalances> | undefined {
   if (!ownerBalances) {
     return undefined;
   }
-  const byKey = new Map<string, Balance>();
+  const byKey = new Map<string, OwnerBalances>();
   for (const balance of ownerBalances) {
-    const key = isConsolidation
-      ? (balance as ConsolidatedOwnerBalances).consolidation_key
-      : (balance as OwnerBalances).wallet;
+    const key = balance.wallet;
     if (!key) {
       continue;
     }
@@ -115,29 +103,37 @@ function balancesByKey(
 }
 
 function balanceFor(
-  byKey: Map<string, Balance> | undefined,
+  byKey: Map<string, OwnerBalances> | undefined,
   key: string | undefined
-): Balance | undefined {
+): OwnerBalances | undefined {
   return key ? byKey?.get(key.toLowerCase()) : undefined;
 }
 
+/**
+ * The CSV rows of an export. A wallet row takes its balance columns from the
+ * wallet's live balances when given (else from its TDH row). A consolidated
+ * row always takes them from its TDH row, as of the TDH block, which a
+ * recovery upload can export a day later: the consolidated TDH rows hold no
+ * memes_cards_sets_minus1/2, so those stay 0, as they always were in it.
+ */
 export function buildUpload(
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  ownerBalances?: Balance[]
+  walletBalances?: OwnerBalances[]
 ): {
   dateString: string;
   tdhUpload: TDHUpload;
 } {
   const dateString = uploadDateString(blockTimestamp);
-  const byKey = balancesByKey(ownerBalances, isConsolidation);
+  const byWallet = isConsolidation
+    ? undefined
+    : balancesByWallet(walletBalances);
 
   const tdhUpload: TDHUpload = tdh.map((tdh) => {
-    let balance: Balance | undefined;
+    let balance: OwnerBalances | undefined;
     const uniqueFields: any = {};
     if (isConsolidation) {
-      balance = balanceFor(byKey, (tdh as ConsolidatedTDH).consolidation_key);
       uniqueFields.consolidation_key = (
         tdh as ConsolidatedTDH
       ).consolidation_key;
@@ -146,7 +142,7 @@ export function buildUpload(
       ).consolidation_display;
       uniqueFields.wallets = (tdh as ConsolidatedTDH).wallets;
     } else {
-      balance = balanceFor(byKey, (tdh as TDH).wallet);
+      balance = balanceFor(byWallet, (tdh as TDH).wallet);
       uniqueFields.wallet = (tdh as TDH).wallet;
     }
 

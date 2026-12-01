@@ -268,6 +268,12 @@ upload runs only when all of these hold:
   (`AWS_6529_IMAGES_BUCKET_NAME`), under
   `tdh-upload-markers/<stage>/<wallets|consolidated>/<date>.json`.
 
+The consolidated CSV takes its balance columns from the consolidated TDH rows,
+as of the TDH block, also when a recovery upload exports it a day later. Those
+rows hold no `memes_cards_sets_minus1` / `memes_cards_sets_minus2`, so both
+stay 0 in it, as they always were. The wallet CSV still takes its balance
+columns from the live wallet balances, as before.
+
 `<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`. On Lambda it
 must be `prod` or `staging`. Otherwise the run fails closed before any claim:
 it alerts, and nothing is paid or uploaded.
@@ -295,6 +301,14 @@ recovery logs `[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never
 stops the day's TDH run. After computing, a run skips an export its block
 already has, and logs `[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
 
+A run that fails after its claim but before the signed id is on the marker
+(for example a gateway error while fetching the anchor or price, or a failed
+id write) has posted nothing. It releases its own marker with a conditional
+delete (S3 `If-Match` with the claim's ETag), logs `[MARKER RELEASED]`, and
+the next run uploads the export. The release needs `s3:DeleteObject` and
+`s3:GetObject` on the markers. A marker that changed since the claim, or a
+refused release, stays, and the export is held as below.
+
 A marker without its row means a run started the paid upload and did not
 record it: it may have been paid. No run uploads it again. Each run logs
 `[UPLOAD MARKER WITHOUT UPLOAD ROW]` and sends a priority alert (once per
@@ -303,11 +317,37 @@ checking the transaction. Read the `transactionId` on the
 marker (or the run's `[ARWEAVE TX SIGNED] [TX <id>]` line), then check
 `GET https://arweave.net/tx/<id>/status`:
 
-- **200 (mined) or 202 (pending):** the transaction is, or will be, paid. Write
-  its row (date, block, `https://ardrive.net/<id>`), and check that the file
-  serves.
+- **202 (pending):** check again once it is mined.
+- **200 (mined):** the header is paid, but the data may be incomplete: a run
+  can die after the header and before its last chunk. Before writing the row,
+  check the data:
+  1. Read `data_size` from the header, `GET https://arweave.net/tx/<id>`.
+  2. **The deciding check:** download the data, `GET https://<gateway>/<id>`,
+     from at least two gateways (`ardrive.net`, `turbo-gateway.com`,
+     `arweave.net`). Each must return exactly `data_size` bytes. One gateway
+     is never enough: `arweave.net` can serve an empty response for a
+     transaction that is complete elsewhere, and the uploading gateway can
+     still hold data the network lacks. Chunks can take hours to spread, so
+     check again later before deciding that it is incomplete.
+  3. **Advisory only:** the CSV's `block` column is the block, and its line
+     count is close to the block's stored rows (`tdh` for wallets,
+     `tdh_consolidation` for consolidated). Those rows can change after the
+     upload (a same-block partial write, such as consolidations merging), so a
+     complete export can miss this count. Look into a mismatch, but never
+     delete a marker for it alone.
+
+  If two gateways return exactly `data_size` bytes, the data is complete:
+  write its row (date, block, `https://ardrive.net/<id>`). If, after waiting,
+  fewer than two do, it was paid but failed. Nothing here re-seeds the chunks
+  of a TDH upload: that needs the exact original bytes, and the wallet CSV
+  cannot be rebuilt byte for byte, since its balance columns are live. So it
+  is uploaded again, and paid for a second time, deliberately: if the block
+  is still the newest TDH block, delete the marker, and the next run uploads
+  it once more. Note the abandoned id.
+
 - **404 at least two hours after the run** (its anchor has expired, so it can
-  no longer be mined), **or no id on the marker** (it was never posted):
+  no longer be mined), **or no id on the marker** (it was never posted; left
+  only when a release was refused or the run was killed before signing):
   nothing was paid. If the block is still the newest TDH block, delete the
   marker; the next run uploads it once.
 
@@ -318,13 +358,14 @@ operator:
 
 1. Build the CSV from the block's stored rows: `tdh` rows at the block for
    wallets, `historic_tdh_consolidation` rows at the block for consolidated.
-2. Upload it once.
+2. Upload it once, and check its data as for a 200 above.
 3. Write its row.
 
 An export whose date already has an upload of another block is refused with a
 priority alert; check which block is that day's midnight block before
 replacing anything. A failure before the paid call (balances, CSV, key)
-leaves no marker and is retried by the next run. A delegationsLoop write that
+leaves no marker and is retried by the next run; so is a failure before the
+signed id, whose marker is released. A delegationsLoop write that
 makes a newer block while a run reads the stored rows skips the recovery
 upload without a marker.
 
