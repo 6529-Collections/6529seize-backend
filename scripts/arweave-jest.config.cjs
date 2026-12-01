@@ -8,6 +8,10 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   testMatch: [
+    '<rootDir>/src/subscriptions-identity/opening/published-file.test.ts',
+    '<rootDir>/src/subscriptions-identity/opening/rebuild.test.ts',
+    '<rootDir>/src/subscriptions-identity/opening/cli.test.ts',
+    '<rootDir>/src/subscriptions-identity/parity/*.test.ts',
     '<rootDir>/src/arweave/**/*.test.ts',
     '<rootDir>/src/arweave-upload.test.ts',
     '<rootDir>/src/minting-claims/claims-media-arweave-upload.test.ts',

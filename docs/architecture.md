@@ -4386,3 +4386,10 @@ header acknowledgement requires chunk confirmation. Durable checkpoint waits
 share the upload deadline, and CMS's existing row-lock/token fence protects
 replacement attempts from late persistence. Raw gateway recovery preserves raw
 bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
