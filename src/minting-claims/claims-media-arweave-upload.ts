@@ -599,9 +599,12 @@ async function uploadClaimMetadataToArweave(
   animationLocation: string | null,
   typeMemeId: number | null,
   seasonValue: number | null,
-  beforePublish?: () => Promise<void>,
-  publisher?: ClaimFilePublisher
+  options: {
+    beforePublish?: () => Promise<void>;
+    publisher?: ClaimFilePublisher;
+  } = {}
 ): Promise<string> {
+  const { beforePublish, publisher } = options;
   const metadata = buildArweaveMetadataPayload(
     contract,
     claim,
@@ -1092,8 +1095,7 @@ export async function uploadMintingClaimToArweave(
     animationLocationUrl,
     typeMemeId,
     seasonValue,
-    callbacks.beforePublish,
-    callbacks.publishFile
+    { beforePublish: callbacks.beforePublish, publisher: callbacks.publishFile }
   );
   return {
     imageLocationUrl,

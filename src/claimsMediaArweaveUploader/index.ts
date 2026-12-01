@@ -1,7 +1,4 @@
-import {
-  fetchMintingClaimByClaimId,
-  type MintingClaimRow
-} from '@/api/minting-claims/api.minting-claims.db';
+import { fetchMintingClaimByClaimId } from '@/api/minting-claims/api.minting-claims.db';
 import { DbPoolName } from '@/db-query.options';
 import { Logger } from '@/logging';
 import {
