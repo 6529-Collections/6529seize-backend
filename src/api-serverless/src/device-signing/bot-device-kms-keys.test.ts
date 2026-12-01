@@ -379,6 +379,23 @@ describe('KMS bot device keys', () => {
       );
     });
 
+    it('remembers a bounded number of refused records', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      for (let round = 0; round < 6; round++) {
+        aws.parameters.clear();
+        for (let i = 0; i < 100; i++) {
+          aws.parameters.set(`${TEST_SIGNER_PATH}/bot-${i}`, `{${round}`);
+        }
+        now += 11 * 60_000;
+        await source.keys();
+        await flush();
+      }
+      const logged = (source as unknown as { logged: Set<string> }).logged;
+      expect(logged.size).toBeLessThanOrEqual(500);
+      expect(logSpies[2].mock.calls.length).toBe(600);
+    });
+
     it('leaves out a grant the relays would refuse for a bot', async () => {
       const desktop = await testBotDeviceKeyEntry({ origin: '6529 Desktop' });
       const problems = await leftOut((aws) => {

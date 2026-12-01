@@ -57,6 +57,8 @@ const RECORDS_LABEL = 'the bot signer records';
 const RECORDS_TTL_MS = 10 * 60_000;
 /** After a failed read (or a key that could not be checked), try again. */
 const RETRY_MS = 60_000;
+/** Refused records remembered so each is logged once; bounded. */
+const MAX_LOGGED_PROBLEMS = 500;
 const SESSION_SECONDS = 900;
 /** Assume the role again this long before its credentials expire. */
 const CREDENTIALS_MARGIN_MS = 3 * 60_000;
@@ -308,6 +310,10 @@ export class KmsKeySource implements BotDeviceKeySource {
     // the set; it is never logged.
     const topic = `${record.profileId}\n${record.value}\n${problem}`;
     if (!this.logged.has(topic)) {
+      if (this.logged.size >= MAX_LOGGED_PROBLEMS) {
+        // Records that keep changing and keep failing: log them again.
+        this.logged.clear();
+      }
       this.logged.add(topic);
       this.logger.error(
         `[BOT DEVICE KEY LEFT OUT] [PROFILE ${record.profileId}] ${problem}`
