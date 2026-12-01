@@ -1486,7 +1486,11 @@ describeWithSeed(
           },
           ctx
         );
-        for (const cause of ['MEME_COLLABORATION', 'DROP_REACTED']) {
+        for (const cause of [
+          'MEME_COLLABORATION',
+          'IDENTITY_MENTIONED',
+          'DROP_REACTED'
+        ]) {
           await sqlExecutor.execute(
             `insert into ${tables.IDENTITY_NOTIFICATIONS_TABLE} (identity_id,related_drop_id,cause,additional_data,created_at,wave_id) values ('mentioned-profile',:dropId,:cause,'{}',1,:waveId)`,
             { dropId: entry.drop_id, cause, waveId: wave.id }
@@ -1498,9 +1502,15 @@ describeWithSeed(
             { dropId: entry.drop_id }
           );
         const before = await notices();
-        expect(
-          before.filter((row) => row.cause === 'IDENTITY_MENTIONED')
-        ).toHaveLength(1);
+        const notify = jest.spyOn(
+          createOrUpdateDrop as unknown as {
+            notifyWaveDropRecipients: (
+              params: { directlyMentionedIdentityIds: string[] },
+              ctx: unknown
+            ) => Promise<number[]>;
+          },
+          'notifyWaveDropRecipients'
+        );
         await service.update(
           wave.id,
           competitionId,
@@ -1519,10 +1529,15 @@ describeWithSeed(
           },
           ctx
         );
-        // The same mention notice stays (not a new one); the collaboration
-        // invitation stays; the reaction notice goes with the reactions.
+        // The mention notice and the collaboration invitation stay; the
+        // reaction notice goes with the reactions. The person already
+        // mentioned is not notified (or pushed) again.
         expect(await notices()).toEqual(
           before.filter((row) => row.cause !== 'DROP_REACTED')
+        );
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({ directlyMentionedIdentityIds: [] }),
+          expect.anything()
         );
       });
 
