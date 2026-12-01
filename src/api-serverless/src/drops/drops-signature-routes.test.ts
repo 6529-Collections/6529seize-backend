@@ -174,7 +174,8 @@ describe('POST /drops EIP-712 integration with mocked persistence', () => {
       drop: signedRequest(),
       termsOfService: fixture.terms,
       waveName: fixture.wave.name,
-      audience: 'api.6529.io'
+      audience: 'api.6529.io',
+      recordAs: 'drop'
     });
     expect(await response.json()).toEqual(createdDrop);
     expect(response.status).toBe(200);

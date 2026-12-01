@@ -155,6 +155,24 @@ describe('participation checks of an entry made on the chain', () => {
     );
   });
 
+  it('re-checks legacy drop consents without counting them as client signatures', async () => {
+    const stdoutWrite = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+    try {
+      expect(await reason(await dropConsent(author, TERMS))).toBe('ok');
+      expect(await reason(await dropConsent(stranger, TERMS))).toBe(
+        'consent_invalid'
+      );
+      const formatLines = stdoutWrite.mock.calls.filter(([line]) =>
+        String(line).includes('6529.write_signature_format.v1')
+      );
+      expect(formatLines).toEqual([]);
+    } finally {
+      stdoutWrite.mockRestore();
+    }
+  });
+
   it("takes the decision signature 6529.io's ENTRY_CREATE signs, for the author", async () => {
     expect(await reason(await competitionConsent(author, 'author'))).toBe('ok');
     expect(await reason(await competitionConsent(author, 'someone-else'))).toBe(

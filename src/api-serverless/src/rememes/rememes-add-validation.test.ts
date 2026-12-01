@@ -1,5 +1,9 @@
 import { getTdhForAddress, rememeExists } from '@/db-api';
-import { verifyStructuredWalletSignature } from '@/api/wallet-signatures/structured-wallet-signatures';
+import { ethers } from 'ethers';
+import {
+  isStructuredSignaturesRequired,
+  verifyStructuredWalletSignature
+} from '@/api/wallet-signatures/structured-wallet-signatures';
 import {
   MAX_REMEME_TOKEN_IDS,
   REMEME_LOOKUP_CONCURRENCY,
@@ -149,6 +153,29 @@ describe('validateRememeAdd signature format metric', () => {
         Surface: 'rememe',
         Format: 'legacy_text',
         Outcome: 'refused'
+      })
+    ]);
+  });
+  it('counts a valid legacy rememe signature while structured is not required', async () => {
+    jest.mocked(isStructuredSignaturesRequired).mockReturnValueOnce(false);
+    const signer = new ethers.Wallet(
+      '0x59c6995e998f97a5a0044966f094538e9d874d2fe3df31d0f01e3be7f0ca0a84'
+    );
+    const { signature_message: _omitted, ...body } = addBody();
+    const rememe = body.rememe;
+    const legacyBody = {
+      ...body,
+      address: signer.address,
+      signature: await signer.signMessage(JSON.stringify(rememe))
+    };
+
+    await runAdd(legacyBody);
+
+    expect(formatLines()).toEqual([
+      expect.objectContaining({
+        Surface: 'rememe',
+        Format: 'legacy_text',
+        Outcome: 'valid'
       })
     ]);
   });

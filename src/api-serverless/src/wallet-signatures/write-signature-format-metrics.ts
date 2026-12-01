@@ -1,9 +1,9 @@
 import { Logger } from '@/logging';
 import { isStructuredSignaturesRequired } from './structured-wallet-signatures';
 
-// Signature formats seen on signed writes (participatory drops and rememe
-// submissions), so `AUTH_STRUCTURED_SIGNATURES_REQUIRED` can be enabled once
-// no client still sends the old plain-text form. EMF lines on stdout (no
+// Signature formats seen on signed client writes (participatory drops and
+// rememe submissions), so `AUTH_STRUCTURED_SIGNATURES_REQUIRED` can be enabled
+// once no client still sends the old plain-text form. EMF lines on stdout (no
 // CloudWatch API call or IAM change), like legacy-auth-metrics. Never records
 // addresses, signatures, messages or payloads, and never changes a request.
 
@@ -13,9 +13,10 @@ const logger = Logger.get('WRITE_SIGNATURE_FORMAT_METRICS');
 export type WriteSignatureSurface = 'drop' | 'rememe';
 
 /**
- * `structured`: a `6529 Action` message in `signature_message`;
- * `memes_submission`: the JSON Memes submission message;
- * `legacy_text`: no `signature_message`, a signature over the raw payload.
+ * The verification branch a signature took: `structured` for a `6529 Action`
+ * message in `signature_message`, `memes_submission` for the JSON Memes
+ * submission message, `legacy_text` for no `signature_message` (a signature
+ * over the raw payload).
  */
 export type WriteSignatureFormat =
   | 'structured'
@@ -25,22 +26,16 @@ export type WriteSignatureFormat =
 /** `refused`: a legacy signature refused because structured is required. */
 export type WriteSignatureOutcome = 'valid' | 'invalid' | 'refused';
 
-export function writeSignatureFormatOf(
-  signatureMessage: string | null | undefined
-): WriteSignatureFormat {
-  if (!signatureMessage) {
-    return 'legacy_text';
-  }
-  return signatureMessage.trimStart().startsWith('{')
-    ? 'memes_submission'
-    : 'structured';
+/** A finished signature check, as reported by the verifier that ran it. */
+export interface WriteSignatureCheck {
+  readonly format: WriteSignatureFormat;
+  readonly valid: boolean;
 }
 
-/** The outcome of a finished check, reading the flag the check just used. */
-export function writeSignatureOutcome(
-  format: WriteSignatureFormat,
-  valid: boolean
-): WriteSignatureOutcome {
+function outcomeOf({
+  format,
+  valid
+}: WriteSignatureCheck): WriteSignatureOutcome {
   if (valid) {
     return 'valid';
   }
@@ -49,11 +44,9 @@ export function writeSignatureOutcome(
     : 'invalid';
 }
 
-export function recordWriteSignatureFormat(record: {
-  readonly surface: WriteSignatureSurface;
-  readonly format: WriteSignatureFormat;
-  readonly outcome: WriteSignatureOutcome;
-}): void {
+export function recordWriteSignatureFormat(
+  record: WriteSignatureCheck & { readonly surface: WriteSignatureSurface }
+): void {
   try {
     process.stdout.write(
       `${JSON.stringify({
@@ -73,7 +66,7 @@ export function recordWriteSignatureFormat(record: {
         },
         Surface: record.surface,
         Format: record.format,
-        Outcome: record.outcome,
+        Outcome: outcomeOf(record),
         WriteSignatureFormat: 1
       })}\n`
     );

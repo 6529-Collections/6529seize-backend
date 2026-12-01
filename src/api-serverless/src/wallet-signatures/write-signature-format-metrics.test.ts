@@ -1,9 +1,14 @@
 import fc from 'fast-check';
 import {
   recordWriteSignatureFormat,
-  writeSignatureFormatOf,
-  writeSignatureOutcome
+  WriteSignatureFormat
 } from './write-signature-format-metrics';
+
+const FORMATS: WriteSignatureFormat[] = [
+  'structured',
+  'memes_submission',
+  'legacy_text'
+];
 
 describe('write signature format metrics', () => {
   let stdoutWrite: jest.SpyInstance;
@@ -19,16 +24,20 @@ describe('write signature format metrics', () => {
     delete process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED;
   });
 
+  function lastLine(): Record<string, unknown> {
+    const calls = stdoutWrite.mock.calls;
+    return JSON.parse(String(calls[calls.length - 1][0]));
+  }
+
   it('writes one EMF line with surface, format and outcome only', () => {
     recordWriteSignatureFormat({
       surface: 'drop',
       format: 'legacy_text',
-      outcome: 'valid'
+      valid: true
     });
 
     expect(stdoutWrite).toHaveBeenCalledTimes(1);
-    const line = JSON.parse(String(stdoutWrite.mock.calls[0][0]));
-    expect(line).toEqual({
+    expect(lastLine()).toEqual({
       _type: '6529.write_signature_format.v1',
       _aws: {
         Timestamp: expect.any(Number),
@@ -59,38 +68,35 @@ describe('write signature format metrics', () => {
       recordWriteSignatureFormat({
         surface: 'rememe',
         format: 'structured',
-        outcome: 'invalid'
+        valid: false
       })
     ).not.toThrow();
   });
 
-  it('classifies a missing message as legacy text', () => {
-    expect(writeSignatureFormatOf(undefined)).toBe('legacy_text');
-    expect(writeSignatureFormatOf(null)).toBe('legacy_text');
-    expect(writeSignatureFormatOf('')).toBe('legacy_text');
-  });
-
-  it('classifies JSON messages as Memes submissions and others as structured', () => {
+  it('reports refused only for a failed legacy signature while structured is required', () => {
     fc.assert(
-      fc.property(fc.string({ minLength: 1 }), (text) => {
-        const expected = text.trimStart().startsWith('{')
-          ? 'memes_submission'
-          : 'structured';
-        expect(writeSignatureFormatOf(text)).toBe(expected);
-      })
+      fc.property(
+        fc.constantFrom(...FORMATS),
+        fc.boolean(),
+        fc.boolean(),
+        (format, valid, required) => {
+          if (required) {
+            process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
+          } else {
+            delete process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED;
+          }
+          recordWriteSignatureFormat({ surface: 'drop', format, valid });
+          let expected = 'invalid';
+          if (valid) {
+            expected = 'valid';
+          } else if (format === 'legacy_text' && required) {
+            expected = 'refused';
+          }
+          expect(lastLine()).toEqual(
+            expect.objectContaining({ Format: format, Outcome: expected })
+          );
+        }
+      )
     );
-    expect(writeSignatureFormatOf('  {"version":1}')).toBe('memes_submission');
-    expect(writeSignatureFormatOf('6529 Action\nVersion: 1')).toBe(
-      'structured'
-    );
-  });
-
-  it('reports a refused legacy signature only while structured is required', () => {
-    expect(writeSignatureOutcome('legacy_text', true)).toBe('valid');
-    expect(writeSignatureOutcome('legacy_text', false)).toBe('invalid');
-    process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
-    expect(writeSignatureOutcome('legacy_text', false)).toBe('refused');
-    expect(writeSignatureOutcome('structured', false)).toBe('invalid');
-    expect(writeSignatureOutcome('memes_submission', true)).toBe('valid');
   });
 });
