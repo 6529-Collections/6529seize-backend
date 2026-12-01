@@ -130,6 +130,19 @@ units can roll out independently because no cross-service wire contract changes.
 Recommended verification order is NFT refresher and preview, other read consumers,
 upload consumers, then API. No schema deployment is required for this change.
 
+Subscription opening/history reads also use shared recovery. Each gateway's
+complete body must match the journal's expected SHA-256 before the attempt
+succeeds; injected fetchers are still checked before parsing/loading. This is
+used by the opening/rebuild CLI and the daily journal verifier once a journal
+source is bound. Subscription parity's CLI uses the shared candidate registry
+and recovery engine, retaining serial request spacing and validation of every
+redirect. Its default file-host policy permits the central gateway registry and
+recognized sandbox redirects; an explicit host allow-list still restricts the
+candidates. Published-list CSV validation occurs inside the gateway attempt.
+API/non-Arweave reads keep their existing same-URL retry behavior. The parity
+CLI adds no Lambda deployment; the daily journal reader belongs to the existing
+`subscriptionsDaily` deploy unit.
+
 ## Verification and boundaries
 
 Run `./bin/6529 exec jest --config scripts/arweave-jest.config.cjs` for the

@@ -368,6 +368,13 @@ shared Memes/Meme Lab pipeline and do not add Gradient or NextGen supply fields.
 Deploy `dbMigrationsLoop` for entity synchronisation, then `nftsLoop` to populate
 the fields, then `api` and its frontend consumer.
 
+`GET /api/meme-labs` serves Meme Lab cards from the NFT index. It selects
+market data, raw metadata, and extended stats when requested and also uses
+the stats table to apply collection filters. Cards awaiting an extended-data
+refresh return null stats when requested. The API serializes dates as Unix
+milliseconds and Meme references as arrays. The three legacy read routes
+remain available. Deploy `api` before its frontend consumer.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -4379,3 +4386,10 @@ header acknowledgement requires chunk confirmation. Durable checkpoint waits
 share the upload deadline, and CMS's existing row-lock/token fence protects
 replacement attempts from late persistence. Raw gateway recovery preserves raw
 bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
