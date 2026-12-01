@@ -4393,3 +4393,10 @@ registry and recovery engine while retaining serial request pacing and host
 restrictions, including redirect checks. These readers introduce no new service
 or schema; the daily journal verification hook remains part of
 `subscriptionsDaily` and runs only once a journal source is bound.
+
+NextGen metadata supplied by collection base URIs uses shared Arweave recovery
+from both `nextgenContractLoop` and `nextgenMetadataLoop`; ordinary metadata
+origins retain their existing same-URL retry policy. Distribution-photo reads in
+API's GitHub publication flow use the same recovery boundary and validate complete
+PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
+rather than a URL extension. Both paths remain bounded and retain final failures.

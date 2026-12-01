@@ -16,6 +16,10 @@ import {
 import { env } from '@/env';
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { Logger } from '@/logging';
+import {
+  downloadDistributionPhoto,
+  embedDistributionPhoto
+} from '@/api/distributions/distribution-photo-download';
 
 interface PhotoUpload {
   fileName: string;
@@ -63,12 +67,8 @@ export class GitHubDistributionService {
   ): Promise<Buffer> {
     const doc = await PDFDocument.create();
     for (const img of images) {
-      const ext = img.fileName.replace(/^.*\./, '').toLowerCase();
-      const isPng = ext === 'png';
       const bytes = new Uint8Array(img.content);
-      const embed = isPng
-        ? await doc.embedPng(bytes)
-        : await doc.embedJpg(bytes);
+      const embed = await embedDistributionPhoto(doc, bytes);
       const width = embed.width;
       const height = embed.height;
       const page = doc.addPage([width, height]);
@@ -183,20 +183,7 @@ export class GitHubDistributionService {
       const fileName = `card${cardId}_${i + 1}.${extension}`;
 
       this.logger.info(`Fetching photo ${i + 1}/${photos.length}: ${photoUrl}`);
-      const photoResp = await fetch(photoUrl, {
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (compatible; 6529DistributionBot/1.0; +https://6529.io)',
-          Accept: 'image/*,*/*;q=0.8'
-        }
-      });
-      if (!photoResp.ok) {
-        throw new BadRequestException(
-          `Failed to fetch photo from ${photoUrl}: ${photoResp.status} ${photoResp.statusText}`
-        );
-      }
-      const buffer = Buffer.from(await photoResp.arrayBuffer());
+      const buffer = await downloadDistributionPhoto(photoUrl);
       photoBuffers.push({ fileName, content: buffer });
     }
 

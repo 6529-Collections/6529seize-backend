@@ -8,6 +8,9 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   testMatch: [
+    '<rootDir>/src/nextgen/nextgen-metadata.test.ts',
+    '<rootDir>/src/api-serverless/src/distributions/distribution-photo-download.test.ts',
+    '<rootDir>/src/api-serverless/src/distributions/github-distribution-publication.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/published-file.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/rebuild.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/cli.test.ts',
