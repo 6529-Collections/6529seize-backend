@@ -19334,18 +19334,15 @@ paths:
       tags:
         - Profiles
       summary: List a profile's collected cards and collection metrics
+      description: >-
+        For legacy callers, a nonempty `identity` query value takes precedence
+        over the path identity.
       operationId: getProfileCollected
       parameters:
         - name: identity
           in: path
           required: true
           description: Profile identity or wallet
-          schema:
-            type: string
-        - name: identity
-          in: query
-          required: false
-          description: Overrides the profile identity in the path when supplied
           schema:
             type: string
         - name: collection
