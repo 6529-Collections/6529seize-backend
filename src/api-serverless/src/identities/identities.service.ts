@@ -23,8 +23,6 @@ import {
   ProfileActivityLogType
 } from '@/entities/IProfileActivityLog';
 import { profileActivityLogsDb } from '@/profileActivityLogs/profile-activity-logs.db';
-import { ConnectionWrapper } from '@/sql-executor';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { randomUUID } from 'crypto';
 import {
   getDelegationPrimaryAddressForConsolidation,
@@ -49,24 +47,12 @@ import { Profile, ProfileClassification } from '@/entities/IProfile';
 import { ids } from '@/ids';
 import { profilesDb } from '@/profiles/profiles.db';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
-import { getUserMediaOrigin, NULL_ADDRESS } from '@/constants';
+import { NULL_ADDRESS } from '@/constants';
 import { findEnsForAddress } from '@/ens-lookup';
-import { IMMUTABLE_MEDIA_CACHE_CONTROL } from '@/media/media-cache-control';
 import {
   ContentModerationDb,
   contentModerationDb
 } from '@/content-moderation/content-moderation.db';
-import {
-  PreparedProfilePicture,
-  prepareProfilePicture
-} from '@/api/profiles/profile-picture-ipfs-upload';
-
-let pfpS3Client: S3Client | undefined;
-
-function getPfpS3Client(): S3Client {
-  pfpS3Client ??= new S3Client({ region: 'eu-west-1' });
-  return pfpS3Client;
-}
 
 export class IdentitiesService {
   constructor(
@@ -214,122 +200,6 @@ export class IdentitiesService {
           );
       }
     );
-  }
-
-  public async updateProfilePfp({
-    authenticatedWallet,
-    identity,
-    memeOrFile
-  }: {
-    authenticatedWallet: string;
-    identity: string;
-    memeOrFile: { file?: Express.Multer.File; meme?: number };
-  }): Promise<{ pfp_url: string }> {
-    assertIdentityNotFrozen();
-    const { meme, file } = memeOrFile;
-    if (!meme && !file) {
-      throw new BadRequestException('No PFP provided');
-    }
-    return await this.identitiesDb.executeNativeQueriesInTransaction(
-      async (connection) => {
-        assertIdentityNotFrozenAtCommit(connection);
-        const profile = await this.identityFetcher
-          .getIdentityAndConsolidationsByIdentityKey(
-            { identityKey: identity },
-            { connection }
-          )
-          .then((it) => {
-            if (it?.handle) {
-              const wallets = it.wallets!;
-              if (wallets.some((it) => it.wallet === authenticatedWallet)) {
-                return it;
-              }
-              throw new BadRequestException(`Not authorised to update profile`);
-            }
-            throw new BadRequestException(`Profile for ${identity} not found`);
-          });
-        const thumbnailUri = await this.getOrCreatePfpFileUri(
-          { meme, file },
-          connection
-        );
-
-        await this.identitiesDb.updateProfilePfpUri(
-          thumbnailUri,
-          profile.id!,
-          connection
-        );
-        if ((thumbnailUri ?? null) !== profile.pfp) {
-          await profileActivityLogsDb.insert(
-            {
-              profile_id: profile.id!,
-              target_id: null,
-              type: ProfileActivityLogType.PFP_EDIT,
-              contents: JSON.stringify({
-                authenticated_wallet: authenticatedWallet,
-                old_value: profile.pfp,
-                new_value: thumbnailUri
-              }),
-              proxy_id: null,
-              additional_data_1: null,
-              additional_data_2: null
-            },
-            connection
-          );
-        }
-        return { pfp_url: thumbnailUri };
-      }
-    );
-  }
-
-  private async getOrCreatePfpFileUri(
-    {
-      meme,
-      file
-    }: {
-      file?: Express.Multer.File;
-      meme?: number;
-    },
-    connection: ConnectionWrapper<any>
-  ): Promise<string> {
-    if (meme) {
-      return await this.identitiesDb
-        .getMemeThumbnailUriById(meme, connection)
-        .then((uri) => {
-          if (uri) {
-            return uri;
-          }
-          throw new BadRequestException(`Meme ${meme} not found`);
-        });
-    } else if (file) {
-      // The file name and declared type are ignored: the format comes from
-      // the bytes, and the stored copy has identifying metadata removed.
-      return await this.uploadPfpToS3(prepareProfilePicture(file));
-    } else {
-      throw new BadRequestException('No PFP provided');
-    }
-  }
-
-  private async uploadPfpToS3(picture: PreparedProfilePicture) {
-    const s3 = getPfpS3Client();
-
-    const myBucket = process.env.AWS_6529_IMAGES_BUCKET_NAME!;
-
-    const key = `pfp/${process.env.NODE_ENV}/${randomUUID()}.${picture.extension}`;
-
-    const uploadedScaledImage = await s3.send(
-      new PutObjectCommand({
-        Bucket: myBucket,
-        Key: key,
-        Body: picture.bytes,
-        ContentType: picture.contentType,
-        // Each upload gets a fresh random key, so the bytes never change.
-        CacheControl: IMMUTABLE_MEDIA_CACHE_CONTROL
-      })
-    );
-    if (uploadedScaledImage.$metadata.httpStatusCode == 200) {
-      return `${getUserMediaOrigin()}/${key}?d=${Date.now()}`;
-    }
-    throw new Error('Failed to upload image');
   }
 
   public async updatePrimaryAddresses(addresses: Set<string>) {
