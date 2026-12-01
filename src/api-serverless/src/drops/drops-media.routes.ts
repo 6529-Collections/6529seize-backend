@@ -12,6 +12,7 @@ import { NotFoundException } from '@/exceptions';
 import { uploadMediaService } from '../media/upload-media.service';
 import { multipartCompletionClientError } from '../media/multipart-completion-errors';
 import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { ApiCreateMediaUrlResponse } from '../generated/models/ApiCreateMediaUrlResponse';
@@ -65,7 +66,7 @@ router.get(
       mime_type: getPublishedDropMediaMimeType(upload.declared_mime_type),
       media_upload_id: upload.id,
       media_status: mapDropMediaStatus(upload.status),
-      media_error: upload.error_reason
+      media_error: redactStoredText(upload.error_reason)
     });
   }
 );
