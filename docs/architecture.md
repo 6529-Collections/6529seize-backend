@@ -936,7 +936,10 @@ checks and signs.
 
 Every operation the API answers has `final`: true once nothing about it
 will change (the chain's tx is final, or it is `FAILED`, `CANCELLED` or
-`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final.
+`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final. Only a
+party reads a join there (the wallet that holds it, or one of its
+signers); to any other signed-in wallet it answers 404, as for a join that
+doesn't exist, and asks nothing of the chain.
 
 Every submit carries its draft's txId, the digest every signer signed: a
 direct submit's body needs `tx_id` (400 without it), and a held operation
@@ -1072,8 +1075,59 @@ its rows under the ids it could get stay, the target's other ratings
 already mapped are named from the mapping without reading their identity. A
 delegation expiry of 0 never expires. Profile documents come from the
 gateway's store; a value 6529.io can't hold (longer than its column, or a
-classification or statement group it doesn't have) is left out and reported
-in the run's `docProblems`, and the rest of the identity is written.
+classification or statement group it doesn't have), or one 6529.io's API
+checks refuse, is left out and reported in the run's `docProblems`, and
+the rest of the identity is written as the document gives it. The checks
+are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+The rule they follow: what the chain takes and a person paid to write is
+not dropped by the mirror, except for safety. They are of two kinds:
+
+- SAFETY, for every document, the import's included: the avatar an image
+  on the media host (checked exactly) or an ipfs:// link of any form; each
+  banner a hex colour or a URL on the media host (checked exactly), alone
+  or in any pair; the website, and every link-like statement (social media,
+  NFT account and verification post statements, WEBSITE and LINK in any
+  case), an http or https link, its scheme in any case.
+- FORMAT, for the statements other than the bio, in documents written
+  after the import only: the CIC statement checks (its type for its group,
+  NFT account and Ninfa hosts, art link labels, value and comment lengths;
+  one refused only for its comment is kept without it), with at most 20 NFT
+  accounts and 100 statements kept in the order they are written. The
+  chain's profile editor writes the avatar, banners, website and bio as
+  free text (the bio up to 2,000 characters) and the chain takes up to
+  65,536 bytes a field, so these get no FORMAT check: a bio is kept up to
+  its column (16,000 characters), and one longer is left out, named in
+  `docProblems`, logged and counted in the run's `biosTooLong`.
+
+A document is the import's (`isImportedProfileDoc`, from the chain alone)
+when its Profile record is version 1 (the number, or the string "1") and
+was written at or below the import's done height (`GET /v1/membership`,
+read every run): no identity existed before the import, identity
+operations are refused while it runs, and PROFILE_REPLACE counts the
+version up from 1. The start height isn't read (a gateway can leave it
+out, or report a later one after a restart from a checkpoint). In the
+block the import completed in, its units run before that block's
+transactions; a person's own version 1 there is taken as the import's
+too, without reading the import's document list as the profile site
+follower does, and gets the SAFETY checks only. While the gateway gives
+no done height (or one that isn't a whole number), no profile document is
+applied: the profile columns and statements stay as they are, and the run
+logs an error and notes it once in `docProblems`. A document held back is
+applied by the identity's next change on the feed or by the next full
+sync, every six hours; a full sync that runs while documents are held
+back still counts as one, so that can take about twelve hours. 6529.io's
+API keeps its stored values as they are; the import's documents are those
+values, so only what SAFETY refuses is left out of them. A document a
+person writes after the import gets the statements' FORMAT checks whole,
+statements they didn't change included, so until values unchanged from
+the import's own document are exempt (#2669), the profile pages the API
+serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
+chain: the site writes each new document from the current one, every
+field kept, and the first full sync after that change restores them. The
+media host comes from `FILE_SERVER_URL`, which the API and the delegations
+loop read from the same secret; the rebuild check's steps don't get it
+(the prod CDN), and the import's heights and each Profile record are chain
+reads, so the seed and the rebuilder write the same rows and problems.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the

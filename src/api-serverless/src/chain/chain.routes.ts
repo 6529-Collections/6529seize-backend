@@ -249,9 +249,13 @@ router.get(
   '/pending/:tx_id',
   needsAuthenticatedUser(),
   async (req: Request<{ tx_id: string }>, res: Response) => {
-    getWalletOrThrow(req);
+    // Only its parties read a held join (its typed data, both wallets, its
+    // error); to any other wallet it is not found, as one that doesn't exist.
+    const wallet = getWalletOrThrow(req);
     res.send(
-      toApiPendingOperation(await chainRelayService.get(req.params.tx_id))
+      toApiPendingOperation(
+        await chainRelayService.get(req.params.tx_id, wallet)
+      )
     );
   }
 );

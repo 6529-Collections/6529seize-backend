@@ -513,7 +513,15 @@ so an identity run needs a gateway whose chain has an identity import, and
 a files source holding the profile documents. The mirror reads each
 document from the files source under its CID's name (`b` and its base32),
 and checks the bytes against the CID: the gateway's document store is not a
-chain read, so a recording of the chain does not hold it. The identity
+chain read, so a recording of the chain does not hold it. It leaves out a
+document's values 6529.io's API checks refuse (SAFETY checks for every
+document, FORMAT checks too for the statements of documents written after
+the import, which it tells from the import's done height and each Profile
+record's version and height, chain reads both); the media host checks
+among them read `FILE_SERVER_URL`, which no step of a run inherits and no
+manifest sets, so the seed and the rebuilder check alike (the prod CDN);
+`profile-doc-checks.test.ts` pins it.
+The identity
 world is a devnet's, captured in the shared gateway recording beside the
 waves area's world, with a files directory of the import's documents and an
 identity-world.json that gives the world's wallets, principals, network id
