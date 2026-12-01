@@ -14,19 +14,25 @@ import { ApiNextgenCollectionLog } from '../models/ApiNextgenCollectionLog';
 import { HttpFile } from '../http/http';
 
 export class ApiNextgenCollectionLogsPage {
+    'data': Array<ApiNextgenCollectionLog>;
     'count': number;
     'page': number;
     /**
     * The literal string \"true\" when more rows exist, or null on the last page.
     */
     'next': ApiNextgenCollectionLogsPageNextEnum | null;
-    'data': Array<ApiNextgenCollectionLog>;
 
     static readonly discriminator: string | undefined = undefined;
 
     static readonly mapping: {[index: string]: string} | undefined = undefined;
 
     static readonly attributeTypeMap: Array<{name: string, baseName: string, type: string, format: string}> = [
+        {
+            "name": "data",
+            "baseName": "data",
+            "type": "Array<ApiNextgenCollectionLog>",
+            "format": ""
+        },
         {
             "name": "count",
             "baseName": "count",
@@ -43,12 +49,6 @@ export class ApiNextgenCollectionLogsPage {
             "name": "next",
             "baseName": "next",
             "type": "ApiNextgenCollectionLogsPageNextEnum",
-            "format": ""
-        },
-        {
-            "name": "data",
-            "baseName": "data",
-            "type": "Array<ApiNextgenCollectionLog>",
             "format": ""
         }    ];
 

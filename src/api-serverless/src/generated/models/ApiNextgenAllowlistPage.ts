@@ -14,19 +14,25 @@ import { ApiNextgenAllowlistEntry } from '../models/ApiNextgenAllowlistEntry';
 import { HttpFile } from '../http/http';
 
 export class ApiNextgenAllowlistPage {
+    'data': Array<ApiNextgenAllowlistEntry>;
     'count': number;
     'page': number;
     /**
     * The literal string \"true\" when more rows exist, or null on the last page.
     */
     'next': ApiNextgenAllowlistPageNextEnum | null;
-    'data': Array<ApiNextgenAllowlistEntry>;
 
     static readonly discriminator: string | undefined = undefined;
 
     static readonly mapping: {[index: string]: string} | undefined = undefined;
 
     static readonly attributeTypeMap: Array<{name: string, baseName: string, type: string, format: string}> = [
+        {
+            "name": "data",
+            "baseName": "data",
+            "type": "Array<ApiNextgenAllowlistEntry>",
+            "format": ""
+        },
         {
             "name": "count",
             "baseName": "count",
@@ -43,12 +49,6 @@ export class ApiNextgenAllowlistPage {
             "name": "next",
             "baseName": "next",
             "type": "ApiNextgenAllowlistPageNextEnum",
-            "format": ""
-        },
-        {
-            "name": "data",
-            "baseName": "data",
-            "type": "Array<ApiNextgenAllowlistEntry>",
             "format": ""
         }    ];
 

@@ -13,6 +13,17 @@
 import { HttpFile } from '../http/http';
 
 export class ApiNextgenCollectionLog {
+    'token_id': number | null;
+    'from_address': string | null;
+    'to_address': string | null;
+    'from_display': string | null;
+    'to_display': string | null;
+    'value': number | null;
+    'royalties': number | null;
+    'gas_gwei': number | null;
+    'gas_price': number | null;
+    'gas': number | null;
+    'gas_price_gwei': number | null;
     /**
     * ISO 8601 timestamp.
     */
@@ -30,18 +41,7 @@ export class ApiNextgenCollectionLog {
     */
     'log': string;
     'collection_id': number;
-    'token_id': number | null;
     'source': string;
-    'from_address': string | null;
-    'to_address': string | null;
-    'from_display': string | null;
-    'to_display': string | null;
-    'value': number | null;
-    'royalties': number | null;
-    'gas_gwei': number | null;
-    'gas_price': number | null;
-    'gas': number | null;
-    'gas_price_gwei': number | null;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -49,64 +49,10 @@ export class ApiNextgenCollectionLog {
 
     static readonly attributeTypeMap: Array<{name: string, baseName: string, type: string, format: string}> = [
         {
-            "name": "created_at",
-            "baseName": "created_at",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "id",
-            "baseName": "id",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "transaction",
-            "baseName": "transaction",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "block",
-            "baseName": "block",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "block_timestamp",
-            "baseName": "block_timestamp",
-            "type": "number",
-            "format": "int64"
-        },
-        {
-            "name": "heading",
-            "baseName": "heading",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "log",
-            "baseName": "log",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "collection_id",
-            "baseName": "collection_id",
-            "type": "number",
-            "format": ""
-        },
-        {
             "name": "token_id",
             "baseName": "token_id",
             "type": "number",
             "format": "int64"
-        },
-        {
-            "name": "source",
-            "baseName": "source",
-            "type": "string",
-            "format": ""
         },
         {
             "name": "from_address",
@@ -166,6 +112,60 @@ export class ApiNextgenCollectionLog {
             "name": "gas_price_gwei",
             "baseName": "gas_price_gwei",
             "type": "number",
+            "format": ""
+        },
+        {
+            "name": "created_at",
+            "baseName": "created_at",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "id",
+            "baseName": "id",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "transaction",
+            "baseName": "transaction",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "block",
+            "baseName": "block",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "block_timestamp",
+            "baseName": "block_timestamp",
+            "type": "number",
+            "format": "int64"
+        },
+        {
+            "name": "heading",
+            "baseName": "heading",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "log",
+            "baseName": "log",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "collection_id",
+            "baseName": "collection_id",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "source",
+            "baseName": "source",
+            "type": "string",
             "format": ""
         }    ];
 

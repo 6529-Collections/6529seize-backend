@@ -14,9 +14,35 @@ import { ApiNextgenTokenGenerator } from '../models/ApiNextgenTokenGenerator';
 import { HttpFile } from '../http/http';
 
 /**
-* A token joined to its score, listing and owner records. Fields selected by a left join can be null even when the token exists.
+* A collection-list token with owner fields and any sale fields selected by the sort.
 */
 export class ApiNextgenCollectionToken {
+    /**
+    * Token ID from the selected rows. The listing join can leave this field null.
+    */
+    'id': number | null;
+    'normalised_handle': string | null;
+    'handle': string | null;
+    'level': number;
+    'tdh': number | null;
+    'xtdh': number | null;
+    'rep_score': number | null;
+    /**
+    * Present for last_sale sort. Null when there is no corresponding sale.
+    */
+    'last_sale_value'?: number | null;
+    /**
+    * ISO 8601 sale timestamp. Present for last_sale sort and null when there is no corresponding sale.
+    */
+    'last_sale_date'?: string | null;
+    /**
+    * Present for highest_sale sort. Null when there is no corresponding sale.
+    */
+    'max_sale_value'?: number | null;
+    /**
+    * ISO 8601 sale timestamp. Present for highest_sale sort and null when there is no corresponding sale.
+    */
+    'max_sale_date'?: string | null;
     /**
     * ISO 8601 timestamp.
     */
@@ -25,10 +51,6 @@ export class ApiNextgenCollectionToken {
     * ISO 8601 timestamp.
     */
     'updated_at': string | null;
-    /**
-    * Token ID from the selected rows. The listing join can leave this field null.
-    */
-    'id': number | null;
     'normalised_id': number;
     'name': string;
     'collection_id': number | null;
@@ -91,34 +113,78 @@ export class ApiNextgenCollectionToken {
     'me_royalty': number | null;
     'me_listing_time': number | null;
     'me_expiration_time': number | null;
-    'normalised_handle': string | null;
-    'handle': string | null;
-    'level': number;
-    'tdh': number | null;
-    'xtdh': number | null;
-    'rep_score': number | null;
-    /**
-    * Present for last_sale sort. Null when there is no corresponding sale.
-    */
-    'last_sale_value'?: number | null;
-    /**
-    * ISO 8601 sale timestamp. Present for last_sale sort and null when there is no corresponding sale.
-    */
-    'last_sale_date'?: string | null;
-    /**
-    * Present for highest_sale sort. Null when there is no corresponding sale.
-    */
-    'max_sale_value'?: number | null;
-    /**
-    * ISO 8601 sale timestamp. Present for highest_sale sort and null when there is no corresponding sale.
-    */
-    'max_sale_date'?: string | null;
 
     static readonly discriminator: string | undefined = undefined;
 
     static readonly mapping: {[index: string]: string} | undefined = undefined;
 
     static readonly attributeTypeMap: Array<{name: string, baseName: string, type: string, format: string}> = [
+        {
+            "name": "id",
+            "baseName": "id",
+            "type": "number",
+            "format": "int64"
+        },
+        {
+            "name": "normalised_handle",
+            "baseName": "normalised_handle",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "handle",
+            "baseName": "handle",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "level",
+            "baseName": "level",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "tdh",
+            "baseName": "tdh",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "xtdh",
+            "baseName": "xtdh",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "rep_score",
+            "baseName": "rep_score",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "last_sale_value",
+            "baseName": "last_sale_value",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "last_sale_date",
+            "baseName": "last_sale_date",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "max_sale_value",
+            "baseName": "max_sale_value",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "max_sale_date",
+            "baseName": "max_sale_date",
+            "type": "string",
+            "format": ""
+        },
         {
             "name": "created_at",
             "baseName": "created_at",
@@ -130,12 +196,6 @@ export class ApiNextgenCollectionToken {
             "baseName": "updated_at",
             "type": "string",
             "format": ""
-        },
-        {
-            "name": "id",
-            "baseName": "id",
-            "type": "number",
-            "format": "int64"
         },
         {
             "name": "normalised_id",
@@ -453,66 +513,6 @@ export class ApiNextgenCollectionToken {
             "name": "me_expiration_time",
             "baseName": "me_expiration_time",
             "type": "number",
-            "format": ""
-        },
-        {
-            "name": "normalised_handle",
-            "baseName": "normalised_handle",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "handle",
-            "baseName": "handle",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "level",
-            "baseName": "level",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "tdh",
-            "baseName": "tdh",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "xtdh",
-            "baseName": "xtdh",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "rep_score",
-            "baseName": "rep_score",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "last_sale_value",
-            "baseName": "last_sale_value",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "last_sale_date",
-            "baseName": "last_sale_date",
-            "type": "string",
-            "format": ""
-        },
-        {
-            "name": "max_sale_value",
-            "baseName": "max_sale_value",
-            "type": "number",
-            "format": ""
-        },
-        {
-            "name": "max_sale_date",
-            "baseName": "max_sale_date",
-            "type": "string",
             "format": ""
         }    ];
 
