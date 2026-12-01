@@ -1,4 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { selectMatchedOrdersPricingToken } from '@/seaport-matched-orders';
 import {
   ACK_DEPLOYER,
   MANIFOLD,
@@ -1798,13 +1799,17 @@ function attributeRowFromSeaportTx(
           ) {
             relevant.push(chosen);
           }
+          const pricing = selectMatchedOrdersPricingToken(
+            relevant,
+            (i) => equalIgnoreCase(i.contract, tok) && i.tokenId === idStr
+          );
           mergedCurrencySplits = [];
           mergedOfferNfts = [];
           mergedConsiderationNfts = [];
           mergedCurrency = chosen.currency; // keep first seen
           mergedOfferCurrencyTotal = BigInt(0);
           mergedConsiderationCurrencyTotal = BigInt(0);
-          for (const ev of relevant) {
+          for (const ev of pricing) {
             mergedOfferNfts.push(...ev.offerNfts);
             mergedConsiderationNfts.push(...ev.considerationNfts);
             if (!mergedCurrency && ev.currency) mergedCurrency = ev.currency;

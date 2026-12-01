@@ -1,4 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { selectMatchedOrdersPricingToken } from '@/seaport-matched-orders';
 import { equalIgnoreCase } from '@/strings';
 import { ethers } from 'ethers';
 
@@ -257,7 +258,10 @@ function attributeSeaportTransferPrice({
       mergedOfferCurrencyTotal = BigInt(0);
       mergedConsiderationCurrencyTotal = BigInt(0);
 
-      for (const sibling of relevantSiblings) {
+      for (const sibling of selectMatchedOrdersPricingToken(
+        relevantSiblings,
+        tokenMatch
+      )) {
         mergedOfferNfts.push(...sibling.offerNfts);
         mergedConsiderationNfts.push(...sibling.considerationNfts);
         mergedCurrency ??= sibling.currency;
