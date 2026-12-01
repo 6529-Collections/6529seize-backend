@@ -298,7 +298,9 @@ export interface ProfileDocTally {
  * banners, website and statements; SAFETY for every document, FORMAT for
  * the statements other than the bio unless `checks.imported`), is left out
  * and named in `problems`; the rest is written as the document gives it.
- * A bio left out for its length is also counted in `tally`.
+ * A bio left out for its length is also counted in `tally`. With
+ * `checks.statements` false, no statement (the bio included) is read or
+ * checked, and none is given back.
  */
 export function toProfileDocFields(
   fields: Record<string, string>,
@@ -353,10 +355,11 @@ export function toProfileDocFields(
       order
     });
   };
-  if (fields.bio) {
+  const readStatements = checks.statements !== false;
+  if (readStatements && fields.bio) {
     statement('bio', 'GENERAL', 'BIO', fields.bio, null, -1);
   }
-  for (const [key, value] of Object.entries(fields)) {
+  for (const [key, value] of readStatements ? Object.entries(fields) : []) {
     const match = STATEMENT_KEY.exec(key);
     if (!match || !value) continue;
     statement(
@@ -425,11 +428,13 @@ export function toProfileDocFields(
       nonEmpty(fields.subClassification),
       PROFILE_DOC_WIDTHS.subClassification
     ),
-    statements: checkedStatements(
-      statements.map(({ order: _order, ...rest }) => rest),
-      problems,
-      checks
-    ),
+    statements: readStatements
+      ? checkedStatements(
+          statements.map(({ order: _order, ...rest }) => rest),
+          problems,
+          checks
+        )
+      : [],
     cms: profileDocCms(fields)
   };
 }

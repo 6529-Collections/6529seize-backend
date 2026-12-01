@@ -1407,7 +1407,10 @@ failure goes through as before. A login context with a profile is kept in
 memory for a minute on the instance, so a login answered from the mirror's
 tables can be reused for that minute without the header. Each fallback or
 503 logs a WARN, at most one a minute per instance for each lookup kind and
-outcome, with the count since the last.
+outcome, with the count since the last. A profile document a lookup reads
+gets the mirror's SAFETY checks of the avatar and banners (one refused is
+answered as none); its statements, which a lookup doesn't give, aren't read
+or checked.
 The mirror's state row is read only with the flag on or on the fallback
 path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
 instance. With the flag off, the lookups make no gateway call and no

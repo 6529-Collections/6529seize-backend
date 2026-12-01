@@ -28,6 +28,7 @@ import {
   IdentityReadsShadow
 } from './identity-reads-shadow';
 import { ProfileIdChoice, ProfileIdChoiceDb } from './profile-ids';
+import { DocChecks } from './profile-doc-checks';
 import {
   decodeProfileDoc,
   ProfileDocFields,
@@ -35,6 +36,16 @@ import {
 } from './profile-doc';
 
 const logger = Logger.get('CHAIN_IDENTITY_READS');
+
+/**
+ * A read's checks of a profile document: no statements. A read gives the
+ * avatar, banners, names and classification only, so the statements'
+ * checks would be work thrown away, and a validator's own failure would
+ * lose the whole document. The avatar's and banners' SAFETY checks run
+ * whatever this says, as the mirror's; `imported` only chooses the
+ * statements' checks, so it has no effect here.
+ */
+const READ_DOC_CHECKS: DocChecks = { imported: false, statements: false };
 
 type Gateway = Pick<
   ChainGatewayClient,
@@ -325,7 +336,9 @@ export class ChainIdentityReads {
    * the mirror's tables (orMirror), never an identity without its
    * document. A document that can't be read (bytes that don't decode, a
    * CID that doesn't match) is left out: the identity without it, and a
-   * WARN at most once a minute.
+   * WARN at most once a minute. The avatar and banners get the mirror's
+   * checks (one it refuses is answered as none); the statements, which a
+   * read doesn't give, aren't read or checked (READ_DOC_CHECKS).
    */
   private async docOf(
     identity: ChainIdentity
@@ -334,7 +347,9 @@ export class ChainIdentityReads {
     if (!cid) return null;
     try {
       const bytes = await this.gateway.getProfileDoc(cid);
-      return bytes ? toProfileDocFields(decodeProfileDoc(bytes)) : null;
+      return bytes
+        ? toProfileDocFields(decodeProfileDoc(bytes), [], READ_DOC_CHECKS)
+        : null;
     } catch (error) {
       if (isGatewayUnavailable(error)) throw error;
       const message = (error as Error)?.message ?? String(error);

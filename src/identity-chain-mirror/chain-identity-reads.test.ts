@@ -18,6 +18,7 @@ import {
 import { FirstBinding } from './identity-chain-mirror.db';
 import { principalProfileId } from './identity-plan';
 import { ProfileIds } from './profile-ids';
+import * as profileDocChecks from './profile-doc-checks';
 
 const W = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
 const P = '0x' + 'ab'.repeat(32);
@@ -1296,6 +1297,38 @@ describe("ChainIdentityReads: an identity's profile document", () => {
       expect(warn.mock.calls[1][0]).toContain('[2 SINCE THE LAST LINE]');
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("answers an avatar or banner the mirror's checks refuse as none, and reads no statements", async () => {
+    const statementChecks = jest.spyOn(profileDocChecks, 'checkedStatements');
+    try {
+      const { reads, gateway } = setup();
+      gateway.getProfileDoc.mockResolvedValueOnce(
+        Buffer.from(
+          JSON.stringify({
+            fields: {
+              displayName: 'Alice',
+              avatar: 'https://example.com/pfp.png',
+              banner1: 'javascript:alert(1)',
+              banner2: '#222222',
+              classification: 'ORGANIZATION',
+              bio: 'hello',
+              'statement.CONTACT.EMAIL.0': 'not an email'
+            }
+          })
+        )
+      );
+      expect(await reads.byWallet(W(2))).toMatchObject({
+        profile_id: ALICE,
+        pfp: null,
+        banner1: null,
+        banner2: '#222222',
+        classification: ProfileClassification.ORGANIZATION
+      });
+      expect(statementChecks).not.toHaveBeenCalled();
+    } finally {
+      statementChecks.mockRestore();
     }
   });
 });
