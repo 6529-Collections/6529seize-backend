@@ -681,6 +681,24 @@ export * from '../models/ApiModerationCurrentState';
 export * from '../models/ApiModerationEvaluation';
 export * from '../models/ApiModerationReviewCase';
 export * from '../models/ApiModerationReviewCasePage';
+export * from '../models/ApiNextgenAllowlistEntry';
+export * from '../models/ApiNextgenAllowlistPage';
+export * from '../models/ApiNextgenAllowlistPhase';
+export * from '../models/ApiNextgenCollectionLog';
+export * from '../models/ApiNextgenCollectionLogsPage';
+export * from '../models/ApiNextgenCollectionToken';
+export * from '../models/ApiNextgenCollectionTokensPage';
+export * from '../models/ApiNextgenCollectionTrait';
+export * from '../models/ApiNextgenMerkleNode';
+export * from '../models/ApiNextgenMerkleRoot';
+export * from '../models/ApiNextgenMerkleTree';
+export * from '../models/ApiNextgenTokenGenerator';
+export * from '../models/ApiNextgenTraitSet';
+export * from '../models/ApiNextgenTraitSetOwner';
+export * from '../models/ApiNextgenTraitSetValue';
+export * from '../models/ApiNextgenTraitSetsPage';
+export * from '../models/ApiNextgenTraitValueCount';
+export * from '../models/ApiNextgenWalletProof';
 export * from '../models/ApiNft';
 export * from '../models/ApiNftActivityEvent';
 export * from '../models/ApiNftActivityPage';
@@ -1745,6 +1763,24 @@ import { ApiModerationCurrentState, ApiModerationCurrentStateProfileStatusEnum  
 import { ApiModerationEvaluation    , ApiModerationEvaluationOutcomeEnum           } from '../models/ApiModerationEvaluation';
 import { ApiModerationReviewCase, ApiModerationReviewCaseCheckOutcomeEnum    , ApiModerationReviewCaseSubjectTypeEnum            } from '../models/ApiModerationReviewCase';
 import { ApiModerationReviewCasePage } from '../models/ApiModerationReviewCasePage';
+import { ApiNextgenAllowlistEntry } from '../models/ApiNextgenAllowlistEntry';
+import { ApiNextgenAllowlistPage  , ApiNextgenAllowlistPageNextEnum    } from '../models/ApiNextgenAllowlistPage';
+import { ApiNextgenAllowlistPhase    , ApiNextgenAllowlistPhaseAlTypeEnum      } from '../models/ApiNextgenAllowlistPhase';
+import { ApiNextgenCollectionLog } from '../models/ApiNextgenCollectionLog';
+import { ApiNextgenCollectionLogsPage  , ApiNextgenCollectionLogsPageNextEnum    } from '../models/ApiNextgenCollectionLogsPage';
+import { ApiNextgenCollectionToken } from '../models/ApiNextgenCollectionToken';
+import { ApiNextgenCollectionTokensPage } from '../models/ApiNextgenCollectionTokensPage';
+import { ApiNextgenCollectionTrait } from '../models/ApiNextgenCollectionTrait';
+import { ApiNextgenMerkleNode, ApiNextgenMerkleNodeTypeEnum    } from '../models/ApiNextgenMerkleNode';
+import { ApiNextgenMerkleRoot    , ApiNextgenMerkleRootAlTypeEnum              } from '../models/ApiNextgenMerkleRoot';
+import { ApiNextgenMerkleTree         , ApiNextgenMerkleTreeFillDefaultHashEnum   } from '../models/ApiNextgenMerkleTree';
+import { ApiNextgenTokenGenerator } from '../models/ApiNextgenTokenGenerator';
+import { ApiNextgenTraitSet } from '../models/ApiNextgenTraitSet';
+import { ApiNextgenTraitSetOwner } from '../models/ApiNextgenTraitSetOwner';
+import { ApiNextgenTraitSetValue } from '../models/ApiNextgenTraitSetValue';
+import { ApiNextgenTraitSetsPage } from '../models/ApiNextgenTraitSetsPage';
+import { ApiNextgenTraitValueCount } from '../models/ApiNextgenTraitValueCount';
+import { ApiNextgenWalletProof } from '../models/ApiNextgenWalletProof';
 import { ApiNft      , ApiNftTokenTypeEnum                               } from '../models/ApiNft';
 import { ApiNftActivityEvent , ApiNftActivityEventKindEnum                   } from '../models/ApiNftActivityEvent';
 import { ApiNftActivityPage } from '../models/ApiNftActivityPage';
@@ -2348,6 +2384,12 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiModerationEvaluationOutcomeEnum",
     "ApiModerationReviewCaseCheckOutcomeEnum",
     "ApiModerationReviewCaseSubjectTypeEnum",
+    "ApiNextgenAllowlistPageNextEnum",
+    "ApiNextgenAllowlistPhaseAlTypeEnum",
+    "ApiNextgenCollectionLogsPageNextEnum",
+    "ApiNextgenMerkleNodeTypeEnum",
+    "ApiNextgenMerkleRootAlTypeEnum",
+    "ApiNextgenMerkleTreeFillDefaultHashEnum",
     "ApiNftTokenTypeEnum",
     "ApiNftActivityEventKindEnum",
     "ApiNftLinkMediaPreviewStatusEnum",
@@ -3081,6 +3123,24 @@ let typeMap: {[index: string]: any} = {
     "ApiModerationEvaluation": ApiModerationEvaluation,
     "ApiModerationReviewCase": ApiModerationReviewCase,
     "ApiModerationReviewCasePage": ApiModerationReviewCasePage,
+    "ApiNextgenAllowlistEntry": ApiNextgenAllowlistEntry,
+    "ApiNextgenAllowlistPage": ApiNextgenAllowlistPage,
+    "ApiNextgenAllowlistPhase": ApiNextgenAllowlistPhase,
+    "ApiNextgenCollectionLog": ApiNextgenCollectionLog,
+    "ApiNextgenCollectionLogsPage": ApiNextgenCollectionLogsPage,
+    "ApiNextgenCollectionToken": ApiNextgenCollectionToken,
+    "ApiNextgenCollectionTokensPage": ApiNextgenCollectionTokensPage,
+    "ApiNextgenCollectionTrait": ApiNextgenCollectionTrait,
+    "ApiNextgenMerkleNode": ApiNextgenMerkleNode,
+    "ApiNextgenMerkleRoot": ApiNextgenMerkleRoot,
+    "ApiNextgenMerkleTree": ApiNextgenMerkleTree,
+    "ApiNextgenTokenGenerator": ApiNextgenTokenGenerator,
+    "ApiNextgenTraitSet": ApiNextgenTraitSet,
+    "ApiNextgenTraitSetOwner": ApiNextgenTraitSetOwner,
+    "ApiNextgenTraitSetValue": ApiNextgenTraitSetValue,
+    "ApiNextgenTraitSetsPage": ApiNextgenTraitSetsPage,
+    "ApiNextgenTraitValueCount": ApiNextgenTraitValueCount,
+    "ApiNextgenWalletProof": ApiNextgenWalletProof,
     "ApiNft": ApiNft,
     "ApiNftActivityEvent": ApiNftActivityEvent,
     "ApiNftActivityPage": ApiNftActivityPage,
