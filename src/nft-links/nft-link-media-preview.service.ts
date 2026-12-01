@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from './lib/http';
+import { isInlineDataUri, readInlineRasterImage } from './lib/inline-data';
 import type { Readable } from 'node:stream';
 import type { Response } from 'node-fetch';
 import {
@@ -316,7 +317,7 @@ export class NftLinkMediaPreviewService {
       );
       if (stored)
         this.logger.info(
-          `Generated NFT link previews for ${prepared.canonicalId} from ${downloaded.finalUrl}`
+          `Generated NFT link previews for ${prepared.canonicalId} from ${isInlineDataUri(downloaded.finalUrl) ? 'inline raster image' : downloaded.finalUrl}`
         );
     } catch (e: any) {
       const message = this.normalizeErrorMessage(e);
@@ -1106,6 +1107,11 @@ export class NftLinkMediaPreviewService {
     signal: AbortSignal,
     imageOnly = false
   ): Promise<DownloadedRemoteImage> {
+    if (isInlineDataUri(url)) {
+      const image = readInlineRasterImage(url, this.getMaxPreviewBytes());
+      if (!image) throw new Error('Unsupported or invalid inline NFT image');
+      return { ...image, finalUrl: url };
+    }
     const timeoutMs =
       env.getIntOrNull('NFT_LINK_MEDIA_PREVIEW_HTTP_TIMEOUT_MS') ?? 15000;
     const maxBytes = this.getMaxPreviewBytes();

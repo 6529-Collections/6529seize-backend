@@ -368,6 +368,13 @@ shared Memes/Meme Lab pipeline and do not add Gradient or NextGen supply fields.
 Deploy `dbMigrationsLoop` for entity synchronisation, then `nftsLoop` to populate
 the fields, then `api` and its frontend consumer.
 
+`GET /api/meme-labs` serves Meme Lab cards from the NFT index. It selects
+market data, raw metadata, and extended stats when requested and also uses
+the stats table to apply collection filters. Cards awaiting an extended-data
+refresh return null stats when requested. The API serializes dates as Unix
+milliseconds and Meme references as arrays. The three legacy read routes
+remain available. Deploy `api` before its frontend consumer.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -1522,6 +1529,47 @@ failures and unsupported interfaces remain failures. ERC1155 `{id}` placeholders
 in the metadata URI and consumed metadata strings use the standard 64-digit
 lowercase hexadecimal token ID. Existing URI normalization and bounded HTTP
 handling apply; this does not establish token existence or media availability.
+
+Foundation links resolve through on-chain `tokenURI` and token metadata only;
+the indefinitely closed Foundation marketplace is never fetched for Open Graph
+enrichment, including when only the title is missing. Required token-URI RPC
+transport errors and metadata HTTP/JSON failures propagate unchanged through
+the existing retry and operational health policy. A confirmed EVM revert with
+returned revert data, an empty token URI, or successfully read metadata without
+media produces a typed, canonical-ID-scoped unavailable outcome instead.
+Inline `data:application/json` metadata is decoded locally (literal UTF-8,
+percent-encoded or base64), with a 2 MB decoded limit. Malformed or unsupported
+inline payloads use the unavailable outcome rather than HTTP retries. Embedded
+base64 PNG, JPEG, GIF and WebP images require matching file signatures and an
+encoded URI no longer than 65,535 characters to fit the existing media column.
+The 65,535-character URI cap limits embedded rasters to about 48 KiB decoded,
+even when the preview worker's general byte budget is larger. A configured
+preview byte limit below that size is also enforced. The worker decodes those
+images locally and runs the existing Sharp sanitization and WebP derivative
+pipeline. Inline SVG, HTML and other active content remain unsupported; external
+HTTPS media retains the existing network guards.
+The full inline source remains in storage and REST responses. `MEDIA_LINK_UPDATED`
+WebSocket patches substitute an existing preview card URL or null for inline
+`media_uri`, keeping image bytes out of the 32 KiB frame budget; clients retain
+their current preview when that field is null. A newly resolved inline image
+without a cached preview becomes visible on the next REST read. Preview queue
+messages carry only the canonical ID and source hash, and preview success logs
+do not include embedded image bytes.
+Collection naming and market reads remain optional enrichment.
+
+A Foundation media-unavailable refresh ends its immediate retry loop, stores
+`MEDIA_UNAVAILABLE`, preserves the complete prior card, media URI, price,
+last-success time and preview derivatives, and releases its processing lock.
+It does not enqueue an empty preview or emit an individual operational error.
+The existing `refresh_retry_state` JSON uses the distinct
+`FOUNDATION_MEDIA_UNAVAILABLE` code and the same demand-driven 5-, 15- and
+60-minute bounded backoff as required-page failures; no schema change is
+needed. Availability outcomes feed the existing provider-level unavailable
+metrics and surge alarms, while actual upstream failures remain in failure
+health. Successful media resolution clears the retry state; omitted descriptive
+fields retain their previously cached values unless discovery identifies a
+different token. Foundation link acceptance and the frontend card/preview API
+shape remain unchanged.
 
 The Manifold adapter requires selected-token and token-asset responses to match the requested
 instance ID and rejects known ID mismatches on legacy responses too.
@@ -3148,6 +3196,17 @@ finalization, or saves background mode with job creation. The distribution
 handler runs queued checkpoints from the durable job. Reset Subscriptions clears
 subscriber results and retires previous jobs under the same preparation lock.
 A reset encountering an active worker step can be retried once that step exits.
+
+EMMA saves a GitHub publication receipt per contract and card when GitHub
+accepts the branch update. The receipt hashes the ordered photo URLs used for
+the published PDF. The distribution overview compares those URLs with the
+current photo list so operators can see when to republish manually. The API
+reserves a publication revision after reading the GitHub parent ref, then saves
+the receipt only after the fast-forward update succeeds. The revision prevents
+a delayed write from replacing a newer receipt. If saving fails after GitHub has
+accepted the update, the operator can retry the publish. Publishing and replacing
+photos invalidate the cached overview. Existing publications receive a receipt
+on their next successful manual publish.
 
 The `PAY_ARTIST` action stores the exact wei amount and designated payee in the
 existing launch ledger. Fresh paid-mint/subscription accounting must match confirmed
