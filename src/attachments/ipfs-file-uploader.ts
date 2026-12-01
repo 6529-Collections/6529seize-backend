@@ -12,6 +12,12 @@ type IpfsDirectoryFile = {
 const DEFAULT_DIRECTORY_UPLOAD_PATH =
   '/api/v0/add?pin=true&wrap-with-directory=true';
 
+/**
+ * Bounds one add, response included, so a stalled IPFS node fails the caller
+ * (which can retry) instead of holding it until its own timeout.
+ */
+export const IPFS_UPLOAD_TIMEOUT_MS = 120_000;
+
 function getDirectoryUploadPath(): string {
   return process.env.IPFS_API_UPLOAD_PATH ?? DEFAULT_DIRECTORY_UPLOAD_PATH;
 }
@@ -94,7 +100,9 @@ export class IpfsFileUploader {
       {
         method: 'POST',
         body: form as any,
-        headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {}
+        headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
+        // node-fetch also aborts reading the body when this signal fires.
+        signal: AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS) as any
       }
     );
 
