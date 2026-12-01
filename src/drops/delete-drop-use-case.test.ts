@@ -144,7 +144,7 @@ describe('DeleteDropUseCase', () => {
   ])(
     'keeps the owner lock and collaboration of a native entry drop only for its content edit ($purpose)',
     async ({ purpose, ownerLocks, closes }) => {
-      const { useCase } = createUseCase({
+      const { useCase, dropsDb } = createUseCase({
         drop: {
           id: 'drop-1',
           wave_id: 'wave-1',
@@ -184,6 +184,12 @@ describe('DeleteDropUseCase', () => {
 
       expect(ownerLock).toHaveBeenCalledTimes(ownerLocks);
       expect(closeDeleted).toHaveBeenCalledTimes(closes);
+      // A content edit clears only notices about the state it removes.
+      expect(dropsDb.deleteDropNotifications).toHaveBeenCalledWith(
+        'drop-1',
+        expect.anything(),
+        purpose === 'UPDATE' ? ['DROP_REACTED', 'DROP_VOTED'] : undefined
+      );
     }
   );
 

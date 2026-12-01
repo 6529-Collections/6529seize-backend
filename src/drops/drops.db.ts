@@ -2239,10 +2239,15 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     ctx.timer?.stop('dropsDb->deleteDropMetadata');
   }
 
-  public async deleteDropNotifications(dropId: string, ctx: RequestContext) {
+  /** With `causes`, only notifications of those causes are removed. */
+  public async deleteDropNotifications(
+    dropId: string,
+    ctx: RequestContext,
+    causes?: readonly string[]
+  ) {
     ctx.timer?.start('dropsDb->deleteDropNotifications');
     const cancellations = new PushNotificationCancellationsDb(() => this.db);
-    await cancellations.cancelAndDelete('drop', [dropId], ctx);
+    await cancellations.cancelAndDelete('drop', [dropId], ctx, causes);
     ctx.timer?.stop('dropsDb->deleteDropNotifications');
   }
 

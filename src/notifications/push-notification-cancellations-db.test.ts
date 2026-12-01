@@ -61,6 +61,19 @@ describeWithSeed(
       expect(await db.findCancelledIds([1, 2, 3, 99])).toEqual(new Set([1, 2]));
     });
 
+    it('removes and cancels only the given causes when asked', async () => {
+      await sqlExecutor.execute(
+        `update ${IDENTITY_NOTIFICATIONS_TABLE} set cause='DROP_REACTED' where id=2`
+      );
+      await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+        dropsDb.deleteDropNotifications('deleted', { connection }, [
+          'DROP_REACTED'
+        ])
+      );
+      expect(await remaining()).toEqual([1, 3]);
+      expect(await db.findCancelledIds([1, 2, 3])).toEqual(new Set([2]));
+    });
+
     it('records wave notification cancellations', async () => {
       await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
         wavesApiDb.deleteDropNotificationsByWaveId('wave', { connection })

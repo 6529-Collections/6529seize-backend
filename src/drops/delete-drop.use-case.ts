@@ -1,3 +1,4 @@
+import { IdentityNotificationCause } from '@/entities/IIdentityNotification';
 import { inSequence } from '@/db/in-sequence';
 import { memeCollaborationsService } from '@/meme-collaborations/meme-collaborations.service';
 import {
@@ -76,6 +77,13 @@ import {
 import { canDeleteRepliesInWave } from '@/waves/wave-chat-replies.helpers';
 import { invalidateWaveUnreadCacheForWaveAfterCommit } from '@/api/waves/wave-unread-cache';
 import { invalidateWaveOverviewStaticCacheForDropsAfterCommit } from '@/api/waves/wave-overview-static-cache';
+
+/** The notifications an entry content edit removes: about removed state. */
+const ENTRY_CONTENT_EDIT_CLEARED_CAUSES: readonly IdentityNotificationCause[] =
+  [
+    IdentityNotificationCause.DROP_REACTED,
+    IdentityNotificationCause.DROP_VOTED
+  ];
 
 export class DeleteDropUseCase {
   public constructor(
@@ -401,7 +409,15 @@ export class DeleteDropUseCase {
             : []),
           () => this.dropsDb.deleteDropFeedItems(dropId, { timer, connection }),
           () =>
-            this.dropsDb.deleteDropNotifications(dropId, { timer, connection }),
+            this.dropsDb.deleteDropNotifications(
+              dropId,
+              { timer, connection },
+              // An entry content edit removes only notices about state it
+              // removes (reactions, votes). Collaboration invitations, artwork
+              // alerts and mentions stay, with their pushes; the rewrite
+              // notifies only newly mentioned people.
+              isEntryContentEdit ? ENTRY_CONTENT_EDIT_CLEARED_CAUSES : undefined
+            ),
           () =>
             this.dropsDb.deleteDropSubscriptions(dropId, { timer, connection }),
           () => this.dropBookmarksDb.deleteBookmarksByDropId(dropId, connection)

@@ -15,6 +15,7 @@ import { competitionDropVotesDb } from '@/competitions/competition-drop-votes.db
 import { competitionRepository } from '@/competitions/competition.repository';
 import { competitionService } from '@/competitions/competition.service';
 import { competitionVoteChangeBudget } from '@/competitions/competition-vote-change-budget';
+import { competitionEntryRepository } from '@/competitions/competition-entry.repository';
 import { Competition } from '@/competitions/competition.types';
 import { NativeCompetitionReader } from '@/competitions/native-competition.reader';
 import { nativeCompetitionRuntimeRepository } from '@/competitions/native-competition-runtime.repository';
@@ -137,8 +138,13 @@ export class CompetitionVotingService {
         // before the vote change budget is spent, so a refused vote costs
         // the voter nothing.
         await assertDecisionWritable(competition, tx);
-        if (request.value !== (budget.current_vote ?? 0))
-          await competitionVoteChangeBudget.spend(competitionId, actor);
+        await this.spendVoteChange(
+          competitionId,
+          entryId,
+          actor,
+          request.value !== (budget.current_vote ?? 0),
+          tx
+        );
         await competitionInteractionRepository.setVote(
           competitionId,
           entryId,
@@ -199,6 +205,31 @@ export class CompetitionVotingService {
       },
       ctx
     );
+  }
+
+  /**
+   * A changed vote spends the voter's per-minute vote-change budget, except
+   * the first vote back after an entry edit reset their vote: the reset was
+   * the artist's change, not theirs.
+   */
+  private async spendVoteChange(
+    competitionId: string,
+    entryId: string,
+    actor: string,
+    changed: boolean,
+    tx: RequestContext
+  ): Promise<void> {
+    if (!changed) return;
+    if (
+      await competitionEntryRepository.isFirstVoteSinceReset(
+        competitionId,
+        entryId,
+        actor,
+        tx
+      )
+    )
+      return;
+    await competitionVoteChangeBudget.spend(competitionId, actor);
   }
 
   private async domainCompetition(

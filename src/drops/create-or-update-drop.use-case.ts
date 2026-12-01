@@ -1225,6 +1225,11 @@ export class CreateOrUpdateDropUseCase {
           `Drop can't be edited after ${maximumTimeAllowedForEdit}`
         );
       }
+      const alreadyMentionedIdentityIds = await this.keptMentionIdentityIds(
+        dropId,
+        isNativeEntryContent,
+        connection
+      );
       await this.deleteDropUseCase.execute(
         {
           drop_id: dropId,
@@ -1245,7 +1250,8 @@ export class CreateOrUpdateDropUseCase {
           updatedAt: Time.currentMillis(),
           collapseReplies: dropBeforeUpdate.collapse_replies,
           wave,
-          isNativeEntryContent
+          isNativeEntryContent,
+          alreadyMentionedIdentityIds
         },
         { connection, timer }
       );
@@ -2526,6 +2532,24 @@ export class CreateOrUpdateDropUseCase {
     timer?.stop(`${CreateOrUpdateDropUseCase.name}->verifyReplyDrop`);
   }
 
+  /**
+   * An entry content edit keeps the mention notices of its previous version
+   * (the drop delete leaves them), so the rewrite notifies only people it
+   * newly mentions. Other edits replace every notice.
+   */
+  private async keptMentionIdentityIds(
+    dropId: string,
+    isNativeEntryContent: boolean,
+    connection: ConnectionWrapper<any>
+  ): Promise<string[]> {
+    if (!isNativeEntryContent) return [];
+    const mentions = await this.dropsDb.findMentionsByDropIds(
+      [dropId],
+      connection
+    );
+    return mentions.map((mention) => mention.mentioned_profile_id);
+  }
+
   private async insertAllDropComponents(
     {
       model: inputModel,
@@ -2534,7 +2558,8 @@ export class CreateOrUpdateDropUseCase {
       updatedAt,
       serialNo,
       collapseReplies = false,
-      isNativeEntryContent = false
+      isNativeEntryContent = false,
+      alreadyMentionedIdentityIds = []
     }: {
       model: CreateOrUpdateDropModel;
       wave: WaveEntity;
@@ -2543,6 +2568,8 @@ export class CreateOrUpdateDropUseCase {
       serialNo: number | null;
       collapseReplies?: boolean;
       isNativeEntryContent?: boolean;
+      /** People whose mention notice from before this edit is kept. */
+      alreadyMentionedIdentityIds?: readonly string[];
     },
     { connection, timer }: { connection: ConnectionWrapper<any>; timer?: Timer }
   ): Promise<number[]> {
@@ -2766,7 +2793,10 @@ export class CreateOrUpdateDropUseCase {
       {
         model,
         wave,
-        directlyMentionedIdentityIds: resolvedMentionedUsers.mentionedUserIds,
+        directlyMentionedIdentityIds:
+          resolvedMentionedUsers.mentionedUserIds.filter(
+            (id) => !alreadyMentionedIdentityIds.includes(id)
+          ),
         // Group mention notifications, including @all, are create-only so an
         // edit cannot resend a wave-wide or permission-derived notification.
         groupMentionNotificationsEnabled: updatedAt === null,

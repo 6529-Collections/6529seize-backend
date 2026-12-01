@@ -6,6 +6,7 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITION_SCORE_HISTORY_TABLE,
+  COMPETITION_SCORE_RESETS_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
   CONTENT_MODERATION_ITEMS_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
@@ -439,6 +440,36 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
       ctx
     );
     return { votes_reset: Number(counted?.votes ?? 0), ...history };
+  }
+
+  /**
+   * Whether this vote is the voter's first on the entry since an edit reset
+   * a vote they had on it: they held a non-zero vote at the latest reset
+   * and have voted nothing on the entry since. Caller holds the decision lock.
+   */
+  public async isFirstVoteSinceReset(
+    competitionId: string,
+    entryId: string,
+    voterProfileId: string,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    const rows = await this.rows<{ restored: number }>(
+      'isFirstVoteSinceReset',
+      `select 1 as restored from ${COMPETITION_SCORE_RESETS_TABLE} r
+       where r.competition_id=:competitionId and r.entry_id=:entryId
+         and coalesce((select h.value from ${COMPETITION_VOTE_HISTORY_TABLE} h
+           where h.competition_id=r.competition_id and h.entry_id=r.entry_id
+             and h.voter_profile_id=:voterProfileId
+             and h.sequence<=r.vote_history_sequence
+           order by h.sequence desc limit 1),0)<>0
+         and not exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} h
+           where h.competition_id=r.competition_id and h.entry_id=r.entry_id
+             and h.voter_profile_id=:voterProfileId
+             and h.sequence>r.vote_history_sequence)`,
+      { competitionId, entryId, voterProfileId },
+      ctx
+    );
+    return rows.length > 0;
   }
 
   public async saveContent(

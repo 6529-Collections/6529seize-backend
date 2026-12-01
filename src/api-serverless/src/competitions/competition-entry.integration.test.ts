@@ -34,6 +34,7 @@ import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCrea
 import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import { COMPETITION_ENTRY_EDIT_ERROR_CODES } from '@/competitions/competition-entry-edit-window';
+import { competitionVoteChangeBudget } from '@/competitions/competition-vote-change-budget';
 import { moderationFingerprint } from '@/content-moderation/moderation-review.types';
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { NotFoundException } from '@/exceptions';
@@ -63,6 +64,7 @@ const nativeExcluded = aUserGroup(
   { id: 'native-only-tdh', name: 'Native-only TDH' }
 );
 const wallet = Wallet.createRandom();
+const mentionedWallet = Wallet.createRandom();
 const competitionId = '10000000-0000-4000-8000-000000000001';
 const wave = aWave(
   { created_by: 'admin', chat_enabled: false, chat_group_id: 'chat-only' },
@@ -226,6 +228,15 @@ describeWithSeed(
           consolidation_key: wallet.address,
           primary_address: wallet.address,
           handle: 'entrant'
+        }
+      ),
+      anIdentity(
+        { tdh: 0 },
+        {
+          profile_id: 'mentioned-profile',
+          consolidation_key: mentionedWallet.address,
+          primary_address: mentionedWallet.address,
+          handle: 'mentioned'
         }
       )
     ]),
@@ -1420,6 +1431,99 @@ describeWithSeed(
             ctx
           )
         ).toMatchObject({ current_vote: 5 });
+      });
+
+      it("lets the voter's first vote back after the reset skip the vote-change budget", async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const vote = (value: number) =>
+          competitionVotingService.vote(
+            wave.id,
+            competitionId,
+            entry.id,
+            { idempotency_key: randomUUID(), config_version: 1, value },
+            ctx
+          );
+        await vote(70);
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          edit('Edited after a vote'),
+          ctx
+        );
+        const spend = jest
+          .spyOn(competitionVoteChangeBudget, 'spend')
+          .mockResolvedValue(undefined);
+        await vote(70);
+        expect(spend).not.toHaveBeenCalled();
+        await vote(40);
+        expect(spend).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps collaboration and mention notices across an edit and clears notices about removed reactions', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          {
+            ...request(),
+            drop: {
+              ...request().drop,
+              parts: [
+                { content: 'For @mentioned', quoted_drop: null, media: [] }
+              ],
+              mentioned_users: [
+                {
+                  mentioned_profile_id: 'mentioned-profile',
+                  handle_in_content: 'mentioned'
+                }
+              ]
+            }
+          },
+          ctx
+        );
+        for (const cause of ['MEME_COLLABORATION', 'DROP_REACTED']) {
+          await sqlExecutor.execute(
+            `insert into ${tables.IDENTITY_NOTIFICATIONS_TABLE} (identity_id,related_drop_id,cause,additional_data,created_at,wave_id) values ('mentioned-profile',:dropId,:cause,'{}',1,:waveId)`,
+            { dropId: entry.drop_id, cause, waveId: wave.id }
+          );
+        }
+        const notices = () =>
+          sqlExecutor.execute<{ id: number; cause: string }>(
+            `select id,cause from ${tables.IDENTITY_NOTIFICATIONS_TABLE} where related_drop_id=:dropId and identity_id='mentioned-profile' order by id`,
+            { dropId: entry.drop_id }
+          );
+        const before = await notices();
+        expect(
+          before.filter((row) => row.cause === 'IDENTITY_MENTIONED')
+        ).toHaveLength(1);
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          {
+            ...edit('Still for @mentioned'),
+            drop: {
+              ...edit('Still for @mentioned').drop,
+              mentioned_users: [
+                {
+                  mentioned_profile_id: 'mentioned-profile',
+                  handle_in_content: 'mentioned'
+                }
+              ]
+            }
+          },
+          ctx
+        );
+        // The same mention notice stays (not a new one); the collaboration
+        // invitation stays; the reaction notice goes with the reactions.
+        expect(await notices()).toEqual(
+          before.filter((row) => row.cause !== 'DROP_REACTED')
+        );
       });
 
       it('accepts an edit at 14:59.999 and refuses it at 15:00', async () => {
