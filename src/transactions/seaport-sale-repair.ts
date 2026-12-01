@@ -38,6 +38,12 @@ interface SaleCorrection {
   readonly priceUsd: number;
 }
 
+interface RepairResult {
+  readonly mode: RepairRequest['mode'];
+  readonly transactionHash: string;
+  readonly changes: SaleCorrection[];
+}
+
 export function isSeaportSalePriceRepairEvent(
   event: unknown
 ): event is Record<string, unknown> {
@@ -126,6 +132,15 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
 
 const repairDb = new SeaportSaleRepairDb(dbSupplier);
 
+function matchesStoredAmount(actual: number, expected: number): boolean {
+  // The columns are DOUBLE. Allow floating-point round-trip differences
+  // while keeping the ETH guard stricter than the indexer's stored precision.
+  return (
+    Math.abs(actual - expected) <=
+    Number.EPSILON * Math.max(1, Math.abs(expected))
+  );
+}
+
 function planCorrections(
   target: SeaportSaleRepairTarget,
   rows: StoredSale[]
@@ -136,6 +151,9 @@ function planCorrections(
     );
   }
   const byToken = new Map(rows.map((row) => [Number(row.token_id), row]));
+  if (byToken.size !== rows.length) {
+    throw new Error(`Duplicate Memes sale token for ${target.hash}`);
+  }
   return target.listings.flatMap(([tokenId, seller, priceEth]) => {
     const row = byToken.get(tokenId);
     if (
@@ -149,7 +167,11 @@ function planCorrections(
         `Unexpected Memes sale for ${target.hash} token ${tokenId}`
       );
     }
-    if (row.value !== target.incorrectPriceEth && row.value !== priceEth) {
+    const matchesCorrectedPrice = matchesStoredAmount(row.value, priceEth);
+    if (
+      !matchesCorrectedPrice &&
+      !matchesStoredAmount(row.value, target.incorrectPriceEth)
+    ) {
       throw new Error(
         `Unexpected stored ETH price for ${target.hash} token ${tokenId}`
       );
@@ -160,7 +182,7 @@ function planCorrections(
       );
     }
     const priceUsd = priceEth * row.eth_price_usd;
-    return row.value === priceEth && row.value_usd === priceUsd
+    return matchesCorrectedPrice && matchesStoredAmount(row.value_usd, priceUsd)
       ? []
       : [
           {
@@ -175,7 +197,10 @@ function planCorrections(
   });
 }
 
-export async function repairSeaportSalePrices({ target, mode }: RepairRequest) {
+export async function repairSeaportSalePrices({
+  target,
+  mode
+}: RepairRequest): Promise<RepairResult> {
   const plan = async (ctx: RequestContext) =>
     planCorrections(target, await repairDb.readSales(target.hash, ctx));
 
@@ -185,6 +210,7 @@ export async function repairSeaportSalePrices({ target, mode }: RepairRequest) {
 
   return repairDb.executeNativeQueriesInTransaction(async (connection) => {
     const ctx = { connection };
+    // Rebuild the plan from locked rows so concurrent repairs see committed prices.
     const changes = await plan(ctx);
     if (changes.length > 0) {
       await repairDb.updateSalePrices(target, changes, ctx);

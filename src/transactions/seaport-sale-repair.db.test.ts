@@ -119,6 +119,69 @@ describeWithSeed(
       expect(await transferReconciliationDb.pending('activity')).toEqual([]);
     });
 
+    it.each([
+      [55, 'Duplicate Memes sale token'],
+      [461, 'Unexpected Memes sale']
+    ])(
+      'refuses a replacement token ID of %i even when the row count matches',
+      async (replacementId, error) => {
+        await sqlExecutor.execute(
+          `UPDATE ${TRANSACTIONS_TABLE} SET token_id = :replacementId
+           WHERE transaction = :hash AND token_id = :tokenId`,
+          { hash: september.hash, tokenId: 73, replacementId }
+        );
+        const before = await storedSales(september);
+        await expect(run(september, 'APPLY')).rejects.toThrow(error);
+        expect(await storedSales(september)).toEqual(before);
+        expect(await transferReconciliationDb.pending('activity')).toEqual([]);
+      }
+    );
+
+    it('treats double round-trip differences in corrected amounts as applied', async () => {
+      const { changes } = await run(september, 'APPLY');
+      const { priceEth, priceUsd, tokenId } = changes[0];
+      await sqlExecutor.execute(
+        `UPDATE ${TRANSACTIONS_TABLE} SET value = :eth, value_usd = :usd
+         WHERE transaction = :hash AND token_id = :tokenId`,
+        {
+          hash: september.hash,
+          tokenId,
+          eth: priceEth + (priceEth * Number.EPSILON) / 2,
+          usd: priceUsd + (priceUsd * Number.EPSILON) / 2
+        }
+      );
+      const before = await storedSales(september);
+      const queued = await transferReconciliationDb.pending('activity');
+      expect(before[0].value).not.toBe(priceEth);
+      expect(before[0].value_usd).not.toBe(priceUsd);
+      expect((await run(september, 'APPLY')).changes).toEqual([]);
+      expect(await storedSales(september)).toEqual(before);
+      expect(await transferReconciliationDb.pending('activity')).toEqual(
+        queued
+      );
+    });
+
+    it('refreshes pending activity without duplicating requests on a partial repair', async () => {
+      await run(september, 'APPLY');
+      const queued = await transferReconciliationDb.pending('activity');
+      await sqlExecutor.execute(
+        `UPDATE ${TRANSACTIONS_TABLE} SET value = :originalPrice
+         WHERE transaction = :hash AND token_id = :tokenId`,
+        {
+          hash: september.hash,
+          tokenId: 55,
+          originalPrice: september.incorrectPriceEth
+        }
+      );
+      const { changes } = await run(september, 'APPLY');
+      expect(changes.map((sale) => sale.tokenId)).toEqual([55]);
+      const refreshed = await transferReconciliationDb.pending('activity');
+      expect(refreshed.map((row) => row.wallet)).toEqual(
+        queued.map((row) => row.wallet)
+      );
+      expect(refreshed[0].revision).not.toBe(queued[0].revision);
+    });
+
     it('rolls back the price changes when wallet refresh cannot be queued', async () => {
       const before = await storedSales(september);
       const enqueue = jest
