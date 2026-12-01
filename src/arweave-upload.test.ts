@@ -1057,3 +1057,59 @@ describe('compact source-backed Arweave checkpoints', () => {
     expect(f.create).not.toHaveBeenCalled();
   });
 });
+it.each(['recorded', 'deadline', 'cancelled'])(
+  'waits for the signed-id callback before publication: %s',
+  async (outcome) => {
+    jest.useFakeTimers();
+    const { arweave, post, sign } = setup();
+    const entered = deferred<void>();
+    const recorded = deferred<void>();
+    const controller = new AbortController();
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const onSigned = jest.fn(async (id: string) => {
+      expect(id).toBe(transactionId);
+      entered.resolve();
+      await recorded.promise;
+    });
+    try {
+      const upload = new ArweaveUploadSession(logger, arweave, 100)
+        .upload(
+          bytes,
+          {} as JWKInterface,
+          'text/csv',
+          undefined,
+          onSigned,
+          controller.signal
+        )
+        .catch((error) => error);
+      await entered.promise;
+      expect(post).not.toHaveBeenCalled();
+      if (outcome === 'recorded') {
+        recorded.resolve();
+        expect(await upload).toMatchObject({ transactionId });
+        expect(post).toHaveBeenCalled();
+      } else {
+        if (outcome === 'cancelled') {
+          controller.abort(new Error('caller cancelled'));
+        } else {
+          await jest.advanceTimersByTimeAsync(101);
+        }
+        expect(await upload).toMatchObject({
+          message:
+            outcome === 'cancelled'
+              ? 'caller cancelled'
+              : 'Arweave upload exceeded 100ms deadline'
+        });
+        recorded.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(post).not.toHaveBeenCalled();
+      }
+      expect(onSigned).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+    } finally {
+      recorded.resolve();
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  }
+);

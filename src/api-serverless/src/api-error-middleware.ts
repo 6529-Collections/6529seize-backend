@@ -5,6 +5,7 @@ import {
   BadRequestException
 } from '@/exceptions';
 import { SqlParameterValueError } from '@/db/sql-named-parameters';
+import { redactErrorInPlace } from '@/provider-secret-redaction';
 
 /**
  * Maps API errors to responses. An error with `retryAfterSeconds` (such as
@@ -43,7 +44,8 @@ export function customErrorMiddleware() {
       next();
     } else {
       res.status(500).send({ error: 'Something went wrong...' });
-      next(err);
+      // Express logs this error's stack; RPC errors carry provider URLs.
+      next(redactErrorInPlace(err));
     }
   };
 }

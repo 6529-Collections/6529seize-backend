@@ -14,6 +14,7 @@ import {
 import { getDropForgePolicy } from '@/drop-forge/drop-forge.policy';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
 import { getDropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { redactStoredText } from '@/provider-secret-redaction';
 import {
   buildLaunchPlan,
   sourceMatchesLaunch
@@ -50,7 +51,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
     id: record.id,
     revision: record.revision,
     state: record.state as ApiDropForgeLaunch['state'],
-    error: record.error,
+    error: redactStoredText(record.error),
     chain_id: record.data.chain_id,
     contract: record.data.contract,
     claim_id: record.data.claim_id,
@@ -140,7 +141,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
             ? canRetryWalletBlock(record, original, policy, now)
             : false,
           attempt_count: attempt_count ?? 0,
-          attempt_error: attempt_error ?? null,
+          attempt_error: redactStoredText(attempt_error),
           retry_at: walletBlock ? walletBlock.retry_at : (retry_at ?? null),
           observed: observed ?? false,
           label,

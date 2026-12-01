@@ -8,6 +8,9 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   testMatch: [
+    '<rootDir>/src/nextgen/nextgen-metadata.test.ts',
+    '<rootDir>/src/api-serverless/src/distributions/distribution-photo-download.test.ts',
+    '<rootDir>/src/api-serverless/src/distributions/github-distribution-publication.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/published-file.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/rebuild.test.ts',
     '<rootDir>/src/subscriptions-identity/opening/cli.test.ts',
@@ -16,6 +19,9 @@ module.exports = {
     '<rootDir>/src/arweave-upload.test.ts',
     '<rootDir>/src/minting-claims/claims-media-arweave-upload.test.ts',
     '<rootDir>/src/tdhLoop/tdh-arweave-upload.test.ts',
+    '<rootDir>/src/tdhLoop/tdh-upload.test.ts',
+    '<rootDir>/src/tdhLoop/tdh-upload-guard.test.ts',
+    '<rootDir>/src/tdhLoop/tdh-upload-markers.test.ts',
     '<rootDir>/src/decentralized-media/*.test.ts',
     '<rootDir>/src/nft-links/lib/*http*.test.ts',
     '<rootDir>/src/nft-links/nft-preview-*.test.ts',

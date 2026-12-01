@@ -1,12 +1,15 @@
 # Backend production deployment permissions
 
 These policies belong to
-`arn:aws:iam::987989283142:role/gha-backend-deploy-production`.
+`arn:aws:iam::<prod-account-id>:role/gha-backend-deploy-production`.
 Its trust policy accepts GitHub OIDC only for
 `repo:6529-Collections/6529seize-backend:environment:production`, with audience
 `sts.amazonaws.com`. The GitHub `production` environment permits only the
 `main` branch. IAM roles are global; the application deployment region is
 `us-east-1`.
+
+This README writes the production account ID as `<prod-account-id>`; the
+policy documents in this directory contain the literal value.
 
 Set the environment variable `AWS_DEPLOY_ROLE_ARN` to the role ARN above.
 The generated workflow validates its syntax before checkout/build, checks the
@@ -126,7 +129,7 @@ Production resolves network settings from the checked-in production deployment
 configuration.
 
 After staging validation, an AWS administrator creates these customer-managed
-policies in production account `987989283142`.
+policies in production account `<prod-account-id>`.
 
 | Policy name | Policy document |
 | --- | --- |

@@ -10,7 +10,8 @@ const mockFetchLatestTdhDate = jest.fn();
 const mockUpdateTdh = jest.fn();
 const mockConsolidateAndPersistTdh = jest.fn();
 const mockFindNftTdh = jest.fn();
-const mockUploadTdh = jest.fn();
+const mockUploadMissingForLatestBlock = jest.fn();
+const mockUploadComputed = jest.fn();
 const mockNotifyTdhCalculationsDone = jest.fn();
 const mockGetStringOrNull = jest.fn();
 
@@ -30,8 +31,11 @@ jest.mock('./nft_tdh', () => ({
   findNftTDH: mockFindNftTdh
 }));
 
-jest.mock('./tdh_upload', () => ({
-  uploadTDH: mockUploadTdh
+jest.mock('./tdh-upload-guard', () => ({
+  tdhUploadGuard: {
+    uploadMissingForLatestBlock: mockUploadMissingForLatestBlock,
+    uploadComputed: mockUploadComputed
+  }
 }));
 
 jest.mock('../notifier', () => ({
@@ -76,7 +80,8 @@ describe('tdhLoop xTDH completion trigger', () => {
     });
     mockConsolidateAndPersistTdh.mockResolvedValue([]);
     mockFindNftTdh.mockResolvedValue(undefined);
-    mockUploadTdh.mockResolvedValue(undefined);
+    mockUploadMissingForLatestBlock.mockResolvedValue(undefined);
+    mockUploadComputed.mockResolvedValue(undefined);
     mockNotifyTdhCalculationsDone.mockResolvedValue(undefined);
     mockHasPendingFullAnnouncement.mockResolvedValue(false);
   });
@@ -126,5 +131,37 @@ describe('tdhLoop xTDH completion trigger', () => {
     expect(mockConsolidateAndPersistTdh).not.toHaveBeenCalled();
     expect(mockFindNftTdh).toHaveBeenCalledTimes(2);
     expect(mockNotifyTdhCalculationsDone).toHaveBeenCalledTimes(2);
+  });
+
+  it('resumes missing uploads before computing, and uploads the computed day through the guard', async () => {
+    const consolidated = [{ consolidation_key: '0xabc' }];
+    mockConsolidateAndPersistTdh.mockResolvedValue(consolidated);
+    const order: string[] = [];
+    mockUploadMissingForLatestBlock.mockImplementation(async () => {
+      order.push('resume');
+    });
+    mockUpdateTdh.mockImplementation(async () => {
+      order.push('compute');
+      return { block: 123, blockTimestamp, tdh };
+    });
+
+    await tdhLoop(true);
+
+    expect(order).toEqual(['resume', 'compute']);
+    expect(mockUploadComputed).toHaveBeenCalledTimes(1);
+    expect(mockUploadComputed).toHaveBeenCalledWith(
+      123,
+      blockTimestamp,
+      tdh,
+      consolidated
+    );
+  });
+
+  it('still resumes missing uploads on a run that computes nothing', async () => {
+    await tdhLoop();
+
+    expect(mockUploadMissingForLatestBlock).toHaveBeenCalledTimes(1);
+    expect(mockUpdateTdh).not.toHaveBeenCalled();
+    expect(mockUploadComputed).not.toHaveBeenCalled();
   });
 });

@@ -83,6 +83,7 @@ export class ArweaveFileUploader {
       arweaveKey as JWKInterface,
       contentType,
       hooks,
+      undefined,
       options.signal
     );
     return {
