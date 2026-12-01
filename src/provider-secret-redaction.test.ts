@@ -496,15 +496,19 @@ describe('redactErrorInPlace', () => {
         message: string
       ) => Error & { errors: unknown[] };
     };
-    const errors = Array.from(
-      { length: 20_000 },
-      (_, i) => new Error(`failed ${i} ${url}`)
+    const inspectChild = jest.fn(() => undefined);
+    const errors = Array.from({ length: 20_000 }, (_, i) =>
+      Object.defineProperty(new Error(`failed ${i} ${url}`), 'context', {
+        enumerable: true,
+        get: inspectChild
+      })
     );
     const aggregate = new Aggregate(errors, `many ${url}`);
     const list = aggregate.errors;
-    const started = Date.now();
     expect(redactErrorInPlace(aggregate)).toBe(aggregate);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(inspectChild.mock.calls.length).toBeGreaterThan(0);
+    // The redaction walk has a 5,000-node budget in every environment.
+    expect(inspectChild.mock.calls.length).toBeLessThanOrEqual(5_000);
     expect(aggregate.message).not.toContain(secret);
     expect(aggregate.stack).not.toContain(secret);
     expect(errors[0].message).not.toContain(secret);
