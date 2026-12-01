@@ -1091,23 +1091,26 @@ gateway's store; a value 6529.io can't hold (longer than its column, or a
 classification or statement group it doesn't have), or one 6529.io's API
 checks refuse, is left out and reported in the run's `docProblems`, and
 the rest of the identity is written as the document gives it. The checks
-are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`),
-of two kinds:
+are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+The rule they follow: what the chain takes and a person paid to write is
+not dropped by the mirror, except for safety. They are of two kinds:
 
 - SAFETY, for every document, the import's included: the avatar an image
-  on the media host (checked exactly) or an ipfs:// link; each banner a hex
-  colour or a URL on the media host (checked exactly); the website, and
-  every link-like statement (social media, NFT account and verification
-  post statements, WEBSITE and LINK in any case), an http or https link,
-  its scheme in any case.
-- FORMAT, for documents written after the import only: the rest of what
-  the API asks of a new value. The avatar's ipfs form, the banner pair
-  (six-digit colours or one image file; the pair if the API takes it, else
-  the first alone, else neither) and the CIC statement checks (its type
-  for its group, NFT account and Ninfa hosts, art link labels, value and
-  comment lengths; one refused only for its comment is kept without it),
-  with at most 20 NFT accounts and 100 statements kept in the order they
-  are written.
+  on the media host (checked exactly) or an ipfs:// link of any form; each
+  banner a hex colour or a URL on the media host (checked exactly), alone
+  or in any pair; the website, and every link-like statement (social media,
+  NFT account and verification post statements, WEBSITE and LINK in any
+  case), an http or https link, its scheme in any case.
+- FORMAT, for the statements other than the bio, in documents written
+  after the import only: the CIC statement checks (its type for its group,
+  NFT account and Ninfa hosts, art link labels, value and comment lengths;
+  one refused only for its comment is kept without it), with at most 20 NFT
+  accounts and 100 statements kept in the order they are written. The
+  chain's profile editor writes the avatar, banners, website and bio as
+  free text (the bio up to 2,000 characters) and the chain takes up to
+  65,536 bytes a field, so these get no FORMAT check: a bio is kept up to
+  its column (16,000 characters), and one longer is left out, named in
+  `docProblems`, logged and counted in the run's `biosTooLong`.
 
 A document is the import's (`isImportedProfileDoc`, from the chain alone)
 when its Profile record is version 1 (the number, or the string "1") and
@@ -1128,17 +1131,16 @@ sync, every six hours; a full sync that runs while documents are held
 back still counts as one, so that can take about twelve hours. 6529.io's
 API keeps its stored values as they are; the import's documents are those
 values, so only what SAFETY refuses is left out of them. A document a
-person writes after the import gets the FORMAT checks whole, values they
-didn't change included, so until values unchanged from the import's own
-document are exempt (#2669), the profile pages the API serves may hide an
-imported profile's legacy values that fail them. Nothing is lost on the
+person writes after the import gets the statements' FORMAT checks whole,
+statements they didn't change included, so until values unchanged from
+the import's own document are exempt (#2669), the profile pages the API
+serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
 chain: the site writes each new document from the current one, every
-field kept, and the first full sync after that change restores them. The media host comes from `FILE_SERVER_URL` and the avatar's
-ipfs form from `PROFILE_PICTURE_IPFS_URLS_STRICT`, which the API and the
-delegations loop read from the same secret; the rebuild check's steps get
-neither (the prod CDN, any ipfs form), and the import's heights and each
-Profile record are chain reads, so the seed and the rebuilder write the
-same rows and problems.
+field kept, and the first full sync after that change restores them. The
+media host comes from `FILE_SERVER_URL`, which the API and the delegations
+loop read from the same secret; the rebuild check's steps don't get it
+(the prod CDN), and the import's heights and each Profile record are chain
+reads, so the seed and the rebuilder write the same rows and problems.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the

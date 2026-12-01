@@ -244,6 +244,7 @@ function report(other: Partial<MirrorRunReport> = {}): MirrorRunReport {
     bindingProblems: [],
     bindingsNextHeight: HEIGHT + 1,
     docProblems: [],
+    biosTooLong: 0,
     nextHeight: HEIGHT + 1,
     levelsSwept: 0,
     levelSweepDay: null,

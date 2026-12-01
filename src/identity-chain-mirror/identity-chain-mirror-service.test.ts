@@ -4878,7 +4878,7 @@ describe('IdentityChainMirror', () => {
     expect(await runOnce()).toEqual(first);
   });
 
-  it("gives the import's documents the safety checks only, and later ones every check", async () => {
+  it("gives the import's documents the safety checks only, and later ones the statements' FORMAT checks too", async () => {
     // 6529.io's stored values: a three-digit colour and a statement type
     // today's checks don't offer, beside a script website.
     const doc = Buffer.from(
@@ -4939,15 +4939,19 @@ describe('IdentityChainMirror', () => {
     expect(await runAt(1, 50, { start: null, done: 60 })).toEqual(imported);
     expect(await runAt('1', 50)).toEqual(imported);
 
-    // A later version, or one written after the import: every check.
+    // A later version, or one written after the import: the statements get
+    // the FORMAT checks too; a safe banner is kept whatever its form.
     for (const [version, height] of [
       [2, 70],
       [1, 70]
     ]) {
       const edit = await runAt(version, height);
-      expect(edit.profile).toMatchObject({ banner_1: null, website: null });
+      expect(edit.profile).toMatchObject({ banner_1: '#123', website: null });
       expect(types(edit)).toEqual(['X']);
-      expect(edit.docProblems).toHaveLength(3);
+      expect(edit.docProblems).toEqual([
+        expect.stringContaining('website'),
+        expect.stringContaining('statement.CONTACT.FAX.0')
+      ]);
       expect(await runAt(version, height)).toEqual(edit);
     }
 
@@ -4968,6 +4972,59 @@ describe('IdentityChainMirror', () => {
     }
     // Its digits are a height.
     expect(await runAt(1, 50, { start: 1, done: '60' })).toEqual(imported);
+  });
+
+  it('keeps a long bio its column holds, and counts and logs one over it', async () => {
+    const runWithBio = async (bio: string) => {
+      const { mirror, db, chain, alice, gateway } = world();
+      chain.importDone = 10;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        profile: { version: 2, docCid: 'b-doc', updatedHeight: 50 } as never
+      });
+      gateway.getProfileDoc.mockResolvedValue(
+        Buffer.from(JSON.stringify({ fields: { bio } })) as never
+      );
+      const bios: string[] = [];
+      const apply = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan: IdentityPlan) => {
+          if (plan.profile.external_id === ALICE_PROFILE) {
+            (plan.statements ?? [])
+              .filter((it) => it.type === 'BIO')
+              .forEach((it) => bios.push(it.value));
+          }
+          return apply(plan);
+        });
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      try {
+        const report = await mirror.run({ budgetMs: 60_000 });
+        const logged = warn.mock.calls
+          .map((it) => String(it[0]))
+          .filter((it) => it.includes('[PROFILE BIO LEFT OUT]'));
+        return { report, bios, logged };
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    const kept = await runWithBio('b'.repeat(2_000));
+    expect(kept.report.failed).toEqual([]);
+    expect(kept.bios).toEqual(['b'.repeat(2_000)]);
+    expect(kept.report.biosTooLong).toBe(0);
+    expect(kept.report.docProblems).toEqual([]);
+    expect(kept.logged).toEqual([]);
+
+    const long = await runWithBio('b'.repeat(16_001));
+    expect(long.report.failed).toEqual([]);
+    expect(long.bios).toEqual([]);
+    expect(long.report.biosTooLong).toBe(1);
+    expect(long.report.docProblems).toEqual([
+      expect.stringContaining('bio: 16001 characters, over 16000')
+    ]);
+    expect(long.logged).toEqual([
+      expect.stringContaining('OVER 16000 CHARACTERS')
+    ]);
   });
 
   it('tries again the keys behind ones that keep failing', async () => {

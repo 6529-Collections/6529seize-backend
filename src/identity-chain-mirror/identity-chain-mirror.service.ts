@@ -65,6 +65,7 @@ import {
   isImportedProfileDoc,
   strictInteger,
   ProfileDocFields,
+  ProfileDocTally,
   toProfileDocFields
 } from './profile-doc';
 
@@ -231,6 +232,11 @@ export interface MirrorRunReport {
   /** Where the wallet bindings stopped: the next feed height they read. */
   bindingsNextHeight: number | null;
   docProblems: string[];
+  /**
+   * Bios left out for being longer than their column (16,000 characters),
+   * each also named in `docProblems` and logged.
+   */
+  biosTooLong: number;
   nextHeight: number | null;
   /** Levels of mapped identities a level sweep gave to write. */
   levelsSwept: number;
@@ -545,6 +551,7 @@ export class IdentityChainMirror {
       feedBlocks: 0,
       skippedTooManyWallets: [],
       docProblems: [],
+      biosTooLong: 0,
       levelsSwept: 0,
       levelSweepDay: null,
       deferred: 0,
@@ -1811,9 +1818,19 @@ export class IdentityChainMirror {
         return undefined;
       }
       const problems: string[] = [];
-      const fields = toProfileDocFields(decodeProfileDoc(bytes), problems, {
-        imported: isImportedProfileDoc(identity, this.importDone)
-      });
+      const tally: ProfileDocTally = { biosTooLong: 0 };
+      const fields = toProfileDocFields(
+        decodeProfileDoc(bytes),
+        problems,
+        { imported: isImportedProfileDoc(identity, this.importDone) },
+        tally
+      );
+      if (tally.biosTooLong) {
+        report.biosTooLong += tally.biosTooLong;
+        logger.warn(
+          `[PROFILE BIO LEFT OUT] [${identity.principalId}] [${tally.biosTooLong} OVER 16000 CHARACTERS]`
+        );
+      }
       problems.forEach((it) =>
         report.docProblems.push(`${identity.principalId}: ${it}`)
       );

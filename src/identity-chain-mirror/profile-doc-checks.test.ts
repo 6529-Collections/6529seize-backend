@@ -194,50 +194,79 @@ describe('profile document values, checked as the API checks them', () => {
       ['banner1']
     ],
     [
-      'a media host file that is not an image',
-      { banner1: `${CLOUDFRONT_LINK}/b.svg`, banner2: undefined },
-      [null, null],
-      ['banner1']
-    ],
-    [
       'a colour paired with something else',
       { banner1: '#112233', banner2: 'red' },
-      [null, null],
-      ['banner2', 'banner1']
-    ],
-    [
-      'a colour with no second colour',
-      { banner1: '#112233', banner2: undefined },
-      [null, null],
-      ['banner1']
-    ],
-    [
-      'an image with a second banner',
-      { banner1: `${CLOUDFRONT_LINK}/b.png`, banner2: '#112233' },
-      [`${CLOUDFRONT_LINK}/b.png`, null],
-      ['banner2']
-    ],
-    [
-      'a second banner without a first',
-      { banner1: undefined, banner2: '#112233' },
-      [null, null],
+      ['#112233', null],
       ['banner2']
     ],
     [
       'a script link with a colour',
       { banner1: 'javascript:alert(1)', banner2: '#112233' },
+      [null, '#112233'],
+      ['banner1']
+    ],
+    [
+      'CSS, not a colour',
+      { banner1: 'red;background:url(https://example.com/t.png)' },
+      [null, '#112233'],
+      ['banner1']
+    ],
+    [
+      'a media host URL with whitespace',
+      { banner1: `${CLOUDFRONT_LINK}/a b.png`, banner2: undefined },
       [null, null],
-      ['banner1', 'banner2']
+      ['banner1']
     ]
-  ])('leaves out banners of %s', (_, patch, [banner1, banner2], named) => {
+  ])(
+    'leaves out the unsafe one of banners of %s',
+    (_, patch, [banner1, banner2], named) => {
+      const doc: Record<string, string> = { ...VALID };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) delete doc[key];
+        else doc[key] = value;
+      }
+      const { fields, problems } = mapped(doc);
+      expect(fields).toEqual({ ...VALID_FIELDS, banner1, banner2 });
+      expect(problems.map((it) => it.split(':')[0])).toEqual(named);
+    }
+  );
+
+  it.each<[string, Record<string, string | undefined>]>([
+    [
+      'a media host file of another kind',
+      { banner1: `${CLOUDFRONT_LINK}/b.svg`, banner2: undefined }
+    ],
+    [
+      'a colour with no second colour',
+      { banner1: '#112233', banner2: undefined }
+    ],
+    ['a short colour', { banner1: '#fff', banner2: '#0f3a' }],
+    [
+      'an image with a second banner',
+      { banner1: `${CLOUDFRONT_LINK}/b.png`, banner2: '#112233' }
+    ],
+    [
+      'a second banner without a first',
+      { banner1: undefined, banner2: '#112233' }
+    ],
+    [
+      'two images',
+      { banner1: `${CLOUDFRONT_LINK}/a.png`, banner2: `${CLOUDFRONT_LINK}/b` }
+    ]
+  ])('keeps safe banners of %s, in any pair, for any document', (_, patch) => {
     const doc: Record<string, string> = { ...VALID };
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) delete doc[key];
       else doc[key] = value;
     }
-    const { fields, problems } = mapped(doc);
-    expect(fields).toEqual({ ...VALID_FIELDS, banner1, banner2 });
-    expect(problems.map((it) => it.split(':')[0])).toEqual(named);
+    for (const checks of [NEW_EDIT, IMPORTED]) {
+      const { fields, problems } = mapped(doc, checks);
+      expect(problems).toEqual([]);
+      expect([fields.banner1, fields.banner2]).toEqual([
+        doc.banner1 ?? null,
+        doc.banner2 ?? null
+      ]);
+    }
   });
 
   it.each<[string, Record<string, string>]>([
@@ -297,10 +326,6 @@ describe('profile document values, checked as the API checks them', () => {
       { 'statement.CONTACT.PHONE.6': '1'.repeat(501) }
     ],
     [
-      'a bio over 500 characters',
-      { 'statement.GENERAL.BIO.0': 'b'.repeat(501) }
-    ],
-    [
       'a link over 2,048 characters',
       {
         'statement.SOCIAL_MEDIA_ACCOUNT.FACEBOOK.0': `https://facebook.com/${'a'.repeat(2100)}`
@@ -312,6 +337,38 @@ describe('profile document values, checked as the API checks them', () => {
     const name = Object.keys(statement).find((it) => !it.endsWith('.comment'))!;
     expect(problems).toHaveLength(1);
     expect(problems[0].startsWith(`${name}: `)).toBe(true);
+  });
+
+  it('keeps a bio of any length its column holds, and counts one over it', () => {
+    for (const length of [501, 2000, 16_000]) {
+      const tally = { biosTooLong: 0 };
+      const problems: string[] = [];
+      const bio = 'b'.repeat(length);
+      const fields = toProfileDocFields(
+        { ...VALID, bio, 'statement.GENERAL.BIO.3': bio },
+        problems,
+        NEW_EDIT,
+        tally
+      );
+      expect(problems).toEqual([]);
+      expect(tally.biosTooLong).toBe(0);
+      expect(
+        fields.statements
+          .filter((it) => it.type === 'BIO')
+          .map((it) => it.value)
+      ).toEqual([bio, bio]);
+    }
+    const tally = { biosTooLong: 0 };
+    const problems: string[] = [];
+    const fields = toProfileDocFields(
+      { ...VALID, bio: 'b'.repeat(16_001) },
+      problems,
+      NEW_EDIT,
+      tally
+    );
+    expect(tally.biosTooLong).toBe(1);
+    expect(problems).toEqual(['bio: 16001 characters, over 16000']);
+    expect(fields.statements.some((it) => it.type === 'BIO')).toBe(false);
   });
 
   it('keeps a statement without a comment the API refuses', () => {
@@ -381,20 +438,20 @@ describe('profile document values, checked as the API checks them', () => {
 describe('the settings the media checks read', () => {
   it('takes the prod CDN, and only it, when FILE_SERVER_URL is unset', () => {
     const staged = `${STAGING_MEDIA}/pfp/a.webp`;
-    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`, NEW_EDIT)).toBeNull();
-    expect(avatarRefusal(staged, NEW_EDIT)).not.toBeNull();
+    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`)).toBeNull();
+    expect(avatarRefusal(staged)).not.toBeNull();
     const banner = { banner1: `${STAGING_MEDIA}/b.png`, banner2: null };
-    expect(checkedBanners(banner, [], NEW_EDIT)).toEqual({
+    expect(checkedBanners(banner, [])).toEqual({
       banner1: null,
       banner2: null
     });
     process.env.FILE_SERVER_URL = STAGING_MEDIA;
-    expect(avatarRefusal(staged, NEW_EDIT)).toBeNull();
-    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`, NEW_EDIT)).toBeNull();
-    expect(checkedBanners(banner, [], NEW_EDIT)).toEqual(banner);
+    expect(avatarRefusal(staged)).toBeNull();
+    expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`)).toBeNull();
+    expect(checkedBanners(banner, [])).toEqual(banner);
   });
 
-  it('takes any ipfs:// avatar form until the strict switch is on, without logging', () => {
+  it('takes any ipfs:// avatar form, the strict switch on or off, without logging', () => {
     const warn = jest.spyOn(Logger.prototype, 'warn');
     try {
       const forms = [`ipfs://ipfs/${CID_V0}`, `ipfs://${CID_V1}/pfp.png`];
@@ -403,7 +460,7 @@ describe('the settings the media checks read', () => {
       }
       process.env.PROFILE_PICTURE_IPFS_URLS_STRICT = 'true';
       for (const avatar of forms) {
-        expect(mapped({ ...VALID, avatar }).fields.pfp).toBeNull();
+        expect(mapped({ ...VALID, avatar }).fields.pfp).toBe(avatar);
       }
       expect(mapped({ ...VALID, avatar: `ipfs://${CID_V1}` }).fields.pfp).toBe(
         `ipfs://${CID_V1}`
@@ -507,7 +564,7 @@ describe('profile document checks, over random documents', () => {
         expect([null, doc.banner1]).toContain(fields.banner1);
         expect([null, doc.banner2]).toContain(fields.banner2);
         if (fields.pfp !== null) {
-          expect(avatarRefusal(fields.pfp, NEW_EDIT)).toBeNull();
+          expect(avatarRefusal(fields.pfp)).toBeNull();
         }
         if (fields.website !== null) {
           expect(websiteRefusal(fields.website)).toBeNull();
@@ -516,7 +573,7 @@ describe('profile document checks, over random documents', () => {
           banner1: fields.banner1,
           banner2: fields.banner2
         };
-        expect(checkedBanners(banners, [], NEW_EDIT)).toEqual(banners);
+        expect(checkedBanners(banners, [])).toEqual(banners);
         // What is kept passes again as a whole, in the same order.
         const again: string[] = [];
         expect(checkedStatements(named(fields), again, NEW_EDIT)).toEqual(
@@ -618,31 +675,37 @@ describe('documents the import wrote: SAFETY checks only', () => {
     expect(phone?.comment).toBe('c'.repeat(501));
   });
 
-  it('refuses the same values in a document written after the import', () => {
+  it('refuses the statements among them, but the bio, in a document written after the import', () => {
     process.env.PROFILE_PICTURE_IPFS_URLS_STRICT = 'true';
     const { fields, problems } = mapped(FORMAT_ONLY, NEW_EDIT);
-    expect(fields.pfp).toBeNull();
-    expect([fields.banner1, fields.banner2]).toEqual([null, null]);
+    // The avatar and banners get the SAFETY checks only, as any document.
+    expect(fields.pfp).toBe(FORMAT_ONLY.avatar);
+    expect([fields.banner1, fields.banner2]).toEqual([
+      '#fff',
+      `${CLOUDFRONT_LINK}/banners/old.svg`
+    ]);
     const phone = {
       group: 'CONTACT',
       type: 'PHONE',
       value: '+1 555 0101',
       comment: null
     };
+    const bio = {
+      group: 'GENERAL',
+      type: 'BIO',
+      value: 'b'.repeat(501),
+      comment: null
+    };
     expect(fields.statements).toEqual(
-      [...VALID_FIELDS.statements, phone].sort(
+      [...VALID_FIELDS.statements, phone, bio].sort(
         (a, b) => a.group.localeCompare(b.group) || a.type.localeCompare(b.type)
       )
     );
     const byName = (a: string, b: string) => a.localeCompare(b);
     expect(problems.map((it) => it.split(':')[0]).sort(byName)).toEqual(
       [
-        'avatar',
-        'banner1',
-        'banner2',
         'statement.CONTACT.FAX.0',
         'statement.CONTACT.PHONE.0.comment',
-        'statement.GENERAL.BIO.0',
         'statement.NFT_ACCOUNTS.LINK.5',
         'statement.NFT_ACCOUNTS.SUPER_RARE.0',
         'statement.SOCIAL_MEDIA_ACCOUNT.X.5'
@@ -750,6 +813,13 @@ describe('documents the import wrote: SAFETY checks only', () => {
         const imported = mapped(doc, IMPORTED);
         expect(mapped(doc, IMPORTED)).toEqual(imported);
         const edit = mapped(doc, NEW_EDIT).fields;
+        // The avatar, banners and website get the same (SAFETY) checks either way.
+        expect([edit.pfp, edit.banner1, edit.banner2, edit.website]).toEqual([
+          imported.fields.pfp,
+          imported.fields.banner1,
+          imported.fields.banner2,
+          imported.fields.website
+        ]);
         for (const field of ['pfp', 'banner1', 'banner2', 'website'] as const) {
           if (edit[field] !== null) {
             expect(imported.fields[field]).toBe(edit[field]);
@@ -758,7 +828,7 @@ describe('documents the import wrote: SAFETY checks only', () => {
         const kept = imported.fields.statements.map((it) => it.value);
         for (const it of edit.statements) expect(kept).toContain(it.value);
         const { pfp, website } = imported.fields;
-        if (pfp !== null) expect(avatarRefusal(pfp, IMPORTED)).toBeNull();
+        if (pfp !== null) expect(avatarRefusal(pfp)).toBeNull();
         if (website !== null) expect(websiteRefusal(website)).toBeNull();
         const again: string[] = [];
         checkedStatements(named(imported.fields), again, IMPORTED);
