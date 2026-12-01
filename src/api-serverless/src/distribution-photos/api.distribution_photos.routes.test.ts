@@ -93,6 +93,28 @@ beforeEach(() => {
 });
 
 it('clears only the requested gallery through the recorded write and invalidates its reads', async () => {
+  const steps: string[] = [];
+  jest.mocked(mintLogRecorder.write).mockImplementationOnce((_spec, write) => {
+    steps.push('record');
+    return write();
+  });
+  jest.mocked(saveDistributionPhotos).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    steps.push('saved');
+  });
+  jest.mocked(giveReadReplicaTimeToCatchUp).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    steps.push('replica ready');
+  });
+  const evict = async () => {
+    steps.push('evict');
+    return { success: true, elapsed_ms: 0 };
+  };
+  jest
+    .mocked(evictRedisCacheForPathWithTimeout)
+    .mockImplementationOnce(evict)
+    .mockImplementationOnce(evict);
+
   await expect(completePhotos({ photos: [] })).resolves.toEqual({
     status: 200,
     body: { success: true, photos: [] }
@@ -113,6 +135,20 @@ it('clears only the requested gallery through the recorded write and invalidates
       path: `/api/distributions/${contract}/7/overview`
     })
   );
+  expect(steps).toEqual(['record', 'saved', 'replica ready', 'evict', 'evict']);
+});
+
+it('propagates a failed gallery write without invalidating its reads', async () => {
+  jest
+    .mocked(saveDistributionPhotos)
+    .mockRejectedValueOnce(new Error('Could not save gallery'));
+
+  await expect(completePhotos({ photos: [] })).resolves.toEqual({
+    status: 500,
+    body: { error: 'Could not save gallery' }
+  });
+  expect(giveReadReplicaTimeToCatchUp).not.toHaveBeenCalled();
+  expect(evictRedisCacheForPathWithTimeout).not.toHaveBeenCalled();
 });
 
 it.each([{}, { photos: [{}] }])(
