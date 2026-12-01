@@ -251,8 +251,13 @@ export class DeleteDropUseCase {
     if (!ownershipDrop) return null;
     // Chat edits replace their rows through this cleanup path. The caller has
     // already checked entry memberships; permanent deletions stay fenced.
+    // A native entry's content edit (a COMPETITION drop) runs under its own
+    // decision lock, as its create does.
+    const isEntryContentEdit =
+      !isPermanentDelete && ownershipDrop.drop_type === DropType.COMPETITION;
     const withDropOwnershipMutation: typeof withLegacyPrimaryMutation =
-      !isPermanentDelete && ownershipDrop.drop_type === DropType.CHAT
+      (!isPermanentDelete && ownershipDrop.drop_type === DropType.CHAT) ||
+      isEntryContentEdit
         ? async (_waveId, _ctx, action) => action(null)
         : withLegacyPrimaryMutation;
     return withDropOwnershipMutation(
@@ -341,11 +346,17 @@ export class DeleteDropUseCase {
         )
           throw movingWaveRefusal(WAVES_FROZEN_POLL_MESSAGE);
         await inSequence([
-          () =>
-            memeCollaborationsService.closeDeleted(dropId, {
-              timer,
-              connection
-            }),
+          // An entry content edit keeps its collaboration: the collaboration
+          // service checks the new artwork against collaborator consent.
+          ...(isEntryContentEdit
+            ? []
+            : [
+                () =>
+                  memeCollaborationsService.closeDeleted(dropId, {
+                    timer,
+                    connection
+                  })
+              ]),
           () => this.dropsDb.deleteDropParts(dropId, { timer, connection }),
           () => this.dropsDb.deleteDropMentions(dropId, { timer, connection }),
           () =>

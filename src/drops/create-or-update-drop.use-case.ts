@@ -641,19 +641,22 @@ export class CreateOrUpdateDropUseCase {
               ? undefined
               : prePublication.authenticationContext
         };
-        const entryEdit = resolvedModel.drop_id
-          ? await this.entryHooks.prepareUpdate(
-              resolvedModel,
-              (competition) =>
-                this.normalizeNativeEntryIdentity(
-                  resolvedModel,
-                  competition,
-                  preResolvedIdentityNomination,
-                  entryCtx
-                ),
-              entryCtx
-            )
-          : undefined;
+        // A native entry's own edit command holds the decision lock and keeps
+        // the entry's content revision, votes and events itself.
+        const entryEdit =
+          resolvedModel.drop_id && !nativeEntryContent
+            ? await this.entryHooks.prepareUpdate(
+                resolvedModel,
+                (competition) =>
+                  this.normalizeNativeEntryIdentity(
+                    resolvedModel,
+                    competition,
+                    preResolvedIdentityNomination,
+                    entryCtx
+                  ),
+                entryCtx
+              )
+            : undefined;
         const contentPermit = nativeEntryContent ?? entryEdit?.permit;
         const isNativeEntryContent = isNativeEntryContentPermit(
           contentPermit,
@@ -1193,7 +1196,11 @@ export class CreateOrUpdateDropUseCase {
       if (dropBeforeUpdate.wave_id !== validatedModel.wave_id) {
         throw new BadRequestException("Can't change wave of a drop");
       }
-      if (dropBeforeUpdate.drop_type !== validatedModel.drop_type) {
+      // Native entry content is stored as a dedicated COMPETITION drop.
+      const storedDropType = isNativeEntryContent
+        ? DropType.COMPETITION
+        : validatedModel.drop_type;
+      if (dropBeforeUpdate.drop_type !== storedDropType) {
         throw new BadRequestException("Can't change type of a drop");
       }
       if (dropBeforeUpdate.author_id !== authorId) {
@@ -1207,7 +1214,10 @@ export class CreateOrUpdateDropUseCase {
       const maximumTimeAllowedForEdit = Time.millis(
         env.getIntOrNull('MAX_DROP_EDIT_TIME_MS') ?? 0
       );
+      // A native entry edit is timed by its decision entry's own edit window,
+      // checked under the decision lock before this write.
       if (
+        !isNativeEntryContent &&
         wave.description_drop_id !== dropBeforeUpdate.id &&
         dropLastTouched.diffFromNow().gt(maximumTimeAllowedForEdit)
       ) {

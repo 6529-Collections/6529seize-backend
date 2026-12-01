@@ -21,7 +21,12 @@ export type NativeEntryContentPermit = Readonly<{
   connection: ConnectionWrapper<unknown>;
 }>;
 
-/** Only server code may mint this after transactional native authorization. */
+/**
+ * Only server code may mint this after transactional native authorization.
+ * `dropId` null permits a new dedicated submission; a drop id permits only
+ * the replacement of that submission's content (an author's edit inside the
+ * decision entry's edit window).
+ */
 export function nativeEntryContentPermit(
   value: NativeEntryContentPermit
 ): NativeEntryContentPermit {
@@ -43,7 +48,6 @@ export function isNativeEntryContentPermit(
     permit.authorId === model.author_id &&
     permit.dropId === model.drop_id &&
     model.drop_type === DropType.PARTICIPATORY &&
-    model.drop_id === null &&
     model.signature === null
   );
 }

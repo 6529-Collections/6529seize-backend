@@ -919,6 +919,7 @@ export * from '../models/ApiUndiscoveredDrop';
 export * from '../models/ApiUndiscoveredDrops';
 export * from '../models/ApiUnpublishProfileCmsPackageRequest';
 export * from '../models/ApiUpcomingMemeSubscriptionStatus';
+export * from '../models/ApiUpdateCompetitionEntryContentRequest';
 export * from '../models/ApiUpdateCompetitionRequest';
 export * from '../models/ApiUpdateDropRequest';
 export * from '../models/ApiUpdatePinnedWaveOrder';
@@ -2028,6 +2029,7 @@ import { ApiUndiscoveredDrop } from '../models/ApiUndiscoveredDrop';
 import { ApiUndiscoveredDrops } from '../models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '../models/ApiUnpublishProfileCmsPackageRequest';
 import { ApiUpcomingMemeSubscriptionStatus   , ApiUpcomingMemeSubscriptionStatusSourceEnum   } from '../models/ApiUpcomingMemeSubscriptionStatus';
+import { ApiUpdateCompetitionEntryContentRequest } from '../models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiUpdateCompetitionRequest } from '../models/ApiUpdateCompetitionRequest';
 import { ApiUpdateDropRequest } from '../models/ApiUpdateDropRequest';
 import { ApiUpdatePinnedWaveOrder } from '../models/ApiUpdatePinnedWaveOrder';
@@ -3411,6 +3413,7 @@ let typeMap: {[index: string]: any} = {
     "ApiUndiscoveredDrops": ApiUndiscoveredDrops,
     "ApiUnpublishProfileCmsPackageRequest": ApiUnpublishProfileCmsPackageRequest,
     "ApiUpcomingMemeSubscriptionStatus": ApiUpcomingMemeSubscriptionStatus,
+    "ApiUpdateCompetitionEntryContentRequest": ApiUpdateCompetitionEntryContentRequest,
     "ApiUpdateCompetitionRequest": ApiUpdateCompetitionRequest,
     "ApiUpdateDropRequest": ApiUpdateDropRequest,
     "ApiUpdatePinnedWaveOrder": ApiUpdatePinnedWaveOrder,

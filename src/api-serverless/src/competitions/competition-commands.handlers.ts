@@ -29,6 +29,7 @@ import { ApiCreateDropRequest } from '@/api/generated/models/ApiCreateDropReques
 import { ApiCompetitionMyVotePage } from '@/api/generated/models/ApiCompetitionMyVotePage';
 import { ApiCompetitionAwardPage } from '@/api/generated/models/ApiCompetitionAwardPage';
 import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCreateCompetitionEntryRequest';
+import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiCompetitionActionRequest } from '@/api/generated/models/ApiCompetitionActionRequest';
 import { ApiCreateWaveHubRequest } from '@/api/generated/models/ApiCreateWaveHubRequest';
 import { ApiSetCompetitionVoteRequest } from '@/api/generated/models/ApiSetCompetitionVoteRequest';
@@ -50,7 +51,8 @@ import {
   ListCompetitionMyVotesV3Request,
   ListCompetitionAwardsV3Request,
   GetCompetitionConfigurationV3Request,
-  GetCompetitionEntryContentV3Request
+  GetCompetitionEntryContentV3Request,
+  UpdateCompetitionEntryContentV3Request
 } from '@/api/generated/routes/operations';
 import { CompetitionCreditBudget } from '@/competitions/competition-credit.service';
 import { competitionService } from '@/competitions/competition.service';
@@ -262,6 +264,32 @@ export async function handleCreateCompetitionEntryV3(
   const ctx = await context(req);
   return toApiEntry(
     await competitionEntryService.create(wave_id, competition_id, request, ctx),
+    ctx
+  );
+}
+
+export async function handleUpdateCompetitionEntryContentV3(
+  req: UpdateCompetitionEntryContentV3Request
+): Promise<ApiCompetitionEntry> {
+  noQuery(req.query);
+  const { wave_id, competition_id, entry_id } = path(req.params, {
+    entry_id: Joi.string().uuid().required()
+  });
+  const schema = Joi.object<ApiUpdateCompetitionEntryContentRequest>({
+    ...commandFields,
+    drop: NewDropSchema.prefs({ noDefaults: true, convert: false }).required(),
+    signature: signatureSchema
+  }).unknown(false);
+  const request = getValidatedByJoiOrThrow(req.body, schema);
+  const ctx = await context(req);
+  return toApiEntry(
+    await competitionEntryService.update(
+      wave_id,
+      competition_id,
+      entry_id,
+      request,
+      ctx
+    ),
     ctx
   );
 }

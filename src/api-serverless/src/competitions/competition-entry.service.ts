@@ -2,6 +2,7 @@ import { legacyCompetitionEntryId } from '@/competitions/competition-id';
 import { assertDecisionWritable } from '@/waves-freeze/waves-freeze-scope';
 import { randomUUID } from 'node:crypto';
 import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCreateCompetitionEntryRequest';
+import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiCreateDropRequest } from '@/api/generated/models/ApiCreateDropRequest';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiDropGroupMention } from '@/api/generated/models/ApiDropGroupMention';
@@ -57,6 +58,11 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
+import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import {
+  assertCompetitionEntryEditable,
+  competitionEntryEditWaveMoved
+} from '@/competitions/competition-entry-edit-window';
 import { competitionDeliveryErrorCode } from '@/competitions/competition-delivery-diagnostics';
 import {
   assertCompetitionGroup,
@@ -69,6 +75,7 @@ import { verifyCompetitionSignature } from './competition-signature';
 import { normalizeMainStageTraits } from './main-stage-traits';
 
 type EntryRequest = ApiCreateCompetitionEntryRequest;
+type EntryContentRequest = ApiUpdateCompetitionEntryContentRequest;
 type PreparedEntry = {
   model: CreateOrUpdateDropModel;
   preparation: PrePublicationPreparation;
@@ -336,13 +343,274 @@ export class CompetitionEntryService {
     return { entry, pendingPushIds, createdDropId };
   }
 
-  private async prepare(
+  /**
+   * The author replaces an active entry's content within 15 minutes of
+   * submitting it (by this server's clock). The decision stays the same.
+   * The edit resets the entry's votes in the same transaction: they count as
+   * never cast, so voters' credit is free again, and the edit revision
+   * records how many votes it reset. Entries of a wave that moved to the
+   * 6529 Network keep their votes on chain and cannot be edited here.
+   */
+  public async update(
     waveId: string,
-    request: EntryRequest,
+    competitionId: string,
+    entryId: string,
+    request: EntryContentRequest,
+    ctx: RequestContext
+  ): Promise<CompetitionEntry> {
+    const actor = competitionActor(ctx);
+    await visibleCompetitionWave(waveId, ctx);
+    const command = {
+      action: 'ENTRY_CONTENT_UPDATE',
+      waveId,
+      competitionId,
+      entryId,
+      request
+    };
+    const saved =
+      await competitionCommandRepository.findSavedCommand<CompetitionEntry>(
+        actor,
+        request.idempotency_key,
+        command,
+        ctx
+      );
+    if (saved) return saved;
+    // Refuse early, before any moderation work; repeated under the lock.
+    const current = await this.findEditableEntry(
+      waveId,
+      competitionId,
+      entryId,
+      actor,
+      ctx
+    );
+    const prepared = await this.prepare(
+      waveId,
+      request,
+      actor,
+      { ...ctx, moderationRequestId: request.idempotency_key },
+      current.drop_id
+    );
+    let updatedDropId: string | null = null;
+    const result = await competitionCommandRepository.command(
+      actor,
+      request.idempotency_key,
+      command,
+      async (tx) => {
+        const updated = await this.updateUnderLock(
+          waveId,
+          competitionId,
+          entryId,
+          request,
+          actor,
+          prepared,
+          tx
+        );
+        updatedDropId = updated.drop_id;
+        return updated;
+      },
+      ctx
+    );
+    if (updatedDropId) await this.afterUpdate(updatedDropId, ctx);
+    return result;
+  }
+
+  private async findEditableEntry(
+    waveId: string,
+    competitionId: string,
+    entryId: string,
     actor: string,
     ctx: RequestContext
+  ): Promise<CompetitionEntry> {
+    const entry = await competitionRepository.findNativeEntry(
+      competitionId,
+      entryId,
+      ctx
+    );
+    if (entry?.wave_id !== waveId)
+      throw new NotFoundException('Decision entry not found');
+    assertCompetitionEntryEditable(entry, actor, Date.now());
+    if (!(await wavesScopeService.waveStays(waveId, ctx)))
+      competitionEntryEditWaveMoved();
+    return entry;
+  }
+
+  private async updateUnderLock(
+    waveId: string,
+    competitionId: string,
+    entryId: string,
+    request: EntryContentRequest,
+    actor: string,
+    prepared: PreparedEntry,
+    tx: RequestContext
+  ): Promise<CompetitionEntry> {
+    const { competition } = await lockNativeCompetition(
+      waveId,
+      competitionId,
+      request.config_version,
+      tx
+    );
+    await visibleCompetitionWave(waveId, tx);
+    await assertCompetitionGroup(
+      competition.participation.group_id,
+      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
+      tx
+    );
+    assertCompetitionOpen(competition, Date.now(), 'submit');
+    // The decision lock serializes this edit with votes, wins and other
+    // edits of the entry; the window is checked again after the lock wait.
+    const entry = await this.findEditableEntry(
+      waveId,
+      competitionId,
+      entryId,
+      actor,
+      tx
+    );
+    if (prepared.model.drop_id !== entry.drop_id)
+      throw new Error('Prepared entry content does not match the entry');
+    await competitionCommandRepository.lockDrop(entry.drop_id, tx);
+    const drop = await dropsDb.findDropById(entry.drop_id, tx.connection);
+    if (
+      drop?.wave_id !== waveId ||
+      drop.author_id !== actor ||
+      drop.drop_type !== DropType.COMPETITION
+    )
+      throw new BadRequestException('This submission cannot be edited');
+    const model = {
+      ...prepared.model,
+      metadata: normalizeMainStageTraits(
+        prepared.model.metadata,
+        competition.capabilities
+      )
+    };
+    await moderationReviewDb.lockProfile(actor, tx);
+    await prePublicationModerationService.assertPostingAllowed(actor, tx);
+    assertCompetitionEntryContent(competition, model);
+    await assertCompetitionEntryMedia(competition, model);
+    await this.dropWriter.normalizeNativeEntryIdentity(
+      model,
+      competition,
+      prepared.identity,
+      tx
+    );
+    await assertNativeEntryNomination(competition, model, entry.id, tx);
+    const signedPayload = { drop: request.drop, drop_id: entry.drop_id };
+    await verifyCompetitionSignature(
+      {
+        action: 'ENTRY_CREATE',
+        wave_id: waveId,
+        competition_id: competitionId,
+        competition_entry_id: entry.id,
+        drop_id: entry.drop_id,
+        config_version: request.config_version,
+        payload: signedPayload
+      },
+      request.signature,
+      competition.participation.signature_required,
+      Date.now(),
+      tx
+    );
+    await this.dropWriter.execute(model, false, {
+      ...tx,
+      connection: tx.connection!,
+      prePublication: prepared.preparation,
+      preResolvedIdentityNomination: prepared.identity,
+      nativeEntryContent: nativeEntryContentPermit({
+        competitionId,
+        waveId,
+        authorId: actor,
+        dropId: entry.drop_id,
+        connection: tx.connection!
+      }),
+      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
+    });
+    // The drop write's locks can wait past the freeze: check again right
+    // before the entry's votes and revision are written.
+    await assertDecisionWritable(competition, tx);
+    // Owner rule: an edit resets the entry's votes (none are refused).
+    const reset = await this.entries.resetEntryVotes(
+      competitionId,
+      entry.id,
+      tx
+    );
+    const updatedDrop = await dropsDb.findDropById(
+      entry.drop_id,
+      tx.connection
+    );
+    if (!updatedDrop) throw new Error('Edited entry drop is missing');
+    const content = await this.entries.loadDropContent(updatedDrop, tx);
+    const revision = await this.entries.saveContent(
+      entry,
+      { ...content, metadata: model.metadata },
+      actor,
+      request.signature
+        ? {
+            ...request.signature,
+            payload: signedPayload,
+            content: request.drop
+          }
+        : undefined,
+      tx,
+      reset.votes_reset
+    );
+    await nativeCompetitionRuntimeRepository.enqueueEvent(
+      {
+        key: `entry-content:${entry.id}:${revision}`,
+        event_type: 'COMPETITION_ENTRY_UPDATED',
+        occurred_at: Date.now(),
+        wave_id: entry.wave_id,
+        competition_id: entry.competition_id,
+        competition_entry_id: entry.id,
+        drop_id: entry.drop_id,
+        data: {
+          content_revision: revision,
+          actor_id: actor,
+          votes_reset: reset.votes_reset,
+          vote_history_sequence: reset.vote_history_sequence,
+          aggregate_history_sequence: reset.aggregate_history_sequence,
+          voter_history_sequence: reset.voter_history_sequence
+        }
+      },
+      tx
+    );
+    await nativeCompetitionRuntimeService.refreshCompetition(
+      competitionId,
+      Date.now(),
+      tx
+    );
+    return (
+      (await competitionRepository.findNativeEntry(
+        competitionId,
+        entry.id,
+        tx
+      )) ?? entry
+    );
+  }
+
+  private async afterUpdate(dropId: string, ctx: RequestContext) {
+    try {
+      await wsListenersNotifier.notifyAboutDropUpdate(
+        await dropsService.findDropByIdOrThrow({ dropId }, ctx),
+        ctx
+      );
+    } catch (error) {
+      this.logger.warn(
+        'Native entry edit committed; chat notification delivery failed',
+        { drop_id: dropId, error_code: competitionDeliveryErrorCode(error) }
+      );
+    }
+  }
+
+  private async prepare(
+    waveId: string,
+    request: EntryRequest | EntryContentRequest,
+    actor: string,
+    ctx: RequestContext,
+    existingDropId: string | null = null
   ): Promise<PreparedEntry> {
-    const model = this.newModel(waveId, request.drop, actor, ctx);
+    const model = {
+      ...this.newModel(waveId, request.drop, actor, ctx),
+      drop_id: existingDropId
+    };
     const identity = await this.dropWriter.preResolveIdentityNomination(model, {
       timer: ctx.timer
     });

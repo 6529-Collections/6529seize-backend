@@ -17,6 +17,7 @@ import { waveDropMetricsRefreshService } from '@/drops/wave-drop-metrics-refresh
 import { DropType } from '@/entities/IDrop';
 import { DeleteDropUseCase } from './delete-drop.use-case';
 import { withLegacyPrimaryMutation } from '@/competitions/legacy-competition-mutation';
+import { memeCollaborationsService } from '@/meme-collaborations/meme-collaborations.service';
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -134,6 +135,55 @@ describe('DeleteDropUseCase', () => {
       );
       expect(dropVotingService.deleteVotes).not.toHaveBeenCalled();
       expect(dropsDb.applyDeletedDropMetricsDelta).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { purpose: 'UPDATE' as const, ownerLocks: 0, closes: 0 },
+    { purpose: 'DELETE' as const, ownerLocks: 1, closes: 1 }
+  ])(
+    'keeps the owner lock and collaboration of a native entry drop only for its content edit ($purpose)',
+    async ({ purpose, ownerLocks, closes }) => {
+      const { useCase } = createUseCase({
+        drop: {
+          id: 'drop-1',
+          wave_id: 'wave-1',
+          author_id: 'author-1',
+          serial_no: 7,
+          created_at: 1,
+          drop_type: DropType.COMPETITION
+        },
+        wave: { description_drop_id: 'description-drop' }
+      });
+      const ownerLock = jest.mocked(withLegacyPrimaryMutation);
+      ownerLock.mockClear();
+      const closeDeleted = jest
+        .spyOn(memeCollaborationsService, 'closeDeleted')
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(useCase as any, 'assertDeleterIsAllowedToDeleteDrop')
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(waveScoreService, 'markWaveScoresDirtyBestEffort')
+        .mockResolvedValue(undefined as never);
+      jest
+        .spyOn(
+          waveDropMetricsRefreshService,
+          'markWaveDropMetricsDirtyBestEffort'
+        )
+        .mockResolvedValue(undefined as never);
+
+      await useCase.execute(
+        {
+          drop_id: 'drop-1',
+          deleter_id: 'author-1',
+          deletion_purpose: purpose
+        },
+        { connection: {} as any }
+      );
+
+      expect(ownerLock).toHaveBeenCalledTimes(ownerLocks);
+      expect(closeDeleted).toHaveBeenCalledTimes(closes);
     }
   );
 
