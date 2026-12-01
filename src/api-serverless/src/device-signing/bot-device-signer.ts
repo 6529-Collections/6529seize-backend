@@ -6,7 +6,7 @@ import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
 import { hasLoneSurrogate } from '@/strings';
 import { BotDeviceKey, BotDeviceKeySource, isRecord } from './bot-device-keys';
-import { EnvBotDeviceKeySource } from './bot-device-kms-keys';
+import { EnvBotDeviceKeySource } from './bot-device-key-settings';
 import {
   canonicalizeEventBody,
   computeDeviceEventId,
@@ -50,6 +50,9 @@ export type {
 } from './bot-device-keys';
 
 const RENEW_WARNING_MS = 30 * 24 * 60 * 60 * 1000;
+// Relays refuse events at or after a grant's expiresAt, by their own clocks:
+// stop signing this long before it.
+const EXPIRY_MARGIN_MS = 10 * 60 * 1000;
 // Sequence numbers another process of the bot took first: sign again past
 // them (skipSequences), up to 254 numbers on.
 const MAX_SIGN_ATTEMPTS = 8;
@@ -317,7 +320,7 @@ export class BotDeviceSigner {
    * (without reading the database) or when the lookup fails (logged).
    */
   async profileIdOfWallet(wallet: string): Promise<string | null> {
-    if (!(await this.keySource.keys()).size) {
+    if (!this.keySource.mayHaveKeys()) {
       return null;
     }
     try {
@@ -426,6 +429,14 @@ export class BotDeviceSigner {
   private async keyOf(
     botProfileId: string | null
   ): Promise<BotDeviceKey | null> {
+    if (botProfileId !== null && !this.keySource.mayHaveKey(botProfileId)) {
+      // Not a bot that signs (WAVES_BOT_SIGNER_PROFILE_IDS): no AWS call.
+      this.warnOnce(
+        `profile ${botProfileId}`,
+        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId}] not one of the bots that sign with ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+      );
+      return null;
+    }
     const keys = await this.keySource.keys();
     if (!keys.size) {
       this.warnOnce(
@@ -445,10 +456,17 @@ export class BotDeviceSigner {
     const expiresAt = Number(key.grant.expires_at);
     const now = this.now();
     const expiry = formatGrantExpiryDateUtc(Math.floor(expiresAt / 1000));
-    if (expiresAt <= now) {
+    if (expiresAt - EXPIRY_MARGIN_MS <= now) {
       this.warnOnce(
         `expired ${key.grant.id}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant expired on ${expiry}; make a new one with 6529 run waves:bot-device-grant`
+        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant expired (or expires within 10 minutes) on ${expiry}; make a new one with 6529 run waves:bot-device-grant`
+      );
+      return null;
+    }
+    if (now < Number(key.grant.issued_at)) {
+      this.warnOnce(
+        `early ${key.grant.id}`,
+        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant starts at ${new Date(Number(key.grant.issued_at)).toISOString()}, after this clock's time`
       );
       return null;
     }

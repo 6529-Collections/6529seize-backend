@@ -27,7 +27,7 @@ export const TEST_SIGNER_ROLE_ARN = `arn:aws:iam::${TEST_BOTS_ACCOUNT}:role/bots
 export const TEST_SIGNER_PATH = '/6529-bots/test/signers';
 export const TEST_SIGNER_PATH_ARN = `arn:aws:ssm:us-east-1:${TEST_BOTS_ACCOUNT}:parameter${TEST_SIGNER_PATH}`;
 export const TEST_DEVICE_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/0f0e0d0c-1111-4222-8333-944455556666`;
-export const TEST_WALLET_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/1a2b3c4d-1111-4222-8333-944455556666`;
+export const TEST_SECP256K1_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/1a2b3c4d-1111-4222-8333-944455556666`;
 /** A fake session key id: never a real credential. */
 export const TEST_SESSION_SECRET = 'fake-secret-access-key-for-tests';
 
@@ -101,14 +101,14 @@ export class FakeBotAws implements BotSignerAws {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  /** The default test bot: the DN1 device key and the test wallet key. */
+  /** The test bot's DN1 device key, and a secp256k1 key (another key spec). */
   static withTestKeys(now?: () => number): FakeBotAws {
     const aws = new FakeBotAws(now);
     aws.keys.set(TEST_DEVICE_KEY_ARN, {
       kind: 'ed25519',
       privateKey: ed25519PrivateKeyFromSeed(TEST_BOT_DEVICE_SEED)
     });
-    aws.keys.set(TEST_WALLET_KEY_ARN, {
+    aws.keys.set(TEST_SECP256K1_KEY_ARN, {
       kind: 'secp256k1',
       signingKey: new SigningKey(TEST_BOT_WALLET_KEY),
       highS: true

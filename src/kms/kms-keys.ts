@@ -57,10 +57,10 @@ export function kmsPortOf(client: KMSClient): KmsPort {
 
 const PARTITION = '(aws|aws-cn|aws-us-gov)';
 const KMS_KEY_ARN = new RegExp(
-  `^arn:${PARTITION}:kms:([a-z]{2}(?:-[a-z]+)+-\\d):(\\d{12}):(key/[0-9a-zA-Z-]{1,128}|alias/[a-zA-Z0-9/_-]{1,250})$`
+  `^arn:${PARTITION}:kms:([a-z]{2}(?:-[a-z]+)+-\\d):(\\d{12}):key/[0-9a-zA-Z-]{1,128}$`
 );
 
-/** A KMS key (or alias) ARN, read into its parts. */
+/** A KMS key ARN (key/, never alias/), read into its parts. */
 export interface KmsKeyArn {
   readonly arn: string;
   readonly partition: string;
@@ -68,7 +68,7 @@ export interface KmsKeyArn {
   readonly account: string;
 }
 
-/** A KMS key or alias ARN's parts, or null when it is no such ARN. */
+/** A KMS key ARN's parts, or null when it is no such ARN (an alias ARN is none). */
 export function parseKmsKeyArn(text: string): KmsKeyArn | null {
   const arn = text.trim();
   const match = KMS_KEY_ARN.exec(arn);

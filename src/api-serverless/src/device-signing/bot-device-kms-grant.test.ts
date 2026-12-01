@@ -24,7 +24,8 @@ import {
   buildKmsBotGrant,
   parseSsmParameterArn
 } from './bot-device-kms-grant';
-import { KmsKeySource, parseBotSignerConfig } from './bot-device-kms-keys';
+import { parseBotSignerConfig } from './bot-device-key-settings';
+import { KmsKeySource } from './bot-device-kms-keys';
 import { GRANT_MAX_LIFETIME_SECONDS } from './device-grant-message';
 
 // 2026-10-18T22:06:52.345Z: not on a minute.
@@ -84,7 +85,8 @@ function signerSource(aws: FakeBotAws, nowMs: number): KmsKeySource {
   const config = parseBotSignerConfig(
     TEST_SIGNER_ROLE_ARN,
     TEST_SIGNER_PATH_ARN,
-    'test'
+    'test',
+    new Set([PROFILE])
   );
   if (typeof config === 'string') throw new Error(config);
   return new KmsKeySource(config, aws, () => nowMs);
@@ -403,17 +405,17 @@ describe('waves:bot-device-grant with a KMS device key', () => {
       /SSM parameter ARN/
     ],
     [
-      'a device key that is no ARN',
+      'an alias ARN for the device key',
       () => undefined,
       [
         '--profile-id',
         PROFILE,
         '--kms-device-key',
-        'alias/bots/device',
+        'arn:aws:kms:us-east-1:111122223333:alias/bots/device',
         '--wallet',
         TEST_BOT_WALLET
       ],
-      /KMS key \(or alias\) ARN/
+      /KMS key ARN \(arn:aws:kms:<region>:<account>:key\/<id>, not an alias\)/
     ],
     [
       'KMS-only flags without a KMS device key',

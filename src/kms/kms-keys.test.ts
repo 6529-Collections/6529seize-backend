@@ -2,7 +2,7 @@ import { TEST_BOT_DEVICE_KEY } from '@/tests/fixtures/bot-device-signing.fixture
 import {
   FakeBotAws,
   TEST_DEVICE_KEY_ARN,
-  TEST_WALLET_KEY_ARN
+  TEST_SECP256K1_KEY_ARN
 } from '@/tests/fixtures/bot-kms.fixture';
 import {
   KmsKeyKindError,
@@ -11,7 +11,7 @@ import {
 } from './kms-keys';
 
 describe('KMS keys', () => {
-  it('reads key and alias ARNs', () => {
+  it('reads key ARNs, never alias ARNs', () => {
     expect(parseKmsKeyArn(` ${TEST_DEVICE_KEY_ARN} `)).toEqual({
       arn: TEST_DEVICE_KEY_ARN,
       partition: 'aws',
@@ -19,9 +19,10 @@ describe('KMS keys', () => {
       account: '111122223333'
     });
     expect(
-      parseKmsKeyArn('arn:aws:kms:eu-west-2:111122223333:alias/bots/x/device')
+      parseKmsKeyArn('arn:aws:kms:eu-west-2:111122223333:key/abc-123')
     ).toMatchObject({ region: 'eu-west-2' });
     for (const text of [
+      'arn:aws:kms:eu-west-2:111122223333:alias/bots/x/device',
       'alias/bots/x/device',
       '0f0e0d0c-1111-4222-8333-944455556666',
       'arn:aws:kms:us-east-1:1111:key/abc',
@@ -40,7 +41,7 @@ describe('KMS keys', () => {
     expect(key.raw).toBe(TEST_BOT_DEVICE_KEY);
     expect(key.key.asymmetricKeyType).toBe('ed25519');
     await expect(
-      readKmsEd25519PublicKey(aws.kms('us-east-1'), TEST_WALLET_KEY_ARN)
+      readKmsEd25519PublicKey(aws.kms('us-east-1'), TEST_SECP256K1_KEY_ARN)
     ).rejects.toThrow(KmsKeyKindError);
   });
 });

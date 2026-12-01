@@ -416,6 +416,43 @@ describe('BotDeviceSigner', () => {
       );
     });
 
+    it('stops signing 10 minutes before the grant expires, and before it starts', async () => {
+      let now = TEST_NOW;
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        now: () => now
+      });
+      const entry = await testBotDeviceKeyEntry();
+      const { issuedAt, expiresAt } = JSON.parse(entry.grant_message);
+      const post = (id: string) =>
+        signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: { id } },
+          write(id),
+          {}
+        );
+      now = expiresAt * 1000 - 11 * 60 * 1000;
+      await post('in-time');
+      now = expiresAt * 1000 - 10 * 60 * 1000;
+      await post('in-margin');
+      expect(store.events.map((it) => it.drop_id)).toEqual(['in-time']);
+
+      const early = await signingBot({
+        profileId: BOT,
+        now: () => issuedAt * 1000 - 1
+      });
+      await early.signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write('early'),
+        {}
+      );
+      expect(early.store.events).toHaveLength(0);
+      expect(logSpies[1].mock.calls.flat().join('\n')).toContain(
+        'the device grant starts at'
+      );
+    });
+
     it('writes unsigned, logged, when the grant wallet is not the bot profile', async () => {
       const { signer, store } = await signingBot({
         profileId: BOT,

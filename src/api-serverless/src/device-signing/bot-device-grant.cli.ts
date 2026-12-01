@@ -229,7 +229,9 @@ async function kmsMain(
     options.values.get('--kms-device-key') ?? ''
   );
   if (!deviceArn) {
-    throw new Error('--kms-device-key is a KMS key (or alias) ARN');
+    throw new Error(
+      '--kms-device-key is a KMS key ARN (arn:aws:kms:<region>:<account>:key/<id>, not an alias)'
+    );
   }
   if (!options.wallet || !/^0x[0-9a-f]{40}$/.test(options.wallet)) {
     throw new Error("--wallet <0x address>: the bot's wallet that signs");

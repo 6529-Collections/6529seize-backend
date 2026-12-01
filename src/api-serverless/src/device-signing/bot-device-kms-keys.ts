@@ -28,15 +28,14 @@ import {
   shortTimeoutHandler
 } from '@/kms/kms-keys';
 import { Logger } from '@/logging';
-import { BOT_DEVICE_KEYS_SETTING } from './bot-device-grant';
+import { BotSignerConfig, KMS_RECORDS_LABEL } from './bot-device-key-settings';
 import {
   BotDeviceKey,
   BotDeviceKeySource,
   botGrantEntity,
   findBotRelayGrantProblem,
   isRecord,
-  readSignedBotGrant,
-  SeedKeySource
+  readSignedBotGrant
 } from './bot-device-keys';
 
 // Bot device keys held in AWS KMS in a separate account. The backend holds
@@ -45,85 +44,29 @@ import {
 // WAVES_BOT_SIGNER_PARAMETER_PATH, checks each record's grant and that its
 // KMS key is the grant's device key, and signs event ids with KMS (Ed25519,
 // RAW). Records are read again every 10 minutes, so a renewed grant is used
-// without a deploy.
+// without a deploy. Only the profiles in WAVES_BOT_SIGNER_PROFILE_IDS are
+// read (bot-device-key-settings.ts, which imports this module only when the
+// settings are set). A write waits at most LOAD_LIMIT_MS for the first read
+// and SIGN_LIMIT_MS for a signature; a failure is remembered for RETRY_MS,
+// during which writes go out unsigned at once.
 
-/** The bots-account role the backend assumes to sign. */
-export const BOT_SIGNER_ROLE_ARN_SETTING = 'WAVES_BOT_SIGNER_ROLE_ARN';
-/** The SSM parameter ARN of the path the signer records are under. */
-export const BOT_SIGNER_PARAMETER_PATH_SETTING =
-  'WAVES_BOT_SIGNER_PARAMETER_PATH';
+export type { BotSignerConfig } from './bot-device-key-settings';
 
-const RECORDS_LABEL = 'the bot signer records';
 const RECORDS_TTL_MS = 10 * 60_000;
-/** After a failed read (or a key that could not be checked), try again. */
+/** After a failed read, a key that could not be checked or a failed signature: try again. */
 const RETRY_MS = 60_000;
+/** The most reading the records and their keys may take, so a write never waits long. */
+const LOAD_LIMIT_MS = 3_000;
+/** The most one KMS signature (with the role's credentials) may take. */
+const SIGN_LIMIT_MS = 3_000;
+/** Pages of 10 records read at most. */
+const MAX_RECORD_PAGES = 10;
 /** Refused records remembered so each is logged once; bounded. */
 const MAX_LOGGED_PROBLEMS = 500;
 const SESSION_SECONDS = 900;
 /** Assume the role again this long before its credentials expire. */
-const CREDENTIALS_MARGIN_MS = 3 * 60_000;
+const CREDENTIALS_MARGIN_MS = 5 * 60_000;
 const ED25519_SIGNATURE_BYTES = 64;
-const ROLE_SESSION_CHARS = /[^\w+=,.@-]/g;
-const ROLE_SESSION_MAX = 64;
-const DEFAULT_ROLE_SESSION = '6529-backend';
-const PARTITION = '(aws|aws-cn|aws-us-gov)';
-const ROLE_ARN = new RegExp(
-  `^arn:${PARTITION}:iam::(\\d{12}):role/[\\w+=,.@/-]{1,512}$`
-);
-const PARAMETER_ARN = new RegExp(
-  `^arn:${PARTITION}:ssm:([a-z]{2}(?:-[a-z]+)+-\\d):(\\d{12}):parameter(/[\\w.-]+(?:/[\\w.-]+)*)/?$`
-);
-
-/** The signer settings, read into what the calls need. */
-export interface BotSignerConfig {
-  readonly roleArn: string;
-  readonly roleSessionName: string;
-  readonly region: string;
-  readonly account: string;
-  readonly partition: string;
-  /** The parameter path, as GetParametersByPath takes it: /a/b. */
-  readonly path: string;
-}
-
-/**
- * The RoleSessionName for a function name: the characters STS allows, at
- * most 64 of them, or 6529-backend. It names the calling function in every
- * CloudTrail event of the bots account.
- */
-export function roleSessionNameOf(functionName: string | undefined): string {
-  const name = (functionName ?? '')
-    .trim()
-    .replace(ROLE_SESSION_CHARS, '-')
-    .slice(0, ROLE_SESSION_MAX);
-  return name.length >= 2 ? name : DEFAULT_ROLE_SESSION;
-}
-
-/** The signer settings' parts, or why they can't be used. */
-export function parseBotSignerConfig(
-  roleArn: string,
-  parameterPathArn: string,
-  functionName: string | undefined
-): BotSignerConfig | string {
-  const role = ROLE_ARN.exec(roleArn.trim());
-  if (!role) {
-    return `${BOT_SIGNER_ROLE_ARN_SETTING} is not an IAM role ARN`;
-  }
-  const parameter = PARAMETER_ARN.exec(parameterPathArn.trim());
-  if (!parameter) {
-    return `${BOT_SIGNER_PARAMETER_PATH_SETTING} is not an SSM parameter ARN (arn:aws:ssm:<region>:<account>:parameter/<path>)`;
-  }
-  if (role[1] !== parameter[1] || role[2] !== parameter[3]) {
-    return `${BOT_SIGNER_ROLE_ARN_SETTING} and ${BOT_SIGNER_PARAMETER_PATH_SETTING} are not of the same account`;
-  }
-  return {
-    roleArn: roleArn.trim(),
-    roleSessionName: roleSessionNameOf(functionName),
-    partition: parameter[1],
-    region: parameter[2],
-    account: parameter[3],
-    path: parameter[4]
-  };
-}
 
 /** One bot's record in SSM: all public. */
 export interface BotSignerRecord {
@@ -133,6 +76,24 @@ export interface BotSignerRecord {
   readonly grant_message: string;
   /** The wallet's EIP-712 signature over the grant. */
   readonly grant_signature: string;
+}
+
+/** Rejects when `work` takes longer than `ms`. */
+function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} took longer than ${ms} ms`)),
+      ms
+    );
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+/** How long a write may wait on AWS (a seam for tests). */
+export interface KmsKeySourceLimits {
+  readonly loadMs: number;
+  readonly signMs: number;
 }
 
 export interface StsPort {
@@ -225,7 +186,7 @@ const credentialsOf = new WeakMap<KmsKeySource, AwsTemporaryCredentials>();
  * bot without a usable key writes unsigned, as before.
  */
 export class KmsKeySource implements BotDeviceKeySource {
-  readonly label = RECORDS_LABEL;
+  readonly label = KMS_RECORDS_LABEL;
   private readonly logger = Logger.get('BotDeviceSigner');
   private loaded: LoadedKeys | null = null;
   private loading: Promise<ReadonlyMap<string, BotDeviceKey>> | null = null;
@@ -233,14 +194,28 @@ export class KmsKeySource implements BotDeviceKeySource {
   /** Public keys checked once per key per process. */
   private readonly publicKeys = new Map<string, KmsEd25519PublicKey>();
   private readonly logged = new Set<string>();
+  /** After a failed signature, sign nothing until then (unix ms). */
+  private signPausedUntil = 0;
   private readonly credentials: AwsCredentialsProvider = () =>
     this.roleCredentials();
 
   constructor(
     readonly config: BotSignerConfig,
     private readonly aws: BotSignerAws = defaultBotSignerAws(),
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => Date.now(),
+    private readonly limits: KmsKeySourceLimits = {
+      loadMs: LOAD_LIMIT_MS,
+      signMs: SIGN_LIMIT_MS
+    }
   ) {}
+
+  mayHaveKey(profileId: string): boolean {
+    return this.config.profileIds.has(profileId);
+  }
+
+  mayHaveKeys(): boolean {
+    return this.config.profileIds.size > 0;
+  }
 
   toJSON(): string {
     return 'KmsKeySource';
@@ -267,21 +242,35 @@ export class KmsKeySource implements BotDeviceKeySource {
   }
 
   private async refresh(): Promise<ReadonlyMap<string, BotDeviceKey>> {
+    const work = this.load();
     try {
-      const { keys, retrySoon } = await this.load();
-      this.loaded = {
-        keys,
-        refreshAt: this.now() + (retrySoon ? RETRY_MS : RECORDS_TTL_MS)
-      };
-      return keys;
+      return this.store(
+        await within(work, this.limits.loadMs, 'reading the signer records')
+      );
     } catch (error) {
       const kept = this.loaded?.keys ?? new Map<string, BotDeviceKey>();
       this.loaded = { keys: kept, refreshAt: this.now() + RETRY_MS };
       this.logger.warn(
         `[BOT SIGNER RECORDS NOT READ] ${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`
       );
+      // A read that finishes after the limit still counts.
+      work.then((late) => this.store(late)).catch(() => undefined);
       return kept;
     }
+  }
+
+  private store({
+    keys,
+    retrySoon
+  }: {
+    keys: ReadonlyMap<string, BotDeviceKey>;
+    retrySoon: boolean;
+  }): ReadonlyMap<string, BotDeviceKey> {
+    this.loaded = {
+      keys,
+      refreshAt: this.now() + (retrySoon ? RETRY_MS : RECORDS_TTL_MS)
+    };
+    return keys;
   }
 
   private async load(): Promise<{
@@ -289,10 +278,14 @@ export class KmsKeySource implements BotDeviceKeySource {
     retrySoon: boolean;
   }> {
     const records = await this.readRecords();
+    // Every key's public key at once: a write may be waiting.
+    const reads = await Promise.all(
+      records.map((record) => this.readRecord(record))
+    );
     const keys = new Map<string, BotDeviceKey>();
     let retrySoon = false;
-    for (const record of records) {
-      const read = await this.readRecord(record);
+    records.forEach((record, index) => {
+      const read = reads[index];
       if (typeof read === 'string') {
         this.logLeftOut(record, read);
       } else if ('retry' in read) {
@@ -301,7 +294,7 @@ export class KmsKeySource implements BotDeviceKeySource {
       } else {
         keys.set(record.profileId, read);
       }
-    }
+    });
     return { keys, retrySoon };
   }
 
@@ -325,7 +318,13 @@ export class KmsKeySource implements BotDeviceKeySource {
     const ssm = this.aws.ssm(this.config.region, this.credentials);
     const records: RawRecord[] = [];
     let nextToken: string | undefined;
+    let pages = 0;
     do {
+      if (++pages > MAX_RECORD_PAGES) {
+        throw new Error(
+          `more than ${MAX_RECORD_PAGES * 10} parameters under the path`
+        );
+      }
       const page = await ssm.getParametersByPath({
         Path: this.config.path,
         Recursive: false,
@@ -336,7 +335,10 @@ export class KmsKeySource implements BotDeviceKeySource {
       for (const parameter of page.Parameters ?? []) {
         const name = parameter.Name ?? '';
         const profileId = name.slice(name.lastIndexOf('/') + 1);
-        if (profileId && typeof parameter.Value === 'string') {
+        if (
+          this.config.profileIds.has(profileId) &&
+          typeof parameter.Value === 'string'
+        ) {
           records.push({ profileId, value: parameter.Value });
         }
       }
@@ -367,7 +369,7 @@ export class KmsKeySource implements BotDeviceKeySource {
       keyArn?.partition !== this.config.partition ||
       keyArn.account !== this.config.account
     ) {
-      return "device_key_arn is not a KMS key ARN of the signer role's account";
+      return "device_key_arn is not a KMS key ARN (key/, not alias/) of the signer role's account";
     }
     const signed = readSignedBotGrant(
       entry.grant_message,
@@ -412,13 +414,29 @@ export class KmsKeySource implements BotDeviceKeySource {
     publicKey: KmsEd25519PublicKey
   ): (eventId: string) => Promise<string> {
     return async (eventId) => {
+      if (this.now() < this.signPausedUntil) {
+        throw new Error(
+          `KMS signing is paused after a failure until ${new Date(this.signPausedUntil).toISOString()}`
+        );
+      }
       const message = Buffer.from(eventId.slice(2), 'hex');
-      const { Signature } = await this.aws.kms(region, this.credentials).sign({
-        KeyId: keyArn,
-        Message: message,
-        MessageType: 'RAW',
-        SigningAlgorithm: 'ED25519_SHA_512'
-      });
+      let Signature: Uint8Array | undefined;
+      try {
+        ({ Signature } = await within(
+          this.aws.kms(region, this.credentials).sign({
+            KeyId: keyArn,
+            Message: message,
+            MessageType: 'RAW',
+            SigningAlgorithm: 'ED25519_SHA_512'
+          }),
+          this.limits.signMs,
+          'KMS signing'
+        ));
+      } catch (error) {
+        // Not again on every write: those go out unsigned meanwhile.
+        this.signPausedUntil = this.now() + RETRY_MS;
+        throw error;
+      }
       if (Signature?.byteLength !== ED25519_SIGNATURE_BYTES) {
         throw new Error('KMS returned no 64-byte Ed25519 signature');
       }
@@ -481,97 +499,4 @@ function errorText(error: unknown): string {
     !message.startsWith(it.name)
     ? `${it.name}: ${message}`
     : message;
-}
-
-/**
- * The source the settings choose, chosen again whenever they change: KMS
- * when WAVES_BOT_SIGNER_ROLE_ARN and WAVES_BOT_SIGNER_PARAMETER_PATH are both
- * set (WAVES_BOT_DEVICE_KEYS is then ignored), else the legacy
- * WAVES_BOT_DEVICE_KEYS seeds. Signer settings that can't be used (one of the
- * two, or not ARNs) are logged once and leave the seed path in use.
- */
-export class EnvBotDeviceKeySource implements BotDeviceKeySource {
-  private readonly logger = Logger.get('BotDeviceSigner');
-  private readonly seeds: SeedKeySource;
-  private kms: {
-    readonly settings: string;
-    readonly source: KmsKeySource;
-  } | null = null;
-  private active: BotDeviceKeySource;
-  private readonly logged = new Set<string>();
-
-  constructor(
-    private readonly env: Record<string, string | undefined> = process.env,
-    private readonly aws: () => BotSignerAws = defaultBotSignerAws,
-    private readonly now: () => number = () => Date.now()
-  ) {
-    this.seeds = new SeedKeySource(
-      () => this.env[BOT_DEVICE_KEYS_SETTING],
-      now
-    );
-    this.active = this.seeds;
-  }
-
-  get label(): string {
-    return this.active.label;
-  }
-
-  toJSON(): string {
-    return 'EnvBotDeviceKeySource';
-  }
-
-  [inspect.custom](): string {
-    return 'EnvBotDeviceKeySource';
-  }
-
-  keys(): Promise<ReadonlyMap<string, BotDeviceKey>> {
-    this.active = this.choose();
-    return this.active.keys();
-  }
-
-  private choose(): BotDeviceKeySource {
-    const roleArn = this.env[BOT_SIGNER_ROLE_ARN_SETTING]?.trim() ?? '';
-    const path = this.env[BOT_SIGNER_PARAMETER_PATH_SETTING]?.trim() ?? '';
-    if (!roleArn && !path) {
-      return this.seeds;
-    }
-    if (!roleArn || !path) {
-      this.logOnce(
-        `[BOT SIGNER SETTINGS UNUSABLE] set both ${BOT_SIGNER_ROLE_ARN_SETTING} and ${BOT_SIGNER_PARAMETER_PATH_SETTING}, or neither; using ${BOT_DEVICE_KEYS_SETTING}`
-      );
-      return this.seeds;
-    }
-    const settings = `${roleArn}\n${path}`;
-    if (this.kms?.settings !== settings) {
-      const config = parseBotSignerConfig(
-        roleArn,
-        path,
-        this.env.AWS_LAMBDA_FUNCTION_NAME
-      );
-      if (typeof config === 'string') {
-        this.logOnce(
-          `[BOT SIGNER SETTINGS UNUSABLE] ${config}; using ${BOT_DEVICE_KEYS_SETTING}`
-        );
-        return this.seeds;
-      }
-      this.kms = {
-        settings,
-        source: new KmsKeySource(config, this.aws(), this.now)
-      };
-    }
-    if (this.env[BOT_DEVICE_KEYS_SETTING]?.trim()) {
-      this.logOnce(
-        `[BOT DEVICE KEYS IGNORED] ${BOT_DEVICE_KEYS_SETTING} is set, but the bots sign with their KMS keys (${BOT_SIGNER_ROLE_ARN_SETTING}); remove it`,
-        'warn'
-      );
-    }
-    return this.kms.source;
-  }
-
-  private logOnce(message: string, level: 'error' | 'warn' = 'error'): void {
-    if (!this.logged.has(message)) {
-      this.logged.add(message);
-      this.logger[level](message);
-    }
-  }
 }

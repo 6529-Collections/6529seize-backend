@@ -66,6 +66,13 @@ export interface BotDeviceKeySource {
   readonly label: string;
   /** The usable keys by bot profile id. Never throws: problems are logged. */
   keys(): Promise<ReadonlyMap<string, BotDeviceKey>>;
+  /**
+   * Whether this profile may have a key, known without loading anything
+   * remote: when false, the profile writes unsigned and keys() is not read.
+   */
+  mayHaveKey(profileId: string): boolean;
+  /** Whether any bot may have a key, known without loading anything remote. */
+  mayHaveKeys(): boolean;
 }
 
 export interface ParsedBotDeviceKeys {
@@ -274,6 +281,18 @@ export class SeedKeySource implements BotDeviceKeySource {
   ) {}
 
   async keys(): Promise<ReadonlyMap<string, BotDeviceKey>> {
+    return this.parsed();
+  }
+
+  mayHaveKey(_profileId: string): boolean {
+    return true;
+  }
+
+  mayHaveKeys(): boolean {
+    return this.parsed().size > 0;
+  }
+
+  private parsed(): ReadonlyMap<string, BotDeviceKey> {
     const raw = this.setting();
     if (!this.parsedKeys || settingsRead.get(this) !== raw) {
       const { keys, problems } = parseBotDeviceKeys(raw, this.now());

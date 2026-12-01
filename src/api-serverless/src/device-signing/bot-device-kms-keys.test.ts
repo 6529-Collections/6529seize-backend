@@ -1,4 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { Wallet } from 'ethers';
 import { Logger } from '@/logging';
@@ -21,11 +23,15 @@ import {
 import { BotDeviceKeyEntry } from './bot-device-grant';
 import {
   BotSignerConfig,
-  BotSignerRecord,
   EnvBotDeviceKeySource,
-  KmsKeySource,
   parseBotSignerConfig,
+  parseBotSignerProfileIds,
   roleSessionNameOf
+} from './bot-device-key-settings';
+import {
+  BotSignerRecord,
+  KmsKeySource,
+  KmsKeySourceLimits
 } from './bot-device-kms-keys';
 import { DeviceEventKind, verifyEd25519EventSignature } from './device-event';
 
@@ -33,11 +39,18 @@ const BOT = 'bot-profile';
 const WAVE_ID = '4a1e0e2c-7a7d-4b38-9c0b-2f1d6d1c9a10';
 const OTHER_DEVICE_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/99999999-1111-4222-8333-944455556666`;
 
+/** The bots that sign in these tests: the test bot and bot-0 to bot-199. */
+const SIGNING_BOTS: ReadonlySet<string> = new Set([
+  BOT,
+  ...Array.from({ length: 200 }, (_, i) => `bot-${i}`)
+]);
+
 function config(): BotSignerConfig {
   const parsed = parseBotSignerConfig(
     TEST_SIGNER_ROLE_ARN,
     TEST_SIGNER_PATH_ARN,
-    'helpBotReplyLoop'
+    'helpBotReplyLoop',
+    SIGNING_BOTS
   );
   if (typeof parsed === 'string') throw new Error(parsed);
   return parsed;
@@ -85,10 +98,13 @@ describe('KMS bot device keys', () => {
   const logged = (level: 1 | 2) => logSpies[level].mock.calls.flat().join('\n');
   const write = (id = 'new-drop') => jest.fn().mockResolvedValue({ id });
 
-  function kmsBot(now: () => number = () => TEST_NOW) {
+  function kmsBot(
+    now: () => number = () => TEST_NOW,
+    limits?: KmsKeySourceLimits
+  ) {
     const aws = FakeBotAws.withTestKeys(now);
     aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
-    const source = new KmsKeySource(config(), aws, now);
+    const source = new KmsKeySource(config(), aws, now, limits);
     return { aws, source };
   }
 
@@ -100,8 +116,14 @@ describe('KMS bot device keys', () => {
         partition: 'aws',
         region: 'us-east-1',
         account: TEST_BOTS_ACCOUNT,
-        path: TEST_SIGNER_PATH
+        path: TEST_SIGNER_PATH,
+        profileIds: SIGNING_BOTS
       });
+      expect(
+        Array.from(parseBotSignerProfileIds(' a, b ,,c ')).sort((x, y) =>
+          x.localeCompare(y)
+        )
+      ).toEqual(['a', 'b', 'c']);
       const trailing = parseBotSignerConfig(
         TEST_SIGNER_ROLE_ARN,
         `${TEST_SIGNER_PATH_ARN}/`,
@@ -303,7 +325,8 @@ describe('KMS bot device keys', () => {
     it('assumes the role again before its credentials expire', async () => {
       let now = TEST_NOW;
       const { aws, source } = kmsBot(() => now);
-      aws.sessionMs = 5 * 60_000;
+      // Renewed 5 minutes before expiry.
+      aws.sessionMs = 7 * 60_000;
       const key = (await source.keys()).get(BOT)!;
       await key.sign(`0x${'01'.repeat(32)}`);
       expect(aws.callsOf('assumeRole')).toHaveLength(1);
@@ -414,18 +437,25 @@ describe('KMS bot device keys', () => {
       [
         'a key of another account',
         'other-account',
-        /not a KMS key ARN of the signer role's account/
+        /not a KMS key ARN \(key\/, not alias\/\) of the signer role's account/
+      ],
+      [
+        'an alias ARN',
+        'alias',
+        /not a KMS key ARN \(key\/, not alias\/\) of the signer role's account/
       ]
     ])('leaves out a record that is %s', async (_name, value, problem) => {
+      const arns: Record<string, string> = {
+        'other-account': TEST_DEVICE_KEY_ARN.replace(
+          TEST_BOTS_ACCOUNT,
+          '444455556666'
+        ),
+        alias: `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:alias/bots/device`
+      };
       const problems = await leftOut((aws) => {
         aws.parameters.set(
           `${TEST_SIGNER_PATH}/${BOT}`,
-          value === 'other-account'
-            ? recordOf(
-                entry,
-                TEST_DEVICE_KEY_ARN.replace(TEST_BOTS_ACCOUNT, '444455556666')
-              )
-            : value
+          arns[value] ? recordOf(entry, arns[value]) : value
         );
       });
       expect(problems).toMatch(problem);
@@ -538,6 +568,7 @@ describe('KMS bot device keys', () => {
         {
           WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
           WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_SIGNER_PROFILE_IDS: BOT,
           WAVES_BOT_DEVICE_KEYS: await seedSetting(),
           AWS_LAMBDA_FUNCTION_NAME: 'seizeAPI'
         },
@@ -570,6 +601,154 @@ describe('KMS bot device keys', () => {
       ]) {
         expect(shown).not.toContain(TEST_BOT_DEVICE_SEED.slice(2));
       }
+    });
+    function kmsEnv(ids: string | undefined) {
+      return {
+        WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+        WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+        ...(ids === undefined ? {} : { WAVES_BOT_SIGNER_PROFILE_IDS: ids })
+      };
+    }
+
+    it('makes no AWS call for a profile not in WAVES_BOT_SIGNER_PROFILE_IDS', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: new EnvBotDeviceKeySource(
+          kmsEnv(` ${BOT} , other-bot`),
+          () => aws,
+          () => TEST_NOW
+        )
+      });
+      const created = write();
+      await signer.createDrop(
+        'ci-bot',
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        created,
+        {}
+      );
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(store.events).toHaveLength(0);
+      expect(aws.calls).toHaveLength(0);
+      expect(logged(1)).toContain(
+        '[BOT DROPS UNSIGNED] [PROFILE ci-bot] not one of the bots that sign'
+      );
+
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write('signed'),
+        {}
+      );
+      expect(store.events.map((it) => it.drop_id)).toEqual(['signed']);
+      expect(aws.callsOf('sign')).toHaveLength(1);
+    });
+
+    it('signs for nobody, logged once, when WAVES_BOT_SIGNER_PROFILE_IDS lists no profile', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      const source = new EnvBotDeviceKeySource(
+        kmsEnv(' , '),
+        () => aws,
+        () => TEST_NOW
+      );
+      for (let i = 0; i < 2; i++) {
+        expect(source.mayHaveKey(BOT)).toBe(false);
+        expect(source.mayHaveKeys()).toBe(false);
+        expect((await source.keys()).size).toBe(0);
+      }
+      expect(aws.calls).toHaveLength(0);
+      expect(
+        logged(2).match(/WAVES_BOT_SIGNER_PROFILE_IDS lists no bot profile/g)
+      ).toHaveLength(1);
+    });
+
+    it('never statically imports the KMS source or the AWS SDK into the signer', () => {
+      const staticImport =
+        /^import (?!type )[^;]*from '(\.\/bot-device-kms-keys|@\/kms\/|@aws-sdk\/)/m;
+      for (const file of [
+        'bot-device-signer.ts',
+        'bot-device-keys.ts',
+        'bot-device-key-settings.ts'
+      ]) {
+        const source = readFileSync(join(__dirname, file), 'utf8');
+        expect(staticImport.test(source)).toBe(false);
+      }
+    });
+  });
+
+  describe('time limits', () => {
+    const LIMITS = { loadMs: 20, signMs: 20 };
+
+    it('waits at most the load limit for the first read, and takes a late read when it lands', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now, LIMITS);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const real = aws.ssm.bind(aws);
+      aws.ssm = (region, credentials) => {
+        const ssm = real(region, credentials);
+        return {
+          ...ssm,
+          getParametersByPath: async (input) => {
+            await gate;
+            return ssm.getParametersByPath(input);
+          }
+        };
+      };
+      expect((await source.keys()).size).toBe(0);
+      expect(logged(1)).toContain(
+        'reading the signer records took longer than 20 ms'
+      );
+      // Remembered: no new read on the next writes.
+      now += 1_000;
+      expect((await source.keys()).size).toBe(0);
+      release();
+      await flush();
+      expect((await source.keys()).get(BOT)).toBeDefined();
+      expect(aws.callsOf('getParametersByPath')).toHaveLength(1);
+    });
+
+    it('pauses signing for a minute after KMS fails or is slow', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now, LIMITS);
+      const key = (await source.keys()).get(BOT)!;
+      const real = aws.kms.bind(aws);
+      aws.kms = (region, credentials) => ({
+        ...real(region, credentials),
+        sign: () => new Promise(() => undefined)
+      });
+      await expect(key.sign(`0x${'01'.repeat(32)}`)).rejects.toThrow(
+        'KMS signing took longer than 20 ms'
+      );
+      await expect(key.sign(`0x${'02'.repeat(32)}`)).rejects.toThrow(
+        'KMS signing is paused after a failure'
+      );
+      aws.kms = real;
+      now += 61_000;
+      await expect(key.sign(`0x${'03'.repeat(32)}`)).resolves.toMatch(
+        /^0x[0-9a-f]{128}$/
+      );
+    });
+
+    it('reads at most 10 pages of records', async () => {
+      const { aws, source } = kmsBot();
+      for (let i = 0; i <= 100; i++) {
+        aws.parameters.set(`${TEST_SIGNER_PATH}/bot-${i}`, recordOf(entry));
+      }
+      expect((await source.keys()).size).toBe(0);
+      expect(logged(1)).toContain('more than 100 parameters under the path');
+      expect(aws.callsOf('getParametersByPath')).toHaveLength(10);
+    });
+
+    it('reads no record of a profile that does not sign', async () => {
+      const { aws, source } = kmsBot();
+      aws.parameters.set(`${TEST_SIGNER_PATH}/someone-else`, '{');
+      const keys = await source.keys();
+      expect(Array.from(keys.keys())).toEqual([BOT]);
+      expect(logged(2)).not.toContain('someone-else');
     });
   });
 });
