@@ -110,6 +110,7 @@ function report(regroupedWallets: string[]) {
     skippedInactive: [],
     failed: [],
     docProblems: [],
+    biosTooLong: 0,
     regroupedWallets,
     nextHeight: 10
   };

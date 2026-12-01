@@ -95,6 +95,45 @@ describe('TDH Arweave gateway uploads', () => {
     );
   });
 
+  it('hands over and logs the signed transaction id before posting anything', async () => {
+    const fetch = setup();
+    const events: string[] = [];
+    fetch.mockImplementation(async (input, init) => {
+      if (init?.method === 'GET') return metadata(input);
+      events.push(`POST ${path(input)}`);
+      return new Response('');
+    });
+
+    const result = await uploadTdhCsvToArweave(
+      'x'.repeat(10),
+      key,
+      logger,
+      async (transactionId) => {
+        events.push(`signed ${transactionId}`);
+      }
+    );
+
+    expect(events[0]).toBe(`signed ${result.transactionId}`);
+    expect(events.slice(1).every((e) => e.startsWith('POST'))).toBe(true);
+    expect(logger.info).toHaveBeenCalledWith(
+      `[ARWEAVE TX SIGNED] [TX ${result.transactionId}]`
+    );
+  });
+
+  it('posts nothing when the signed id cannot be recorded', async () => {
+    const fetch = setup();
+
+    await expect(
+      uploadTdhCsvToArweave('x'.repeat(10), key, logger, async () => {
+        throw new Error('marker write failed');
+      })
+    ).rejects.toThrow('marker write failed');
+
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === 'POST')
+    ).toHaveLength(0);
+  });
+
   it('fails over a gateway router crash without signing or posting a replacement transaction', async () => {
     const fetch = setup();
     fetch.mockImplementation(async (input, init) => {
