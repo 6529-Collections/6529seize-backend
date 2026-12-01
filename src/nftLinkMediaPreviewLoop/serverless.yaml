@@ -27,6 +27,7 @@ functions:
           arn:
             Fn::GetAtt: [NftLinkMediaPreviewQueue, Arn]
           batchSize: 1
+          maximumConcurrency: ${self:functions.nftLinkMediaPreviewLoop.reservedConcurrency}
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
       subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}

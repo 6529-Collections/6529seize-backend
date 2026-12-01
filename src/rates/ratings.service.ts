@@ -1078,26 +1078,6 @@ export class RatingsService {
     return this.ratingsDb.getRatingStatsOnMatterGroupedByCategories(param);
   }
 
-  async getRatingsForMatterAndCategoryOnProfileWithRatersInfo(param: {
-    matter_target_id: string;
-    matter_category: string;
-    matter: RateMatter;
-  }): Promise<ApiRatingWithProfileInfoAndLevel[]> {
-    const result =
-      await this.ratingsDb.getRatingsForMatterAndCategoryOnProfileWithRatersInfo(
-        param
-      );
-    const profileIds = result.map((it) => it.profile_id);
-    const profileReps = await this.repService.getRepForProfiles(profileIds);
-    return result.map((it) => ({
-      ...it,
-      level: calculateLevel({
-        tdh: creditTdh(it.tdh, it.xtdh),
-        rep: profileReps[it.profile_id] ?? 0
-      })
-    }));
-  }
-
   async getNumberOfRatersForMatterOnProfile(param: {
     matter: RateMatter;
     profile_id: string;

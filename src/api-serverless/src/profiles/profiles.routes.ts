@@ -8,11 +8,7 @@ import {
   needsAuthenticatedUser
 } from '../auth/auth';
 import * as Joi from 'joi';
-import {
-  getAcceptedMediaOrigins,
-  getUserMediaOrigin,
-  PROFILE_HANDLE_REGEX
-} from '@/constants';
+import { PROFILE_HANDLE_REGEX } from '@/constants';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { BadRequestException, NotFoundException } from '../../../exceptions';
 import { initMulterSingleMiddleware } from '../multer-middleware';
@@ -37,7 +33,6 @@ import { ApiCreateOrUpdateProfileRequest } from '../generated/models/ApiCreateOr
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
 import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiSetProfileWaveRequest } from '../generated/models/ApiSetProfileWaveRequest';
-import { identitiesService } from '../identities/identities.service';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
 import { enums } from '../../../enums';
@@ -47,6 +42,17 @@ import {
   profilePictureIpfsUploadService
 } from './profile-picture-ipfs-upload';
 import { ProfilePictureUrlSchema } from '@/api/profiles/profile-picture-url';
+import {
+  chainIdentityReads,
+  identityReadsFromChain
+} from '@/identity-chain-mirror/chain-identity-reads';
+import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
+import {
+  checkProfileBannerPair,
+  ProfileBanner1Schema,
+  ProfileBanner2Schema,
+  ProfileWebsiteSchema
+} from '@/api/profiles/profile-write.schemas';
 
 const router = asyncRouter();
 
@@ -97,6 +103,13 @@ router.get(
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       });
+    }
+    identityReadsShadow.note('availability', proposedHandle);
+    if (identityReadsFromChain()) {
+      // Handles are claimed on the 6529 chain: its rule decides.
+      return res
+        .status(200)
+        .send(await chainIdentityReads.handleAvailability(proposedHandle));
     }
     const authenticatedHandle = maybeAuthenticatedWallet
       ? (
@@ -207,41 +220,6 @@ router.post(
   }
 );
 
-router.post(
-  `/:identity/pfp`,
-  needsAuthenticatedUser(),
-  initMulterSingleMiddleware('pfp', {
-    maxFileSizeBytes: PROFILE_PICTURE_MAX_BYTES
-  }),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      ApiUploadProfilePictureRequest,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<{ pfp_url: string }>>
-  ) {
-    const authenticatedWallet = getWalletOrThrow(req);
-    const identity = req.params.identity.toLowerCase();
-    const { meme } = getValidatedByJoiOrThrow(
-      req.body,
-      ApiUploadProfilePictureRequestSchema
-    );
-    const file = req.file;
-    const response = await identitiesService.updateProfilePfp({
-      authenticatedWallet,
-      identity,
-      memeOrFile: { file, meme }
-    });
-    await giveReadReplicaTimeToCatchUp();
-    res.status(201).send(response);
-  }
-);
-
 router.get(
   `/:identity/wave`,
   async function (
@@ -322,9 +300,6 @@ router.delete(
   }
 );
 
-const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
-const BANNER_IMAGE_EXTENSION_REGEX = /\.(png|jpeg|jpg|gif|webp)$/i;
-
 const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateProfileRequest> =
   Joi.object({
     handle: Joi.string()
@@ -335,85 +310,15 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
       .messages({
         'string.pattern.base': `Invalid username. Use 3-15 letters, numbers, or underscores.`
       }),
-    banner_1: Joi.string()
-      .optional()
-      .allow(null)
-      .custom((value, helpers) => {
-        if (value === null || value === undefined) {
-          return value;
-        }
-        if (HEX_COLOR_REGEX.test(value)) {
-          return value;
-        }
-        if (
-          getAcceptedMediaOrigins().some((origin) =>
-            value.startsWith(`${origin}/`)
-          )
-        ) {
-          if (!BANNER_IMAGE_EXTENSION_REGEX.test(value)) {
-            return helpers.message({
-              custom: `Banner URL must end with .png, .jpeg, .jpg, webp, or .gif`
-            });
-          }
-          return value;
-        }
-        return helpers.message({
-          custom: `Banner must be either a hex color code (e.g., #0f3BAc) or an image URL starting with ${getUserMediaOrigin()}/`
-        });
-      }),
-    banner_2: Joi.string().optional().allow(null),
-    website: Joi.string().uri().optional().messages({
-      'string.uri': `Please enter a valid website link, starting with 'http://' or 'https://'.`
-    }),
+    banner_1: ProfileBanner1Schema,
+    banner_2: ProfileBanner2Schema,
+    website: ProfileWebsiteSchema,
     classification: Joi.string()
       .valid(...Object.values(ApiProfileClassification))
       .required(),
     sub_classification: Joi.string().optional().allow(null).default(null),
     pfp_url: ProfilePictureUrlSchema.optional().allow(null).default(null)
-  }).custom((value, helpers) => {
-    const { banner_1, banner_2 } = value;
-
-    if (banner_1 === null || banner_1 === undefined) {
-      if (banner_2 !== null && banner_2 !== undefined) {
-        return helpers.message({
-          custom: `Banner 2 must be null or missing when banner 1 is not set`
-        });
-      }
-      return value;
-    }
-
-    if (HEX_COLOR_REGEX.test(banner_1)) {
-      if (banner_2 === null || banner_2 === undefined) {
-        return helpers.message({
-          custom: `Banner 2 is required when banner 1 is a hex color`
-        });
-      }
-      if (!HEX_COLOR_REGEX.test(banner_2)) {
-        return helpers.message({
-          custom: `Banner 2 must be a valid hex color code (e.g., #0f3BAc) when banner 1 is a hex color`
-        });
-      }
-      return value;
-    }
-
-    if (banner_2 !== null && banner_2 !== undefined) {
-      return helpers.message({
-        custom: `Banner 2 must be null or missing when banner 1 is a URL`
-      });
-    }
-
-    return value;
-  });
-
-interface ApiUploadProfilePictureRequest {
-  readonly meme?: number;
-  readonly file?: Express.Multer.File;
-}
-
-const ApiUploadProfilePictureRequestSchema: Joi.ObjectSchema<ApiUploadProfilePictureRequest> =
-  Joi.object({
-    meme: Joi.number().optional()
-  });
+  }).custom(checkProfileBannerPair);
 
 const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
   Joi.object({

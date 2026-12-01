@@ -13,9 +13,7 @@ import {
   DROPS_TABLE,
   ENS_TABLE,
   IDENTITIES_TABLE,
-  MEMES_CONTRACT,
   MEMES_PREVOTE_ARTIST_PROFILES_TABLE,
-  NFTS_TABLE,
   PROFILES_ARCHIVE_TABLE,
   PROFILES_TABLE,
   TDH_NFT_TABLE,
@@ -1344,56 +1342,6 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       { profileIds },
       connection ? { wrappedConnection: connection } : undefined
     );
-  }
-
-  public async updateProfilePfpUri(
-    thumbnailUri: string,
-    profileId: string,
-    connection: ConnectionWrapper<any>
-  ) {
-    await this.db.execute(
-      `update ${PROFILES_TABLE}
-       set pfp_url = :pfp
-       where external_id = :profileId`,
-      {
-        pfp: thumbnailUri,
-        profileId
-      },
-      { wrappedConnection: connection }
-    );
-    await this.db.execute(
-      `update ${IDENTITIES_TABLE}
-       set pfp = :pfp
-       where profile_id = :profileId`,
-      {
-        pfp: thumbnailUri,
-        profileId
-      },
-      { wrappedConnection: connection }
-    );
-    await this.getIdentityByProfileId(profileId, connection).then(
-      async (it) => {
-        if (it) {
-          await this.insertProfileArchiveRecord(it, connection);
-        }
-      }
-    );
-  }
-
-  public async getMemeThumbnailUriById(
-    id: number,
-    connection?: ConnectionWrapper<any>
-  ): Promise<string | null> {
-    const opts = connection ? { wrappedConnection: connection } : undefined;
-    const result = await this.db.execute(
-      `select thumbnail from ${NFTS_TABLE} where id = :id and contract = :contract order by id asc limit 1`,
-      {
-        id,
-        contract: MEMES_CONTRACT
-      },
-      opts
-    );
-    return result.at(0)?.thumbnail ?? null;
   }
 
   public async insertProfileArchiveRecord(

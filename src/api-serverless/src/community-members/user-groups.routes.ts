@@ -12,6 +12,7 @@ import { ForbiddenException, NotFoundException } from '../../../exceptions';
 import { userGroupsService } from './user-groups.service';
 import { toNewUserGroupInput } from './new-user-group-input';
 import { ApiChangeGroupVisibility } from '../generated/models/ApiChangeGroupVisibility';
+import type { ApiGroupDetails } from '@/api/generated/models/ApiGroupDetails';
 import { ApiGroupFull } from '../generated/models/ApiGroupFull';
 import { ApiCreateGroup } from '../generated/models/ApiCreateGroup';
 import { Timer } from '../../../time';
@@ -72,7 +73,7 @@ router.get(
   maybeAuthenticatedUser(),
   async (
     req: Request<{ group_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiGroupFull>>
+    res: Response<ApiResponse<ApiGroupDetails>>
   ) => {
     const timer = Timer.getFromRequest(req);
     const authenticationContext = await getAuthenticationContext(req, timer);
