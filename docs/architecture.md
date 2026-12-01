@@ -289,22 +289,20 @@ WebP from the file's own bytes, always strips identifying metadata with the
 lossless module in `src/media/metadata-strip/` (IPFS pins are permanent, so this
 ignores `DROP_MEDIA_SANITIZE_IMAGES`), and pins it with the shared IPFS uploader as a
 single unwrapped file (the configured `IPFS_API_UPLOAD_PATH` without
-`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }`; the caller then
-saves that URL through the existing `POST /profiles` validation. The web app
-uploads through this route instead of posting to the IPFS node from the
-browser. Deploy `api` before the frontend that calls it. No new service,
-database schema, or migration is required. The API bundle has no image decoder,
-so the strip is verified structurally (same size and orientation, byte-identical
+`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }` for legacy
+clients to save through `POST /profiles` in environments where database-backed
+profile editing is enabled. The API bundle has no image decoder, so the strip
+is verified structurally (same size and orientation, byte-identical
 image data and ICC, no removed blocks left) and an image that cannot be stripped
 that way is rejected with a 400 instead of being pinned. JPEG HDR gain maps are
 kept under the same structural checks (byte-identical gain map image data, MPF
 offsets on its SOI, allowlisted XMP only); a gain map that does not pass them
 is dropped and the SDR image is pinned.
 
-The older `POST /profiles/{identity}/pfp` route (a meme id, or a file stored in
-the images bucket under `pfp/<env>/`) runs uploaded files through the same
-checks and strip: 2 MiB limit, format from the bytes, and the object stored
-with that format's extension and content type.
+From identity switch-on, the web app saves the picture URL in the signed 6529
+Network profile document. The shared identity freeze guard rejects legacy
+profile writes, including the legacy IPFS upload and requests to the retired
+`POST /profiles/{identity}/pfp` URL.
 
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
@@ -1906,6 +1904,10 @@ eligibility internally. Roll out this route removal by deploying `api`.
 
 `GET /api/delegations/minting/{wallet}` is retired. It served the former NextGen
 Pebbles profile Mints tab. Wallet Checker reads `GET /api/delegations/{wallet}`.
+
+`GET /api/profile-subclassifications` is retired. Profile saves validate the
+optional `sub_classification` against the backend catalog. Deploy `api` to roll
+out the route removal.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -4435,3 +4437,42 @@ copying stale state. The earlier isolated candidate tooling remains for offline
 contracts and cannot target the live resources; it is not the production workflow.
 See the [IPFS runbook](../ops/ipfs/README.md) for operation order, authority,
 ownership boundaries and recovery procedures.
+
+### Shared Arweave recovery
+
+Backend Arweave reads, SDK network queries and uploads share the endpoint registry
+and recovery boundary in `src/arweave/`. Covered metadata, CSV/hash and media
+consumers complete their content checks inside fallback attempts; generic byte
+fetchers retain existing downstream format handling. The reusable upload engine preserves
+TDH's transaction/chunk coordination and supports existing durable upload
+checkpoints; retries never sign replacement transactions. NFT previews retain
+bounded public-network fetching and add gateway failover and body-idle detection.
+Expected size-policy rejection remains persisted without an individual operational
+error. Exhausted genuine failures remain observable. No API/DB/queue contract
+changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
+ownership, per-operation budgets, deployment inventory and verification.
+
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
+
+Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
+header acknowledgement requires chunk confirmation. Durable checkpoint waits
+share the upload deadline, and CMS's existing row-lock/token fence protects
+replacement attempts from late persistence. Raw gateway recovery preserves raw
+bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
+
+NextGen metadata supplied by collection base URIs uses shared Arweave recovery
+from both `nextgenContractLoop` and `nextgenMetadataLoop`; ordinary metadata
+origins retain their existing same-URL retry policy. Distribution-photo reads in
+API's GitHub publication flow use the same recovery boundary and validate complete
+PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
+rather than a URL extension. Both paths remain bounded and retain final failures.

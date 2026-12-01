@@ -33,7 +33,6 @@ import { ApiCreateOrUpdateProfileRequest } from '../generated/models/ApiCreateOr
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
 import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiSetProfileWaveRequest } from '../generated/models/ApiSetProfileWaveRequest';
-import { identitiesService } from '../identities/identities.service';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
 import { enums } from '../../../enums';
@@ -209,41 +208,6 @@ router.post(
   }
 );
 
-router.post(
-  `/:identity/pfp`,
-  needsAuthenticatedUser(),
-  initMulterSingleMiddleware('pfp', {
-    maxFileSizeBytes: PROFILE_PICTURE_MAX_BYTES
-  }),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      ApiUploadProfilePictureRequest,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<{ pfp_url: string }>>
-  ) {
-    const authenticatedWallet = getWalletOrThrow(req);
-    const identity = req.params.identity.toLowerCase();
-    const { meme } = getValidatedByJoiOrThrow(
-      req.body,
-      ApiUploadProfilePictureRequestSchema
-    );
-    const file = req.file;
-    const response = await identitiesService.updateProfilePfp({
-      authenticatedWallet,
-      identity,
-      memeOrFile: { file, meme }
-    });
-    await giveReadReplicaTimeToCatchUp();
-    res.status(201).send(response);
-  }
-);
-
 router.get(
   `/:identity/wave`,
   async function (
@@ -343,16 +307,6 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
     sub_classification: Joi.string().optional().allow(null).default(null),
     pfp_url: ProfilePictureUrlSchema.optional().allow(null).default(null)
   }).custom(checkProfileBannerPair);
-
-interface ApiUploadProfilePictureRequest {
-  readonly meme?: number;
-  readonly file?: Express.Multer.File;
-}
-
-const ApiUploadProfilePictureRequestSchema: Joi.ObjectSchema<ApiUploadProfilePictureRequest> =
-  Joi.object({
-    meme: Joi.number().optional()
-  });
 
 const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
   Joi.object({
