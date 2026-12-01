@@ -194,18 +194,16 @@ export async function loadSecrets() {
     reloadProviderSecrets(); // Redact the provider keys just loaded at once.
   }
 
+  // Thrown, not process.exit(): exit code 0 hid the misconfiguration, and
+  // on Lambda the invocation must fail (and be retried) instead.
   if (!process.env.NODE_ENV) {
-    logger.info('[ENVIRONMENT]', `[NODE_ENV MISSING]`, '[EXITING]');
-    process.exit();
+    logger.error('[ENVIRONMENT]', `[NODE_ENV MISSING]`);
+    throw new Error('NODE_ENV missing from the loaded secrets');
   }
 
   if (!envs.includes(process.env.NODE_ENV)) {
-    logger.info(
-      '[ENVIRONMENT]',
-      `[INVALID ENV '${process.env.NODE_ENV}']`,
-      '[EXITING]'
-    );
-    process.exit();
+    logger.error('[ENVIRONMENT]', `[INVALID ENV '${process.env.NODE_ENV}']`);
+    throw new Error(`Invalid NODE_ENV '${process.env.NODE_ENV}'`);
   }
 
   logger.info('[SECRETS LOADED]');
