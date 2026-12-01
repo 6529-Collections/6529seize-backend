@@ -175,6 +175,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
     baseline: { counts: Record<string, number> };
     routes: ManifestRoute[];
   };
+  const appSource = fs.readFileSync(
+    path.join(repositoryRoot, 'src/api-serverless/src/app.ts'),
+    'utf8'
+  );
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
@@ -207,14 +211,16 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('mounts the Quick Vote router only at the documented waves prefix', () => {
-    const appSource = fs.readFileSync(
-      path.join(repositoryRoot, 'src/api-serverless/src/app.ts'),
-      'utf8'
-    );
     const mounts = appSource.matchAll(
       /\bapiRouter\.use\(\s*['"`]([^'"`]+)['"`],\s*waveQuickVoteRoutes\s*,?\s*\)/g
     );
     expect(Array.from(mounts, ([, prefix]) => prefix)).toEqual(['/waves']);
+  });
+
+  it('keeps the profile subtype lookup retired', () => {
+    expect(appSource).not.toMatch(
+      /['"`]\/(?:api\/)?profile-subclassifications\/?['"`]/
+    );
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {
