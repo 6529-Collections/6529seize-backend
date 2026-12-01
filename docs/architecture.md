@@ -4519,8 +4519,9 @@ ownership boundaries and recovery procedures.
 ### Shared Arweave recovery
 
 Backend Arweave reads, SDK network queries and uploads share the endpoint registry
-and recovery boundary in `src/arweave/`. Content consumers validate status, body
-and content inside each fallback attempt. The reusable upload engine preserves
+and recovery boundary in `src/arweave/`. Covered metadata, CSV/hash and media
+consumers complete their content checks inside fallback attempts; generic byte
+fetchers retain existing downstream format handling. The reusable upload engine preserves
 TDH's transaction/chunk coordination and supports existing durable upload
 checkpoints; retries never sign replacement transactions. NFT previews retain
 bounded public-network fetching and add gateway failover and body-idle detection.
@@ -4528,6 +4529,11 @@ Expected size-policy rejection remains persisted without an individual operation
 error. Exhausted genuine failures remain observable. No API/DB/queue contract
 changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
 ownership, per-operation budgets, deployment inventory and verification.
+
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
 
 Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
 header acknowledgement requires chunk confirmation. Durable checkpoint waits

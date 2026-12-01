@@ -5,6 +5,28 @@ the shared subsystem in `src/arweave/`.
 Canonical transaction identity and historical input URLs remain distinct from the
 active gateway endpoints used to retrieve or submit that transaction.
 
+## Scope of the shared transport
+
+The inventory covers backend-initiated content reads, native SDK queries and
+uploads for recognized Arweave references. Returning or storing an Arweave URL
+is not an outbound request. Rebuild readers of the local files source also do
+not contact public Arweave gateways.
+
+The shared CDN is a separate request path. Its checked-in adoption template
+(`ops/ipfs/cloudformation/adoption.yaml`) retains an `arweave.net` origin for
+`/arweave/*`, without an origin failover group. This TypeScript helper does not
+change that CloudFront behavior, and the template alone does not establish the
+currently deployed CDN configuration. CDN origin failover requires separate
+infrastructure work.
+
+Generic byte fetchers rotate gateways for failed transport, HTTP status or body
+reads. Downstream media-format checks only trigger another gateway when they
+run inside the recovery callback; this change does not move every existing
+format check. Claim media inspection and the S3 original-video mirror retain
+their existing post-download handling. Metadata, TDH CSV, rememe media, CMS
+publication and distribution-photo validation have their documented checks
+inside their attempts.
+
 ## Ownership and active gateways
 
 `gateways.ts` is the only active endpoint registry. Reads prefer ArDrive and
@@ -75,6 +97,12 @@ row-lock/token ownership check. A stale attempt cannot overwrite a replacement
 owner's checkpoint. Successful checkpoints still finish before the next chunk.
 The SDK's potentially hour-long internal upload retry loop is not used.
 
+TDH records its signed transaction ID through an awaited callback before any
+header or chunk submission. A failed or stalled marker write stops publication;
+the callback is bounded by the same upload deadline. Daily exports and the
+manual historic consolidated backfill retain their claim/marker guard while
+using the shared upload engine.
+
 TDH retains eight concurrent chunk workers and its 120-second total budget. The
 shared file-uploader facade uses a bounded ten-minute budget for larger media;
 this is separate from NFT preview timing. Network requests have a ten-second
@@ -126,7 +154,8 @@ also record received bytes; they do not publish arbitrary URLs, payloads or keys
 | `signedRecordLogLoop`        | Shared archival upload; bundle contains `signedRecordLogCloser` and `signedRecordLogArchiver`                        |
 | `royaltiesLoop`              | Shared CSV uploader                                                                                                  |
 | `teamLoop`                   | Shared CSV uploader                                                                                                  |
-| `tdhLoop`                    | Shared upload engine with existing TDH budget/concurrency                                                            |
+| `tdhLoop`                    | Shared upload engine with existing TDH budget/concurrency and pre-publication signed-ID marker                       |
+| `populateHistoricConsolidatedTdh` | Manual historic consolidated backfill through the same guarded TDH upload path                                      |
 
 No API schema, database schema, queue or event-payload change is required. These
 units can roll out independently because no cross-service wire contract changes.
