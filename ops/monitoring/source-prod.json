@@ -5101,17 +5101,7 @@
         "Threshold": 1,
         "ComparisonOperator": "GreaterThanOrEqualToThreshold",
         "TreatMissingData": "notBreaching",
-        "AlarmActions": {
-          "Fn::If": [
-            "HasAlarmTopic",
-            [
-              {
-                "Ref": "ExistingAlarmTopicArn"
-              }
-            ],
-            []
-          ]
-        }
+        "AlarmActions": []
       }
     },
     "waveDecisionExecutionLoopErrors": {
