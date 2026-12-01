@@ -4433,3 +4433,42 @@ copying stale state. The earlier isolated candidate tooling remains for offline
 contracts and cannot target the live resources; it is not the production workflow.
 See the [IPFS runbook](../ops/ipfs/README.md) for operation order, authority,
 ownership boundaries and recovery procedures.
+
+### Shared Arweave recovery
+
+Backend Arweave reads, SDK network queries and uploads share the endpoint registry
+and recovery boundary in `src/arweave/`. Covered metadata, CSV/hash and media
+consumers complete their content checks inside fallback attempts; generic byte
+fetchers retain existing downstream format handling. The reusable upload engine preserves
+TDH's transaction/chunk coordination and supports existing durable upload
+checkpoints; retries never sign replacement transactions. NFT previews retain
+bounded public-network fetching and add gateway failover and body-idle detection.
+Expected size-policy rejection remains persisted without an individual operational
+error. Exhausted genuine failures remain observable. No API/DB/queue contract
+changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
+ownership, per-operation budgets, deployment inventory and verification.
+
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
+
+Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
+header acknowledgement requires chunk confirmation. Durable checkpoint waits
+share the upload deadline, and CMS's existing row-lock/token fence protects
+replacement attempts from late persistence. Raw gateway recovery preserves raw
+bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
+
+NextGen metadata supplied by collection base URIs uses shared Arweave recovery
+from both `nextgenContractLoop` and `nextgenMetadataLoop`; ordinary metadata
+origins retain their existing same-URL retry policy. Distribution-photo reads in
+API's GitHub publication flow use the same recovery boundary and validate complete
+PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
+rather than a URL extension. Both paths remain bounded and retain final failures.
