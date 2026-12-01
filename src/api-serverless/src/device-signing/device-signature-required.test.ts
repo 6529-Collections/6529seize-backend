@@ -3,6 +3,7 @@ import { DropType } from '@/entities/IDrop';
 import { DeviceEventKind } from './device-event';
 import {
   DEVICE_SIGNATURE_REQUIRED_CODE,
+  DEVICE_SIGNATURE_REQUIRED_MESSAGE,
   DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE,
   DeviceSignatureRequiredException,
   DeviceSignedWritesService,
@@ -146,6 +147,26 @@ describe('device signatures required from switch-on', () => {
     // Read on the writer, so a drop made a moment ago counts.
     expect(dropsDb.findDropById).toHaveBeenCalledWith('d', { writer: true });
     expect(new DeviceSignatureRequiredException().getStatusCode()).toBe(403);
+  });
+
+  it('tells people and apps or scripts what a signed post needs', async () => {
+    process.env[FLAG] = 'true';
+    const { service: s } = service({ w: { is_direct_message: false } });
+    const refusal = s.createDrop(
+      { envelope: undefined, waveId: 'w', replyToDropId: null, body: {} },
+      write,
+      ctx()
+    );
+    await expect(refusal).rejects.toThrow(DEVICE_SIGNATURE_REQUIRED_MESSAGE);
+    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
+      'waves that moved to the 6529 Network'
+    );
+    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
+      'sign in again on this device'
+    );
+    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
+      'Apps and scripts need a device key on the profile'
+    );
   });
 
   it('tells a proxy it cannot post for the author', async () => {

@@ -48,9 +48,15 @@ export const INVALID_DEVICE_SIGNATURE_PREFIX = 'Invalid device signature:';
  */
 export const DEVICE_SIGNATURE_REQUIRED_CODE = 'DEVICE_SIGNATURE_REQUIRED';
 
+/**
+ * Read by people on 6529.io and by apps and scripts that call the API, so
+ * it names what each needs: a person signs in again, an app or script needs
+ * a device key on the profile.
+ */
 export const DEVICE_SIGNATURE_REQUIRED_MESSAGE =
-  `Posts in waves are now signed by your device. ` +
-  `Sign in again on this device to set it up, then post again.`;
+  `Posts in waves that moved to the 6529 Network are signed by your device. ` +
+  `On 6529.io, sign in again on this device to set it up, then post again. ` +
+  `Apps and scripts need a device key on the profile to sign posts in these waves.`;
 
 export const DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE =
   `Posts in waves are now signed by the author's own device, ` +
