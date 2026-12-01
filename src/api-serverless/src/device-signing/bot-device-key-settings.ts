@@ -63,16 +63,52 @@ export function roleSessionNameOf(functionName: string | undefined): string {
   return name.length >= 2 ? name : DEFAULT_ROLE_SESSION;
 }
 
+const PROFILE_ID = /^[\w-]{1,64}$/;
+/** After the KMS source failed to load, try loading it again after this. */
+const IMPORT_RETRY_MS = 60_000;
+
 /** WAVES_BOT_SIGNER_PROFILE_IDS: comma separated, blanks dropped. */
 export function parseBotSignerProfileIds(
   raw: string | undefined
 ): ReadonlySet<string> {
-  return new Set(
-    (raw ?? '')
-      .split(',')
-      .map((it) => it.trim())
-      .filter((it) => it.length > 0)
-  );
+  return readBotSignerProfileIds(raw).ids;
+}
+
+/** The ids, and the entries that are no profile id (left out). */
+export function readBotSignerProfileIds(raw: string | undefined): {
+  readonly ids: ReadonlySet<string>;
+  readonly malformed: readonly string[];
+} {
+  const entries = (raw ?? '')
+    .split(',')
+    .map((it) => it.trim())
+    .filter((it) => it.length > 0);
+  return {
+    ids: new Set(entries.filter((it) => PROFILE_ID.test(it))),
+    malformed: entries.filter((it) => !PROFILE_ID.test(it))
+  };
+}
+
+/** The settings the key source reads: a plain object, no environment. */
+export interface BotKeySettings {
+  readonly roleArn: string;
+  readonly parameterPath: string;
+  readonly profileIds: string;
+  readonly seeds: string | undefined;
+  readonly functionName: string | undefined;
+}
+
+/** Copies the key source's settings out of an environment. */
+export function botKeySettingsOf(
+  env: Readonly<Record<string, string | undefined>>
+): BotKeySettings {
+  return {
+    roleArn: env[BOT_SIGNER_ROLE_ARN_SETTING]?.trim() ?? '',
+    parameterPath: env[BOT_SIGNER_PARAMETER_PATH_SETTING]?.trim() ?? '',
+    profileIds: env[BOT_SIGNER_PROFILE_IDS_SETTING] ?? '',
+    seeds: env[BOT_DEVICE_KEYS_SETTING],
+    functionName: env.AWS_LAMBDA_FUNCTION_NAME
+  };
 }
 
 /** The signer settings' parts, or why they can't be used. */
@@ -131,17 +167,30 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
   } | null = null;
   private modeOf: { readonly key: string; readonly mode: Mode } | null = null;
   private readonly logged = new Set<string>();
+  /** After the KMS source failed to load, no new try until then. */
+  private importFailedUntil = 0;
+  private readonly settings: () => BotKeySettings;
 
   constructor(
-    private readonly env: Record<string, string | undefined> = process.env,
+    /**
+     * The settings, read again on every use (the lambdas secret is loaded
+     * after start), or a fixed environment to copy them from once.
+     */
+    settings:
+      | (() => BotKeySettings)
+      | Readonly<Record<string, string | undefined>> = () =>
+      botKeySettingsOf(process.env),
     /** The AWS clients of the KMS source; real ones by default. */
     private readonly aws?: () => BotSignerAws,
     private readonly now: () => number = () => Date.now()
   ) {
-    this.seeds = new SeedKeySource(
-      () => this.env[BOT_DEVICE_KEYS_SETTING],
-      now
-    );
+    if (typeof settings === 'function') {
+      this.settings = settings as () => BotKeySettings;
+    } else {
+      const fixed = botKeySettingsOf(settings);
+      this.settings = () => fixed;
+    }
+    this.seeds = new SeedKeySource(() => this.settings().seeds, now);
   }
 
   get label(): string {
@@ -170,12 +219,22 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
       : this.seeds.mayHaveKeys();
   }
 
+  listed(profileId: string): boolean {
+    const mode = this.mode();
+    return mode.kind === 'kms' && mode.config.profileIds.has(profileId);
+  }
+
+  listsBots(): boolean {
+    const mode = this.mode();
+    return mode.kind === 'kms' && mode.config.profileIds.size > 0;
+  }
+
   async keys(): Promise<ReadonlyMap<string, BotDeviceKey>> {
     const mode = this.mode();
     if (mode.kind === 'seeds') {
       return this.seeds.keys();
     }
-    if (!mode.config.profileIds.size) {
+    if (!mode.config.profileIds.size || this.now() < this.importFailedUntil) {
       return NO_KEYS;
     }
     if (this.kms?.settings !== mode.settings) {
@@ -188,7 +247,8 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
       return await (await this.kms.source).keys();
     } catch (error) {
       this.kms = null;
-      this.logger.error(
+      this.importFailedUntil = this.now() + IMPORT_RETRY_MS;
+      this.logger.warn(
         `[BOT SIGNER RECORDS NOT READ] the KMS source did not load: ${(error as Error)?.message ?? error}`
       );
       return NO_KEYS;
@@ -206,17 +266,16 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
   }
 
   private mode(): Mode {
-    const roleArn = this.env[BOT_SIGNER_ROLE_ARN_SETTING]?.trim() ?? '';
-    const path = this.env[BOT_SIGNER_PARAMETER_PATH_SETTING]?.trim() ?? '';
-    const ids = this.env[BOT_SIGNER_PROFILE_IDS_SETTING] ?? '';
+    const settings = this.settings();
+    const { roleArn, parameterPath: path, profileIds: ids } = settings;
     const key = `${roleArn}\n${path}\n${ids}`;
     if (this.modeOf?.key !== key) {
-      this.modeOf = { key, mode: this.readMode(roleArn, path, ids) };
+      this.modeOf = {
+        key,
+        mode: this.readMode(roleArn, path, ids, settings.functionName)
+      };
     }
-    if (
-      this.modeOf.mode.kind === 'kms' &&
-      this.env[BOT_DEVICE_KEYS_SETTING]?.trim()
-    ) {
+    if (this.modeOf.mode.kind === 'kms' && settings.seeds?.trim()) {
       this.logOnce(
         `[BOT DEVICE KEYS IGNORED] ${BOT_DEVICE_KEYS_SETTING} is set, but the bots sign with their KMS keys (${BOT_SIGNER_ROLE_ARN_SETTING}); remove it`,
         'warn'
@@ -225,7 +284,12 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
     return this.modeOf.mode;
   }
 
-  private readMode(roleArn: string, path: string, ids: string): Mode {
+  private readMode(
+    roleArn: string,
+    path: string,
+    ids: string,
+    functionName: string | undefined
+  ): Mode {
     if (!roleArn && !path) {
       return { kind: 'seeds' };
     }
@@ -235,17 +299,23 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
       );
       return { kind: 'seeds' };
     }
+    const profileIds = readBotSignerProfileIds(ids);
     const config = parseBotSignerConfig(
       roleArn,
       path,
-      this.env.AWS_LAMBDA_FUNCTION_NAME,
-      parseBotSignerProfileIds(ids)
+      functionName,
+      profileIds.ids
     );
     if (typeof config === 'string') {
       this.logOnce(
         `[BOT SIGNER SETTINGS UNUSABLE] ${config}; using ${BOT_DEVICE_KEYS_SETTING}`
       );
       return { kind: 'seeds' };
+    }
+    if (profileIds.malformed.length) {
+      this.logOnce(
+        `[BOT SIGNER SETTINGS UNUSABLE] ${BOT_SIGNER_PROFILE_IDS_SETTING} holds ${profileIds.malformed.length} entries that are no profile id (left out)`
+      );
     }
     if (!config.profileIds.size) {
       this.logOnce(

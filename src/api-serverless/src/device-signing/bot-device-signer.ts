@@ -303,14 +303,17 @@ export class BotDeviceSigner {
       this.logger.warn(
         `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] ${prepared}`
       );
+      this.alarmIfListed(key.profileId, `[GRANT ${key.grant.id}] ${prepared}`);
       return undefined;
     }
     try {
       return await this.envelope(key, { ...target, body: prepared.body });
     } catch (error) {
+      const reason = `[GRANT ${key.grant.id}] [${(error as Error)?.message ?? error}]`;
       this.logger.warn(
-        `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] [${(error as Error)?.message ?? error}]`
+        `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] ${reason}`
       );
+      this.alarmIfListed(key.profileId, reason);
       return undefined;
     }
   }
@@ -327,9 +330,12 @@ export class BotDeviceSigner {
       const { identities } = await this.dependencies();
       return await identities.getProfileIdByWallet(wallet.toLowerCase());
     } catch (error) {
-      this.logger.warn(
-        `[BOT DROPS UNSIGNED] [WALLET ${wallet}] the bot's profile could not be read: ${(error as Error)?.message ?? error}`
-      );
+      const reason = `[WALLET ${wallet}] the bot's profile could not be read: ${(error as Error)?.message ?? error}`;
+      if (this.keySource.listsBots()) {
+        this.logger.warn(`[BOT DROPS UNSIGNED] ${reason}`);
+      } else {
+        this.warnOnce('wallet lookup', `[BOT SIGNER OFF] ${reason}`);
+      }
       return null;
     }
   }
@@ -356,6 +362,10 @@ export class BotDeviceSigner {
         'in transaction',
         `[BOT DROP WRITTEN UNSIGNED] a bot write ran inside a caller's transaction; sign it after the commit with CommittedDropSignatures`
       );
+      this.alarmIfListed(
+        botProfileId,
+        "written inside a caller's transaction; sign it after the commit with CommittedDropSignatures"
+      );
       return write();
     }
     const key = await this.usableKey(botProfileId);
@@ -367,6 +377,7 @@ export class BotDeviceSigner {
       this.logger.warn(
         `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] ${prepared}`
       );
+      this.alarmIfListed(key.profileId, `[GRANT ${key.grant.id}] ${prepared}`);
       return write();
     }
     const botCtx = {
@@ -403,9 +414,11 @@ export class BotDeviceSigner {
           this.skipSequences(envelope.seq, attempt);
           continue;
         }
+        const reason = `[GRANT ${key.grant.id}] [${(error as Error)?.message ?? error}]`;
         this.logger.warn(
-          `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] [${(error as Error)?.message ?? error}]`
+          `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] ${reason}`
         );
+        this.alarmIfListed(key.profileId, reason);
         return write();
       }
     }
@@ -431,33 +444,37 @@ export class BotDeviceSigner {
   ): Promise<BotDeviceKey | null> {
     if (botProfileId === null) {
       // No key can be this bot's: nothing is loaded.
-      this.warnOnce(
+      this.dropUnsigned(
+        null,
         'profile null',
-        `[BOT DROPS UNSIGNED] [PROFILE unknown] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+        `no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
       );
       return null;
     }
     if (!this.keySource.mayHaveKey(botProfileId)) {
       // Not a bot that signs (WAVES_BOT_SIGNER_PROFILE_IDS): no AWS call.
-      this.warnOnce(
+      this.dropUnsigned(
+        botProfileId,
         `profile ${botProfileId}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId}] not one of the bots that sign with ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+        `not one of the bots that sign with ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
       );
       return null;
     }
     const keys = await this.keySource.keys();
     if (!keys.size) {
-      this.warnOnce(
+      this.dropUnsigned(
+        botProfileId,
         'none',
-        `[BOT DROPS UNSIGNED] [${this.keySource.label} has no keys] 6529.io's bots write drops without a device signature, so their drops don't reach the 6529 relays`
+        `[${this.keySource.label} has no keys] 6529.io's bots write drops without a device signature, so their drops don't reach the 6529 relays`
       );
       return null;
     }
     const key = keys.get(botProfileId);
     if (!key) {
-      this.warnOnce(
+      this.dropUnsigned(
+        botProfileId,
         `profile ${botProfileId}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId}] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
+        `no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
       );
       return null;
     }
@@ -465,26 +482,55 @@ export class BotDeviceSigner {
     const now = this.now();
     const expiry = formatGrantExpiryDateUtc(Math.floor(expiresAt / 1000));
     if (expiresAt - EXPIRY_MARGIN_MS <= now) {
-      this.warnOnce(
+      this.dropUnsigned(
+        key.profileId,
         `expired ${key.grant.id}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant expired (or expires within 10 minutes) on ${expiry}; make a new one with 6529 run waves:bot-device-grant`
+        `[GRANT ${key.grant.id}] the device grant expired (or expires within 10 minutes) on ${expiry}; make a new one with 6529 run waves:bot-device-grant`
       );
       return null;
     }
     if (now < Number(key.grant.issued_at)) {
-      this.warnOnce(
+      this.dropUnsigned(
+        key.profileId,
         `early ${key.grant.id}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant starts at ${new Date(Number(key.grant.issued_at)).toISOString()}, after this clock's time`
+        `[GRANT ${key.grant.id}] the device grant starts at ${new Date(Number(key.grant.issued_at)).toISOString()}, after this clock's time`
       );
       return null;
     }
     if (expiresAt - now <= RENEW_WARNING_MS) {
+      // Once a day (UTC) per grant, so a long-lived process says it again.
       this.warnOnce(
-        `renew ${key.grant.id}`,
+        `renew ${key.grant.id} ${new Date(now).toISOString().slice(0, 10)}`,
         `[BOT DEVICE GRANT EXPIRING] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant expires on ${expiry}; make a new one with 6529 run waves:bot-device-grant`
       );
     }
     return key;
+  }
+
+  /**
+   * A listed bot's drop goes out unsigned: [BOT DROPS UNSIGNED] with the
+   * reason, on every such write (an alarm). True when it was logged.
+   */
+  private alarmIfListed(profileId: string | null, reason: string): boolean {
+    if (profileId === null || !this.keySource.listed(profileId)) {
+      return false;
+    }
+    this.logger.warn(`[BOT DROPS UNSIGNED] [PROFILE ${profileId}] ${reason}`);
+    return true;
+  }
+
+  /**
+   * A drop goes out unsigned before signing starts: the alarm for a listed
+   * bot, else [BOT SIGNER OFF] (routine: no KMS settings, a bot that does
+   * not sign, the legacy seeds), once per topic.
+   */
+  dropUnsigned(profileId: string | null, topic: string, reason: string): void {
+    if (!this.alarmIfListed(profileId, reason)) {
+      this.warnOnce(
+        topic,
+        `[BOT SIGNER OFF] [PROFILE ${profileId ?? 'unknown'}] ${reason}`
+      );
+    }
   }
 
   private warnOnce(topic: string, message: string): void {
@@ -515,8 +561,10 @@ export class BotDeviceSigner {
       return true;
     } catch (error) {
       this.storedGrants.delete(key.grant.id);
-      this.logger.warn(
-        `[BOT DROPS UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] the device grant could not be stored: ${(error as Error)?.message ?? error}`
+      this.dropUnsigned(
+        key.profileId,
+        `store ${key.grant.id}`,
+        `[GRANT ${key.grant.id}] the device grant could not be stored: ${(error as Error)?.message ?? error}`
       );
       return false;
     }
@@ -600,9 +648,13 @@ export class CommittedDropSignatures {
     const drops = this.drops.splice(0);
     if (ctx.connection && drops.length) {
       // Still inside an outer transaction, whose commit is not known here.
-      this.logger.warn(
-        `[BOT DROPS UNSIGNED] ${drops.length} bot posts were written inside an outer transaction and stay unsigned`
-      );
+      for (const drop of drops) {
+        this.signer.dropUnsigned(
+          drop.botProfileId,
+          'outer transaction',
+          `[DROP ${drop.dropId}] written inside an outer transaction, so it stays unsigned`
+        );
+      }
       return;
     }
     for (const drop of drops) {

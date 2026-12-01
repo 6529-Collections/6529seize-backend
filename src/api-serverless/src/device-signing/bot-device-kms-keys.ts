@@ -196,8 +196,11 @@ export class KmsKeySource implements BotDeviceKeySource {
   private readonly logged = new Set<string>();
   /** Counts reads, so an old read that lands late never replaces a newer. */
   private generation = 0;
-  /** After a failed signature, sign nothing until then (unix ms). */
-  private signPausedUntil = 0;
+  /**
+   * After a key's failed signature, that key signs nothing until then (unix
+   * ms, by key ARN). The other bots' keys keep signing.
+   */
+  private readonly signPausedUntil = new Map<string, number>();
   private readonly credentials: AwsCredentialsProvider = () =>
     this.roleCredentials();
 
@@ -219,6 +222,14 @@ export class KmsKeySource implements BotDeviceKeySource {
     return this.config.profileIds.size > 0;
   }
 
+  listed(profileId: string): boolean {
+    return this.config.profileIds.has(profileId);
+  }
+
+  listsBots(): boolean {
+    return this.config.profileIds.size > 0;
+  }
+
   toJSON(): string {
     return 'KmsKeySource';
   }
@@ -237,13 +248,17 @@ export class KmsKeySource implements BotDeviceKeySource {
     if (loaded && this.now() < loaded.refreshAt) {
       return loaded.keys;
     }
-    this.loading ??= this.refresh().finally(() => {
+    // With keys at hand, nobody waits on this read: it runs in the
+    // background.
+    this.loading ??= this.refresh(!loaded).finally(() => {
       this.loading = null;
     });
     return loaded ? loaded.keys : this.loading;
   }
 
-  private async refresh(): Promise<ReadonlyMap<string, BotDeviceKey>> {
+  private async refresh(
+    writeWaiting: boolean
+  ): Promise<ReadonlyMap<string, BotDeviceKey>> {
     const generation = ++this.generation;
     const work = this.load();
     try {
@@ -254,9 +269,13 @@ export class KmsKeySource implements BotDeviceKeySource {
     } catch (error) {
       const kept = this.loaded?.keys ?? new Map<string, BotDeviceKey>();
       this.loaded = { keys: kept, refreshAt: this.now() + RETRY_MS };
-      this.logger.warn(
-        `[BOT SIGNER RECORDS NOT READ] ${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`
-      );
+      const said = `${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`;
+      if (writeWaiting) {
+        this.logger.warn(`[BOT SIGNER RECORDS NOT READ] ${said}`);
+      } else {
+        // The keys read before still sign; an alarm is for writes that wait.
+        this.logger.info(`Bot signer records not refreshed: ${said}`);
+      }
       // A read that finishes after the limit still counts, unless a newer
       // read has started since.
       work.then((late) => this.store(late, generation)).catch(() => undefined);
@@ -425,9 +444,10 @@ export class KmsKeySource implements BotDeviceKeySource {
     publicKey: KmsEd25519PublicKey
   ): (eventId: string) => Promise<string> {
     return async (eventId) => {
-      if (this.now() < this.signPausedUntil) {
+      const pausedUntil = this.signPausedUntil.get(keyArn) ?? 0;
+      if (this.now() < pausedUntil) {
         throw new Error(
-          `KMS signing is paused after a failure until ${new Date(this.signPausedUntil).toISOString()}`
+          `KMS signing with this key is paused after a failure until ${new Date(pausedUntil).toISOString()}`
         );
       }
       const message = Buffer.from(eventId.slice(2), 'hex');
@@ -455,7 +475,7 @@ export class KmsKeySource implements BotDeviceKeySource {
         return `0x${signature.toString('hex')}`;
       } catch (error) {
         // Not again on every write: those go out unsigned meanwhile.
-        this.signPausedUntil = this.now() + RETRY_MS;
+        this.signPausedUntil.set(keyArn, this.now() + RETRY_MS);
         throw error;
       }
     };

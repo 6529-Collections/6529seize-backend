@@ -73,6 +73,14 @@ export interface BotDeviceKeySource {
   mayHaveKey(profileId: string): boolean;
   /** Whether any bot may have a key, known without loading anything remote. */
   mayHaveKeys(): boolean;
+  /**
+   * Whether this profile is one of the bots configured to sign with KMS keys
+   * (WAVES_BOT_SIGNER_PROFILE_IDS): its unsigned drops are a problem to alarm
+   * on. False on the legacy seed path.
+   */
+  listed(profileId: string): boolean;
+  /** Whether any bot is configured to sign with KMS keys. */
+  listsBots(): boolean;
 }
 
 export interface ParsedBotDeviceKeys {
@@ -290,6 +298,14 @@ export class SeedKeySource implements BotDeviceKeySource {
 
   mayHaveKeys(): boolean {
     return this.parsed().size > 0;
+  }
+
+  listed(_profileId: string): boolean {
+    return false;
+  }
+
+  listsBots(): boolean {
+    return false;
   }
 
   private parsed(): ReadonlyMap<string, BotDeviceKey> {

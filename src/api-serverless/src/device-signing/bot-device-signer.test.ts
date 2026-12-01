@@ -353,7 +353,9 @@ describe('BotDeviceSigner', () => {
         null
       );
       const warnings = logSpies[1].mock.calls.flat().join('\n');
-      expect(warnings.match(/BOT DROPS UNSIGNED/g)).toHaveLength(1);
+      // Not configured: routine, logged once, never the alarm line.
+      expect(warnings.match(/BOT SIGNER OFF/g)).toHaveLength(1);
+      expect(warnings).not.toContain('[BOT DROPS UNSIGNED]');
     });
 
     it('warns once for a bot left out of the keys', async () => {
