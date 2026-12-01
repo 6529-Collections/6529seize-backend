@@ -49,14 +49,20 @@ jest.mock('@/api/distributions/api.distributions.service', () => ({
 }));
 
 jest.mock('@/api/distributions/github-distribution.service', () => ({
-  githubDistributionService: {}
+  githubDistributionService: { uploadDistributionForCard: jest.fn() }
+}));
+
+jest.mock('@/mint-log/mint-log-recorder', () => ({
+  mintLogRecorder: { write: jest.fn() }
 }));
 
 import express, { NextFunction, Request, Response } from 'express';
 import { Server } from 'node:http';
 import { cacheKey } from '@/api/api-helpers';
 import { ApiCompliantException } from '@/exceptions';
-import { redisGet } from '@/redis';
+import { evictRedisCacheForPathWithTimeout, redisGet } from '@/redis';
+import { githubDistributionService } from '@/api/distributions/github-distribution.service';
+import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import router from '@/api/distributions/api.distributions.routes';
 
 const ADMIN_WALLET = '0x00000000000000000000000000000000000000aa';
@@ -82,7 +88,9 @@ async function withServer<T>(
   callback: (baseUrl: string) => Promise<T>
 ): Promise<T> {
   const server = await new Promise<Server>((resolve) => {
-    const listening = createTestApp().listen(0, () => resolve(listening));
+    const listening = createTestApp().listen(0, '127.0.0.1', () =>
+      resolve(listening)
+    );
   });
   try {
     const address = server.address();
@@ -157,6 +165,56 @@ describe('GET /distributions/:contract/:id/overview authorization', () => {
         body: ADMIN_OVERVIEW
       });
       expect(mockFetchDistributionOverview).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('refreshes the overview when publish succeeds and the mint log then throws', async () => {
+    const publishedOverview = {
+      ...ADMIN_OVERVIEW,
+      github_publication: { folder: 'card7', photos_changed: false }
+    };
+    jest
+      .mocked(githubDistributionService.uploadDistributionForCard)
+      .mockImplementationOnce(async () => {
+        mockFetchDistributionOverview.mockResolvedValue(publishedOverview);
+        return {
+          success: true,
+          message: 'Distribution uploaded to GitHub',
+          github_folder: 'card7',
+          uploaded_files: ['card7/Meme_Card_7.pdf'],
+          deleted_files: []
+        };
+      });
+    jest
+      .mocked(mintLogRecorder.write)
+      .mockImplementationOnce(async (_spec, run) => {
+        await run();
+        throw new Error('Mint log unavailable after publish');
+      });
+    jest
+      .mocked(evictRedisCacheForPathWithTimeout)
+      .mockImplementationOnce(async ({ path }) => {
+        mockCacheStore.delete(cacheKey({ originalUrl: path } as Request));
+        return { success: true, elapsed_ms: 0 };
+      });
+
+    await withServer(async (baseUrl) => {
+      await getOverview(baseUrl, ADMIN_WALLET);
+      await waitForCachedOverview();
+      const publish = await fetch(
+        `${baseUrl}/api/distributions/${CONTRACT}/7/github-upload`,
+        { method: 'POST', headers: { 'x-test-wallet': ADMIN_WALLET } }
+      );
+
+      expect(publish.status).toBe(500);
+      expect(evictRedisCacheForPathWithTimeout).toHaveBeenCalledWith(
+        expect.objectContaining({ path: OVERVIEW_PATH })
+      );
+      expect(await getOverview(baseUrl, ADMIN_WALLET)).toMatchObject({
+        status: 200,
+        cache: 'MISS',
+        body: publishedOverview
+      });
     });
   });
 

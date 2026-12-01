@@ -3,6 +3,7 @@ import { json2csv } from 'json-2-csv';
 import { Logger } from './logging';
 import { ROYALTIES_UPLOADS_TABLE } from './constants';
 import { logPublicationReceipt } from './mint-log/mint-log-receipts';
+import { royaltiesDay } from './royalties-day';
 
 const logger = Logger.get('ROYALTIES');
 
@@ -24,31 +25,18 @@ const myarweave = Arweave.init({
   protocol: 'https'
 });
 
-function getDate() {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setUTCDate(today.getUTCDate() - 1);
-
-  yesterday.setUTCMonth(today.getUTCMonth());
-  yesterday.setUTCFullYear(today.getUTCFullYear());
-  return yesterday;
-}
-
 export const findRoyalties = async () => {
-  const startDate = getDate();
-  startDate.setUTCHours(0, 0, 0, 0);
-  const endDate = getDate();
-  endDate.setUTCHours(23, 59, 59, 999);
+  // Yesterday in UTC, across month and year boundaries.
+  const {
+    start: startDate,
+    end: endDate,
+    formatted: formattedDate
+  } = royaltiesDay(new Date());
   logger.info(
     `[START DATE ${startDate.toUTCString()}] [END DATE ${endDate.toUTCString()}]`
   );
 
   const royalties = await fetchRoyalties(startDate, endDate);
-
-  const year = startDate.getFullYear();
-  const month = ('0' + (startDate.getMonth() + 1)).slice(-2);
-  const day = ('0' + startDate.getDate()).slice(-2);
-  const formattedDate = `${year}-${month}-${day}`;
 
   const myRoyalties: Royalty[] = [];
   royalties.map((r: any) => {
