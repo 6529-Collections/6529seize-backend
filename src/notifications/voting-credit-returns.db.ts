@@ -47,6 +47,9 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
   /** Caller holds the competition lock. Only ACTIVE entries consume credit;
    * winning and deletion are mutually exclusive releases for this entry ID.
    * A later deletion of a winner must never create another refund notice.
+   * An author's edit resets the votes but keeps the entry, so each edit is
+   * its own release (`editKey`, the edit command's identity), beside the
+   * entry's one win-or-deletion release.
    * Never hydrate voters or publish here. */
   public async capture(
     params: {
@@ -55,17 +58,25 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
       reason: VotingCreditsReturnedNotificationData['reason'];
       actorId?: string | null;
       occurredAt: number;
+      editKey?: string;
     },
     ctx: RequestContext
   ): Promise<void> {
     if (!ctx.connection)
       throw new Error('Credit release requires a transaction');
+    const { editKey, ...release } = params;
+    if ((release.reason === 'AUTHOR_EDITED') !== (editKey !== undefined))
+      throw new Error(
+        'An edit release, and only an edit release, has an edit key'
+      );
     const values = {
-      ...params,
-      actorId: params.actorId ?? null,
+      ...release,
+      actorId: release.actorId ?? null,
       releaseId: stableUuid(
-        params.competitionId,
-        `credit-release:${params.entryId}`
+        release.competitionId,
+        editKey === undefined
+          ? `credit-release:${release.entryId}`
+          : `credit-release:${release.entryId}:edit:${editKey}`
       )
     };
     const inserted = await this.query(

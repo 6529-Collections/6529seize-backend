@@ -1413,6 +1413,21 @@ describeWithSeed(
           { version: 1, votes_reset: null },
           { version: 2, votes_reset: 1 }
         ]);
+        // The voter gets the returned-credit notice for the reset vote.
+        const notices = await sqlExecutor.execute<{
+          voter_profile_id: string;
+          amount: number | string;
+          reason: string;
+        }>(
+          `select r.voter_profile_id, r.amount, json_unquote(json_extract(c.context,'$.reason')) as reason
+           from ${tables.VOTING_CREDIT_RELEASE_RECIPIENTS_TABLE} r
+           join ${tables.VOTING_CREDIT_RELEASES_TABLE} c on c.id=r.release_id`
+        );
+        expect(
+          notices.map((row) => ({ ...row, amount: Number(row.amount) }))
+        ).toEqual([
+          { voter_profile_id: actor, amount: 70, reason: 'AUTHOR_EDITED' }
+        ]);
         // The vote history stays for audit.
         expect(
           (

@@ -230,7 +230,7 @@ export interface SubscriptionCoverageNotification extends UserNotificationBase {
 
 export interface VotingCreditsReturnedNotificationData {
   event_id: string;
-  reason: 'WIN' | 'AUTHOR_DELETED';
+  reason: 'WIN' | 'AUTHOR_DELETED' | 'AUTHOR_EDITED';
   wave_id: string;
   competition_id: string;
   competition_title: string;

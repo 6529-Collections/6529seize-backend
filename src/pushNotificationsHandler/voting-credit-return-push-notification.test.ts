@@ -33,6 +33,16 @@ it('links author deletion to the competition without the missing entry and handl
   expect(message.body).toContain('1 voting credit was returned to you.');
   expect(message.data).not.toHaveProperty('competition_entry_id');
 });
+it("tells voters an author's edit reset their vote and links to the edited entry", () => {
+  const message = buildVotingCreditReturnPushNotification({
+    ...data,
+    reason: 'AUTHOR_EDITED'
+  });
+  expect(message.body).toBe(
+    'Submission “Freedom To Transcend” was edited by its author, resetting its votes, in “The Memes - Main Stage”. 500 voting credits were returned to you.'
+  );
+  expect(message.data).toMatchObject({ competition_entry_id: 'entry' });
+});
 it('respects vote settings and requires native-competition support on the device', () => {
   expect(
     isNotificationEnabledForDevice(

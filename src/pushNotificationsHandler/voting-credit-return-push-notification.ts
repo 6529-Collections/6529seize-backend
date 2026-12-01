@@ -4,8 +4,15 @@ export function buildVotingCreditReturnPushNotification(
   data: VotingCreditsReturnedNotificationData
 ) {
   const amount = new Intl.NumberFormat('en-US').format(data.amount);
-  const action =
-    data.reason === 'WIN' ? 'won' : 'was deleted by its author from';
+  const actions: Record<
+    VotingCreditsReturnedNotificationData['reason'],
+    string
+  > = {
+    WIN: 'won',
+    AUTHOR_DELETED: 'was deleted by its author from',
+    AUTHOR_EDITED: 'was edited by its author, resetting its votes, in'
+  };
+  const action = actions[data.reason];
   const credits =
     data.amount === 1 ? 'voting credit was' : 'voting credits were';
   return {
@@ -15,7 +22,10 @@ export function buildVotingCreditReturnPushNotification(
       redirect: 'waves',
       wave_id: data.wave_id,
       competition_id: data.competition_id,
-      ...(data.reason === 'WIN' ? { competition_entry_id: data.entry_id } : {})
+      // The entry still exists after a win or an edit.
+      ...(data.reason === 'AUTHOR_DELETED'
+        ? {}
+        : { competition_entry_id: data.entry_id })
     },
     imageUrl: null
   };

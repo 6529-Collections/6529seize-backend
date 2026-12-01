@@ -58,6 +58,7 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
+import { votingCreditReturnsDb } from '@/notifications/voting-credit-returns.db';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
   assertCompetitionEntryEditable,
@@ -480,6 +481,19 @@ export class CompetitionEntryService {
     // The drop write's locks can wait past the freeze: check again right
     // before the entry's votes and revision are written.
     await assertDecisionWritable(competition, tx);
+    // Voters whose vote the reset removes get the returned-credit notice;
+    // its recipients are snapshotted from the live votes before the reset.
+    await votingCreditReturnsDb.capture(
+      {
+        competitionId,
+        entryId: entry.id,
+        reason: 'AUTHOR_EDITED',
+        actorId: actor,
+        occurredAt: Date.now(),
+        editKey: request.idempotency_key
+      },
+      tx
+    );
     // Owner rule: an edit resets the entry's votes (none are refused).
     const reset = await this.entries.resetEntryVotes(
       competitionId,
