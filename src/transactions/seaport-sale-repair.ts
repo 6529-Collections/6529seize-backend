@@ -11,6 +11,9 @@ import { transferReconciliationDb } from '@/transactions/transfer-reconciliation
 
 const REPAIR_JOB = 'SEAPORT_MEMES_SALE_PRICE_REPAIR';
 const CONTRACT = MEMES_CONTRACT.toLowerCase();
+// One tenth of the smallest value the indexer records in ETH. Use the same
+// absolute threshold in USD to allow negligible variation in the conversion.
+const STORED_AMOUNT_TOLERANCE = 1e-9;
 
 interface RepairRequest {
   readonly mode: 'DRY_RUN' | 'APPLY';
@@ -133,12 +136,7 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
 const repairDb = new SeaportSaleRepairDb(dbSupplier);
 
 function matchesStoredAmount(actual: number, expected: number): boolean {
-  // The columns are DOUBLE. Allow floating-point round-trip differences
-  // while keeping the ETH guard stricter than the indexer's stored precision.
-  return (
-    Math.abs(actual - expected) <=
-    Number.EPSILON * Math.max(1, Math.abs(expected))
-  );
+  return Math.abs(actual - expected) <= STORED_AMOUNT_TOLERANCE;
 }
 
 function planCorrections(

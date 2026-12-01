@@ -105,11 +105,11 @@ describeWithSeed(
       );
     });
 
-    it('refuses to overwrite a sale with an unexpected stored price', async () => {
+    it('refuses a stored price one eight-decimal indexer unit away from the corrected price', async () => {
       await sqlExecutor.execute(
-        `UPDATE ${TRANSACTIONS_TABLE} SET value = 0.3
+        `UPDATE ${TRANSACTIONS_TABLE} SET value = :value
          WHERE transaction = :hash AND token_id = :tokenId`,
-        { hash: september.hash, tokenId: 73 }
+        { hash: september.hash, tokenId: 73, value: 0.01967001 }
       );
       const before = await storedSales(september);
       await expect(run(september, 'APPLY')).rejects.toThrow(
@@ -137,17 +137,18 @@ describeWithSeed(
       }
     );
 
-    it('treats double round-trip differences in corrected amounts as applied', async () => {
+    it('treats variation below the recorded price precision as already applied', async () => {
       const { changes } = await run(september, 'APPLY');
       const { priceEth, priceUsd, tokenId } = changes[0];
+      const drift = 5e-10;
       await sqlExecutor.execute(
         `UPDATE ${TRANSACTIONS_TABLE} SET value = :eth, value_usd = :usd
          WHERE transaction = :hash AND token_id = :tokenId`,
         {
           hash: september.hash,
           tokenId,
-          eth: priceEth + (priceEth * Number.EPSILON) / 2,
-          usd: priceUsd + (priceUsd * Number.EPSILON) / 2
+          eth: priceEth + drift,
+          usd: priceUsd + drift
         }
       );
       const before = await storedSales(september);
