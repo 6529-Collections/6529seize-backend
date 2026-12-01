@@ -55,7 +55,7 @@ export const DEVICE_SIGNATURE_REQUIRED_CODE = 'DEVICE_SIGNATURE_REQUIRED';
  */
 export const DEVICE_SIGNATURE_REQUIRED_MESSAGE =
   `Posts in waves that moved to the 6529 Network are signed by your device. ` +
-  `On 6529.io, sign in again on this device to set it up, then post again. ` +
+  `On 6529.io, sign in again on this device to set it up, then try again. ` +
   `Apps and scripts need a device key on the profile to sign posts in these waves.`;
 
 export const DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE =
