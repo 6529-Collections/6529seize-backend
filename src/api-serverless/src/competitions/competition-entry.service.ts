@@ -202,45 +202,25 @@ export class CompetitionEntryService {
   }> {
     let pendingPushIds: number[] = [];
     let createdDropId: string | null = null;
-    const { competition, record } = await lockNativeCompetition(
+    const { competition, record } = await this.lockOpenCompetition(
       waveId,
       competitionId,
       request.config_version,
       tx
     );
-    await visibleCompetitionWave(waveId, tx);
-    await assertCompetitionGroup(
-      competition.participation.group_id,
-      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
-      tx
-    );
-    assertCompetitionOpen(competition, Date.now(), 'submit');
     const limit = competition.participation.max_entries_per_participant;
     if (
       limit !== null &&
       (await this.entries.countActive(competitionId, actor, tx)) >= limit
     )
       throw new ForbiddenException('Decision entry limit reached');
-    // Both paths start with DropMetadataListSchema. The structured-field
-    // sanitizer repeats its trim and empty checks without changing valid pairs.
-    const model = {
-      ...prepared.model,
-      metadata: normalizeMainStageTraits(
-        prepared.model.metadata,
-        competition.capabilities
-      )
-    };
-    await moderationReviewDb.lockProfile(actor, tx);
-    await prePublicationModerationService.assertPostingAllowed(actor, tx);
-    assertCompetitionEntryContent(competition, model);
-    await assertCompetitionEntryMedia(competition, model);
-    await this.dropWriter.normalizeNativeEntryIdentity(
-      model,
+    const model = await this.checkedEntryModel(
       competition,
-      prepared.identity,
+      prepared,
+      actor,
+      null,
       tx
     );
-    await assertNativeEntryNomination(competition, model, null, tx);
     await verifyCompetitionSignature(
       {
         action: 'ENTRY_CREATE',
@@ -256,22 +236,13 @@ export class CompetitionEntryService {
       Date.now(),
       tx
     );
-    const created = await this.dropWriter.execute(model, false, {
-      ...tx,
-      connection: tx.connection!,
-      prePublication: prepared.preparation,
-      preResolvedIdentityNomination: prepared.identity,
-      nativeEntryContent: nativeEntryContentPermit({
-        competitionId,
-        waveId,
-        authorId: actor,
-        dropId: null,
-        connection: tx.connection!
-      }),
-      // The decision was checked under its lock; the author's profile and
-      // review locks in the drop write can wait past the freeze.
-      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
-    });
+    const created = await this.writeEntryDrop(
+      model,
+      prepared,
+      competition,
+      { waveId, actor, dropId: null },
+      tx
+    );
     const dropId = created.drop_id;
     if (!created.replayed) {
       pendingPushIds = created.pending_push_notification_ids;
@@ -451,19 +422,12 @@ export class CompetitionEntryService {
     prepared: PreparedEntry,
     tx: RequestContext
   ): Promise<{ entry: CompetitionEntry; pendingPushIds: number[] }> {
-    const { competition } = await lockNativeCompetition(
+    const { competition } = await this.lockOpenCompetition(
       waveId,
       competitionId,
       request.config_version,
       tx
     );
-    await visibleCompetitionWave(waveId, tx);
-    await assertCompetitionGroup(
-      competition.participation.group_id,
-      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
-      tx
-    );
-    assertCompetitionOpen(competition, Date.now(), 'submit');
     // The decision lock serializes this edit with votes, wins and other
     // edits of the entry; the window is checked again after the lock wait.
     const entry = await this.findEditableEntry(
@@ -483,24 +447,13 @@ export class CompetitionEntryService {
       drop.drop_type !== DropType.COMPETITION
     )
       throw new BadRequestException('This submission cannot be edited');
-    const model = {
-      ...prepared.model,
-      metadata: normalizeMainStageTraits(
-        prepared.model.metadata,
-        competition.capabilities
-      )
-    };
-    await moderationReviewDb.lockProfile(actor, tx);
-    await prePublicationModerationService.assertPostingAllowed(actor, tx);
-    assertCompetitionEntryContent(competition, model);
-    await assertCompetitionEntryMedia(competition, model);
-    await this.dropWriter.normalizeNativeEntryIdentity(
-      model,
+    const model = await this.checkedEntryModel(
       competition,
-      prepared.identity,
+      prepared,
+      actor,
+      entry.id,
       tx
     );
-    await assertNativeEntryNomination(competition, model, entry.id, tx);
     const signedPayload = { drop: request.drop, drop_id: entry.drop_id };
     await verifyCompetitionSignature(
       {
@@ -517,20 +470,13 @@ export class CompetitionEntryService {
       Date.now(),
       tx
     );
-    const written = await this.dropWriter.execute(model, false, {
-      ...tx,
-      connection: tx.connection!,
-      prePublication: prepared.preparation,
-      preResolvedIdentityNomination: prepared.identity,
-      nativeEntryContent: nativeEntryContentPermit({
-        competitionId,
-        waveId,
-        authorId: actor,
-        dropId: entry.drop_id,
-        connection: tx.connection!
-      }),
-      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
-    });
+    const written = await this.writeEntryDrop(
+      model,
+      prepared,
+      competition,
+      { waveId, actor, dropId: entry.drop_id },
+      tx
+    );
     // The drop write's locks can wait past the freeze: check again right
     // before the entry's votes and revision are written.
     await assertDecisionWritable(competition, tx);
@@ -604,33 +550,129 @@ export class CompetitionEntryService {
     pendingPushIds: number[],
     ctx: RequestContext
   ): Promise<void> {
-    const effects = [
-      {
-        stage: 'push_handoff',
-        run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
-      },
-      {
-        stage: 'chat_socket',
-        run: async () =>
-          wsListenersNotifier.notifyAboutDropUpdate(
-            await dropsService.findDropByIdOrThrow({ dropId }, ctx),
-            ctx
-          )
-      }
-    ];
+    await this.deliverAfterCommit(
+      dropId,
+      [this.pushEffect(pendingPushIds), this.chatSocketEffect(dropId, ctx)],
+      'Native entry edit committed; chat notification delivery failed'
+    );
+  }
+
+  /** Locks the decision for an entry write and checks it takes entries now. */
+  private async lockOpenCompetition(
+    waveId: string,
+    competitionId: string,
+    configVersion: number,
+    tx: RequestContext
+  ) {
+    const locked = await lockNativeCompetition(
+      waveId,
+      competitionId,
+      configVersion,
+      tx
+    );
+    await visibleCompetitionWave(waveId, tx);
+    await assertCompetitionGroup(
+      locked.competition.participation.group_id,
+      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
+      tx
+    );
+    assertCompetitionOpen(locked.competition, Date.now(), 'submit');
+    return locked;
+  }
+
+  /**
+   * The entry content as a new entry or an edit writes it, after the same
+   * checks. Both paths start with DropMetadataListSchema. The structured-field
+   * sanitizer repeats its trim and empty checks without changing valid pairs.
+   */
+  private async checkedEntryModel(
+    competition: Competition,
+    prepared: PreparedEntry,
+    actor: string,
+    excludedEntryId: string | null,
+    tx: RequestContext
+  ): Promise<CreateOrUpdateDropModel> {
+    const model = {
+      ...prepared.model,
+      metadata: normalizeMainStageTraits(
+        prepared.model.metadata,
+        competition.capabilities
+      )
+    };
+    await moderationReviewDb.lockProfile(actor, tx);
+    await prePublicationModerationService.assertPostingAllowed(actor, tx);
+    assertCompetitionEntryContent(competition, model);
+    await assertCompetitionEntryMedia(competition, model);
+    await this.dropWriter.normalizeNativeEntryIdentity(
+      model,
+      competition,
+      prepared.identity,
+      tx
+    );
+    await assertNativeEntryNomination(competition, model, excludedEntryId, tx);
+    return model;
+  }
+
+  /** Writes a new entry drop (`dropId` null) or replaces an entry's drop. */
+  private writeEntryDrop(
+    model: CreateOrUpdateDropModel,
+    prepared: PreparedEntry,
+    competition: Competition,
+    target: { waveId: string; actor: string; dropId: string | null },
+    tx: RequestContext
+  ) {
+    return this.dropWriter.execute(model, false, {
+      ...tx,
+      connection: tx.connection!,
+      prePublication: prepared.preparation,
+      preResolvedIdentityNomination: prepared.identity,
+      nativeEntryContent: nativeEntryContentPermit({
+        competitionId: competition.id,
+        waveId: target.waveId,
+        authorId: target.actor,
+        dropId: target.dropId,
+        connection: tx.connection!
+      }),
+      // The decision was checked under its lock; the author's profile and
+      // review locks in the drop write can wait past the freeze.
+      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
+    });
+  }
+
+  private pushEffect(pendingPushIds: number[]) {
+    return {
+      stage: 'push_handoff',
+      run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
+    };
+  }
+
+  private chatSocketEffect(dropId: string, ctx: RequestContext) {
+    return {
+      stage: 'chat_socket',
+      run: async () =>
+        wsListenersNotifier.notifyAboutDropUpdate(
+          await dropsService.findDropByIdOrThrow({ dropId }, ctx),
+          ctx
+        )
+    };
+  }
+
+  /** Best-effort deliveries after commit: each failure is logged, none throws. */
+  private async deliverAfterCommit(
+    dropId: string,
+    effects: { stage: string; run: () => Promise<unknown> }[],
+    message: string
+  ): Promise<void> {
     const results = await Promise.allSettled(
       effects.map((effect) => effect.run())
     );
     results.forEach((result, index) => {
       if (result.status === 'rejected')
-        this.logger.warn(
-          'Native entry edit committed; chat notification delivery failed',
-          {
-            drop_id: dropId,
-            stage: effects[index].stage,
-            error_code: competitionDeliveryErrorCode(result.reason)
-          }
-        );
+        this.logger.warn(message, {
+          drop_id: dropId,
+          stage: effects[index].stage,
+          error_code: competitionDeliveryErrorCode(result.reason)
+        });
     });
   }
 
@@ -825,38 +867,18 @@ export class CompetitionEntryService {
     pendingPushIds: number[],
     ctx: RequestContext
   ): Promise<void> {
-    const effects = [
-      {
-        stage: 'unread_cache',
-        run: () => invalidateWaveUnreadCacheForWave(waveId)
-      },
-      {
-        stage: 'push_handoff',
-        run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
-      },
-      {
-        stage: 'chat_socket',
-        run: async () =>
-          wsListenersNotifier.notifyAboutDropUpdate(
-            await dropsService.findDropByIdOrThrow({ dropId }, ctx),
-            ctx
-          )
-      }
-    ];
-    const results = await Promise.allSettled(
-      effects.map((effect) => effect.run())
+    await this.deliverAfterCommit(
+      dropId,
+      [
+        {
+          stage: 'unread_cache',
+          run: () => invalidateWaveUnreadCacheForWave(waveId)
+        },
+        this.pushEffect(pendingPushIds),
+        this.chatSocketEffect(dropId, ctx)
+      ],
+      'Native entry committed; shared chat notification delivery failed'
     );
-    results.forEach((result, index) => {
-      if (result.status === 'rejected')
-        this.logger.warn(
-          'Native entry committed; shared chat notification delivery failed',
-          {
-            drop_id: dropId,
-            stage: effects[index].stage,
-            error_code: competitionDeliveryErrorCode(result.reason)
-          }
-        );
-    });
   }
 }
 

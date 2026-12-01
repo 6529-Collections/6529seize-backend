@@ -570,6 +570,9 @@ export class CreateOrUpdateDropUseCase {
     // Chat persistence skips legacy voting rows as well as the owner fence.
     // Edits use the stored source type and lock entry memberships before cleanup.
     // Native entry commands already hold their own competition lock.
+    // A native entry's own edit command holds the decision lock and keeps
+    // the entry's content revision, votes and events itself.
+    const editsByDropUpdate = !!model.drop_id && !nativeEntryContent;
     const ownerFree =
       !!nativeEntryContent ||
       (await this.isOrdinaryChatMutation(model, connection));
@@ -641,22 +644,19 @@ export class CreateOrUpdateDropUseCase {
               ? undefined
               : prePublication.authenticationContext
         };
-        // A native entry's own edit command holds the decision lock and keeps
-        // the entry's content revision, votes and events itself.
-        const entryEdit =
-          resolvedModel.drop_id && !nativeEntryContent
-            ? await this.entryHooks.prepareUpdate(
-                resolvedModel,
-                (competition) =>
-                  this.normalizeNativeEntryIdentity(
-                    resolvedModel,
-                    competition,
-                    preResolvedIdentityNomination,
-                    entryCtx
-                  ),
-                entryCtx
-              )
-            : undefined;
+        const entryEdit = editsByDropUpdate
+          ? await this.entryHooks.prepareUpdate(
+              resolvedModel,
+              (competition) =>
+                this.normalizeNativeEntryIdentity(
+                  resolvedModel,
+                  competition,
+                  preResolvedIdentityNomination,
+                  entryCtx
+                ),
+              entryCtx
+            )
+          : undefined;
         const contentPermit = nativeEntryContent ?? entryEdit?.permit;
         const isNativeEntryContent = isNativeEntryContentPermit(
           contentPermit,

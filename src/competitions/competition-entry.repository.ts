@@ -425,17 +425,19 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
       ctx
     );
     const history = await this.voteHistoryReset(competitionId, entryId, ctx);
-    for (const table of [
-      COMPETITION_VOTES_TABLE,
-      COMPETITION_ENTRY_RUNTIME_TABLE
-    ]) {
-      await this.rows(
-        'resetEntryVotes',
-        `delete from ${table} where competition_id=:competitionId and entry_id=:entryId`,
-        { competitionId, entryId },
-        ctx
-      );
-    }
+    const params = { competitionId, entryId };
+    await this.rows(
+      'resetEntryVotes',
+      `delete from ${COMPETITION_VOTES_TABLE} where competition_id=:competitionId and entry_id=:entryId`,
+      params,
+      ctx
+    );
+    await this.rows(
+      'resetEntryRuntime',
+      `delete from ${COMPETITION_ENTRY_RUNTIME_TABLE} where competition_id=:competitionId and entry_id=:entryId`,
+      params,
+      ctx
+    );
     return { votes_reset: Number(counted?.votes ?? 0), ...history };
   }
 
