@@ -9,10 +9,17 @@ import {
 import { AttachmentEntity, AttachmentStatus } from '@/entities/IAttachment';
 import { Logger } from '@/logging';
 import { getAttachmentsS3 } from '@/attachments/attachments-s3-client';
+import {
+  ABANDONED_PROCESSING_FAILURE,
+  abandonedProcessingClaimBefore,
+  orphanedProcessingClaimMs
+} from '@/attachments/attachments-processing-claim';
 import { Time } from '@/time';
 
 const GUARDDUTY_STATUS_TAG = 'GuardDutyMalwareScanStatus';
 const MAX_GUARDDUTY_POLL_ATTEMPTS = 20;
+/** Orphaned claims failed per invocation, so the sweep stays cheap. */
+export const ORPHANED_PROCESSING_SWEEP_LIMIT = 5;
 
 type FinalGuardDutyStatus =
   | 'NO_THREATS_FOUND'
@@ -32,6 +39,8 @@ type OrchestrationRequest = {
 
 export class AttachmentsOrchestratorService {
   private readonly logger = Logger.get(this.constructor.name);
+  /** Attachments this invocation requeued, which its sweep must leave alone. */
+  private readonly requeuedThisInvocation = new Set<string>();
 
   constructor(
     private readonly attachmentsDb: AttachmentsDb,
@@ -87,7 +96,12 @@ export class AttachmentsOrchestratorService {
       return;
     }
 
-    if (this.isFinalOrClaimed(attachment.status)) {
+    if (attachment.status === AttachmentStatus.PROCESSING) {
+      await this.requeueAbandonedProcessing(attachment);
+      return;
+    }
+
+    if (this.isFinal(attachment.status)) {
       return;
     }
 
@@ -132,6 +146,43 @@ export class AttachmentsOrchestratorService {
     });
   }
 
+  /**
+   * A processor that crashes on its last delivery leaves its claim with no
+   * message to finish it. Each invocation, after its own work, fails a few
+   * claims untouched for at least a day (see orphanedProcessingClaimMs), so
+   * such an attachment ends at the next orchestration event from anyone,
+   * skipping any this invocation requeued. It never throws: the invocation's
+   * own result does not depend on it.
+   */
+  public async failOrphanedProcessing(): Promise<void> {
+    try {
+      const orphanedBefore = Time.currentMillis() - orphanedProcessingClaimMs();
+      const orphans = (
+        await this.attachmentsDb.findProcessingAttachmentsUpdatedBefore({
+          updatedBefore: orphanedBefore,
+          limit: ORPHANED_PROCESSING_SWEEP_LIMIT
+        })
+      ).filter(({ id }) => !this.requeuedThisInvocation.has(id));
+      for (const attachment of orphans) {
+        await this.transitionAndNotify({
+          attachment,
+          fromStatus: AttachmentStatus.PROCESSING,
+          toStatus: AttachmentStatus.FAILED,
+          updatedBefore: orphanedBefore,
+          patch: { ...ABANDONED_PROCESSING_FAILURE }
+        });
+      }
+      if (orphans.length)
+        this.logger.warn(
+          `Failed ${orphans.length} attachment(s) whose processing never finished`
+        );
+    } catch (error) {
+      this.logger.error('Orphaned attachment processing sweep failed', error);
+    } finally {
+      this.requeuedThisInvocation.clear();
+    }
+  }
+
   private async findAttachment({
     attachmentId,
     originalBucket,
@@ -169,13 +220,46 @@ export class AttachmentsOrchestratorService {
     });
   }
 
-  private isFinalOrClaimed(status: AttachmentStatus): boolean {
+  private isFinal(status: AttachmentStatus): boolean {
     return [
       AttachmentStatus.READY,
       AttachmentStatus.BLOCKED,
-      AttachmentStatus.FAILED,
-      AttachmentStatus.PROCESSING
+      AttachmentStatus.FAILED
     ].includes(status);
+  }
+
+  /**
+   * A PROCESSING claim belongs to a running processor until the processor's
+   * timeout has ended its invocation. After that the processing message may
+   * be gone, so send another, then release the claim back to VERIFYING with
+   * a conditional update: the processor claims it as usual, and no sweep
+   * (which fails only old PROCESSING rows) can fail what was just requeued.
+   * If the release loses a race, this invocation's sweep still skips it.
+   */
+  private async requeueAbandonedProcessing(
+    attachment: AttachmentEntity
+  ): Promise<void> {
+    const now = Time.currentMillis();
+    const abandonedBefore = abandonedProcessingClaimBefore(now);
+    if (Number(attachment.updated_at) >= abandonedBefore) return;
+    this.logger.warn(
+      `Requeueing attachment ${attachment.id}: its processing claim outlived the processor timeout`
+    );
+    await enqueueAttachmentProcessing(attachment.id);
+    this.requeuedThisInvocation.add(attachment.id);
+    const released = await this.attachmentsDb.transitionAttachmentStatus({
+      id: attachment.id,
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.VERIFYING,
+      updatedAt: now,
+      updatedBefore: abandonedBefore
+    });
+    if (released)
+      await this.statusNotifier.notifyStatusTransition({
+        ...attachment,
+        status: AttachmentStatus.VERIFYING,
+        updated_at: now
+      });
   }
 
   private async handleUploadingAttachment(
@@ -259,11 +343,13 @@ export class AttachmentsOrchestratorService {
     attachment,
     fromStatus = AttachmentStatus.VERIFYING,
     toStatus,
+    updatedBefore,
     patch
   }: {
     attachment: AttachmentEntity;
     fromStatus?: AttachmentStatus;
     toStatus: AttachmentStatus;
+    updatedBefore?: number;
     patch: {
       guardduty_status?: FinalGuardDutyStatus;
       verdict: string;
@@ -276,6 +362,7 @@ export class AttachmentsOrchestratorService {
       fromStatus,
       toStatus,
       updatedAt,
+      updatedBefore,
       patch
     });
     if (!transitioned) {

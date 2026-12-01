@@ -7,6 +7,7 @@ import {
 } from '@/nft-links/nft-link-page-retry';
 import { HttpError, NftLinkHttpTimeoutError } from '@/nft-links/lib/http';
 import type { NftLinkEntity } from '@/entities/INftLink';
+import { FoundationMediaUnavailableError } from '@/nft-links/foundation-media-unavailable';
 
 jest.mock('@/logging', () => ({
   Logger: {
@@ -27,6 +28,49 @@ beforeEach(() =>
   })
 );
 afterEach(() => jest.restoreAllMocks());
+
+it('counts Foundation missing media as unavailable while keeping RPC and gateway faults in failure health', () => {
+  const link = validateLinkUrl(
+    'https://foundation.app/mint/eth/0x79be6e08fa6f72f7ca8e25a4f752f96ee3ec4fe3/4'
+  );
+  const error = new FoundationMediaUnavailableError(link.canonicalId);
+  const write = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
+  expect(nftRefreshObserver.isExpectedFailure(error, link)).toBe(true);
+  nftRefreshObserver.completed(link, entity(null), { success: false, error });
+  nftRefreshObserver.completed(link, entity(200), { success: false, error });
+  nftRefreshObserver.completed(link, entity(null), {
+    success: false,
+    error: new HttpError(
+      503,
+      'https://example.com/token.json',
+      'gateway failed'
+    )
+  });
+  const events = write.mock.calls.map(([line]) => JSON.parse(String(line)));
+  expect(events[0]).toMatchObject({
+    Provider: 'FOUNDATION',
+    outcome: 'unavailable',
+    Failure: 0,
+    Unavailable: 1,
+    NewUnavailable: 1
+  });
+  expect(events[1]).toMatchObject({
+    outcome: 'unavailable',
+    NewUnavailable: 0
+  });
+  expect(events[2]).toMatchObject({
+    outcome: 'transient_failure',
+    Failure: 1,
+    Unavailable: 0
+  });
+  expect(
+    nftRefreshObserver.isExpectedFailure(
+      new FoundationMediaUnavailableError('different-token'),
+      link
+    )
+  ).toBe(false);
+  expect(nftRefreshObserver.isExpectedFailure(error, canonical)).toBe(false);
+});
 
 it('counts newly unavailable links once per failure episode and preserves previously-working evidence', () => {
   const write = jest.spyOn(process.stdout, 'write').mockReturnValue(true);

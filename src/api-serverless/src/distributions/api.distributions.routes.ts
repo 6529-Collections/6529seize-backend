@@ -477,27 +477,29 @@ router.post(
       return;
     }
     const { contract, cardId } = params;
-    // The upload changes no table; its entry records the published files.
+    // The mint-log write can fail after GitHub publishes and the receipt commits.
     type GithubUpload = Awaited<
       ReturnType<typeof githubDistributionService.uploadDistributionForCard>
     >;
-    const result = await mintLogRecorder.write(
-      adminWriteSpec<GithubUpload>({
-        req,
-        kind: 'card.published',
-        route: MINT_ADMIN_ROUTES.distGithubUpload,
-        card: mintCard(contract, cardId),
-        authority: MINT_AUTHORITY.distributionAdmins,
-        body: req.body,
-        outputs: (upload) => ({
-          github_folder: upload.github_folder,
-          uploaded_files: upload.uploaded_files,
-          deleted_files: upload.deleted_files
-        })
-      }),
-      () =>
-        githubDistributionService.uploadDistributionForCard(contract, cardId)
-    );
+    const result = await mintLogRecorder
+      .write(
+        adminWriteSpec<GithubUpload>({
+          req,
+          kind: 'card.published',
+          route: MINT_ADMIN_ROUTES.distGithubUpload,
+          card: mintCard(contract, cardId),
+          authority: MINT_AUTHORITY.distributionAdmins,
+          body: req.body,
+          outputs: (upload) => ({
+            github_folder: upload.github_folder,
+            uploaded_files: upload.uploaded_files,
+            deleted_files: upload.deleted_files
+          })
+        }),
+        () =>
+          githubDistributionService.uploadDistributionForCard(contract, cardId)
+      )
+      .finally(() => invalidateDistributionOverviewCache(contract, cardId));
     res.json(result);
   }
 );

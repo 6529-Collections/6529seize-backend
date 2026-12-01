@@ -1,4 +1,5 @@
 import { fetchAllPages, PublicApiClient } from './public-api-client';
+import { parseCsv } from '@/subscriptions-identity/parity/csv';
 
 /** Public subscription routes of the legacy system, read without credentials. */
 
@@ -208,7 +209,9 @@ export class LegacySubscriptionsApi {
   }
 
   fileText(url: string): Promise<string> {
-    return this.client.getText(url);
+    return this.client.getText(url, (text) => {
+      parseCsv(text, ['consolidation_key']);
+    });
   }
 
   async phaseNames(contract: string, tokenId: number): Promise<string[]> {

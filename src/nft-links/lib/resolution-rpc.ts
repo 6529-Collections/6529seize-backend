@@ -25,6 +25,8 @@ export function getResolutionRpcProvider(
   const provider = new JsonRpcProvider(request, undefined, {
     batchMaxCount: 1
   });
+  // Contracts named in links are untrusted; never follow off-chain lookups.
+  provider.disableCcipRead = true;
   const destroy = () => provider.destroy();
   budget.signal.addEventListener('abort', destroy, { once: true });
   budget.addCleanup(() => {

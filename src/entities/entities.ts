@@ -52,6 +52,7 @@ export {
 } from './IDelegation';
 export { DeletedDropEntity } from './IDeletedDrop';
 export { Distribution, DistributionNormalized } from './IDistribution';
+export { DistributionGitHubPublicationEntity } from './IDistributionGitHubPublication';
 export { DistributionPhoto } from './IDistributionPhoto';
 export { MintingMerkleProof } from './IMintingMerkleProof';
 export { MintingMerkleRoot } from './IMintingMerkleRoot';

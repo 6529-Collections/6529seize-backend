@@ -2,10 +2,7 @@ import { json2csv } from 'json-2-csv';
 import { CLOUDFRONT_LINK } from '@/constants';
 import { s3ObjectExists, s3UploadObject } from '@/helpers/s3_helpers';
 import { persistConsolidatedTdhUpload, persistTdhUpload } from '../db';
-import {
-  ConsolidatedOwnerBalances,
-  OwnerBalances
-} from '../entities/IOwnerBalances';
+import { OwnerBalances } from '../entities/IOwnerBalances';
 import { ConsolidatedTDH, TDH } from '../entities/ITDH';
 import {
   UploadFieldsConsolidation,
@@ -13,7 +10,6 @@ import {
 } from '../entities/IUpload';
 import { Logger } from '../logging';
 import { fetchAllOwnerBalances } from '../ownersBalancesLoop/db.owners_balances';
-import { equalIgnoreCase } from '../strings';
 import { Time } from '../time';
 import { uploadTdhCsvToArweave } from '@/tdhLoop/tdh-arweave-upload';
 import { JWKInterface } from 'arweave/node/lib/wallet';
@@ -22,20 +18,46 @@ let logger: Logger;
 
 type TDHUpload = (UploadFieldsWallet | UploadFieldsConsolidation)[];
 
+export interface UploadTdhOptions {
+  /**
+   * Runs right before the paid Arweave upload, once the CSV is built and the
+   * key is read; a throw stops the upload, and nothing has been paid.
+   */
+  beforePaidUpload?: () => Promise<void>;
+  /**
+   * Runs with the Arweave transaction id once it is signed, before its
+   * header is posted; a throw stops the upload before anything is posted.
+   */
+  onSigned?: (transactionId: string) => Promise<void>;
+}
+
+/** The YYYYMMDD date an export of a block is filed under: the next day. */
+export function uploadDateString(blockTimestamp: Date): string {
+  return Time.fromDate(blockTimestamp)
+    .plusDays(1)
+    .toIsoDateString()
+    .replace(/-/g, '');
+}
+
 export async function uploadTDH(
   block: number,
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  useOwnerBalances: boolean
+  useOwnerBalances: boolean,
+  options: UploadTdhOptions = {}
 ): Promise<string> {
   logger = Logger.get(
     isConsolidation ? 'CONSOLIDATED_TDH_UPLOAD' : 'TDH_UPLOAD'
   );
 
-  const ownerBalances = useOwnerBalances
-    ? await fetchAllOwnerBalances()
-    : undefined;
+  // Only the wallet CSV reads the live wallet balances, as before. The
+  // consolidated CSV takes its balance columns from the consolidated TDH
+  // rows, as of their block (see buildUpload).
+  const ownerBalances =
+    useOwnerBalances && !isConsolidation
+      ? await fetchAllOwnerBalances()
+      : undefined;
 
   logger.info(
     `[${isConsolidation ? 'CONSOLIDATED' : 'WALLETS'}_TDH] [BLOCK ${block}] [TDH ${tdh.length}] [OWNER BALANCES ${ownerBalances?.length ?? 'Not used'}]`
@@ -47,33 +69,71 @@ export async function uploadTDH(
     isConsolidation,
     ownerBalances
   );
-  return await persistUpload(tdhUpload, block, dateString, isConsolidation);
+  return await persistUpload(
+    tdhUpload,
+    block,
+    dateString,
+    isConsolidation,
+    options
+  );
 }
 
-function buildUpload(
+/**
+ * The wallet balances by lowercased wallet, the first row of a wallet
+ * winning, as the case-insensitive `find` over the list matched them.
+ */
+function balancesByWallet(
+  ownerBalances: OwnerBalances[] | undefined
+): Map<string, OwnerBalances> | undefined {
+  if (!ownerBalances) {
+    return undefined;
+  }
+  const byKey = new Map<string, OwnerBalances>();
+  for (const balance of ownerBalances) {
+    const key = balance.wallet;
+    if (!key) {
+      continue;
+    }
+    const normalised = key.toLowerCase();
+    if (!byKey.has(normalised)) {
+      byKey.set(normalised, balance);
+    }
+  }
+  return byKey;
+}
+
+function balanceFor(
+  byKey: Map<string, OwnerBalances> | undefined,
+  key: string | undefined
+): OwnerBalances | undefined {
+  return key ? byKey?.get(key.toLowerCase()) : undefined;
+}
+
+/**
+ * The CSV rows of an export. A wallet row takes its balance columns from the
+ * wallet's live balances when given (else from its TDH row). A consolidated
+ * row always takes them from its TDH row, as of the TDH block, which a
+ * recovery upload can export a day later: the consolidated TDH rows hold no
+ * memes_cards_sets_minus1/2, so those stay 0, as they always were in it.
+ */
+export function buildUpload(
   blockTimestamp: Date,
   tdh: TDH[] | ConsolidatedTDH[],
   isConsolidation: boolean,
-  ownerBalances?: OwnerBalances[] | ConsolidatedOwnerBalances[]
+  walletBalances?: OwnerBalances[]
 ): {
   dateString: string;
   tdhUpload: TDHUpload;
 } {
-  const dateString = Time.fromDate(blockTimestamp)
-    .plusDays(1)
-    .toIsoDateString()
-    .replace(/-/g, '');
+  const dateString = uploadDateString(blockTimestamp);
+  const byWallet = isConsolidation
+    ? undefined
+    : balancesByWallet(walletBalances);
 
   const tdhUpload: TDHUpload = tdh.map((tdh) => {
-    let balance: OwnerBalances | ConsolidatedOwnerBalances | undefined;
+    let balance: OwnerBalances | undefined;
     const uniqueFields: any = {};
     if (isConsolidation) {
-      balance = ownerBalances?.find((om) =>
-        equalIgnoreCase(
-          (om as ConsolidatedOwnerBalances).consolidation_key,
-          (tdh as ConsolidatedTDH).consolidation_key
-        )
-      );
       uniqueFields.consolidation_key = (
         tdh as ConsolidatedTDH
       ).consolidation_key;
@@ -82,9 +142,7 @@ function buildUpload(
       ).consolidation_display;
       uniqueFields.wallets = (tdh as ConsolidatedTDH).wallets;
     } else {
-      balance = ownerBalances?.find((om) =>
-        equalIgnoreCase((om as OwnerBalances).wallet, (tdh as TDH).wallet)
-      );
+      balance = balanceFor(byWallet, (tdh as TDH).wallet);
       uniqueFields.wallet = (tdh as TDH).wallet;
     }
 
@@ -152,7 +210,8 @@ async function persistUpload(
   tdhUpload: TDHUpload,
   block: number,
   dateString: string,
-  isConsolidation: boolean
+  isConsolidation: boolean,
+  options: UploadTdhOptions
 ) {
   logger.info(`[CREATING CSV]`);
 
@@ -169,10 +228,12 @@ async function persistUpload(
     // JSON parser diagnostics can include fragments of the private key.
     throw new Error('ARWEAVE_KEY invalid JSON');
   }
+  await options.beforePaidUpload?.();
   const { url, transactionId } = await uploadTdhCsvToArweave(
     csv,
     arweaveKey,
-    logger
+    logger,
+    options.onSigned
   );
   const cloudfrontUrl = `${CLOUDFRONT_LINK}/arweave/${transactionId}`;
 
