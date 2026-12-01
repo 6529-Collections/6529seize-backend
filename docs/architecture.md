@@ -1399,7 +1399,12 @@ are of the network the lookups' client last read (not compared before that
 client has read a head). Otherwise the lookup answers 503
 (`IDENTITY_READS_UNAVAILABLE`). The save time also moves when only the
 wallet bindings or the rating events follower saves, so a mirror whose
-identity sync fails run after run can still count as fresh. Handle
+identity sync fails run after run can still count as fresh. A fallback
+whose read of the mirror's tables fails (a database error, say) answers the
+same 503; its WARN names the error's code (or its class), never its
+message, and is counted apart from the stale mirror's. A TypeError,
+ReferenceError or RangeError there is taken as a bug and goes through as
+before. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other
@@ -1420,10 +1425,10 @@ the five call sites notes the lookup's kind (`login`, `by_wallet`,
 gateway call, no database read. A lookup is a would-send when its kind and
 key weren't seen on the instance since the head was last read (the client
 answers a repeat from its cache while its head is fresh), and counts two for
-a placeholder handle (`id-0x...`). As the client, the counter reads the head
-again on the first lookup after the last read's head TTL has run out: one
-more head read, which `would_send` includes, and every key counts again, as
-the pinned height may have moved. Once a minute each instance logs one line, written by
+a placeholder handle (`id-0x...`). Like the client, the counter counts a
+head read on the first lookup after the last head read's TTL has run out,
+which `would_send` includes, and then counts every key again, as the pinned
+height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```

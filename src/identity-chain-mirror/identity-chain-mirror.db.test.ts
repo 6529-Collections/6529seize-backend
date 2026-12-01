@@ -186,6 +186,11 @@ describeWithSeed(
         })
       ).toBe(ALICE);
       expect(await db.principalOfProfile(ALICE)).toBe(P);
+      expect(
+        await db.principalOfProfile(ALICE, undefined, {
+          forcePool: DbPoolName.WRITE
+        })
+      ).toBe(P);
       expect(await db.principalsOfWallets([B])).toEqual([P]);
     });
 

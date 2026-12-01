@@ -24,6 +24,12 @@ const P = '0x' + 'ab'.repeat(32);
 const Q = '0x' + 'cd'.repeat(32);
 const ALICE = '00000000-0000-4000-8000-0000000a11ce';
 const OLD = '00000000-0000-4000-8000-000000000001';
+/** Placeholder profiles' and other rows' ids: UUIDs, as 6529.io's are. */
+const W7_PLACEHOLDER = '00000000-0000-4000-8000-0000000000a7';
+const P_ANCHOR = '00000000-0000-4000-8000-0000000000a0';
+const P_SURVIVOR = '00000000-0000-4000-8000-0000000000a5';
+const UUID =
+  /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 function chainIdentity(other: Partial<ChainIdentity> = {}): ChainIdentity {
   return {
@@ -97,6 +103,11 @@ const DOC = Buffer.from(
 
 /** What the mirror's choice of a profile id reads (see ProfileIds). */
 interface Choice {
+  /**
+   * The chain the gateway's membership answers are of (default: the chain
+   * the gateway serves, `network`, else 'chain').
+   */
+  membershipNetwork?: string;
   /** Placeholder profiles no principal holds, by wallet. */
   placeholders?: Map<string, string>;
   /** The mirror's own first bindings, by wallet. */
@@ -155,19 +166,40 @@ function setup({
       async (p: string) => identities.get(p) ?? null
     ),
     getIdentityByLegacyProfileId: jest.fn(async (uuid: string) => {
+      // As the client: a malformed id is refused before anything is sent.
+      if (!UUID.test(uuid)) {
+        throw new ChainGatewayError(
+          `Not a profile id: ${uuid}`,
+          null,
+          'bad_request',
+          ''
+        );
+      }
       if (choice.legacyLookupNotHeld) {
         throw new ChainGatewayError('not here', 404, 'not_held', '/v1');
       }
       return uuid === ALICE ? (identities.get(P) ?? null) : null;
     }),
     getProfileDoc: jest.fn(async () => DOC),
-    getMembership: jest.fn(async () => ({
-      import: {
-        completed: choice.importCompleted ?? true,
-        startHeight: choice.importStart ?? 50,
-        doneHeight: choice.importDone ?? 60
+    getMembership: jest.fn(async (opts?: { network?: string }) => {
+      // The chain the gateway serves, unless a test makes it answer another.
+      const answering = choice.membershipNetwork ?? choice.network ?? 'chain';
+      if (opts?.network !== undefined && opts.network !== answering) {
+        throw new ChainGatewayError(
+          'another chain',
+          null,
+          'wrong_network',
+          '/v1/membership'
+        );
       }
-    })),
+      return {
+        import: {
+          completed: choice.importCompleted ?? true,
+          startHeight: choice.importStart ?? 50,
+          doneHeight: choice.importDone ?? 60
+        }
+      };
+    }),
     getHead: jest.fn(async () => ({
       network: choice.network === undefined ? 'chain' : choice.network
     })),
@@ -355,12 +387,19 @@ describe('ChainIdentityReads', () => {
     });
   });
 
-  it('counts no xTDH in a level the chain does not give', async () => {
+  it('keeps the level the row has when the chain gives none, as the mirror does', async () => {
     const { reads } = setup({
-      identities: new Map([[P, chainIdentity({ level: null as never })]])
+      identities: new Map([[P, chainIdentity({ level: null as never })]]),
+      rows: [row({ level_raw: 2000 })]
     });
-    // REP 500 from the chain plus TDH 3000 from the index; xTDH 12.5 is left out.
-    expect((await reads.byWallet(W(2)))?.level_raw).toBe(3500);
+    // Neither REP 500 plus TDH 3000 (3500) nor anything with xTDH.
+    expect((await reads.byWallet(W(2)))?.level_raw).toBe(2000);
+    // No row: 0, as the mirror writes it.
+    const unrowed = setup({
+      identities: new Map([[P, chainIdentity({ level: null as never })]]),
+      rows: []
+    });
+    expect((await unrowed.reads.byWallet(W(2)))?.level_raw).toBe(0);
   });
 
   it('answers a wallet the chain holds no identity for from the index, if unmapped', async () => {
@@ -487,10 +526,10 @@ describe('ChainIdentityReads', () => {
         [P, merged],
         [Q, survivor]
       ]),
-      mapping: new Map([[Q, 'p-survivor']])
+      mapping: new Map([[Q, P_SURVIVOR]])
     });
     expect(await reads.byWallet(W(1))).toMatchObject({
-      profile_id: 'p-survivor',
+      profile_id: P_SURVIVOR,
       primary_address: W(3)
     });
   });
@@ -550,12 +589,12 @@ describe('ChainIdentityReads', () => {
     const rows = [
       row({
         consolidation_key: W(7),
-        profile_id: 'p-anchor',
+        profile_id: P_ANCHOR,
         handle: `id-${W(7)}`,
         normalised_handle: `id-${W(7)}`
       })
     ];
-    const placeholders = new Map([[W(7), 'p-7']]);
+    const placeholders = new Map([[W(7), W7_PLACEHOLDER]]);
     // The mirror's own bindings say W(7) was first bound to Q, at its
     // creation: the placeholder.
     const decided = setup({
@@ -570,7 +609,9 @@ describe('ChainIdentityReads', () => {
         bindings: { exact: true, nextHeight: 100 }
       }
     });
-    expect((await decided.reads.byWallet(W(7)))?.profile_id).toBe('p-7');
+    expect((await decided.reads.byWallet(W(7)))?.profile_id).toBe(
+      W7_PLACEHOLDER
+    );
     // No binding of its own, and a history that starts after the import's
     // start, so it can't say: a founder wait. None, and no wait started.
     const waiting = setup({
@@ -602,10 +643,12 @@ describe('ChainIdentityReads', () => {
     // Once mapped, the mapping.
     const mapped = setup({
       identities,
-      mapping: new Map([[Q, 'p-7']]),
+      mapping: new Map([[Q, W7_PLACEHOLDER]]),
       rows
     });
-    expect((await mapped.reads.byWallet(W(7)))?.profile_id).toBe('p-7');
+    expect((await mapped.reads.byWallet(W(7)))?.profile_id).toBe(
+      W7_PLACEHOLDER
+    );
   });
 
   describe('agrees with the id the mirror stores', () => {
@@ -623,7 +666,7 @@ describe('ChainIdentityReads', () => {
         wallets: [W(7)],
         ...other
       });
-    const placeholders = new Map([[W(7), 'p-7']]);
+    const placeholders = new Map([[W(7), W7_PLACEHOLDER]]);
     /** Handle-less rows' ids: from before switch-on (UUID version 4), after. */
     const ROW_V4 = '00000000-0000-4000-8000-00000000ad01';
     const ROW_V5 = '00000000-0000-5000-8000-00000000ad05';
@@ -736,7 +779,7 @@ describe('ChainIdentityReads', () => {
           bindings: { exact: true, nextHeight: 100 }
         },
         'same',
-        'p-7'
+        W7_PLACEHOLDER
       ],
       [
         "the history can't say: a founder wait",
@@ -843,7 +886,7 @@ describe('ChainIdentityReads', () => {
           rows: [
             row({
               consolidation_key: W(7),
-              profile_id: 'p-7',
+              profile_id: W7_PLACEHOLDER,
               handle: `id-${W(7)}`,
               normalised_handle: `id-${W(7)}`
             })
@@ -853,7 +896,7 @@ describe('ChainIdentityReads', () => {
         await expect(reads.profileIdOf(identity)).rejects.toMatchObject({
           code: 'not_held'
         });
-        expect((await reads.byWallet(W(7)))?.profile_id).toBe('p-7');
+        expect((await reads.byWallet(W(7)))?.profile_id).toBe(W7_PLACEHOLDER);
         expect(rowsDb.getIdentityByWallet).toHaveBeenLastCalledWith(W(7));
         // The mirror's run tries again later.
         expect(await mirrorStores(identity)).toBe('wait');
@@ -889,10 +932,10 @@ describe('ChainIdentityReads', () => {
       // No mapping when the read asks; the mirror then maps Q to its
       // placeholder, which the read's choice no longer sees as unmapped.
       mirrorDb.profileIdOfPrincipal.mockImplementationOnce(async () => {
-        mapping.set(Q, 'p-7');
+        mapping.set(Q, W7_PLACEHOLDER);
         return null;
       });
-      expect(await reads.profileIdOf(made())).toBe('p-7');
+      expect(await reads.profileIdOf(made())).toBe(W7_PLACEHOLDER);
       expect(
         await mirrorDb.unmappedPlaceholderProfile.mock.results[0].value
       ).toBeNull();
@@ -941,14 +984,14 @@ describe('ChainIdentityReads', () => {
         choice: { placeholders }
       });
       mirrorDb.firstBindingOf.mockImplementationOnce(async () => {
-        mapping.set(Q, 'p-7');
+        mapping.set(Q, W7_PLACEHOLDER);
         return { first: null, exact: false, nextHeight: null };
       });
-      expect(await reads.profileIdOf(made())).toBe('p-7');
+      expect(await reads.profileIdOf(made())).toBe(W7_PLACEHOLDER);
       // The choice saw the placeholder unmapped and couldn't decide.
       expect(
         await mirrorDb.unmappedPlaceholderProfile.mock.results[0].value
-      ).toBe('p-7');
+      ).toBe(W7_PLACEHOLDER);
       expect(mirrorDb.firstBindingOf).toHaveBeenCalledTimes(1);
       expect(mirrorDb.profileIdOfPrincipal).toHaveBeenCalledTimes(2);
     });
@@ -963,14 +1006,54 @@ describe('ChainIdentityReads', () => {
         new Error('gateway down')
       );
       failing.mirrorDb.profileIdOfPrincipal.mockImplementationOnce(async () => {
-        mapping.set(Q, 'p-7');
+        mapping.set(Q, W7_PLACEHOLDER);
         return null;
       });
-      expect(await failing.reads.profileIdOf(made())).toBe('p-7');
+      expect(await failing.reads.profileIdOf(made())).toBe(W7_PLACEHOLDER);
       mapping.clear();
       await expect(failing.reads.profileIdOf(made())).rejects.toThrow(
         'gateway down'
       );
+    });
+
+    it("reads the import's completion on the network it keeps it under", async () => {
+      const pinned = setup({
+        identities: new Map([[Q, made()]]),
+        mapping: new Map()
+      });
+      await pinned.reads.profileIdOf(made());
+      // An answer of another chain throws wrong_network instead of being
+      // kept as this one's.
+      expect(pinned.gateway.getMembership).toHaveBeenCalledWith({
+        network: 'chain'
+      });
+      // A head that names no network: read as it comes, and not kept.
+      const unnamed = setup({
+        identities: new Map([[Q, made()]]),
+        mapping: new Map(),
+        choice: { network: null }
+      });
+      await unnamed.reads.profileIdOf(made());
+      await unnamed.reads.profileIdOf(made());
+      expect(unnamed.gateway.getMembership).toHaveBeenCalledWith(undefined);
+      expect(unnamed.gateway.getMembership).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps no completion when the gateway's membership is of another chain", async () => {
+      const choice: Choice = { membershipNetwork: 'relaunched' };
+      const { reads, gateway } = setup({
+        identities: new Map([[Q, made()]]),
+        mapping: new Map(),
+        choice
+      });
+      await expect(reads.profileIdOf(made())).rejects.toMatchObject({
+        code: 'wrong_network'
+      });
+      // Back on the head's chain: read again, then kept.
+      choice.membershipNetwork = 'chain';
+      await reads.profileIdOf(made());
+      await reads.profileIdOf(made());
+      expect(gateway.getMembership).toHaveBeenCalledTimes(2);
     });
 
     it('takes the import as complete as soon as it is', async () => {
@@ -1139,6 +1222,145 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
       CustomApiCompliantException
     );
     expect(none.rowsDb.getIdentityByProfileId).not.toHaveBeenCalled();
+  });
+
+  it("answers the same 503 when the mirror's state or rows can't be read, and reads the state again next time", async () => {
+    // The state can't be read.
+    const noState = failing(unavailable('timeout'));
+    noState.mirrorDb.mirrorChainState.mockRejectedValueOnce(
+      Object.assign(new Error('Lock wait timeout exceeded'), {
+        code: 'ER_LOCK_WAIT_TIMEOUT'
+      })
+    );
+    const refused = await inRequest(() =>
+      noState.reads.byWallet(W(2)).catch((error: unknown) => error)
+    );
+    expect(refused.source).toBeUndefined();
+    expect(
+      (refused.answer as CustomApiCompliantException).getStatusCode()
+    ).toBe(503);
+    expect(noState.rowsDb.getIdentityByWallet).not.toHaveBeenCalled();
+    expect(noState.shadow.mirror503).toHaveBeenCalledTimes(1);
+    // The failed read wasn't kept: the next lookup reads the state again
+    // and answers from the mirror.
+    expect((await inRequest(() => noState.reads.byWallet(W(2)))).source).toBe(
+      'mirror'
+    );
+    expect(noState.mirrorDb.mirrorChainState).toHaveBeenCalledTimes(2);
+    // The state is fresh but the rows can't be read: the same 503, unmarked.
+    const noRows = failing(unavailable('timeout'));
+    noRows.rowsDb.getIdentityByHandle.mockRejectedValueOnce(
+      Object.assign(new Error('Too many connections'), {
+        code: 'ER_CON_COUNT_ERROR'
+      })
+    );
+    const rowsRefused = await inRequest(() =>
+      noRows.reads.byHandle('alice').catch((error: unknown) => error)
+    );
+    expect(rowsRefused.source).toBeUndefined();
+    expect(
+      (rowsRefused.answer as CustomApiCompliantException).getStatusCode()
+    ).toBe(503);
+    expect(noRows.shadow.mirror503).toHaveBeenCalledTimes(1);
+    expect(noRows.shadow.mirrorFallback).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed mirror read by its code, never its message, and lets a bug through', async () => {
+    const warn = jest
+      .spyOn(Logger.get('CHAIN_IDENTITY_READS'), 'warn')
+      .mockImplementation(() => undefined);
+    try {
+      const down = failing(unavailable('timeout'));
+      down.rowsDb.getIdentityByWallet.mockRejectedValueOnce(
+        Object.assign(
+          new Error('connect ECONNREFUSED db.example.internal:3306'),
+          {
+            code: 'ECONNREFUSED'
+          }
+        )
+      );
+      await expect(down.reads.byWallet(W(2))).rejects.toThrow(
+        CustomApiCompliantException
+      );
+      const lines = warn.mock.calls.map(([it]) => String(it));
+      expect(lines.join(' | ')).toContain(
+        'THE MIRROR COULD NOT BE READ: ECONNREFUSED'
+      );
+      expect(lines.join(' | ')).not.toContain('db.example.internal');
+      // Without a code of that shape, the error's class; a thrown value
+      // that isn't an error, just Error.
+      for (const [thrown, logged] of [
+        [
+          Object.assign(new Error('to db.example.internal'), {
+            name: 'QueryFailedError'
+          }),
+          'QueryFailedError'
+        ],
+        [
+          Object.assign(new Error('to db.example.internal'), {
+            code: 'db.example.internal:3306'
+          }),
+          'Error'
+        ],
+        ['db.example.internal is down', 'Error']
+      ] as const) {
+        warn.mockClear();
+        const odd = failing(unavailable('timeout'));
+        odd.rowsDb.getIdentityByWallet.mockRejectedValueOnce(thrown);
+        await expect(odd.reads.byWallet(W(2))).rejects.toThrow(
+          CustomApiCompliantException
+        );
+        const line = warn.mock.calls.map(([it]) => String(it)).join(' | ');
+        expect(line).toContain(`THE MIRROR COULD NOT BE READ: ${logged}]`);
+        expect(line).not.toContain('db.example.internal');
+      }
+      // A bug in this code isn't a 503.
+      for (const bug of [
+        new TypeError("Cannot read properties of undefined (reading 'x')"),
+        new ReferenceError('x is not defined'),
+        new RangeError('Invalid array length')
+      ]) {
+        const buggy = failing(unavailable('timeout'));
+        buggy.rowsDb.getIdentityByWallet.mockRejectedValueOnce(bug);
+        await expect(buggy.reads.byWallet(W(2))).rejects.toBe(bug);
+        expect(buggy.shadow.mirror503).not.toHaveBeenCalled();
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs a failed mirror read and a stale mirror's 503 apart, within one minute", async () => {
+    const warn = jest
+      .spyOn(Logger.get('CHAIN_IDENTITY_READS'), 'warn')
+      .mockImplementation(() => undefined);
+    try {
+      const both = failing(unavailable('timeout'), {
+        mirrorSavedAt: 1_000_000 - MIRROR_FRESH_MS - 1
+      });
+      both.mirrorDb.mirrorChainState.mockRejectedValueOnce(
+        Object.assign(new Error('Lock wait timeout exceeded'), {
+          code: 'ER_LOCK_WAIT_TIMEOUT'
+        })
+      );
+      for (let i = 0; i < 2; i++) {
+        await expect(both.reads.byWallet(W(2))).rejects.toThrow(
+          CustomApiCompliantException
+        );
+      }
+      const lines = warn.mock.calls
+        .map(([it]) => String(it))
+        .filter((line) => line.startsWith('[IDENTITY LOOKUP '));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain(
+        'THE MIRROR COULD NOT BE READ: ER_LOCK_WAIT_TIMEOUT'
+      );
+      expect(lines[1]).toContain('ANSWERED 503');
+      expect(lines[1]).not.toContain('COULD NOT BE READ');
+      expect(both.shadow.mirror503).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("answers 503 when the mirror's tables aren't of the network the client last read", async () => {
