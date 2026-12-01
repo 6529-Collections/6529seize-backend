@@ -102,6 +102,58 @@ beforeEach(() => {
   jest.mocked(getTdhForAddress).mockResolvedValue(1000);
 });
 
+describe('validateRememeAdd signature format metric', () => {
+  let stdoutWrite: jest.SpyInstance;
+
+  beforeEach(() => {
+    stdoutWrite = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    stdoutWrite.mockRestore();
+  });
+
+  function formatLines(): Record<string, unknown>[] {
+    return stdoutWrite.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('6529.write_signature_format.v1'))
+      .map((line) => JSON.parse(line));
+  }
+
+  it('counts a valid structured rememe signature without the address', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValueOnce(ADDRESS);
+
+    await runAdd(addBody());
+
+    expect(formatLines()).toEqual([
+      expect.objectContaining({
+        Surface: 'rememe',
+        Format: 'structured',
+        Outcome: 'valid'
+      })
+    ]);
+    expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain(ADDRESS);
+  });
+
+  it('counts a legacy rememe signature refused because structured is required', async () => {
+    const { signature_message: _omitted, ...legacyBody } = addBody();
+
+    await expect(runAdd(legacyBody)).resolves.toEqual({
+      valid: false,
+      error: 'Invalid signature'
+    });
+    expect(formatLines()).toEqual([
+      expect.objectContaining({
+        Surface: 'rememe',
+        Format: 'legacy_text',
+        Outcome: 'refused'
+      })
+    ]);
+  });
+});
+
 describe('validateRememeAdd', () => {
   it('rejects an invalid signature before any provider lookup', async () => {
     jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(null);

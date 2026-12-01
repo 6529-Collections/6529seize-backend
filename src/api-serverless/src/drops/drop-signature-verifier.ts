@@ -12,27 +12,49 @@ import {
   verifyContractWalletSignatureHash,
   verifyStructuredWalletSignature
 } from '../wallet-signatures/structured-wallet-signatures';
+import {
+  recordWriteSignatureFormat,
+  writeSignatureFormatOf,
+  writeSignatureOutcome
+} from '../wallet-signatures/write-signature-format-metrics';
 
 type StructuredDropSignatureRequest = ApiCreateDropRequest & {
   signature_message?: string | null;
 };
 
+interface DropSignatureCheck {
+  wallets: string[];
+  drop: StructuredDropSignatureRequest;
+  termsOfService: string | null;
+  waveName?: string | null;
+  audience?: string | null;
+}
+
 export class DropSignatureVerifier {
   constructor(private readonly dropHasher: DropHasher) {}
 
-  public async isDropSignedByAnyOfGivenWallets({
+  public async isDropSignedByAnyOfGivenWallets(
+    request: DropSignatureCheck
+  ): Promise<boolean> {
+    const valid = await this.verifyDropSignature(request);
+    if (request.wallets.length && request.drop.signature) {
+      const format = writeSignatureFormatOf(request.drop.signature_message);
+      recordWriteSignatureFormat({
+        surface: 'drop',
+        format,
+        outcome: writeSignatureOutcome(format, valid)
+      });
+    }
+    return valid;
+  }
+
+  private async verifyDropSignature({
     wallets,
     drop,
     termsOfService,
     waveName = null,
     audience = null
-  }: {
-    wallets: string[];
-    drop: StructuredDropSignatureRequest;
-    termsOfService: string | null;
-    waveName?: string | null;
-    audience?: string | null;
-  }): Promise<boolean> {
+  }: DropSignatureCheck): Promise<boolean> {
     if (!wallets.length) {
       return false;
     }

@@ -225,6 +225,79 @@ describe('DropSignatureVerifier', () => {
     ).resolves.toBe(true);
   });
 
+  describe('signature format metric', () => {
+    let stdoutWrite: jest.SpyInstance;
+
+    beforeEach(() => {
+      stdoutWrite = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+    });
+
+    function formatLines(): Record<string, unknown>[] {
+      return stdoutWrite.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('6529.write_signature_format.v1'))
+        .map((line) => JSON.parse(line));
+    }
+
+    it.each([
+      { name: 'text hash', sign: signDropAsText, format: 'legacy_text' },
+      {
+        name: 'structured',
+        sign: signDropAsStructuredMessage,
+        format: 'structured'
+      }
+    ])('counts a valid $name drop signature', async ({ sign, format }) => {
+      const drop = await sign(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop,
+          termsOfService
+        })
+      ).resolves.toBe(true);
+      expect(formatLines()).toEqual([
+        expect.objectContaining({
+          Surface: 'drop',
+          Format: format,
+          Outcome: 'valid'
+        })
+      ]);
+      expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain(
+        drop.signature
+      );
+    });
+
+    it('counts a legacy signature refused because structured is required', async () => {
+      process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
+      const drop = await signDropAsText(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop,
+          termsOfService
+        })
+      ).resolves.toBe(false);
+      expect(formatLines()).toEqual([
+        expect.objectContaining({ Format: 'legacy_text', Outcome: 'refused' })
+      ]);
+    });
+
+    it('does not count a drop without a signature', async () => {
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop: createDrop(),
+          termsOfService
+        })
+      ).resolves.toBe(false);
+      expect(formatLines()).toEqual([]);
+    });
+  });
+
   it('rejects legacy drop signatures when structured signatures are required', async () => {
     process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
     const drop = await signDropAsText(createDrop());

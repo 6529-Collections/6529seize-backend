@@ -13,6 +13,10 @@ import {
   verifyStructuredWalletSignature
 } from '@/api/wallet-signatures/structured-wallet-signatures';
 import {
+  recordWriteSignatureFormat,
+  writeSignatureOutcome
+} from '@/api/wallet-signatures/write-signature-format-metrics';
+import {
   canonicalTokenId,
   ETH_ADDRESS_PATTERN,
   TOKEN_ID_PATTERN
@@ -99,6 +103,15 @@ async function validateRememeAddBody(
     value.rememe,
     value.signature_message ?? null
   );
+  // Rememes have no Memes-submission form: any message is checked as structured.
+  const signatureFormat = value.signature_message
+    ? 'structured'
+    : 'legacy_text';
+  recordWriteSignatureFormat({
+    surface: 'rememe',
+    format: signatureFormat,
+    outcome: writeSignatureOutcome(signatureFormat, signatureValidation)
+  });
   if (!signatureValidation) {
     return { valid: false, error: 'Invalid signature' };
   }
