@@ -19,6 +19,106 @@ import {
 import { DropsDb, LeaderboardSort, WAVE_LOG_QUERY_BUDGET_MS } from './drops.db';
 
 describe('DropsDb', () => {
+  it('uses the recent search for a full public page and projects its rows in the GET facade', async () => {
+    const recent = [{ id: 'later' }, { id: 'earlier' }];
+    const execute = jest.fn().mockImplementation(async () => {
+      expect(isLegacyCompetitionGetFacadeScope()).toBe(false);
+      return recent;
+    });
+    const repo = new DropsDb(() => ({ execute }) as any);
+    const connection = { connection: {} } as any;
+
+    await expect(
+      withLegacyCompetitionGetFacade(() =>
+        repo.searchDropsInWave(
+          { term: '  6529  ', limit: 2, offset: 0 },
+          { connection }
+        )
+      )
+    ).resolves.toEqual(recent);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [sql, params, options] = execute.mock.calls[0];
+    expect(sql).toContain('MAX_EXECUTION_TIME(1500)');
+    expect(sql).toContain('d.created_at >= :recentSince');
+    expect(sql).toContain(
+      'FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)'
+    );
+    expect(sql).toContain('JOIN legacy_get_drops projected');
+    expect(params).toEqual({
+      term: '+6529*',
+      likeTerm: '6529',
+      limit: 2,
+      recentSince: expect.any(Number)
+    });
+    expect(options).toEqual({ wrappedConnection: connection });
+  });
+
+  it.each([
+    { outcome: 'short page', code: null },
+    { outcome: 'timeout', code: 'ER_QUERY_TIMEOUT' },
+    { outcome: 'missing hinted index', code: 'ER_KEY_DOES_NOT_EXITS' }
+  ])(
+    'falls back to the full search after a recent search $outcome',
+    async ({ code }) => {
+      const full = [{ id: 'recent' }, { id: 'older' }];
+      const execute = jest.fn();
+      if (code) {
+        execute.mockRejectedValueOnce({ code });
+      } else {
+        execute.mockResolvedValueOnce([{ id: 'recent' }]);
+      }
+      execute.mockResolvedValueOnce(full);
+      const repo = new DropsDb(() => ({ execute }) as any);
+
+      await expect(
+        repo.searchDropsInWave({ term: '6529', limit: 2, offset: 0 }, {})
+      ).resolves.toEqual(full);
+
+      expect(execute).toHaveBeenCalledTimes(2);
+      const [sql, params] = execute.mock.calls[1];
+      expect(sql).toContain('MAX_EXECUTION_TIME(3000)');
+      expect(sql).not.toContain('recentSince');
+      expect(params).toEqual({
+        term: '+6529*',
+        likeTerm: '6529',
+        limit: 2,
+        offset: 0
+      });
+    }
+  );
+
+  it('propagates other recent search failures', async () => {
+    const error = new Error('test connection failure');
+    const execute = jest.fn().mockRejectedValue(error);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await expect(
+      repo.searchDropsInWave({ term: '6529', limit: 2, offset: 0 }, {})
+    ).rejects.toBe(error);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { group_ids_user_is_eligible_for: ['group-1'] },
+    { author_id: 'author-1' },
+    { cursor: { created_at: 123, id: 'drop-1' } },
+    { after: 0 },
+    { before: 123 },
+    { offset: 10 }
+  ])('uses the full search for a constrained request (%j)', async (filters) => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await repo.searchDropsInWave(
+      { term: '6529', limit: 2, offset: 0, ...filters },
+      {}
+    );
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0]).toContain('MAX_EXECUTION_TIME(3000)');
+  });
+
   it('applies live wave and parent visibility before cross-wave pagination', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const repo = new DropsDb(() => ({ execute }) as any);
