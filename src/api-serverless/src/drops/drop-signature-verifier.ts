@@ -16,7 +16,7 @@ import {
   recordWriteSignatureFormat,
   WriteSignatureCheck,
   WriteSignatureSurface
-} from '../wallet-signatures/write-signature-format-metrics';
+} from '@/api/wallet-signatures/write-signature-format-metrics';
 
 type StructuredDropSignatureRequest = ApiCreateDropRequest & {
   signature_message?: string | null;

@@ -161,7 +161,7 @@ describe('participation checks of an entry made on the chain', () => {
       .mockImplementation(() => true);
     try {
       expect(await reason(await dropConsent(author, TERMS))).toBe('ok');
-      expect(await reason(await dropConsent(stranger, TERMS))).toBe(
+      expect(await reason(await dropConsent(author, 'other terms'))).toBe(
         'consent_invalid'
       );
       const formatLines = stdoutWrite.mock.calls.filter(([line]) =>
