@@ -17,7 +17,7 @@ const workflow = parse(
   )
 );
 const finalSteps: { name?: string; run?: string }[] = workflow.jobs.build.steps;
-const shardNumbers = [1, 2, 3, 4, 5, 6];
+const shardNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 /** Finds an executable gate step and reports workflow renames explicitly. */
 function getRunScript(name: string): string {
@@ -70,7 +70,7 @@ describe('parallel PR workflow', () => {
     expect(upload.with.path).toBe('pr-ci-jest-inventory/');
   });
 
-  it('runs six shards independently of builds and keeps the required gate', () => {
+  it('runs twelve shards independently of builds and keeps the required gate', () => {
     expect(workflow.jobs.checks.needs).toBeUndefined();
     expect(workflow.jobs.test.needs).toBeUndefined();
     expect(workflow.jobs.test.strategy.matrix.shard).toEqual(shardNumbers);
@@ -146,19 +146,23 @@ describe('cross-runner test inventory', () => {
   });
 
   it.each([
-    ['missing test', 'shard-6.txt', ''],
-    ['duplicate test across shards', 'shard-6.txt', '1.test.ts\n'],
-    ['duplicate test within a shard', 'shard-6.txt', '6.test.ts\n6.test.ts\n'],
-    ['unexpected test', 'shard-6.txt', 'other.test.ts\n'],
-    ['extra test', 'shard-6.txt', '6.test.ts\nother.test.ts\n'],
-    ['inconsistent discovery', 'complete-6.txt', 'other.test.ts\n'],
+    ['missing test', 'shard-12.txt', ''],
+    ['duplicate test across shards', 'shard-12.txt', '1.test.ts\n'],
+    [
+      'duplicate test within a shard',
+      'shard-12.txt',
+      '12.test.ts\n12.test.ts\n'
+    ],
+    ['unexpected test', 'shard-12.txt', 'other.test.ts\n'],
+    ['extra test', 'shard-12.txt', '12.test.ts\nother.test.ts\n'],
+    ['inconsistent discovery', 'complete-12.txt', 'other.test.ts\n'],
     ['corrupt comparison baseline', 'complete-1.txt', '1.test.ts\n']
   ])('rejects %s', (_reason, file, content) => {
     writeFileSync(path.join(inventoryDirectory, file), content);
     expect(runScript(inventoryScript, directory).status).not.toBe(0);
   });
 
-  it.each(['complete-6.txt', 'shard-6.txt'])(
+  it.each(['complete-12.txt', 'shard-12.txt'])(
     'rejects a missing artifact file: %s',
     (file) => {
       rmSync(path.join(inventoryDirectory, file));

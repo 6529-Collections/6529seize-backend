@@ -107,6 +107,11 @@ const PROBES: Probe[] = [
     ignore: writtenAt('$.data[*].created_at')
   },
   {
+    id: 'holdings.meme-labs',
+    path: '/api/meme-labs?include_stats=true&include_metadata=true&include_market_data=true',
+    ignore: writtenAt('$.data[*].created_at', '$.data[*].stats.computed_at')
+  },
+  {
     id: 'holdings.memes-seasons',
     path: '/api/new_memes_seasons',
     ignore: writtenAt('$[*].created_at')
