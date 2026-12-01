@@ -1,5 +1,10 @@
 service: dropMediaSanitizer
 
+custom:
+  # The worker records a failure for an upload whose earlier attempt stopped
+  # without finishing on its last deliveries, so it reads this limit too.
+  maxReceiveCount: 5
+
 package:
   artifact: dist/index.zip
 
@@ -28,6 +33,7 @@ functions:
           arn:
             Fn::GetAtt: [DropMediaSanitizerQueue, Arn]
           batchSize: 1
+          maximumConcurrency: ${self:functions.dropMediaSanitizer.reservedConcurrency}
           functionResponseType: ReportBatchItemFailures
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
@@ -37,6 +43,7 @@ functions:
       SENTRY_ENVIRONMENT: 'dropMediaSanitizer_${opt:stage, self:provider.stage}'
       DROP_MEDIA_INGEST_S3_BUCKET: !Sub '6529-drop-media-ingest-${AWS::AccountId}'
       DROP_MEDIA_INGEST_S3_REGION: ${env:DROP_MEDIA_INGEST_S3_REGION, 'eu-west-1'}
+      DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT: ${self:custom.maxReceiveCount}
 
 resources:
   Resources:
@@ -54,7 +61,7 @@ resources:
         RedrivePolicy:
           deadLetterTargetArn:
             Fn::GetAtt: [DropMediaSanitizerDLQ, Arn]
-          maxReceiveCount: 5
+          maxReceiveCount: ${self:custom.maxReceiveCount}
 
     DropMediaSanitizerDLQ:
       Type: AWS::SQS::Queue

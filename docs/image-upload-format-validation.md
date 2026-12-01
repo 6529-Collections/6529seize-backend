@@ -28,7 +28,11 @@ Parts cannot change this field. The worker applies the captured policy.
   The flag controls stripping for chat drops.
 - `true`: strip identifying metadata losslessly (below), falling back to the
   existing orientation correction and re-encoding when the lossless result does
-  not verify; the fallback is logged with its reason.
+  not verify; the fallback is logged with its reason. Animated GIF and WebP
+  re-encode every frame, and the re-encoding budget counts every frame. An
+  animated WebP with any EXIF orientation keeps its stored frames and only the
+  orientation tag, as the lossless strip does: libvips treats the frames as one
+  strip, so turning or flipping it would reorder or fail on them.
 - Missing policy: retain sanitization for older in-flight private uploads.
 - AVIF: always convert to an oriented, metadata-free WebP as before, including
   decision entries (the published format is WebP).
@@ -163,7 +167,9 @@ only when bytes were actually sanitized. The format check is container/header
 validation, not a claim that every pixel/frame of an unchanged original has been
 decoded successfully. Full decoding still occurs when conversion or privacy
 sanitization requires it. Unsupported signatures such as SVG are rejected before
-handing their data to native format parsers.
+handing their data to native format parsers. As a second guard, the sanitizer's
+entry point blocks the libvips SVG and PDF loaders for its own process; other
+services that render SVG are unaffected.
 
 The worker enforces the shared 256 MiB image byte ceiling before reading and
 checks that received length matches S3's declared length. Read/write/network
@@ -171,6 +177,14 @@ failures, missing or inconsistent length and unmatched native failures remain
 operational. Detected invalid/unsupported formats mark the upload failed once;
 retrying a failed record does not publish it or repeat processing. Failed bytes
 remain private under the existing ingest retention policy.
+A worker that runs out of memory or time leaves its claim behind. On the last
+two deliveries of the `drop-media-sanitizer` queue (its `maxReceiveCount` is
+5), a claim older than the worker's 900-second timeout (plus a 10-second
+margin) fails the upload, through the usual failure notification, without
+decoding the file again; a conditional update lets only one delivery do so. The
+very last delivery, which SQS does not retry, waits up to two minutes for a
+claim that is about to pass that age. Earlier deliveries keep the 20-minute
+stale-claim retry.
 Known permanent input rejections use warning logs and the upload's error/status
 fields; they do not emit an operational application-error alert. Unclassified,
 transport and storage failures retain operational error reporting, including when
