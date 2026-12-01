@@ -15860,6 +15860,284 @@ paths:
           description: Claim not found
         "503":
           description: Creator admin permission could not be verified
+  /nft-link:
+    get:
+      tags:
+        - NFT Link
+      summary: Get marketplace data about NFT link
+      operationId: getNftLinkData
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftLinkResponse"
+  /market-depth/{contract}/{token_id}:
+    get:
+      tags:
+        - NFT Markets
+      summary: Read timestamped OpenSea order depth for a token
+      description: >-
+        Full quoted price levels and paginated individual orders from completed
+        collection snapshots. Currencies remain separate. Quantities are
+        advertised, may share inventory or funding, and are not a guarantee of
+        execution. Collection bids are scoped to their OpenSea collection;
+        uncertain criteria are exposed separately from price levels. An
+        interrupted refresh never replaces the completed book.
+      operationId: getNftMarketDepth
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/market-depth/market-depth.handlers"
+          name: handleGetNftMarketDepth
+      parameters:
+        - name: contract
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^0x[0-9a-fA-F]{40}$
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiMarketDepth"
+        "400":
+          description: Invalid query or expired snapshot cursor
+        "404":
+          description: Unsupported collection or unknown token
+  /nft-activity:
+    get:
+      tags:
+        - NFT Markets
+      summary: Read on-chain transactions and recorded marketplace actions
+      description: >-
+        Chronological merged feed. Canonical on-chain transfers provide sales,
+        mints and burns; matching marketplace sales are deduplicated.
+        Marketplace activity begins when capture starts and combines provider
+        event history, best-effort live streaming and explicitly labelled
+        observed status changes. It is not a guarantee of every historical
+        off-chain action.
+      operationId: getNftMarketActivity
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/market-depth/market-depth.handlers"
+          name: handleGetNftMarketActivity
+      parameters:
+        - name: contract
+          in: query
+          required: false
+          description: Comma-separated supported contract addresses.
+          schema:
+            type: string
+            maxLength: 1500
+        - name: token_id
+          in: query
+          required: false
+          description: >-
+            Filter by exact token ID. Requires one contract; includes collection
+            actions scoped to that token's collection.
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - name: wallet
+          in: query
+          required: false
+          description: Comma-separated wallet addresses or ENS names.
+          schema:
+            type: string
+            maxLength: 2000
+        - name: filter
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - all
+              - sales
+              - purchases
+              - mints
+              - airdrops
+              - transfers
+              - burns
+              - listings
+              - offers
+              - cancellations
+              - expirations
+              - invalidations
+              - revalidations
+            default: all
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNftActivityPage"
+        "400":
+          description: Invalid query or expired snapshot cursor
+        "404":
+          description: Unsupported collection or unknown token
+  /nft-owners:
+    get:
+      tags:
+        - NFT Owners
+      summary: Get NFT owners
+      operationId: getNftOwners
+      parameters:
+        - name: page_size
+          in: query
+          description: Default is 50
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 100
+        - name: page
+          in: query
+          description: Default is 1
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+        - name: sort_direction
+          in: query
+          description: Default is DESC
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+        - name: contract
+          in: query
+          description: Filter by contract address
+          required: false
+          schema:
+            type: string
+        - name: token_id
+          in: query
+          description: Filter by token ID
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftOwnerPage"
+  /nft-owners/consolidation/{consolidation_key}:
+    get:
+      tags:
+        - NFT Owners
+      summary: Get NFT owners by consolidation key
+      operationId: getNftOwnersByConsolidationKey
+      parameters:
+        - name: consolidation_key
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page_size
+          in: query
+          description: Default is 50
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 100
+        - name: page
+          in: query
+          description: Default is 1
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+        - name: sort_direction
+          in: query
+          description: Default is DESC
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+        - name: contract
+          in: query
+          description: Filter by contract address
+          required: false
+          schema:
+            type: string
+        - name: token_id
+          in: query
+          description: Filter by token ID
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftOwnerPage"
   /nextgen/{collection_id}/allowlist_merkle:
     get:
       tags:
@@ -16377,284 +16655,6 @@ paths:
                 no_match:
                   summary: No matching root or wallet
                   value: []
-  /nft-link:
-    get:
-      tags:
-        - NFT Link
-      summary: Get marketplace data about NFT link
-      operationId: getNftLinkData
-      parameters:
-        - name: url
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftLinkResponse"
-  /market-depth/{contract}/{token_id}:
-    get:
-      tags:
-        - NFT Markets
-      summary: Read timestamped OpenSea order depth for a token
-      description: >-
-        Full quoted price levels and paginated individual orders from completed
-        collection snapshots. Currencies remain separate. Quantities are
-        advertised, may share inventory or funding, and are not a guarantee of
-        execution. Collection bids are scoped to their OpenSea collection;
-        uncertain criteria are exposed separately from price levels. An
-        interrupted refresh never replaces the completed book.
-      operationId: getNftMarketDepth
-      security: []
-      x-6529-router:
-        enabled: true
-        auth: none
-        handler:
-          import: "@/api/market-depth/market-depth.handlers"
-          name: handleGetNftMarketDepth
-      parameters:
-        - name: contract
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^0x[0-9a-fA-F]{40}$
-        - name: token_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9]{1,78}$
-        - name: page_size
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 2048
-      responses:
-        "200":
-          description: Successful response
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiMarketDepth"
-        "400":
-          description: Invalid query or expired snapshot cursor
-        "404":
-          description: Unsupported collection or unknown token
-  /nft-activity:
-    get:
-      tags:
-        - NFT Markets
-      summary: Read on-chain transactions and recorded marketplace actions
-      description: >-
-        Chronological merged feed. Canonical on-chain transfers provide sales,
-        mints and burns; matching marketplace sales are deduplicated.
-        Marketplace activity begins when capture starts and combines provider
-        event history, best-effort live streaming and explicitly labelled
-        observed status changes. It is not a guarantee of every historical
-        off-chain action.
-      operationId: getNftMarketActivity
-      security: []
-      x-6529-router:
-        enabled: true
-        auth: none
-        handler:
-          import: "@/api/market-depth/market-depth.handlers"
-          name: handleGetNftMarketActivity
-      parameters:
-        - name: contract
-          in: query
-          required: false
-          description: Comma-separated supported contract addresses.
-          schema:
-            type: string
-            maxLength: 1500
-        - name: token_id
-          in: query
-          required: false
-          description: >-
-            Filter by exact token ID. Requires one contract; includes collection
-            actions scoped to that token's collection.
-          schema:
-            type: string
-            pattern: ^[0-9]{1,78}$
-        - name: wallet
-          in: query
-          required: false
-          description: Comma-separated wallet addresses or ENS names.
-          schema:
-            type: string
-            maxLength: 2000
-        - name: filter
-          in: query
-          required: false
-          schema:
-            type: string
-            enum:
-              - all
-              - sales
-              - purchases
-              - mints
-              - airdrops
-              - transfers
-              - burns
-              - listings
-              - offers
-              - cancellations
-              - expirations
-              - invalidations
-              - revalidations
-            default: all
-        - name: page_size
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 2048
-      responses:
-        "200":
-          description: Successful response
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiNftActivityPage"
-        "400":
-          description: Invalid query or expired snapshot cursor
-        "404":
-          description: Unsupported collection or unknown token
-  /nft-owners:
-    get:
-      tags:
-        - NFT Owners
-      summary: Get NFT owners
-      operationId: getNftOwners
-      parameters:
-        - name: page_size
-          in: query
-          description: Default is 50
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 100
-        - name: page
-          in: query
-          description: Default is 1
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-        - name: sort_direction
-          in: query
-          description: Default is DESC
-          required: false
-          schema:
-            type: string
-            enum:
-              - ASC
-              - DESC
-        - name: contract
-          in: query
-          description: Filter by contract address
-          required: false
-          schema:
-            type: string
-        - name: token_id
-          in: query
-          description: Filter by token ID
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
-  /nft-owners/consolidation/{consolidation_key}:
-    get:
-      tags:
-        - NFT Owners
-      summary: Get NFT owners by consolidation key
-      operationId: getNftOwnersByConsolidationKey
-      parameters:
-        - name: consolidation_key
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: page_size
-          in: query
-          description: Default is 50
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 100
-        - name: page
-          in: query
-          description: Default is 1
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-        - name: sort_direction
-          in: query
-          description: Default is DESC
-          required: false
-          schema:
-            type: string
-            enum:
-              - ASC
-              - DESC
-        - name: contract
-          in: query
-          description: Filter by contract address
-          required: false
-          schema:
-            type: string
-        - name: token_id
-          in: query
-          description: Filter by token ID
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
   /nfts:
     get:
       tags:
