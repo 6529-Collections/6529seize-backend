@@ -51,16 +51,24 @@ export const DEVICE_SIGNATURE_REQUIRED_CODE = 'DEVICE_SIGNATURE_REQUIRED';
 /**
  * Read by people on 6529.io and by apps and scripts that call the API, so
  * it names what each needs: a person signs in again, an app or script needs
- * a device key on the profile.
+ * a device grant for the profile.
  */
 export const DEVICE_SIGNATURE_REQUIRED_MESSAGE =
-  `Posts in waves that moved to the 6529 Network are signed by your device. ` +
+  `Writes in waves that moved to the 6529 Network are signed by your device. ` +
   `On 6529.io, sign in again on this device to set it up, then try again. ` +
-  `Apps and scripts need a device key on the profile to sign posts in these waves.`;
+  `Apps and scripts need a device grant for the profile to sign posts, edits, deletes and reactions in these waves.`;
 
 export const DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE =
-  `Posts in waves are now signed by the author's own device, ` +
-  `so a proxy can't post, edit or react for them.`;
+  `In waves that moved to the 6529 Network, posts are signed by the author's own device, ` +
+  `so a proxy can't post, edit, delete or react for them.`;
+
+/**
+ * POST /drops/{id}/ratings takes no signature, so no device grant makes a
+ * chat-drop rating in a moved wave pass there.
+ */
+export const DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE =
+  `Ratings of chat posts in waves that moved to the 6529 Network can't be sent here. ` +
+  `On 6529.io, sign in again on this device, then try again.`;
 
 const requirementLogger = Logger.get('DEVICE_SIGNATURE_REQUIRED');
 let warnedNoSwitchOn = false;
@@ -653,7 +661,8 @@ export class DeviceSignedWritesService {
    */
   private async assertUnsignedWriteAllowed(
     target: { readonly waveId?: string; readonly dropId?: string },
-    ctx: SignedWriteContext
+    ctx: SignedWriteContext,
+    message: string = DEVICE_SIGNATURE_REQUIRED_MESSAGE
   ): Promise<void> {
     // On the writer: a drop or direct message made a moment ago counts.
     const wave = await this.db.executeNativeQueriesInTransaction(
@@ -682,7 +691,7 @@ export class DeviceSignedWritesService {
     throw new DeviceSignatureRequiredException(
       ctx.authenticationContext.isAuthenticatedAsProxy()
         ? DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE
-        : DEVICE_SIGNATURE_REQUIRED_MESSAGE
+        : message
     );
   }
 
@@ -702,7 +711,11 @@ export class DeviceSignedWritesService {
       this.drops.findDropById(dropId, connection)
     );
     if (drop?.drop_type === DropType.CHAT) {
-      await this.assertUnsignedWriteAllowed({ waveId: drop.wave_id }, ctx);
+      await this.assertUnsignedWriteAllowed(
+        { waveId: drop.wave_id },
+        ctx,
+        DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE
+      );
     }
   }
 

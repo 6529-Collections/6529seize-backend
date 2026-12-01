@@ -383,7 +383,7 @@ describe('GitHubIssueDropService', () => {
       posts: [
         failure(
           403,
-          '{"error":"Posts in waves are now signed by your device.","code":"DEVICE_SIGNATURE_REQUIRED"}'
+          '{"error":"Writes in waves that moved to the 6529 Network are signed by your device.","code":"DEVICE_SIGNATURE_REQUIRED"}'
         )
       ]
     });
@@ -553,7 +553,7 @@ describe('GitHubIssueDropService', () => {
           ),
           failure(
             403,
-            '{"error":"Posts in waves are now signed by your device.","code":"DEVICE_SIGNATURE_REQUIRED"}'
+            '{"error":"Writes in waves that moved to the 6529 Network are signed by your device.","code":"DEVICE_SIGNATURE_REQUIRED"}'
           )
         ]
       });

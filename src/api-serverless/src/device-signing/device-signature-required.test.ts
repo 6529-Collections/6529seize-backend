@@ -3,6 +3,7 @@ import { DropType } from '@/entities/IDrop';
 import { apiCompliantErrorBody } from '@/exceptions';
 import { DeviceEventKind } from './device-event';
 import {
+  DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE,
   DEVICE_SIGNATURE_REQUIRED_CODE,
   DEVICE_SIGNATURE_REQUIRED_MESSAGE,
   DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE,
@@ -150,31 +151,55 @@ describe('device signatures required from switch-on', () => {
     expect(new DeviceSignatureRequiredException().getStatusCode()).toBe(403);
   });
 
-  it('tells people and apps or scripts what a signed post needs', async () => {
+  it('answers an unsigned post in a moved wave with the 403 body clients read', async () => {
     process.env[FLAG] = 'true';
     const { service: s } = service({ w: { is_direct_message: false } });
-    const refusal = s.createDrop(
-      { envelope: undefined, waveId: 'w', replyToDropId: null, body: {} },
-      write,
-      ctx()
-    );
-    await expect(refusal).rejects.toThrow(DEVICE_SIGNATURE_REQUIRED_MESSAGE);
-    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
-      'waves that moved to the 6529 Network'
-    );
-    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
-      'sign in again on this device'
-    );
-    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
-      'Apps and scripts need a device key on the profile'
-    );
-    // The 403 body clients read, as documented by ApiErrorResponse.
+    const err = await s
+      .createDrop(
+        { envelope: undefined, waveId: 'w', replyToDropId: null, body: {} },
+        write,
+        ctx()
+      )
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DeviceSignatureRequiredException);
+    expect((err as DeviceSignatureRequiredException).getStatusCode()).toBe(403);
+    // As documented by ApiErrorResponse.
     expect(
-      apiCompliantErrorBody(new DeviceSignatureRequiredException())
+      apiCompliantErrorBody(err as DeviceSignatureRequiredException)
     ).toEqual({
-      error: DEVICE_SIGNATURE_REQUIRED_MESSAGE,
+      error:
+        'Writes in waves that moved to the 6529 Network are signed by your device. ' +
+        'On 6529.io, sign in again on this device to set it up, then try again. ' +
+        'Apps and scripts need a device grant for the profile to sign posts, edits, deletes and reactions in these waves.',
       code: 'DEVICE_SIGNATURE_REQUIRED'
     });
+    expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toBe((err as Error).message);
+  });
+
+  it('tells a chat-drop rating in a moved wave that it cannot be sent there, without promising a fix', async () => {
+    process.env[FLAG] = 'true';
+    const { service: s } = service(
+      { w: { is_direct_message: false } },
+      { d: { wave_id: 'w', drop_type: DropType.CHAT } }
+    );
+    const err = await s
+      .assertUnsignedChatRatingAllowed('d', ctx())
+      .catch((e: unknown) => e);
+
+    expect(
+      apiCompliantErrorBody(err as DeviceSignatureRequiredException)
+    ).toEqual({
+      error: DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE,
+      code: 'DEVICE_SIGNATURE_REQUIRED'
+    });
+    expect(DEVICE_SIGNATURE_REQUIRED_CHAT_RATING_MESSAGE).not.toContain(
+      'device grant'
+    );
+    // A proxy still hears that it can't write for the author.
+    await expect(
+      s.assertUnsignedChatRatingAllowed('d', ctx(true))
+    ).rejects.toThrow(DEVICE_SIGNATURE_REQUIRED_PROXY_MESSAGE);
   });
 
   it('tells a proxy it cannot post for the author', async () => {
