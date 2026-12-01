@@ -4,8 +4,23 @@ import { Logger } from '@/logging';
 import { doInDbContext } from '@/secrets';
 import * as sentryContext from '@/sentry.context';
 import type { SQSBatchResponse, SQSHandler } from 'aws-lambda';
+import Sharp from 'sharp';
 
 const logger = Logger.get('DROP_MEDIA_SANITIZER');
+
+/**
+ * The sanitizer accepts only JPEG, PNG, WebP, GIF and still AVIF, so this
+ * process never needs the SVG or PDF loaders. Blocking a libvips base class
+ * blocks its file, buffer and source loaders; a name this libvips build does
+ * not include (its prebuilt binaries have no PDF loader) is ignored. Only this
+ * entry point blocks them: other services render SVG deliberately.
+ */
+export const SANITIZER_BLOCKED_LIBVIPS_OPERATIONS = [
+  'VipsForeignLoadSvg',
+  'VipsForeignLoadPdf'
+] as const;
+
+Sharp.block({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
 
 function parseRecordBody(body: string): {
   media_upload_id: string;

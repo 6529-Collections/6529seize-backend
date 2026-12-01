@@ -35,6 +35,7 @@ functions:
           arn:
             Fn::GetAtt: [AttachmentsOrchestrationQueue, Arn]
           batchSize: 1
+          maximumConcurrency: ${self:functions.attachmentsOrchestrator.reservedConcurrency}
           functionResponseType: ReportBatchItemFailures
       - eventBridge:
           pattern:
