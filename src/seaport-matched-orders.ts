@@ -116,6 +116,9 @@ function pricingShares<O extends SeaportMatchedOrder>(
  * one of them carries currency, and otherwise only the row's share of units.
  *
  * Returned NFT items are this card's only, so callers must not prorate again.
+ * Callers pass only orders that reference this card, and `chosen` is always
+ * among them, so another card's order never contributes and the row's units
+ * are never zero.
  */
 export function mergeMatchedOrdersForToken<O extends SeaportMatchedOrder>({
   chosen,

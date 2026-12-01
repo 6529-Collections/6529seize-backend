@@ -319,6 +319,7 @@ describe('findTransactionValues for one card bought from several sellers', () =>
       [0.2, 0.02],
       [0.3, 0.03]
     ]);
+    expect(results.reduce((acc, r) => acc + r.value, 0)).toBeCloseTo(0.6, 9);
   });
 
   it('prices the same card inside a mixed sweep per seller', async () => {
