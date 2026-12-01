@@ -166,11 +166,12 @@ jobs:
   build-and-deploy:
     name: Build and deploy ${{ github.event.inputs.service }} to ${{ github.event.inputs.environment }}
     runs-on: ubuntu-latest
-    # Observed deployments finish in about 2-12 minutes. The bound leaves room
-    # for the 20-minute dbMigrationsLoop invocation step or the 40-minute
-    # Lambda@Edge verification step while stopping a hung run from holding
-    # the environment queue.
-    timeout-minutes: 60
+    # Observed deployments finish in about 2-12 minutes. The bound covers the
+    # bounded steps before it (two 15-minute verification steps plus the
+    # deploy itself) and then the 20-minute dbMigrationsLoop invocation or the
+    # 40-minute Lambda@Edge verification, while stopping a hung run from
+    # holding the environment queue.
+    timeout-minutes: 90
     environment: ${{ github.event.inputs.environment == 'staging' && 'staging' || 'production' }}
     permissions:
       actions: read
@@ -534,8 +535,11 @@ jobs:
             if [ "$attempt" -ge 3 ]; then
               fail_api_deploy "$step"
             fi
-            echo "seizeAPI $step met a concurrent change ($summary); starting attempt $((attempt + 1)) of 3" >&2
+            echo "seizeAPI $step met a concurrent change ($summary); waiting for it to settle" >&2
+            # A competing update that ends in Failed also stops this deployment
+            # (fail closed); an operator re-runs it once the function is healthy.
             wait_for_api_update "concurrent change"
+            echo "seizeAPI $step: concurrent change settled; starting attempt $((attempt + 1)) of 3" >&2
             sleep $((attempt * 10))
           }
           update_api_code() {

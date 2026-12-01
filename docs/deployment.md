@@ -224,19 +224,24 @@ The synchronous `dbMigrationsLoop` invocation waits up to 960 seconds for its
 is lost, inspect the Lambda invocation logs and completion before retrying the
 workflow; a failed CLI response does not prove the migration stopped.
 
-A deploy job stops after 60 minutes. Post-deploy verification steps stop after
+A deploy job stops after 90 minutes. Post-deploy verification steps stop after
 15 minutes, except the `dbMigrationsLoop` invocation (20) and the Lambda@Edge
-distribution wait (40). A timed-out step fails the run like any other failure;
-failure alerts also run when the job is cancelled.
+distribution wait (40). A timed-out step fails the run like any other failure.
+When the job is cancelled, the workflow attempts its failure alerts while the
+runner can still run steps; a force-cancel can end the job before they run, so
+an alert is best effort, not guaranteed.
 The `api` deployment waits for each Lambda code and configuration update to
 finish and makes up to three attempts when an update meets a concurrent change.
 Each configuration attempt re-reads the environment, merges the deploy-managed
 keys into it, and applies only to the revision it read, so a concurrent manual
 change to other keys (for example `E2EE_BLOB_STORE`) is kept. If that read
 shows code other than the uploaded package (another writer updated the code),
-the deployment fails without changing the configuration. The step logs
-only the AWS error code because update responses and some error messages
-contain environment values.
+the deployment fails without changing the configuration. If a concurrent
+change itself ends in a failed update, the deployment stops (fail closed); re-run
+it once the function is healthy. The step logs only sanitized diagnostics: the
+AWS error code, or a waiter outcome such as `waiter timed out` or `function
+update failed`. It withholds raw AWS responses and error messages, because
+update responses and some error messages contain environment values.
 
 Inspect the failing job and logs. Fix attributable failures on the development
 branch, merge the fix into the authorized target, and repeat only the required
