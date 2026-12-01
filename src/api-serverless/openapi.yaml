@@ -16197,7 +16197,10 @@ paths:
       tags:
         - NFTs
       summary: Get 6529 Gradients
-      description: Returns a page of 6529 Gradient NFTs with ownership and TDH data.
+      description: >-
+        Returns a page of 6529 Gradient NFTs with ownership and TDH data.
+        Production requests can be made without a bearer token. Staging uses the
+        shared environment access gate.
       operationId: getGradients
       security: []
       parameters:
@@ -16209,7 +16212,9 @@ paths:
           example: 0,1
         - name: page_size
           in: query
-          description: Number of items per page. Values are clamped to the supported range.
+          description: >-
+            Number of items per page. Missing or non-integer values use 101.
+            Integers are clamped to the range 1 to 101.
           schema:
             type: integer
             minimum: 1
@@ -16217,7 +16222,7 @@ paths:
             default: 101
         - name: page
           in: query
-          description: One-based page number.
+          description: One-based page number. Values above 1000000 are capped.
           schema:
             type: integer
             minimum: 1
@@ -16245,8 +16250,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGradientsPage"
+              example:
+                count: 0
+                page: 1
+                next: null
+                data: []
         "400":
-          description: The id query parameter was repeated or supplied as a nested value.
+          description: Invalid query parameters, such as a repeated or nested id.
           content:
             application/json:
               schema:
@@ -45321,7 +45331,7 @@ components:
             type: string
             minLength: 1
             maxLength: 100
-            pattern: '^(\d{1,78}|0x[0-9a-fA-F]{1,64})$'
+            pattern: ^(\d{1,78}|0x[0-9a-fA-F]{1,64})$
         references:
           type: array
           description: Referenced Meme IDs. The array may be empty.
