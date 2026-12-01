@@ -42,7 +42,11 @@ The NextGen retirement removes four legacy GET routes.
 - `/api/nextgen/proofs`
 - `/api/nextgen/tokens/:id/transactions`
 
-The runtime census checks 275 route declarations after excluding thirteen
+The profile REP category-raters retirement removes
+`/api/profiles/:identity/rep/ratings/received/category-raters`. Profile REP
+category details use the paginated contributors endpoint.
+
+The runtime census checks 274 route declarations after excluding fourteen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
