@@ -129,6 +129,12 @@ describe('waves:bot-device-grant', () => {
       readLine: () => Promise.reject(new Error('no input expected')),
       now: () => NOW,
       newSeed: () => TEST_BOT_DEVICE_SEED,
+      kms: () => {
+        throw new Error('no KMS expected');
+      },
+      ssm: () => {
+        throw new Error('no SSM expected');
+      },
       ...overrides,
       output,
       messages

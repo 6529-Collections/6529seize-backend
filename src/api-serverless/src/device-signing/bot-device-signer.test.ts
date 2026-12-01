@@ -25,6 +25,7 @@ import {
   BotDeviceSigner,
   CommittedDropSignatures,
   parseBotDeviceKeys,
+  SeedKeySource,
   signedBodyOfDropModel
 } from './bot-device-signer';
 import {
@@ -108,14 +109,14 @@ describe('BotDeviceSigner', () => {
   const write = (id = 'new-drop') => jest.fn().mockResolvedValue({ id });
 
   describe('the signed event', () => {
-    it('signs with the shared vectors: event id, body hash and Ed25519 signature', () => {
+    it('signs with the shared vectors: event id, body hash and Ed25519 signature', async () => {
       expect(computeDeviceEventId(DN1_EVENT)).toBe(DN1_EVENT_ID);
       const key = new BotDeviceKey(
         BOT,
         {} as never,
         ed25519PrivateKeyFromSeed(TEST_BOT_DEVICE_SEED)
       );
-      expect(key.sign(DN1_EVENT_ID)).toBe(DN1_SIGNATURE);
+      await expect(key.sign(DN1_EVENT_ID)).resolves.toBe(DN1_SIGNATURE);
     });
 
     it('passes the checks a client-signed POST passes and is stored as one', async () => {
@@ -332,7 +333,10 @@ describe('BotDeviceSigner', () => {
     it('warns once when no bot has a key', async () => {
       const signer = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => undefined,
+        new SeedKeySource(
+          () => undefined,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       const created = write();
@@ -499,7 +503,10 @@ describe('BotDeviceSigner', () => {
       const body = { n: BigInt(1) };
       const unconfigured = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => undefined,
+        new SeedKeySource(
+          () => undefined,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       const created = write();
@@ -728,7 +735,10 @@ describe('BotDeviceSigner', () => {
       const raw = JSON.stringify({ [BOT]: { ...TEST_ENTRY, device_seed: '' } });
       const signer = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => raw,
+        new SeedKeySource(
+          () => raw,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       for (let i = 0; i < 2; i++) {

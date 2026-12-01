@@ -4,43 +4,18 @@ import {
   KMSClient,
   SignCommand
 } from '@aws-sdk/client-kms';
-import { createPublicKey } from 'node:crypto';
-import {
-  computeAddress,
-  getBytes,
-  hexlify,
-  recoverAddress,
-  Signature,
-  toBeHex,
-  Transaction
-} from 'ethers';
+import { getBytes, Transaction } from 'ethers';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
+import {
+  decodeKmsSignature as decodeKmsSecp256k1Signature,
+  ethereumAddressOfSpki,
+  recoverKmsSignature
+} from '@/kms/kms-secp256k1';
 
-const CURVE_ORDER = BigInt(
-  '0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141'
-);
+const launchSafetyError = (message: string) => new LaunchSafetyError(message);
 
 export function decodeKmsSignature(der: Uint8Array): { r: string; s: string } {
-  const bytes = Buffer.from(der);
-  if (bytes[0] !== 0x30 || bytes[1] !== bytes.length - 2 || bytes[2] !== 2)
-    throw new LaunchSafetyError('Invalid KMS signature');
-  const rLength = bytes[3];
-  const sOffset = 4 + rLength;
-  const sLength = bytes[sOffset + 1];
-  if (bytes[sOffset] !== 2 || sOffset + 2 + sLength !== bytes.length)
-    throw new LaunchSafetyError('Invalid KMS signature');
-  const parseInteger = (offset: number, length: number) => {
-    if (length < 1 || length > 33 || (bytes[offset] & 0x80) !== 0)
-      throw new LaunchSafetyError('Invalid KMS signature integer');
-    const value = BigInt(hexlify(bytes.subarray(offset, offset + length)));
-    if (value <= BigInt(0) || value >= CURVE_ORDER)
-      throw new LaunchSafetyError('KMS signature integer out of range');
-    return value;
-  };
-  const r = parseInteger(4, rLength);
-  let s = parseInteger(sOffset + 2, sLength);
-  if (s > CURVE_ORDER / BigInt(2)) s = CURVE_ORDER - s;
-  return { r: toBeHex(r, 32), s: toBeHex(s, 32) };
+  return decodeKmsSecp256k1Signature(der, launchSafetyError);
 }
 
 export class KmsTransactionSigner {
@@ -70,22 +45,9 @@ export class KmsTransactionSigner {
       throw new LaunchSafetyError(
         'KMS key must be ECC_SECG_P256K1 SIGN_VERIFY'
       );
-    const jwk = createPublicKey({
-      key: Buffer.from(key.PublicKey),
-      format: 'der',
-      type: 'spki'
-    }).export({ format: 'jwk' });
-    if (!jwk.x || !jwk.y)
-      throw new LaunchSafetyError('KMS public key is invalid');
-    const publicKey = Buffer.concat([
-      Buffer.from([4]),
-      Buffer.from(jwk.x, 'base64url'),
-      Buffer.from(jwk.y, 'base64url')
-    ]);
-    if (
-      computeAddress(hexlify(publicKey)).toLowerCase() !==
-      this.address.toLowerCase()
-    )
+    const address = ethereumAddressOfSpki(key.PublicKey);
+    if (!address) throw new LaunchSafetyError('KMS public key is invalid');
+    if (address !== this.address.toLowerCase())
       throw new LaunchSafetyError(
         'KMS key does not match the configured signer'
       );
@@ -107,19 +69,17 @@ export class KmsTransactionSigner {
     );
     if (!result.Signature)
       throw new LaunchSafetyError('KMS returned no signature');
-    const { r, s } = decodeKmsSignature(result.Signature);
-    for (const yParity of [0, 1] as const) {
-      const signature = Signature.from({ r, s, yParity });
-      if (
-        recoverAddress(tx.unsignedHash, signature).toLowerCase() ===
-        this.address.toLowerCase()
-      ) {
-        tx.signature = signature;
-        return tx.serialized;
-      }
-    }
-    throw new LaunchSafetyError(
-      'KMS signature did not recover to the configured signer'
+    const signature = recoverKmsSignature(
+      result.Signature,
+      tx.unsignedHash,
+      this.address,
+      launchSafetyError
     );
+    if (!signature)
+      throw new LaunchSafetyError(
+        'KMS signature did not recover to the configured signer'
+      );
+    tx.signature = signature;
+    return tx.serialized;
   }
 }

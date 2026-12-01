@@ -2371,6 +2371,23 @@ Important API responsibilities:
   intact. The additive schema must be synchronized by `dbMigrationsLoop`
   before deploying `api`. See the device signing grants section of that
   document.
+- 6529.io's in-process bots (help6529, subs6529, 6529Deployer) sign their
+  drop writes through the same signed path with Ed25519 device keys held in
+  AWS KMS in a separate bots AWS account
+  (`src/api-serverless/src/device-signing/bot-device-kms-keys.ts`). Every
+  Lambda that posts as a bot assumes `WAVES_BOT_SIGNER_ROLE_ARN` there (STS,
+  15-minute sessions named after the function), reads one public signer
+  record per bot from SSM Parameter Store under
+  `WAVES_BOT_SIGNER_PARAMETER_PATH` (re-read every 10 minutes, so renewed
+  grants need no deploy), checks each record's wallet-signed grant and that
+  its KMS key (`GetPublicKey`) is the grant's device key, and signs event ids
+  with KMS `Sign` (`ED25519_SHA_512`, `RAW`), verifying each signature
+  locally. Any STS, SSM or KMS failure happens before the write, which then
+  runs unsigned with a warning. Without the two settings the legacy
+  `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
+  grants with `6529 run waves:bot-device-grant -- --kms-wallet-key ...` (the
+  bot's KMS wallet key signs; the record goes to SSM) and sign a bot's held
+  identity join with `6529 run waves:bot-identity-join`.
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while

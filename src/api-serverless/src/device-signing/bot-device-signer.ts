@@ -1,25 +1,12 @@
-import { KeyObject } from 'node:crypto';
 import { inspect } from 'node:util';
 import { AuthenticationContext } from '@/auth-context';
 import type { CreateOrUpdateDropModel } from '@/drops/create-or-update-drop.model';
-import type { DeviceGrantEntity } from '@/entities/IDeviceGrant';
 import type { IdentitiesDb } from '@/identities/identities.db';
 import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
 import { hasLoneSurrogate } from '@/strings';
-import {
-  computeAppDeviceGrantId,
-  findAppDeviceGrantProblem,
-  parseAppDeviceGrantMessage,
-  recoversToAppGrantWallet,
-  serializeAppDeviceGrantMessage
-} from './app-device-grant';
-import {
-  BOT_DEVICE_KEYS_SETTING,
-  ed25519PrivateKeyFromSeed,
-  ed25519PublicKeyOf,
-  signEventId
-} from './bot-device-grant';
+import { BotDeviceKey, BotDeviceKeySource, isRecord } from './bot-device-keys';
+import { EnvBotDeviceKeySource } from './bot-device-kms-keys';
 import {
   canonicalizeEventBody,
   computeDeviceEventId,
@@ -28,11 +15,7 @@ import {
   DEVICE_EVENT_KIND_VERSION,
   DeviceEventKind
 } from './device-event';
-import {
-  DEVICE_GRANT_KEY_TYPE,
-  formatGrantExpiryDateUtc,
-  serializeDeviceGrantScopes
-} from './device-grant-message';
+import { formatGrantExpiryDateUtc } from './device-grant-message';
 import type {
   DeviceSignatureEnvelope,
   DeviceSignedWritesService,
@@ -52,168 +35,26 @@ import type { DeviceSigningDb } from './device-signing.db';
 // then answers 503, and the delivery has to be sent again from GitHub's
 // delivery log once the bot can sign. A bot write inside a caller's
 // transaction is signed after the commit (CommittedDropSignatures).
+// The keys come from a BotDeviceKeySource: KMS keys in the bots' own AWS
+// account (WAVES_BOT_SIGNER_ROLE_ARN and WAVES_BOT_SIGNER_PARAMETER_PATH), or
+// the legacy WAVES_BOT_DEVICE_KEYS seeds (bot-device-keys.ts).
 
-const BOT_DEVICE_LABEL = '6529.io bot';
-// App grants are checked on Ethereum mainnet (device-grants.service.ts).
-const APP_GRANT_CHAIN_ID = 1;
+export {
+  BotDeviceKey,
+  parseBotDeviceKeys,
+  SeedKeySource
+} from './bot-device-keys';
+export type {
+  BotDeviceKeySource,
+  ParsedBotDeviceKeys
+} from './bot-device-keys';
+
 const RENEW_WARNING_MS = 30 * 24 * 60 * 60 * 1000;
 // Sequence numbers another process of the bot took first: sign again past
 // them (skipSequences), up to 254 numbers on.
 const MAX_SIGN_ATTEMPTS = 8;
 // verifyAndReserve's reason when the event id or (device key, seq) is taken.
 const SEQUENCE_TAKEN_REASON = 'event or sequence number was already used';
-const WALLET_SIGNATURE_PATTERN = /^0x([0-9a-f]{2})+$/;
-
-/**
- * A bot's usable device key. The private key stays inside `sign`: it is no
- * field of this object, so logging or serializing the object never shows it.
- */
-export class BotDeviceKey {
-  readonly sign: (eventId: string) => string;
-
-  constructor(
-    readonly profileId: string,
-    /** The grant as device_grants stores it. */
-    readonly grant: DeviceGrantEntity,
-    privateKey: KeyObject
-  ) {
-    this.sign = (eventId) => signEventId(privateKey, eventId);
-  }
-}
-
-export interface ParsedBotDeviceKeys {
-  readonly keys: ReadonlyMap<string, BotDeviceKey>;
-  /** Why entries were left out, without key material. */
-  readonly problems: readonly string[];
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/**
- * The setting as an object: JSON text (also JSON text inside a JSON string,
- * as a secret may hold it) or an object already.
- */
-function readSettingObject(
-  raw: unknown
-): Record<string, unknown> | null | string {
-  if (isRecord(raw)) {
-    return raw;
-  }
-  if (typeof raw !== 'string' || !raw.trim()) {
-    return null;
-  }
-  if (raw.trim() === '[object Object]') {
-    // A secret that holds an object, not a string, reaches the process so.
-    return `${BOT_DEVICE_KEYS_SETTING} reached the process as "[object Object]": store it in the secret as one JSON string`;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-    if (typeof parsed === 'string') {
-      parsed = JSON.parse(parsed);
-    }
-  } catch {
-    return `${BOT_DEVICE_KEYS_SETTING} is not JSON`;
-  }
-  return isRecord(parsed)
-    ? parsed
-    : `${BOT_DEVICE_KEYS_SETTING} is not an object of profile ids`;
-}
-
-/**
- * Reads WAVES_BOT_DEVICE_KEYS: a JSON object from bot profile id to
- * BotDeviceKeyEntry. An entry is used only when its grant is a signing-only
- * app grant for exactly its device key, signed by the grant wallet's own key.
- * Expiry is checked on every write, not here.
- */
-export function parseBotDeviceKeys(
-  raw: unknown,
-  nowMs: number
-): ParsedBotDeviceKeys {
-  const keys = new Map<string, BotDeviceKey>();
-  const parsed = readSettingObject(raw);
-  if (parsed === null) {
-    return { keys, problems: [] };
-  }
-  if (typeof parsed === 'string') {
-    return { keys, problems: [parsed] };
-  }
-  const problems: string[] = [];
-  for (const [profileId, entry] of Object.entries(parsed)) {
-    const read = readEntry(profileId, entry, nowMs);
-    if (typeof read === 'string') {
-      problems.push(`[PROFILE ${profileId}] ${read}`);
-    } else {
-      keys.set(profileId, read);
-    }
-  }
-  return { keys, problems };
-}
-
-function readEntry(
-  profileId: string,
-  entry: unknown,
-  nowMs: number
-): BotDeviceKey | string {
-  if (
-    !isRecord(entry) ||
-    typeof entry.device_seed !== 'string' ||
-    typeof entry.grant_message !== 'string' ||
-    typeof entry.grant_signature !== 'string'
-  ) {
-    return 'needs device_seed, grant_message and grant_signature';
-  }
-  let privateKey: KeyObject;
-  try {
-    privateKey = ed25519PrivateKeyFromSeed(entry.device_seed);
-  } catch {
-    return 'device_seed is not 0x and 64 lowercase hex digits';
-  }
-  const parsed = parseAppDeviceGrantMessage(entry.grant_message);
-  if (!parsed) {
-    return 'grant_message is not an app device grant';
-  }
-  const { grant, message } = parsed;
-  const problem = findAppDeviceGrantProblem(grant, 0);
-  if (problem) {
-    return `grant_message: ${problem}`;
-  }
-  if (grant.mls_device_key !== null) {
-    return 'the grant also grants an encrypted-messages key';
-  }
-  if (ed25519PublicKeyOf(privateKey) !== grant.device_key) {
-    return "device_seed is not the grant's device key";
-  }
-  const signature = entry.grant_signature.toLowerCase();
-  if (
-    !WALLET_SIGNATURE_PATTERN.test(signature) ||
-    !recoversToAppGrantWallet(message, signature)
-  ) {
-    return "grant_signature is not the grant wallet's own signature";
-  }
-  return new BotDeviceKey(
-    profileId,
-    {
-      id: computeAppDeviceGrantId(message),
-      wallet: grant.wallet,
-      key_type: DEVICE_GRANT_KEY_TYPE,
-      device_key: grant.device_key,
-      scopes: serializeDeviceGrantScopes(grant.scopes),
-      device_label: BOT_DEVICE_LABEL,
-      domain: grant.origin,
-      message: serializeAppDeviceGrantMessage(message),
-      wallet_signature: signature,
-      chain_id: APP_GRANT_CHAIN_ID,
-      issued_at: grant.issued_at * 1000,
-      expires_at: grant.expires_at * 1000,
-      created_at: nowMs,
-      revoked_at: null,
-      last_used_at: null
-    },
-    privateKey
-  );
-}
 
 function hasLoneSurrogateIn(value: unknown): boolean {
   if (typeof value === 'string') {
@@ -316,13 +157,8 @@ type SignedWrite<T> = (
   write: () => Promise<T>
 ) => Promise<T>;
 
-// The setting each signer last read. It holds the seeds, so it is kept off
-// the signer's own fields: logging or serializing a signer never shows it.
-const settingsRead = new WeakMap<BotDeviceSigner, unknown>();
-
 export class BotDeviceSigner {
   private readonly logger = Logger.get(this.constructor.name);
-  private parsedKeys: ReadonlyMap<string, BotDeviceKey> | null = null;
   private readonly warned = new Set<string>();
   private readonly storedGrants = new Map<string, Promise<boolean>>();
   private deps: Promise<BotDeviceSignerDeps> | null = null;
@@ -330,9 +166,8 @@ export class BotDeviceSigner {
 
   constructor(
     private readonly loadDeps: () => Promise<BotDeviceSignerDeps> = loadDefaultDeps,
-    /** WAVES_BOT_DEVICE_KEYS: JSON text, or an object. */
-    private readonly setting: () => unknown = () =>
-      process.env[BOT_DEVICE_KEYS_SETTING],
+    /** Where the keys come from: by default as the settings choose. */
+    private readonly keySource: BotDeviceKeySource = new EnvBotDeviceKeySource(),
     private readonly now: () => number = () => Date.now()
   ) {}
 
@@ -467,7 +302,14 @@ export class BotDeviceSigner {
       );
       return undefined;
     }
-    return this.envelope(key, { ...target, body: prepared.body });
+    try {
+      return await this.envelope(key, { ...target, body: prepared.body });
+    } catch (error) {
+      this.logger.warn(
+        `[BOT DROP WRITTEN UNSIGNED] [PROFILE ${key.profileId}] [GRANT ${key.grant.id}] [${(error as Error)?.message ?? error}]`
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -475,7 +317,7 @@ export class BotDeviceSigner {
    * (without reading the database) or when the lookup fails (logged).
    */
   async profileIdOfWallet(wallet: string): Promise<string | null> {
-    if (!this.keys().size) {
+    if (!(await this.keySource.keys()).size) {
       return null;
     }
     try {
@@ -537,7 +379,10 @@ export class BotDeviceSigner {
       let envelope: DeviceSignatureEnvelope | null = null;
       try {
         const { writes } = await this.dependencies();
-        envelope = this.envelope(key, { ...target, body: prepared.body });
+        envelope = await this.envelope(key, {
+          ...target,
+          body: prepared.body
+        });
         return await signedWrite(
           writes,
           envelope,
@@ -574,29 +419,18 @@ export class BotDeviceSigner {
   private async usableKey(
     botProfileId: string | null
   ): Promise<BotDeviceKey | null> {
-    const key = this.keyOf(botProfileId);
+    const key = await this.keyOf(botProfileId);
     return key && (await this.ensureGrantStored(key)) ? key : null;
   }
 
-  private keys(): ReadonlyMap<string, BotDeviceKey> {
-    const raw = this.setting();
-    if (!this.parsedKeys || settingsRead.get(this) !== raw) {
-      const { keys, problems } = parseBotDeviceKeys(raw, this.now());
-      for (const problem of problems) {
-        this.logger.error(`[BOT DEVICE KEY LEFT OUT] ${problem}`);
-      }
-      settingsRead.set(this, raw);
-      this.parsedKeys = keys;
-    }
-    return this.parsedKeys;
-  }
-
-  private keyOf(botProfileId: string | null): BotDeviceKey | null {
-    const keys = this.keys();
+  private async keyOf(
+    botProfileId: string | null
+  ): Promise<BotDeviceKey | null> {
+    const keys = await this.keySource.keys();
     if (!keys.size) {
       this.warnOnce(
         'none',
-        `[BOT DROPS UNSIGNED] [${BOT_DEVICE_KEYS_SETTING} has no keys] 6529.io's bots write drops without a device signature, so their drops don't reach the 6529 relays`
+        `[BOT DROPS UNSIGNED] [${this.keySource.label} has no keys] 6529.io's bots write drops without a device signature, so their drops don't reach the 6529 relays`
       );
       return null;
     }
@@ -604,7 +438,7 @@ export class BotDeviceSigner {
     if (!key) {
       this.warnOnce(
         `profile ${botProfileId}`,
-        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId ?? 'unknown'}] no device key in ${BOT_DEVICE_KEYS_SETTING}, so this bot's drops don't reach the 6529 relays`
+        `[BOT DROPS UNSIGNED] [PROFILE ${botProfileId ?? 'unknown'}] no device key in ${this.keySource.label}, so this bot's drops don't reach the 6529 relays`
       );
       return null;
     }
@@ -662,10 +496,15 @@ export class BotDeviceSigner {
     }
   }
 
-  private envelope(
+  /**
+   * The signed envelope of a write. Signing (a KMS call for a KMS key) may
+   * throw: callers call this before the write runs, so it then runs
+   * unsigned.
+   */
+  private async envelope(
     key: BotDeviceKey,
     target: SignedWriteTarget
-  ): DeviceSignatureEnvelope {
+  ): Promise<DeviceSignatureEnvelope> {
     const claimedTime = this.now();
     // As a browser picks it: never below the clock, never repeated here.
     this.lastSeq = Math.max(this.lastSeq + 1, claimedTime);
@@ -690,7 +529,7 @@ export class BotDeviceSigner {
       grant_id: key.grant.id,
       seq,
       claimed_time: claimedTime,
-      signature: key.sign(eventId)
+      signature: await key.sign(eventId)
     };
   }
 }

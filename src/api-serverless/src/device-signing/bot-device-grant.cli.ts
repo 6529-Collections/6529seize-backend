@@ -1,6 +1,13 @@
 import { createInterface } from 'node:readline';
 import { Wallet } from 'ethers';
 import {
+  kmsClient,
+  KmsPort,
+  kmsPortOf,
+  KmsWallet,
+  parseKmsKeyArn
+} from '@/kms/kms-keys';
+import {
   APP_DEVICE_GRANT_DOMAIN_V2,
   APP_DEVICE_GRANT_TYPES_V2,
   buildAppDeviceGrantMessage,
@@ -21,21 +28,46 @@ import {
   newEd25519Seed
 } from './bot-device-grant';
 import {
+  parseSsmParameterArn,
+  signBotDeviceGrantWithKms,
+  writeBotSignerRecord
+} from './bot-device-kms-grant';
+import { SsmPort, ssmClient, ssmPortOf } from './bot-device-kms-keys';
+import {
   DeviceGrantScope,
   formatGrantExpiryDateUtc,
   parseDeviceScopesParam
 } from './device-grant-message';
 
 const WALLET_KEY_ENV = 'BOT_WALLET_PRIVATE_KEY';
-const FLAGS = ['--profile-id', '--wallet', '--scopes', '--origin'];
+const FLAGS = [
+  '--profile-id',
+  '--wallet',
+  '--scopes',
+  '--origin',
+  '--kms-wallet-key',
+  '--kms-device-key',
+  '--write-parameter'
+];
 const PRIVATE_KEY_PATTERN = /^(0x)?[0-9a-fA-F]{64}$/;
 // Every failure with the wallet key says only this: the library's own
 // errors repeat the key.
 const KEY_REFUSED = `${WALLET_KEY_ENV} is not a private key (64 hex digits)`;
 
 const USAGE = `6529 run waves:bot-device-grant -- --profile-id <bot profile id> [--wallet <0x address>] [--scopes post,react] [--origin ${BOT_GRANT_ORIGIN}]
+6529 run waves:bot-device-grant -- --profile-id <bot profile id> --kms-wallet-key <KMS key ARN> --kms-device-key <KMS key ARN> [--write-parameter <SSM parameter ARN>] [--scopes post,react]
 
-Makes a new device key for one of 6529.io's bots and has the bot's wallet sign
+KMS keys (how production bots sign): the bot's wallet key (ECC_SECG_P256K1)
+signs the grant of its device key (ECC_NIST_EDWARDS25519), both in KMS; no
+key leaves KMS. Prints the wallet, device key, grant id and expiry, and the
+bot's signer record (all public) on standard output. With --write-parameter
+it also stores the record at that SSM parameter, whose name ends with the bot
+profile id (the path in WAVES_BOT_SIGNER_PARAMETER_PATH, then the id). AWS
+credentials come from the default chain: run it with AWS_PROFILE set to a
+role in the bots' account that may sign with the wallet key. Run it again to
+renew; it keeps the device key.
+
+Legacy seeds (WAVES_BOT_DEVICE_KEYS): makes a new device key for one of 6529.io's bots and has the bot's wallet sign
 its device grant (drops only, 180 days), offline. The wallet must be one of the
 bot profile's wallets and have its own key (not a contract wallet). Bots post
 and react; they never edit or delete, so those are the default scopes.
@@ -72,6 +104,10 @@ export interface BotDeviceGrantCliIo {
   readonly readLine: () => Promise<string>;
   readonly now: () => Date;
   readonly newSeed: () => string;
+  /** KMS in a region (default credential chain). */
+  readonly kms: (region: string) => KmsPort;
+  /** SSM in a region (default credential chain). */
+  readonly ssm: (region: string) => SsmPort;
 }
 
 interface CliOptions {
@@ -79,6 +115,9 @@ interface CliOptions {
   readonly wallet: string | null;
   readonly scopes: readonly DeviceGrantScope[];
   readonly origin: string;
+  readonly kmsWalletKey: string | null;
+  readonly kmsDeviceKey: string | null;
+  readonly writeParameter: string | null;
 }
 
 function parseArgs(args: readonly string[]): CliOptions {
@@ -114,8 +153,83 @@ function parseArgs(args: readonly string[]): CliOptions {
     profileId,
     wallet: values.get('--wallet')?.toLowerCase() ?? null,
     scopes,
-    origin: values.get('--origin') ?? BOT_GRANT_ORIGIN
+    origin: values.get('--origin') ?? BOT_GRANT_ORIGIN,
+    kmsWalletKey: values.get('--kms-wallet-key') ?? null,
+    kmsDeviceKey: values.get('--kms-device-key') ?? null,
+    writeParameter: values.get('--write-parameter') ?? null
   };
+}
+
+/** KMS mode: both keys in KMS, nothing secret in this process. */
+async function kmsMain(
+  options: CliOptions,
+  io: BotDeviceGrantCliIo
+): Promise<void> {
+  if (io.env[WALLET_KEY_ENV]) {
+    throw new Error(
+      `${WALLET_KEY_ENV} is not used with --kms-wallet-key; unset it`
+    );
+  }
+  const walletArn = parseKmsKeyArn(options.kmsWalletKey ?? '');
+  const deviceArn = parseKmsKeyArn(options.kmsDeviceKey ?? '');
+  if (!walletArn || !deviceArn) {
+    throw new Error(
+      '--kms-wallet-key and --kms-device-key are both KMS key (or alias) ARNs'
+    );
+  }
+  const parameter = options.writeParameter
+    ? parseSsmParameterArn(options.writeParameter)
+    : null;
+  if (options.writeParameter) {
+    if (!parameter) {
+      throw new Error(
+        '--write-parameter is an SSM parameter ARN (arn:aws:ssm:<region>:<account>:parameter/<path>/<profile id>)'
+      );
+    }
+    if (!parameter.name.endsWith(`/${options.profileId}`)) {
+      throw new Error(
+        "--write-parameter's name must end with /<the bot profile id>: the backend reads the bot from it"
+      );
+    }
+  }
+  const wallet = new KmsWallet(io.kms(walletArn.region), walletArn.arn);
+  const address = await wallet.address();
+  if (options.wallet !== null && options.wallet !== address) {
+    throw new Error(
+      `--kms-wallet-key is the key of ${address}, not of --wallet`
+    );
+  }
+  const made = await signBotDeviceGrantWithKms({
+    wallet,
+    deviceKms: io.kms(deviceArn.region),
+    deviceKeyArn: deviceArn.arn,
+    issuedAt: io.now(),
+    scopes: options.scopes,
+    origin: options.origin
+  });
+  io.info(
+    [
+      `Bot profile ${options.profileId}`,
+      `Wallet ${made.wallet}`,
+      `Device key ${made.grant.device_key}`,
+      `Grant ${made.grantId} (${made.grant.scopes.join(', ')})`,
+      `Expires ${formatGrantExpiryDateUtc(made.grant.expires_at)}`,
+      ''
+    ].join('\n')
+  );
+  if (parameter) {
+    await writeBotSignerRecord(
+      io.ssm(parameter.region),
+      parameter.name,
+      made.record
+    );
+    io.info(`Stored the signer record at ${parameter.name}\n`);
+  } else {
+    io.info(
+      'The signer record (public) is below; store it with --write-parameter, or at <WAVES_BOT_SIGNER_PARAMETER_PATH>/<bot profile id>:\n'
+    );
+  }
+  io.out(`${JSON.stringify(made.record)}\n`);
 }
 
 export async function main(
@@ -127,6 +241,10 @@ export async function main(
     return;
   }
   const options = parseArgs(args);
+  if (options.kmsWalletKey || options.kmsDeviceKey || options.writeParameter) {
+    await kmsMain(options, io);
+    return;
+  }
   const walletKey = io.env[WALLET_KEY_ENV];
   const signer = walletKey ? walletOfKey(walletKey) : null;
   const wallet = options.wallet ?? signer?.address.toLowerCase() ?? '';
@@ -214,7 +332,9 @@ function defaultIo(): BotDeviceGrantCliIo {
         lines.once('close', () => resolve(''));
       }),
     now: () => new Date(),
-    newSeed: newEd25519Seed
+    newSeed: newEd25519Seed,
+    kms: (region) => kmsPortOf(kmsClient(region)),
+    ssm: (region) => ssmPortOf(ssmClient(region))
   };
 }
 

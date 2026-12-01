@@ -19,11 +19,17 @@ import {
 
 // Device keys of 6529.io's own bots. A bot signs its drop writes with an
 // Ed25519 device key under an app device grant (EIP-712, signing only) that
-// the bot's wallet signed once, offline, with `6529 run waves:bot-device-grant`.
-// Its drops then verify like any author's and reach the 6529 relays. The
-// backend holds the device key and the signed grant, never the wallet key.
+// the bot's wallet signed with `6529 run waves:bot-device-grant`. Its drops
+// then verify like any author's and reach the 6529 relays. In production both
+// keys are held in AWS KMS in the bots' account (bot-device-kms-keys.ts) and
+// the backend holds neither; the legacy seed path below has the backend hold
+// the device key (never the wallet key).
 
-/** The setting that holds the bots' keys (env or the lambdas secret). */
+/**
+ * The legacy setting that holds the bots' device seeds (env or the lambdas
+ * secret), for local development; ignored when the KMS signer settings are
+ * set.
+ */
 export const BOT_DEVICE_KEYS_SETTING = 'WAVES_BOT_DEVICE_KEYS';
 
 /**

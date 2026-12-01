@@ -1,0 +1,550 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { inspect } from 'node:util';
+import { Wallet } from 'ethers';
+import { Logger } from '@/logging';
+import {
+  signingBot,
+  TEST_BOT_DEVICE_KEY,
+  TEST_BOT_DEVICE_SEED,
+  TEST_NOW,
+  testBotDeviceKeyEntry
+} from '@/tests/fixtures/bot-device-signing.fixture';
+import {
+  FakeBotAws,
+  TEST_BOTS_ACCOUNT,
+  TEST_DEVICE_KEY_ARN,
+  TEST_SESSION_SECRET,
+  TEST_SIGNER_PATH,
+  TEST_SIGNER_PATH_ARN,
+  TEST_SIGNER_ROLE_ARN
+} from '@/tests/fixtures/bot-kms.fixture';
+import { BotDeviceKeyEntry } from './bot-device-grant';
+import {
+  BotSignerConfig,
+  BotSignerRecord,
+  EnvBotDeviceKeySource,
+  KmsKeySource,
+  parseBotSignerConfig,
+  roleSessionNameOf
+} from './bot-device-kms-keys';
+import { DeviceEventKind, verifyEd25519EventSignature } from './device-event';
+
+const BOT = 'bot-profile';
+const WAVE_ID = '4a1e0e2c-7a7d-4b38-9c0b-2f1d6d1c9a10';
+const OTHER_DEVICE_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/99999999-1111-4222-8333-944455556666`;
+
+function config(): BotSignerConfig {
+  const parsed = parseBotSignerConfig(
+    TEST_SIGNER_ROLE_ARN,
+    TEST_SIGNER_PATH_ARN,
+    'helpBotReplyLoop'
+  );
+  if (typeof parsed === 'string') throw new Error(parsed);
+  return parsed;
+}
+
+function recordOf(
+  entry: BotDeviceKeyEntry,
+  deviceKeyArn = TEST_DEVICE_KEY_ARN
+): string {
+  const record: BotSignerRecord = {
+    device_key_arn: deviceKeyArn,
+    grant_message: entry.grant_message,
+    grant_signature: entry.grant_signature
+  };
+  return JSON.stringify(record);
+}
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('KMS bot device keys', () => {
+  let logSpies: jest.SpyInstance[];
+  let entry: BotDeviceKeyEntry;
+
+  beforeAll(async () => {
+    entry = await testBotDeviceKeyEntry();
+  });
+
+  beforeEach(() => {
+    logSpies = (['info', 'warn', 'error', 'debug'] as const).map((level) =>
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined)
+    );
+  });
+
+  afterEach(() => {
+    const logged = logSpies
+      .flatMap((spy) => spy.mock.calls.flat())
+      .map((arg) => (typeof arg === 'string' ? arg : inspect(arg)))
+      .join('\n');
+    // No key material and no credentials ever reach a log line.
+    expect(logged).not.toContain(TEST_BOT_DEVICE_SEED.slice(2));
+    expect(logged).not.toContain(TEST_SESSION_SECRET);
+    jest.restoreAllMocks();
+  });
+
+  const logged = (level: 1 | 2) => logSpies[level].mock.calls.flat().join('\n');
+  const write = (id = 'new-drop') => jest.fn().mockResolvedValue({ id });
+
+  function kmsBot(now: () => number = () => TEST_NOW) {
+    const aws = FakeBotAws.withTestKeys(now);
+    aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+    const source = new KmsKeySource(config(), aws, now);
+    return { aws, source };
+  }
+
+  describe('settings', () => {
+    it('reads the role, region, account and path from the two ARNs', () => {
+      expect(config()).toEqual({
+        roleArn: TEST_SIGNER_ROLE_ARN,
+        roleSessionName: 'helpBotReplyLoop',
+        partition: 'aws',
+        region: 'us-east-1',
+        account: TEST_BOTS_ACCOUNT,
+        path: TEST_SIGNER_PATH
+      });
+      const trailing = parseBotSignerConfig(
+        TEST_SIGNER_ROLE_ARN,
+        `${TEST_SIGNER_PATH_ARN}/`,
+        undefined
+      );
+      expect(trailing).toMatchObject({
+        path: TEST_SIGNER_PATH,
+        roleSessionName: '6529-backend'
+      });
+    });
+
+    it.each([
+      [
+        'a role that is no ARN',
+        'bots-device-signer',
+        TEST_SIGNER_PATH_ARN,
+        /not an IAM role ARN/
+      ],
+      [
+        'a path that is no ARN',
+        TEST_SIGNER_ROLE_ARN,
+        TEST_SIGNER_PATH,
+        /not an SSM parameter ARN/
+      ],
+      [
+        'two accounts',
+        TEST_SIGNER_ROLE_ARN.replace(TEST_BOTS_ACCOUNT, '444455556666'),
+        TEST_SIGNER_PATH_ARN,
+        /not of the same account/
+      ]
+    ])('refuses %s', (_name, role, path, problem) => {
+      expect(parseBotSignerConfig(role, path, 'fn')).toMatch(problem);
+    });
+
+    it('names the role session after the function, in the characters STS takes', () => {
+      expect(roleSessionNameOf('seizeAPI')).toBe('seizeAPI');
+      expect(roleSessionNameOf('my function/v2:prod')).toBe(
+        'my-function-v2-prod'
+      );
+      expect(roleSessionNameOf('x'.repeat(80))).toHaveLength(64);
+      expect(roleSessionNameOf(undefined)).toBe('6529-backend');
+      expect(roleSessionNameOf(' ')).toBe('6529-backend');
+    });
+  });
+
+  describe('signing', () => {
+    it('signs a bot drop with KMS, over the real signed write path', async () => {
+      const { aws, source } = kmsBot();
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      const created = write();
+
+      await expect(
+        signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: { wave_id: WAVE_ID } },
+          created,
+          {}
+        )
+      ).resolves.toEqual({ id: 'new-drop' });
+
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(store.events).toHaveLength(1);
+      const [event] = store.events;
+      expect(event).toMatchObject({
+        drop_id: 'new-drop',
+        profile_id: BOT,
+        device_key: TEST_BOT_DEVICE_KEY
+      });
+      expect(
+        verifyEd25519EventSignature({
+          deviceKey: TEST_BOT_DEVICE_KEY,
+          eventId: event.id,
+          signature: event.signature
+        })
+      ).toBe(true);
+      expect(store.authorSignatures.get('new-drop')).toBe(event.id);
+
+      const [assumed] = aws.callsOf('assumeRole');
+      expect(assumed.input).toEqual({
+        RoleArn: TEST_SIGNER_ROLE_ARN,
+        RoleSessionName: 'helpBotReplyLoop',
+        DurationSeconds: 900
+      });
+      expect(aws.callsOf('getParametersByPath')[0].input).toMatchObject({
+        Path: TEST_SIGNER_PATH,
+        Recursive: false,
+        WithDecryption: false
+      });
+      const [signed] = aws.callsOf('sign');
+      expect(signed.input).toMatchObject({
+        KeyId: TEST_DEVICE_KEY_ARN,
+        MessageType: 'RAW',
+        SigningAlgorithm: 'ED25519_SHA_512'
+      });
+      expect(
+        Buffer.from(signed.input.Message as Uint8Array).toString('hex')
+      ).toBe(event.id.slice(2));
+      // Every bots-account call uses the assumed role's credentials.
+      for (const call of aws.calls.filter((it) => it.service !== 'sts')) {
+        expect(call.credentials?.secretAccessKey).toBe(TEST_SESSION_SECRET);
+        expect(call.region).toBe('us-east-1');
+      }
+      // The role's credentials are no field anyone can print.
+      for (const shown of [
+        inspect(source, { depth: 10, showHidden: true }),
+        JSON.stringify(source),
+        inspect(signer, { depth: 10 })
+      ]) {
+        expect(shown).not.toContain(TEST_SESSION_SECRET);
+      }
+    });
+
+    it('reads each public key once per process', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      await source.keys();
+      now += 11 * 60_000;
+      await source.keys();
+      await flush();
+      expect(aws.callsOf('getParametersByPath')).toHaveLength(2);
+      expect(aws.callsOf('getPublicKey')).toHaveLength(1);
+    });
+
+    it('writes unsigned, with a warning, when KMS fails to sign', async () => {
+      const { aws, source } = kmsBot();
+      aws.failing.add('sign');
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      const created = write();
+
+      await expect(
+        signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: {} },
+          created,
+          {}
+        )
+      ).resolves.toEqual({ id: 'new-drop' });
+
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(store.events).toHaveLength(0);
+      expect(logged(1)).toContain('[BOT DROP WRITTEN UNSIGNED]');
+      expect(logged(1)).toContain('sign is unavailable');
+      await expect(
+        signer.envelopeFor(BOT, {
+          kind: DeviceEventKind.POST,
+          waveId: WAVE_ID,
+          refs: [],
+          body: {}
+        })
+      ).resolves.toBeUndefined();
+    });
+
+    it('refuses a KMS signature that does not verify with the device key', async () => {
+      const { aws, source } = kmsBot();
+      const keys = await source.keys();
+      // The key behind the ARN changes after its public key was checked.
+      aws.keys.set(TEST_DEVICE_KEY_ARN, {
+        kind: 'ed25519',
+        privateKey: generateKeyPairSync('ed25519').privateKey
+      });
+      await expect(keys.get(BOT)!.sign(`0x${'ab'.repeat(32)}`)).rejects.toThrow(
+        'does not verify'
+      );
+    });
+
+    it('writes unsigned when the role cannot be assumed, and keeps trying', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.failing.add('assumeRole');
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      const created = write();
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        created,
+        {}
+      );
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(store.events).toHaveLength(0);
+      expect(logged(1)).toContain('[BOT SIGNER RECORDS NOT READ]');
+      expect(logged(1)).toContain('[BOT DROPS UNSIGNED]');
+
+      aws.failing.delete('assumeRole');
+      now += 61_000;
+      await source.keys();
+      await flush();
+      expect((await source.keys()).get(BOT)).toBeDefined();
+    });
+
+    it('assumes the role again before its credentials expire', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.sessionMs = 5 * 60_000;
+      const key = (await source.keys()).get(BOT)!;
+      await key.sign(`0x${'01'.repeat(32)}`);
+      expect(aws.callsOf('assumeRole')).toHaveLength(1);
+      now += 3 * 60_000;
+      await key.sign(`0x${'02'.repeat(32)}`);
+      expect(aws.callsOf('assumeRole')).toHaveLength(2);
+    });
+  });
+
+  describe('records left out', () => {
+    async function leftOut(
+      setUp: (aws: FakeBotAws) => void | Promise<void>
+    ): Promise<string> {
+      const { aws, source } = kmsBot();
+      await setUp(aws);
+      const keys = await source.keys();
+      expect(keys.size).toBe(0);
+      expect(aws.callsOf('sign')).toHaveLength(0);
+      return logged(2);
+    }
+
+    it('leaves out a KMS key that is not the grant device key', async () => {
+      const problems = await leftOut((aws) => {
+        aws.keys.set(OTHER_DEVICE_KEY_ARN, {
+          kind: 'ed25519',
+          privateKey: generateKeyPairSync('ed25519').privateKey
+        });
+        aws.parameters.set(
+          `${TEST_SIGNER_PATH}/${BOT}`,
+          recordOf(entry, OTHER_DEVICE_KEY_ARN)
+        );
+      });
+      expect(problems).toContain(
+        `[BOT DEVICE KEY LEFT OUT] [PROFILE ${BOT}] device_key_arn is not the grant's device key`
+      );
+    });
+
+    it('leaves out a key of another key spec or usage', async () => {
+      const problems = await leftOut((aws) => {
+        aws.keys.set(TEST_DEVICE_KEY_ARN, {
+          kind: 'ed25519',
+          privateKey: generateKeyPairSync('ed25519').privateKey,
+          keySpec: 'ECC_NIST_P256'
+        });
+      });
+      expect(problems).toContain(
+        `[PROFILE ${BOT}] the device key is not an ECC_NIST_EDWARDS25519 SIGN_VERIFY key`
+      );
+      // A key of the wrong kind is refused, not retried as a failed read.
+      expect(problems).not.toContain('could not be read');
+      const usage = await leftOut((aws) => {
+        aws.keys.set(TEST_DEVICE_KEY_ARN, {
+          kind: 'ed25519',
+          privateKey: generateKeyPairSync('ed25519').privateKey,
+          keyUsage: 'ENCRYPT_DECRYPT'
+        });
+      });
+      expect(usage).toContain('SIGN_VERIFY');
+    });
+
+    it('leaves out a grant another wallet signed', async () => {
+      const other = await testBotDeviceKeyEntry({
+        walletKey: Wallet.createRandom().privateKey
+      });
+      const problems = await leftOut((aws) => {
+        aws.parameters.set(
+          `${TEST_SIGNER_PATH}/${BOT}`,
+          recordOf({ ...entry, grant_signature: other.grant_signature })
+        );
+      });
+      expect(problems).toContain(
+        "grant_signature is not the grant wallet's own signature"
+      );
+    });
+
+    it.each([
+      ['not JSON', '{', /needs device_key_arn/],
+      [
+        'a seed entry',
+        JSON.stringify({ device_seed: '0x00' }),
+        /needs device_key_arn/
+      ],
+      [
+        'a key of another account',
+        'other-account',
+        /not a KMS key ARN of the signer role's account/
+      ]
+    ])('leaves out a record that is %s', async (_name, value, problem) => {
+      const problems = await leftOut((aws) => {
+        aws.parameters.set(
+          `${TEST_SIGNER_PATH}/${BOT}`,
+          value === 'other-account'
+            ? recordOf(
+                entry,
+                TEST_DEVICE_KEY_ARN.replace(TEST_BOTS_ACCOUNT, '444455556666')
+              )
+            : value
+        );
+      });
+      expect(problems).toMatch(problem);
+    });
+
+    it('logs a refused record once, and tries a key KMS could not read again soon', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.failing.add('getPublicKey');
+      expect((await source.keys()).size).toBe(0);
+      expect(logged(2)).toContain('could not be read');
+      aws.failing.delete('getPublicKey');
+      now += 61_000;
+      await source.keys();
+      await flush();
+      expect((await source.keys()).get(BOT)).toBeDefined();
+      expect(logged(2).match(/BOT DEVICE KEY LEFT OUT/g)).toHaveLength(1);
+    });
+  });
+
+  describe('refresh', () => {
+    it('picks up a renewed grant after 10 minutes, and keeps the last good keys when a read fails', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      const first = (await source.keys()).get(BOT)!;
+
+      const renewed = await testBotDeviceKeyEntry({
+        issuedAt: new Date(TEST_NOW + 60_000)
+      });
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(renewed));
+      now += 5 * 60_000;
+      expect((await source.keys()).get(BOT)!.grant.id).toBe(first.grant.id);
+
+      now += 6 * 60_000;
+      // The keys at hand while the read runs.
+      expect((await source.keys()).get(BOT)!.grant.id).toBe(first.grant.id);
+      await flush();
+      const second = (await source.keys()).get(BOT)!;
+      expect(second.grant.id).not.toBe(first.grant.id);
+
+      aws.failing.add('getParametersByPath');
+      now += 11 * 60_000;
+      await source.keys();
+      await flush();
+      expect((await source.keys()).get(BOT)!.grant.id).toBe(second.grant.id);
+      expect(logged(1)).toContain(
+        `[BOT SIGNER RECORDS NOT READ] ${TEST_SIGNER_PATH}: ServiceUnavailableException: getParametersByPath is unavailable; kept the 1 keys read before`
+      );
+    });
+
+    it('reads every page of records', async () => {
+      const { aws, source } = kmsBot();
+      for (let i = 0; i < 12; i++) {
+        aws.parameters.set(`${TEST_SIGNER_PATH}/bot-${i}`, recordOf(entry));
+      }
+      const keys = await source.keys();
+      expect(keys.size).toBe(13);
+      expect(aws.callsOf('getParametersByPath')).toHaveLength(2);
+    });
+  });
+
+  describe('which source the settings choose', () => {
+    async function seedSetting() {
+      return JSON.stringify({ [BOT]: entry });
+    }
+
+    it('uses the seeds when the signer settings are absent', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      const source = new EnvBotDeviceKeySource(
+        { WAVES_BOT_DEVICE_KEYS: await seedSetting() },
+        () => aws,
+        () => TEST_NOW
+      );
+      expect((await source.keys()).get(BOT)).toBeDefined();
+      expect(source.label).toBe('WAVES_BOT_DEVICE_KEYS');
+      expect(aws.calls).toHaveLength(0);
+    });
+
+    it.each([
+      ['only the role', { WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN }],
+      [
+        'only the path',
+        { WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN }
+      ],
+      [
+        'a path that is no ARN',
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH
+        }
+      ]
+    ])('logs an error once and uses the seeds with %s', async (_name, env) => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      const source = new EnvBotDeviceKeySource(
+        { ...env, WAVES_BOT_DEVICE_KEYS: await seedSetting() },
+        () => aws,
+        () => TEST_NOW
+      );
+      for (let i = 0; i < 2; i++) {
+        expect((await source.keys()).get(BOT)).toBeDefined();
+      }
+      expect(aws.calls).toHaveLength(0);
+      expect(logged(2).match(/BOT SIGNER SETTINGS UNUSABLE/g)).toHaveLength(1);
+    });
+
+    it('signs with KMS when both are set, and says once that the seeds are ignored', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+      const source = new EnvBotDeviceKeySource(
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_DEVICE_KEYS: await seedSetting(),
+          AWS_LAMBDA_FUNCTION_NAME: 'seizeAPI'
+        },
+        () => aws,
+        () => TEST_NOW
+      );
+      for (let i = 0; i < 2; i++) {
+        await source.keys();
+      }
+      const key = (await source.keys()).get(BOT)!;
+      expect(source.label).toBe('the bot signer records');
+      await key.sign(`0x${'cd'.repeat(32)}`);
+      expect(aws.callsOf('sign')).toHaveLength(1);
+      expect(aws.callsOf('assumeRole')[0].input.RoleSessionName).toBe(
+        'seizeAPI'
+      );
+      expect(logged(1).match(/BOT DEVICE KEYS IGNORED/g)).toHaveLength(1);
+    });
+
+    it('never shows the seed setting or credentials when printed', async () => {
+      const source = new EnvBotDeviceKeySource(
+        { WAVES_BOT_DEVICE_KEYS: await seedSetting() },
+        () => FakeBotAws.withTestKeys(),
+        () => TEST_NOW
+      );
+      await source.keys();
+      for (const shown of [
+        inspect(source, { depth: 10, showHidden: true }),
+        JSON.stringify(source)
+      ]) {
+        expect(shown).not.toContain(TEST_BOT_DEVICE_SEED.slice(2));
+      }
+    });
+  });
+});
