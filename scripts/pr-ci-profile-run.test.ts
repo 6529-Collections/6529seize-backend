@@ -91,7 +91,14 @@ it.each([0, 7])(
   (code) => {
     const result = spawnSync(
       process.execPath,
-      [runner, '--', process.execPath, '-e', `process.exit(${code})`],
+      [
+        runner,
+        '--',
+        process.execPath,
+        '-e',
+        'process.exit(Number(process.argv[1]))',
+        String(code)
+      ],
       {
         env: { ...process.env, PR_CI_PROFILE_DIR: directory },
         encoding: 'utf8'
@@ -160,10 +167,21 @@ it('replaces stale resource samples when an output directory is reused', () => {
 
 it('forwards cancellation and remains nonzero when the child exits cleanly after cleanup', async () => {
   const receipt = path.join(directory, 'terminated');
-  const code = `process.on('SIGTERM', () => { require('node:fs').writeFileSync(${JSON.stringify(receipt)}, 'cleaned'); process.exit(0); }); process.stdout.write('ready'); setInterval(() => {}, 1000);`;
+  // The grandchild must receive SIGTERM through the process group too.
+  // All fixture data is passed as arguments; the JavaScript stays constant.
+  const code = `
+    const { spawn } = require('node:child_process');
+    const worker = spawn(process.execPath, ['-e',
+      "process.on('SIGTERM', () => { require('node:fs').writeFileSync(process.argv[1], 'cleaned'); process.exit(0); }); process.stdout.write('ready'); setInterval(() => {}, 1000);",
+      process.argv[1]
+    ], { stdio: ['ignore', 'pipe', 'inherit'] });
+    process.on('SIGTERM', () => {});
+    worker.once('close', () => process.exit(0));
+    worker.stdout.once('data', () => process.stdout.write('ready'));
+  `;
   const child = spawn(
     process.execPath,
-    [runner, '--', process.execPath, '-e', code],
+    [runner, '--', process.execPath, '-e', code, receipt],
     {
       env: { ...process.env, PR_CI_PROFILE_DIR: directory },
       stdio: ['ignore', 'pipe', 'pipe']
@@ -189,6 +207,11 @@ it('forwards cancellation and remains nonzero when the child exits cleanly after
         readFileSync(path.join(directory, 'runner-summary.json'), 'utf8')
       ).result.interruptedBy
     ).toBe('SIGTERM');
+    expect(
+      JSON.parse(
+        readFileSync(path.join(directory, 'runner-summary.json'), 'utf8')
+      ).result.code
+    ).toBe(0);
   } finally {
     child.kill('SIGKILL');
   }

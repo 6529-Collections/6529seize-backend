@@ -82,7 +82,8 @@ export function describeWithSeed(
         sqlExecutor.executeNativeQueriesInTransaction(async (tx) => {
           for (const { table, rows } of seedArr) {
             for (const row of rows) {
-              await executeNativeQuery(
+              // Preserve fixture order on the single transaction connection.
+              await /* NOSONAR -- Required seed order. */ executeNativeQuery(
                 tx.connection,
                 buildInsertSql(table, row)
               );

@@ -47,6 +47,7 @@ module.exports = class CiProfilingEnvironment extends TestEnvironment {
 
   handleTestEvent(event) {
     if (!this.directory) return;
+    // Jest runs hooks serially per suite; concurrent bodies have distinct test objects.
     if (event.name === 'hook_start' || event.name === 'test_fn_start') {
       this.starts.set(event.hook ?? event.test, monotonicNow());
     } else if (
