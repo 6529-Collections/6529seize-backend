@@ -1350,11 +1350,12 @@ existing lookup contract.
 `NFT_INDEXER_RPC` remains the independently configured external-indexing/NFT-link
 capacity boundary. The unused API-root AWS Managed Blockchain `/rpc` proxy,
 including `/rpc/test` and all sub-paths, has been removed; requests fall through
-to the normal 404 response. The separate `rpc1.6529.io` API Gateway and `rpcProxy`
-Lambda continue to serve app-wallet fallback and mainnet tracing traffic to the
-same managed Ethereum node. Neither that Lambda nor the node is removed by this
-API retirement. The bulk indexer and tracing exceptions are not controlled by
-`ETHEREUM_RPC_URL`.
+to the normal 404 response. The separate `rpc1.6529.io` endpoint, still used for
+app-wallet fallback and mainnet tracing, is not deployed from this repository
+and was not changed by this API retirement. The `rpcProxy` Lambda is not in this
+repository's deploy catalog and is no longer in the production monitoring
+inventory; see [operational monitoring](../ops/monitoring/README.md). The bulk
+indexer and tracing exceptions are not controlled by `ETHEREUM_RPC_URL`.
 See the [implementation and rollout record](ethereum-rpc-provider-portability.md)
 and the historical [foundation record](../ops/workstreams/ethereum-rpc-foundation/README.md).
 Configuration is loaded once by warm services; redeploy/restart affected services
