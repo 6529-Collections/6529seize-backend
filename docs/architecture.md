@@ -289,12 +289,10 @@ WebP from the file's own bytes, always strips identifying metadata with the
 lossless module in `src/media/metadata-strip/` (IPFS pins are permanent, so this
 ignores `DROP_MEDIA_SANITIZE_IMAGES`), and pins it with the shared IPFS uploader as a
 single unwrapped file (the configured `IPFS_API_UPLOAD_PATH` without
-`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }`; the caller then
-saves that URL through the existing `POST /profiles` validation. The legacy
-profile editor uploads through this route. Deploy `api` before the
-frontend that calls it. No new service, database schema, or migration is
-required. The API bundle has no image decoder, so the strip is verified
-structurally (same size and orientation, byte-identical
+`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }` for legacy
+clients to save through `POST /profiles` in environments where database-backed
+profile editing is enabled. The API bundle has no image decoder, so the strip
+is verified structurally (same size and orientation, byte-identical
 image data and ICC, no removed blocks left) and an image that cannot be stripped
 that way is rejected with a 400 instead of being pinned. JPEG HDR gain maps are
 kept under the same structural checks (byte-identical gain map image data, MPF
@@ -303,8 +301,8 @@ is dropped and the SDR image is pinned.
 
 From identity switch-on, the web app saves the picture URL in the signed 6529
 Network profile document. The shared identity freeze guard rejects legacy
-profile writes, including requests to the retired `POST /profiles/{identity}/pfp`
-URL.
+profile writes, including the legacy IPFS upload and requests to the retired
+`POST /profiles/{identity}/pfp` URL.
 
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
