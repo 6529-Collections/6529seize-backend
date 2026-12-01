@@ -2,7 +2,7 @@ import { addRememe, fetchTransactions } from '@/db-api';
 import { MEMES_CONTRACT } from '@/constants';
 import { ApiTransaction } from '@/api/generated/models/ApiTransaction';
 import { redisCompareAndSetJson, redisGet } from '@/redis';
-import { sqlExecutor } from '@/sql-executor';
+import { setSqlExecutor, sqlExecutor } from '@/sql-executor';
 
 jest.mock('@/redis', () => ({
   redisCompareAndSetJson: jest.fn(),
@@ -15,6 +15,29 @@ const redisCompareAndSetJsonMock = jest.mocked(redisCompareAndSetJson);
 describe('addRememe', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('writes a token named more than once in one submission once', async () => {
+    const original = sqlExecutor;
+    const execute = jest.fn().mockResolvedValue([]);
+    setSqlExecutor({ execute } as unknown as typeof sqlExecutor);
+    try {
+      const token = { tokenId: '1', raw: { metadata: {} } };
+
+      await addRememe('0xsubmitter', {
+        contract: { address: '0xcontract' },
+        references: [1],
+        nfts: [token, { tokenId: '2' }, token, { ...token }]
+      });
+
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(execute.mock.calls.map(([, params]) => params.token_id)).toEqual([
+        '1',
+        '2'
+      ]);
+    } finally {
+      setSqlExecutor(original);
+    }
   });
 
   it('persists rememes when optional Alchemy metadata is missing', async () => {
