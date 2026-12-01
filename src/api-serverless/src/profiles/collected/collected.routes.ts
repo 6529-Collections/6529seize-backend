@@ -4,18 +4,17 @@ import { ApiResponse } from '../../api-response';
 import {
   DEFAULT_MAX_SIZE,
   DEFAULT_PAGE_SIZE,
-  Page,
   PageSortDirection
 } from '../../page-request';
 import {
   CardSeizedStatus,
-  CollectedCard,
   CollectedQuery,
   CollectionType
 } from './collected.types';
 import { collectedService } from './collected.service';
 import * as Joi from 'joi';
 import { getValidatedByJoiOrThrow } from '../../validation';
+import type { ApiCollectedCardsPage } from '@/api/generated/models/ApiCollectedCardsPage';
 
 const router = asyncRouter({
   mergeParams: true
@@ -33,7 +32,7 @@ router.get(
       Omit<CollectedQuery, 'identity'>,
       any
     >,
-    res: Response<ApiResponse<Page<CollectedCard>>>
+    res: Response<ApiResponse<ApiCollectedCardsPage>>
   ) {
     const query = getValidatedByJoiOrThrow(
       {

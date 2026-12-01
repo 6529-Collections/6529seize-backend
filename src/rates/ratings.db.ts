@@ -478,41 +478,6 @@ from general_stats
     );
   }
 
-  async getRatingsForMatterAndCategoryOnProfileWithRatersInfo(param: {
-    matter_target_id: string;
-    matter_category: string;
-    matter: RateMatter;
-  }): Promise<RatingWithProfileInfo[]> {
-    return this.db.execute(
-      `
-          with grouped_rates as (select r.rater_profile_id as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
-                                 from ${RATINGS_TABLE} r
-                                 where r.matter_target_id = :matter_target_id
-                                   and r.matter = :matter
-                                   and r.matter_category = :matter_category
-                                   and r.rating <> 0
-                                 group by 1),
-               rater_cic_ratings as (select matter_target_id as profile_id, sum(rating) as cic
-                                     from ${RATINGS_TABLE}
-                                     where matter = 'CIC'
-                                       and rating <> 0
-                                     group by 1)
-          select
-              i.profile_id as profile_id,
-              i.handle                           as handle,
-              i.tdh      as tdh,
-              r.rating,
-              r.last_modified,
-              coalesce(rater_cic_ratings.cic, 0) as cic
-          from grouped_rates r
-                   join ${IDENTITIES_TABLE} i on i.profile_id = r.profile_id
-                   left join rater_cic_ratings on rater_cic_ratings.profile_id = r.profile_id
-          order by 4 desc, 2 desc
-          `,
-      param
-    );
-  }
-
   async getNumberOfRatersForMatterOnProfile(param: {
     matter: RateMatter;
     profile_id: string;

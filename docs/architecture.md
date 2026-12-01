@@ -2019,6 +2019,12 @@ Pebbles profile Mints tab. Wallet Checker reads `GET /api/delegations/{wallet}`.
 optional `sub_classification` against the backend catalog. Deploy `api` to roll
 out the route removal.
 
+`GET /api/profiles/{identity}/rep/ratings/received/category-raters` is retired.
+Profile REP category details use the paginated
+`GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
+The existing profile NIC-by-rater, Collected, and received REP routes keep
+their manual wiring and are documented in OpenAPI.
+
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
 wallet proofs. NextGen token pages use `GET /api/nextgen/tokens/:id` for

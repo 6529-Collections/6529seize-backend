@@ -221,6 +221,8 @@ export * from '../models/ApiCollectTdhTargetPlan';
 export * from '../models/ApiCollectTdhTargetRequest';
 export * from '../models/ApiCollectTdhTargetSearch';
 export * from '../models/ApiCollectTrait';
+export * from '../models/ApiCollectedCard';
+export * from '../models/ApiCollectedCardsPage';
 export * from '../models/ApiCollectedStats';
 export * from '../models/ApiCollectedStatsSeason';
 export * from '../models/ApiCollectionGasRow';
@@ -804,7 +806,10 @@ export * from '../models/ApiProfilePreferences';
 export * from '../models/ApiProfileProxy';
 export * from '../models/ApiProfileProxyAction';
 export * from '../models/ApiProfileProxyActionType';
+export * from '../models/ApiProfileRaterCicState';
+export * from '../models/ApiProfileReceivedRepRatesState';
 export * from '../models/ApiProfileRepCategorySummary';
+export * from '../models/ApiProfileRepRatingStats';
 export * from '../models/ApiProfileWave';
 export * from '../models/ApiProfileWaveActivity';
 export * from '../models/ApiProfileWaveActivityPage';
@@ -1323,6 +1328,8 @@ import { ApiCollectTdhTargetPlan  , ApiCollectTdhTargetPlanStatusEnum           
 import { ApiCollectTdhTargetRequest   , ApiCollectTdhTargetRequestTargetModeEnum  , ApiCollectTdhTargetRequestHorizonDaysEnum     } from '../models/ApiCollectTdhTargetRequest';
 import { ApiCollectTdhTargetSearch, ApiCollectTdhTargetSearchOptimalityEnum   , ApiCollectTdhTargetSearchEvaluationLimitEnum   , ApiCollectTdhTargetSearchWorkLimitEnum  , ApiCollectTdhTargetSearchStopReasonEnum   } from '../models/ApiCollectTdhTargetSearch';
 import { ApiCollectTrait } from '../models/ApiCollectTrait';
+import { ApiCollectedCard } from '../models/ApiCollectedCard';
+import { ApiCollectedCardsPage } from '../models/ApiCollectedCardsPage';
 import { ApiCollectedStats } from '../models/ApiCollectedStats';
 import { ApiCollectedStatsSeason } from '../models/ApiCollectedStatsSeason';
 import { ApiCollectionGasRow } from '../models/ApiCollectionGasRow';
@@ -1906,7 +1913,10 @@ import { ApiProfilePreferences, ApiProfilePreferencesDirectMessagePolicyEnum    
 import { ApiProfileProxy } from '../models/ApiProfileProxy';
 import { ApiProfileProxyAction             } from '../models/ApiProfileProxyAction';
 import { ApiProfileProxyActionType } from '../models/ApiProfileProxyActionType';
+import { ApiProfileRaterCicState } from '../models/ApiProfileRaterCicState';
+import { ApiProfileReceivedRepRatesState } from '../models/ApiProfileReceivedRepRatesState';
 import { ApiProfileRepCategorySummary } from '../models/ApiProfileRepCategorySummary';
+import { ApiProfileRepRatingStats } from '../models/ApiProfileRepRatingStats';
 import { ApiProfileWave } from '../models/ApiProfileWave';
 import { ApiProfileWaveActivity } from '../models/ApiProfileWaveActivity';
 import { ApiProfileWaveActivityPage } from '../models/ApiProfileWaveActivityPage';
@@ -2757,6 +2767,8 @@ let typeMap: {[index: string]: any} = {
     "ApiCollectTdhTargetRequest": ApiCollectTdhTargetRequest,
     "ApiCollectTdhTargetSearch": ApiCollectTdhTargetSearch,
     "ApiCollectTrait": ApiCollectTrait,
+    "ApiCollectedCard": ApiCollectedCard,
+    "ApiCollectedCardsPage": ApiCollectedCardsPage,
     "ApiCollectedStats": ApiCollectedStats,
     "ApiCollectedStatsSeason": ApiCollectedStatsSeason,
     "ApiCollectionGasRow": ApiCollectionGasRow,
@@ -3294,7 +3306,10 @@ let typeMap: {[index: string]: any} = {
     "ApiProfilePreferences": ApiProfilePreferences,
     "ApiProfileProxy": ApiProfileProxy,
     "ApiProfileProxyAction": ApiProfileProxyAction,
+    "ApiProfileRaterCicState": ApiProfileRaterCicState,
+    "ApiProfileReceivedRepRatesState": ApiProfileReceivedRepRatesState,
     "ApiProfileRepCategorySummary": ApiProfileRepCategorySummary,
+    "ApiProfileRepRatingStats": ApiProfileRepRatingStats,
     "ApiProfileWave": ApiProfileWave,
     "ApiProfileWaveActivity": ApiProfileWaveActivity,
     "ApiProfileWaveActivityPage": ApiProfileWaveActivityPage,
