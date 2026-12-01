@@ -41,7 +41,6 @@ import oracleRoutes from './oracle/api.oracle.routes';
 import ownersBalancesRoutes from './owners-balances/api.owners-balances.routes';
 import policiesRoutes from './policies/policies.routes';
 import profileActivityLogsRoutes from './profiles/profile-activity-logs.routes';
-import profileSubClassificationsRoutes from './profiles/profiles-sub-classifications.routes';
 import profilesRoutes from './profiles/profiles.routes';
 import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
@@ -1435,7 +1434,6 @@ function wireApp() {
   apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(`/wave-media`, waveMediaRoutes);
-  apiRouter.use(`/profile-subclassifications`, profileSubClassificationsRoutes);
   apiRouter.use(`/delegations`, delegationsRoutes);
   apiRouter.use(`/distribution_photos`, distributionPhotosRoutes);
   apiRouter.use(``, distributionsRoutes);
