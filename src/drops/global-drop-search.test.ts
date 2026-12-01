@@ -1,5 +1,8 @@
 import { DROPS_TABLE, DROPS_PARTS_TABLE } from '@/constants';
-import { withLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
+import {
+  withLegacyCompetitionGetFacade,
+  withoutLegacyCompetitionGetFacade
+} from '@/competitions/legacy-competition-get-facade';
 import { DropType } from '@/entities/IDrop';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -27,7 +30,6 @@ const grandchild = aWave(
   { id: 'invalid-depth', name: 'invalid-depth', serial_no: 5 }
 );
 const searchWaves = [publicWave, dm, malformedDm, child, grandchild];
-const repo = new DropsDb(() => sqlExecutor);
 const row = (
   id: string,
   waveId: string,
@@ -65,35 +67,53 @@ describeWithSeed(
     }
   ],
   () => {
-    it('matches the full search in the GET facade for a full recent page with tied timestamps and multiple parts', async () => {
-      await sqlExecutor.execute(
-        `UPDATE ${DROPS_TABLE} SET created_at = :createdAt`,
-        { createdAt: Date.now() }
-      );
-      await sqlExecutor.execute(
-        `INSERT INTO ${DROPS_PARTS_TABLE} (drop_id, drop_part_id, content) VALUES (:id, 1, 'Searchable message')`,
-        { id: `drop-${publicWave.id}` }
-      );
-      const search = { term: 'searchable mess', limit: 2, offset: 0 };
-      const execute = jest.spyOn(sqlExecutor, 'execute');
-      try {
-        await withLegacyCompetitionGetFacade(async () => {
-          const recent = await repo.searchDropsInWave(search, {});
-          expect(execute).toHaveBeenCalledTimes(1);
-          const full = await repo.searchDropsInWave(
-            { ...search, before: Number.MAX_SAFE_INTEGER },
-            {}
-          );
-          expect(recent.map((drop) => drop.id)).toEqual([
-            'drop-public-search',
-            'drop-child-search'
-          ]);
-          expect(recent).toEqual(full);
-        });
-      } finally {
-        execute.mockRestore();
-      }
+    let repo: DropsDb;
+    beforeEach(() => {
+      repo = new DropsDb(() => sqlExecutor);
     });
+
+    it.each([
+      { scope: 'GET facade', run: withLegacyCompetitionGetFacade },
+      { scope: 'base tables', run: withoutLegacyCompetitionGetFacade }
+    ])(
+      'matches the ordered first page across the recency boundary ($scope)',
+      async ({ run }) => {
+        await sqlExecutor.execute(
+          `UPDATE ${DROPS_TABLE} SET created_at = :createdAt`,
+          { createdAt: Date.now() }
+        );
+        const older = row('drop-older-search', publicWave.id, 100, 20);
+        await sqlExecutor.execute(
+          `INSERT INTO ${DROPS_TABLE} (id, wave_id, created_at, serial_no, author_id, parts_count, drop_type, hide_link_preview) VALUES (:id, :wave_id, :created_at, :serial_no, :author_id, :parts_count, :drop_type, :hide_link_preview)`,
+          older
+        );
+        await sqlExecutor.execute(
+          `INSERT INTO ${DROPS_PARTS_TABLE} (drop_id, drop_part_id, content)
+           VALUES (:recentId, 1, 'Searchable message'), (:olderId, 0, 'Searchable message')`,
+          { recentId: `drop-${publicWave.id}`, olderId: older.id }
+        );
+        const search = { term: 'searchable mess', limit: 2, offset: 0 };
+        const execute = jest.spyOn(sqlExecutor, 'execute');
+        try {
+          await run(async () => {
+            const recent = await repo.searchDropsInWave(search, {});
+            expect(execute).toHaveBeenCalledTimes(1);
+            const full = await repo.searchDropsInWave(
+              { ...search, limit: 3, before: Number.MAX_SAFE_INTEGER },
+              {}
+            );
+            expect(full.map((drop) => drop.id)).toEqual([
+              'drop-public-search',
+              'drop-child-search',
+              older.id
+            ]);
+            expect(recent).toEqual(full.slice(0, search.limit));
+          });
+        } finally {
+          execute.mockRestore();
+        }
+      }
+    );
 
     it('returns an older lookahead row when there are only enough recent matches for the visible page', async () => {
       await sqlExecutor.execute(

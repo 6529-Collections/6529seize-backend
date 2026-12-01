@@ -54,13 +54,17 @@ describe('DropsDb', () => {
     expect(options).toEqual({ wrappedConnection: connection });
   });
 
-  it.each(['short page', 'timeout'])(
-    'falls back to the full search after a recent search %s',
-    async (outcome) => {
+  it.each([
+    { outcome: 'short page', code: null },
+    { outcome: 'timeout', code: 'ER_QUERY_TIMEOUT' },
+    { outcome: 'missing hinted index', code: 'ER_KEY_DOES_NOT_EXITS' }
+  ])(
+    'falls back to the full search after a recent search $outcome',
+    async ({ code }) => {
       const full = [{ id: 'recent' }, { id: 'older' }];
       const execute = jest.fn();
-      if (outcome === 'timeout') {
-        execute.mockRejectedValueOnce({ code: 'ER_QUERY_TIMEOUT' });
+      if (code) {
+        execute.mockRejectedValueOnce({ code });
       } else {
         execute.mockResolvedValueOnce([{ id: 'recent' }]);
       }
@@ -83,6 +87,17 @@ describe('DropsDb', () => {
       });
     }
   );
+
+  it('propagates other recent search failures', async () => {
+    const error = new Error('test connection failure');
+    const execute = jest.fn().mockRejectedValue(error);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await expect(
+      repo.searchDropsInWave({ term: '6529', limit: 2, offset: 0 }, {})
+    ).rejects.toBe(error);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     { group_ids_user_is_eligible_for: ['group-1'] },

@@ -115,6 +115,7 @@ const mysql = require('mysql');
 export const WAVE_LOG_QUERY_BUDGET_MS = 5000;
 const PAL_TARGET_TYPE_CREATED_AT_INDEX = 'idx_pal_target_type_created_at';
 
+const RECENT_DROP_SEARCH_WINDOW_DAYS = 2;
 const RECENT_DROP_SEARCH_BUDGET_MS = 1500;
 const DROP_SEARCH_PREFIX_MATCH_SQL =
   'MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0';
@@ -3700,6 +3701,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       ctx.timer?.start(timerKey);
       // The base tables keep the date and part lookups indexed. Compute the
       // competition projection only for the selected page, in the caller's format.
+      // CASE keeps MATCH as a predicate on the parts read by primary key.
       const recentPage = await withoutLegacyCompetitionGetFacade(() =>
         this.db.execute<DropEntity>(
           `SELECT /*+ MAX_EXECUTION_TIME(${RECENT_DROP_SEARCH_BUDGET_MS}) */ projected.*
@@ -3730,7 +3732,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
           {
             ...text,
             limit: search.limit,
-            recentSince: Time.daysAgo(2).toMillis()
+            recentSince: Time.daysAgo(RECENT_DROP_SEARCH_WINDOW_DAYS).toMillis()
           },
           { wrappedConnection: ctx.connection }
         )
@@ -3739,8 +3741,13 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       // sorts ahead of every match omitted by the cutoff.
       return recentPage.length === search.limit ? recentPage : undefined;
     } catch (error) {
-      // A slow speculative read must still allow the full search its usual budget.
-      if (!isQueryTimeout(error)) throw error;
+      // The full search can run when a named index changes or the recent read times out.
+      const missingHintedIndex =
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ER_KEY_DOES_NOT_EXITS';
+      if (!missingHintedIndex && !isQueryTimeout(error)) throw error;
       return undefined;
     } finally {
       ctx.timer?.stop(timerKey);
