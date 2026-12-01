@@ -18,6 +18,7 @@ import { minimalOrientationTiff } from '@/media/metadata-strip/exif-orientation'
 import {
   animatedGifFixture,
   IDENTIFYING_STRINGS,
+  IDENTIFYING_XMP,
   identifyingGif,
   identifyingJpeg,
   identifyingWebp
@@ -29,6 +30,7 @@ import {
 import { stripMetadataLosslessly } from '@/media/metadata-strip/lossless-metadata-strip';
 import * as uploadImagePreviews from '@/media/upload-image-previews';
 import * as mediaPlaceholder from './media-placeholder';
+import { Time } from '@/time';
 
 const ORIENTATION_6_EXIF = Buffer.concat([
   Buffer.from('Exif\0\0'),
@@ -1137,6 +1139,200 @@ describe('image format validation before publication', () => {
     }
   );
 
+  /** Three distinct frames, so encoders cannot merge them. */
+  async function animatedWebp(orientation?: number): Promise<Buffer> {
+    const width = 8;
+    const height = 6;
+    const pages = 3;
+    const raw = Buffer.alloc(width * height * pages * 4);
+    for (let page = 0; page < pages; page++) {
+      const frameBytes = width * height * 4;
+      raw.fill(page * 80 + 10, page * frameBytes, (page + 1) * frameBytes);
+    }
+    const image = Sharp(raw, {
+      raw: { width, height: height * pages, channels: 4, pageHeight: height }
+    }).webp({ loop: 0, delay: [100, 200, 300] });
+    // sharp writes the orientation it carries, not an Orientation EXIF tag.
+    return (orientation ? image.withMetadata({ orientation }) : image)
+      .withExifMerge({
+        IFD0: { Make: 'SynthCam Make', Artist: 'Jane Synthetic' }
+      })
+      .withXmp(IDENTIFYING_XMP.toString('latin1'))
+      .toBuffer();
+  }
+
+  function failLosslessStrip() {
+    jest
+      .spyOn(pixelVerifiedStrip, 'stripMetadataWithPixelCheck')
+      .mockResolvedValue({ kind: 'unverified', reason: 'synthetic failure' });
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  }
+
+  /** Report a large animation; a still load sees one frame, as sharp does. */
+  function reportAnimation(pages: number) {
+    const metadata = Sharp.prototype.metadata;
+    jest.spyOn(Sharp.prototype, 'metadata').mockImplementation(async function (
+      this: any
+    ) {
+      const actual = await metadata.call(this);
+      const animated = this.options.input.pages === -1;
+      return {
+        ...actual,
+        width: 1000,
+        pages,
+        height: animated ? 1000 * pages : 1000,
+        ...(animated ? { pageHeight: 1000 } : {})
+      };
+    } as any);
+  }
+
+  it.each([
+    ['a synthetic', animatedWebp],
+    ['the identifying', identifyingWebp]
+  ])(
+    'keeps every frame of %s animated WebP it re-encodes',
+    async (_name, build) => {
+      failLosslessStrip();
+      const input = await build();
+      const before = await Sharp(input, { animated: true }).metadata();
+      expect(before.pages).toBeGreaterThan(1);
+      const p = pipeline(
+        input,
+        'image/webp',
+        'true',
+        DropMediaUploadPurpose.CHAT
+      );
+      await p.process();
+      const published = p.publicSend.mock.calls[0][0].input.Body;
+      const after = await Sharp(published, { animated: true }).metadata();
+      expect(after).toMatchObject({
+        format: 'webp',
+        width: before.width,
+        pageHeight: before.pageHeight,
+        pages: before.pages,
+        delay: before.delay,
+        loop: before.loop
+      });
+      expect(after.exif).toBeUndefined();
+      expect(after.xmp).toBeUndefined();
+      expectNoIdentifyingStrings(published);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+      );
+    }
+  );
+
+  it.each([2, 3, 4, 5, 6, 7, 8])(
+    'keeps the frames, their order and only the orientation tag of an animated WebP with orientation %i',
+    async (orientation) => {
+      failLosslessStrip();
+      const input = await animatedWebp(orientation);
+      expect(
+        (await Sharp(input, { animated: true }).metadata()).orientation
+      ).toBe(orientation);
+      const p = pipeline(
+        input,
+        'image/webp',
+        'true',
+        DropMediaUploadPurpose.CHAT
+      );
+      await p.process();
+      const published = p.publicSend.mock.calls[0][0].input.Body;
+      const after = await Sharp(published, { animated: true }).metadata();
+      expect(after).toMatchObject({
+        width: 8,
+        pageHeight: 6,
+        pages: 3,
+        orientation,
+        delay: [100, 200, 300]
+      });
+      // Frames were filled darkest first; flipping the strip would reverse them.
+      const brightness = await Promise.all(
+        [0, 1, 2].map(
+          async (page) =>
+            (await Sharp(published, { page }).stats()).channels[0].mean
+        )
+      );
+      expect(brightness[0]).toBeLessThan(brightness[1]);
+      expect(brightness[1]).toBeLessThan(brightness[2]);
+      expect(after.xmp).toBeUndefined();
+      expectNoIdentifyingStrings(published);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+      );
+    }
+  );
+
+  it('refuses an animated WebP whose frames exceed the re-encoding budget', async () => {
+    failLosslessStrip();
+    // 200 frames of 1000 x 1000 still fit the pixel check, not the budget.
+    reportAnimation(200);
+    const p = pipeline(
+      await animatedWebp(),
+      'image/webp',
+      'true',
+      DropMediaUploadPurpose.CHAT
+    );
+    await p.process();
+    expect(p.publicSend).not.toHaveBeenCalled();
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        patch: expect.objectContaining({
+          error_reason: expect.stringContaining('animation frame count')
+        })
+      })
+    );
+  });
+
+  it('counts every WebP frame before stripping when the pixel check cannot verify it', async () => {
+    const strip = jest.spyOn(pixelVerifiedStrip, 'stripMetadataWithPixelCheck');
+    reportAnimation(300);
+    const p = pipeline(
+      await animatedWebp(),
+      'image/webp',
+      'true',
+      DropMediaUploadPurpose.CHAT
+    );
+    await p.process();
+    expect(strip).not.toHaveBeenCalled();
+    expect(p.publicSend).not.toHaveBeenCalled();
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        patch: expect.objectContaining({
+          error_reason: expect.stringMatching(
+            /1000 x 1000 pixels.*animation frame count/
+          )
+        })
+      })
+    );
+  });
+
+  it('derives how often it retries operational failures from the deployed limit', async () => {
+    const previous = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = '10';
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest.mocked(process.memoryUsage).mockReturnValue({
+      ...process.memoryUsage(),
+      rss: 2 * 1024 * 1024 * 1024
+    });
+    try {
+      const p = pipeline(fixture('png'), 'image/png');
+      await expect(p.process(3)).rejects.toThrow(
+        'PNG_PREVIEW_MEMORY_BUDGET_EXCEEDED'
+      );
+      await p.process(8);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.FAILED })
+      );
+    } finally {
+      if (previous === undefined)
+        delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+      else process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = previous;
+    }
+  });
+
   it('retries worker memory failures and reports temporary processing failure after exhaustion', async () => {
     const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     jest.mocked(process.memoryUsage).mockReturnValue({
@@ -1160,6 +1356,228 @@ describe('image format validation before publication', () => {
     );
     expect(errorLog).toHaveBeenCalledTimes(1);
     expect(p.publicSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('abandoned sanitizer claims', () => {
+  const NOW = 1_800_000_000_000;
+  const originalLimit = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+  let clock = NOW;
+  let sleep: jest.SpyInstance;
+
+  beforeEach(() => {
+    delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    clock = NOW;
+    jest.spyOn(Time, 'currentMillis').mockImplementation(() => clock);
+    sleep = jest
+      .spyOn(Time.prototype, 'sleep')
+      .mockImplementation(async function (this: Time) {
+        clock += this.toMillis();
+      });
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalLimit === undefined)
+      delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    else process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = originalLimit;
+  });
+
+  /** A row whose conditional updates behave like the SQL they model. */
+  function harness(
+    status: DropMediaUploadStatus,
+    claimAgeMs: number
+  ): {
+    row: { status: DropMediaUploadStatus; updated_at: number };
+    uploadsDb: { findById: jest.Mock; transitionStatus: jest.Mock };
+    notifier: { notifyStatusTransition: jest.Mock };
+    sanitize: jest.SpyInstance;
+    deliver: (receiveCount: number) => Promise<void>;
+  } {
+    const row = { status, updated_at: NOW - claimAgeMs };
+    const uploadsDb = {
+      findById: jest.fn(async () => ({ id: 'upload', ...row })),
+      transitionStatus: jest.fn(
+        async ({
+          fromStatuses,
+          toStatus,
+          updatedBefore
+        }: {
+          fromStatuses: DropMediaUploadStatus[];
+          toStatus: DropMediaUploadStatus;
+          updatedBefore?: number;
+        }) => {
+          if (!fromStatuses.includes(row.status)) return false;
+          if (updatedBefore !== undefined && row.updated_at >= updatedBefore)
+            return false;
+          row.status = toStatus;
+          row.updated_at = Time.currentMillis();
+          return true;
+        }
+      )
+    };
+    const notifier = {
+      notifyStatusTransition: jest.fn().mockResolvedValue(undefined)
+    };
+    const service = new DropMediaSanitizerService(
+      uploadsDb as any,
+      jest.fn() as any,
+      () => ({ send: jest.fn().mockResolvedValue({}) }) as any,
+      notifier as any
+    );
+    const sanitize = jest
+      .spyOn(service as any, 'sanitizeAndPublish')
+      .mockResolvedValue(null);
+    const deliver = (receiveCount: number) =>
+      service.processUpload({
+        mediaUploadId: 'upload',
+        approximateReceiveCount: receiveCount
+      });
+    return { row, uploadsDb, notifier, sanitize, deliver };
+  }
+
+  const PRIOR_ATTEMPT_AGE = Time.seconds(915).toMillis();
+
+  it.each([4, 5])(
+    'fails a claim from an earlier delivery on receive %i of 5 without decoding again',
+    async (receiveCount) => {
+      const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+      await h.deliver(receiveCount);
+      expect(h.sanitize).not.toHaveBeenCalled();
+      expect(h.uploadsDb.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(h.uploadsDb.transitionStatus).toHaveBeenCalledWith({
+        id: 'upload',
+        fromStatuses: [DropMediaUploadStatus.SANITIZING],
+        toStatus: DropMediaUploadStatus.FAILED,
+        updatedBefore: NOW - Time.seconds(910).toMillis(),
+        patch: {
+          error_reason: expect.stringContaining('did not finish'),
+          completed_at: NOW
+        }
+      });
+      expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+      expect(h.notifier.notifyStatusTransition).toHaveBeenCalledWith('upload');
+    }
+  );
+
+  it('fails a stale claim on a final delivery instead of decoding it once more', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.minutes(30).toMillis()
+    );
+    await h.deliver(4);
+    expect(h.sanitize).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+  });
+
+  it('leaves a claim younger than the function timeout to the worker holding it', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(600).toMillis()
+    );
+    await expect(h.deliver(5)).rejects.toThrow('already sanitizing');
+    expect(h.uploadsDb.transitionStatus).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.SANITIZING);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it('keeps ordinary retries before the final deliveries unchanged', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await expect(h.deliver(2)).rejects.toThrow('already sanitizing');
+    expect(h.uploadsDb.transitionStatus).not.toHaveBeenCalled();
+
+    h.row.updated_at = NOW - Time.minutes(21).toMillis();
+    await h.deliver(3);
+    expect(h.uploadsDb.transitionStatus).toHaveBeenNthCalledWith(1, {
+      id: 'upload',
+      fromStatuses: [DropMediaUploadStatus.SANITIZING],
+      toStatus: DropMediaUploadStatus.SANITIZING,
+      updatedBefore: NOW - Time.minutes(20).toMillis()
+    });
+    expect(h.sanitize).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+  });
+
+  it('still decodes an unclaimed upload on a final delivery', async () => {
+    const h = harness(DropMediaUploadStatus.PROCESSING, PRIOR_ATTEMPT_AGE);
+    await h.deliver(5);
+    expect(h.sanitize).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+  });
+
+  it('lets only one of two concurrent final deliveries record the failure', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await Promise.all([h.deliver(4), h.deliver(4)]);
+    expect(h.uploadsDb.transitionStatus).toHaveBeenCalledTimes(2);
+    const outcomes = await Promise.all(
+      h.uploadsDb.transitionStatus.mock.results.map((result) => result.value)
+    );
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(h.notifier.notifyStatusTransition).toHaveBeenCalledTimes(1);
+    expect(h.sanitize).not.toHaveBeenCalled();
+  });
+
+  it('does not fail an upload that a newer claim or outcome replaced', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    h.uploadsDb.transitionStatus.mockResolvedValueOnce(false);
+    await h.deliver(5);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+    expect(h.sanitize).not.toHaveBeenCalled();
+  });
+
+  it('waits on the last delivery for an earlier claim about to qualify, then fails it', async () => {
+    // Written 900 s ago: a slow start on the earlier delivery, 10 s short.
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    await h.deliver(5);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(clock - NOW).toBe(Time.seconds(11).toMillis());
+    expect(h.uploadsDb.transitionStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        updatedBefore: clock - Time.seconds(910).toMillis()
+      })
+    );
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+    expect(h.sanitize).not.toHaveBeenCalled();
+    expect(h.notifier.notifyStatusTransition).toHaveBeenCalledWith('upload');
+  });
+
+  it('leaves an upload its claimant finished during the wait', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    sleep.mockImplementation(async function (this: Time) {
+      clock += this.toMillis();
+      h.row.status = DropMediaUploadStatus.READY;
+    });
+    await h.deliver(5);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a delivery SQS will retry', 4, 900],
+    ['a claim far from qualifying', 5, 600]
+  ])('does not wait for %s', async (_name, receiveCount, claimAgeSeconds) => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(claimAgeSeconds).toMillis()
+    );
+    await expect(h.deliver(receiveCount)).rejects.toThrow('already sanitizing');
+    expect(sleep).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.SANITIZING);
+  });
+
+  it('follows the deployed retry limit', async () => {
+    process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = '10';
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await expect(h.deliver(4)).rejects.toThrow('already sanitizing');
+    await h.deliver(9);
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
   });
 });
 

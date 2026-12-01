@@ -6,6 +6,7 @@ import { ArtworkAssetsDb } from '@/artwork-documentation/assets/artwork-assets.d
 import { ArtworkAssetStorage } from '@/artwork-documentation/assets/artwork-assets.storage';
 import { ArtworkAssetsProcessor } from '@/artwork-documentation/assets/artwork-assets.processor';
 import { anArtworkAsset } from '@/artwork-documentation/assets/artwork-assets.test-support';
+import * as pdfValidationRunner from '@/attachments/pdf-validation-runner';
 
 function setup(
   scan: string | null,
@@ -99,6 +100,28 @@ describe('archive verification worker', () => {
       page_count: 1,
       pdf_object_stream_normalization_required: true
     });
+  });
+  it('gives PDF validation its inspection deadline, so an expired inspection stops it', async () => {
+    const document = await PDFDocument.create();
+    document.addPage([100, 100]);
+    const bytes = Buffer.from(await document.save({ useObjectStreams: false }));
+    const validate = jest
+      .spyOn(pdfValidationRunner, 'validatePdfInWorker')
+      .mockResolvedValue({
+        pageCount: 1,
+        normalized: false,
+        displayBytes: bytes
+      });
+    try {
+      const { processor, asset } = setup('NO_THREATS_FOUND', bytes);
+      asset.extension = 'pdf';
+      await processor.process(asset);
+      expect(validate).toHaveBeenCalledWith(expect.any(Buffer), {
+        signal: expect.any(AbortSignal)
+      });
+    } finally {
+      validate.mockRestore();
+    }
   });
   it('quarantines a PDF rejected by website policy even after a clean malware scan', async () => {
     const document = await PDFDocument.create();

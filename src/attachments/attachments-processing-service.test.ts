@@ -1,7 +1,12 @@
 import { PDFDocument, PDFName, PDFRef, rgb, StandardFonts } from 'pdf-lib';
 import { AttachmentsProcessingService } from './attachments-processing.service';
-import { AttachmentKind } from '@/entities/IAttachment';
-import { validatePdfContent } from '@/attachments/pdf-content-validator';
+import { AttachmentKind, AttachmentStatus } from '@/entities/IAttachment';
+import {
+  PdfContentViolationError,
+  validatePdfContent
+} from '@/attachments/pdf-content-validator';
+import { Logger } from '@/logging';
+import { Time } from '@/time';
 
 type ValidatePdf = (fileBuffer: Buffer) => Promise<Buffer>;
 type DetectMimeType = (
@@ -262,5 +267,291 @@ describe('AttachmentsProcessingService PDF validation', () => {
     await expect(validatePdf(fileBuffer)).rejects.toThrow(
       'PDF exceeds the 100 page limit'
     );
+  });
+});
+
+describe('AttachmentsProcessingService deliveries', () => {
+  const NOW = 1_800_000_000_000;
+  const ABANDONED = Time.seconds(915).toMillis();
+  const originalLimit = process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+  let clock = NOW;
+  let sleep: jest.SpyInstance;
+
+  beforeEach(() => {
+    delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+    clock = NOW;
+    jest.spyOn(Time, 'currentMillis').mockImplementation(() => clock);
+    sleep = jest
+      .spyOn(Time.prototype, 'sleep')
+      .mockImplementation(async function (this: Time) {
+        clock += this.toMillis();
+      });
+    for (const level of ['info', 'warn', 'error'] as const)
+      jest.spyOn(Logger.prototype, level).mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalLimit === undefined)
+      delete process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT;
+    else process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = originalLimit;
+  });
+
+  type Row = Record<string, unknown> & {
+    status: AttachmentStatus;
+    updated_at: number;
+  };
+
+  /** A row whose conditional updates behave like the SQL they model. */
+  function harness(status: AttachmentStatus, claimAgeMs = 0) {
+    const row: Row = {
+      id: 'attachment',
+      owner_profile_id: 'owner',
+      original_file_name: 'table.csv',
+      kind: AttachmentKind.CSV,
+      declared_mime: 'text/csv',
+      original_bucket: 'bucket',
+      original_key: 'key',
+      status,
+      updated_at: NOW - claimAgeMs,
+      created_at: 1
+    };
+    const db = {
+      findAttachmentById: jest.fn(async () => ({ ...row })),
+      transitionAttachmentStatus: jest.fn(
+        async ({
+          fromStatus,
+          toStatus,
+          updatedAt,
+          updatedBefore,
+          patch = {}
+        }: {
+          fromStatus: AttachmentStatus;
+          toStatus: AttachmentStatus;
+          updatedAt: number;
+          updatedBefore?: number;
+          patch?: Record<string, unknown>;
+        }) => {
+          if (row.status !== fromStatus) return false;
+          if (updatedBefore !== undefined && row.updated_at >= updatedBefore)
+            return false;
+          Object.assign(row, patch, {
+            status: toStatus,
+            updated_at: updatedAt
+          });
+          return true;
+        }
+      ),
+      updateAttachment: jest.fn(
+        async ({ patch }: { patch: Record<string, unknown> }) => {
+          Object.assign(row, patch);
+        }
+      )
+    };
+    const uploader = {
+      uploadDirectory: jest.fn().mockResolvedValue({
+        cid: 'cid',
+        url: 'ipfs://cid',
+        files: { 'table.csv': 'ipfs://cid/table.csv' }
+      })
+    };
+    const notifier = { notifyStatusTransition: jest.fn() };
+    const service = new AttachmentsProcessingService(
+      db as never,
+      uploader as never,
+      notifier as never
+    );
+    const download = jest
+      .spyOn(service as never, 'downloadFromS3')
+      .mockResolvedValue(Buffer.from('a,b\n') as never);
+    const deliver = (receiveCount: number) =>
+      service.processAttachment('attachment', receiveCount);
+    const notified = () =>
+      notifier.notifyStatusTransition.mock.calls.map(
+        ([update]: [Row]) => update.status
+      );
+    return { row, db, uploader, notifier, download, deliver, notified };
+  }
+
+  it('claims a verifying attachment and publishes it', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    await h.deliver(1);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+    expect(h.notified()).toEqual([
+      AttachmentStatus.PROCESSING,
+      AttachmentStatus.READY
+    ]);
+  });
+
+  it('retries later, rather than dropping, a delivery that finds a recent claim', async () => {
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(600).toMillis()
+    );
+    await expect(h.deliver(2)).rejects.toThrow('is already processing');
+    expect(h.db.transitionAttachmentStatus).not.toHaveBeenCalled();
+    expect(h.download).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(AttachmentStatus.PROCESSING);
+  });
+
+  it('takes back a claim that outlived the processor timeout and finishes it', async () => {
+    const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
+    await h.deliver(2);
+    expect(h.db.transitionAttachmentStatus).toHaveBeenNthCalledWith(1, {
+      id: 'attachment',
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.PROCESSING,
+      updatedAt: NOW,
+      updatedBefore: NOW - Time.seconds(910).toMillis()
+    });
+    expect(h.download).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+  });
+
+  it('lets only one of two concurrent deliveries take back an abandoned claim', async () => {
+    const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
+    await Promise.all([h.deliver(2), h.deliver(2)]);
+    expect(h.download).toHaveBeenCalledTimes(1);
+    expect(h.uploader.uploadDirectory).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+  });
+
+  it.each([3, 9, 10])(
+    'fails an abandoned claim on delivery %i of 10 without processing it again',
+    async (receiveCount) => {
+      const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
+      await h.deliver(receiveCount);
+      expect(h.download).not.toHaveBeenCalled();
+      expect(h.row).toMatchObject({
+        status: AttachmentStatus.FAILED,
+        verdict: 'PROCESSING_INCOMPLETE',
+        error_reason: expect.stringContaining('did not finish'),
+        updated_at: NOW
+      });
+      expect(h.notified()).toEqual([AttachmentStatus.FAILED]);
+    }
+  );
+
+  it('does not fail a claim another delivery took back first', async () => {
+    const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
+    h.db.transitionAttachmentStatus.mockResolvedValueOnce(false);
+    await h.deliver(10);
+    expect(h.notified()).toEqual([]);
+    expect(h.download).not.toHaveBeenCalled();
+  });
+
+  it('returns an operational failure to verifying before the last delivery', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    h.uploader.uploadDirectory.mockRejectedValue(new Error('IPFS stalled'));
+    await expect(h.deliver(9)).rejects.toThrow('IPFS stalled');
+    expect(h.row.status).toBe(AttachmentStatus.VERIFYING);
+  });
+
+  it('fails an operational failure on the last delivery instead of leaving it verifying', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    h.uploader.uploadDirectory.mockRejectedValue(new Error('IPFS stalled'));
+    await expect(h.deliver(10)).rejects.toThrow('IPFS stalled');
+    expect(h.row).toMatchObject({
+      status: AttachmentStatus.FAILED,
+      verdict: 'PROCESSING_FAILED',
+      error_reason: 'IPFS stalled'
+    });
+    expect(h.notified()).toEqual([
+      AttachmentStatus.PROCESSING,
+      AttachmentStatus.FAILED
+    ]);
+  });
+
+  it('still blocks content violations on the last delivery', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    h.uploader.uploadDirectory.mockRejectedValue(
+      new PdfContentViolationError('blocked')
+    );
+    await expect(h.deliver(10)).rejects.toThrow('blocked');
+    expect(h.row.status).toBe(AttachmentStatus.BLOCKED);
+  });
+
+  it('waits on the last delivery for an earlier claim about to qualify, then fails it', async () => {
+    // Written 900 s ago: a slow start on the earlier delivery, 10 s short.
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(900).toMillis()
+    );
+    await h.deliver(10);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(clock - NOW).toBe(Time.seconds(11).toMillis());
+    expect(h.db.transitionAttachmentStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: AttachmentStatus.FAILED,
+        updatedAt: clock,
+        updatedBefore: clock - Time.seconds(910).toMillis()
+      })
+    );
+    expect(h.row.status).toBe(AttachmentStatus.FAILED);
+    expect(h.download).not.toHaveBeenCalled();
+    expect(h.notified()).toEqual([AttachmentStatus.FAILED]);
+  });
+
+  it('leaves an attachment its claimant finished during the wait', async () => {
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(900).toMillis()
+    );
+    sleep.mockImplementation(async function (this: Time) {
+      clock += this.toMillis();
+      h.row.status = AttachmentStatus.READY;
+    });
+    await h.deliver(10);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+    expect(h.notified()).toEqual([]);
+  });
+
+  it.each([
+    ['a delivery SQS will retry', 9, 900],
+    ['a claim far from qualifying', 10, 600]
+  ])('does not wait for %s', async (_name, receiveCount, claimAgeSeconds) => {
+    const h = harness(
+      AttachmentStatus.PROCESSING,
+      Time.seconds(claimAgeSeconds).toMillis()
+    );
+    await expect(h.deliver(receiveCount)).rejects.toThrow(
+      'is already processing'
+    );
+    expect(sleep).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(AttachmentStatus.PROCESSING);
+  });
+
+  it('follows the deployed retry limit', async () => {
+    // With three deliveries, the second is already one of the last two.
+    process.env.ATTACHMENTS_PROCESSING_MAX_RECEIVE_COUNT = '3';
+    const h = harness(AttachmentStatus.PROCESSING, ABANDONED);
+    await h.deliver(2);
+    expect(h.row.status).toBe(AttachmentStatus.FAILED);
+  });
+
+  it('keeps READY when the ready write committed but its call failed', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    const lost = new Error('connection lost after commit');
+    h.db.updateAttachment.mockImplementationOnce(
+      async ({ patch }: { patch: Record<string, unknown> }) => {
+        Object.assign(h.row, patch);
+        throw lost;
+      }
+    );
+    await expect(h.deliver(10)).rejects.toBe(lost);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
+    expect(h.row.verdict).toBe('VALIDATED_FOR_PUBLIC_IPFS');
+    expect(h.notified()).toEqual([AttachmentStatus.PROCESSING]);
+  });
+
+  it('keeps READY when only the ready notification failed', async () => {
+    const h = harness(AttachmentStatus.VERIFYING);
+    const unavailable = new Error('notification unavailable');
+    h.notifier.notifyStatusTransition.mockImplementation(
+      async (update: Row) => {
+        if (update.status === AttachmentStatus.READY) throw unavailable;
+      }
+    );
+    await expect(h.deliver(1)).rejects.toBe(unavailable);
+    expect(h.row.status).toBe(AttachmentStatus.READY);
   });
 });
