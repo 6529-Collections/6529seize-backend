@@ -37,6 +37,7 @@ import {
   ForbiddenException
 } from '@/exceptions';
 import { Timer } from '@/time';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { createProcess } from '@/drop-forge/drop-forge.workflow';
 import { isAddress } from 'ethers';
 import { encryptPreparationAuth } from '@/drop-forge/drop-forge.preparation-auth';
@@ -199,7 +200,7 @@ export function mapJob(
     claim_id: Number(job.claim_id),
     kind: job.kind as ApiDropForgeJob['kind'],
     status: job.status as ApiDropForgeJob['status'],
-    error: job.error,
+    error: redactStoredText(job.error),
     result_json: resultJson,
     updated_at: Number(job.updated_at)
   };

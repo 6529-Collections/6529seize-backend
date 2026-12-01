@@ -9,6 +9,7 @@ import {
   RelaySubmitRequest
 } from '@/chain-relay/chain-relay.service';
 import { PendingOperation } from '@/chain-relay/chain-pending-operations.db';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { assertRelayedPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
 
 /**
@@ -177,7 +178,7 @@ export function toApiPendingOperation(
       status === 'EXPIRED' ||
       (status === 'SUBMITTED' && result?.tx?.status === 'final'),
     result,
-    last_error: op.last_error,
+    last_error: redactStoredText(op.last_error),
     created_at: op.created_at,
     updated_at: op.updated_at,
     signers: op.signers.map((it) => ({
