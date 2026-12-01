@@ -1,5 +1,6 @@
 import { AuthenticationContext } from '@/auth-context';
 import { DropType } from '@/entities/IDrop';
+import { apiCompliantErrorBody } from '@/exceptions';
 import { DeviceEventKind } from './device-event';
 import {
   DEVICE_SIGNATURE_REQUIRED_CODE,
@@ -167,6 +168,13 @@ describe('device signatures required from switch-on', () => {
     expect(DEVICE_SIGNATURE_REQUIRED_MESSAGE).toContain(
       'Apps and scripts need a device key on the profile'
     );
+    // The 403 body clients read, as documented by ApiErrorResponse.
+    expect(
+      apiCompliantErrorBody(new DeviceSignatureRequiredException())
+    ).toEqual({
+      error: DEVICE_SIGNATURE_REQUIRED_MESSAGE,
+      code: 'DEVICE_SIGNATURE_REQUIRED'
+    });
   });
 
   it('tells a proxy it cannot post for the author', async () => {
