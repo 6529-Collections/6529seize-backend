@@ -1,6 +1,7 @@
 import fetch, { Response } from 'node-fetch';
 import { fetchDistributionOverview } from './api.distributions.db';
 import { GitHubDistributionService } from './github-distribution.service';
+import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
 
 const mockSqlExecute = jest.fn();
 const mockSqlOneOrNull = jest.fn();
@@ -186,6 +187,47 @@ describe('GitHub distribution publication receipt', () => {
     updateRef = () => new Response(undefined, { status: 200 });
     await publish();
     expect((await overview()).github_publication?.photos_changed).toBe(false);
+  });
+
+  it('publishes the PDF after recovering an extensionless Arweave PNG photo', async () => {
+    const url = `https://arweave.net/${'a'.repeat(43)}`;
+    const alternative = getArweaveFallbackUrls(url)[0];
+    photos = [{ link: url }];
+    const existingTransport = jest.mocked(fetch).getMockImplementation()!;
+    jest.mocked(fetch).mockImplementation(async (input, init) => {
+      if (input.toString() === url)
+        return new Response('missing', { status: 404 });
+      if (input.toString() === alternative) return new Response(fixturePng);
+      return existingTransport(input, init);
+    });
+
+    await expect(publish()).resolves.toMatchObject({ success: true });
+    expect(
+      jest
+        .mocked(fetch)
+        .mock.calls.slice(0, 2)
+        .map(([input]) => input.toString())
+    ).toEqual([url, alternative]);
+    expect((await overview()).github_publication).toMatchObject({
+      photos_changed: false
+    });
+  });
+
+  it('does not publish files or a receipt when every photo gateway fails', async () => {
+    photos = [{ link: `https://arweave.net/${'a'.repeat(43)}` }];
+    jest
+      .mocked(fetch)
+      .mockImplementation(async () => new Response('missing', { status: 404 }));
+
+    await expect(publish()).rejects.toThrow('Failed to fetch photo');
+    expect(
+      jest
+        .mocked(fetch)
+        .mock.calls.every(([, init]) => !init?.method || init.method === 'GET')
+    ).toBe(true);
+    expect(issuedRevision).toBe(0);
+    expect(receipt).toBeNull();
+    expect(branchHead).toBe('parent');
   });
 
   it('reports a partial success when GitHub accepts the files but the receipt fails to save', async () => {

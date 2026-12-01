@@ -1,8 +1,19 @@
 import fetch from 'node-fetch';
+import type { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
+import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
+import {
+  ARWEAVE_INPUT_GATEWAYS,
+  isArweaveSandboxHost
+} from '@/arweave/gateways';
+import { recoverArweave } from '@/arweave/recovery';
+import { PublicNetworkPolicyError } from '@/http/public-fetch';
+import { parseDecentralizedMediaRef } from '@/decentralized-media/decentralized-media';
 
 export interface HttpRequest {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal;
 }
 
 export interface HttpResponse {
@@ -20,23 +31,21 @@ export interface PublicApiClientOptions {
   readonly baseUrl: string;
   /**
    * Hosts list files may be read from (and their subdomains). The API host
-   * is always allowed.
+   * is always allowed. Defaults to the shared Arweave gateway registry.
    */
   readonly fileHosts?: readonly string[];
   /** At least this long between request starts. 500 ms is 2 a second. */
   readonly minIntervalMs?: number;
+  /** Same-URL retries for API and non-Arweave reads; Arweave uses shared recovery. */
   readonly maxRetries?: number;
   readonly httpGet?: HttpGet;
-  readonly sleep?: (ms: number) => Promise<void>;
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly now?: () => number;
 }
 
 const DEFAULT_MIN_INTERVAL_MS = 500;
 const DEFAULT_MAX_RETRIES = 4;
 const MAX_REDIRECTS = 5;
-/** The gateway that serves the published list files. */
-const DEFAULT_FILE_HOSTS = ['arweave.net'];
-
 /**
  * Sent on every request: no authorization, no cookie. Some file gateways
  * answer a redirect without a Location when JSON is preferred, so any type
@@ -50,17 +59,19 @@ export const REQUEST_HEADERS: Readonly<Record<string, string>> = {
 async function defaultHttpGet(request: HttpRequest): Promise<HttpResponse> {
   const response = await fetch(request.url, {
     redirect: 'manual',
-    headers: { ...request.headers }
+    headers: { ...request.headers },
+    signal: request.signal
   });
   const location = response.headers.get('location');
   if (response.status >= 300 && response.status < 400) {
+    (response.body as Readable | null)?.destroy();
     return { status: response.status, body: '', location };
   }
   return { status: response.status, body: await response.text() };
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return delay(ms, undefined, { signal });
 }
 
 function isRetryable(status: number): boolean {
@@ -75,7 +86,8 @@ function isRedirect(response: HttpResponse): boolean {
  * Unauthenticated GETs against the public API and the list-file gateway,
  * one at a time and never faster than one start per `minIntervalMs`,
  * redirect hops included. Only https, and only the API host and the file
- * hosts. Retries 429 and 5xx with doubling waits.
+ * hosts. API/non-Arweave reads retry 429 and 5xx with doubling waits;
+ * Arweave files use the shared bounded gateway recovery policy.
  */
 export class PublicApiClient {
   private readonly baseUrl: string;
@@ -84,7 +96,8 @@ export class PublicApiClient {
   private readonly minIntervalMs: number;
   private readonly maxRetries: number;
   private readonly httpGet: HttpGet;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private readonly allowArweaveSubdomains: boolean;
   private readonly now: () => number;
   private lastStartMs = Number.NEGATIVE_INFINITY;
   private queue: Promise<unknown> = Promise.resolve();
@@ -97,9 +110,10 @@ export class PublicApiClient {
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiHost = base.host.toLowerCase();
-    this.fileHosts = (options.fileHosts ?? DEFAULT_FILE_HOSTS).map((h) =>
+    this.fileHosts = (options.fileHosts ?? ARWEAVE_INPUT_GATEWAYS).map((h) =>
       h.toLowerCase()
     );
+    this.allowArweaveSubdomains = options.fileHosts === undefined;
     this.minIntervalMs = Math.max(
       options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS,
       DEFAULT_MIN_INTERVAL_MS
@@ -143,21 +157,64 @@ export class PublicApiClient {
   }
 
   /** Text from an absolute URL on the API host or a file host. */
-  async getText(url: string): Promise<string> {
-    return (await this.get(url, [])).body;
+  async getText(
+    url: string,
+    validate?: (text: string) => void
+  ): Promise<string> {
+    this.assertAllowed(url);
+    const fallbacks = getArweaveFallbackUrls(url);
+    if (fallbacks.length === 0) {
+      const text = (await this.get(url, [])).body;
+      validate?.(text);
+      return text;
+    }
+    const candidates = [url, ...fallbacks].filter((candidate) =>
+      this.isAllowed(candidate)
+    );
+    const run = this.queue.then(() =>
+      recoverArweave(candidates, async (candidate, signal) => {
+        const response = await this.getFollowingRedirects(candidate, signal);
+        if (response.status !== 200) {
+          throw new Error(`GET ${candidate} answered ${response.status}`);
+        }
+        validate?.(response.body);
+        return response.body;
+      })
+    );
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private isAllowed(url: string): boolean {
+    try {
+      this.assertAllowed(url);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private assertAllowed(url: string) {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:') {
-      throw new Error(`Refusing a non-https URL: ${url}`);
+      throw new PublicNetworkPolicyError(`Refusing a non-https URL: ${url}`);
+    }
+    if (parsed.username || parsed.password) {
+      throw new PublicNetworkPolicyError('Refusing URL credentials');
     }
     const host = parsed.host.toLowerCase();
     const allowed =
       host === this.apiHost ||
-      this.fileHosts.some((h) => host === h || host.endsWith(`.${h}`));
+      this.fileHosts.some((h) => host === h || host.endsWith(`.${h}`)) ||
+      (this.allowArweaveSubdomains &&
+        !parsed.port &&
+        (isArweaveSandboxHost(host) ||
+          (host.endsWith('.ar.io') &&
+            parseDecentralizedMediaRef(url)?.protocol === 'arweave')));
     if (!allowed) {
-      throw new Error(`Refusing a host outside the allow-list: ${host}`);
+      throw new PublicNetworkPolicyError(
+        `Refusing a host outside the allow-list: ${host}`
+      );
     }
   }
 
@@ -183,15 +240,21 @@ export class PublicApiClient {
     }
   }
 
-  private async getFollowingRedirects(url: string): Promise<HttpResponse> {
+  private async getFollowingRedirects(
+    url: string,
+    signal?: AbortSignal
+  ): Promise<HttpResponse> {
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       this.assertAllowed(current);
-      await this.waitForSlot();
+      signal?.throwIfAborted();
+      await this.waitForSlot(signal);
+      signal?.throwIfAborted();
       this.requests++;
       const response = await this.httpGet({
         url: current,
-        headers: REQUEST_HEADERS
+        headers: REQUEST_HEADERS,
+        ...(signal ? { signal } : {})
       });
       if (!isRedirect(response) || !response.location) {
         return response;
@@ -201,10 +264,10 @@ export class PublicApiClient {
     throw new Error(`Too many redirects from ${url}`);
   }
 
-  private async waitForSlot(): Promise<void> {
+  private async waitForSlot(signal?: AbortSignal): Promise<void> {
     const wait = this.lastStartMs + this.minIntervalMs - this.now();
     if (wait > 0) {
-      await this.sleep(wait);
+      await this.sleep(wait, signal);
     }
     this.lastStartMs = this.now();
   }
