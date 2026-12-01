@@ -4450,6 +4450,11 @@ error. Exhausted genuine failures remain observable. No API/DB/queue contract
 changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
 ownership, per-operation budgets, deployment inventory and verification.
 
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
+
 Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
 header acknowledgement requires chunk confirmation. Durable checkpoint waits
 share the upload deadline, and CMS's existing row-lock/token fence protects
@@ -4469,8 +4474,3 @@ origins retain their existing same-URL retry policy. Distribution-photo reads in
 API's GitHub publication flow use the same recovery boundary and validate complete
 PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
 rather than a URL extension. Both paths remain bounded and retain final failures.
-
-The shared backend Arweave transport does not change the separate CloudFront
-`/arweave/*` origin. The checked-in CDN adoption template keeps a single
-`arweave.net` origin and no origin failover group; runtime CDN behavior must be
-verified separately before changing that infrastructure.
