@@ -379,6 +379,14 @@ describe('KMS bot device keys', () => {
       );
     });
 
+    it('leaves out a grant the relays would refuse for a bot', async () => {
+      const desktop = await testBotDeviceKeyEntry({ origin: '6529 Desktop' });
+      const problems = await leftOut((aws) => {
+        aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(desktop));
+      });
+      expect(problems).toContain("the grant's origin is not 6529.io");
+    });
+
     it.each([
       ['not JSON', '{', /needs device_key_arn/],
       [

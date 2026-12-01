@@ -8,8 +8,6 @@ import {
   SignCommandOutput
 } from '@aws-sdk/client-kms';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
-import { getBytes, hashMessage, Signature } from 'ethers';
-import { ethereumAddressOfSpki, recoverKmsSignature } from './kms-secp256k1';
 
 /** Temporary credentials, as an AWS SDK client's `credentials` takes them. */
 export interface AwsTemporaryCredentials {
@@ -128,78 +126,4 @@ export async function readKmsEd25519PublicKey(
     raw: `0x${spki.subarray(spki.length - ED25519_RAW_BYTES).toString('hex')}`,
     key
   };
-}
-
-/**
- * An Ethereum wallet whose secp256k1 key is held in KMS
- * (ECC_SECG_P256K1, SIGN_VERIFY): it signs 32-byte digests (DIGEST,
- * ECDSA_SHA_256) as 65-byte Ethereum signatures, each checked to recover
- * to the key's own address before it is returned.
- */
-export class KmsWallet {
-  private addressRead: Promise<string> | null = null;
-
-  constructor(
-    private readonly kms: KmsPort,
-    readonly keyId: string
-  ) {}
-
-  /** The key's address, lower case: read from KMS once. */
-  address(): Promise<string> {
-    this.addressRead ??= this.readAddress().catch((error) => {
-      this.addressRead = null;
-      throw error;
-    });
-    return this.addressRead;
-  }
-
-  private async readAddress(): Promise<string> {
-    const answer = await this.kms.getPublicKey(this.keyId);
-    if (
-      answer.KeySpec !== 'ECC_SECG_P256K1' ||
-      answer.KeyUsage !== 'SIGN_VERIFY' ||
-      !answer.PublicKey
-    ) {
-      throw new KmsKeyKindError(
-        'the wallet key is not an ECC_SECG_P256K1 SIGN_VERIFY key'
-      );
-    }
-    const address = ethereumAddressOfSpki(answer.PublicKey);
-    if (!address) {
-      throw new KmsKeyKindError("the wallet key's public key can't be read");
-    }
-    return address;
-  }
-
-  /** The 65-byte signature (r, s, v) of a 32-byte digest, lower case. */
-  async signDigest(digest: string): Promise<string> {
-    const address = await this.address();
-    const bytes = getBytes(digest);
-    if (bytes.length !== 32) {
-      throw new Error('A wallet signs 32-byte digests only');
-    }
-    const answer = await this.kms.sign({
-      KeyId: this.keyId,
-      Message: bytes,
-      MessageType: 'DIGEST',
-      SigningAlgorithm: 'ECDSA_SHA_256'
-    });
-    if (!answer.Signature) {
-      throw new Error('KMS returned no signature');
-    }
-    const signature: Signature | null = recoverKmsSignature(
-      answer.Signature,
-      digest,
-      address
-    );
-    if (!signature) {
-      throw new Error("KMS's signature does not recover to the wallet");
-    }
-    return signature.serialized.toLowerCase();
-  }
-
-  /** An EIP-191 personal_sign signature of a text message. */
-  signMessage(message: string): Promise<string> {
-    return this.signDigest(hashMessage(message));
-  }
 }

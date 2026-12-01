@@ -33,6 +33,7 @@ import {
   BotDeviceKey,
   BotDeviceKeySource,
   botGrantEntity,
+  findBotRelayGrantProblem,
   isRecord,
   readSignedBotGrant,
   SeedKeySource
@@ -368,6 +369,10 @@ export class KmsKeySource implements BotDeviceKeySource {
     );
     if (typeof signed === 'string') {
       return signed;
+    }
+    const relayProblem = findBotRelayGrantProblem(signed.grant);
+    if (relayProblem) {
+      return relayProblem;
     }
     let publicKey = this.publicKeys.get(keyArn.arn);
     if (!publicKey) {

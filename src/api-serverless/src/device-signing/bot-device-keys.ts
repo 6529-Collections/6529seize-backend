@@ -12,7 +12,9 @@ import {
   serializeAppDeviceGrantMessage
 } from './app-device-grant';
 import {
+  BOT_DEFAULT_SCOPES,
   BOT_DEVICE_KEYS_SETTING,
+  BOT_GRANT_ORIGIN,
   ed25519PrivateKeyFromSeed,
   ed25519PublicKeyOf,
   signEventId
@@ -112,6 +114,29 @@ export function readSignedBotGrant(
     return "grant_signature is not the grant wallet's own signature";
   }
   return { grant, message, signature };
+}
+
+/**
+ * What the 6529 relays take from a bot's KMS grant, beyond any valid app
+ * grant (whose checks already require a minute-aligned expiresAt at most
+ * 181 days after issuedAt): a v2 grant ("6529 Device Grant" version 2) from
+ * origin 6529.io, scopes exactly post,react, no encrypted-messages key and
+ * no ciphersuites. Null when it passes, else why not.
+ */
+export function findBotRelayGrantProblem(grant: AppDeviceGrant): string | null {
+  if (grant.version !== 2) {
+    return 'the grant is not a v2 app grant';
+  }
+  if (grant.origin !== BOT_GRANT_ORIGIN) {
+    return `the grant's origin is not ${BOT_GRANT_ORIGIN}`;
+  }
+  if (grant.scopes.join(',') !== BOT_DEFAULT_SCOPES.join(',')) {
+    return `the grant's scopes are not exactly ${BOT_DEFAULT_SCOPES.join(',')}`;
+  }
+  if (grant.mls_device_key !== null || (grant.ciphersuites ?? []).length) {
+    return 'the grant also grants encrypted messages';
+  }
+  return null;
 }
 
 /** The grant of a usable key as device_grants stores it. */

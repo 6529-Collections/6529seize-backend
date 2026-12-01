@@ -2385,9 +2385,11 @@ Important API responsibilities:
   locally. Any STS, SSM or KMS failure happens before the write, which then
   runs unsigned with a warning. Without the two settings the legacy
   `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
-  grants with `6529 run waves:bot-device-grant -- --kms-wallet-key ...` (the
-  bot's KMS wallet key signs; the record goes to SSM) and sign a bot's held
-  identity join with `6529 run waves:bot-identity-join`.
+  grants with `6529 run waves:bot-device-grant -- --kms-device-key ...
+  --wallet ...`: the device's public key comes from KMS, the bot's existing
+  wallet signs the grant in its own wallet app, and the record goes to SSM.
+  Records must hold a bot grant the relays take: v2, scopes `post,react`,
+  origin `6529.io`, no encrypted-messages key.
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while

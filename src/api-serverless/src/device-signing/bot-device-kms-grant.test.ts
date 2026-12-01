@@ -1,6 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { SigningKey, Wallet } from 'ethers';
-import { KmsWallet } from '@/kms/kms-keys';
+import { SigningKey, TypedDataEncoder, Wallet } from 'ethers';
 import {
   TEST_BOT_DEVICE_KEY,
   TEST_BOT_WALLET,
@@ -11,96 +10,205 @@ import {
   TEST_DEVICE_KEY_ARN,
   TEST_SIGNER_PATH,
   TEST_SIGNER_PATH_ARN,
-  TEST_SIGNER_ROLE_ARN,
-  TEST_WALLET_KEY_ARN
+  TEST_SIGNER_ROLE_ARN
 } from '@/tests/fixtures/bot-kms.fixture';
 import {
   APP_DEVICE_GRANT_DOMAIN_V2,
   APP_DEVICE_GRANT_TYPES_V2,
-  buildAppDeviceGrantMessage,
-  parseAppDeviceGrantMessage
+  AppDeviceGrant
 } from './app-device-grant';
 import { BotDeviceGrantCliIo, main } from './bot-device-grant.cli';
+import { findBotRelayGrantProblem } from './bot-device-keys';
 import {
-  parseSsmParameterArn,
-  signBotDeviceGrantWithKms
+  botSignerRecordOf,
+  buildKmsBotGrant,
+  parseSsmParameterArn
 } from './bot-device-kms-grant';
 import { KmsKeySource, parseBotSignerConfig } from './bot-device-kms-keys';
+import { GRANT_MAX_LIFETIME_SECONDS } from './device-grant-message';
 
-const NOW = new Date(1_792_324_812_345);
+// 2026-10-18T22:06:52.345Z: not on a minute.
+const NOW = new Date(1_792_324_012_345);
+const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
 const PROFILE = 'bot-profile';
 const PARAMETER = `${TEST_SIGNER_PATH}/${PROFILE}`;
 const PARAMETER_ARN = `${TEST_SIGNER_PATH_ARN}/${PROFILE}`;
 const KMS_ARGS = [
   '--profile-id',
   PROFILE,
-  '--kms-wallet-key',
-  TEST_WALLET_KEY_ARN,
   '--kms-device-key',
-  TEST_DEVICE_KEY_ARN
+  TEST_DEVICE_KEY_ARN,
+  '--wallet',
+  TEST_BOT_WALLET
 ];
-const HALF_ORDER = BigInt(
-  '0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0'
-);
 
-function kmsIo(aws: FakeBotAws, env: Record<string, string> = {}) {
+/** The holder signing the printed typed data in their own wallet app. */
+async function holderSigns(typedDataJson: string, key = TEST_BOT_WALLET_KEY) {
+  const payload = JSON.parse(typedDataJson);
+  const { EIP712Domain: _domain, ...types } = payload.types;
+  return new Wallet(key).signTypedData(payload.domain, types, payload.message);
+}
+
+function kmsIo(
+  aws: FakeBotAws,
+  {
+    env = {},
+    readLine = () => Promise.reject(new Error('no input expected')),
+    now = NOW
+  }: {
+    env?: Record<string, string>;
+    readLine?: () => Promise<string>;
+    now?: Date;
+  } = {}
+) {
   const output: string[] = [];
   const messages: string[] = [];
+  const files = new Map<string, string>();
   const io: BotDeviceGrantCliIo = {
     env,
     out: (text) => output.push(text),
     info: (text) => messages.push(text),
-    readLine: () => Promise.reject(new Error('no input expected')),
-    now: () => NOW,
+    readLine,
+    now: () => now,
     newSeed: () => {
       throw new Error('no seed in KMS mode');
     },
     kms: (region) => aws.kms(region),
-    ssm: (region) => aws.ssm(region)
+    ssm: (region) => aws.ssm(region),
+    writeFile: (path, text) => files.set(path, text)
   };
-  return { io, output, messages };
+  return { io, output, messages, files };
 }
 
-function signerSource(aws: FakeBotAws): KmsKeySource {
+function signerSource(aws: FakeBotAws, nowMs: number): KmsKeySource {
   const config = parseBotSignerConfig(
     TEST_SIGNER_ROLE_ARN,
     TEST_SIGNER_PATH_ARN,
     'test'
   );
   if (typeof config === 'string') throw new Error(config);
-  return new KmsKeySource(config, aws, () => NOW.getTime() + 60_000);
+  return new KmsKeySource(config, aws, () => nowMs);
 }
 
-describe('signBotDeviceGrantWithKms', () => {
-  it('builds the bot grant for the KMS device key, signed by the KMS wallet', async () => {
+describe('the bot grant for a KMS device key', () => {
+  it('follows the relay rules: v2, post,react, 6529.io, no encrypted messages, minute-aligned and at most 181 days', async () => {
     const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
-    const made = await signBotDeviceGrantWithKms({
-      wallet: new KmsWallet(aws.kms('us-east-1'), TEST_WALLET_KEY_ARN),
+    const built = await buildKmsBotGrant({
       deviceKms: aws.kms('us-east-1'),
       deviceKeyArn: TEST_DEVICE_KEY_ARN,
+      wallet: TEST_BOT_WALLET,
       issuedAt: NOW
     });
-    expect(made.wallet).toBe(TEST_BOT_WALLET);
-    expect(made.grant).toMatchObject({
+    expect(built.grant).toEqual({
+      version: 2,
       wallet: TEST_BOT_WALLET,
       device_key: TEST_BOT_DEVICE_KEY,
       scopes: ['post', 'react'],
-      origin: '6529.io',
-      expires_at: 1_807_876_800
+      mls_device_key: null,
+      ciphersuite: null,
+      ciphersuites: [],
+      issued_at: NOW_SECONDS,
+      expires_at: built.grant.expires_at,
+      origin: '6529.io'
     });
+    expect(built.grant.expires_at % 60).toBe(0);
+    const lifetime = built.grant.expires_at - built.grant.issued_at;
+    expect(lifetime).toBeLessThanOrEqual(GRANT_MAX_LIFETIME_SECONDS);
+    expect(lifetime).toBeGreaterThan(179 * 24 * 60 * 60);
+    expect(built.message).toMatchObject({
+      scopes: 'post,react',
+      mlsDeviceKey: '0x' + '0'.repeat(64),
+      ciphersuites: [],
+      origin: '6529.io'
+    });
+    const typed = built.typedData as {
+      domain: { name: string; version: string };
+      primaryType: string;
+    };
+    expect(typed.domain).toMatchObject({
+      name: '6529 Device Grant',
+      version: '2'
+    });
+    expect(typed.primaryType).toBe('DeviceGrant');
     expect(
-      parseAppDeviceGrantMessage(made.record.grant_message)
-    ).not.toBeNull();
-    // The same signature the wallet's own key makes: low s, recovered v.
-    const local = await new Wallet(TEST_BOT_WALLET_KEY).signTypedData(
-      APP_DEVICE_GRANT_DOMAIN_V2,
-      APP_DEVICE_GRANT_TYPES_V2,
-      buildAppDeviceGrantMessage(made.grant)
+      TypedDataEncoder.hash(
+        APP_DEVICE_GRANT_DOMAIN_V2,
+        APP_DEVICE_GRANT_TYPES_V2,
+        built.message
+      ).toLowerCase()
+    ).toBe(built.grantId);
+  });
+
+  it('rebuilds byte for byte from the same issuedAt, so a later signature fits', async () => {
+    const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
+    const first = await buildKmsBotGrant({
+      deviceKms: aws.kms('us-east-1'),
+      deviceKeyArn: TEST_DEVICE_KEY_ARN,
+      wallet: TEST_BOT_WALLET,
+      issuedAt: NOW
+    });
+    const signature = await holderSigns(JSON.stringify(first.typedData));
+    const later = await buildKmsBotGrant({
+      deviceKms: aws.kms('us-east-1'),
+      deviceKeyArn: TEST_DEVICE_KEY_ARN,
+      wallet: TEST_BOT_WALLET,
+      issuedAt: new Date(NOW_SECONDS * 1000),
+      nowSeconds: NOW_SECONDS + 3600
+    });
+    expect(later.grantId).toBe(first.grantId);
+    expect(botSignerRecordOf(later, signature)).toEqual(
+      botSignerRecordOf(first, signature)
     );
-    expect(made.record.grant_signature).toBe(local.toLowerCase());
-    expect(
-      BigInt('0x' + made.record.grant_signature.slice(66, 130)) <= HALF_ORDER
-    ).toBe(true);
+  });
+
+  it.each<[string, Partial<AppDeviceGrant>, RegExp]>([
+    ['a v1 grant', { version: 1 }, /v2/],
+    ['another origin', { origin: '6529 Desktop' }, /origin/],
+    [
+      'more scopes',
+      { scopes: ['post', 'edit', 'react'] },
+      /exactly post,react/
+    ],
+    ['only post', { scopes: ['post'] }, /exactly post,react/],
+    [
+      'an encrypted-messages key',
+      { mls_device_key: '0x' + '11'.repeat(32) },
+      /encrypted messages/
+    ],
+    ['ciphersuites', { ciphersuites: [3] }, /encrypted messages/]
+  ])('refuses %s for a bot', (_name, change, problem) => {
+    const grant: AppDeviceGrant = {
+      version: 2,
+      wallet: TEST_BOT_WALLET,
+      device_key: TEST_BOT_DEVICE_KEY,
+      scopes: ['post', 'react'],
+      mls_device_key: null,
+      ciphersuite: null,
+      ciphersuites: [],
+      issued_at: NOW_SECONDS,
+      expires_at: NOW_SECONDS + 60,
+      origin: '6529.io',
+      ...change
+    };
+    expect(findBotRelayGrantProblem(grant)).toMatch(problem);
+  });
+
+  it("refuses a signature that is not the wallet's own", async () => {
+    const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
+    const built = await buildKmsBotGrant({
+      deviceKms: aws.kms('us-east-1'),
+      deviceKeyArn: TEST_DEVICE_KEY_ARN,
+      wallet: TEST_BOT_WALLET,
+      issuedAt: NOW
+    });
+    const other = await holderSigns(
+      JSON.stringify(built.typedData),
+      Wallet.createRandom().privateKey
+    );
+    expect(() => botSignerRecordOf(built, other)).toThrow(
+      /not 0x[0-9a-f]{40}'s own/
+    );
+    expect(() => botSignerRecordOf(built, '0x1234')).toThrow(/own/);
   });
 
   it('reads SSM parameter ARNs', () => {
@@ -116,10 +224,15 @@ describe('signBotDeviceGrantWithKms', () => {
   });
 });
 
-describe('waves:bot-device-grant with KMS keys', () => {
-  it('writes a signer record the backend signer accepts', async () => {
+describe('waves:bot-device-grant with a KMS device key', () => {
+  it('has the holder sign the printed typed data and writes a record the signer accepts', async () => {
     const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
-    const cli = kmsIo(aws);
+    const cli = kmsIo(aws, {
+      readLine: async () => {
+        const said = cli.messages.join('');
+        return `${await holderSigns(said.slice(said.indexOf('{')))}\n`;
+      }
+    });
 
     await main([...KMS_ARGS, '--write-parameter', PARAMETER_ARN], cli.io);
 
@@ -131,14 +244,12 @@ describe('waves:bot-device-grant with KMS keys', () => {
       Type: 'String',
       Overwrite: true
     });
-    // The wallet key signed the grant's EIP-712 digest.
-    expect(aws.callsOf('sign')[0].input).toMatchObject({
-      KeyId: TEST_WALLET_KEY_ARN,
-      MessageType: 'DIGEST',
-      SigningAlgorithm: 'ECDSA_SHA_256'
-    });
+    // No KMS signature: the wallet signs in its own app.
+    expect(aws.callsOf('sign')).toHaveLength(0);
 
-    const key = (await signerSource(aws).keys()).get(PROFILE)!;
+    const key = (await signerSource(aws, NOW.getTime() + 60_000).keys()).get(
+      PROFILE
+    )!;
     expect(key.grant).toMatchObject({
       wallet: TEST_BOT_WALLET,
       device_key: TEST_BOT_DEVICE_KEY,
@@ -147,35 +258,67 @@ describe('waves:bot-device-grant with KMS keys', () => {
       wallet_signature: record.grant_signature
     });
     const said = cli.messages.join('');
-    expect(said).toContain(`Wallet ${TEST_BOT_WALLET}`);
-    expect(said).toContain(`Device key ${TEST_BOT_DEVICE_KEY}`);
     expect(said).toContain(`Grant ${key.grant.id}`);
-    expect(said).toContain('Expires 16 Apr 2027');
+    expect(said).toContain(`Issued at ${NOW_SECONDS} (--issued-at)`);
     expect(said).toContain(`Stored the signer record at ${PARAMETER}`);
   });
 
-  it('prints the record without writing it when no parameter is given', async () => {
+  it('writes the typed data to a file, then finishes the record from --issued-at and --signature', async () => {
     const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
-    const cli = kmsIo(aws);
-    await main([...KMS_ARGS, '--wallet', TEST_BOT_WALLET], cli.io);
-    expect(JSON.parse(cli.output.join('')).device_key_arn).toBe(
-      TEST_DEVICE_KEY_ARN
-    );
+    const first = kmsIo(aws);
+    await main([...KMS_ARGS, '--typed-data-out', 'grant.json'], first.io);
+    expect(first.output).toEqual([]);
     expect(aws.callsOf('putParameter')).toHaveLength(0);
+    const typedData = first.files.get('grant.json')!;
+    expect(first.messages.join('')).toContain(
+      `--issued-at ${NOW_SECONDS} --signature`
+    );
+
+    // The signature comes back an hour later.
+    const signature = await holderSigns(typedData);
+    const second = kmsIo(aws, { now: new Date(NOW.getTime() + 3_600_000) });
+    await main(
+      [
+        ...KMS_ARGS,
+        '--issued-at',
+        String(NOW_SECONDS),
+        '--signature',
+        signature,
+        '--write-parameter',
+        PARAMETER_ARN
+      ],
+      second.io
+    );
+    const record = JSON.parse(second.output.join(''));
+    expect(record.grant_signature).toBe(signature.toLowerCase());
+    expect(aws.parameters.get(PARAMETER)).toBe(JSON.stringify(record));
+    expect(
+      (await signerSource(aws, NOW.getTime() + 3_600_000).keys()).has(PROFILE)
+    ).toBe(true);
+  });
+
+  it('refuses a signature of other typed data (another --issued-at)', async () => {
+    const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
+    const first = kmsIo(aws);
+    await main([...KMS_ARGS, '--typed-data-out', 'grant.json'], first.io);
+    const signature = await holderSigns(first.files.get('grant.json')!);
+    const second = kmsIo(aws);
+    await expect(
+      main(
+        [
+          ...KMS_ARGS,
+          '--issued-at',
+          String(NOW_SECONDS - 120),
+          '--signature',
+          signature
+        ],
+        second.io
+      )
+    ).rejects.toThrow(/same --issued-at/);
+    expect(second.output).toEqual([]);
   });
 
   it.each<[string, (aws: FakeBotAws) => void, string[], RegExp]>([
-    [
-      'a wallet key that is not secp256k1',
-      (aws) => {
-        aws.keys.set(TEST_WALLET_KEY_ARN, {
-          kind: 'ed25519',
-          privateKey: generateKeyPairSync('ed25519').privateKey
-        });
-      },
-      KMS_ARGS,
-      /ECC_SECG_P256K1/
-    ],
     [
       'a device key that is not Ed25519',
       (aws) => {
@@ -188,10 +331,64 @@ describe('waves:bot-device-grant with KMS keys', () => {
       /ECC_NIST_EDWARDS25519/
     ],
     [
-      'another wallet than --wallet',
+      'a device key of another key usage',
+      (aws) => {
+        aws.keys.set(TEST_DEVICE_KEY_ARN, {
+          kind: 'ed25519',
+          privateKey: generateKeyPairSync('ed25519').privateKey,
+          keyUsage: 'ENCRYPT_DECRYPT'
+        });
+      },
+      KMS_ARGS,
+      /SIGN_VERIFY/
+    ],
+    [
+      'no wallet',
       () => undefined,
-      [...KMS_ARGS, '--wallet', `0x${'22'.repeat(20)}`],
-      /not of --wallet/
+      ['--profile-id', PROFILE, '--kms-device-key', TEST_DEVICE_KEY_ARN],
+      /--wallet/
+    ],
+    [
+      'other scopes',
+      () => undefined,
+      [...KMS_ARGS, '--scopes', 'post,edit,react'],
+      /always post,react/
+    ],
+    [
+      'another origin',
+      () => undefined,
+      [...KMS_ARGS, '--origin', '6529 Desktop'],
+      /always post,react from 6529.io/
+    ],
+    [
+      'a signature without --issued-at',
+      () => undefined,
+      [...KMS_ARGS, '--signature', '0x' + '11'.repeat(65)],
+      /needs the --issued-at/
+    ],
+    [
+      'an --issued-at in the future',
+      () => undefined,
+      [
+        ...KMS_ARGS,
+        '--issued-at',
+        String(NOW_SECONDS + 3600),
+        '--signature',
+        '0x' + '11'.repeat(65)
+      ],
+      /--issued-at/
+    ],
+    [
+      'an --issued-at whose grant has expired',
+      () => undefined,
+      [
+        ...KMS_ARGS,
+        '--issued-at',
+        String(NOW_SECONDS - 200 * 24 * 60 * 60),
+        '--signature',
+        '0x' + '11'.repeat(65)
+      ],
+      /expired/
     ],
     [
       'a parameter of another bot',
@@ -206,23 +403,23 @@ describe('waves:bot-device-grant with KMS keys', () => {
       /SSM parameter ARN/
     ],
     [
-      'a key that is no ARN',
+      'a device key that is no ARN',
       () => undefined,
       [
         '--profile-id',
         PROFILE,
-        '--kms-wallet-key',
-        'alias/bots/wallet',
         '--kms-device-key',
-        TEST_DEVICE_KEY_ARN
+        'alias/bots/device',
+        '--wallet',
+        TEST_BOT_WALLET
       ],
-      /KMS key \(or alias\) ARNs/
+      /KMS key \(or alias\) ARN/
     ],
     [
-      'only one of the keys',
+      'KMS-only flags without a KMS device key',
       () => undefined,
-      ['--profile-id', PROFILE, '--kms-wallet-key', TEST_WALLET_KEY_ARN],
-      /both KMS key/
+      ['--profile-id', PROFILE, '--write-parameter', PARAMETER_ARN],
+      /need --kms-device-key/
     ]
   ])('refuses %s, writing nothing', async (_name, setUp, args, error) => {
     const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
@@ -233,30 +430,11 @@ describe('waves:bot-device-grant with KMS keys', () => {
     expect(aws.callsOf('putParameter')).toHaveLength(0);
   });
 
-  it('refuses a KMS signature that recovers to another wallet', async () => {
-    const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
-    const other = new FakeBotAws(() => NOW.getTime());
-    other.keys.set(TEST_WALLET_KEY_ARN, {
-      kind: 'secp256k1',
-      signingKey: new SigningKey(Wallet.createRandom().privateKey)
-    });
-    const cli = kmsIo(aws);
-    const io: BotDeviceGrantCliIo = {
-      ...cli.io,
-      kms: (region) => ({
-        getPublicKey: aws.kms(region).getPublicKey,
-        sign: other.kms(region).sign
-      })
-    };
-    await expect(main(KMS_ARGS, io)).rejects.toThrow(
-      /does not recover to the wallet/
-    );
-    expect(cli.output).toEqual([]);
-  });
-
   it('refuses a wallet private key in KMS mode', async () => {
     const aws = FakeBotAws.withTestKeys(() => NOW.getTime());
-    const cli = kmsIo(aws, { BOT_WALLET_PRIVATE_KEY: TEST_BOT_WALLET_KEY });
+    const cli = kmsIo(aws, {
+      env: { BOT_WALLET_PRIVATE_KEY: TEST_BOT_WALLET_KEY }
+    });
     await expect(main(KMS_ARGS, cli.io)).rejects.toThrow(/not used with/);
     expect(aws.calls).toHaveLength(0);
   });

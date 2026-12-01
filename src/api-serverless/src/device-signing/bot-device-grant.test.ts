@@ -135,6 +135,9 @@ describe('waves:bot-device-grant', () => {
       ssm: () => {
         throw new Error('no SSM expected');
       },
+      writeFile: () => {
+        throw new Error('no file expected');
+      },
       ...overrides,
       output,
       messages
