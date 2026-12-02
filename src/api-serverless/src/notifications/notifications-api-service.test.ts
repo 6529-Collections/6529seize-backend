@@ -271,6 +271,56 @@ describe('NotificationsApiService V2 notifications', () => {
     }
   );
 
+  it('leaves out a returned-credit notice with a reason this build does not know', async () => {
+    const { service, notificationsReader } = createService();
+    const data = (reason: string) => ({
+      event_id: `release-${reason}`,
+      reason,
+      wave_id: 'wave',
+      competition_id: 'competition',
+      competition_title: 'Main Stage',
+      entry_id: 'entry',
+      drop_id: 'drop',
+      submission_title: 'Freedom To Transcend',
+      credit_type: 'TDH',
+      amount: 500,
+      released_at: 1000
+    });
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 2000,
+          read_at: null,
+          cause: IdentityNotificationCause.VOTING_CREDITS_RETURNED,
+          data: data('A_FUTURE_REASON')
+        },
+        {
+          id: 2,
+          created_at: 2001,
+          read_at: null,
+          cause: IdentityNotificationCause.VOTING_CREDITS_RETURNED,
+          data: data('AUTHOR_EDITED')
+        }
+      ],
+      total_unread: 2
+    });
+    const authenticationContext = AuthenticationContext.fromProfileId('voter');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+    // A rolled-back build skips the newer reason instead of failing the page.
+    expect(result.notifications.map((item) => item.id)).toEqual([2]);
+  });
+
   it('maps returned-credit snapshots without loading deleted drops or an actor', async () => {
     const { service, notificationsReader, dropsService, identityFetcher } =
       createService();

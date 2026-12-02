@@ -231,7 +231,7 @@ describeWithSeed(
         }
       ),
       anIdentity(
-        { tdh: 0 },
+        { tdh: 100 },
         {
           profile_id: 'mentioned-profile',
           consolidation_key: mentionedWallet.address,
@@ -1389,6 +1389,21 @@ describeWithSeed(
           ctx
         );
         expect(await budget()).toMatchObject({ spent: 70, remaining: 30 });
+        // A second voter, so the notice has someone other than the artist.
+        await competitionVotingService.vote(
+          wave.id,
+          competitionId,
+          entry.id,
+          { idempotency_key: randomUUID(), config_version: 1, value: 30 },
+          {
+            authenticationContext: new AuthenticationContext({
+              authenticatedWallet: mentionedWallet.address,
+              authenticatedProfileId: 'mentioned-profile',
+              roleProfileId: null,
+              activeProxyActions: []
+            })
+          }
+        );
         await service.update(
           wave.id,
           competitionId,
@@ -1411,9 +1426,10 @@ describeWithSeed(
         expect(await budget()).toMatchObject({ spent: 0, remaining: 100 });
         expect(await versions(entry.id)).toEqual([
           { version: 1, votes_reset: null },
-          { version: 2, votes_reset: 1 }
+          { version: 2, votes_reset: 2 }
         ]);
-        // The voter gets the returned-credit notice for the reset vote.
+        // The other voter gets the returned-credit notice for the reset
+        // vote; the artist is not told about their own edit.
         const notices = await sqlExecutor.execute<{
           voter_profile_id: string;
           amount: number | string;
@@ -1426,7 +1442,11 @@ describeWithSeed(
         expect(
           notices.map((row) => ({ ...row, amount: Number(row.amount) }))
         ).toEqual([
-          { voter_profile_id: actor, amount: 70, reason: 'AUTHOR_EDITED' }
+          {
+            voter_profile_id: 'mentioned-profile',
+            amount: 30,
+            reason: 'AUTHOR_EDITED'
+          }
         ]);
         // The vote history stays for audit.
         expect(

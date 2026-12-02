@@ -43,6 +43,14 @@ it("tells voters an author's edit reset their vote and links to the edited entry
   );
   expect(message.data).toMatchObject({ competition_entry_id: 'entry' });
 });
+it('still reads as a returned credit for a reason this build does not know', () => {
+  const message = buildVotingCreditReturnPushNotification({
+    ...data,
+    reason: 'A_FUTURE_REASON' as never
+  });
+  expect(message.body).not.toContain('undefined');
+  expect(message.body).toContain('500 voting credits were returned to you.');
+});
 it('respects vote settings and requires native-competition support on the device', () => {
   expect(
     isNotificationEnabledForDevice(
