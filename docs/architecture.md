@@ -374,6 +374,9 @@ milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
 and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
 retirements.
 
+Clients of the retired `GET /api/lab_extended_data` route can request
+`include_stats=true` on `/api/meme-labs`.
+
 The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
 `GET /api/nfts/gradients` serves the collection and token detail pages with
 per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
