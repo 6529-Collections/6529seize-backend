@@ -11,7 +11,6 @@ import {
   DISTRIBUTION_NORMALIZED_TABLE,
   ENS_TABLE,
   GRADIENT_CONTRACT,
-  LAB_EXTENDED_DATA_TABLE,
   MANIFOLD,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -1204,30 +1203,6 @@ function normalizeTransactionPagination(
   return { pageSize: normalizedPageSize, page: normalizedPage };
 }
 
-export async function fetchGradientTdh(pageSize: number, page: number) {
-  const tdhBlock = await fetchLatestTDHBlockNumber();
-
-  let filters = constructFilters('', `block=:block`);
-  filters = constructFilters(filters, `gradients_balance > 0`);
-  const params = {
-    block: tdhBlock
-  };
-
-  const fields = ` ${WALLETS_TDH_TABLE}.*,${ENS_TABLE}.display as wallet_display `;
-  const joins = `LEFT JOIN ${ENS_TABLE} ON ${WALLETS_TDH_TABLE}.wallet=${ENS_TABLE}.wallet`;
-
-  return fetchPaginated(
-    WALLETS_TDH_TABLE,
-    params,
-    `tdh DESC`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joins
-  );
-}
-
 export function returnEmpty() {
   return {
     count: 0,
@@ -1240,36 +1215,6 @@ export function returnEmpty() {
 export async function fetchEns(address: string) {
   const sql = `SELECT * FROM ${ENS_TABLE} WHERE LOWER(wallet)=LOWER(:address) OR LOWER(display)=LOWER(:address)`;
   return sqlExecutor.execute(sql, { address: address });
-}
-
-export async function fetchLabExtended(
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  collections: string | undefined
-) {
-  let filters = '';
-  const params: any = {};
-
-  if (nfts) {
-    filters = constructFilters(filters, `id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-  if (collections) {
-    filters = constructFilters(
-      filters,
-      `metadata_collection in (:collections)`
-    );
-    params.collections = collections.split(',');
-  }
-  return fetchPaginated(
-    LAB_EXTENDED_DATA_TABLE,
-    params,
-    'id',
-    pageSize,
-    page,
-    filters
-  );
 }
 
 export async function fetchConsolidationsForWallet(

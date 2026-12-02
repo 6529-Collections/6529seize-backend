@@ -113,7 +113,6 @@ import {
   createRetryableInitializer
 } from '@/api/app-initialization';
 import { describeE2eeSuiteTransition } from '@/e2ee/e2ee-suite-policy';
-import { parseTdhResultsFromDB } from '@/sql_helpers';
 import alchemyProxyRoutes from './alchemy-proxy/alchemy-proxy.routes';
 import {
   DEFAULT_PAGE_SIZE,
@@ -947,24 +946,6 @@ function wireApp() {
   );
 
   apiRouter.get(
-    `/lab_extended_data`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const nfts = optionalQueryString(req.query, 'id');
-      const collections = optionalQueryString(req.query, 'collection');
-
-      await db
-        .fetchLabExtended(pageSize, page, nfts, collections)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
     `/transactions`,
     cacheRequest(),
     async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
@@ -1007,19 +988,6 @@ function wireApp() {
         .then((result) => {
           return returnPaginatedResult(result, req, res);
         });
-    }
-  );
-
-  apiRouter.get(
-    `/tdh/gradients/`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-      await db.fetchGradientTdh(pageSize, page).then((result) => {
-        result = parseTdhResultsFromDB(result);
-        return returnPaginatedResult(result, req, res);
-      });
     }
   );
 
