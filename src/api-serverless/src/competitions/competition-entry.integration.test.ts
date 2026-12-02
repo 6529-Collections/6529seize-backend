@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { v5 as uuidv5 } from 'uuid';
 import { Wallet } from 'ethers';
 import { AuthenticationContext } from '@/auth-context';
 import { appFeatures } from '@/app-features';
@@ -231,7 +232,7 @@ describeWithSeed(
         }
       ),
       anIdentity(
-        { tdh: 0 },
+        { tdh: 100 },
         {
           profile_id: 'mentioned-profile',
           consolidation_key: mentionedWallet.address,
@@ -1389,6 +1390,21 @@ describeWithSeed(
           ctx
         );
         expect(await budget()).toMatchObject({ spent: 70, remaining: 30 });
+        // A second voter, so the notice has someone other than the artist.
+        await competitionVotingService.vote(
+          wave.id,
+          competitionId,
+          entry.id,
+          { idempotency_key: randomUUID(), config_version: 1, value: 30 },
+          {
+            authenticationContext: new AuthenticationContext({
+              authenticatedWallet: mentionedWallet.address,
+              authenticatedProfileId: 'mentioned-profile',
+              roleProfileId: null,
+              activeProxyActions: []
+            })
+          }
+        );
         await service.update(
           wave.id,
           competitionId,
@@ -1411,7 +1427,51 @@ describeWithSeed(
         expect(await budget()).toMatchObject({ spent: 0, remaining: 100 });
         expect(await versions(entry.id)).toEqual([
           { version: 1, votes_reset: null },
-          { version: 2, votes_reset: 1 }
+          { version: 2, votes_reset: 2 }
+        ]);
+        // The other voter gets the returned-credit notice for the reset
+        // vote; the artist is not told about their own edit.
+        const notices = await sqlExecutor.execute<{
+          voter_profile_id: string;
+          amount: number | string;
+          reason: string;
+        }>(
+          `select r.voter_profile_id, r.amount, json_unquote(json_extract(c.context,'$.reason')) as reason
+           from ${tables.VOTING_CREDIT_RELEASE_RECIPIENTS_TABLE} r
+           join ${tables.VOTING_CREDIT_RELEASES_TABLE} c on c.id=r.release_id`
+        );
+        expect(
+          notices.map((row) => ({ ...row, amount: Number(row.amount) }))
+        ).toEqual([
+          {
+            voter_profile_id: 'mentioned-profile',
+            amount: 30,
+            reason: 'AUTHOR_EDITED'
+          }
+        ]);
+        // The release id is recomputable from the stored revision alone:
+        // sha256 of its signed message as a JSON string, then uuidv5 of
+        // "credit-release:<entry>:edit:<key>" in the competition namespace.
+        const [stored] = await sqlExecutor.execute<{
+          signature_message: string;
+        }>(
+          `select signature_message from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:entryId and version=2`,
+          { entryId: entry.id }
+        );
+        const editKey = createHash('sha256')
+          .update(JSON.stringify(stored!.signature_message), 'utf8')
+          .digest('hex');
+        expect(
+          await sqlExecutor.execute(
+            `select id from ${tables.VOTING_CREDIT_RELEASES_TABLE}`
+          )
+        ).toEqual([
+          {
+            id: uuidv5(
+              `credit-release:${entry.id}:edit:${editKey}`,
+              competitionId
+            )
+          }
         ]);
         // The vote history stays for audit.
         expect(

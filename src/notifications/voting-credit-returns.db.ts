@@ -7,11 +7,44 @@ import {
   VOTING_CREDIT_RELEASE_RECIPIENTS_TABLE
 } from '@/constants';
 import { stableUuid } from '@/competitions/competition-id';
+import { competitionPayloadHash } from '@/competitions/competition-command-identity';
 import type { RequestContext } from '@/request.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import type { VotingCreditReleaseEntity } from '@/entities/IVotingCreditRelease';
 import type { VotingCreditsReturnedNotificationData } from './user-notification.types';
 import { Logger } from '@/logging';
+
+/**
+ * The key of an edit's credit release: the lowercase hex sha256 of the
+ * edit's signed message as a JSON string, quotes included
+ * (`sha256(JSON.stringify(signature.message))`). The message is the
+ * canonical, checked `6529-competition-v1` envelope stored with the
+ * revision, and its nonce is single-use, so every edit has one key that any
+ * node holding the revision can recompute. The release id is then
+ * `uuidv5("credit-release:<entry_id>:edit:<key>", namespace = competition_id)`.
+ * Unlike the signature's own encoding (hex case, compact form, s value,
+ * contract-wallet wrappers), the message cannot vary.
+ */
+export function competitionEditReleaseKey(signedMessage: string): string {
+  return competitionPayloadHash(signedMessage);
+}
+
+/**
+ * A credit release's id: the entry's one win-or-deletion release, or an
+ * edit's own release keyed by `competitionEditReleaseKey`.
+ */
+export function creditReleaseId(
+  competitionId: string,
+  entryId: string,
+  editKey?: string
+): string {
+  return stableUuid(
+    competitionId,
+    editKey === undefined
+      ? `credit-release:${entryId}`
+      : `credit-release:${entryId}:edit:${editKey}`
+  );
+}
 
 export const CREDIT_RETURN_BATCH_SIZE = 100;
 export const CREDIT_RETURN_MAX_ATTEMPTS = 10;
@@ -47,6 +80,10 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
   /** Caller holds the competition lock. Only ACTIVE entries consume credit;
    * winning and deletion are mutually exclusive releases for this entry ID.
    * A later deletion of a winner must never create another refund notice.
+   * An author's edit resets the votes but keeps the entry, so each edit is
+   * its own release (`editKey`: `competitionEditReleaseKey` of the edit's
+   * signed message, derivable from the stored revision), beside the entry's one
+   * win-or-deletion release. The author's own vote gets no edit notice.
    * Never hydrate voters or publish here. */
   public async capture(
     params: {
@@ -55,17 +92,24 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
       reason: VotingCreditsReturnedNotificationData['reason'];
       actorId?: string | null;
       occurredAt: number;
+      editKey?: string;
     },
     ctx: RequestContext
   ): Promise<void> {
     if (!ctx.connection)
       throw new Error('Credit release requires a transaction');
+    const { editKey, ...release } = params;
+    if ((release.reason === 'AUTHOR_EDITED') !== (editKey !== undefined))
+      throw new Error(
+        'An edit release, and only an edit release, has an edit key'
+      );
     const values = {
-      ...params,
-      actorId: params.actorId ?? null,
-      releaseId: stableUuid(
-        params.competitionId,
-        `credit-release:${params.entryId}`
+      ...release,
+      actorId: release.actorId ?? null,
+      releaseId: creditReleaseId(
+        release.competitionId,
+        release.entryId,
+        editKey
       )
     };
     const inserted = await this.query(
@@ -85,7 +129,8 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
          and json_unquote(json_extract(c.voting_config,'$.credit_scope'))='WAVE'
          and (:reason='WIN' or e.submitter_id=:actorId)
          and exists(select 1 from ${COMPETITION_VOTES_TABLE} v
-           where v.competition_id=c.id and v.entry_id=e.id and v.value<>0)`,
+           where v.competition_id=c.id and v.entry_id=e.id and v.value<>0
+             and (:reason<>'AUTHOR_EDITED' or v.voter_profile_id<>e.submitter_id))`,
       values,
       ctx
     );
@@ -98,7 +143,9 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
        select r.id,v.voter_profile_id,abs(v.value)
        from ${VOTING_CREDIT_RELEASES_TABLE} r
        join ${COMPETITION_VOTES_TABLE} v on v.competition_id=:competitionId and v.entry_id=:entryId
-       where r.id=:releaseId and r.completed_at is null and v.value<>0`,
+       where r.id=:releaseId and r.completed_at is null and v.value<>0
+         -- The artist is not told about their own edit.
+         and (:reason<>'AUTHOR_EDITED' or v.voter_profile_id<>:actorId)`,
       values,
       ctx
     );

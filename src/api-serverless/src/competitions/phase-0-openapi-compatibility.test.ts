@@ -21,6 +21,9 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
     'E2EE_MESSAGE'
   ],
   'schema ApiProfileCmsPointerEvent.properties.event_type.enum': ['unpublish'],
+  // Returned-credit notices gain the author's edit inside its 15-minute
+  // window; clients render an unknown reason with the generic copy.
+  'schema ApiVotingCreditReleaseReason.enum': ['AUTHOR_EDITED'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],

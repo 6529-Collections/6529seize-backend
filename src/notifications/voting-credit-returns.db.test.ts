@@ -156,6 +156,96 @@ describeWithSeed(
       ).toEqual([]);
     });
 
+    it('captures one release per author edit, beside the entry win or deletion release', async () => {
+      await vote('voter', 500);
+      const captureEdit = (editKey: string) =>
+        sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+          repo.capture(
+            {
+              competitionId,
+              entryId,
+              reason: 'AUTHOR_EDITED',
+              actorId: 'author',
+              occurredAt: now,
+              editKey
+            },
+            { connection }
+          )
+        );
+      await captureEdit('edit-1');
+      await captureEdit('edit-1');
+      await captureEdit('edit-2');
+      await capture('AUTHOR_DELETED');
+      const deliver = jest.fn().mockResolvedValue(undefined);
+      const reasons: string[] = [];
+      while (await repo.processBatch(deliver, now))
+        reasons.push(deliver.mock.calls.at(-1)![0][0].data.reason);
+      expect(reasons.sort((a, b) => a.localeCompare(b))).toEqual([
+        'AUTHOR_DELETED',
+        'AUTHOR_EDITED',
+        'AUTHOR_EDITED'
+      ]);
+      await expect(
+        sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+          repo.capture(
+            {
+              competitionId,
+              entryId,
+              reason: 'AUTHOR_EDITED',
+              actorId: 'author',
+              occurredAt: now
+            },
+            { connection }
+          )
+        )
+      ).rejects.toThrow('edit key');
+    });
+
+    it("captures nothing for an edit when the artist's own vote is the only one", async () => {
+      await vote('author', 400);
+      await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+        repo.capture(
+          {
+            competitionId,
+            entryId,
+            reason: 'AUTHOR_EDITED',
+            actorId: 'author',
+            occurredAt: now,
+            editKey: 'edit-1'
+          },
+          { connection }
+        )
+      );
+      expect(
+        await sqlExecutor.execute(
+          `select * from ${VOTING_CREDIT_RELEASES_TABLE}`
+        )
+      ).toEqual([]);
+      expect(await repo.processBatch(jest.fn(), now)).toBe(false);
+    });
+
+    it.each(['WIN', 'AUTHOR_DELETED'] as const)(
+      'refuses an edit key on a %s release',
+      async (reason) => {
+        await vote('voter', 500);
+        await expect(
+          sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+            repo.capture(
+              {
+                competitionId,
+                entryId,
+                reason,
+                actorId: 'author',
+                occurredAt: now,
+                editKey: 'edit-1'
+              },
+              { connection }
+            )
+          )
+        ).rejects.toThrow('edit key');
+      }
+    );
+
     it.each(['DROP', 'WINNER', 'OTHER_AUTHOR'])(
       'does not notify when no eligible release occurs (%s)',
       async (kind) => {

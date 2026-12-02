@@ -2,7 +2,9 @@
 
 Release capture is additive and does not change credit accounting. There is no
 historical notification backfill. Author deletion applies only to permanent user
-deletions of active entries, excluding admin/system cleanup and edit replacement.
+deletions of active entries, excluding admin/system cleanup. An artist's edit in
+the first 15 minutes resets the entry's votes and captures its own
+`AUTHOR_EDITED` release (one per edit, the artist's own vote excluded).
 
 Deploy sequentially using the ordinary deployment workflow:
 
@@ -53,8 +55,15 @@ activation switch, per-device vote preference and native-competition support.
 Smoke checks: release a 500-credit allocation by winning and by author deletion;
 verify immediate reusable credit and one notification with the saved title and
 amount; verify the deletion notification links only to its competition. Reinvoke
-the worker to check that no duplicate row appears. Observe pending release age,
+the worker to check that no duplicate row appears. For an edit, vote on a fresh
+entry from a second identity, edit it as the artist inside 15 minutes, and
+verify one `AUTHOR_EDITED` notification for the voter only, linking the entry. Observe pending release age,
 Lambda errors and the existing push outbox. Run the related frontend E2E pack.
+
+For the edit release, deploy `pushNotificationsHandler` before `api`, and the
+frontend before or with `api`. Rolling `api` back past the edit release would
+make readers without the unknown-reason skip fail on stored `AUTHOR_EDITED`
+notices; keep a build with the skip.
 
 For rollback, use `aws events disable-rule` for the resolved rule. Pending
 snapshots remain durable while voting, deletion and decisions continue. Roll back
