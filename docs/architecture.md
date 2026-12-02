@@ -382,6 +382,10 @@ milliseconds and Meme references as arrays. The legacy `GET /api/nfts_memelab`,
 Clients can request `include_stats=true` on `/api/meme-labs` for extended stats.
 Deploy `api` to roll out the route retirements.
 
+The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
+`GET /api/nfts/gradients` serves the collection and token detail pages with
+per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
