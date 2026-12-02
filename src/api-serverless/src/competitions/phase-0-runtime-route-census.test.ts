@@ -24,6 +24,7 @@ const RETIRED_NEXTGEN_GET_ROUTES = [
   '/api/nextgen/tokens/:id/transactions'
 ];
 
+const RETIRED_RATINGS_SNAPSHOTS_PATH = '/api/ratings/snapshots';
 const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
   '/ratings/received/category-raters';
 const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
@@ -38,6 +39,7 @@ const RETIRED_GET_ROUTES = new Set([
   RETIRED_MEME_LAB_LITE_PATH,
   RETIRED_MEME_LAB_NFTS_PATH,
   RETIRED_MEME_LAB_STATS_PATH,
+  RETIRED_RATINGS_SNAPSHOTS_PATH,
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   ...RETIRED_NEXTGEN_GET_ROUTES,
@@ -58,6 +60,7 @@ const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
 const NOTIFICATIONS_ROUTE_SOURCE =
   'src/api-serverless/src/notifications/notifications.routes.ts';
+const RATINGS_ROUTE_SOURCE = 'src/api-serverless/src/ratings/ratings.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -68,7 +71,8 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
     ])
   ],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])]
+  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
+  [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -200,7 +204,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
-    const retiredRouteCount = 20;
+    const retiredRouteCount = 21;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
@@ -236,6 +240,21 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
     const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
     expect(routes).not.toContain(RETIRED_PROFILE_CATEGORY_RATERS_PATH);
+  });
+
+  it('keeps the ratings snapshots route retired', () => {
+    const mountedPaths = [
+      APP_SOURCE,
+      GENERATED_ROUTE_SOURCE,
+      RATINGS_ROUTE_SOURCE
+    ].flatMap((source) =>
+      getCalls(
+        path.join(repositoryRoot, source),
+        ROUTER_PREFIXES_BY_SOURCE.get(source)
+      ).flatMap(({ paths }) => paths)
+    );
+    expect(mountedPaths).toContain('/api/ratings/credit');
+    expect(mountedPaths).not.toContain(RETIRED_RATINGS_SNAPSHOTS_PATH);
   });
 
   it('mounts the Quick Vote router only at the documented waves prefix', () => {
