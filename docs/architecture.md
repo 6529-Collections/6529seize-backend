@@ -371,7 +371,8 @@ market data, raw metadata, and extended stats when requested and also uses
 the stats table to apply collection filters. Cards awaiting an extended-data
 refresh return null stats when requested. The API serializes dates as Unix
 milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
-route is retired. Deploy `api` to roll out the route removal.
+and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
+retirements.
 
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
