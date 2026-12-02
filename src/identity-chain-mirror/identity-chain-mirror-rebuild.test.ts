@@ -255,6 +255,8 @@ function report(other: Partial<MirrorRunReport> = {}): MirrorRunReport {
     ratingRecordsWithoutWriter: 0,
     eventsNextHeight: HEIGHT + 1,
     ratingEventsFilled: 0,
+    ratingEventsLogged: 0,
+    ratingEventsUnknown: 0,
     ...other
   };
 }
@@ -293,7 +295,9 @@ function setUp(
     mirrorEnabled: () => true,
     budgetMs: 60_000,
     maxRuns: 3,
-    identitiesCount: jest.fn(async () => 50_000)
+    identitiesCount: jest.fn(async () => 50_000),
+    ratingLogs: true,
+    runAfterCatchUp: false
   };
   return { run, mirror, db, gateway, deps };
 }
@@ -342,6 +346,39 @@ describe('mirrorToMark', () => {
     expect(args[0]).toBe(deps.gateway);
     expect(args[1]).toBe(deps.db);
     expect(args[3]).toEqual([]);
+    expect(args[6]).toEqual({ ratingLogs: true });
+  });
+
+  it('runs the mirror once more after catch-up when the step asks (the seed), and not otherwise', async () => {
+    const caughtUp = [{ report: report(), state: state() }];
+    const plain = setUp(caughtUp);
+    expect(await mirrorToMark(ctx(), plain.deps)).toMatchObject({ runs: 1 });
+    expect(plain.run).toHaveBeenCalledTimes(1);
+    jest.clearAllMocks();
+    const seed = setUp(caughtUp);
+    expect(
+      await mirrorToMark(ctx(), { ...seed.deps, runAfterCatchUp: true })
+    ).toMatchObject({ runs: 1 });
+    // The run that caught up, then the one more whose walk logs what the
+    // first one's rating events follower wrote.
+    expect(seed.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails the step when the run after catch-up stops', async () => {
+    const { run, deps } = setUp([{ report: report(), state: state() }]);
+    run
+      .mockResolvedValueOnce(report())
+      .mockResolvedValueOnce(report({ error: 'the gateway went away' }));
+    await expect(
+      mirrorToMark(ctx(), { ...deps, runAfterCatchUp: true })
+    ).rejects.toThrow(/the mirror stopped: the gateway went away/);
+  });
+
+  it("passes the step's rating logs setting to the mirror", async () => {
+    const { deps } = setUp([{ report: report(), state: state() }]);
+    await mirrorToMark(ctx(), { ...deps, ratingLogs: false });
+    const args = (IdentityChainMirror as unknown as jest.Mock).mock.calls[0];
+    expect(args[6]).toEqual({ ratingLogs: false });
   });
 
   it('takes the regrouped wallets off the queue at the end, as the delegations loop does', async () => {
@@ -674,6 +711,9 @@ describe('seedIdentityMirror', () => {
       'record taken',
       'record fixture',
       'mirror',
+      // One run more after catch-up, as production's next minute: its walk
+      // logs the rating events the first run's follower wrote.
+      'mirror',
       'after',
       'waves people'
     ]);
@@ -687,6 +727,10 @@ describe('seedIdentityMirror', () => {
       fixture: true
     });
     expect(seedProbeIdentities).not.toHaveBeenCalled();
+    // The seed models 6529.io and its mirror: it logs the rating changes.
+    expect(
+      (IdentityChainMirror as unknown as jest.Mock).mock.calls[0][6]
+    ).toEqual({ ratingLogs: true });
   });
 });
 
@@ -771,6 +815,10 @@ describe('rebuildIdentityMirror', () => {
       FILE_BYTES,
       WORLD_SHA
     );
+    // The activity logs aren't the rebuilder's: it only fills.
+    expect(
+      (IdentityChainMirror as unknown as jest.Mock).mock.calls[0][6]
+    ).toEqual({ ratingLogs: false });
   });
 
   it('restores nothing when the mirror fails', async () => {

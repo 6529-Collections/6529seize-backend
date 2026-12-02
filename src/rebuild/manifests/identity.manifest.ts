@@ -675,7 +675,12 @@ const PROBES: Probe[] = [
 const SEED: RebuildStep = {
   id: 'identity.probe-profiles',
   run: { module: MIRROR_MODULE, exportName: 'seedIdentityMirror' },
-  writes: [...MIRROR_TABLES, 'profile_activity_logs', 'tdh_consolidation'],
+  writes: [
+    ...MIRROR_TABLES,
+    'profile_activity_logs',
+    'profile_latest_logs',
+    'tdh_consolidation'
+  ],
   sources: ['gateway', 'files', 'repo'],
   // The mirror's runs at most (MIRROR_AT_MOST_MS, 47 minutes), with room.
   timeoutMinutes: 50

@@ -141,6 +141,21 @@ export interface MirrorToMarkDeps {
   readonly maxRuns: number;
   /** The identities rows, which bound the level walk's runs. */
   readonly identitiesCount: () => Promise<number>;
+  /**
+   * Whether the mirror logs the chain's rating changes in 6529.io's activity
+   * logs (IdentityChainMirrorOptions.ratingLogs): as production does for
+   * the seed, which models 6529.io and its mirror; not for the rebuilder,
+   * which owns neither log table (both kept as the seed wrote them, except
+   * on a final run, as before).
+   */
+  readonly ratingLogs: boolean;
+  /**
+   * One run more once caught up (the seed): the fill's walk, which logs the
+   * rating events (ratingLogs), runs before the rating events follower in a
+   * run, so the events the last run wrote are logged by the next one, as
+   * production's next minute does.
+   */
+  readonly runAfterCatchUp: boolean;
 }
 
 async function countIdentities(): Promise<number> {
@@ -158,7 +173,9 @@ const DEFAULT_DEPS: MirrorToMarkDeps = {
   mirrorEnabled: () => appFeatures.isIdentityChainMirrorEnabled(),
   budgetMs: RUN_BUDGET_MS,
   maxRuns: MAX_RUNS,
-  identitiesCount: countIdentities
+  identitiesCount: countIdentities,
+  ratingLogs: true,
+  runAfterCatchUp: false
 };
 
 export interface MirrorToMarkResult {
@@ -358,6 +375,7 @@ function summary(report: MirrorRunReport): string {
     delegationWallets: report.delegationWallets,
     walletBindings: report.walletBindings,
     ratingEvents: report.ratingEvents,
+    ratingEventsLogged: report.ratingEventsLogged,
     levelsSwept: report.levelsSwept,
     nextHeight: report.nextHeight,
     eventsNextHeight: report.eventsNextHeight,
@@ -403,7 +421,15 @@ export async function mirrorToMark(
   logger.info(
     `[${ctx.stepId}] [MIRRORING TO HEIGHT ${height}]${mark === null ? ' [NO MARK GIVEN: THE SOURCE HEIGHT]' : ''}`
   );
-  const mirror = new IdentityChainMirror(deps.gateway, deps.db, deps.now, []);
+  const mirror = new IdentityChainMirror(
+    deps.gateway,
+    deps.db,
+    deps.now,
+    [],
+    undefined,
+    undefined,
+    { ratingLogs: deps.ratingLogs }
+  );
   for (let run = 1; run <= deps.maxRuns; run++) {
     const report = await mirror.run({ budgetMs: deps.budgetMs });
     logger.info(`[${ctx.stepId}] [RUN ${run}] ${summary(report)}`);
@@ -411,6 +437,12 @@ export async function mirrorToMark(
     const state = await deps.db.getState();
     if (report.failed.length === 0 && caughtUpWithChain(state, height)) {
       const walk = await finishLevelWalk(ctx, deps, mirror, state!, height);
+      let last = walk.last ?? report;
+      if (deps.runAfterCatchUp) {
+        last = await mirror.run({ budgetMs: deps.budgetMs });
+        logger.info(`[${ctx.stepId}] [RUN AFTER CATCH-UP] ${summary(last)}`);
+        checkRun(ctx, last);
+      }
       const after = (await deps.gateway.getHead(true)).finalizedHeight;
       if (after !== height) {
         throw new Error(
@@ -425,7 +457,7 @@ export async function mirrorToMark(
         height,
         runs: run,
         walkRuns: walk.runs,
-        last: walk.last ?? report,
+        last,
         regroupsDrained
       };
     }
@@ -526,7 +558,8 @@ export function placeholdersFile(): PlaceholdersFileRef {
 export async function rebuildIdentityMirror(
   ctx: RebuildContext
 ): Promise<void> {
-  const deps = stepDeps(ctx);
+  // The activity logs aren't the rebuilder's: its walk only fills.
+  const deps = { ...stepDeps(ctx), ratingLogs: false };
   const { record, fixture } = await fetchSwitchOnRecord(ctx);
   const loaded = await loadSwitchOnRecord(record);
   logger.info(
@@ -614,7 +647,9 @@ export async function seedIdentityMirror(ctx: RebuildContext): Promise<void> {
       `[${ctx.stepId}] [SWITCH-ON RECORD TAKEN] [${taken.rows.length} IDENTITIES] [${taken.keys.length} ADDRESS KEYS] [${pins.identitiesSha256}] [${pins.keysSha256}]`
     );
   }
-  await mirrorToMark(ctx, deps);
+  // As production: the next run after catch-up logs the rating events
+  // the last one wrote.
+  await mirrorToMark(ctx, { ...deps, runAfterCatchUp: true });
   await writeSiteRowsAfterSwitchOn();
   const people = await writeWavesPeopleTdh();
   logger.info(
