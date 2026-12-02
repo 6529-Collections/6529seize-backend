@@ -13,6 +13,8 @@ const router = asyncRouter();
 
 export default router;
 
+// This internal endpoint is intended only for 6529 site UIs.
+// It is intentionally omitted from the public OpenAPI spec.
 router.get(`/country-check`, async function (req: Request, res: any) {
   const ip: string = getIp(req);
 
@@ -41,6 +43,8 @@ router.get(`/country-check`, async function (req: Request, res: any) {
   });
 });
 
+// This internal endpoint is intended only for 6529 site UIs.
+// It is intentionally omitted from the public OpenAPI spec.
 router.post(`/cookies-consent`, async function (req: Request, res: any) {
   const ip = getIp(req);
 
@@ -56,6 +60,8 @@ router.post(`/cookies-consent`, async function (req: Request, res: any) {
   });
 });
 
+// This internal endpoint is intended only for 6529 site UIs.
+// It is intentionally omitted from the public OpenAPI spec.
 router.delete(`/cookies-consent`, async function (req: Request, res: any) {
   const ip = getIp(req);
 
