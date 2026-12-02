@@ -10,55 +10,57 @@ function createExecutor(
     readonly sets: number | string;
   }> = []
 ) {
-  const execute = jest.fn(async (sql: string) => {
-    if (sql.includes('FROM memes_seasons')) {
-      return [
-        { id: 16, start_index: 527, end_index: 527, count: 1 },
-        { id: 15, start_index: 490, end_index: 526, count: 37 }
-      ];
+  const execute = jest.fn(
+    async (sql: string, params?: { seasonId?: number }) => {
+      if (sql.includes('FROM memes_seasons')) {
+        return [
+          { id: 16, start_index: 527, end_index: 527, count: 1 },
+          { id: 15, start_index: 490, end_index: 526, count: 37 }
+        ];
+      }
+      if (sql.includes('CAST(balance AS CHAR)')) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            balance_eth: '0.13058'
+          }
+        ];
+      }
+      if (
+        sql.includes('FROM subscriptions_mode') &&
+        !sql.includes('SELECT DISTINCT evidence')
+      ) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            automatic: 1,
+            subscribe_all_editions: 1
+          }
+        ];
+      }
+      if (sql.includes('SELECT DISTINCT evidence')) {
+        return [{ consolidation_key: 'profile-key' }];
+      }
+      if (
+        sql.includes('FROM subscriptions_nfts') &&
+        sql.includes('automatic_subscription')
+      ) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            token_id: 528,
+            subscribed: 1,
+            subscribed_count: 3,
+            automatic_subscription: 0
+          }
+        ];
+      }
+      if (sql.includes('FROM owners_balances_memes_consolidation')) {
+        return params?.seasonId === 15 ? eligibilityRows : [];
+      }
+      return [];
     }
-    if (sql.includes('CAST(balance AS CHAR)')) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          balance_eth: '0.13058'
-        }
-      ];
-    }
-    if (
-      sql.includes('FROM subscriptions_mode') &&
-      !sql.includes('SELECT DISTINCT evidence')
-    ) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          automatic: 1,
-          subscribe_all_editions: 1
-        }
-      ];
-    }
-    if (sql.includes('SELECT DISTINCT evidence')) {
-      return [{ consolidation_key: 'profile-key' }];
-    }
-    if (
-      sql.includes('FROM subscriptions_nfts') &&
-      sql.includes('automatic_subscription')
-    ) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          token_id: 528,
-          subscribed: 1,
-          subscribed_count: 3,
-          automatic_subscription: 0
-        }
-      ];
-    }
-    if (sql.includes('FROM owners_balances_memes_consolidation')) {
-      return eligibilityRows;
-    }
-    return [];
-  });
+  );
   const executor = {
     execute,
     oneOrNull: jest.fn(async () => null),
@@ -103,7 +105,7 @@ describe('SubscriptionCoverageRepository source loading', () => {
     expect(sql).not.toContain('subscriptions_logs');
   });
 
-  it('normalizes zero-set and positive-set coverage eligibility', async () => {
+  it('uses previous-season sets for coverage after the first drop', async () => {
     const { executor } = createExecutor([
       { consolidation_key: 'zero-sets', sets: 0 },
       { consolidation_key: 'multiple-sets', sets: '3' }
