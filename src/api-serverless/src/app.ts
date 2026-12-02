@@ -41,7 +41,6 @@ import oracleRoutes from './oracle/api.oracle.routes';
 import ownersBalancesRoutes from './owners-balances/api.owners-balances.routes';
 import policiesRoutes from './policies/policies.routes';
 import profileActivityLogsRoutes from './profiles/profile-activity-logs.routes';
-import profileSubClassificationsRoutes from './profiles/profiles-sub-classifications.routes';
 import profilesRoutes from './profiles/profiles.routes';
 import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
@@ -73,7 +72,7 @@ import * as Sentry from '@sentry/serverless';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
-import { sendApiError, toApiCompliantError } from '@/api/api-error-middleware';
+import { customErrorMiddleware } from '@/api/api-error-middleware';
 import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
@@ -94,6 +93,7 @@ import {
   WebSocketControlOperation
 } from '@/api/ws/ws-control-failure';
 import * as crypto from 'node:crypto';
+import { apiPasswords, matchesApiPassword } from './api-password';
 import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import * as process from 'process';
 import * as SwaggerUI from 'swagger-ui-express';
@@ -159,7 +159,10 @@ import {
 import { createAccessTokenStrategy } from '@/api/auth/access-token-strategy';
 import { startStringFormTransition } from '@/api/auth/legacy-text-challenge';
 import { setNoStoreHeaders } from '@/api/response-headers';
-import { requestLogMiddleware } from '@/api/request-log.middleware';
+import {
+  identitySourceHeaderMiddleware,
+  requestLogMiddleware
+} from '@/api/request-log.middleware';
 import {
   validateCmsAgentRawBody,
   cmsAgentErrorMiddleware,
@@ -496,19 +499,6 @@ async function postSentryAlertDrop({
   }
 }
 
-function customErrorMiddleware() {
-  return (err: Error, _: Request, res: Response, next: NextFunction) => {
-    const apiError = toApiCompliantError(err);
-    if (apiError) {
-      sendApiError(apiError, res);
-      next();
-    } else {
-      res.status(500).send({ error: 'Something went wrong...' });
-      next(err);
-    }
-  };
-}
-
 function sentryFlusherMiddleware() {
   return (err: Error, req: Request, res: Response, next: NextFunction) => {
     Sentry.flush(Time.seconds(2).toMillis()).then(() => {
@@ -563,6 +553,7 @@ async function initializeApp() {
 function wireApp() {
   app.use(cmsAgentPrivateHeadersMiddleware);
   app.use(requestLogMiddleware());
+  app.use(identitySourceHeaderMiddleware());
   app.use(compression());
   app.use(
     cors(
@@ -636,9 +627,7 @@ function wireApp() {
   // client-supplied X-Forwarded-* headers are never trusted.
   app.disable('trust proxy');
 
-  const pass = process.env.API_PASSWORD
-    ? process.env.API_PASSWORD.split(',')
-    : [];
+  const configuredPasswords = apiPasswords(process.env.API_PASSWORD);
 
   const requireLogin = async (req: any, res: any, next: any) => {
     if (req.method == 'OPTIONS') {
@@ -648,7 +637,7 @@ function wireApp() {
       process.env.ACTIVATE_API_PASSWORD === 'true'
     ) {
       const auth = req.headers['x-6529-auth'];
-      if (!auth || !pass.includes(auth)) {
+      if (!matchesApiPassword(auth, configuredPasswords)) {
         logger.info(`Unauthorized request for ${req.path}`);
         return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
       } else {
@@ -1197,11 +1186,14 @@ function wireApp() {
     }
   );
 
+  // Intentionally omitted from openapi.yaml. Staging access control is the
+  // only flow that depends on this route to grant access.
   apiRouter.get(``, async function (req: any, res: any) {
     const image = await db.fetchRandomImage();
     return res.json({
       message: 'WELCOME TO 6529 API',
       health: '/health',
+      docs: '/docs',
       image: image[0].scaled ? image[0].scaled : image[0].image
     });
   });
@@ -1435,7 +1427,6 @@ function wireApp() {
   apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(`/wave-media`, waveMediaRoutes);
-  apiRouter.use(`/profile-subclassifications`, profileSubClassificationsRoutes);
   apiRouter.use(`/delegations`, delegationsRoutes);
   apiRouter.use(`/distribution_photos`, distributionPhotosRoutes);
   apiRouter.use(``, distributionsRoutes);

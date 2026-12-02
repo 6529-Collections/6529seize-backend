@@ -1620,9 +1620,16 @@ export async function addRememe(by: string, rememe: any) {
   const openseaData = rememe.contract.openSeaMetadata ?? {};
 
   const tokens: Nft[] = rememe.nfts;
+  // A submission can name one token more than once ("1" and "0x1"); its
+  // row is written once.
+  const written = new Set<string>();
 
   for (const t of tokens) {
     const token_id = t.tokenId;
+    if (written.has(String(token_id))) {
+      continue;
+    }
+    written.add(String(token_id));
     const tokenType = t.tokenType ?? rememe.contract.tokenType ?? '';
     const tokenUri = t.tokenUri ?? t.raw?.tokenUri ?? '';
     const media = t.image ?? {};

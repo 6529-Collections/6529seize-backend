@@ -35,7 +35,7 @@ import { findNftTDH } from './nft_tdh';
 import { updateTDH } from './tdh';
 import { consolidateAndPersistTDH } from './tdh_consolidation';
 import { identityTdhSyncStateDb } from '../identity-tdh-sync-state.db';
-import { uploadTDH } from './tdh_upload';
+import { tdhUploadGuard } from './tdh-upload-guard';
 
 const logger = Logger.get('TDH_LOOP');
 const ALERT_TITLE = 'TDH Loop';
@@ -73,7 +73,7 @@ export const handler = sentryContext.wrapLambdaHandler(async () => {
 
 export async function tdhLoop(force?: boolean) {
   const computed = await tdh(force);
-  await findNftTDH();
+  if (!computed) await findNftTDH();
   if (computed) {
     // The identities sync for this TDH runs in delegationsLoop, which
     // announces "TDH calculations done" once identities reflect it.
@@ -136,6 +136,9 @@ async function recordMetrics() {
 /** True when this run computed and wrote today's TDH. */
 async function tdh(force?: boolean): Promise<boolean> {
   const lastTDHCalc = Time.latestUtcMidnight().toDate();
+  // An export the newest committed day still lacks, before a recompute
+  // could replace its rows; never one it already has.
+  await tdhUploadGuard.uploadMissingForLatestBlock();
 
   const lastTdhDB = await fetchLatestTDHBDate();
   const lastTdhFromNow = lastTdhDB.timestamp.diffFromNow();
@@ -148,8 +151,15 @@ async function tdh(force?: boolean): Promise<boolean> {
       { mode: 'FULL' }
     );
     await recordMetrics();
-    await uploadTDH(block, blockTimestamp, tdh, false, true);
-    await uploadTDH(block, blockTimestamp, consolidatedTdh, true, true);
+    // Finish calculations before an external export can fail. The upload still
+    // propagates errors and uses the same payment guard and completion rules.
+    await findNftTDH();
+    await tdhUploadGuard.uploadComputed(
+      block,
+      blockTimestamp,
+      tdh,
+      consolidatedTdh
+    );
     return true;
   } else {
     logger.info(

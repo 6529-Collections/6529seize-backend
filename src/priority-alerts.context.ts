@@ -6,6 +6,7 @@ import { IdentityNotificationCause } from './entities/IIdentityNotification';
 import { identitiesDb } from './identities/identities.db';
 import { Logger } from './logging';
 import { identityNotificationsDb } from './notifications/identity-notifications.db';
+import { redactProviderSecrets } from './provider-secret-redaction';
 import { RequestContext } from './request.context';
 import { dbSupplier } from './sql-executor';
 import { Time, Timer } from './time';
@@ -188,10 +189,15 @@ async function handlePriorityAlert(
   }
 }
 
-function formatErrorMessage(error: any): string {
-  const errorName = error?.name || 'UnknownError';
-  const errorMessage = error?.message || String(error);
-  const stack = error?.stack || '';
+/** Redacts before truncating so no partial provider credential survives. */
+export function formatErrorMessage(error: any): string {
+  const errorName = redactProviderSecrets(
+    String(error?.name || 'UnknownError')
+  );
+  const errorMessage = redactProviderSecrets(
+    String(error?.message || String(error))
+  );
+  const stack = redactProviderSecrets(String(error?.stack || ''));
 
   const maxLength = 30000;
   let message = `**${errorName}**\n\n${errorMessage}`;

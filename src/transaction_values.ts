@@ -1,4 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import {
   ACK_DEPLOYER,
   MANIFOLD,
@@ -14,6 +15,7 @@ import { findTransactionsByHash } from '@/db';
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { Logger } from '@/logging';
+import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
 import {
   getNextgenNetwork,
   NEXTGEN_CORE_CONTRACT,
@@ -325,47 +327,145 @@ async function getInternalTransfersForBlock(
     return cached;
   }
 
-  // Defer the factory to a microtask so the cache.set below runs first. A
-  // synchronous factory throw then evicts the already-stored promise.
+  // Defer the work to a microtask so the cache.set below runs first and the
+  // block's other rows share this one request.
   const request = Promise.resolve().then(async () => {
     const blockHex = ethers.toBeHex(blockNumber);
-    const returnEmptyFailure = (): RpcInternalTransfersResponse => {
-      internalTransfersCache.delete(blockNumber);
-      return { transfers: [] };
-    };
-    // This cache is scoped to one findTransactionValues() invocation, so a
-    // transient trace_block miss here does not persist across future runs.
-    try {
-      const traces = await traceProvider().send('trace_block', [blockHex]);
-      return normalizeTraceInternalTransfers(traces);
-    } catch (e: any) {
-      if (fallbackTraceProvider) {
-        logger.debug(
-          `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [TRYING_FALLBACK=true] [ERROR=${e.message}]`
-        );
-        try {
-          const fallbackTraces = await fallbackTraceProvider().send(
-            'trace_block',
-            [blockHex]
-          );
-          return normalizeTraceInternalTransfers(fallbackTraces);
-        } catch (fallbackError: any) {
-          logger.error(
-            `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FALLBACK_FAILED] [ERROR=${fallbackError.message}]`
-          );
-          return returnEmptyFailure();
-        }
+    const categories: string[] = [];
+    for (const provider of [traceProvider, fallbackTraceProvider]) {
+      if (!provider) continue;
+      const traced = await traceBlock(provider, blockHex);
+      if ('transfers' in traced) {
+        return traced;
       }
-
-      logger.error(
-        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [ERROR=${e.message}]`
+      categories.push(traced.category);
+      logger.warn(
+        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
-      return returnEmptyFailure();
     }
+    // The failure stays cached for this findTransactionValues() invocation:
+    // the block's other rows reuse it rather than asking every provider
+    // again (each can take a provider timeout). The next run asks afresh.
+    throw new TraceUnavailableError(blockNumber, categories);
   });
 
   internalTransfersCache.set(blockNumber, request);
   return request;
+}
+
+/**
+ * No trace provider returned the block's internal transfers. Its message
+ * holds the block and short error categories, not the provider message.
+ */
+export class TraceUnavailableError extends Error {
+  constructor(
+    readonly block: number,
+    readonly categories: readonly string[]
+  ) {
+    super(
+      `Internal transfer traces unavailable for block ${block} [${categories.join(', ')}]`
+    );
+    this.name = 'TraceUnavailableError';
+    // Compiled to ES5, a subclass of Error needs its prototype restored.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+const TRACE_ERROR_CODES = new Set([
+  'TIMEOUT',
+  'NETWORK_ERROR',
+  'SERVER_ERROR',
+  'UNKNOWN_ERROR',
+  'BAD_DATA',
+  'UNSUPPORTED_OPERATION',
+  'CANCELLED',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+]);
+
+/**
+ * A short category for a trace failure: an ethers or socket error code, or
+ * the JSON-RPC error number. Provider messages are left out: they can
+ * include the provider endpoint.
+ */
+export function traceErrorCategory(error: unknown): string {
+  const record =
+    error !== null && typeof error === 'object'
+      ? (error as Record<string, any>)
+      : undefined;
+  if (typeof record?.code === 'string' && TRACE_ERROR_CODES.has(record.code)) {
+    return record.code;
+  }
+  for (const nested of [record, record?.error, record?.info?.error]) {
+    if (Number.isSafeInteger(nested?.code)) {
+      return `RPC_${nested.code}`;
+    }
+  }
+  return 'UNKNOWN';
+}
+
+async function traceBlock(
+  provider: () => RpcProvider,
+  blockHex: string
+): Promise<RpcInternalTransfersResponse | { category: string }> {
+  let traceProvider: RpcProvider;
+  try {
+    traceProvider = provider();
+  } catch {
+    return { category: 'PROVIDER_SETUP' };
+  }
+  try {
+    const traces = await traceProvider.send('trace_block', [blockHex]);
+    if (!Array.isArray(traces)) {
+      return { category: 'BAD_RESPONSE' };
+    }
+    return normalizeTraceInternalTransfers(traces);
+  } catch (e) {
+    return { category: traceErrorCategory(e) };
+  }
+}
+
+/** Blocks this container alerted as committed without traces. */
+const alertedMissingValueBlocks = new Set<number>();
+const MAX_ALERTED_BLOCKS = 100;
+
+function rememberBlock(block: number): boolean {
+  if (alertedMissingValueBlocks.has(block)) return false;
+  alertedMissingValueBlocks.add(block);
+  if (alertedMissingValueBlocks.size > MAX_ALERTED_BLOCKS) {
+    // A Set keeps insertion order: the first is the oldest.
+    const oldest = alertedMissingValueBlocks.values().next().value;
+    if (oldest !== undefined) alertedMissingValueBlocks.delete(oldest);
+  }
+  return true;
+}
+
+/**
+ * A mint with no ETH value whose block has no traces is committed at value
+ * 0, as before: ownership stays right. If it was paid by internal transfer,
+ * its value and primary proceeds need a manual backfill, so each such row
+ * logs [TRACE VALUE MISSING] with its block, transaction and contract, and
+ * the block raises one priority alert (per container: a block, once
+ * committed, does not come back).
+ */
+async function reportMissingTraceValue(
+  t: Transaction,
+  error: TraceUnavailableError
+): Promise<void> {
+  logger.error(
+    `[TRACE VALUE MISSING] [BLOCK=${error.block}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [CATEGORIES=${error.categories.join(
+      ','
+    )}] [COMMITTED WITH VALUE 0] [MANUAL VALUE BACKFILL]`
+  );
+  if (!rememberBlock(error.block)) return;
+  const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
+  await sendPriorityAlertIfConfigured(
+    `${service} committed block ${error.block} without traces: zero-value mints at value 0, backfill by hand`,
+    error
+  );
 }
 
 function normalizeTraceInternalTransfers(
@@ -804,15 +904,35 @@ async function applyMintInternalValues(
   t: Transaction,
   context: ResolveValueContext,
   rowUnits: bigint,
-  mintUnits: bigint
+  mintUnits: bigint,
+  transactionValueWei: bigint
 ) {
+  let internalTransfers: RpcInternalTransfersResponse;
   try {
-    const internalTransfers = await getInternalTransfersForBlock(
+    internalTransfers = await getInternalTransfersForBlock(
       t.block,
       context.traceProvider,
       context.fallbackTraceProvider,
       context.internalTransfersCache
     );
+  } catch (e) {
+    const unavailable =
+      e instanceof TraceUnavailableError
+        ? e
+        : new TraceUnavailableError(t.block, ['UNKNOWN']);
+    if (transactionValueWei <= BigInt(0)) {
+      // Paid by internal transfer or not paid at all: only the traces tell.
+      // Committed at value 0, as before; flagged for a manual backfill.
+      await reportMissingTraceValue(t, unavailable);
+      return;
+    }
+    // The transaction's own value stands; primary proceeds fall back to it.
+    logger.warn(
+      `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [NO TRACES] [VALUE FROM THE TRANSACTION]`
+    );
+    return;
+  }
+  try {
     const txInternalTransfers = internalTransfers.transfers.filter((transfer) =>
       equalIgnoreCase(transfer.hash, t.transaction)
     );
@@ -916,7 +1036,8 @@ async function resolveValue(t: Transaction, context: ResolveValueContext) {
       t,
       context,
       groups.rowUnits,
-      groups.mintUnits
+      groups.mintUnits,
+      transactionValueWei
     );
 
     if (!t.primary_proceeds && t.value) {
@@ -1624,6 +1745,7 @@ function attributeRowFromSeaportTx(
   let mergedConsiderationCurrencyTotal: bigint =
     chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     // find OrdersMatched logs and parse their orderHashes
@@ -1678,20 +1800,20 @@ function attributeRowFromSeaportTx(
           ) {
             relevant.push(chosen);
           }
-          mergedCurrencySplits = [];
-          mergedOfferNfts = [];
-          mergedConsiderationNfts = [];
-          mergedCurrency = chosen.currency; // keep first seen
-          mergedOfferCurrencyTotal = BigInt(0);
-          mergedConsiderationCurrencyTotal = BigInt(0);
-          for (const ev of relevant) {
-            mergedOfferNfts.push(...ev.offerNfts);
-            mergedConsiderationNfts.push(...ev.considerationNfts);
-            if (!mergedCurrency && ev.currency) mergedCurrency = ev.currency;
-            mergedCurrencySplits.push(...ev.currencySplits);
-            mergedOfferCurrencyTotal += ev.offerCurrencyTotal;
-            mergedConsiderationCurrencyTotal += ev.considerationCurrencyTotal;
-          }
+          const merged = mergeMatchedOrdersForToken({
+            chosen,
+            orders: relevant,
+            isThisToken: (i) =>
+              equalIgnoreCase(i.contract, tok) && i.tokenId === idStr,
+            parties: [edgeFrom, edgeTo]
+          });
+          mergedCurrencySplits = merged.currencySplits;
+          mergedOfferNfts = merged.offerNfts;
+          mergedConsiderationNfts = merged.considerationNfts;
+          mergedCurrency = merged.currency;
+          mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
+          mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+          matchedGroupLeftOutOrders = merged.leftOutOrders;
           // Save group-level counts for fallback decision later
           matchedGroupDistinctTokenCount = siblingsAllDistinctTokens.size;
         }
@@ -1782,8 +1904,11 @@ function attributeRowFromSeaportTx(
         }
       }
       // Only apply buyer-outflow fallback when the matched group effectively involved ONE token total (no sweep/bundle).
+      // Not when the group also paid other rows of this card (other sellers).
       const safeToOverride =
-        matchedGroupDistinctTokenCount === 1 && buyerOut > 0;
+        matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
+        buyerOut > 0;
       if (safeToOverride && buyerOut > groupTotalCurrency) {
         // override groupTotalCurrency with on-chain ERC20 outflow from the buyer (single-token group only)
         groupTotalCurrency = buyerOut;

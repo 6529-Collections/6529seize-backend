@@ -11,6 +11,7 @@ import { ApiAttachmentSafetyStatus } from '@/api/generated/models/ApiAttachmentS
 import { ApiAttachmentSafetyValidation } from '@/api/generated/models/ApiAttachmentSafetyValidation';
 import { ApiAttachmentStatus } from '@/api/generated/models/ApiAttachmentStatus';
 import { ApiAttachmentUploadMimeType } from '@/api/generated/models/ApiAttachmentUploadMimeType';
+import { redactStoredText } from '@/provider-secret-redaction';
 
 const PUBLIC_IPFS_VALIDATED_VERDICT = 'VALIDATED_FOR_PUBLIC_IPFS';
 
@@ -29,7 +30,7 @@ export function mapAttachmentToApiAttachment(
         : ApiAttachmentKind.Csv,
     status: mapAttachmentStatusToApi(attachment.status),
     url: attachment.ipfs_url,
-    error_reason: attachment.error_reason,
+    error_reason: redactStoredText(attachment.error_reason),
     ...(safety ? { safety } : {})
   };
 }

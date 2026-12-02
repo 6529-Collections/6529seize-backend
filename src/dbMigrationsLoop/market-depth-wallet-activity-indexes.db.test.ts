@@ -42,6 +42,12 @@ describeWithSeed(
     });
     beforeAll(async () => {
       await source.initialize();
+      // Each Jest worker reuses one database across test files. An earlier
+      // file can leave it without these migration-managed indexes:
+      // bounded-schema-sync.db.test.ts changes the generated occurred_at
+      // column, and TypeORM then drops every composite index on it, including
+      // these synchronize: false ones, which it never recreates.
+      await applyMarketDepthWalletActivityIndexes(source);
     });
     afterAll(async () => {
       await source.destroy();

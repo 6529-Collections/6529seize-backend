@@ -289,22 +289,20 @@ WebP from the file's own bytes, always strips identifying metadata with the
 lossless module in `src/media/metadata-strip/` (IPFS pins are permanent, so this
 ignores `DROP_MEDIA_SANITIZE_IMAGES`), and pins it with the shared IPFS uploader as a
 single unwrapped file (the configured `IPFS_API_UPLOAD_PATH` without
-`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }`; the caller then
-saves that URL through the existing `POST /profiles` validation. The web app
-uploads through this route instead of posting to the IPFS node from the
-browser. Deploy `api` before the frontend that calls it. No new service,
-database schema, or migration is required. The API bundle has no image decoder,
-so the strip is verified structurally (same size and orientation, byte-identical
+`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }` for legacy
+clients to save through `POST /profiles` in environments where database-backed
+profile editing is enabled. The API bundle has no image decoder, so the strip
+is verified structurally (same size and orientation, byte-identical
 image data and ICC, no removed blocks left) and an image that cannot be stripped
 that way is rejected with a 400 instead of being pinned. JPEG HDR gain maps are
 kept under the same structural checks (byte-identical gain map image data, MPF
 offsets on its SOI, allowlisted XMP only); a gain map that does not pass them
 is dropped and the SDR image is pinned.
 
-The older `POST /profiles/{identity}/pfp` route (a meme id, or a file stored in
-the images bucket under `pfp/<env>/`) runs uploaded files through the same
-checks and strip: 2 MiB limit, format from the bytes, and the object stored
-with that format's extension and content type.
+From identity switch-on, the web app saves the picture URL in the signed 6529
+Network profile document. The shared identity freeze guard rejects legacy
+profile writes, including the legacy IPFS upload and requests to the retired
+`POST /profiles/{identity}/pfp` URL.
 
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
@@ -690,7 +688,7 @@ through `1a-staging` without deploying this service there. See
 | `externalCollectionSnapshottingLoop`     | Snapshot external collection ownership.                                                                                                                             |
 | `externalCollectionLiveTailingLoop`      | Live-tail external collection transfers.                                                                                                                            |
 | `transactionsProcessingLoop`             | Normalize raw transactions into processed state.                                                                                                                    |
-| `tdhLoop`                                | Calculate TDH, publish wallet/consolidated CSVs through bounded Arweave gateway failover with public ArDrive download links, and publish TDH completion.            |
+| `tdhLoop`                                | Calculate wallet, consolidated and per-NFT TDH before guarded Arweave CSV exports; announce completion after identities sync.                                       |
 | `tdhHistoryLoop`                         | Write historical TDH snapshots.                                                                                                                                     |
 | `ownersBalancesLoop`                     | Project owner balance aggregates.                                                                                                                                   |
 | `aggregatedActivityLoop`                 | Calculate activity aggregates.                                                                                                                                      |
@@ -938,7 +936,10 @@ checks and signs.
 
 Every operation the API answers has `final`: true once nothing about it
 will change (the chain's tx is final, or it is `FAILED`, `CANCELLED` or
-`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final.
+`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final. Only a
+party reads a join there (the wallet that holds it, or one of its
+signers); to any other signed-in wallet it answers 404, as for a join that
+doesn't exist, and asks nothing of the chain.
 
 Every submit carries its draft's txId, the digest every signer signed: a
 direct submit's body needs `tx_id` (400 without it), and a held operation
@@ -1074,8 +1075,59 @@ its rows under the ids it could get stay, the target's other ratings
 already mapped are named from the mapping without reading their identity. A
 delegation expiry of 0 never expires. Profile documents come from the
 gateway's store; a value 6529.io can't hold (longer than its column, or a
-classification or statement group it doesn't have) is left out and reported
-in the run's `docProblems`, and the rest of the identity is written.
+classification or statement group it doesn't have), or one 6529.io's API
+checks refuse, is left out and reported in the run's `docProblems`, and
+the rest of the identity is written as the document gives it. The checks
+are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+The rule they follow: what the chain takes and a person paid to write is
+not dropped by the mirror, except for safety. They are of two kinds:
+
+- SAFETY, for every document, the import's included: the avatar an image
+  on the media host (checked exactly) or an ipfs:// link of any form; each
+  banner a hex colour or a URL on the media host (checked exactly), alone
+  or in any pair; the website, and every link-like statement (social media,
+  NFT account and verification post statements, WEBSITE and LINK in any
+  case), an http or https link, its scheme in any case.
+- FORMAT, for the statements other than the bio, in documents written
+  after the import only: the CIC statement checks (its type for its group,
+  NFT account and Ninfa hosts, art link labels, value and comment lengths;
+  one refused only for its comment is kept without it), with at most 20 NFT
+  accounts and 100 statements kept in the order they are written. The
+  chain's profile editor writes the avatar, banners, website and bio as
+  free text (the bio up to 2,000 characters) and the chain takes up to
+  65,536 bytes a field, so these get no FORMAT check: a bio is kept up to
+  its column (16,000 characters), and one longer is left out, named in
+  `docProblems`, logged and counted in the run's `biosTooLong`.
+
+A document is the import's (`isImportedProfileDoc`, from the chain alone)
+when its Profile record is version 1 (the number, or the string "1") and
+was written at or below the import's done height (`GET /v1/membership`,
+read every run): no identity existed before the import, identity
+operations are refused while it runs, and PROFILE_REPLACE counts the
+version up from 1. The start height isn't read (a gateway can leave it
+out, or report a later one after a restart from a checkpoint). In the
+block the import completed in, its units run before that block's
+transactions; a person's own version 1 there is taken as the import's
+too, without reading the import's document list as the profile site
+follower does, and gets the SAFETY checks only. While the gateway gives
+no done height (or one that isn't a whole number), no profile document is
+applied: the profile columns and statements stay as they are, and the run
+logs an error and notes it once in `docProblems`. A document held back is
+applied by the identity's next change on the feed or by the next full
+sync, every six hours; a full sync that runs while documents are held
+back still counts as one, so that can take about twelve hours. 6529.io's
+API keeps its stored values as they are; the import's documents are those
+values, so only what SAFETY refuses is left out of them. A document a
+person writes after the import gets the statements' FORMAT checks whole,
+statements they didn't change included, so until values unchanged from
+the import's own document are exempt (#2669), the profile pages the API
+serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
+chain: the site writes each new document from the current one, every
+field kept, and the first full sync after that change restores them. The
+media host comes from `FILE_SERVER_URL`, which the API and the delegations
+loop read from the same secret; the rebuild check's steps don't get it
+(the prod CDN), and the import's heights and each Profile record are chain
+reads, so the seed and the rebuilder write the same rows and problems.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the
@@ -1307,6 +1359,116 @@ team's is pinned (`SWITCH_ON_RECORD_PINS`), planned rows until then; and TDH
 on identities rows (`tdh`, `basetdh_rate`), which only the TDH loop writes,
 column plans until the TDH area's `tdh.chain-days` writes those columns.
 
+#### Identity lookups from the chain
+
+`FEATURE_IDENTITY_READS_FROM_CHAIN` moves the lookups of one identity onto
+the chain: by wallet, handle and profile id in the identity fetcher, the
+login context (`getAuthenticationContext`, on every HTTP method) and handle
+availability. `ChainIdentityReads`
+(`src/identity-chain-mirror/chain-identity-reads.ts`) reads them through the
+gateway and answers in 6529.io's identity row shape. The flag merges off and
+stays off at switch-on: with it off, these lookups read the `identities`
+table, which the mirror keeps from the chain, about a minute behind. It is
+turned on later, after a day of the shadow counter's figures (below) and the
+gateway's capacity checks.
+
+To turn it off, set `FEATURE_IDENTITY_READS_FROM_CHAIN` to `false` in the
+API Lambda's own environment: read the function's current environment,
+change that one key, and write the whole environment back (a write of that
+one variable alone replaces all the others). New invocations get new
+instances within about a minute. Never put the flag in the shared Lambda
+secret: the secret is loaded over the environment at cold start, reaches only
+new instances, and would switch the flag on for the other Lambdas that run
+the same code.
+
+The lookups have their own gateway client (`identityReadsGatewayClient`):
+the same URL, key, head time and cache size as `chainGatewayClient`, with
+`CHAIN_GATEWAY_IDENTITY_RETRIES` (default 1) and
+`CHAIN_GATEWAY_IDENTITY_TIMEOUT_MS` (default 3,000 ms), so a request waits
+less on a gateway that doesn't answer. Relayed submits and every other
+reader keep the process-wide client and its settings.
+
+When the gateway can't answer any of a lookup's reads (the identity, its
+profile document, the import's answers about its profile id) for a lookup by
+wallet, handle or profile id (a network error, a timeout, `not_held`,
+`height_gone`, `bad_answer`, `wrong_network`, or HTTP 429, 500, 502, 503
+or 504), the lookup is answered from the `identities` table, the rows it
+reads with the flag off, and the response carries
+`X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
+holds only while the mirror is fresh: it saved its state
+(`identity_chain_mirror_state`) within the last five minutes, and its tables
+are of the network the lookups' client last read (not compared before that
+client has read a head). Otherwise the lookup answers 503
+(`IDENTITY_READS_UNAVAILABLE`). The save time also moves when only the
+wallet bindings or the rating events follower saves, so a mirror whose
+identity sync fails run after run can still count as fresh. Handle
+availability never falls back: a gateway failure there answers 503. A
+profile document that can't be read (bytes that don't decode, a CID that
+doesn't match) is left out: the identity is answered without it. Any other
+failure goes through as before. A login context with a profile is kept in
+memory for a minute on the instance, so a login answered from the mirror's
+tables can be reused for that minute without the header. Each fallback or
+503 logs a WARN, at most one a minute per instance for each lookup kind and
+outcome, with the count since the last.
+The mirror's state row is read only with the flag on or on the fallback
+path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
+instance. With the flag off, the lookups make no gateway call and no
+database read they didn't make before.
+
+The shadow counter (`src/identity-chain-mirror/identity-reads-shadow.ts`)
+says what the lookups would ask the gateway, with the flag off or on. Each of
+the five call sites notes the lookup's kind (`login`, `by_wallet`,
+`by_handle`, `by_profile_id`, `availability`) and key, in memory only: no
+gateway call, no database read. A lookup is a would-send when its kind and
+key weren't seen on the instance since the head was last read (the client
+answers a repeat from its cache while its head is fresh), and counts two for
+a placeholder handle (`id-0x...`). As the client, the counter reads the head
+again on the first lookup after the last read's head TTL has run out: one
+more head read, which `would_send` includes, and every key counts again, as
+the pinned height may have moved. Once a minute each instance logs one line, written by
+the first lookup after the minute ends (there are no timers):
+
+```
+[IDENTITY READS SHADOW] window_start=2026-11-28T10:41:00.000Z window_s=60 flag=off login=12 by_wallet=3 by_handle=40 by_profile_id=7 availability=1 would_send=55 head_reads=4 head_ttl_ms=2000 mirror_fallbacks=0 mirror_503=0
+```
+
+The figures are estimates. An instance's last minute before it is shut down
+isn't logged. A lookup may need more than one read (a profile document, an
+identity the mirror hasn't mapped yet). With the flag off, handle
+availability also runs the fetcher's handle lookup (and the wallet's, when
+signed in), which are counted too, though with the flag on it asks the chain
+once.
+
+To read a day of it, run this in CloudWatch Logs Insights on the API
+Lambda's log group over 24 hours. Each line gives one instance's counts for
+one minute; the first `stats` adds the instances up for each minute, and the
+second gives the median, p95 and max per second over the day. Minutes
+without any lookup have no line and aren't counted.
+
+```sql
+filter @message like /\[IDENTITY READS SHADOW\]/
+| parse @message /window_start=(?<window_start>\S+) window_s=(?<window_s>\d+) flag=(?<flag>\w+) login=(?<login>\d+) by_wallet=(?<by_wallet>\d+) by_handle=(?<by_handle>\d+) by_profile_id=(?<by_profile_id>\d+) availability=(?<availability>\d+) would_send=(?<would_send>\d+) head_reads=(?<head_reads>\d+) head_ttl_ms=(?<head_ttl_ms>\d+) mirror_fallbacks=(?<mirror_fallbacks>\d+) mirror_503=(?<mirror_503>\d+)/
+| fields (login + by_wallet + by_handle + by_profile_id + availability) / window_s as lookups_per_s,
+    would_send / window_s as sends_per_s,
+    head_reads / window_s as head_reads_per_s
+| stats sum(lookups_per_s) as lookups, sum(sends_per_s) as sends,
+    sum(head_reads_per_s) as heads by window_start
+| stats pct(lookups, 50) as lookups_per_s_median,
+    pct(lookups, 95) as lookups_per_s_p95,
+    max(lookups) as lookups_per_s_max,
+    pct(sends, 50) as sends_per_s_median,
+    pct(sends, 95) as sends_per_s_p95,
+    max(sends) as sends_per_s_max,
+    max(heads) as head_reads_per_s_max,
+    count(*) as minutes
+```
+
+`sends_per_s_*` is the figure for the gateway's capacity check: the requests
+a second the lookups would send with the flag on, head reads included. If
+the console refuses the two `stats` commands, run the query without the
+second `stats` over the day, export it, and take the median, p95 and max of
+`sends` from the export.
+
 ### Ordinary Ethereum RPC boundary
 
 The shared provider in `src/ethereum-rpc/` reads the server-only
@@ -1352,11 +1514,12 @@ existing lookup contract.
 `NFT_INDEXER_RPC` remains the independently configured external-indexing/NFT-link
 capacity boundary. The unused API-root AWS Managed Blockchain `/rpc` proxy,
 including `/rpc/test` and all sub-paths, has been removed; requests fall through
-to the normal 404 response. The separate `rpc1.6529.io` API Gateway and `rpcProxy`
-Lambda continue to serve app-wallet fallback and mainnet tracing traffic to the
-same managed Ethereum node. Neither that Lambda nor the node is removed by this
-API retirement. The bulk indexer and tracing exceptions are not controlled by
-`ETHEREUM_RPC_URL`.
+to the normal 404 response. The separate `rpc1.6529.io` endpoint, still used for
+app-wallet fallback and mainnet tracing, is not deployed from this repository
+and was not changed by this API retirement. The `rpcProxy` Lambda is not in this
+repository's deploy catalog and is no longer in the production monitoring
+inventory; see [operational monitoring](../ops/monitoring/README.md). The bulk
+indexer and tracing exceptions are not controlled by `ETHEREUM_RPC_URL`.
 See the [implementation and rollout record](ethereum-rpc-provider-portability.md)
 and the historical [foundation record](../ops/workstreams/ethereum-rpc-foundation/README.md).
 Configuration is loaded once by warm services; redeploy/restart affected services
@@ -1680,10 +1843,23 @@ provider limitations, deployment order and verification.
 
 `GET /alchemy-proxy/contract` retains its existing address lookup: `address`
 must be `0x` followed by 40 hexadecimal characters; missing or malformed input
-returns HTTP 400. It uses V3 `getContractMetadata` and returns the provider
-metadata with `_checksum`, or JSON `null` when the provider returns 404. The
-route retains its five-minute request-cache middleware. FE uses this endpoint
-as fallback for its address-only picker.
+returns HTTP 400. It uses V3 `getContractMetadata` on mainnet and returns the
+provider metadata with `_checksum` (the canonical checksum of the address, in
+any input casing), or JSON `null` when the provider returns 404. The route
+retains its five-minute request-cache middleware, keyed only by network and
+checksum address. FE uses this endpoint as fallback for its address-only
+picker.
+
+`GET /alchemy-proxy/owner-nfts` serves chain IDs 1 (mainnet) and 11155111
+(Sepolia), the chains the web and desktop apps use; other chain IDs return
+HTTP 400 before any provider call. Its one-minute request cache is keyed only
+by the validated network, lowercase contract and owner, and page key, so
+unrelated query parameters share an entry. `POST /alchemy-proxy/token-metadata`
+keys its cache by the resolved network and checksummed addresses rather than
+the chain name or address casing. Each provider call on these three routes is
+cancelled after 15 seconds, retries and Retry-After waits included. Provider
+failures on these three routes return HTTP 502 with a fixed message; a
+sanitized summary of the provider error is logged, not returned.
 
 `POST /alchemy-proxy/contracts` accepts up to 50 Ethereum contract addresses
 and deduplicates case variants before lookup. It returns `{ contracts: [...] }`
@@ -1840,6 +2016,16 @@ eligibility internally. Roll out this route removal by deploying `api`.
 
 `GET /api/delegations/minting/{wallet}` is retired. It served the former NextGen
 Pebbles profile Mints tab. Wallet Checker reads `GET /api/delegations/{wallet}`.
+
+`GET /api/profile-subclassifications` is retired. Profile saves validate the
+optional `sub_classification` against the backend catalog. Deploy `api` to roll
+out the route removal.
+
+`GET /api/profiles/{identity}/rep/ratings/received/category-raters` is retired.
+Profile REP category details use the paginated
+`GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
+The existing profile NIC-by-rater, Collected, and received REP routes keep
+their manual wiring and are documented in OpenAPI.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -4369,3 +4555,42 @@ copying stale state. The earlier isolated candidate tooling remains for offline
 contracts and cannot target the live resources; it is not the production workflow.
 See the [IPFS runbook](../ops/ipfs/README.md) for operation order, authority,
 ownership boundaries and recovery procedures.
+
+### Shared Arweave recovery
+
+Backend Arweave reads, SDK network queries and uploads share the endpoint registry
+and recovery boundary in `src/arweave/`. Covered metadata, CSV/hash and media
+consumers complete their content checks inside fallback attempts; generic byte
+fetchers retain existing downstream format handling. The reusable upload engine preserves
+TDH's transaction/chunk coordination and supports existing durable upload
+checkpoints; retries never sign replacement transactions. NFT previews retain
+bounded public-network fetching and add gateway failover and body-idle detection.
+Expected size-policy rejection remains persisted without an individual operational
+error. Exhausted genuine failures remain observable. No API/DB/queue contract
+changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
+ownership, per-operation budgets, deployment inventory and verification.
+
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
+
+Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
+header acknowledgement requires chunk confirmation. Durable checkpoint waits
+share the upload deadline, and CMS's existing row-lock/token fence protects
+replacement attempts from late persistence. Raw gateway recovery preserves raw
+bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
+
+NextGen metadata supplied by collection base URIs uses shared Arweave recovery
+from both `nextgenContractLoop` and `nextgenMetadataLoop`; ordinary metadata
+origins retain their existing same-URL retry policy. Distribution-photo reads in
+API's GitHub publication flow use the same recovery boundary and validate complete
+PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
+rather than a URL extension. Both paths remain bounded and retain final failures.

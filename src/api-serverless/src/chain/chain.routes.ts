@@ -9,6 +9,7 @@ import {
   RelaySubmitRequest
 } from '@/chain-relay/chain-relay.service';
 import { PendingOperation } from '@/chain-relay/chain-pending-operations.db';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { assertRelayedPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
 
 /**
@@ -177,7 +178,7 @@ export function toApiPendingOperation(
       status === 'EXPIRED' ||
       (status === 'SUBMITTED' && result?.tx?.status === 'final'),
     result,
-    last_error: op.last_error,
+    last_error: redactStoredText(op.last_error),
     created_at: op.created_at,
     updated_at: op.updated_at,
     signers: op.signers.map((it) => ({
@@ -248,9 +249,13 @@ router.get(
   '/pending/:tx_id',
   needsAuthenticatedUser(),
   async (req: Request<{ tx_id: string }>, res: Response) => {
-    getWalletOrThrow(req);
+    // Only its parties read a held join (its typed data, both wallets, its
+    // error); to any other wallet it is not found, as one that doesn't exist.
+    const wallet = getWalletOrThrow(req);
     res.send(
-      toApiPendingOperation(await chainRelayService.get(req.params.tx_id))
+      toApiPendingOperation(
+        await chainRelayService.get(req.params.tx_id, wallet)
+      )
     );
   }
 );

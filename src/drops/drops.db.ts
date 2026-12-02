@@ -19,6 +19,7 @@ import {
 } from '@/competitions/legacy-typed-drops';
 import { PushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import { waveReadAccessSql } from '@/waves/wave-read-access-sql';
+import { isQueryTimeout } from '@/db/query-timeout';
 import { sqlInListBytes } from '@/db/sql-in-list-chunks';
 import {
   ViewerGroupsCte,
@@ -113,6 +114,24 @@ const mysql = require('mysql2');
 /** Upper bound for reading a whole wave's activity logs. */
 export const WAVE_LOG_QUERY_BUDGET_MS = 5000;
 const PAL_TARGET_TYPE_CREATED_AT_INDEX = 'idx_pal_target_type_created_at';
+
+const RECENT_DROP_SEARCH_WINDOW_DAYS = 2;
+const RECENT_DROP_SEARCH_BUDGET_MS = 1500;
+const DROP_SEARCH_PREFIX_MATCH_SQL =
+  'MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0';
+const DROP_SEARCH_PHRASE_MATCH_SQL = String.raw`LOWER(p.content) LIKE LOWER(CONCAT('%', :likeTerm, '%')) ESCAPE '\\'`;
+
+interface DropSearchParams {
+  wave_id?: string;
+  group_ids_user_is_eligible_for?: string[];
+  cursor?: DropSearchCursor;
+  term?: string;
+  author_id?: string;
+  after?: number;
+  before?: number;
+  limit: number;
+  offset: number;
+}
 
 export type CurationDropEntity = DropEntity & {
   readonly drop_priority_order: number | null;
@@ -3563,17 +3582,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   }
 
   async searchDropsInWave(
-    param: {
-      wave_id?: string;
-      group_ids_user_is_eligible_for?: string[];
-      cursor?: DropSearchCursor;
-      term?: string;
-      author_id?: string;
-      after?: number;
-      before?: number;
-      limit: number;
-      offset: number;
-    },
+    param: DropSearchParams,
     ctx: RequestContext
   ): Promise<DropEntity[]> {
     try {
@@ -3617,12 +3626,19 @@ export class DropsDb extends LazyDbAccessCompatibleService {
           return [];
         }
         const likeTerm = normalizedTerm.replace(/[\\%_]/g, '\\$&');
-        filters.push(String.raw`EXISTS (
+        const recentPage = await this.tryRecentPublicDropSearch(
+          param,
+          { term: booleanPrefixQuery, likeTerm },
+          ctx
+        );
+        if (recentPage) return recentPage;
+
+        filters.push(`EXISTS (
           SELECT 1
           FROM ${DROPS_PARTS_TABLE} p
           WHERE p.drop_id = d.id
-            AND MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0
-            AND LOWER(p.content) LIKE LOWER(CONCAT('%', :likeTerm, '%')) ESCAPE '\\'
+            AND ${DROP_SEARCH_PREFIX_MATCH_SQL}
+            AND ${DROP_SEARCH_PHRASE_MATCH_SQL}
         )`);
         queryParams.term = booleanPrefixQuery;
         queryParams.likeTerm = likeTerm;
@@ -3657,6 +3673,84 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(`${this.constructor.name}->searchDropsInWave`);
+    }
+  }
+
+  private async tryRecentPublicDropSearch(
+    search: DropSearchParams,
+    text: { term: string; likeTerm: string },
+    ctx: RequestContext
+  ): Promise<DropEntity[] | undefined> {
+    if (
+      search.wave_id ||
+      search.group_ids_user_is_eligible_for?.length ||
+      search.author_id ||
+      search.cursor ||
+      search.after !== undefined ||
+      search.before !== undefined ||
+      search.offset !== 0
+    ) {
+      return undefined;
+    }
+
+    const timerKey = `${this.constructor.name}->tryRecentPublicDropSearch`;
+    const projectedDrops = isLegacyCompetitionGetFacadeScope()
+      ? legacyGetView(DROPS_TABLE)
+      : DROPS_TABLE;
+    try {
+      ctx.timer?.start(timerKey);
+      // The base tables keep the date and part lookups indexed. Compute the
+      // competition projection only for the selected page, in the caller's format.
+      // CASE keeps MATCH as a predicate on the parts read by primary key.
+      const recentPage = await withoutLegacyCompetitionGetFacade(() =>
+        this.db.execute<DropEntity>(
+          `SELECT /*+ MAX_EXECUTION_TIME(${RECENT_DROP_SEARCH_BUDGET_MS}) */ projected.*
+          FROM (
+            SELECT DISTINCT d.id, d.created_at
+            FROM (
+              SELECT DISTINCT w.id
+              FROM ${WAVES_TABLE} w
+              WHERE w.is_direct_message = FALSE
+                AND ${waveReadAccessSql('w', false)}
+            ) readable_waves
+            STRAIGHT_JOIN ${DROPS_TABLE} d FORCE INDEX (idx_drop_wave_created_at)
+              ON d.wave_id = readable_waves.id
+             AND d.created_at >= :recentSince
+            STRAIGHT_JOIN ${DROPS_PARTS_TABLE} p
+              FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)
+              ON p.drop_id = d.id
+            WHERE CASE
+              WHEN ${DROP_SEARCH_PHRASE_MATCH_SQL}
+                THEN ${DROP_SEARCH_PREFIX_MATCH_SQL}
+              ELSE FALSE
+            END
+            ORDER BY d.created_at DESC, d.id DESC
+            LIMIT :limit
+          ) page_ids
+          JOIN ${projectedDrops} projected ON projected.id = page_ids.id
+          ORDER BY page_ids.created_at DESC, page_ids.id DESC`,
+          {
+            ...text,
+            limit: search.limit,
+            recentSince: Time.daysAgo(RECENT_DROP_SEARCH_WINDOW_DAYS).toMillis()
+          },
+          { wrappedConnection: ctx.connection }
+        )
+      );
+      // The API includes the lookahead row in the limit. A full recent page
+      // sorts ahead of every match omitted by the cutoff.
+      return recentPage.length === search.limit ? recentPage : undefined;
+    } catch (error) {
+      // The full search can run when a named index changes or the recent read times out.
+      const missingHintedIndex =
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ER_KEY_DOES_NOT_EXITS';
+      if (!missingHintedIndex && !isQueryTimeout(error)) throw error;
+      return undefined;
+    } finally {
+      ctx.timer?.stop(timerKey);
     }
   }
 

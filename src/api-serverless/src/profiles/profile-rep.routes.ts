@@ -22,11 +22,9 @@ import {
   getRatingTargetProfileId,
   RateProfileRequest
 } from './rating.helper';
-import { RatingStats } from '../../../rates/ratings.db';
 import { giveReadReplicaTimeToCatchUp } from '../api-helpers';
 import { ApiChangeProfileRepRating } from '../generated/models/ApiChangeProfileRepRating';
 import { ApiRepRating } from '../generated/models/ApiRepRating';
-import { ApiRatingWithProfileInfoAndLevel } from '../generated/models/ApiRatingWithProfileInfoAndLevel';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
@@ -36,6 +34,7 @@ import { ApiRepContributorsPage } from '@/api/generated/models/ApiRepContributor
 import { ApiRepOverview } from '@/api/generated/models/ApiRepOverview';
 import { profileRepOverviewApiService } from '@/api/profiles/profile-rep-overview.api.service';
 import { ApiRepDirection } from '@/api/generated/models/ApiRepDirection';
+import type { ApiProfileReceivedRepRatesState } from '@/api/generated/models/ApiProfileReceivedRepRatesState';
 
 const router = asyncRouter({ mergeParams: true });
 
@@ -232,43 +231,6 @@ router.get(
   }
 );
 
-router.get(
-  `/ratings/received/category-raters`,
-  async function (
-    req: Request<
-      { identity: string },
-      any,
-      any,
-      {
-        category?: string;
-      },
-      any
-    >,
-    res: Response<ApiResponse<ApiRatingWithProfileInfoAndLevel[]>>
-  ) {
-    const targetIdentity = req.params.identity.toLowerCase();
-    const category = optionalQueryString(req.query, 'category');
-    if (!category) {
-      throw new BadRequestException(`Query parameter "category" is required`);
-    }
-    const timer = Timer.getFromRequest(req);
-    const targetProfileId = await identityFetcher.getProfileIdByIdentityKey(
-      { identityKey: targetIdentity },
-      { timer }
-    );
-    const response: ApiRatingWithProfileInfoAndLevel[] = targetProfileId
-      ? await ratingsService.getRatingsForMatterAndCategoryOnProfileWithRatersInfo(
-          {
-            matter: RateMatter.REP,
-            matter_target_id: targetProfileId,
-            matter_category: category
-          }
-        )
-      : [];
-    res.send(response);
-  }
-);
-
 router.post(
   `/rating`,
   needsAuthenticatedUser(),
@@ -413,14 +375,6 @@ const ApiRepCategoryContributorsQuerySchema: Joi.ObjectSchema<ApiRepCategoryCont
     page: Joi.number().integer().min(1).optional().default(1),
     page_size: Joi.number().integer().min(1).max(200).optional().default(50)
   });
-
-interface ApiProfileReceivedRepRatesState {
-  readonly total_rep_rating: number;
-  readonly total_rep_rating_by_rater: number | null;
-  readonly rep_rates_left_for_rater: number | null;
-  readonly number_of_raters: number;
-  readonly rating_stats: RatingStats[];
-}
 
 interface ApiRepOverviewQueryParams {
   readonly direction: 'incoming' | 'outgoing';
