@@ -2019,6 +2019,10 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
 
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
+
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group
 eligibility internally. Roll out this route removal by deploying `api`.

@@ -60,7 +60,6 @@ import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
-import publicWavesRoutes from './waves/waves-public.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 import nftLinksRoutes from './nft-links/nft-links.routes';
@@ -1433,7 +1432,6 @@ function wireApp() {
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
   apiRouter.use(`/waves`, waveQuickVoteRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
-  apiRouter.use(`/public/waves`, publicWavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);

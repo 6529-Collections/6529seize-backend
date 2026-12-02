@@ -47,7 +47,10 @@ The profile REP category-raters retirement removes
 `/api/profiles/:identity/rep/ratings/received/category-raters`. Profile REP
 category details use the paginated contributors endpoint.
 
-The runtime census checks 273 route declarations after excluding fifteen
+The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
+retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
+
+The runtime census checks 271 route declarations after excluding seventeen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement

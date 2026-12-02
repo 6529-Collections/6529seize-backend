@@ -1065,7 +1065,7 @@ const WaveSubscriptionActionsSchema = Joi.object<ApiWaveSubscriptionActions>({
     .required()
 });
 
-export async function validateWavesSearchParams(
+async function validateWavesSearchParams(
   req: Request<any, any, any, SearchWavesParams, any>
 ): Promise<SearchWavesParams> {
   const validatedRequest = getValidatedByJoiOrThrow(

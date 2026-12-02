@@ -32,6 +32,8 @@ const RETIRED_GET_ROUTES = new Set([
   '/api/groups_im_eligible_for',
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
+  '/api/public/waves',
+  '/api/public/waves/:id',
   ...RETIRED_NEXTGEN_GET_ROUTES,
   '/deploy/release-bus/controls',
   '/deploy/release-candidates',
@@ -190,7 +192,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(15);
+    expect(RETIRED_GET_ROUTES.size).toBe(17);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -198,7 +200,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(273);
+    ).toHaveLength(271);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -233,6 +235,12 @@ describe('Phase 0 permanent mounted GET route census', () => {
   it('keeps the profile subtype lookup retired', () => {
     expect(appSource).not.toMatch(
       /['"`]\/(?:api\/)?profile-subclassifications\/?['"`]/
+    );
+  });
+
+  it('keeps the legacy public wave aliases retired', () => {
+    expect(appSource).not.toMatch(
+      /['"`]\/(?:api\/)?public\/waves(?:\/:id)?\/?['"`]/
     );
   });
 
