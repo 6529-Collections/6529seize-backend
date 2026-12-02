@@ -482,9 +482,11 @@ export class CompetitionEntryService {
       { waveId, actor, dropId: entry.drop_id },
       tx
     );
-    // The drop write's locks can wait past the freeze: check again right
-    // before the entry's votes and revision are written.
+    // The drop write's locks can wait past the freeze and past the window:
+    // check both again, with a fresh clock, before the entry's votes and
+    // revision are written (a refusal rolls the drop write back).
     await assertDecisionWritable(competition, tx);
+    assertCompetitionEntryEditable(entry, actor, Date.now());
     // Voters whose vote the reset removes get the returned-credit notice;
     // its recipients are snapshotted from the live votes before the reset.
     await votingCreditReturnsDb.capture(

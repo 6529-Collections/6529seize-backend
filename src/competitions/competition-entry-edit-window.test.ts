@@ -14,12 +14,16 @@ const entry = {
   submitted_at: submittedAt
 };
 
+// Only a refusal with a code is an expected outcome: any other exception
+// fails the test instead of reading as an accepted edit.
 function codeOf(run: () => void): string | undefined {
   try {
     run();
     return undefined;
   } catch (error) {
-    return (error as { code?: string }).code;
+    const code = (error as { code?: unknown }).code;
+    if (typeof code !== 'string') throw error;
+    return code;
   }
 }
 
