@@ -933,22 +933,6 @@ function wireApp() {
   );
 
   apiRouter.get(
-    `/memelab_lite`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'asc';
-
-      await db.fetchMemelabLite(sortDir).then((result) => {
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
     `/memes_latest`,
     cacheRequest(),
     async function (req: any, res: any) {

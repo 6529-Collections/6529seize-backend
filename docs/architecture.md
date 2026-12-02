@@ -377,10 +377,10 @@ the fields, then `api` and its frontend consumer.
 market data, raw metadata, and extended stats when requested and also uses
 the stats table to apply collection filters. Cards awaiting an extended-data
 refresh return null stats when requested. The API serializes dates as Unix
-milliseconds and Meme references as arrays. The legacy `GET /api/nfts_memelab`
-and `GET /api/lab_extended_data` routes are retired. Clients can request
-`include_stats=true` on `/api/meme-labs` for extended stats. Deploy `api` to
-roll out the route retirements.
+milliseconds and Meme references as arrays. The legacy `GET /api/nfts_memelab`,
+`GET /api/memelab_lite`, and `GET /api/lab_extended_data` routes are retired.
+Clients can request `include_stats=true` on `/api/meme-labs` for extended stats.
+Deploy `api` to roll out the route retirements.
 
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
