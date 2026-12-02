@@ -2040,6 +2040,10 @@ Profile REP category details use the paginated
 The existing profile NIC-by-rater, Collected, and received REP routes keep
 their manual wiring and are documented in OpenAPI.
 
+`GET /api/ratings/snapshots` is retired. The `overRatesRevocationLoop` publishes
+ratings snapshots to Arweave when enabled. Deploy `api` to roll out the route
+removal.
+
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
 wallet proofs. NextGen token pages use `GET /api/nextgen/tokens/:id` for

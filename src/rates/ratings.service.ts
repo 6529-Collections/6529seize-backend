@@ -12,10 +12,8 @@ import {
 } from '../api-serverless/src/waves/wave-score.service';
 import { identityFetcher } from '../api-serverless/src/identities/identity.fetcher';
 import {
-  FullPageRequest,
   normalizePage,
-  normalizePageSize,
-  Page
+  normalizePageSize
 } from '../api-serverless/src/page-request';
 import {
   repService,
@@ -37,7 +35,6 @@ import {
   RateMatter,
   Rating
 } from '../entities/IRating';
-import { RatingsSnapshot } from '../entities/IRatingsSnapshots';
 import { enums } from '../enums';
 import { ProfileRepRatedEventData } from '../events/datatypes/profile-rep-rated.event-data';
 import { eventScheduler, EventScheduler } from '../events/event.scheduler';
@@ -1167,21 +1164,6 @@ export class RatingsService {
     };
   }
 
-  async getRatingsSnapshotsPage(
-    pageRequest: RatingsSnapshotsPageRequest
-  ): Promise<Page<RatingsSnapshot>> {
-    const [data, count] = await Promise.all([
-      this.ratingsDb.getRatingsSnapshots(pageRequest),
-      this.ratingsDb.countRatingsSnapshots(pageRequest)
-    ]);
-    return {
-      count,
-      data,
-      next: count > pageRequest.page_size * pageRequest.page,
-      page: pageRequest.page
-    };
-  }
-
   async getRepRating(param: {
     rater_profile_id: string | null;
     target_profile_id: string;
@@ -1791,10 +1773,6 @@ export type GetRatingsByRatersForMatterParams = {
   order: string;
   order_by: string;
   category: string | null;
-};
-
-export type RatingsSnapshotsPageRequest = FullPageRequest<'snapshot_time'> & {
-  matter: RateMatter | null;
 };
 
 export interface UpdateRatingViaApiRequest extends UpdateRatingRequest {

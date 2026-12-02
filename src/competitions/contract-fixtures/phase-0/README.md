@@ -27,7 +27,7 @@ Three of those records were for routes already retired in
 The source revision identifies the original Phase 0 capture. The counts reflect
 the amended inventory.
 
-The census also excludes six other retired GET routes.
+The census also excludes seven other retired GET routes.
 
 - `/oracle/prenodes` (backend PR #2487)
 - `/rpc/test` (RPC proxy restriction)
@@ -35,6 +35,7 @@ The census also excludes six other retired GET routes.
 - `/api/wave/:id/undiscovered-drop` (the undocumented Quick Vote alias)
 - `/api/delegations/minting/:wallet` (the former profile Mints tab lookup)
 - `/api/profile-subclassifications` (the standalone profile subtype catalog)
+- `/api/ratings/snapshots` (the ratings snapshot listing)
 
 The NextGen retirement removes four legacy GET routes.
 
@@ -47,7 +48,7 @@ The profile REP category-raters retirement removes
 `/api/profiles/:identity/rep/ratings/received/category-raters`. Profile REP
 category details use the paginated contributors endpoint.
 
-The runtime census checks 273 route declarations after excluding fifteen
+The runtime census checks 272 route declarations after excluding sixteen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement

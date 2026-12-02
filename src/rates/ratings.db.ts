@@ -15,7 +15,6 @@ import {
   dbSupplier,
   LazyDbAccessCompatibleService
 } from '../sql-executor';
-import { RatingsSnapshotsPageRequest } from './ratings.service';
 
 const mysql = require('mysql');
 
@@ -682,33 +681,6 @@ from grouped_rates r
       param,
       { wrappedConnection: connection }
     );
-  }
-
-  async getRatingsSnapshots(
-    pageRequest: RatingsSnapshotsPageRequest
-  ): Promise<RatingsSnapshot[]> {
-    const limit = pageRequest.page_size;
-    const offset = (pageRequest.page - 1) * pageRequest.page_size;
-    const params: Record<string, any> = { limit, offset };
-    let sql = `select * from ${RATINGS_SNAPSHOTS_TABLE} `;
-    if (pageRequest.matter) {
-      sql += ` where rating_matter = :matter `;
-      params.matter = pageRequest.matter;
-    }
-    sql += ` order by ${pageRequest.sort} ${pageRequest.sort_direction} limit :limit offset :offset`;
-    return this.db.execute(sql, params);
-  }
-
-  async countRatingsSnapshots(
-    pageRequest: RatingsSnapshotsPageRequest
-  ): Promise<number> {
-    const params: Record<string, any> = {};
-    let sql = `select count(*) as cnt from ${RATINGS_SNAPSHOTS_TABLE} `;
-    if (pageRequest.matter) {
-      sql += ` where rating_matter = :matter `;
-      params.matter = pageRequest.matter;
-    }
-    return this.db.execute(sql, params).then((results) => results[0]?.cnt ?? 0);
   }
 
   async getTotalRatingForMatter(
