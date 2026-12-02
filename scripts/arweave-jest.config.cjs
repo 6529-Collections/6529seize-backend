@@ -22,6 +22,8 @@ module.exports = {
     '<rootDir>/src/tdhLoop/tdh-upload.test.ts',
     '<rootDir>/src/tdhLoop/tdh-upload-guard.test.ts',
     '<rootDir>/src/tdhLoop/tdh-upload-markers.test.ts',
+    '<rootDir>/src/tdhLoop/tdh-upload-bootstrap.test.ts',
+    '<rootDir>/src/tdhLoop/index.test.ts',
     '<rootDir>/src/decentralized-media/*.test.ts',
     '<rootDir>/src/nft-links/lib/*http*.test.ts',
     '<rootDir>/src/nft-links/nft-preview-*.test.ts',
