@@ -9,7 +9,10 @@ import { appFeatures } from '@/app-features';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
 import { enums } from '@/enums';
-import { CustomApiCompliantException } from '@/exceptions';
+import {
+  ApiCompliantException,
+  CustomApiCompliantException
+} from '@/exceptions';
 import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
 import { loggerContext } from '@/logger-context';
 import { Logger } from '@/logging';
@@ -136,6 +139,14 @@ export function identityReadsFromChain(): boolean {
   return appFeatures.isIdentityReadsFromChainEnabled();
 }
 
+/** An error's code (ER_LOCK_WAIT_TIMEOUT, ECONNREFUSED) or class, never its message. */
+function errorCodeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && /^[A-Z0-9_]{2,40}$/.test(code)) return code;
+  const name = (error as { name?: unknown } | null)?.name;
+  return typeof name === 'string' && /^\w{1,40}$/.test(name) ? name : 'Error';
+}
+
 function toNumber(value: string | number | null | undefined): number {
   const n = Number(value ?? 0);
   return Number.isFinite(n) ? n : 0;
@@ -220,8 +231,9 @@ export class ChainIdentityReads {
    * derived id). Null while the mirror's tables
    * aren't of the chain the gateway serves now or haven't listed the
    * placeholder profiles, or while the choice can't be made from the
-   * mirror's own state: the identity is then answered as none, never with
-   * an id the mirror won't store.
+   * mirror's own state, or while the writer maps the chosen id to another
+   * identity: the identity is then answered as none, never with an id the
+   * mirror won't store.
    */
   async profileIdOf(identity: ChainIdentity): Promise<string | null> {
     const principalId = identity.principalId.toLowerCase();
@@ -319,7 +331,11 @@ export class ChainIdentityReads {
   ): Promise<{ done: number | null } | null> {
     const kept = network === null ? undefined : this.importsDone.get(network);
     if (kept) return kept;
-    const membership = await this.gateway.getMembership();
+    // Read on the network it is kept under: an answer of another chain
+    // throws wrong_network rather than being kept as this one's.
+    const membership = await this.gateway.getMembership(
+      network === null ? undefined : { network }
+    );
     const imported = membership?.import as
       | { completed?: boolean; doneHeight?: unknown }
       | undefined;
@@ -400,8 +416,12 @@ export class ChainIdentityReads {
       tdh,
       rep,
       cic: toNumber(identity.nic?.total),
-      // The chain's level is REP plus TDH; xTDH is not part of it.
-      level_raw: identity.level ? toNumber(identity.level.raw) : rep + tdh,
+      // The chain's level is REP plus TDH; xTDH is not part of it. Without
+      // one from the gateway, the level the row has, as the mirror keeps it
+      // (0 for an identity without a row, as the mirror writes it).
+      level_raw: identity.level
+        ? toNumber(identity.level.raw)
+        : toNumber(indexRow?.level_raw),
       pfp: doc?.pfp ?? null,
       banner1: doc?.banner1 ?? null,
       banner2: doc?.banner2 ?? null,
@@ -468,9 +488,11 @@ export class ChainIdentityReads {
    * rows the lookup reads with the flag off, which the identity mirror keeps
    * from the chain, about a minute behind. Such a response carries
    * `X-6529-Identity-Source: mirror` (identitySourceHeaderMiddleware). Only
-   * while the mirror is fresh (mirrorStaleness); otherwise a 503. Either
-   * way a WARN line (at most one a minute per kind and outcome, with the
-   * count since the last) and the shadow line's counts.
+   * while the mirror is fresh (mirrorStaleness) and its tables can be read;
+   * otherwise a 503. From the mirror or with a 503: a WARN line (at most
+   * one a minute per kind and outcome, with the count since the last) and
+   * the shadow line's counts. A bug in this code (a TypeError,
+   * ReferenceError or RangeError) goes through as it is, with neither.
    */
   private async orMirror(
     kind: FallbackKind,
@@ -481,15 +503,44 @@ export class ChainIdentityReads {
       return await fromChain();
     } catch (error) {
       if (!isGatewayUnavailable(error)) throw error;
-      const stale = await this.mirrorStaleness();
-      if (stale !== null) {
-        this.shadow.mirror503();
-        this.warn('503', kind, error, stale);
-        throw identitiesUnavailable(
+      const refused = () =>
+        identitiesUnavailable(
           "Identities can't be read right now. Try again in a minute."
         );
+      let answer: IdentityEntity | null;
+      try {
+        const stale = await this.mirrorStaleness();
+        if (stale !== null) {
+          this.shadow.mirror503();
+          this.warn('503', kind, error, stale);
+          throw refused();
+        }
+        answer = await fromMirror();
+      } catch (fallbackError) {
+        // An answer already made (the stale mirror's 503), or a bug in this
+        // code, goes through as it is.
+        if (
+          fallbackError instanceof ApiCompliantException ||
+          fallbackError instanceof TypeError ||
+          fallbackError instanceof ReferenceError ||
+          fallbackError instanceof RangeError
+        ) {
+          throw fallbackError;
+        }
+        // Any other failure to read the mirror's tables (a database error,
+        // say): the same 503. This WARN names the error's code (or its
+        // class) only, never its message (a database's message can name its
+        // host); the database layer logs its own error as before. A failed
+        // state read isn't kept, so the next lookup reads it again.
+        this.shadow.mirror503();
+        this.warn(
+          'unreadable',
+          kind,
+          error,
+          `THE MIRROR COULD NOT BE READ: ${errorCodeOf(fallbackError)}`
+        );
+        throw refused();
       }
-      const answer = await fromMirror();
       loggerContext.setIdentitySource('mirror');
       this.shadow.mirrorFallback();
       this.warn('mirror', kind, error, null);
@@ -522,8 +573,12 @@ export class ChainIdentityReads {
     return null;
   }
 
+  /**
+   * `unreadable` is a 503 because the mirror's tables couldn't be read; its
+   * lines are counted apart from the stale mirror's, so each cause shows.
+   */
   private warn(
-    outcome: 'mirror' | '503',
+    outcome: 'mirror' | '503' | 'unreadable',
     kind: FallbackKind | 'availability',
     error: ChainGatewayError,
     why: string | null
@@ -531,10 +586,11 @@ export class ChainIdentityReads {
     const what =
       outcome === 'mirror' ? 'ANSWERED FROM THE MIRROR' : 'ANSWERED 503';
     const status = error.status === null ? '' : ` ${error.status}`;
+    const reason = why ? ` [${why}]` : '';
     this.warnAtMostEveryMinute(
       `${outcome} ${kind}`,
       (count) =>
-        `[IDENTITY LOOKUP ${what}] [${kind}] [GATEWAY ${error.code}${status}]${why ? ` [${why}]` : ''} [${count} SINCE THE LAST LINE]`
+        `[IDENTITY LOOKUP ${what}] [${kind}] [GATEWAY ${error.code}${status}]${reason} [${count} SINCE THE LAST LINE]`
     );
   }
 
@@ -574,6 +630,10 @@ export class ChainIdentityReads {
     // chain handle: find whose it is in the index, then read that identity:
     // the mapped one, else the one imported from that profile; a row the
     // chain holds no identity for (never imported) is answered as it is.
+    // Until the mirror's next run rewrites the row's handle, a placeholder
+    // still finds its owner after the owner took a chain handle, as with the
+    // flag off. That is harmless: no real handle can look like a placeholder
+    // (the chain's and 6529.io's are 3-15 of letters, digits and _).
     const row = await this.rows.getIdentityByHandle(handle, {});
     if (!row?.profile_id) return row;
     const principal = await this.mapping.principalOfProfile(row.profile_id);

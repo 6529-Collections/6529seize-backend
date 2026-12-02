@@ -1425,7 +1425,11 @@ covers the delegations loop's worst stacked run, about 24 minutes between
 marks on a healthy mirror (a run whose rating events, re-keying and profile
 site followers take the whole Lambda, followed by a TDH resume and a wallet
 bindings backlog): a 503 on a healthy mirror is worse than a read a little
-stale. Handle
+stale. A fallback whose read of the mirror's tables fails (a database error,
+say) answers the same 503; its WARN names the error's code (or its class),
+never its message, and is counted apart from the stale mirror's. A
+TypeError, ReferenceError or RangeError there is taken as a bug and goes
+through as before. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other
@@ -1446,10 +1450,10 @@ the five call sites notes the lookup's kind (`login`, `by_wallet`,
 gateway call, no database read. A lookup is a would-send when its kind and
 key weren't seen on the instance since the head was last read (the client
 answers a repeat from its cache while its head is fresh), and counts two for
-a placeholder handle (`id-0x...`). As the client, the counter reads the head
-again on the first lookup after the last read's head TTL has run out: one
-more head read, which `would_send` includes, and every key counts again, as
-the pinned height may have moved. Once a minute each instance logs one line, written by
+a placeholder handle (`id-0x...`). Like the client, the counter counts a
+head read on the first lookup after the last head read's TTL has run out,
+which `would_send` includes, and then counts every key again, as the pinned
+height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```
@@ -2062,6 +2066,10 @@ Durable SQS frames retain their existing retry contract. Cooldown deferrals reta
 ## API Boundary
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
+
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
 
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group

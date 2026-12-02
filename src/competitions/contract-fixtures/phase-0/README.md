@@ -51,7 +51,10 @@ The unified `/api/meme-labs` endpoint serves cards and accepts
 `include_stats=true` for extended stats. The former `/api/nfts_memelab`,
 `/api/memelab_lite`, and `/api/lab_extended_data` routes are retired.
 
-The runtime census checks 270 route declarations after excluding eighteen
+The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
+retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
+
+The runtime census checks 268 route declarations after excluding twenty
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
