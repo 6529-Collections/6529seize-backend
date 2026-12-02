@@ -50,10 +50,13 @@ category details use the paginated contributors endpoint.
 The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
 `/api/nfts_memelab` and `/api/memelab_lite` routes are retired.
 
+Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
+The former `/api/lab_extended_data` route is retired.
+
 The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
 retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
 
-The runtime census checks 269 route declarations after excluding nineteen
+The runtime census checks 268 route declarations after excluding twenty
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
