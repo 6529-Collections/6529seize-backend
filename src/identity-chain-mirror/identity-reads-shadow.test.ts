@@ -62,7 +62,7 @@ describe('IdentityReadsShadow', () => {
     expect(lines[0].requestId).toBeUndefined();
   });
 
-  it('counts a would-send once per (kind, key) in a head window, with one head read', () => {
+  it('counts a would-send once per (kind, key) under one head, with one head read', () => {
     const { shadow, lines, at } = setup({ ttl: 15_000 });
     for (let i = 0; i < 3; i++) shadow.note('by_wallet', W(1));
     // Another kind with the same key, and the same key in other case.
@@ -71,7 +71,7 @@ describe('IdentityReadsShadow', () => {
     shadow.note('by_handle', 'alice');
     // A placeholder handle: its handle, then its owner.
     shadow.note('by_handle', `id-${W(3)}`);
-    // The next head window: all again, one more head read.
+    // The head has run out: all again, one more head read.
     at(15_000);
     shadow.note('by_wallet', W(1));
     at(60_000);

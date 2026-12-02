@@ -26,10 +26,12 @@ const RETIRED_NEXTGEN_GET_ROUTES = [
 
 const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
   '/ratings/received/category-raters';
+const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
 
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
   '/api/groups_im_eligible_for',
+  RETIRED_MEME_LAB_NFTS_PATH,
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   '/api/public/waves',
@@ -45,6 +47,23 @@ const RETIRED_GET_ROUTES = new Set([
 ]);
 
 const HAND_WRITTEN_ROUTE_SOURCE_LINE_DRIFT = 250;
+const APP_SOURCE = 'src/api-serverless/src/app.ts';
+const GENERATED_ROUTE_SOURCE =
+  'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
+const NOTIFICATIONS_ROUTE_SOURCE =
+  'src/api-serverless/src/notifications/notifications.routes.ts';
+
+const ROUTER_PREFIXES_BY_SOURCE = new Map([
+  [
+    APP_SOURCE,
+    new Map([
+      ['apiRouter', '/api'],
+      ['rootRouter', '']
+    ])
+  ],
+  [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
+  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])]
+]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
 // Keep checking its mount/auth and every other baseline cache expectation.
@@ -61,38 +80,11 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
-  [
-    '/api/policies/eula-consent/:deviceId',
-    'src/api-serverless/src/generated/routes/openapi-generated.routes.ts:149'
-  ],
-  [
-    '/api/waves/:id/subwaves',
-    'src/api-serverless/src/generated/routes/openapi-generated.routes.ts:938'
-  ],
-  // requestLogMiddleware, the access-token strategy and then the Sentry alert
-  // formatting moved out of app.ts, shifting the hand-written routes up;
-  // these now sit nearer the catch-all '' GET than their baseline lines.
-  ['/api/nfts/:contract/media', 'src/api-serverless/src/app.ts:851'],
-  ['/api/nfts_memelab', 'src/api-serverless/src/app.ts:863'],
-  ['/api/memes_extended_data', 'src/api-serverless/src/app.ts:899'],
-  ['/api/new_memes_seasons', 'src/api-serverless/src/app.ts:928'],
-  ['/api/memes_lite', 'src/api-serverless/src/app.ts:938'],
-  ['/api/memelab_lite', 'src/api-serverless/src/app.ts:954'],
-  ['/api/memes_latest', 'src/api-serverless/src/app.ts:970'],
-  ['/api/nfts_search', 'src/api-serverless/src/app.ts:985'],
-  ['/api/lab_extended_data', 'src/api-serverless/src/app.ts:998'],
-  ['/api/transactions', 'src/api-serverless/src/app.ts:1016'],
-  ['/api/transactions_memelab', 'src/api-serverless/src/app.ts:1039'],
-  ['/api/tdh/gradients', 'src/api-serverless/src/app.ts:1062'],
-  ['/api/consolidations/:wallet', 'src/api-serverless/src/app.ts:1075'],
-  ['/api/consolidations', 'src/api-serverless/src/app.ts:1091'],
-  ['/api/nft_history/:contract/:nft_id', 'src/api-serverless/src/app.ts:1108'],
-  ['/api/rememes_uploads', 'src/api-serverless/src/app.ts:1129'],
-  ['/api/tdh_global_history', 'src/api-serverless/src/app.ts:1146'],
-  [
-    '/api/recent_tdh_history/:consolidation_key',
-    'src/api-serverless/src/app.ts:1165'
-  ]
+  ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
+  // The declarations in app.ts set response headers before the actual handlers.
+  ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
+  ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
 ]);
 
 const repositoryRoot = path.resolve(__dirname, '../../../..');
@@ -122,7 +114,10 @@ function cacheMode(text: string): ManifestRoute['cache'] {
   return /cache|Cache|redisGet/.test(text) ? 'cached' : 'uncached';
 }
 
-function getCalls(sourcePath: string): GetCall[] {
+function getCalls(
+  sourcePath: string,
+  routerPrefixes?: ReadonlyMap<string, string>
+): GetCall[] {
   const sourceText = fs.readFileSync(sourcePath, 'utf8');
   const source = ts.createSourceFile(
     sourcePath,
@@ -138,7 +133,18 @@ function getCalls(sourcePath: string): GetCall[] {
       node.expression.name.text === 'get' &&
       node.arguments[0]
     ) {
-      const paths = literalPaths(node.arguments[0]);
+      let paths = literalPaths(node.arguments[0]);
+      if (routerPrefixes) {
+        const prefix = routerPrefixes.get(
+          node.expression.expression.getText(source)
+        );
+        paths =
+          prefix === undefined
+            ? []
+            : paths.map(
+                (localPath) => `${prefix}${localPath}`.replace(/\/$/, '') || '/'
+              );
+      }
       if (paths.length) {
         const text = node.getText(source);
         const middlewareText = node.arguments
@@ -182,7 +188,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     routes: ManifestRoute[];
   };
   const appSource = fs.readFileSync(
-    path.join(repositoryRoot, 'src/api-serverless/src/app.ts'),
+    path.join(repositoryRoot, APP_SOURCE),
     'utf8'
   );
 
@@ -192,7 +198,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(17);
+    expect(RETIRED_GET_ROUTES.size).toBe(18);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -200,7 +206,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(271);
+    ).toHaveLength(270);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -238,6 +244,17 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
   });
 
+  it('keeps the legacy Meme Lab NFT listing retired', () => {
+    const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
+      (source) =>
+        getCalls(
+          path.join(repositoryRoot, source),
+          ROUTER_PREFIXES_BY_SOURCE.get(source)
+        ).flatMap(({ paths }) => paths)
+    );
+    expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
+  });
+
   it('keeps the legacy public wave aliases retired', () => {
     expect(appSource).not.toMatch(/['"`]\/(?:api\/)?public\/waves(?:\/|['"`])/);
   });
@@ -248,15 +265,13 @@ describe('Phase 0 permanent mounted GET route census', () => {
     for (const route of manifest.routes.filter(
       (entry) => !RETIRED_GET_ROUTES.has(entry.path)
     )) {
-      const acceptedSource =
-        ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path) ?? route.source;
-      const separator = acceptedSource.lastIndexOf(':');
-      const relativeFile = acceptedSource.slice(0, separator);
-      const baselineLine = Number(acceptedSource.slice(separator + 1));
+      const separator = route.source.lastIndexOf(':');
+      const relativeFile =
+        ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path) ??
+        route.source.slice(0, separator);
+      const baselineLine = Number(route.source.slice(separator + 1));
       const sourcePath = path.join(repositoryRoot, relativeFile);
-      const generatedRouteSource = relativeFile.endsWith(
-        '/generated/routes/openapi-generated.routes.ts'
-      );
+      const routerPrefixes = ROUTER_PREFIXES_BY_SOURCE.get(relativeFile);
       if (!fs.existsSync(sourcePath)) {
         failures.push(`${route.path}: missing ${relativeFile}`);
         continue;
@@ -264,16 +279,16 @@ describe('Phase 0 permanent mounted GET route census', () => {
       const calls =
         callsBySource.get(sourcePath) ??
         (() => {
-          const parsed = getCalls(sourcePath);
+          const parsed = getCalls(sourcePath, routerPrefixes);
           callsBySource.set(sourcePath, parsed);
           return parsed;
         })();
       const matching = calls
         .filter((call) =>
-          call.paths.some((localPath) =>
-            generatedRouteSource
-              ? route.path === `/api${localPath}`
-              : localPathMatches(route.path, localPath)
+          call.paths.some((candidatePath) =>
+            routerPrefixes
+              ? route.path === candidatePath
+              : localPathMatches(route.path, candidatePath)
           )
         )
         .sort(
@@ -282,22 +297,22 @@ describe('Phase 0 permanent mounted GET route census', () => {
             Math.abs(right.line - baselineLine)
         );
       const best = matching[0];
-      // Generated routes move when unrelated operations are added. Their exact
-      // mounted path and uniqueness identify them more reliably than line offsets.
-      if (generatedRouteSource && matching.length !== 1) {
+      // The exact mounted path distinguishes each router's root GET from
+      // neighboring declarations when routes move within the source.
+      if (routerPrefixes && matching.length !== 1) {
         failures.push(
-          `${route.path}: expected one exact generated GET declaration`
+          `${route.path}: expected one GET declaration in ${relativeFile}`
         );
         continue;
       }
       if (
         !best ||
-        (!generatedRouteSource &&
+        (!routerPrefixes &&
           Math.abs(best.line - baselineLine) >
             HAND_WRITTEN_ROUTE_SOURCE_LINE_DRIFT)
       ) {
         failures.push(
-          `${route.path}: GET declaration missing near ${acceptedSource}`
+          `${route.path}: GET declaration missing near ${route.source}`
         );
         continue;
       }
