@@ -268,6 +268,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
         ROUTER_PREFIXES_BY_SOURCE.get(source)
       ).flatMap(({ paths }) => paths)
     );
+    expect(mountedPaths).toContain('/api/ratings/credit');
     expect(mountedPaths).not.toContain(RETIRED_RATINGS_SNAPSHOTS_PATH);
   });
 
