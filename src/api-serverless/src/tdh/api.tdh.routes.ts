@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
-import { CONSOLIDATED_WALLETS_TDH_TABLE, WALLETS_TDH_TABLE } from '@/constants';
 import { enums } from '@/enums';
 import { BadRequestException, NotFoundException } from '@/exceptions';
 import { parseTdhDataFromDB } from '@/sql_helpers';
@@ -26,9 +25,9 @@ import { resolveMetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import {
   fetchConsolidatedMetrics,
+  fetchConsolidatedTdh,
   fetchNftTdh,
   MetricsConsolidatedTdhView,
-  fetchTDH,
   MetricsCollector,
   MetricsContent
 } from '@/api/tdh/api.tdh.db';
@@ -242,40 +241,11 @@ router.get(
       )
       .then((result) => result?.consolidation_key ?? identity);
 
-    const result = await fetchTDH(
-      'consolidation_key',
-      consolidationKey,
-      CONSOLIDATED_WALLETS_TDH_TABLE
-    );
+    const result = await fetchConsolidatedTdh(consolidationKey);
     if (result) {
       const parsedResult = parseTdhDataFromDB(result);
       return res.json(parsedResult);
     }
     throw new NotFoundException(`Consolidated TDH for ${identity} not found`);
-  }
-);
-
-router.get(
-  '/wallet/:wallet',
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        wallet: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: any
-  ) {
-    const wallet = req.params.wallet;
-
-    const result = await fetchTDH('wallet', wallet, WALLETS_TDH_TABLE);
-    if (result) {
-      const parsedResult = parseTdhDataFromDB(result);
-      return res.json(parsedResult);
-    }
-    throw new NotFoundException(`Wallet TDH for ${wallet} not found`);
   }
 );

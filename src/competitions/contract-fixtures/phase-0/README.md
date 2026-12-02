@@ -58,7 +58,10 @@ retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`
 The former wallet TDH listing `/api/tdh/gradients` is retired.
 `/api/nfts/gradients` continues to provide per-token TDH.
 
-The runtime census checks 266 route declarations after excluding twenty-two
+The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
+Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
+
+The runtime census checks 265 route declarations after excluding twenty-three
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
