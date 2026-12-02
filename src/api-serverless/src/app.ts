@@ -1168,21 +1168,14 @@ function wireApp() {
   apiRouter.get(
     `/recent_tdh_history/:consolidation_key`,
     cacheRequest(),
-    async function (req: any, res: any) {
-      const consolidationKey = req.params.consolidation_key;
-      await db.fetchRecentTDHHistory(consolidationKey).then((result) => {
-        result.map((d: any) => {
-          if (d.wallets && !Array.isArray(d.wallets)) {
-            d.wallets = JSON.parse(d.wallets);
-          }
-          const date = new Date(d.date);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          d.date = `${year}-${month}-${day}`;
-        });
-        return res.json(result);
-      });
+    async function (
+      req: Request<{ consolidation_key: string }>,
+      res: Response
+    ) {
+      const history = await db.fetchRecentTDHHistory(
+        req.params.consolidation_key
+      );
+      return res.json(history);
     }
   );
 

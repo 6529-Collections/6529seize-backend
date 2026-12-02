@@ -59,6 +59,7 @@ import {
   normalizePageSize
 } from './api-serverless/src/page-request';
 import { ApiNftMedia } from './api-serverless/src/generated/models/ApiNftMedia';
+import type { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHistoryItem';
 import { ApiTransaction } from './api-serverless/src/generated/models/ApiTransaction';
 import { ApiTransactionPage } from './api-serverless/src/generated/models/ApiTransactionPage';
 import {
@@ -71,7 +72,7 @@ import { numbers } from './numbers';
 import { redisCompareAndSetJson, redisGet } from './redis';
 import { NFT } from './entities/INFT';
 import { TDHBlock } from './entities/ITDH';
-import type { GlobalTDHHistory, TDHHistory } from './entities/ITDHHistory';
+import type { GlobalTDHHistory } from './entities/ITDHHistory';
 import { Upload } from './entities/IUpload';
 import { Logger } from './logging';
 import { NEXTGEN_TOKENS_TABLE } from './nextgen/nextgen_constants';
@@ -1734,16 +1735,53 @@ export async function fetchTDHGlobalHistory(pageSize: number, page: number) {
   return { ...result, data };
 }
 
+type RecentTdhHistoryRow = Omit<ApiRecentTdhHistoryItem, 'wallets'> & {
+  wallets: string;
+};
+
 export async function fetchRecentTDHHistory(
   consolidationKey: string
-): Promise<TDHHistory[]> {
-  return sqlExecutor.execute(
-    `SELECT * FROM 
-      ${RECENT_TDH_HISTORY_TABLE} 
-      WHERE consolidation_key = :consolidation_key 
-      ORDER BY date DESC`,
+): Promise<ApiRecentTdhHistoryItem[]> {
+  const rows = await sqlExecutor.execute<RecentTdhHistoryRow>(
+    `SELECT
+       DATE_FORMAT(history.date, '%Y-%m-%d') AS date,
+       block,
+       consolidation_key,
+       consolidation_display,
+       CAST(wallets AS CHAR CHARACTER SET utf8mb4) AS wallets,
+       boosted_tdh,
+       tdh,
+       tdh__raw,
+       created_tdh,
+       destroyed_tdh,
+       net_tdh,
+       created_boosted_tdh,
+       destroyed_boosted_tdh,
+       net_boosted_tdh,
+       created_tdh__raw,
+       destroyed_tdh__raw,
+       net_tdh__raw,
+       created_balance,
+       destroyed_balance,
+       net_balance
+     FROM ${RECENT_TDH_HISTORY_TABLE} AS history
+     WHERE consolidation_key = :consolidation_key
+     ORDER BY history.date DESC, history.block DESC`,
     { consolidation_key: consolidationKey }
   );
+
+  return rows.map(({ wallets, ...row }) => {
+    const addresses: unknown = JSON.parse(wallets);
+    if (
+      !Array.isArray(addresses) ||
+      !addresses.every((address: unknown) => typeof address === 'string')
+    ) {
+      throw new TypeError(
+        'Expected TDH history wallets to be an array of strings'
+      );
+    }
+    return { ...row, wallets: addresses };
+  });
 }
 
 export async function fetchRoyaltiesUploads(pageSize: number, page: number) {
