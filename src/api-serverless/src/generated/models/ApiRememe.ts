@@ -31,7 +31,10 @@ export class ApiRememe {
     'token_type': string;
     'image': string;
     'animation': string;
-    'meme_references': Array<number>;
+    /**
+    * Referenced Meme card IDs. Older records can contain null entries.
+    */
+    'meme_references': Array<number | null>;
     'metadata': ApiRememeMetadata | null;
     'contract_opensea_data': ApiRememeOpenSeaMetadata | null;
     'media': ApiRememeMedia;
@@ -114,7 +117,7 @@ export class ApiRememe {
         {
             "name": "meme_references",
             "baseName": "meme_references",
-            "type": "Array<number>",
+            "type": "Array<number | null>",
             "format": ""
         },
         {
