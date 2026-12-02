@@ -133,8 +133,11 @@ interface Choice {
   importEntryNotHeld?: boolean;
   /** Handle-less identities rows (no handle, no profile, no principal). */
   handleless?: { consolidation_key: string; profile_id: string }[];
-  /** When the mirror last saved its state (default: now). */
-  mirrorSavedAt?: number | null;
+  /**
+   * When the mirror's identity sync last saved a page or read the feed to
+   * its head (default: now).
+   */
+  identitiesSyncedAt?: number | null;
   /** The network the reads' gateway client last read (default: none). */
   lastSeen?: string | null;
 }
@@ -291,8 +294,10 @@ function setup({
     mirrorChainState: jest.fn(async () => ({
       chainId: choice.mirrorChain === undefined ? 'chain' : choice.mirrorChain,
       placeholdersAt: (choice.placeholdersListed ?? true) ? 1 : null,
-      updatedAt:
-        choice.mirrorSavedAt === undefined ? clock.now : choice.mirrorSavedAt
+      identitiesSyncedAt:
+        choice.identitiesSyncedAt === undefined
+          ? clock.now
+          : choice.identitiesSyncedAt
     }))
   };
   const shadow = { mirrorFallback: jest.fn(), mirror503: jest.fn() };
@@ -1193,16 +1198,16 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
     }
   });
 
-  it("answers 503 when the mirror hasn't saved its state in five minutes", async () => {
+  it("answers 503 when the mirror's identity sync hasn't saved a page or caught up within MIRROR_FRESH_MS", async () => {
     const now = 1_000_000;
     const fresh = failing(unavailable('timeout'), {
-      mirrorSavedAt: now - MIRROR_FRESH_MS
+      identitiesSyncedAt: now - MIRROR_FRESH_MS
     });
     expect((await inRequest(() => fresh.reads.byWallet(W(2)))).source).toBe(
       'mirror'
     );
     const stale = failing(unavailable('timeout'), {
-      mirrorSavedAt: now - MIRROR_FRESH_MS - 1
+      identitiesSyncedAt: now - MIRROR_FRESH_MS - 1
     });
     const refused = await inRequest(() =>
       stale.reads.byWallet(W(2)).catch((error: unknown) => error)
@@ -1336,7 +1341,7 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
       .mockImplementation(() => undefined);
     try {
       const both = failing(unavailable('timeout'), {
-        mirrorSavedAt: 1_000_000 - MIRROR_FRESH_MS - 1
+        identitiesSyncedAt: 1_000_000 - MIRROR_FRESH_MS - 1
       });
       both.mirrorDb.mirrorChainState.mockRejectedValueOnce(
         Object.assign(new Error('Lock wait timeout exceeded'), {
@@ -1360,6 +1365,28 @@ describe("ChainIdentityReads while the gateway can't answer", () => {
       expect(both.shadow.mirror503).toHaveBeenCalledTimes(2);
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it('answers from the mirror while its identity sync saved a page in the last 30 minutes, 503 after', async () => {
+    const minutesAgo = (n: number) => 1_000_000 - n * 60_000;
+    // Pages 4.5 minutes apart, the worst stacked run's 24 minutes between
+    // marks, or a mark exactly 30 minutes old.
+    for (const identitiesSyncedAt of [
+      minutesAgo(4.5),
+      minutesAgo(24),
+      minutesAgo(30)
+    ]) {
+      const fresh = failing(unavailable('timeout'), { identitiesSyncedAt });
+      expect(await fresh.reads.byHandle('alice')).toEqual(row());
+    }
+    // No mark for over 30 minutes, or none since the mirror has a state.
+    for (const identitiesSyncedAt of [minutesAgo(30) - 1, null]) {
+      const stale = failing(unavailable('timeout'), { identitiesSyncedAt });
+      await expect(stale.reads.byHandle('alice')).rejects.toThrow(
+        "Identities can't be read right now"
+      );
+      expect(stale.rowsDb.getIdentityByHandle).not.toHaveBeenCalled();
     }
   });
 
@@ -1476,7 +1503,7 @@ describe("ChainIdentityReads: an identity's profile document", () => {
 
   it('answers 503 when the document fails and the mirror is stale', async () => {
     const { reads, gateway } = setup({
-      choice: { mirrorSavedAt: 1_000_000 - MIRROR_FRESH_MS - 1 }
+      choice: { identitiesSyncedAt: 1_000_000 - MIRROR_FRESH_MS - 1 }
     });
     gateway.getProfileDoc.mockRejectedValue(
       new ChainGatewayError('slow', null, 'timeout', '/v1/docs')

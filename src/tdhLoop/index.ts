@@ -73,7 +73,7 @@ export const handler = sentryContext.wrapLambdaHandler(async () => {
 
 export async function tdhLoop(force?: boolean) {
   const computed = await tdh(force);
-  await findNftTDH();
+  if (!computed) await findNftTDH();
   if (computed) {
     // The identities sync for this TDH runs in delegationsLoop, which
     // announces "TDH calculations done" once identities reflect it.
@@ -151,6 +151,9 @@ async function tdh(force?: boolean): Promise<boolean> {
       { mode: 'FULL' }
     );
     await recordMetrics();
+    // Finish calculations before an external export can fail. The upload still
+    // propagates errors and uses the same payment guard and completion rules.
+    await findNftTDH();
     await tdhUploadGuard.uploadComputed(
       block,
       blockTimestamp,

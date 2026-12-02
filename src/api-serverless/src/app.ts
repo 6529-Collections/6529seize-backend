@@ -1186,11 +1186,14 @@ function wireApp() {
     }
   );
 
+  // Intentionally omitted from openapi.yaml. Staging access control is the
+  // only flow that depends on this route to grant access.
   apiRouter.get(``, async function (req: any, res: any) {
     const image = await db.fetchRandomImage();
     return res.json({
       message: 'WELCOME TO 6529 API',
       health: '/health',
+      docs: '/docs',
       image: image[0].scaled ? image[0].scaled : image[0].image
     });
   });
