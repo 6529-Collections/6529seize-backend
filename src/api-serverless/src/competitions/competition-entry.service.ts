@@ -484,7 +484,9 @@ export class CompetitionEntryService {
     // check both again, with a fresh clock, before the entry's votes and
     // revision are written (a refusal rolls the drop write back).
     await assertDecisionWritable(competition, tx);
-    assertCompetitionEntryEditable(entry, actor, Date.now());
+    // One moment for the edit: the window check, the revision and the event.
+    const editedAt = Date.now();
+    assertCompetitionEntryEditable(entry, actor, editedAt);
     // Owner rule: an edit resets the entry's votes (none are refused).
     const reset = await this.entries.resetEntryVotes(
       competitionId,
@@ -508,14 +510,14 @@ export class CompetitionEntryService {
             content: request.drop
           }
         : undefined,
-      tx,
+      { ...tx, competitionContentObservedAt: editedAt },
       reset.votes_reset
     );
     await nativeCompetitionRuntimeRepository.enqueueEvent(
       {
         key: `entry-content:${entry.id}:${revision}`,
         event_type: 'COMPETITION_ENTRY_UPDATED',
-        occurred_at: Date.now(),
+        occurred_at: editedAt,
         wave_id: entry.wave_id,
         competition_id: entry.competition_id,
         competition_entry_id: entry.id,
