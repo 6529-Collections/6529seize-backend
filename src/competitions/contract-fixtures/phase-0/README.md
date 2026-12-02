@@ -53,10 +53,13 @@ The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
 Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
 The former `/api/lab_extended_data` route is retired.
 
+The former wallet TDH listing `/api/tdh/gradients` is retired.
+`/api/nfts/gradients` continues to provide per-token TDH.
+
 The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
 retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
 
-The runtime census checks 268 route declarations after excluding twenty
+The runtime census checks 267 route declarations after excluding twenty-one
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
