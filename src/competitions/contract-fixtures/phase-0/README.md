@@ -48,12 +48,12 @@ The profile REP category-raters retirement removes
 category details use the paginated contributors endpoint.
 
 The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
-`/api/nfts_memelab` route is retired.
+`/api/nfts_memelab` and `/api/memelab_lite` routes are retired.
 
 The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
 retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
 
-The runtime census checks 270 route declarations after excluding eighteen
+The runtime census checks 269 route declarations after excluding nineteen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
