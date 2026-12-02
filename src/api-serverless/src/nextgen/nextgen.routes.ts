@@ -101,6 +101,8 @@ function validateCollectionId(req: any, _: any, next: any) {
   next();
 }
 
+// This internal NextGen admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.post(
   '/create_allowlist',
   initMulterSingleMiddleware('allowlist'),
@@ -130,6 +132,8 @@ router.post(
   }
 );
 
+// This internal NextGen admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.post(
   '/register_burn_collection',
   validateNextgenBurn,

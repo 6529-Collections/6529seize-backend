@@ -11,7 +11,6 @@ import {
   DISTRIBUTION_NORMALIZED_TABLE,
   ENS_TABLE,
   GRADIENT_CONTRACT,
-  LAB_EXTENDED_DATA_TABLE,
   MANIFOLD,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -473,54 +472,6 @@ async function fetchArtistsNamesByTable(field: string) {
     });
 }
 
-export async function fetchLabNFTs(
-  memeIds: string | undefined,
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  sortDir: string
-) {
-  let filters = '';
-  const params: any = {};
-  if (memeIds) {
-    memeIds.split(',').forEach((nft_id, index) => {
-      const paramName = `nft_id${index}`;
-      filters = constructFilters(
-        filters,
-        `JSON_CONTAINS(meme_references, :${paramName},'$')`
-      );
-      params[paramName] = nft_id;
-    });
-  }
-
-  if (nfts) {
-    filters = constructFilters(filters, `${NFTS_MEME_LAB_TABLE}.id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-
-  const fields = `
-    ${NFTS_MEME_LAB_TABLE}.*,
-    IF(d.card_id IS NOT NULL, TRUE, FALSE) AS has_distribution
-  `;
-  const joinClause = `
-    LEFT JOIN distribution d ON d.card_id = ${NFTS_MEME_LAB_TABLE}.id AND d.contract = :meme_lab_contract
-  `;
-  const groupBy = `${NFTS_MEME_LAB_TABLE}.id, ${NFTS_MEME_LAB_TABLE}.contract`;
-  params.meme_lab_contract = MEMELAB_CONTRACT;
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
-    params,
-    `id ${sortDir}`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joinClause,
-    groupBy
-  );
-}
-
 export async function fetchNFTs(
   pageSize: number,
   page: number,
@@ -648,25 +599,6 @@ export async function fetchMemesLite(sortDir: string) {
 
   return fetchPaginated(
     NFTS_TABLE,
-    params,
-    `id ${sortDir}`,
-    ALL_ROWS_PAGE_SIZE,
-    1,
-    filters,
-    'id, name, contract, icon, thumbnail, scaled, image, animation',
-    ''
-  );
-}
-
-export async function fetchMemelabLite(sortDir: string) {
-  const filters = constructFilters(
-    '',
-    `${NFTS_MEME_LAB_TABLE}.contract = :memelab_contract`
-  );
-  const params = { memelab_contract: MEMELAB_CONTRACT };
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
     params,
     `id ${sortDir}`,
     ALL_ROWS_PAGE_SIZE,
@@ -1307,36 +1239,6 @@ export function returnEmpty() {
 export async function fetchEns(address: string) {
   const sql = `SELECT * FROM ${ENS_TABLE} WHERE LOWER(wallet)=LOWER(:address) OR LOWER(display)=LOWER(:address)`;
   return sqlExecutor.execute(sql, { address: address });
-}
-
-export async function fetchLabExtended(
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  collections: string | undefined
-) {
-  let filters = '';
-  const params: any = {};
-
-  if (nfts) {
-    filters = constructFilters(filters, `id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-  if (collections) {
-    filters = constructFilters(
-      filters,
-      `metadata_collection in (:collections)`
-    );
-    params.collections = collections.split(',');
-  }
-  return fetchPaginated(
-    LAB_EXTENDED_DATA_TABLE,
-    params,
-    'id',
-    pageSize,
-    page,
-    filters
-  );
 }
 
 export async function fetchConsolidationsForWallet(

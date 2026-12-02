@@ -377,6 +377,8 @@ router.get(
   }
 );
 
+// This internal Subscription Admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.post(
   `/distributions/:contract/:id/normalize`,
   needsAuthenticatedUser(),
@@ -468,6 +470,8 @@ router.get(
   }
 );
 
+// This internal Subscription Admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.post(
   `/distributions/:contract/:id/github-upload`,
   needsAuthenticatedUser(),
