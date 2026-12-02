@@ -1,3 +1,4 @@
+import { Logger } from '@/logging';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { anonymousNotificationProfiles } from '@/api/notifications/notifications-competition-anonymity';
 import { ApiVotingCreditReleaseReason } from '@/api/generated/models/ApiVotingCreditReleaseReason';
@@ -101,6 +102,7 @@ type DropPollVotedNotification = Extract<
 >;
 
 export class NotificationsApiService {
+  private readonly logger = Logger.get(this.constructor.name);
   constructor(
     private readonly notificationsReader: UserNotificationsReader,
     private readonly userGroupsService: UserGroupsService,
@@ -338,6 +340,7 @@ export class NotificationsApiService {
     ]);
     return notifications
       .filter((notification) => this.hasAllRelatedDropsV2(notification, drops))
+      .filter((notification) => this.hasKnownCreditReturnReason(notification))
       .map((notification) =>
         this.mapToApiNotificationV2({
           notification,
@@ -423,6 +426,7 @@ export class NotificationsApiService {
       .filter((notification) =>
         this.hasAllRelatedDropsV1({ notification, drops })
       )
+      .filter((notification) => this.hasKnownCreditReturnReason(notification))
       .map((notification) =>
         this.mapToApiNotification({
           notification,
@@ -446,6 +450,30 @@ export class NotificationsApiService {
     return this.getAllRelatedIds([notification]).dropIds.every(
       (dropId) => !!drops[dropId]
     );
+  }
+
+  /**
+   * A returned-credit notice whose reason this build doesn't know (written by
+   * a newer build, then rolled back) is left out instead of failing the whole
+   * page, so a rollback never breaks a voter's notifications.
+   */
+  private hasKnownCreditReturnReason(notification: UserNotification): boolean {
+    if (
+      notification.cause !== IdentityNotificationCause.VOTING_CREDITS_RETURNED
+    )
+      return true;
+    const known = (
+      Object.values(ApiVotingCreditReleaseReason) as string[]
+    ).includes(notification.data.reason);
+    if (!known)
+      this.logger.warn(
+        'Skipping a returned-credit notice with an unknown reason',
+        {
+          notification_id: notification.id,
+          reason: notification.data.reason
+        }
+      );
+    return known;
   }
 
   private getVotingCreditsReturnedContext(

@@ -48,8 +48,9 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
    * winning and deletion are mutually exclusive releases for this entry ID.
    * A later deletion of a winner must never create another refund notice.
    * An author's edit resets the votes but keeps the entry, so each edit is
-   * its own release (`editKey`, the edit command's identity), beside the
-   * entry's one win-or-deletion release.
+   * its own release (`editKey`: the digest of the edit's own signature,
+   * derivable from the stored signed revision), beside the entry's one
+   * win-or-deletion release. The author's own vote gets no edit notice.
    * Never hydrate voters or publish here. */
   public async capture(
     params: {
@@ -96,7 +97,8 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
          and json_unquote(json_extract(c.voting_config,'$.credit_scope'))='WAVE'
          and (:reason='WIN' or e.submitter_id=:actorId)
          and exists(select 1 from ${COMPETITION_VOTES_TABLE} v
-           where v.competition_id=c.id and v.entry_id=e.id and v.value<>0)`,
+           where v.competition_id=c.id and v.entry_id=e.id and v.value<>0
+             and (:reason<>'AUTHOR_EDITED' or v.voter_profile_id<>e.submitter_id))`,
       values,
       ctx
     );
@@ -109,7 +111,9 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
        select r.id,v.voter_profile_id,abs(v.value)
        from ${VOTING_CREDIT_RELEASES_TABLE} r
        join ${COMPETITION_VOTES_TABLE} v on v.competition_id=:competitionId and v.entry_id=:entryId
-       where r.id=:releaseId and r.completed_at is null and v.value<>0`,
+       where r.id=:releaseId and r.completed_at is null and v.value<>0
+         -- The artist is not told about their own edit.
+         and (:reason<>'AUTHOR_EDITED' or v.voter_profile_id<>:actorId)`,
       values,
       ctx
     );

@@ -12,7 +12,8 @@ export function buildVotingCreditReturnPushNotification(
     AUTHOR_DELETED: 'was deleted by its author from',
     AUTHOR_EDITED: 'was edited by its author, resetting its votes, in'
   };
-  const action = actions[data.reason];
+  // An unknown reason (a newer build's) still reads as a returned credit.
+  const action = actions[data.reason] ?? 'had a vote change in';
   const credits =
     data.amount === 1 ? 'voting credit was' : 'voting credits were';
   return {

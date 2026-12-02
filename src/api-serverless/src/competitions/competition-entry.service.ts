@@ -58,6 +58,7 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
+import { competitionPayloadHash } from '@/competitions/competition-command-identity';
 import { votingCreditReturnsDb } from '@/notifications/voting-credit-returns.db';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
@@ -492,7 +493,10 @@ export class CompetitionEntryService {
         reason: 'AUTHOR_EDITED',
         actorId: actor,
         occurredAt: Date.now(),
-        editKey: request.idempotency_key
+        // Derivable from the stored signed revision (D250), unlike the
+        // client's command key; a replay or a reused signature never
+        // reaches here twice (command replay, single-use nonce).
+        editKey: competitionPayloadHash(request.signature!.signature)
       },
       tx
     );
