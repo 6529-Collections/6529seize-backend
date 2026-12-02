@@ -30,6 +30,7 @@ const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
 const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
 const RETIRED_MEME_LAB_STATS_PATH = '/api/lab_extended_data';
 const RETIRED_GRADIENT_WALLET_TDH_PATH = '/api/tdh/gradients';
+const RETIRED_WALLET_TDH_ROUTE = '/wallet/:wallet';
 
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
@@ -47,6 +48,7 @@ const RETIRED_GET_ROUTES = new Set([
   '/oracle/prenodes',
   '/rpc/test',
   RETIRED_GRADIENT_WALLET_TDH_PATH,
+  `/api/tdh${RETIRED_WALLET_TDH_ROUTE}`,
   '/api/wave/:id/undiscovered-drop'
 ]);
 
@@ -198,11 +200,12 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
+    const retiredRouteCount = 20;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(19);
+    expect(RETIRED_GET_ROUTES.size).toBe(retiredRouteCount);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -210,7 +213,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(269);
+    ).toHaveLength(manifestPaths.size - retiredRouteCount);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -260,6 +263,15 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_STATS_PATH);
     expect(mountedPaths).not.toContain(RETIRED_GRADIENT_WALLET_TDH_PATH);
+  });
+
+  it('keeps the legacy wallet lookup out of the TDH router', () => {
+    const sourcePath = path.join(
+      repositoryRoot,
+      'src/api-serverless/src/tdh/api.tdh.routes.ts'
+    );
+    const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
+    expect(routes).not.toContain(RETIRED_WALLET_TDH_ROUTE);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

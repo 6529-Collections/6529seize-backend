@@ -56,8 +56,11 @@ The former `/api/lab_extended_data` route is retired.
 The former wallet TDH listing `/api/tdh/gradients` is retired.
 `/api/nfts/gradients` continues to provide per-token TDH.
 
-The runtime census checks 269 route declarations after excluding nineteen
-retirement records from the 288 retained route shapes.
+The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
+Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
+
+The runtime census starts with the 288 route shapes in the accepted baseline.
+It excludes each recorded retirement and verifies the remaining declarations.
 
 ## Accepted Alchemy search retirement
 
