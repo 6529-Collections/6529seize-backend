@@ -1,10 +1,11 @@
 import { Transaction } from '@/entities/ITransaction';
 import { Logger } from '@/logging';
-import { publishPriorityAlert } from '@/priority-alerts.context';
+import { isConfigured, publishPriorityAlert } from '@/priority-alerts.context';
 import { transactionsDb } from './transactions.discovery.db';
 import { reportUnverifiedMintPricing } from './unverified-mint-pricing-alerts';
 
 jest.mock('@/priority-alerts.context', () => ({
+  isConfigured: jest.fn(),
   publishPriorityAlert: jest.fn()
 }));
 
@@ -61,6 +62,10 @@ function prepareAlerts() {
 }
 
 describe('unverified mint pricing alerts', () => {
+  beforeEach(() => {
+    jest.mocked(isConfigured).mockReturnValue(true);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
@@ -107,6 +112,41 @@ describe('unverified mint pricing alerts', () => {
     expect(log.mock.calls[1][0].resource).toBe(
       `block:26542872:1-transactions:2-rows:${C}`
     );
+  });
+
+  it('emits one grouped diagnostic per affected block without a configured wave', async () => {
+    const { posted, log } = prepareAlerts();
+    jest.mocked(isConfigured).mockReturnValue(false);
+    const [mintB, anotherRowOfB, mintC] = [row(B), row(B), row(C)];
+    mintC.block++;
+    const rows = [mintB, anotherRowOfB, mintC];
+    const unverified = new Map(rows.map((mint) => [mint, ['TIMEOUT']]));
+
+    await reportUnverifiedMintPricing(1, CONTRACT, rows, unverified);
+
+    expect(publishPriorityAlert).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        operation: 'MINT_PRICING_UNVERIFIED',
+        resource: 'block:26542872:priority-wave-disabled:2-rows'
+      }),
+      expect.stringContaining(B)
+    );
+    expect(log.mock.calls[0][1]).toContain('Saved 2 affected mint rows');
+    expect(log).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        resource: 'block:26542873:priority-wave-disabled:1-rows'
+      }),
+      expect.stringContaining(C)
+    );
+
+    jest.mocked(isConfigured).mockReturnValue(true);
+    await reportUnverifiedMintPricing(1, CONTRACT, [mintB], unverified);
+    expect(posted).toHaveLength(1);
+    expect(posted[0].content).toContain(B);
   });
 
   it('can report the same hash on a later pass if posting fails', async () => {

@@ -1105,18 +1105,19 @@ function matchesManifoldAirdrop(
     return false;
   }
 
-  const mintKey = (recipient: string, amount: bigint) =>
-    `${recipient.toLowerCase()}:${amount.toString(10)}`;
-  const expected = new Map<string, number>();
+  const expected = new Map<string, Map<bigint, number>>();
   recipients.forEach((recipient, index) => {
-    const key = mintKey(recipient, amounts[index]);
-    expected.set(key, (expected.get(key) ?? 0) + 1);
+    const address = recipient.toLowerCase();
+    const counts = expected.get(address) ?? new Map<bigint, number>();
+    const amount = amounts[index];
+    counts.set(amount, (counts.get(amount) ?? 0) + 1);
+    expected.set(address, counts);
   });
   for (const mint of mints) {
-    const key = mintKey(mint.to, mint.amount);
-    const count = expected.get(key);
-    if (!count) return false;
-    expected.set(key, count - 1);
+    const counts = expected.get(mint.to.toLowerCase());
+    const count = counts?.get(mint.amount);
+    if (!counts || !count) return false;
+    counts.set(mint.amount, count - 1);
   }
   return true;
 }

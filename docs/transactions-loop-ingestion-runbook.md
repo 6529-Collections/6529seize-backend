@@ -38,7 +38,9 @@ A **Mint pricing unverified after trace failure** alert means the mint rows were
 saved but payment attribution could not be verified. Use the priority wave
 post or correlated CloudWatch logs to find the block, transaction hashes, and
 affected row count. The live and finalized scans share a record of hashes
-already reported. Verified free Memes airdrops and zero-quantity claim
+reported to the priority wave. If the wave is unconfigured, each scan emits
+one grouped diagnostic per affected block and the hashes remain eligible for a
+wave post on a later scan. Verified free Memes airdrops and zero-quantity claim
 initializations on the known Manifold deployment bypass payment tracing after
 receipt verification.
 

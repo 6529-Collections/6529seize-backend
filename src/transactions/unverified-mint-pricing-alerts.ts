@@ -1,6 +1,6 @@
 import { Transaction } from '@/entities/ITransaction';
 import { Logger } from '@/logging';
-import { publishPriorityAlert } from '@/priority-alerts.context';
+import { isConfigured, publishPriorityAlert } from '@/priority-alerts.context';
 import { transactionsDb } from './transactions.discovery.db';
 
 const logger = Logger.get('TRANSACTION_VALUES');
@@ -33,7 +33,28 @@ export async function reportUnverifiedMintPricing(
     blocks.set(row.block, block);
   }
 
+  const priorityWaveConfigured = isConfigured();
   for (const [block, mints] of Array.from(blocks)) {
+    const affectedMints = Array.from(mints).sort(([left], [right]) =>
+      left.localeCompare(right)
+    );
+    if (!priorityWaveConfigured) {
+      const { content, rowCount } = describeAffectedMints(
+        block,
+        contract,
+        affectedMints
+      );
+      logger.errorWithDiagnostic(
+        {
+          category: 'UNKNOWN',
+          operation: 'MINT_PRICING_UNVERIFIED',
+          resource: `block:${block}:priority-wave-disabled:${rowCount}-rows`
+        },
+        `${TITLE}\nPriority wave is not configured.\n${content}`
+      );
+      continue;
+    }
+
     try {
       const alert = await publishPriorityAlert(TITLE, async (dropId, ctx) => {
         const claimed = await transactionsDb.claimUnverifiedMintPricingAlerts(
@@ -43,21 +64,14 @@ export async function reportUnverifiedMintPricing(
           dropId,
           ctx
         );
-        const newMints = Array.from(mints)
-          .filter(([hash]) => claimed.has(hash))
-          .sort(([left], [right]) => left.localeCompare(right));
+        const newMints = affectedMints.filter(([hash]) => claimed.has(hash));
         if (!newMints.length) return undefined;
 
-        const rowCount = newMints.reduce(
-          (total, [, mint]) => total + mint.rowCount,
-          0
+        const { content, rowCount } = describeAffectedMints(
+          block,
+          contract,
+          newMints
         );
-        const summary = `Block ${block} for ${contract}. Saved ${rowCount} affected mint rows across ${newMints.length} transactions.`;
-        const details = newMints.map(
-          ([hash, mint]) =>
-            `- ${hash} (${mint.rowCount} rows, ${Array.from(mint.categories).join(', ')})`
-        );
-        const content = [summary, '', ...details].join('\n');
         return {
           content,
           result: {
@@ -92,4 +106,18 @@ export async function reportUnverifiedMintPricing(
       );
     }
   }
+}
+
+function describeAffectedMints(
+  block: number,
+  contract: string,
+  mints: readonly [string, UnverifiedMint][]
+) {
+  const rowCount = mints.reduce((total, [, mint]) => total + mint.rowCount, 0);
+  const summary = `Block ${block} for ${contract}. Saved ${rowCount} affected mint rows across ${mints.length} transactions.`;
+  const details = mints.map(
+    ([hash, mint]) =>
+      `- ${hash} (${mint.rowCount} rows, ${Array.from(mint.categories).join(', ')})`
+  );
+  return { content: [summary, '', ...details].join('\n'), rowCount };
 }
