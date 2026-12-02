@@ -27,6 +27,7 @@ import {
   SubscriptionLog,
   SubscriptionMode
 } from '../entities/ISubscription';
+import { DbPoolName } from '@/db-query.options';
 import { Logger } from '../logging';
 import { getMaxMemeId } from '../nftsLoop/db.nfts';
 import { sendDiscordUpdate } from '../notifier-discord';
@@ -67,6 +68,10 @@ import {
   splitFinalList,
   persistSubscriptions
 } from './db.subscriptions';
+import {
+  fetchDailySubscriptionEligibilityBasis,
+  SubscriptionEligibilityBasis
+} from './subscription-eligibility.db';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from './subscription-eligibility';
 import {
   mergeUpcomingSubscriptions,
@@ -78,6 +83,8 @@ import {
   resolveRequestedSubscriptionCount
 } from './subscription-final-count';
 
+const PRIMARY = { forcePool: DbPoolName.WRITE };
+
 const logger = Logger.get('SUBSCRIPTIONS');
 
 export async function updateSubscriptions() {
@@ -88,11 +95,13 @@ export async function updateSubscriptions() {
   const autoSubscriptions = await fetchAllAutoSubscriptions();
   logger.info(`[FOUND ${autoSubscriptions.length} AUTO SUBSCRIPTIONS]`);
 
-  const maxMemeId = await getMaxMemeId();
+  const maxMemeId = await getMaxMemeId(false, PRIMARY);
   const nextMemeId = maxMemeId + 1;
+  const eligibilityBasis =
+    await fetchDailySubscriptionEligibilityBasis(nextMemeId);
 
   logger.info(
-    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}]`
+    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}] [ELIGIBILITY SEASON ${eligibilityBasis?.seasonId ?? 'none'}]`
   );
 
   // After the identity switch the identity tables build and publish the
@@ -100,7 +109,11 @@ export async function updateSubscriptions() {
   let identityList: IdentityListBuild | null = null;
   let identityUpload: NFTFinalSubscriptionUpload | null = null;
   if (writeMode === 'TRUTH') {
-    identityList = await buildIdentityList({ tokenId: nextMemeId, buildAtMs });
+    identityList = await buildIdentityList({
+      tokenId: nextMemeId,
+      buildAtMs,
+      eligibilityBasis
+    });
     identityUpload = await uploadFinalSubscriptions(
       MEMES_CONTRACT,
       nextMemeId,
@@ -118,10 +131,15 @@ export async function updateSubscriptions() {
     notes: []
   };
   try {
-    await populateAutoSubscriptionsForMemeId(nextMemeId, autoSubscriptions);
+    await populateAutoSubscriptionsForMemeId(
+      nextMemeId,
+      autoSubscriptions,
+      eligibilityBasis
+    );
     legacy = await buildFinalSubscription(
       nextMemeId,
       autoSubscriptions,
+      eligibilityBasis,
       identityList && identityUpload
         ? { list: identityList, upload: identityUpload }
         : null
@@ -162,7 +180,7 @@ export async function updateSubscriptions() {
   // The comparisons come last: nothing the identity side does can hold up
   // or fail the published list's notices.
   if (writeMode === 'SHADOW') {
-    await shadowIdentityList(nextMemeId, buildAtMs, legacy);
+    await shadowIdentityList(nextMemeId, buildAtMs, legacy, eligibilityBasis);
   } else if (identityList) {
     try {
       await reportListComparison(writeMode, identityList, legacy);
@@ -200,7 +218,8 @@ export async function updateSubscriptions() {
 
 async function populateAutoSubscriptionsForMemeId(
   newMeme: number,
-  autoSubscriptions: SubscriptionMode[]
+  autoSubscriptions: SubscriptionMode[],
+  eligibilityBasis: SubscriptionEligibilityBasis | null
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -233,7 +252,9 @@ async function populateAutoSubscriptionsForMemeId(
     const newSubscriptionLogs: SubscriptionLog[] = [];
 
     const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-      autoSubscriptionsDelta.map((s) => s.consolidation_key)
+      autoSubscriptionsDelta.map((s) => s.consolidation_key),
+      PRIMARY,
+      eligibilityBasis
     );
     autoSubscriptionsDelta.forEach((s) => {
       let subscribedCount = 1;
@@ -353,7 +374,8 @@ async function sharedIdRows(
 async function shadowIdentityList(
   tokenId: number,
   buildAtMs: number,
-  legacy: LegacyBuild
+  legacy: LegacyBuild,
+  eligibilityBasis: SubscriptionEligibilityBasis | null
 ): Promise<IdentityListBuild | null> {
   const { legacyRows } = legacy;
   try {
@@ -370,6 +392,7 @@ async function shadowIdentityList(
     const list = await buildIdentityList({
       tokenId,
       buildAtMs,
+      eligibilityBasis,
       idOf: (identity) => legacyIdOf.get(identity)
     });
     await reportListComparison('SHADOW', list, legacy);
@@ -520,6 +543,7 @@ interface LegacyBuild {
 async function buildFinalSubscription(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
+  eligibilityBasis: SubscriptionEligibilityBasis | null,
   identity: IdentityTruth | null
 ): Promise<LegacyBuild> {
   logger.info(`[BUILDING FINAL SUBSCRIPTION FOR MEME #${newMeme}]`);
@@ -528,7 +552,12 @@ async function buildFinalSubscription(
   const dateStr = now.toIsoDateString();
 
   const { finalSubscriptions, newSubscriptionLogs } =
-    await createFinalSubscriptions(newMeme, dateStr, autoSubscriptions);
+    await createFinalSubscriptions(
+      newMeme,
+      dateStr,
+      autoSubscriptions,
+      eligibilityBasis
+    );
 
   // Split before publishing, so the published list and the final rows hold
   // the same subscribers; a key that must wait is on neither.
@@ -573,7 +602,8 @@ async function buildFinalSubscription(
 async function createFinalSubscriptions(
   newMeme: number,
   dateStr: string,
-  autoSubscriptions: SubscriptionMode[]
+  autoSubscriptions: SubscriptionMode[],
+  eligibilityBasis: SubscriptionEligibilityBasis | null
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -611,7 +641,9 @@ async function createFinalSubscriptions(
     }
   });
   const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-    filteredSubscriptions.map((sub) => sub.consolidation_key)
+    filteredSubscriptions.map((sub) => sub.consolidation_key),
+    PRIMARY,
+    eligibilityBasis
   );
 
   const subscriptionPromises = filteredSubscriptions.map(async (sub) => {

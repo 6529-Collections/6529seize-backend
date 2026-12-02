@@ -10,6 +10,8 @@ import {
 } from '@/constants';
 import { fetchAirdropAddressForConsolidationKey } from '@/delegationsLoop/db.delegations';
 import { sqlExecutor } from '@/sql-executor';
+import { DbPoolName } from '@/db-query.options';
+import type { SubscriptionEligibilityBasis } from '@/subscriptionsDaily/subscription-eligibility.db';
 import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
 import {
@@ -94,6 +96,7 @@ function decisionLog(
 export async function buildIdentityList(params: {
   readonly tokenId: number;
   readonly buildAtMs: number;
+  readonly eligibilityBasis?: SubscriptionEligibilityBasis | null;
   readonly idOf?: (identityKey: string) => number | undefined;
   readonly directory?: IdentityDirectory;
 }): Promise<IdentityListBuild> {
@@ -160,7 +163,9 @@ export async function buildIdentityList(params: {
   const keyOf = (identity: string) =>
     consolidationKeys.get(identity) ?? identity;
   const eligibility = await fetchSubscriptionEligibilityForKeys(
-    candidates.map(keyOf)
+    candidates.map(keyOf),
+    { forcePool: DbPoolName.WRITE },
+    params.eligibilityBasis
   );
   const airdrops = new Map<string, AirdropTarget>();
   for (const identity of candidates) {

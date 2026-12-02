@@ -51,3 +51,19 @@ Response shapes are unchanged. The frontend help corpus documents these states.
 Deploy `api` and `subscriptionsTopUpLoop` (which bundles the shared mode updater)
 before the companion frontend change. No entity synchronization or migration is
 required.
+
+## Season rollover eligibility
+
+The first three cards of a season use the preceding season's complete set
+count. Card 4 onward uses complete sets of the current season's released cards.
+An account without a qualifying set has a minimum eligibility of one. The
+profile's eligibility and funding forecast use the next drop as their estimate.
+Finalization applies eligibility and available balance to the saved request.
+A lower estimate or allocation leaves a manually saved quantity intact.
+
+Both daily list paths use the same season selection. For card 4, the job reads
+the indexed holdings of all three opening cards directly since the cached
+season set totals may still reflect the first two. If the season metadata or
+the owner index has yet to reach the required card, the job reports the lag
+before it publishes a list. A retry after indexing catches up can build that
+list using the same workflow.

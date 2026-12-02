@@ -11,6 +11,12 @@ function createExecutor(
   }> = []
 ) {
   const execute = jest.fn(async (sql: string) => {
+    if (sql.includes('FROM memes_seasons')) {
+      return [
+        { id: 16, start_index: 527, end_index: 527, count: 1 },
+        { id: 15, start_index: 490, end_index: 526, count: 37 }
+      ];
+    }
     if (sql.includes('CAST(balance AS CHAR)')) {
       return [
         {
@@ -55,9 +61,7 @@ function createExecutor(
   });
   const executor = {
     execute,
-    oneOrNull: jest.fn(async (sql: string) =>
-      sql.includes('MAX(id)') ? { max_id: 16 } : null
-    ),
+    oneOrNull: jest.fn(async () => null),
     executeNativeQueriesInTransaction: jest.fn(),
     getAffectedRows: jest.fn(() => 0)
   } as unknown as SqlExecutor;
@@ -166,7 +170,12 @@ describe('SubscriptionCoverageRepository source loading', () => {
     const result = await repository.loadSourceData(keys, [528], {});
 
     expect(result).toHaveProperty('size', 501);
-    expect(execute).toHaveBeenCalledTimes(10);
+    expect(
+      execute.mock.calls.filter(([sql]) => !sql.includes('FROM memes_seasons'))
+    ).toHaveLength(10);
+    expect(
+      execute.mock.calls.filter(([sql]) => sql.includes('FROM memes_seasons'))
+    ).toHaveLength(1);
   });
 
   it('pushes pagination into each demonstrated-intent source', async () => {

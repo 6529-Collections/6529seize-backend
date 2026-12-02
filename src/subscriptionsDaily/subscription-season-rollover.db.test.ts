@@ -1,0 +1,147 @@
+import {
+  CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
+  MEMES_CONTRACT,
+  MEMES_SEASONS_TABLE,
+  NFT_OWNERS_CONSOLIDATION_TABLE,
+  NFT_OWNERS_SYNC_STATE_TABLE,
+  NULL_ADDRESS,
+  TRANSACTIONS_TABLE
+} from '@/constants';
+import { DbPoolName } from '@/db-query.options';
+import { sqlExecutor } from '@/sql-executor';
+import { describeWithSeed } from '@/tests/_setup/seed';
+import {
+  fetchDailySubscriptionEligibilityBasis,
+  fetchSubscriptionEligibilityForKeys
+} from './subscription-eligibility.db';
+
+const season = (id: number, start: number, end: number) => ({
+  id,
+  start_index: start,
+  end_index: end,
+  count: end - start + 1,
+  name: `S${id}`,
+  display: `S${id}`,
+  boost: 1
+});
+
+const holdings = (key: string, balances: number[]) =>
+  balances.map((balance, index) => ({
+    consolidation_key: key,
+    contract: MEMES_CONTRACT,
+    token_id: 101 + index,
+    balance
+  }));
+
+const time = '2027-01-06 15:00:00';
+
+describeWithSeed(
+  'subscription rollover against indexed holdings',
+  [
+    { table: MEMES_SEASONS_TABLE, rows: [season(16, 61, 100)] },
+    {
+      table: CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
+      rows: [
+        {
+          consolidation_key: 'regular',
+          season: 16,
+          balance: 480,
+          unique: 40,
+          sets: 12
+        },
+        // The cached total still covers the first two cards when card 3 is indexed.
+        {
+          consolidation_key: 'regular',
+          season: 17,
+          balance: 24,
+          unique: 2,
+          sets: 12
+        },
+        {
+          consolidation_key: 'buyer',
+          season: 17,
+          balance: 100,
+          unique: 1,
+          sets: 100
+        }
+      ]
+    },
+    {
+      table: NFT_OWNERS_CONSOLIDATION_TABLE,
+      rows: [...holdings('regular', [12, 12, 8]), ...holdings('buyer', [100])]
+    },
+    {
+      table: TRANSACTIONS_TABLE,
+      rows: [
+        {
+          transaction: 'mint-card-3',
+          block: 300,
+          created_at: time,
+          transaction_date: time,
+          from_address: NULL_ADDRESS,
+          to_address: 'wallet',
+          contract: MEMES_CONTRACT,
+          token_id: 103,
+          token_count: 8,
+          value: 0,
+          primary_proceeds: 0,
+          royalties: 0,
+          gas_gwei: 0,
+          gas_price: 0,
+          gas_price_gwei: 0,
+          gas: 0
+        }
+      ]
+    },
+    {
+      table: NFT_OWNERS_SYNC_STATE_TABLE,
+      rows: [{ id: 1, block_reference: 299 }]
+    }
+  ],
+  () => {
+    it('uses 12 throughout the opening and only counts a complete new set for card 4', async () => {
+      const eligibilityFor = async (target: number) => {
+        const basis = await fetchDailySubscriptionEligibilityBasis(target);
+        return fetchSubscriptionEligibilityForKeys(
+          ['regular', 'buyer'],
+          { forcePool: DbPoolName.WRITE },
+          basis
+        );
+      };
+      const oldSeason = new Map([
+        ['regular', 12],
+        ['buyer', 1]
+      ]);
+      expect(await eligibilityFor(101)).toEqual(oldSeason);
+
+      await sqlExecutor.execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17, 101, 101, 1, 'S17', 'S17', 1)`
+      );
+      expect(await eligibilityFor(102)).toEqual(oldSeason);
+      await sqlExecutor.execute(
+        `UPDATE ${MEMES_SEASONS_TABLE} SET end_index = 102, \`count\` = 2 WHERE id = 17`
+      );
+      expect(await eligibilityFor(103)).toEqual(oldSeason);
+      await expect(eligibilityFor(104)).rejects.toThrow(
+        'season index is not ready'
+      );
+
+      await sqlExecutor.execute(
+        `UPDATE ${MEMES_SEASONS_TABLE} SET end_index = 103, \`count\` = 3 WHERE id = 17`
+      );
+      await expect(eligibilityFor(104)).rejects.toThrow(
+        'ownership index is not ready'
+      );
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 300 WHERE id = 1`
+      );
+      expect(await eligibilityFor(104)).toEqual(
+        new Map([
+          ['regular', 8],
+          ['buyer', 1]
+        ])
+      );
+    });
+  }
+);

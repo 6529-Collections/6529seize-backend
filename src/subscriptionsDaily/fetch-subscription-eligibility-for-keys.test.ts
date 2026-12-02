@@ -1,18 +1,33 @@
-import { DbQueryOptions } from '../db-query.options';
+import { DbPoolName, DbQueryOptions } from '../db-query.options';
 import { setSqlExecutor, SqlExecutor } from '../sql-executor';
 import {
   fetchSubscriptionEligibility,
   fetchSubscriptionEligibilityForKeys
 } from './db.subscriptions';
+import { fetchDailySubscriptionEligibilityBasis } from './subscription-eligibility.db';
+import {
+  resolveFinalSubscriptionCount,
+  resolveRequestedSubscriptionCount
+} from './subscription-final-count';
 
-type ExecutedQuery = { sql: string; params?: Record<string, any> };
+type ExecutedQuery = {
+  sql: string;
+  params?: Record<string, any>;
+  options?: DbQueryOptions;
+};
 
 class MockSqlExecutor extends SqlExecutor {
   public readonly queries: ExecutedQuery[] = [];
 
   constructor(
     private readonly maxSeasonId: number | null,
-    private readonly setsByKey: Record<string, number>
+    private readonly setsByKey: Record<string, number>,
+    private readonly opening?: {
+      count: number;
+      ownerBlock?: number;
+      openingSets?: number;
+      previousSets: number;
+    }
   ) {
     super();
   }
@@ -20,19 +35,42 @@ class MockSqlExecutor extends SqlExecutor {
   async execute<T = any>(
     sql: string,
     params?: Record<string, any>,
-    _options?: DbQueryOptions
+    options?: DbQueryOptions
   ): Promise<T[]> {
-    this.queries.push({ sql, params });
-    if (sql.includes('MAX(id)')) {
-      return [{ max_id: this.maxSeasonId }] as T[];
+    this.queries.push({ sql, params, options });
+    if (sql.includes('FROM memes_seasons')) {
+      if (!this.maxSeasonId) return [];
+      const count = this.opening?.count ?? 30;
+      return [
+        {
+          id: this.maxSeasonId,
+          start_index: 101,
+          end_index: 100 + count,
+          count
+        },
+        { id: this.maxSeasonId - 1, start_index: 71, end_index: 100, count: 30 }
+      ] as T[];
+    }
+    if (sql.includes('MAX(block)')) {
+      return [{ mint_block: 50, owner_block: this.opening?.ownerBlock }] as T[];
+    }
+    if (sql.includes('FROM nft_owners_consolidation')) {
+      const sets = this.opening?.openingSets;
+      return sets === undefined
+        ? []
+        : ([{ consolidation_key: '0xrollover', sets }] as T[]);
     }
     if (sql.includes('consolidation_key IN')) {
       const chunk: string[] = params?.chunk ?? [];
+      const setsByKey =
+        this.opening && params?.seasonId === this.maxSeasonId! - 1
+          ? { '0xrollover': this.opening.previousSets }
+          : this.setsByKey;
       return chunk
-        .filter((key) => this.setsByKey[key] !== undefined)
+        .filter((key) => setsByKey[key] !== undefined)
         .map((key) => ({
           consolidation_key: key,
-          sets: this.setsByKey[key]
+          sets: setsByKey[key]
         })) as T[];
     }
     throw new Error(`Unexpected query: ${sql}`);
@@ -77,7 +115,7 @@ describe('fetchSubscriptionEligibilityForKeys', () => {
     expect(result.get('0xzero')).toBe(1);
     expect(result.get('0xmissing')).toBe(1);
     expect(result.has('')).toBe(false);
-    // one MAX query + one IN query for the three distinct keys
+    // one season query + one IN query for the three distinct keys
     expect(executor.queries).toHaveLength(2);
     expect(executor.queries[1].params?.chunk).toEqual([
       '0xa-0xb',
@@ -94,7 +132,7 @@ describe('fetchSubscriptionEligibilityForKeys', () => {
 
     await fetchSubscriptionEligibilityForKeys(keys);
 
-    // 1 MAX query + 2 chunked IN queries
+    // 1 season query + 2 chunked IN queries
     expect(executor.queries).toHaveLength(3);
     expect(executor.queries[1].params?.chunk).toHaveLength(5000);
     expect(executor.queries[2].params?.chunk).toHaveLength(1);
@@ -115,5 +153,105 @@ describe('fetchSubscriptionEligibility (single key, unchanged behavior)', () => 
   it('returns 1 when there are no seasons', async () => {
     setSqlExecutor(new MockSqlExecutor(null, {}));
     await expect(fetchSubscriptionEligibility('0xa-0xb')).resolves.toBe(1);
+  });
+});
+
+describe('season rollover eligibility', () => {
+  it.each([
+    [30, 11, 12],
+    [1, 11, 12],
+    [2, 11, 12],
+    [3, 12, 8],
+    [4, 12, 6]
+  ])(
+    'looks up the right basis after %i indexed releases',
+    async (count, seasonId, expected) => {
+      const executor = new MockSqlExecutor(
+        12,
+        { '0xrollover': count <= 3 ? 100 : 6 },
+        {
+          count,
+          openingSets: 8,
+          previousSets: 12
+        }
+      );
+      if (count === 30) {
+        // The new season has no indexed releases yet.
+        setSqlExecutor(new MockSqlExecutor(11, { '0xrollover': 12 }));
+        await expect(fetchSubscriptionEligibility('0xrollover')).resolves.toBe(
+          expected
+        );
+        return;
+      }
+      setSqlExecutor(executor);
+      await expect(fetchSubscriptionEligibility('0xrollover')).resolves.toBe(
+        expected
+      );
+      if (count !== 3) {
+        expect(executor.queries[1]?.params?.seasonId).toBe(seasonId);
+      } else {
+        expect(executor.queries[1]?.params).toMatchObject({
+          first: 101,
+          last: 103,
+          openingCount: 3
+        });
+      }
+    }
+  );
+
+  it('rejects a daily build while either index is behind, then caps the final quantity without changing the saved choice', async () => {
+    const saved = { subscribed_count: 12, automatic_subscription: false };
+    setSqlExecutor(new MockSqlExecutor(12, {}, { count: 2, previousSets: 12 }));
+    await expect(fetchDailySubscriptionEligibilityBasis(104)).rejects.toThrow(
+      'season index is not ready'
+    );
+
+    const input = {
+      count: 3,
+      previousSets: 12,
+      openingSets: 8,
+      ownerBlock: 49
+    };
+    setSqlExecutor(new MockSqlExecutor(12, { '0xrollover': 100 }, input));
+    await expect(fetchDailySubscriptionEligibilityBasis(104)).rejects.toThrow(
+      'ownership index is not ready'
+    );
+
+    const executor = new MockSqlExecutor(
+      12,
+      { '0xrollover': 100 },
+      { ...input, ownerBlock: 50 }
+    );
+    setSqlExecutor(executor);
+    const basis = await fetchDailySubscriptionEligibilityBasis(104);
+    const reads = { forcePool: DbPoolName.WRITE };
+    const eligibility = (
+      await fetchSubscriptionEligibilityForKeys(['0xrollover'], reads, basis)
+    ).get('0xrollover')!;
+    const requested = resolveRequestedSubscriptionCount(
+      saved,
+      { subscribe_all_editions: true },
+      eligibility
+    );
+    expect(resolveFinalSubscriptionCount(eligibility, requested, 12)).toBe(8);
+    expect(resolveFinalSubscriptionCount(eligibility, requested, 6)).toBe(6);
+    expect(saved.subscribed_count).toBe(12);
+    expect(executor.queries).toHaveLength(3);
+    expect(
+      executor.queries.every(
+        (query) => query.options?.forcePool === DbPoolName.WRITE
+      )
+    ).toBe(true);
+  });
+
+  it('gives a subscriber missing an opening card the minimum eligibility', async () => {
+    setSqlExecutor(
+      new MockSqlExecutor(
+        12,
+        { '0xrollover': 100 },
+        { count: 3, previousSets: 12 }
+      )
+    );
+    await expect(fetchSubscriptionEligibility('0xrollover')).resolves.toBe(1);
   });
 });
