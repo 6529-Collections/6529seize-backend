@@ -579,13 +579,21 @@ export class WavesChainMirror {
       ...Array.from(replayFrom.keys())
     ]);
     const voteTimes = new VoteTimeWaits(state.voteTimeWaits);
+    const required = new Set([
+      ...Array.from(retrying),
+      ...Array.from(touched),
+      ...live,
+      ...changed
+    ]);
+    // A run that starts a full pass also plans each decision stuck waiting
+    // for vote times, after the others, with every time looked up: the pass
+    // itself passes over a live one, as this run plans it. One lookup each
+    // a full pass (normally an hour); the cursor doesn't wait for these.
+    const fullPassStarted = report.full.started !== null;
+    const replan = fullPassStarted ? voteTimes.stuckIds() : [];
+    const fullHeight = new Set([...Array.from(retrying), ...replan]);
     const incremental = Array.from(
-      new Set([
-        ...Array.from(retrying),
-        ...Array.from(touched),
-        ...live,
-        ...changed
-      ])
+      new Set([...Array.from(required), ...replan])
     );
     const failed = new Set<string>();
     for (const id of incremental) {
@@ -593,7 +601,7 @@ export class WavesChainMirror {
         report.decisions.left++;
         continue;
       }
-      const decisionRun = retrying.has(id) ? { ...run, timesFrom: 0 } : run;
+      const decisionRun = fullHeight.has(id) ? { ...run, timesFrom: 0 } : run;
       const result = await this.mirrorOne(id, decisionRun, report);
       if (result.ok) {
         voteTimes.planned(
@@ -606,7 +614,7 @@ export class WavesChainMirror {
       }
       done.add(id);
     }
-    const incrementalDone = incremental.every((id) => done.has(id));
+    const incrementalDone = Array.from(required).every((id) => done.has(id));
     if (state.fullRunning) {
       state = await this.continueFull(
         state,
@@ -619,7 +627,7 @@ export class WavesChainMirror {
         now
       );
     }
-    const timeWaits = voteTimes.outcome();
+    const timeWaits = voteTimes.outcome(fullPassStarted);
     // Once when it gets stuck, as an error: the operational error report
     // picks it up (not counted as a failed decision).
     for (const { decisionId, waiting } of timeWaits.stuck) {
@@ -627,9 +635,9 @@ export class WavesChainMirror {
         `[WAVES CHAIN MIRROR] [VOTE TIME STUCK] decision ${decisionId} waiting ${waiting} after ${VOTE_TIME_RETRIES} retries`
       );
     }
-    if (timeWaits.left) {
+    if (timeWaits.dropped || timeWaits.left) {
       logger.warn(
-        `[WAVES CHAIN MIRROR] [VOTE TIME] ${timeWaits.left} more decision(s) waiting for vote times than are kept (${MAX_VOTE_TIME_WAITS}); those are not retried`
+        `[WAVES CHAIN MIRROR] [VOTE TIME] more decisions waiting for vote times than are kept (${MAX_VOTE_TIME_WAITS}): ${timeWaits.dropped} stuck record(s) dropped, ${timeWaits.left} decision(s) not retried`
       );
     }
     // A failed decision is tried again next run, until it goes through; one

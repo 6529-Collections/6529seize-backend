@@ -88,13 +88,15 @@ describe('WavesChainMirrorDb', () => {
       retryIds: [D1, D2],
       replayFrom: { [D1]: null, [D2]: '10:0@net-1' },
       voteTimeWaits: {
-        [D2]: { retries: 1, waiting: 4 },
-        [D3]: { retries: 3, waiting: 2 }
+        [D2]: { retries: 1, waiting: 4, stuckAt: 2 },
+        [D3]: { retries: 3, waiting: 2, stuckAt: 2 }
       },
       lastError: '1 decision(s) failed; see the log'
     };
     await db.saveState(state, 5);
     expect(await db.loadState()).toEqual(state);
+    // In the order written: the oldest stuck first.
+    expect(Object.keys((await db.loadState()).voteTimeWaits)).toEqual([D2, D3]);
     // The waits ride in retry_ids, one object after the ids: a reader that
     // keeps only its strings reads the ids alone.
     const retryColumn = async () =>
@@ -108,8 +110,8 @@ describe('WavesChainMirrorDb', () => {
       D2,
       {
         voteTimeWaits: {
-          [D2]: { retries: 1, waiting: 4 },
-          [D3]: { retries: 3, waiting: 2 }
+          [D2]: { retries: 1, waiting: 4, stuckAt: 2 },
+          [D3]: { retries: 3, waiting: 2, stuckAt: 2 }
         }
       }
     ]);
@@ -119,10 +121,9 @@ describe('WavesChainMirrorDb', () => {
       `update ${WAVES_CHAIN_MIRROR_STATE_TABLE} set retry_ids = :ids where name = 'waves'`,
       { ids: JSON.stringify([D1]) }
     );
-    expect(await db.loadState()).toMatchObject({
-      retryIds: [D1],
-      voteTimeWaits: {}
-    });
+    const old = await db.loadState();
+    expect(old.retryIds).toEqual([D1]);
+    expect(old.voteTimeWaits).toEqual({});
     await db.saveState(
       {
         ...state,
@@ -134,13 +135,14 @@ describe('WavesChainMirrorDb', () => {
       },
       6
     );
-    expect(await db.loadState()).toMatchObject({
+    const cleared = await db.loadState();
+    expect(cleared).toMatchObject({
       fullRunning: false,
       fullAfter: null,
-      retryIds: [],
-      replayFrom: {},
-      voteTimeWaits: {}
+      retryIds: []
     });
+    expect(cleared.replayFrom).toEqual({});
+    expect(cleared.voteTimeWaits).toEqual({});
     expect(JSON.parse(await retryColumn())).toEqual([]);
     // A report-only pass keeps its place in a row of its own.
     expect(await db.loadReportPlace()).toBeNull();
