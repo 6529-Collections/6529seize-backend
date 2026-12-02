@@ -198,11 +198,12 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
+    const retiredRouteCount = 19;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(19);
+    expect(RETIRED_GET_ROUTES.size).toBe(retiredRouteCount);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -210,7 +211,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(269);
+    ).toHaveLength(manifestPaths.size - retiredRouteCount);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
