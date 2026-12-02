@@ -165,6 +165,12 @@ export function defaultBotSignerAws(): BotSignerAws {
   };
 }
 
+/** A public key read: the key, a key of the wrong kind, or a failure. */
+type PublicKeyRead =
+  | { readonly key: KmsEd25519PublicKey }
+  | { readonly problem: string }
+  | { readonly retry: string; readonly lasting: boolean };
+
 /** A signer record in SSM: its parameter name's last segment is the bot. */
 interface RawRecord {
   readonly profileId: string;
@@ -191,13 +197,22 @@ export class KmsKeySource implements BotDeviceKeySource {
   private loaded: LoadedKeys | null = null;
   private loading: Promise<ReadonlyMap<string, BotDeviceKey>> | null = null;
   private assuming: Promise<AwsTemporaryCredentials> | null = null;
+  /** Failed public key reads in a row, by key ARN. */
+  private readonly publicKeyFailures = new Map<string, number>();
+  /** Public key reads in flight, by key ARN: records sharing a key share one. */
+  private readonly publicKeyReads = new Map<string, Promise<PublicKeyRead>>();
+  /** The listed profile ids, in lower case. */
+  private readonly listedIds: ReadonlySet<string>;
   /** Public keys checked once per key per process. */
   private readonly publicKeys = new Map<string, KmsEd25519PublicKey>();
   private readonly logged = new Set<string>();
   /** Counts reads, so an old read that lands late never replaces a newer. */
   private generation = 0;
-  /** After a failed signature, sign nothing until then (unix ms). */
-  private signPausedUntil = 0;
+  /**
+   * After a key's failed signature, that key signs nothing until then (unix
+   * ms, by key ARN). The other bots' keys keep signing.
+   */
+  private readonly signPausedUntil = new Map<string, number>();
   private readonly credentials: AwsCredentialsProvider = () =>
     this.roleCredentials();
 
@@ -209,14 +224,26 @@ export class KmsKeySource implements BotDeviceKeySource {
       loadMs: LOAD_LIMIT_MS,
       signMs: SIGN_LIMIT_MS
     }
-  ) {}
+  ) {
+    this.listedIds = new Set(
+      Array.from(config.profileIds, (it) => it.toLowerCase())
+    );
+  }
 
   mayHaveKey(profileId: string): boolean {
-    return this.config.profileIds.has(profileId);
+    return this.listedIds.has(profileId.toLowerCase());
   }
 
   mayHaveKeys(): boolean {
-    return this.config.profileIds.size > 0;
+    return this.listedIds.size > 0;
+  }
+
+  listed(profileId: string): boolean {
+    return this.listedIds.has(profileId.toLowerCase());
+  }
+
+  listsBots(): boolean {
+    return this.listedIds.size > 0;
   }
 
   toJSON(): string {
@@ -237,13 +264,17 @@ export class KmsKeySource implements BotDeviceKeySource {
     if (loaded && this.now() < loaded.refreshAt) {
       return loaded.keys;
     }
-    this.loading ??= this.refresh().finally(() => {
+    // With keys at hand, nobody waits on this read: it runs in the
+    // background.
+    this.loading ??= this.refresh(!loaded).finally(() => {
       this.loading = null;
     });
     return loaded ? loaded.keys : this.loading;
   }
 
-  private async refresh(): Promise<ReadonlyMap<string, BotDeviceKey>> {
+  private async refresh(
+    writeWaiting: boolean
+  ): Promise<ReadonlyMap<string, BotDeviceKey>> {
     const generation = ++this.generation;
     const work = this.load();
     try {
@@ -254,9 +285,15 @@ export class KmsKeySource implements BotDeviceKeySource {
     } catch (error) {
       const kept = this.loaded?.keys ?? new Map<string, BotDeviceKey>();
       this.loaded = { keys: kept, refreshAt: this.now() + RETRY_MS };
-      this.logger.warn(
-        `[BOT SIGNER RECORDS NOT READ] ${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`
-      );
+      const said = `${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`;
+      // An alarm when a write waited, or when no key is at hand (every bot
+      // writes unsigned). A background read with keys at hand is routine:
+      // the keys read before still sign. Reads fail at most once a minute.
+      if (writeWaiting || kept.size === 0) {
+        this.logger.warn(`[BOT SIGNER RECORDS NOT READ] ${said}`);
+      } else {
+        this.logger.info(`Bot signer records not refreshed: ${said}`);
+      }
       // A read that finishes after the limit still counts, unless a newer
       // read has started since.
       work.then((late) => this.store(late, generation)).catch(() => undefined);
@@ -288,7 +325,8 @@ export class KmsKeySource implements BotDeviceKeySource {
     keys: ReadonlyMap<string, BotDeviceKey>;
     retrySoon: boolean;
   }> {
-    const records = await this.readRecords();
+    const { records, unlisted } = await this.readRecords();
+    this.noteMismatches(records, unlisted);
     // Every key's public key at once: a write may be waiting.
     const reads = await Promise.all(
       records.map((record) => this.readRecord(record))
@@ -301,12 +339,58 @@ export class KmsKeySource implements BotDeviceKeySource {
         this.logLeftOut(record, read);
       } else if ('retry' in read) {
         retrySoon = true;
-        this.logLeftOut(record, read.retry);
+        if (read.lasting) {
+          this.logLeftOut(record, read.retry);
+        } else {
+          // Once: KMS may just have been unavailable; tried again in a
+          // minute, and left out (the alarm) if it fails again.
+          this.logOnce(
+            `unchecked ${record.profileId}`,
+            `[BOT DEVICE KEY NOT CHECKED] [PROFILE ${record.profileId}] ${read.retry}; trying again in a minute`
+          );
+        }
       } else {
         keys.set(record.profileId, read);
       }
     });
     return { keys, retrySoon };
+  }
+
+  /**
+   * Once per profile: a listed bot without a record, or a record of a
+   * profile that is not listed (a typo in WAVES_BOT_SIGNER_PROFILE_IDS, or a
+   * bot left off it). Not an alarm: a listed bot without a key logs
+   * [BOT DROPS UNSIGNED] on every write.
+   */
+  private noteMismatches(
+    records: readonly RawRecord[],
+    unlisted: readonly string[]
+  ): void {
+    const found = new Set(records.map((it) => it.profileId));
+    for (const profileId of Array.from(this.listedIds)) {
+      if (!found.has(profileId)) {
+        this.logOnce(
+          `no record ${profileId}`,
+          `[BOT SIGNER RECORD MISMATCH] [PROFILE ${profileId}] listed in WAVES_BOT_SIGNER_PROFILE_IDS, but no record under ${this.config.path}`
+        );
+      }
+    }
+    for (const profileId of unlisted) {
+      this.logOnce(
+        `unlisted ${profileId}`,
+        `[BOT SIGNER RECORD MISMATCH] [PROFILE ${profileId}] has a record under ${this.config.path}, but is not listed in WAVES_BOT_SIGNER_PROFILE_IDS`
+      );
+    }
+  }
+
+  private logOnce(topic: string, message: string): void {
+    if (!this.logged.has(topic)) {
+      if (this.logged.size >= MAX_LOGGED_PROBLEMS) {
+        this.logged.clear();
+      }
+      this.logged.add(topic);
+      this.logger.warn(message);
+    }
   }
 
   private logLeftOut(record: RawRecord, problem: string): void {
@@ -325,9 +409,13 @@ export class KmsKeySource implements BotDeviceKeySource {
     }
   }
 
-  private async readRecords(): Promise<RawRecord[]> {
+  private async readRecords(): Promise<{
+    records: RawRecord[];
+    unlisted: string[];
+  }> {
     const ssm = this.aws.ssm(this.config.region, this.credentials);
     const records: RawRecord[] = [];
+    const unlisted: string[] = [];
     let nextToken: string | undefined;
     let pages = 0;
     do {
@@ -345,22 +433,21 @@ export class KmsKeySource implements BotDeviceKeySource {
       });
       for (const parameter of page.Parameters ?? []) {
         const name = parameter.Name ?? '';
-        const profileId = name.slice(name.lastIndexOf('/') + 1);
-        if (
-          this.config.profileIds.has(profileId) &&
-          typeof parameter.Value === 'string'
-        ) {
+        const profileId = name.slice(name.lastIndexOf('/') + 1).toLowerCase();
+        if (!this.listedIds.has(profileId)) {
+          unlisted.push(profileId);
+        } else if (typeof parameter.Value === 'string') {
           records.push({ profileId, value: parameter.Value });
         }
       }
       nextToken = page.NextToken || undefined;
     } while (nextToken);
-    return records;
+    return { records, unlisted };
   }
 
   private async readRecord(
     record: RawRecord
-  ): Promise<BotDeviceKey | string | { retry: string }> {
+  ): Promise<BotDeviceKey | string | { retry: string; lasting: boolean }> {
     let entry: unknown;
     try {
       entry = JSON.parse(record.value);
@@ -395,19 +482,14 @@ export class KmsKeySource implements BotDeviceKeySource {
     }
     let publicKey = this.publicKeys.get(keyArn.arn);
     if (!publicKey) {
-      try {
-        publicKey = await readKmsEd25519PublicKey(
-          this.aws.kms(keyArn.region, this.credentials),
-          keyArn.arn
-        );
-      } catch (error) {
-        return error instanceof KmsKeyKindError
-          ? error.message
-          : {
-              retry: `the device key's public key could not be read: ${errorText(error)}`
-            };
+      const read = await this.readPublicKey(keyArn.arn, keyArn.region);
+      if ('problem' in read) {
+        return read.problem;
       }
-      this.publicKeys.set(keyArn.arn, publicKey);
+      if ('retry' in read) {
+        return read;
+      }
+      publicKey = read.key;
     }
     if (publicKey.raw !== signed.grant.device_key) {
       return "device_key_arn is not the grant's device key";
@@ -419,15 +501,57 @@ export class KmsKeySource implements BotDeviceKeySource {
     );
   }
 
+  /**
+   * A key's public key, read once at a time per key ARN (records sharing a
+   * key share the read and how a failure counts).
+   */
+  private readPublicKey(arn: string, region: string): Promise<PublicKeyRead> {
+    let read = this.publicKeyReads.get(arn);
+    if (!read) {
+      read = this.fetchPublicKey(arn, region).finally(() => {
+        this.publicKeyReads.delete(arn);
+      });
+      this.publicKeyReads.set(arn, read);
+    }
+    return read;
+  }
+
+  private async fetchPublicKey(
+    arn: string,
+    region: string
+  ): Promise<PublicKeyRead> {
+    try {
+      const key = await readKmsEd25519PublicKey(
+        this.aws.kms(region, this.credentials),
+        arn
+      );
+      this.publicKeyFailures.delete(arn);
+      this.publicKeys.set(arn, key);
+      return { key };
+    } catch (error) {
+      if (error instanceof KmsKeyKindError) {
+        return { problem: error.message };
+      }
+      // A second failure in a row is no blip.
+      const failures = (this.publicKeyFailures.get(arn) ?? 0) + 1;
+      this.publicKeyFailures.set(arn, failures);
+      return {
+        retry: `the device key's public key could not be read: ${errorText(error)}`,
+        lasting: failures > 1
+      };
+    }
+  }
+
   private kmsSigner(
     keyArn: string,
     region: string,
     publicKey: KmsEd25519PublicKey
   ): (eventId: string) => Promise<string> {
     return async (eventId) => {
-      if (this.now() < this.signPausedUntil) {
+      const pausedUntil = this.signPausedUntil.get(keyArn) ?? 0;
+      if (this.now() < pausedUntil) {
         throw new Error(
-          `KMS signing is paused after a failure until ${new Date(this.signPausedUntil).toISOString()}`
+          `KMS signing with this key is paused after a failure until ${new Date(pausedUntil).toISOString()}`
         );
       }
       const message = Buffer.from(eventId.slice(2), 'hex');
@@ -455,7 +579,7 @@ export class KmsKeySource implements BotDeviceKeySource {
         return `0x${signature.toString('hex')}`;
       } catch (error) {
         // Not again on every write: those go out unsigned meanwhile.
-        this.signPausedUntil = this.now() + RETRY_MS;
+        this.signPausedUntil.set(keyArn, this.now() + RETRY_MS);
         throw error;
       }
     };
@@ -501,7 +625,10 @@ export class KmsKeySource implements BotDeviceKeySource {
   }
 }
 
-/** An error's text for a log line: AWS errors carry no key material. */
+/**
+ * An error's text for a log line: AWS errors carry no key material. Log
+ * lines built with it must never add a record's value or a credential.
+ */
 function errorText(error: unknown): string {
   const it = error as { name?: unknown; message?: unknown } | null;
   const message =

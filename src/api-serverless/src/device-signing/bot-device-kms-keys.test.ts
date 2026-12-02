@@ -2,6 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
+import fc from 'fast-check';
 import { Wallet } from 'ethers';
 import { Logger } from '@/logging';
 import {
@@ -20,12 +21,18 @@ import {
   TEST_SIGNER_PATH_ARN,
   TEST_SIGNER_ROLE_ARN
 } from '@/tests/fixtures/bot-kms.fixture';
-import { BotDeviceKeyEntry } from './bot-device-grant';
+import {
+  BotDeviceKeyEntry,
+  ed25519PrivateKeyFromSeed,
+  ed25519PublicKeyOf,
+  newEd25519Seed
+} from './bot-device-grant';
 import {
   BotSignerConfig,
   EnvBotDeviceKeySource,
   parseBotSignerConfig,
   parseBotSignerProfileIds,
+  readBotSignerProfileIds,
   roleSessionNameOf
 } from './bot-device-key-settings';
 import {
@@ -35,7 +42,10 @@ import {
 } from './bot-device-kms-keys';
 import { DeviceEventKind, verifyEd25519EventSignature } from './device-event';
 
-const BOT = 'bot-profile';
+// A test profile id: profile ids are UUIDs.
+const BOT = '00000000-0000-4000-8000-0000000000b0';
+const UUID_B = '00000000-0000-4000-8000-0000000000b1';
+const UUID_C = '00000000-0000-4000-8000-0000000000b2';
 const WAVE_ID = '4a1e0e2c-7a7d-4b38-9c0b-2f1d6d1c9a10';
 const OTHER_DEVICE_KEY_ARN = `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/99999999-1111-4222-8333-944455556666`;
 
@@ -120,10 +130,10 @@ describe('KMS bot device keys', () => {
         profileIds: SIGNING_BOTS
       });
       expect(
-        Array.from(parseBotSignerProfileIds(' a, b ,,c ')).sort((x, y) =>
-          x.localeCompare(y)
-        )
-      ).toEqual(['a', 'b', 'c']);
+        Array.from(
+          parseBotSignerProfileIds(` ${BOT}, ${UUID_B} ,,${UUID_C} `)
+        ).sort((x, y) => x.localeCompare(y))
+      ).toEqual([BOT, UUID_B, UUID_C]);
       const trailing = parseBotSignerConfig(
         TEST_SIGNER_ROLE_ARN,
         `${TEST_SIGNER_PATH_ARN}/`,
@@ -470,13 +480,33 @@ describe('KMS bot device keys', () => {
       const { aws, source } = kmsBot(() => now);
       aws.failing.add('getPublicKey');
       expect((await source.keys()).size).toBe(0);
-      expect(logged(2)).toContain('could not be read');
+      // Once: a blip is no alarm.
+      expect(logged(1)).toContain(
+        `[BOT DEVICE KEY NOT CHECKED] [PROFILE ${BOT}] the device key's public key could not be read`
+      );
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
       aws.failing.delete('getPublicKey');
       now += 61_000;
       await source.keys();
       await flush();
       expect((await source.keys()).get(BOT)).toBeDefined();
-      expect(logged(2).match(/BOT DEVICE KEY LEFT OUT/g)).toHaveLength(1);
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
+    });
+
+    it('leaves out (the alarm) a key whose public key fails twice in a row', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.failing.add('getPublicKey');
+      await source.keys();
+      now += 61_000;
+      await source.keys();
+      await flush();
+      expect(
+        logged(2).match(
+          /\[BOT DEVICE KEY LEFT OUT\] \[PROFILE [^\]]+\] the device key's public key could not be read/g
+        )
+      ).toHaveLength(1);
+      expect(logged(1).match(/BOT DEVICE KEY NOT CHECKED/g)).toHaveLength(1);
     });
   });
 
@@ -505,8 +535,10 @@ describe('KMS bot device keys', () => {
       await source.keys();
       await flush();
       expect((await source.keys()).get(BOT)!.grant.id).toBe(second.grant.id);
-      expect(logged(1)).toContain(
-        `[BOT SIGNER RECORDS NOT READ] ${TEST_SIGNER_PATH}: ServiceUnavailableException: getParametersByPath is unavailable; kept the 1 keys read before`
+      // No write waited on this background read: no alarm line.
+      expect(logged(1)).not.toContain('[BOT SIGNER RECORDS NOT READ]');
+      expect(logSpies[0].mock.calls.flat().join('\n')).toContain(
+        `Bot signer records not refreshed: ${TEST_SIGNER_PATH}: ServiceUnavailableException: getParametersByPath is unavailable; kept the 1 keys read before`
       );
     });
 
@@ -620,7 +652,7 @@ describe('KMS bot device keys', () => {
       const { signer, store } = await signingBot({
         profileId: BOT,
         keySource: new EnvBotDeviceKeySource(
-          kmsEnv(` ${BOT} , other-bot`),
+          kmsEnv(` ${BOT} , ${UUID_B}`),
           () => aws,
           () => TEST_NOW
         )
@@ -636,7 +668,7 @@ describe('KMS bot device keys', () => {
       expect(store.events).toHaveLength(0);
       expect(aws.calls).toHaveLength(0);
       expect(logged(1)).toContain(
-        '[BOT DROPS UNSIGNED] [PROFILE ci-bot] not one of the bots that sign'
+        '[BOT SIGNER OFF] [PROFILE ci-bot] not one of the bots that sign'
       );
 
       await signer.createDrop(
@@ -769,7 +801,7 @@ describe('KMS bot device keys', () => {
         'KMS signing took longer than 20 ms'
       );
       await expect(key.sign(`0x${'02'.repeat(32)}`)).rejects.toThrow(
-        'KMS signing is paused after a failure'
+        'KMS signing with this key is paused after a failure'
       );
       aws.kms = real;
       now += 61_000;
@@ -786,7 +818,7 @@ describe('KMS bot device keys', () => {
       );
       aws.kms = real;
       await expect(key.sign(`0x${'05'.repeat(32)}`)).rejects.toThrow(
-        'KMS signing is paused after a failure'
+        'KMS signing with this key is paused after a failure'
       );
     });
 
@@ -808,6 +840,591 @@ describe('KMS bot device keys', () => {
       const keys = await source.keys();
       expect(Array.from(keys.keys())).toEqual([BOT]);
       expect(logged(2)).not.toContain('someone-else');
+    });
+  });
+  describe('alarm log lines', () => {
+    it('pauses only the key that failed: another bot keeps signing', async () => {
+      const { aws, source } = kmsBot();
+      const seed = newEd25519Seed();
+      const otherKey = ed25519PublicKeyOf(ed25519PrivateKeyFromSeed(seed));
+      aws.keys.set(OTHER_DEVICE_KEY_ARN, {
+        kind: 'ed25519',
+        privateKey: ed25519PrivateKeyFromSeed(seed)
+      });
+      aws.parameters.set(
+        `${TEST_SIGNER_PATH}/bot-1`,
+        recordOf(
+          await testBotDeviceKeyEntry({
+            deviceKey: otherKey,
+            deviceSeed: seed
+          }),
+          OTHER_DEVICE_KEY_ARN
+        )
+      );
+      const keys = await source.keys();
+      const real = aws.kms.bind(aws);
+      aws.kms = (region, credentials) => {
+        const kms = real(region, credentials);
+        return {
+          ...kms,
+          sign: (input) =>
+            input.KeyId === TEST_DEVICE_KEY_ARN
+              ? Promise.reject(new Error('AccessDeniedException'))
+              : kms.sign(input)
+        };
+      };
+      await expect(keys.get(BOT)!.sign(`0x${'01'.repeat(32)}`)).rejects.toThrow(
+        'AccessDeniedException'
+      );
+      await expect(keys.get(BOT)!.sign(`0x${'02'.repeat(32)}`)).rejects.toThrow(
+        'KMS signing with this key is paused'
+      );
+      await expect(
+        keys.get('bot-1')!.sign(`0x${'03'.repeat(32)}`)
+      ).resolves.toMatch(/^0x[0-9a-f]{128}$/);
+    });
+
+    it('logs [BOT DROPS UNSIGNED] on every unsigned write of a listed bot, with the reason', async () => {
+      const { aws, source } = kmsBot();
+      aws.failing.add('sign');
+      const { signer } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      for (let i = 0; i < 2; i++) {
+        await signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: { i } },
+          write(`d${i}`),
+          {}
+        );
+      }
+      const lines = logSpies[1].mock.calls
+        .flat()
+        .filter((line: string) => line.startsWith('[BOT DROPS UNSIGNED]'));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(
+        new RegExp(
+          `^\\[BOT DROPS UNSIGNED\\] \\[PROFILE ${BOT}\\] \\[GRANT 0x[0-9a-f]{64}\\] \\[sign is unavailable\\]$`
+        )
+      );
+      expect(lines[1]).toContain('KMS signing with this key is paused');
+      // The detailed line of a failed signature is still there.
+      expect(
+        logSpies[1].mock.calls
+          .flat()
+          .filter((line: string) =>
+            line.startsWith('[BOT DROP WRITTEN UNSIGNED]')
+          )
+      ).toHaveLength(2);
+    });
+
+    it('logs [BOT DROPS UNSIGNED] for a listed bot without a record, and [BOT SIGNER OFF] once for others', async () => {
+      const { aws, source } = kmsBot();
+      aws.parameters.clear();
+      aws.parameters.set(`${TEST_SIGNER_PATH}/bot-7`, recordOf(entry));
+      const { signer } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      for (const profile of [BOT, BOT, 'ci-bot', 'ci-bot']) {
+        await signer.createDrop(
+          profile,
+          { waveId: WAVE_ID, replyToDropId: null, body: {} },
+          write(),
+          {}
+        );
+      }
+      const warnings = logSpies[1].mock.calls.flat();
+      expect(
+        warnings.filter((line: string) =>
+          line.startsWith(
+            `[BOT DROPS UNSIGNED] [PROFILE ${BOT}] no device key in the bot signer records`
+          )
+        )
+      ).toHaveLength(2);
+      expect(
+        warnings.filter((line: string) =>
+          line.startsWith('[BOT SIGNER OFF] [PROFILE ci-bot]')
+        )
+      ).toHaveLength(1);
+      expect(
+        warnings.filter((line: string) =>
+          line.startsWith('[BOT DROPS UNSIGNED] [PROFILE ci-bot]')
+        )
+      ).toHaveLength(0);
+    });
+
+    it('logs [BOT DEVICE GRANT EXPIRING] once per grant and UTC day', async () => {
+      let now = TEST_NOW;
+      const aws = FakeBotAws.withTestKeys(() => now);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+      const source = new KmsKeySource(config(), aws, () => now);
+      const { signer } = await signingBot({
+        profileId: BOT,
+        keySource: source,
+        now: () => now
+      });
+      const { expiresAt } = JSON.parse(entry.grant_message);
+      // 20 days before expiry, at 10:00 UTC.
+      const day = Math.floor((expiresAt * 1000 - 20 * 86_400_000) / 86_400_000);
+      for (const at of [10, 11, 34]) {
+        now = day * 86_400_000 + at * 3_600_000;
+        await signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: { at } },
+          write(`e${at}`),
+          {}
+        );
+      }
+      const lines = logSpies[1].mock.calls
+        .flat()
+        .filter((line: string) =>
+          line.startsWith('[BOT DEVICE GRANT EXPIRING]')
+        );
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(
+        new RegExp(
+          `^\\[BOT DEVICE GRANT EXPIRING\\] \\[PROFILE ${BOT}\\] \\[GRANT 0x[0-9a-f]{64}\\] the device grant expires on \\d{1,2} \\w{3} \\d{4}; `
+        )
+      );
+    });
+
+    it('logs [BOT SIGNER SETTINGS UNUSABLE] once for profile ids that are no ids, and keeps the good ones', async () => {
+      const source = new EnvBotDeviceKeySource(
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_SIGNER_PROFILE_IDS: `${BOT}, not an id!, x/y`
+        },
+        () => FakeBotAws.withTestKeys(),
+        () => TEST_NOW
+      );
+      for (let i = 0; i < 2; i++) {
+        expect(source.listed(BOT)).toBe(true);
+        expect(source.listed('x/y')).toBe(false);
+      }
+      expect(
+        logged(2).match(
+          /\[BOT SIGNER SETTINGS UNUSABLE\] WAVES_BOT_SIGNER_PROFILE_IDS holds 2 entries that are no profile id, a UUID \(left out\)/g
+        )
+      ).toHaveLength(1);
+    });
+
+    it('waits a minute before loading the KMS source again after it failed to load', async () => {
+      let now = TEST_NOW;
+      let loads = 0;
+      const source = new EnvBotDeviceKeySource(
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_SIGNER_PROFILE_IDS: BOT
+        },
+        () => {
+          loads++;
+          throw new Error('the KMS module did not load');
+        },
+        () => now
+      );
+      for (let i = 0; i < 3; i++) {
+        expect((await source.keys()).size).toBe(0);
+      }
+      expect(loads).toBe(1);
+      expect(
+        logged(1).match(
+          /\[BOT SIGNER RECORDS NOT READ\] the KMS source did not load/g
+        )
+      ).toHaveLength(1);
+      now += 61_000;
+      await source.keys();
+      expect(loads).toBe(2);
+    });
+
+    it('copies its settings out of a given environment, never keeping it', async () => {
+      const env: Record<string, string | undefined> = {
+        WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+        WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+        WAVES_BOT_SIGNER_PROFILE_IDS: BOT,
+        UNRELATED_SECRET: 'not-for-the-signer'
+      };
+      const source = new EnvBotDeviceKeySource(
+        env,
+        () => FakeBotAws.withTestKeys(),
+        () => TEST_NOW
+      );
+      env.WAVES_BOT_SIGNER_PROFILE_IDS = 'someone-else';
+      // A copy: changing the environment afterwards changes nothing.
+      expect(source.listed(BOT)).toBe(true);
+      expect(source.listed('someone-else')).toBe(false);
+    });
+
+    it('shares one cold load between concurrent writes: one AssumeRole, one SSM read', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: new EnvBotDeviceKeySource(
+          {
+            WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+            WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+            WAVES_BOT_SIGNER_PROFILE_IDS: BOT
+          },
+          () => aws,
+          () => TEST_NOW
+        )
+      });
+      await Promise.all(
+        Array.from({ length: 5 }, (_, i) =>
+          signer.createDrop(
+            BOT,
+            { waveId: WAVE_ID, replyToDropId: null, body: { i } },
+            write(`c${i}`),
+            {}
+          )
+        )
+      );
+      expect(aws.callsOf('assumeRole')).toHaveLength(1);
+      expect(aws.callsOf('getParametersByPath')).toHaveLength(1);
+      expect(aws.callsOf('getPublicKey')).toHaveLength(1);
+      expect(aws.callsOf('sign').length).toBeGreaterThanOrEqual(5);
+      expect(store.events).toHaveLength(5);
+    });
+  });
+  describe('alarm contract', () => {
+    it('keeps warning [BOT SIGNER RECORDS NOT READ] through a lasting outage with no keys, at most once a minute', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.failing.add('assumeRole');
+      const notRead = () =>
+        logged(1).match(/\[BOT SIGNER RECORDS NOT READ\]/g)?.length ?? 0;
+      await source.keys();
+      expect(notRead()).toBe(1);
+      // Within the minute: no new read, no new line.
+      now += 30_000;
+      await source.keys();
+      await flush();
+      expect(notRead()).toBe(1);
+      for (let minute = 1; minute <= 3; minute++) {
+        now += 61_000;
+        await source.keys();
+        await flush();
+        expect(notRead()).toBe(1 + minute);
+      }
+      expect(aws.callsOf('assumeRole')).toHaveLength(4);
+    });
+
+    it('notes once a listed bot without a record and a record of an unlisted profile', async () => {
+      let now = TEST_NOW;
+      const aws = FakeBotAws.withTestKeys(() => now);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+      aws.parameters.set(`${TEST_SIGNER_PATH}/${UUID_C}`, recordOf(entry));
+      const parsed = parseBotSignerConfig(
+        TEST_SIGNER_ROLE_ARN,
+        TEST_SIGNER_PATH_ARN,
+        'fn',
+        new Set([BOT, UUID_B])
+      );
+      if (typeof parsed === 'string') throw new Error(parsed);
+      const source = new KmsKeySource(parsed, aws, () => now);
+      for (let i = 0; i < 2; i++) {
+        now += 11 * 60_000;
+        await source.keys();
+        await flush();
+      }
+      const warnings = logSpies[1].mock.calls.flat();
+      expect(
+        warnings.filter(
+          (line: string) =>
+            line ===
+            `[BOT SIGNER RECORD MISMATCH] [PROFILE ${UUID_B}] listed in WAVES_BOT_SIGNER_PROFILE_IDS, but no record under ${TEST_SIGNER_PATH}`
+        )
+      ).toHaveLength(1);
+      expect(
+        warnings.filter(
+          (line: string) =>
+            line ===
+            `[BOT SIGNER RECORD MISMATCH] [PROFILE ${UUID_C}] has a record under ${TEST_SIGNER_PATH}, but is not listed in WAVES_BOT_SIGNER_PROFILE_IDS`
+        )
+      ).toHaveLength(1);
+      // Not an alarm tag, and the unlisted record's key is never read.
+      expect(logged(2)).toBe('');
+      expect(aws.callsOf('getPublicKey')).toHaveLength(1);
+    });
+
+    describe('a listed bot writing unsigned logs [BOT DROPS UNSIGNED] with the reason, on every write', () => {
+      const cases: [
+        string,
+        (aws: FakeBotAws, clock: { now: number }) => void | Promise<void>,
+        unknown,
+        RegExp
+      ][] = [
+        [
+          'a KMS error',
+          (aws) => {
+            aws.failing.add('sign');
+          },
+          { a: 1 },
+          // The first write gets KMS's error, the next the key's pause.
+          /\[GRANT 0x[0-9a-f]{64}\] \[(sign is unavailable|KMS signing with this key is paused after a failure until .+)\]$/
+        ],
+        [
+          'a paused key',
+          async (aws) => {
+            const real = aws.kms.bind(aws);
+            let failed = false;
+            aws.kms = (region, credentials) => ({
+              ...real(region, credentials),
+              sign: async (input) => {
+                if (!failed) {
+                  failed = true;
+                  throw new Error('ThrottlingException');
+                }
+                return real(region, credentials).sign(input);
+              }
+            });
+          },
+          { a: 1 },
+          /\[(ThrottlingException|KMS signing with this key is paused after a failure until .+)\]$/
+        ],
+        [
+          'the expiry margin',
+          (_aws, clock) => {
+            clock.now =
+              JSON.parse(entry.grant_message).expiresAt * 1000 - 5 * 60_000;
+          },
+          { a: 1 },
+          /the device grant expired \(or expires within 10 minutes\) on /
+        ],
+        [
+          'a missing record',
+          (aws) => {
+            // Another listed bot has a record; this one has none.
+            const own = aws.parameters.get(`${TEST_SIGNER_PATH}/${BOT}`)!;
+            aws.parameters.clear();
+            aws.parameters.set(`${TEST_SIGNER_PATH}/bot-0`, own);
+          },
+          { a: 1 },
+          /no device key in the bot signer records/
+        ],
+        [
+          'a body the relays refuse',
+          () => undefined,
+          { parts: [{ content: 'notes 😀'.slice(0, 7) }] },
+          /\[GRANT 0x[0-9a-f]{64}\] the body holds half an emoji/
+        ]
+      ];
+      it.each(cases)('%s', async (_name, setUp, body, reason) => {
+        const clock = { now: TEST_NOW };
+        const aws = FakeBotAws.withTestKeys(() => clock.now);
+        aws.parameters.set(`${TEST_SIGNER_PATH}/${BOT}`, recordOf(entry));
+        await setUp(aws, clock);
+        const source = new KmsKeySource(config(), aws, () => clock.now);
+        const { signer, store } = await signingBot({
+          profileId: BOT,
+          keySource: source,
+          now: () => clock.now
+        });
+        for (let i = 0; i < 2; i++) {
+          await signer.createDrop(
+            BOT,
+            { waveId: WAVE_ID, replyToDropId: null, body },
+            write(`u${i}`),
+            {}
+          );
+        }
+        expect(store.events).toHaveLength(0);
+        const lines = logSpies[1].mock.calls
+          .flat()
+          .filter((line: string) => line.startsWith('[BOT DROPS UNSIGNED]'));
+        expect(lines).toHaveLength(2);
+        for (const line of lines) {
+          expect(
+            line.startsWith(`[BOT DROPS UNSIGNED] [PROFILE ${BOT}] `)
+          ).toBe(true);
+          expect(line).toMatch(reason);
+        }
+        expect(logged(1)).not.toContain('[BOT SIGNER OFF]');
+      });
+    });
+
+    it('splits profile ids into UUIDs and entries left out (property)', () => {
+      const uuid = fc.uuid();
+      const junk = fc
+        .string({ minLength: 1, maxLength: 20 })
+        .filter((it) => !it.includes(',') && it.trim().length > 0);
+      fc.assert(
+        fc.property(
+          fc.array(fc.oneof(uuid, junk), { maxLength: 12 }),
+          (entries) => {
+            const raw = entries.map((it) => ` ${it} `).join(',');
+            const { ids, malformed } = readBotSignerProfileIds(raw);
+            const trimmed = entries.map((it) => it.trim());
+            for (const id of Array.from(ids)) {
+              expect(id).toMatch(
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+              );
+            }
+            // Every entry is either listed or left out, never both.
+            expect(
+              trimmed.every((it) => ids.has(it) !== malformed.includes(it))
+            ).toBe(true);
+            expect(ids.size + new Set(malformed).size).toBe(
+              new Set(trimmed).size
+            );
+          }
+        )
+      );
+    });
+
+    it('pauses only the failing key, whichever keys fail (property)', async () => {
+      const seeds = [newEd25519Seed(), newEd25519Seed(), newEd25519Seed()];
+      const arns = seeds.map(
+        (_, i) =>
+          `arn:aws:kms:us-east-1:${TEST_BOTS_ACCOUNT}:key/77777777-1111-4222-8333-94445555666${i}`
+      );
+      const profiles = [BOT, UUID_B, UUID_C];
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.boolean(), { minLength: 3, maxLength: 3 }),
+          async (failing) => {
+            const aws = new FakeBotAws(() => TEST_NOW);
+            for (let i = 0; i < 3; i++) {
+              aws.keys.set(arns[i], {
+                kind: 'ed25519',
+                privateKey: ed25519PrivateKeyFromSeed(seeds[i])
+              });
+              aws.parameters.set(
+                `${TEST_SIGNER_PATH}/${profiles[i]}`,
+                recordOf(
+                  await testBotDeviceKeyEntry({
+                    deviceKey: ed25519PublicKeyOf(
+                      ed25519PrivateKeyFromSeed(seeds[i])
+                    ),
+                    deviceSeed: seeds[i]
+                  }),
+                  arns[i]
+                )
+              );
+            }
+            const parsed = parseBotSignerConfig(
+              TEST_SIGNER_ROLE_ARN,
+              TEST_SIGNER_PATH_ARN,
+              'fn',
+              new Set(profiles)
+            );
+            if (typeof parsed === 'string') throw new Error(parsed);
+            const source = new KmsKeySource(parsed, aws, () => TEST_NOW);
+            const keys = await source.keys();
+            const real = aws.kms.bind(aws);
+            aws.kms = (region, credentials) => {
+              const kms = real(region, credentials);
+              return {
+                ...kms,
+                sign: (input) =>
+                  failing[arns.indexOf(input.KeyId!)]
+                    ? Promise.reject(new Error('KMS unavailable'))
+                    : kms.sign(input)
+              };
+            };
+            for (const profile of profiles) {
+              await keys
+                .get(profile)!
+                .sign(`0x${'01'.repeat(32)}`)
+                .catch(() => undefined);
+            }
+            // The next signature of each key: refused only where it failed.
+            for (let i = 0; i < 3; i++) {
+              const next = keys.get(profiles[i])!.sign(`0x${'02'.repeat(32)}`);
+              if (failing[i]) {
+                await expect(next).rejects.toThrow('paused');
+              } else {
+                await expect(next).resolves.toMatch(/^0x[0-9a-f]{128}$/);
+              }
+            }
+          }
+        ),
+        { numRuns: 8 }
+      );
+    });
+  });
+  describe('review follow-ups', () => {
+    it('matches profile ids in any case', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      aws.parameters.set(
+        `${TEST_SIGNER_PATH}/${BOT.toUpperCase()}`,
+        recordOf(entry)
+      );
+      const source = new EnvBotDeviceKeySource(
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_SIGNER_PROFILE_IDS: BOT.toUpperCase()
+        },
+        () => aws,
+        () => TEST_NOW
+      );
+      expect(source.listed(BOT)).toBe(true);
+      expect(source.mayHaveKey(BOT.toUpperCase())).toBe(true);
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write('cased'),
+        {}
+      );
+      expect(store.events.map((it) => it.drop_id)).toEqual(['cased']);
+      expect(logged(1)).not.toContain('[BOT SIGNER RECORD MISMATCH]');
+    });
+
+    it('reads a key shared by two records once, and counts its failure once', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/bot-1`, recordOf(entry));
+      aws.failing.add('getPublicKey');
+      await source.keys();
+      expect(aws.callsOf('getPublicKey')).toHaveLength(1);
+      // A first failure is a blip for both records: no alarm yet.
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
+      expect(logged(1).match(/BOT DEVICE KEY NOT CHECKED/g)).toHaveLength(2);
+      aws.failing.delete('getPublicKey');
+      now += 61_000;
+      await source.keys();
+      await flush();
+      expect((await source.keys()).size).toBe(2);
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
+    });
+
+    it('reports a failed grant store for every write that waited on it', async () => {
+      const { source } = kmsBot();
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      store.failing.add('insertGrant');
+      await Promise.all(
+        [0, 1].map((i) =>
+          signer.createDrop(
+            BOT,
+            { waveId: WAVE_ID, replyToDropId: null, body: { i } },
+            write(`s${i}`),
+            {}
+          )
+        )
+      );
+      expect(store.events).toHaveLength(0);
+      expect(
+        logSpies[1].mock.calls
+          .flat()
+          .filter(
+            (line: string) =>
+              line.startsWith(
+                `[BOT DROPS UNSIGNED] [PROFILE ${BOT}] [GRANT `
+              ) && line.includes('the device grant could not be stored')
+          )
+      ).toHaveLength(2);
     });
   });
 });
