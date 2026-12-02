@@ -984,7 +984,7 @@ function wireApp() {
   apiRouter.get(
     `/transactions_memelab`,
     cacheRequest(),
-    async function (req: any, res: any) {
+    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
       const pageSize = getPageSize(req);
       const page = getPage(req);
 

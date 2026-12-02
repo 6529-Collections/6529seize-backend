@@ -803,8 +803,8 @@ export async function fetchLabTransactions(
   page: number,
   wallets: string | undefined,
   nfts: string | undefined,
-  type_filter: string
-) {
+  type_filter: string | null
+): Promise<ApiTransactionPage> {
   const filters = await getTransactionFilters(wallets, nfts, type_filter);
   if (!filters) {
     return returnEmpty();
@@ -817,7 +817,7 @@ export async function fetchLabTransactions(
     `contract = :memeLabContract`
   );
   filters.params.memeLabContract = MEMELAB_CONTRACT;
-  return fetchPaginated(
+  return fetchPaginated<ApiTransaction>(
     TRANSACTIONS_TABLE,
     filters.params,
     'transaction_date desc',
