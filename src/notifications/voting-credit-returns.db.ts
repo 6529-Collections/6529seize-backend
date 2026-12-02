@@ -29,6 +29,23 @@ export function competitionEditReleaseKey(signedMessage: string): string {
   return competitionPayloadHash(signedMessage);
 }
 
+/**
+ * A credit release's id: the entry's one win-or-deletion release, or an
+ * edit's own release keyed by `competitionEditReleaseKey`.
+ */
+export function creditReleaseId(
+  competitionId: string,
+  entryId: string,
+  editKey?: string
+): string {
+  return stableUuid(
+    competitionId,
+    editKey === undefined
+      ? `credit-release:${entryId}`
+      : `credit-release:${entryId}:edit:${editKey}`
+  );
+}
+
 export const CREDIT_RETURN_BATCH_SIZE = 100;
 export const CREDIT_RETURN_MAX_ATTEMPTS = 10;
 export type CreditReturnDeliveryStats = {
@@ -89,11 +106,10 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
     const values = {
       ...release,
       actorId: release.actorId ?? null,
-      releaseId: stableUuid(
+      releaseId: creditReleaseId(
         release.competitionId,
-        editKey === undefined
-          ? `credit-release:${release.entryId}`
-          : `credit-release:${release.entryId}:edit:${editKey}`
+        release.entryId,
+        editKey
       )
     };
     const inserted = await this.query(

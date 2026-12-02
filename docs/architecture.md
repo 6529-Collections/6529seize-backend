@@ -4371,10 +4371,16 @@ An artist's edit in the entry's first 15 minutes also releases credit, because
 the edit resets the entry's votes. The edit keeps the entry, so each edit is its
 own release with reason `AUTHOR_EDITED`, beside the entry's single win-or-deletion
 release. Its key is `sha256(JSON.stringify(signature.message))` in lowercase hex:
-the checked, canonical `6529-competition-v1` message stored with the revision,
-whose nonce is single-use. The release id is
+the UTF-8 bytes of the JSON string (quotes included) of the checked, canonical
+`6529-competition-v1` message, stored as `signature_message` in the edit's row of
+`competition_entry_content_versions` (version = the event's `content_revision`);
+its nonce is single-use. The release id is
 `uuidv5("credit-release:<entry_id>:edit:<key>", namespace = competition_id)`, so
-any node holding the revision recomputes it. The capture runs in the edit
+any node holding the revision recomputes it. Reference vector (pinned by
+`voting-credit-release-key.test.ts`): the message
+`{"action":"ENTRY_CREATE","actor_profile_id":"55555555-5555-4555-8555-555555555555","actor_wallet":"0xabababababababababababababababababababab","audience":"api.6529.io","chain_id":1,"competition_entry_id":"33333333-3333-4333-8333-333333333333","competition_id":"22222222-2222-4222-8222-222222222222","config_version":1,"domain":"6529-competition-v1","drop_id":"44444444-4444-4444-8444-444444444444","expires_at":1764633900000,"issued_at":1764633600000,"nonce":"66666666-6666-4666-8666-666666666666","payload_hash":"0000000000000000000000000000000000000000000000000000000000000000","wave_id":"11111111-1111-4111-8111-111111111111"}`
+gives key `c322bd0123cc8ae5ba4f5ec1f7dd3ebc6d82b974b7252390b71390c78af7d6b0` and
+release id `47bd1745-65e2-5936-8505-228a472fb480`. The capture runs in the edit
 transaction before the reset, uses the edit's one timestamp (also the
 `COMPETITION_ENTRY_UPDATED` event's `occurred_at`), and leaves out the artist's
 own vote; an entry whose only vote is the artist's gets no release. Like wins

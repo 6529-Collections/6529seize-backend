@@ -272,7 +272,8 @@ describe('NotificationsApiService V2 notifications', () => {
   );
 
   it('leaves out a returned-credit notice with a reason this build does not know', async () => {
-    const { service, notificationsReader } = createService();
+    const { service, notificationsReader, dropsService, identityFetcher } =
+      createService();
     const data = (reason: string) => ({
       event_id: `release-${reason}`,
       reason,
@@ -319,6 +320,22 @@ describe('NotificationsApiService V2 notifications', () => {
     );
     // A rolled-back build skips the newer reason instead of failing the page.
     expect(result.notifications.map((item) => item.id)).toEqual([2]);
+    // The V1 list does the same.
+    (dropsService as any).findDropsByIds = jest.fn().mockResolvedValue([]);
+    (identityFetcher as any).getOverviewsByIds = jest
+      .fn()
+      .mockResolvedValue({});
+    const v1 = await service.getNotifications(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext
+    );
+    expect(v1.notifications.map((item) => item.id)).toEqual([2]);
   });
 
   it('maps returned-credit snapshots without loading deleted drops or an actor', async () => {

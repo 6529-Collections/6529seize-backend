@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { v5 as uuidv5 } from 'uuid';
 import { Wallet } from 'ethers';
 import { AuthenticationContext } from '@/auth-context';
 import { appFeatures } from '@/app-features';
@@ -1446,6 +1447,30 @@ describeWithSeed(
             voter_profile_id: 'mentioned-profile',
             amount: 30,
             reason: 'AUTHOR_EDITED'
+          }
+        ]);
+        // The release id is recomputable from the stored revision alone:
+        // sha256 of its signed message as a JSON string, then uuidv5 of
+        // "credit-release:<entry>:edit:<key>" in the competition namespace.
+        const [stored] = await sqlExecutor.execute<{
+          signature_message: string;
+        }>(
+          `select signature_message from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:entryId and version=2`,
+          { entryId: entry.id }
+        );
+        const editKey = createHash('sha256')
+          .update(JSON.stringify(stored!.signature_message), 'utf8')
+          .digest('hex');
+        expect(
+          await sqlExecutor.execute(
+            `select id from ${tables.VOTING_CREDIT_RELEASES_TABLE}`
+          )
+        ).toEqual([
+          {
+            id: uuidv5(
+              `credit-release:${entry.id}:edit:${editKey}`,
+              competitionId
+            )
           }
         ]);
         // The vote history stays for audit.

@@ -58,8 +58,10 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
-import { competitionEditReleaseKey } from '@/notifications/voting-credit-returns.db';
-import { votingCreditReturnsDb } from '@/notifications/voting-credit-returns.db';
+import {
+  competitionEditReleaseKey,
+  votingCreditReturnsDb
+} from '@/notifications/voting-credit-returns.db';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
   assertCompetitionEntryEditable,
