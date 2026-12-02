@@ -658,25 +658,6 @@ export async function fetchMemesLite(sortDir: string) {
   );
 }
 
-export async function fetchMemelabLite(sortDir: string) {
-  const filters = constructFilters(
-    '',
-    `${NFTS_MEME_LAB_TABLE}.contract = :memelab_contract`
-  );
-  const params = { memelab_contract: MEMELAB_CONTRACT };
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
-    params,
-    `id ${sortDir}`,
-    ALL_ROWS_PAGE_SIZE,
-    1,
-    filters,
-    'id, name, contract, icon, thumbnail, scaled, image, animation',
-    ''
-  );
-}
-
 export async function fetchMemesLatest() {
   const sql = `SELECT * FROM 
     ${NFTS_TABLE} LEFT JOIN ${MEMES_EXTENDED_DATA_TABLE} ON ${NFTS_TABLE}.id = ${MEMES_EXTENDED_DATA_TABLE}.id

@@ -1,7 +1,6 @@
 import 'reflect-metadata';
 import fc from 'fast-check';
 import {
-  fetchMemelabLite,
   fetchMemesLite,
   fetchPaginated,
   fetchTDHGlobalHistory
@@ -106,23 +105,17 @@ describe('fetchPaginated pagination inputs', () => {
     }
   );
 
-  it.each([
-    ['fetchMemesLite', fetchMemesLite],
-    ['fetchMemelabLite', fetchMemelabLite]
-  ])(
-    '%s still returns every row in a single page',
-    async (_name, fetchLite) => {
-      useExecutor(3);
+  it('fetchMemesLite still returns every row in a single page', async () => {
+    useExecutor(3);
 
-      const result = await fetchLite('asc');
+    const result = await fetchMemesLite('asc');
 
-      expect(dataSql()).toMatch(
-        new RegExp(`order by id asc LIMIT ${ALL_ROWS_PAGE_SIZE}$`)
-      );
-      expect(result.page).toBe(1);
-      expect(result.next).toBeNull();
-    }
-  );
+    expect(dataSql()).toMatch(
+      new RegExp(`order by id asc LIMIT ${ALL_ROWS_PAGE_SIZE}$`)
+    );
+    expect(result.page).toBe(1);
+    expect(result.next).toBeNull();
+  });
 
   it('stops advertising a next page at the page ceiling', async () => {
     const beforeCeiling = await run(1, MAX_PAGE - 1, MAX_PAGE * 2);
