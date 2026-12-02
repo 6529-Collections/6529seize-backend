@@ -15,6 +15,9 @@ import { ApiRememeNftMetadata } from '../models/ApiRememeNftMetadata';
 import { HttpFile } from '../http/http';
 
 export class ApiValidateRememeResponse {
+    /**
+    * Always true for a successful validation.
+    */
     'valid': boolean;
     'contract': ApiRememeContractMetadata;
     /**
