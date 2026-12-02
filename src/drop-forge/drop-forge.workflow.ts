@@ -23,6 +23,8 @@ import {
   DistributionRow
 } from '@/drop-forge/drop-forge.types';
 import { DISTRIBUTION_TABLE } from '@/constants';
+import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
+import { phaseDistributionAllocations } from '@/api/distributions/api.distributions.service';
 import { sqlExecutor } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
 import { DbPoolName } from '@/db-query.options';
@@ -50,24 +52,63 @@ export function phaseIds(job: DropForgeJobEntity): string[] {
     ? JSON.parse(job.phase_ids)
     : (job.phase_ids ?? []);
 }
-export async function distributionHash(
+async function distributionRows(
   contract: string,
   claim: number,
   ctx: RequestContext
-): Promise<string> {
-  const timer = 'DropForgeWorkflow->distributionHash';
+): Promise<DistributionRow[]> {
+  const timer = 'DropForgeWorkflow->distributionRows';
   ctx.timer?.start(timer);
   try {
-    const rows = await sqlExecutor.execute<DistributionRow>(
+    return await sqlExecutor.execute<DistributionRow>(
       `SELECT phase, wallet, count, count_airdrop, count_allowlist FROM ${DISTRIBUTION_TABLE} WHERE contract = :contract AND card_id = :claim ORDER BY phase, wallet`,
       { contract: contract.toLowerCase(), claim },
       { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
     );
-    return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
   } finally {
     ctx.timer?.stop(timer);
   }
 }
+const automaticAirdropPhases = new Set<string>(
+  DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES
+);
+
+function processMatchesDistribution(
+  job: DropForgeJobEntity,
+  rows: DistributionRow[]
+): boolean {
+  const result = decodeProcessResult(job);
+  const lists = Object.values(result?.lists ?? {});
+  // Older checkpoints without saved phase lists still require the full checksum.
+  if (!lists.length) {
+    const hash = createHash('sha256')
+      .update(JSON.stringify(rows))
+      .digest('hex');
+    return result?.distribution_hash === hash;
+  }
+  const expected = new Map(
+    lists.flatMap((list) =>
+      phaseDistributionAllocations(list.phase, list).map(
+        (row) => [`${row.phase}:${row.wallet}`, row] as const
+      )
+    )
+  );
+  const phaseRows = rows.filter(
+    (row) => !automaticAirdropPhases.has(row.phase)
+  );
+  return (
+    phaseRows.length === expected.size &&
+    phaseRows.every((row) => {
+      const saved = expected.get(`${row.phase}:${row.wallet.toLowerCase()}`);
+      return (
+        saved?.count === row.count &&
+        saved.count_airdrop === row.count_airdrop &&
+        saved.count_allowlist === row.count_allowlist
+      );
+    })
+  );
+}
+
 export async function createProcess(
   job: DropForgeJobEntity,
   ctx: RequestContext,
@@ -96,8 +137,10 @@ export async function createProcess(
           );
         if (
           existing.status === 'COMPLETED' &&
-          decodeProcessResult(existing)?.distribution_hash !==
-            (await distributionHash(job.contract, job.claim_id, txCtx))
+          !processMatchesDistribution(
+            existing,
+            await distributionRows(job.contract, job.claim_id, txCtx)
+          )
         )
           throw new LaunchSafetyError(
             'Distribution changed after processing; reset and process again'
@@ -212,12 +255,18 @@ export async function processStep(
   return {
     ...result,
     continue: false,
-    distribution_hash: await distributionHash(job.contract, job.claim_id, ctx)
+    // Keep the full checksum for older API versions during rollout.
+    distribution_hash: createHash('sha256')
+      .update(
+        JSON.stringify(await distributionRows(job.contract, job.claim_id, ctx))
+      )
+      .digest('hex')
   };
 }
 export async function assertCompletedProcessUnchanged(
   contract: string,
   claim: number,
+  rows: DistributionRow[],
   ctx: RequestContext
 ): Promise<void> {
   const job = await dropForgeJobsRepository.latest(
@@ -226,12 +275,8 @@ export async function assertCompletedProcessUnchanged(
     undefined,
     ctx
   );
-  if (
-    job?.status === 'COMPLETED' &&
-    decodeProcessResult(job)?.distribution_hash !==
-      (await distributionHash(contract, claim, ctx))
-  )
+  if (job?.status === 'COMPLETED' && !processMatchesDistribution(job, rows))
     throw new LaunchSafetyError(
-      'Distribution changed after processing; reset and finalize again before launching'
+      'EMMA phase allocations changed after processing. Reset and finalize them again before launching.'
     );
 }

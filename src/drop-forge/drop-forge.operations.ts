@@ -1,4 +1,7 @@
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
+import { refreshNormalizedAirdrops } from '@/api/distributions/normalized-airdrops';
+import { mintCard } from '@/mint-log/mint-log-parts';
+import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { randomUUID, createHash } from 'node:crypto';
 import {
   launchConfigured,
@@ -65,12 +68,34 @@ export async function readyLaunch(
         throw new LaunchSafetyError(
           'Distribution changed while preparing launch; retry'
         );
-      await assertCompletedProcessUnchanged(config.creator, claim, txCtx);
-      await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
+      await assertCompletedProcessUnchanged(
+        config.creator,
+        claim,
+        currentSource.rows,
+        txCtx
+      );
       if (await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx))
         throw new LaunchSafetyError(
           'Process Public subscriptions before launching'
         );
+      // Older completed jobs can have a stale wallet summary after a Craft save.
+      await refreshNormalizedAirdrops(config.creator, claim, txCtx, (write) =>
+        mintLogRecorder.writeWithin(
+          {
+            kind: 'dist.airdrops',
+            card: mintCard(config.creator, claim),
+            actor: { type: 'service', wallet: null, authority: null },
+            intent: {
+              route: 'Drop Forge Launch airdrop reconciliation',
+              params: {},
+              body: null
+            }
+          },
+          txCtx.connection!,
+          write
+        )
+      );
+      await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
       data.manual_transactions = (
         await evidenceForClaim(config, claim, txCtx)
       ).map((proof) => ({ ...proof, state: 'PENDING' as const }));

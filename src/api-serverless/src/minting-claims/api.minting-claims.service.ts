@@ -8,7 +8,8 @@ import {
 import { upsertAutomaticAirdropsForPhase } from '@/api/distributions/api.distributions.service';
 import { DISTRIBUTION_PHASE_AIRDROP_TEAM } from '@/airdrop-phases';
 import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
-import { DbPoolName } from '@/db-query.options';
+import { DbPoolName, DbQueryOptions } from '@/db-query.options';
+import { RequestContext } from '@/request.context';
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import type { MintingClaimUpdateRequest } from '@/api/generated/models/MintingClaimUpdateRequest';
 import { Logger } from '@/logging';
@@ -441,15 +442,12 @@ async function didConditionalClaimUpdateSucceed(
   contract: string,
   claimId: number,
   expectedAttributes: string | undefined,
-  updates: MintingClaimUpdates
+  updates: MintingClaimUpdates,
+  options: DbQueryOptions
 ): Promise<boolean> {
   if (didUpdate) return true;
 
-  const current = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const current = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (current === null) return false;
   if (current.media_uploading) {
     throw new CustomApiCompliantException(
@@ -479,13 +477,13 @@ export async function patchMintingClaim(
   contract: string,
   claimId: number,
   body: MintingClaimUpdateRequest,
-  isMemesContract: boolean
+  isMemesContract: boolean,
+  ctx: RequestContext = {}
 ): Promise<MintingClaimRow | null> {
-  const existing = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const options = ctx.connection
+    ? { ...CLAIM_PATCH_READ_OPTIONS, wrappedConnection: ctx.connection }
+    : CLAIM_PATCH_READ_OPTIONS;
+  const existing = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (existing === null) return null;
 
   if (existing.media_uploading) {
@@ -506,7 +504,8 @@ export async function patchMintingClaim(
     contract,
     claimId,
     updates,
-    expectedAttributes
+    expectedAttributes,
+    ctx.connection
   );
   if (
     !(await didConditionalClaimUpdateSucceed(
@@ -514,16 +513,13 @@ export async function patchMintingClaim(
       contract,
       claimId,
       expectedAttributes,
-      updates
+      updates,
+      options
     ))
   )
     return null;
 
-  const updated = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const updated = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (updated === null) {
     return null;
   }
@@ -532,16 +528,17 @@ export async function patchMintingClaim(
     logger.info(
       `[MINTING_CLAIM_EDITION_SIZE_CHANGED] [CONTRACT ${contract}] [CLAIM_ID ${claimId}] [PREVIOUS ${existing.edition_size}] [UPDATED ${updated.edition_size}]`
     );
-    await syncReserveTeamAirdrops(claimId, updated.edition_size);
+    await syncReserveTeamAirdrops(claimId, updated.edition_size, ctx);
   }
 
   return updated;
 }
 
-async function fetchReserveTeamWallets(): Promise<string[]> {
+async function fetchReserveTeamWallets(ctx: RequestContext): Promise<string[]> {
   const rows = await sqlExecutor.execute<{ wallet: string }>(
     `SELECT wallet FROM ${TEAM_TABLE} WHERE collection = :collection`,
-    { collection: TEAM_COLLECTION_RESERVE }
+    { collection: TEAM_COLLECTION_RESERVE },
+    { wrappedConnection: ctx.connection }
   );
   return rows
     .map((row) => row.wallet?.trim().toLowerCase())
@@ -550,12 +547,13 @@ async function fetchReserveTeamWallets(): Promise<string[]> {
 
 async function syncReserveTeamAirdrops(
   claimId: number,
-  editionSize: number | null
+  editionSize: number | null,
+  ctx: RequestContext
 ): Promise<void> {
   if (editionSize == null) {
     return;
   }
-  const reserveWallets = await fetchReserveTeamWallets();
+  const reserveWallets = await fetchReserveTeamWallets(ctx);
   if (reserveWallets.length === 0) {
     return;
   }
@@ -571,7 +569,7 @@ async function syncReserveTeamAirdrops(
     claimId,
     DISTRIBUTION_PHASE_AIRDROP_TEAM,
     reserveWallets.map((address) => ({ address, count: reserveCount })),
-    undefined,
+    ctx.connection,
     false
   );
 }

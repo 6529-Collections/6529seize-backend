@@ -1,10 +1,18 @@
 import * as emma from '@/api/subscriptions/api.subscriptions.allowlist';
 import * as preparation from '@/drop-forge/drop-forge.preparation';
-import { processStep } from '@/drop-forge/drop-forge.workflow';
+import {
+  assertCompletedProcessUnchanged,
+  processStep
+} from '@/drop-forge/drop-forge.workflow';
+import { dropForgeJobsRepository } from '@/drop-forge/drop-forge.jobs.repository';
 import { DropForgeJobEntity } from '@/entities/IDropForgeLaunch';
 
 jest.mock('@/api/subscriptions/api.subscriptions.allowlist');
 jest.mock('@/drop-forge/drop-forge.preparation');
+
+jest.mock('@/drop-forge/drop-forge.jobs.repository', () => ({
+  dropForgeJobsRepository: { latest: jest.fn() }
+}));
 
 const job = Object.assign(new DropForgeJobEntity(), {
   contract: 'contract',
@@ -68,3 +76,69 @@ it.each([
     expect(preparation.prepareDistributionPhase).not.toHaveBeenCalled();
   }
 );
+
+describe('checking a completed EMMA distribution at Launch', () => {
+  const wallet = '0x0000000000000000000000000000000000000011';
+  const museum = '0x0000000000000000000000000000000000000022';
+  const phaseRow = {
+    phase: 'Phase 0',
+    wallet,
+    count: 3,
+    count_airdrop: 1,
+    count_allowlist: 2
+  };
+  const reserveRow = {
+    phase: 'Airdrop - Team',
+    wallet: museum,
+    count: 33,
+    count_airdrop: 33,
+    count_allowlist: 0
+  };
+
+  beforeEach(() => {
+    jest.mocked(dropForgeJobsRepository.latest).mockResolvedValue(
+      Object.assign(new DropForgeJobEntity(), {
+        status: 'COMPLETED',
+        result: JSON.stringify({
+          distribution_hash: 'legacy checksum covering every distribution row',
+          lists: Object.fromEntries(
+            ['Phase 0', 'Phase 1', 'Phase 2', 'Public'].map((phase) => [
+              phase,
+              {
+                phase,
+                airdrops: phase === 'Phase 0' ? [{ wallet, amount: 1 }] : [],
+                allowlists: phase === 'Phase 0' ? [{ wallet, amount: 2 }] : []
+              }
+            ])
+          )
+        })
+      })
+    );
+  });
+
+  it('accepts a Museum reserve added after a completed background job', async () => {
+    await expect(
+      assertCompletedProcessUnchanged(
+        'contract',
+        582,
+        [reserveRow, phaseRow],
+        {}
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { ...phaseRow, wallet: museum },
+    { ...phaseRow, count_airdrop: 2, count_allowlist: 1 },
+    { ...phaseRow, count: 4 }
+  ])('rejects a changed EMMA row %#', async (changed) => {
+    await expect(
+      assertCompletedProcessUnchanged(
+        'contract',
+        582,
+        [reserveRow, changed],
+        {}
+      )
+    ).rejects.toThrow('EMMA phase allocations changed');
+  });
+});

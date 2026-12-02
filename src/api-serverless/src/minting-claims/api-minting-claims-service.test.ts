@@ -474,7 +474,8 @@ describe('patchMintingClaim', () => {
           animation_location: null,
           metadata_location: null
         }),
-        existing.attributes
+        existing.attributes,
+        undefined
       );
       expect(context).not.toHaveBeenCalled();
       context.mockResolvedValue(null);
@@ -528,6 +529,7 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       { edition_size: 500 },
+      undefined,
       undefined
     );
     expect(upsertAutomaticAirdropsForPhaseMock).toHaveBeenCalledWith(
@@ -583,7 +585,8 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       expect.any(Object),
-      existing.attributes
+      existing.attributes,
+      undefined
     );
   });
 
@@ -677,7 +680,8 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       expect.objectContaining({ metadata_location: null }),
-      existing.attributes
+      existing.attributes,
+      undefined
     );
   });
 });

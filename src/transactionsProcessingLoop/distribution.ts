@@ -95,7 +95,7 @@ async function processTransaction(
   ];
 
   const distribution: DistributionNormalized[] = await entityManager.query(
-    `SELECT * FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters}`,
+    `SELECT * FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters} FOR UPDATE`,
     filterParams
   );
 
