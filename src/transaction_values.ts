@@ -1,4 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import {
   ACK_DEPLOYER,
   MANIFOLD,
@@ -1744,6 +1745,7 @@ function attributeRowFromSeaportTx(
   let mergedConsiderationCurrencyTotal: bigint =
     chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     // find OrdersMatched logs and parse their orderHashes
@@ -1798,20 +1800,20 @@ function attributeRowFromSeaportTx(
           ) {
             relevant.push(chosen);
           }
-          mergedCurrencySplits = [];
-          mergedOfferNfts = [];
-          mergedConsiderationNfts = [];
-          mergedCurrency = chosen.currency; // keep first seen
-          mergedOfferCurrencyTotal = BigInt(0);
-          mergedConsiderationCurrencyTotal = BigInt(0);
-          for (const ev of relevant) {
-            mergedOfferNfts.push(...ev.offerNfts);
-            mergedConsiderationNfts.push(...ev.considerationNfts);
-            if (!mergedCurrency && ev.currency) mergedCurrency = ev.currency;
-            mergedCurrencySplits.push(...ev.currencySplits);
-            mergedOfferCurrencyTotal += ev.offerCurrencyTotal;
-            mergedConsiderationCurrencyTotal += ev.considerationCurrencyTotal;
-          }
+          const merged = mergeMatchedOrdersForToken({
+            chosen,
+            orders: relevant,
+            isThisToken: (i) =>
+              equalIgnoreCase(i.contract, tok) && i.tokenId === idStr,
+            parties: [edgeFrom, edgeTo]
+          });
+          mergedCurrencySplits = merged.currencySplits;
+          mergedOfferNfts = merged.offerNfts;
+          mergedConsiderationNfts = merged.considerationNfts;
+          mergedCurrency = merged.currency;
+          mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
+          mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+          matchedGroupLeftOutOrders = merged.leftOutOrders;
           // Save group-level counts for fallback decision later
           matchedGroupDistinctTokenCount = siblingsAllDistinctTokens.size;
         }
@@ -1902,8 +1904,11 @@ function attributeRowFromSeaportTx(
         }
       }
       // Only apply buyer-outflow fallback when the matched group effectively involved ONE token total (no sweep/bundle).
+      // Not when the group also paid other rows of this card (other sellers).
       const safeToOverride =
-        matchedGroupDistinctTokenCount === 1 && buyerOut > 0;
+        matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
+        buyerOut > 0;
       if (safeToOverride && buyerOut > groupTotalCurrency) {
         // override groupTotalCurrency with on-chain ERC20 outflow from the buyer (single-token group only)
         groupTotalCurrency = buyerOut;

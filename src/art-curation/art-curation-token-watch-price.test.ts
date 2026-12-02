@@ -163,6 +163,93 @@ describe('getBestEffortArtCurationTransferPrice', () => {
       currency: null
     });
   });
+
+  it('prices one card of a matched bulk buy at its own listing', () => {
+    const otherSeller = '0x6666666666666666666666666666666666666666';
+    const listing1 = `0x${'1'.repeat(64)}`;
+    const listing2 = `0x${'2'.repeat(64)}`;
+    const buyerOrder = `0x${'3'.repeat(64)}`;
+    const native = (amount: string, recipient: string) => ({
+      itemType: 0,
+      token: ethers.ZeroAddress,
+      identifier: BigInt(0),
+      amount: ethers.parseEther(amount),
+      recipient
+    });
+    const card = (tokenId: number) => ({
+      itemType: 2,
+      token: nftContract,
+      identifier: BigInt(tokenId),
+      amount: BigInt(1)
+    });
+    const ordersMatched = SEAPORT_IFACE.encodeEventLog(
+      SEAPORT_IFACE.getEvent('OrdersMatched')!,
+      [[listing1, listing2, buyerOrder]]
+    );
+
+    const price = getBestEffortArtCurationTransferPrice({
+      transaction: { from: buyer, value: ethers.parseEther('0.5') },
+      receipt: {
+        logs: [
+          makeOrderFulfilledLog({
+            orderHash: listing1,
+            offerer: seller,
+            recipient: buyer,
+            offer: [card(1)],
+            consideration: [native('0.1', seller)]
+          }),
+          makeOrderFulfilledLog({
+            orderHash: listing2,
+            offerer: otherSeller,
+            recipient: buyer,
+            offer: [card(2)],
+            consideration: [native('0.4', otherSeller)]
+          }),
+          makeOrderFulfilledLog({
+            orderHash: buyerOrder,
+            offerer: buyer,
+            recipient: buyer,
+            offer: [
+              {
+                itemType: 0,
+                token: ethers.ZeroAddress,
+                identifier: BigInt(0),
+                amount: ethers.parseEther('0.5')
+              }
+            ],
+            consideration: [
+              { ...card(1), recipient: buyer },
+              { ...card(2), recipient: buyer }
+            ]
+          }),
+          {
+            address: '0x00000000000000adc04c56bf30ac9d3c0aaf14dc',
+            topics: ordersMatched.topics,
+            data: ordersMatched.data
+          },
+          makeErc721Transfer({
+            contract: nftContract,
+            from: seller,
+            to: buyer,
+            tokenId: BigInt(1)
+          }),
+          makeErc721Transfer({
+            contract: nftContract,
+            from: otherSeller,
+            to: buyer,
+            tokenId: BigInt(2)
+          })
+        ]
+      },
+      contract: nftContract,
+      tokenId: '1'
+    });
+
+    expect(price).toEqual({
+      amountRaw: ethers.parseEther('0.1').toString(),
+      currency: ethers.ZeroAddress.toLowerCase()
+    });
+  });
 });
 
 function makeErc721Transfer({

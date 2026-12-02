@@ -274,19 +274,13 @@ rows hold no `memes_cards_sets_minus1` / `memes_cards_sets_minus2`, so both
 stay 0 in it, as they always were. The wallet CSV still takes its balance
 columns from the live wallet balances, as before.
 
-`<stage>` is the suffix of the function's `SENTRY_ENVIRONMENT`. On Lambda it
-must be `prod` or `staging`. Otherwise the run fails closed before any claim:
-it alerts, and nothing is paid or uploaded.
-
-The shared Lambda secret must not define `SENTRY_ENVIRONMENT`. `loadSecrets`
-copies every key of it into the environment, so such a key overrides the
-function's own value:
-
-- one not ending in `_prod` / `_staging` makes every run fail closed before
-  any claim;
-- one that does silently selects that stage's markers.
-
-Someone with access to the secret confirms this before a prod deploy.
+`<stage>` is captured from the function's deployed `SENTRY_ENVIRONMENT` at
+module initialization, before `prepEnvironment()` loads runtime secrets.
+The configured suffix must be `prod` or `staging` on Lambda. Otherwise a
+marker operation fails closed before any claim: it alerts, and nothing is
+paid or uploaded. A shared-secret override of telemetry settings cannot
+change this namespace or rescue an invalid deployed stage, including on
+warm invocations. The CSV mirror bucket is still read after bootstrap.
 
 Once the Arweave transaction is signed, and before anything is posted, the
 run logs `[ARWEAVE TX SIGNED] [TX <id>]` and writes the id onto the marker.
@@ -300,6 +294,12 @@ row `full_announce`). A block that a partial write made is skipped. That
 recovery logs `[TDH UPLOAD GUARD] [LOOP START]`, alerts on failure and never
 stops the day's TDH run. After computing, a run skips an export its block
 already has, and logs `[ALREADY UPLOADED] [SKIPPING PAID UPLOAD]`.
+
+On a full run, wallet, consolidated and per-NFT TDH calculations finish
+before the computed day's exports begin. Export failures still propagate to
+the handler and alert, but cannot skip the per-NFT calculation. A run that
+skips the wallet calculation still refreshes per-NFT TDH once. Completion
+announcements continue to wait for the identities sync after a full write.
 
 A run that fails after its claim but before the signed id is on the marker
 (for example a gateway error while fetching the anchor or price, or a failed

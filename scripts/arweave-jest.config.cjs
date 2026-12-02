@@ -1,12 +1,6 @@
 // Recovery, upload integrity and consumer checks require no database or AWS access.
 module.exports = {
-  rootDir: '..',
-  preset: 'ts-jest',
-  testEnvironment: 'node',
-  moduleNameMapper: {
-    '^@/api/(.*)$': '<rootDir>/src/api-serverless/src/$1',
-    '^@/(.*)$': '<rootDir>/src/$1'
-  },
+  ...require('./unit-jest-base.cjs'),
   testMatch: [
     '<rootDir>/src/nextgen/nextgen-metadata.test.ts',
     '<rootDir>/src/api-serverless/src/distributions/distribution-photo-download.test.ts',
@@ -22,6 +16,8 @@ module.exports = {
     '<rootDir>/src/tdhLoop/tdh-upload.test.ts',
     '<rootDir>/src/tdhLoop/tdh-upload-guard.test.ts',
     '<rootDir>/src/tdhLoop/tdh-upload-markers.test.ts',
+    '<rootDir>/src/tdhLoop/tdh-upload-bootstrap.test.ts',
+    '<rootDir>/src/tdhLoop/index.test.ts',
     '<rootDir>/src/decentralized-media/*.test.ts',
     '<rootDir>/src/nft-links/lib/*http*.test.ts',
     '<rootDir>/src/nft-links/nft-preview-*.test.ts',
@@ -38,7 +34,6 @@ module.exports = {
     '<rootDir>/src/http/safe-fetch.test.ts',
     '<rootDir>/src/api-serverless/src/health/health-service.test.ts'
   ],
-  testPathIgnorePatterns: [String.raw`\.db\.test\.ts$`],
   testTimeout: 30000,
   maxWorkers: 2
 };

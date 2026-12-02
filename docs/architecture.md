@@ -370,8 +370,16 @@ the fields, then `api` and its frontend consumer.
 market data, raw metadata, and extended stats when requested and also uses
 the stats table to apply collection filters. Cards awaiting an extended-data
 refresh return null stats when requested. The API serializes dates as Unix
-milliseconds and Meme references as arrays. The three legacy read routes
-remain available. Deploy `api` before its frontend consumer.
+milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
+and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
+retirements.
+
+Clients of the retired `GET /api/lab_extended_data` route can request
+`include_stats=true` on `/api/meme-labs`.
+
+The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
+`GET /api/nfts/gradients` serves the collection and token detail pages with
+per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
 
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
@@ -688,7 +696,7 @@ through `1a-staging` without deploying this service there. See
 | `externalCollectionSnapshottingLoop`     | Snapshot external collection ownership.                                                                                                                             |
 | `externalCollectionLiveTailingLoop`      | Live-tail external collection transfers.                                                                                                                            |
 | `transactionsProcessingLoop`             | Normalize raw transactions into processed state.                                                                                                                    |
-| `tdhLoop`                                | Calculate TDH, publish wallet/consolidated CSVs through bounded Arweave gateway failover with public ArDrive download links, and publish TDH completion.            |
+| `tdhLoop`                                | Calculate wallet, consolidated and per-NFT TDH before guarded Arweave CSV exports; announce completion after identities sync.                                       |
 | `tdhHistoryLoop`                         | Write historical TDH snapshots.                                                                                                                                     |
 | `ownersBalancesLoop`                     | Project owner balance aggregates.                                                                                                                                   |
 | `aggregatedActivityLoop`                 | Calculate activity aggregates.                                                                                                                                      |
@@ -1393,13 +1401,28 @@ wallet, handle or profile id (a network error, a timeout, `not_held`,
 or 504), the lookup is answered from the `identities` table, the rows it
 reads with the flag off, and the response carries
 `X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
-holds only while the mirror is fresh: it saved its state
-(`identity_chain_mirror_state`) within the last five minutes, and its tables
-are of the network the lookups' client last read (not compared before that
-client has read a head). Otherwise the lookup answers 503
-(`IDENTITY_READS_UNAVAILABLE`). The save time also moves when only the
-wallet bindings or the rating events follower saves, so a mirror whose
-identity sync fails run after run can still count as fresh. Handle
+holds only while the mirror is fresh: its identity sync saved a page, or
+ended a run caught up with the feed's head, within the last 30 minutes
+(`identities_synced_at` in `identity_chain_mirror_state`, written with each
+page's place), and its tables are of the network the lookups' client last
+read (not compared before that client has read a head). Otherwise the lookup
+answers 503 (`IDENTITY_READS_UNAVAILABLE`). Only the identity sync sets that
+time: a save of the wallet bindings or the rating events follower doesn't,
+a page that fails moves nothing, a run that stops before the head without
+an error (reads behind the feed, a pin refused, a page of another chain) or
+throws after reaching it counts only the pages it saved, and a relaunch
+clears it. A mark says the identity sync is writing, not that its tables
+have caught up: a mirror working through a backlog marks with every page.
+In normal operation the gap between marks is a few minutes. The window
+covers the delegations loop's worst stacked run, about 24 minutes between
+marks on a healthy mirror (a run whose rating events, re-keying and profile
+site followers take the whole Lambda, followed by a TDH resume and a wallet
+bindings backlog): a 503 on a healthy mirror is worse than a read a little
+stale. A fallback whose read of the mirror's tables fails (a database error,
+say) answers the same 503; its WARN names the error's code (or its class),
+never its message, and is counted apart from the stale mirror's. A
+TypeError, ReferenceError or RangeError there is taken as a bug and goes
+through as before. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other
@@ -1420,10 +1443,10 @@ the five call sites notes the lookup's kind (`login`, `by_wallet`,
 gateway call, no database read. A lookup is a would-send when its kind and
 key weren't seen on the instance since the head was last read (the client
 answers a repeat from its cache while its head is fresh), and counts two for
-a placeholder handle (`id-0x...`). As the client, the counter reads the head
-again on the first lookup after the last read's head TTL has run out: one
-more head read, which `would_send` includes, and every key counts again, as
-the pinned height may have moved. Once a minute each instance logs one line, written by
+a placeholder handle (`id-0x...`). Like the client, the counter counts a
+head read on the first lookup after the last head read's TTL has run out,
+which `would_send` includes, and then counts every key again, as the pinned
+height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```
