@@ -383,7 +383,7 @@ The steps of a run:
    run has no identity world), the identity rebuilder's restore of the
    untaken placeholders' profiles, and the test fixtures' profiles row set
    and its one caller. The records service is one of the world's actors:
-   the mint and publish seeds read it by its wallet and write no profile.
+   the publish seed reads it by its wallet and writes no profile.
    Any other raw write fails the test until it is reviewed and listed;
    writes through the ORM are outside it.
 3. Copy the kept tables aside: EPHEMERAL, PROVIDER, EXEMPT, and, unless
@@ -513,7 +513,15 @@ so an identity run needs a gateway whose chain has an identity import, and
 a files source holding the profile documents. The mirror reads each
 document from the files source under its CID's name (`b` and its base32),
 and checks the bytes against the CID: the gateway's document store is not a
-chain read, so a recording of the chain does not hold it. The identity
+chain read, so a recording of the chain does not hold it. It leaves out a
+document's values 6529.io's API checks refuse (SAFETY checks for every
+document, FORMAT checks too for the statements of documents written after
+the import, which it tells from the import's done height and each Profile
+record's version and height, chain reads both); the media host checks
+among them read `FILE_SERVER_URL`, which no step of a run inherits and no
+manifest sets, so the seed and the rebuilder check alike (the prod CDN);
+`profile-doc-checks.test.ts` pins it.
+The identity
 world is a devnet's, captured in the shared gateway recording beside the
 waves area's world, with a files directory of the import's documents and an
 identity-world.json that gives the world's wallets, principals, network id
@@ -582,10 +590,11 @@ to catch up, 12 for the walk) the rebuilder's timeout is 75 minutes.
 
 As the writer of `identities`, `profiles`, `address_consolidation_keys`
 and `identity_chain_principals`, the rebuilder names the rebuilders that
-read them in its `before`: `holdings.ethereum`, `personal.settings`,
-`subs.legacy-history`, `subs.top-ups`, `waves.chain-mirror` and
-`tdh.chain-days`. An edge to a step not yet in the tree is noted, not
-refused.
+read them in its `before`: `holdings.ethereum`, `subs.legacy-history`,
+`subs.top-ups`, `waves.chain-mirror` and `tdh.chain-days`. An edge to a
+step not yet in the tree is noted, not refused. The personal settings
+rebuilder, which reads them too, is to come from the 6529 chain; its edge
+goes back into this `before` when it lands.
 
 Until the freeze writes the real file and its SHA-256 is pinned
 (`FREEZE_PLACEHOLDERS_SHA256`), the steps read the world's fixture, which

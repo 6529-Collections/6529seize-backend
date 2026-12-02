@@ -24,9 +24,14 @@ const RETIRED_NEXTGEN_GET_ROUTES = [
   '/api/nextgen/tokens/:id/transactions'
 ];
 
+const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
+  '/ratings/received/category-raters';
+
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
   '/api/groups_im_eligible_for',
+  '/api/profile-subclassifications',
+  `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   ...RETIRED_NEXTGEN_GET_ROUTES,
   '/deploy/release-bus/controls',
   '/deploy/release-candidates',
@@ -174,6 +179,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
     baseline: { counts: Record<string, number> };
     routes: ManifestRoute[];
   };
+  const appSource = fs.readFileSync(
+    path.join(repositoryRoot, 'src/api-serverless/src/app.ts'),
+    'utf8'
+  );
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
@@ -181,7 +190,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(13);
+    expect(RETIRED_GET_ROUTES.size).toBe(15);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -189,7 +198,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(275);
+    ).toHaveLength(273);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -205,15 +214,26 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
   });
 
-  it('mounts the Quick Vote router only at the documented waves prefix', () => {
-    const appSource = fs.readFileSync(
-      path.join(repositoryRoot, 'src/api-serverless/src/app.ts'),
-      'utf8'
+  it('excludes the retired category-raters path from the profile REP router', () => {
+    const sourcePath = path.join(
+      repositoryRoot,
+      'src/api-serverless/src/profiles/profile-rep.routes.ts'
     );
+    const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
+    expect(routes).not.toContain(RETIRED_PROFILE_CATEGORY_RATERS_PATH);
+  });
+
+  it('mounts the Quick Vote router only at the documented waves prefix', () => {
     const mounts = appSource.matchAll(
       /\bapiRouter\.use\(\s*['"`]([^'"`]+)['"`],\s*waveQuickVoteRoutes\s*,?\s*\)/g
     );
     expect(Array.from(mounts, ([, prefix]) => prefix)).toEqual(['/waves']);
+  });
+
+  it('keeps the profile subtype lookup retired', () => {
+    expect(appSource).not.toMatch(
+      /['"`]\/(?:api\/)?profile-subclassifications\/?['"`]/
+    );
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

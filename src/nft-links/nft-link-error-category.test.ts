@@ -14,10 +14,15 @@ import {
 } from './nft-link-error-category';
 import { mapNftLinkEntityToApiLink } from './nft-link-api.mapper';
 import type { NftLinkEntity } from '@/entities/INftLink';
+import { FoundationMediaUnavailableError } from '@/nft-links/foundation-media-unavailable';
 
 describe('categorizeNftLinkError', () => {
   it.each([
     [new NftLinkHttpTimeoutError(), 'TIMEOUT'],
+    [
+      new FoundationMediaUnavailableError('FOUNDATION:eth:fixture:1'),
+      'MEDIA_UNAVAILABLE'
+    ],
     [new NftLinkResolutionDeadlineError(), 'TIMEOUT'],
     [new PublicFetchTimeoutError(5000), 'TIMEOUT'],
     [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'TIMEOUT'],

@@ -16,7 +16,7 @@ import { doInDbContext } from '../secrets';
 import * as sentryContext from '../sentry.context';
 import { sqlExecutor } from '../sql-executor';
 import { consolidateTDH } from '../tdhLoop/tdh_consolidation';
-import { uploadTDH } from '../tdhLoop/tdh_upload';
+import { tdhUploadGuard } from '../tdhLoop/tdh-upload-guard';
 
 const logger = Logger.get('POPULATE_HISTORIC_CONSOLIDATED_TDH');
 
@@ -80,15 +80,14 @@ async function populate() {
     logger.info(`[ENTRIES ${consolidatedTdh.length}]`);
 
     if (shouldUpload) {
+      // Through the guard: a block or date that already has its upload, or
+      // a marker, is never paid for again.
       logger.info(`[UPLOADING...]`);
-      const url = await uploadTDH(
+      await tdhUploadGuard.uploadHistoricConsolidated(
         tdhBlock,
         blockTimestamp,
-        consolidatedTdh,
-        true,
-        false
+        consolidatedTdh
       );
-      logger.info(`[UPLOAD URL ${url}]`);
     } else {
       logger.info('SKIPPING UPLOAD');
     }

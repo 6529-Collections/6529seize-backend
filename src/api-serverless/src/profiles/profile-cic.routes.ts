@@ -33,6 +33,7 @@ import { ApiRepDirection } from '../generated/models/ApiRepDirection';
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
 import { ApiCreateProfileCicStatement } from '@/api/generated/models/ApiCreateProfileCicStatement';
+import type { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
@@ -42,7 +43,7 @@ import { enums } from '../../../enums';
 import { RequestContext } from '@/request.context';
 import { profileCicOverviewApiService } from './profile-cic-overview.api.service';
 import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
-import { MAX_CIC_STATEMENT_COMMENT_LENGTH } from '@/cic/cic-statement-validation';
+import { ApiCreateOrUpdateProfileCicStatementSchema } from '@/api/profiles/profile-cic.schemas';
 
 const router = asyncRouter({ mergeParams: true });
 
@@ -407,25 +408,6 @@ const ApiCicContributorsQuerySchema: Joi.ObjectSchema<ApiCicContributorsQueryPar
     page: Joi.number().integer().min(1).optional().default(1),
     page_size: Joi.number().integer().min(1).max(200).optional().default(50)
   });
-
-const ApiCreateOrUpdateProfileCicStatementSchema: Joi.ObjectSchema<ApiCreateProfileCicStatement> =
-  Joi.object({
-    statement_group: Joi.string()
-      .valid(...Object.values(ApiCicStatementGroup))
-      .required(),
-    statement_type: Joi.string().required().min(1).max(250),
-    statement_comment: Joi.string()
-      .max(MAX_CIC_STATEMENT_COMMENT_LENGTH)
-      .allow(null)
-      .optional()
-      .default(null),
-    statement_value: Joi.string().min(1).max(2048).required()
-  });
-
-interface ApiProfileRaterCicState {
-  readonly cic_rating_by_rater: number | null;
-  readonly cic_ratings_left_to_give_by_rater: number | null;
-}
 
 interface ApiCicOverviewQueryParams {
   readonly direction: 'incoming' | 'outgoing';

@@ -25,7 +25,7 @@ const KINDS: readonly IdentityLookupKind[] = [
 /** One line per minute: the counts are of one calendar minute. */
 const WINDOW_MS = 60_000;
 
-/** The (kind, key) pairs kept for one head window; cleared past this. */
+/** The (kind, key) pairs kept for one head's time; cleared past this. */
 export const SHADOW_MAX_KEYS = 10_000;
 
 function emptyCounts(): Record<IdentityLookupKind, number> {
@@ -43,12 +43,15 @@ function emptyCounts(): Record<IdentityLookupKind, number> {
  * flag on or off, counted in memory only: no gateway call, no database
  * read, O(1) a lookup. Each of the five call sites notes (kind, key) on
  * every lookup. A lookup is a would-send when its (kind, key) wasn't seen
- * in the current head window (floor(now / CHAIN_GATEWAY_HEAD_TTL_MS)), as
- * the gateway client answers a repeat within the window from its cache; a
- * placeholder handle (`id-0x...`) counts two (its handle, then its owner).
- * Each head window with any would-send adds one head read, which
- * would_send includes. The keys are cleared when the window moves on, or
- * past SHADOW_MAX_KEYS (counting high after that, never low).
+ * since the head was last read, as the gateway client answers a repeat
+ * from its cache while its head is fresh; a placeholder handle
+ * (`id-0x...`) counts two (its handle, then its owner). As the client, the
+ * shadow reads the head on the first lookup after the last head read's
+ * CHAIN_GATEWAY_HEAD_TTL_MS has run out (a head read, which would_send
+ * includes), and then counts every key again: the pinned height may have
+ * moved, and with it the cache's keys. That can count high (a head that
+ * didn't move), never low. The keys are also cleared past SHADOW_MAX_KEYS
+ * (counting high after that, never low).
  *
  * With no timers (a Lambda instance is frozen between requests), the
  * minute's line is written by the first note, fallback or 503 after the
@@ -71,8 +74,8 @@ export class IdentityReadsShadow {
   private headReads = 0;
   private fallbacks = 0;
   private refused = 0;
-  private headWindow: number | null = null;
-  private headWindowRead = false;
+  /** When the head was last read; null before the first, or once it ran out. */
+  private headAt: number | null = null;
   private readonly seen = new Set<string>();
   private headTtl: number | null = null;
   private failedOnce = false;
@@ -121,11 +124,9 @@ export class IdentityReadsShadow {
     const now = this.now();
     this.roll(now);
     this.counts[kind]++;
-    const ttl = this.ttl();
-    const headWindow = Math.floor(now / ttl);
-    if (headWindow !== this.headWindow) {
-      this.headWindow = headWindow;
-      this.headWindowRead = false;
+    // The head runs out a TTL after it was read, as the gateway client's.
+    if (this.headAt !== null && now - this.headAt >= this.ttl()) {
+      this.headAt = null;
       this.seen.clear();
     }
     const seenKey = `${kind} ${key.toLowerCase()}`;
@@ -134,8 +135,8 @@ export class IdentityReadsShadow {
     this.seen.add(seenKey);
     this.wouldSend +=
       kind === 'by_handle' && isPlaceholderHandle(key.toLowerCase()) ? 2 : 1;
-    if (!this.headWindowRead) {
-      this.headWindowRead = true;
+    if (this.headAt === null) {
+      this.headAt = now;
       this.headReads++;
       this.wouldSend++;
     }

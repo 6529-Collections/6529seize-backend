@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   PROBE_COLLAB_DROP,
   PROBE_MAIN_STAGE_WAVE,
@@ -9,9 +8,7 @@ import {
   PROBE_CALLER,
   PROBE_MEME_IDS,
   PROBE_MEMES_CONTRACT,
-  PROBE_WALLETS,
-  worldActorProfileId,
-  worldActorWallet
+  PROBE_WALLETS
 } from '@/rebuild/manifests/probe-fixture';
 
 /**
@@ -27,42 +24,24 @@ const saveTeamFromFile = (id: string): RebuildStep => ({
 });
 
 /**
- * The records service of a rebuild run, as every manifest that sets these
- * flags sets it (the run refuses two different values for one flag): the
- * world's records-service actor, which the identity seed writes; the
- * records wave the mint rebuild reads the record log's heads from; and a
- * provider key made only for the rebuild check, derived from a public
- * label.
+ * The minting data: distributions, claims, merkle trees, NextGen
+ * allowlists, collaborations, rememes and royalty uploads, and the
+ * distribution loop's cursor, which goes with distribution_normalized's
+ * minted counts. They stay MySQL-owned until the 6529 chain carries
+ * minting data; mint.chain, planned, will rebuild them from it. The two
+ * upload tables, royalties_upload and uploads_rememes, are receipts of
+ * 6529.io's Arweave uploads: the chain's types decide whether they come
+ * back from the chain or from the published files. (The mint log's own
+ * heads, mint_log_head and mint_log_card_heads, are EXEMPT: the log is off
+ * in production.)
  */
-const FIXTURE_RECORDS_FLAGS = {
-  SIGNED_RECORDS_PROVIDER_KEYS: JSON.stringify([
-    {
-      id: 'rebuild-fixture',
-      private_key: `0x${createHash('sha256')
-        .update('6529 rebuild check: fixture provider key, never a real one')
-        .digest('hex')}`
-    }
-  ]),
-  SIGNED_RECORDS_WAVE_ID: '00000000-0000-4000-8000-0000000000e1',
-  SIGNED_RECORDS_SERVICE_PROFILE_ID: worldActorProfileId('records-service'),
-  SIGNED_RECORDS_SERVICE_WALLET: worldActorWallet('records-service')
-};
-
-/**
- * The mint log's tables: what the rebuild writes whole
- * (mintRebuiltTables in src/mint-log/mint-log-rebuild.run.ts), and the
- * distribution loop's cursor, which it sets to the block it counted minted
- * counts up to.
- */
-const MINT_LOG_TABLES = [
+const MINTING_TABLES = [
   'distribution',
   'distribution_normalized',
   'distribution_photo',
   'meme_card_drop_mappings',
   'meme_collaboration_invitations',
   'meme_collaborations',
-  'mint_log_card_heads',
-  'mint_log_head',
   'minting_claim_actions',
   'minting_claims',
   'minting_merkle_proofs',
@@ -79,14 +58,11 @@ const MINT_LOG_TABLES = [
 
 /**
  * The rows the mint probes read, reached as production reaches them
- * (src/mint-log/mint-log-rebuild.seed.ts): card 1, a rememe and a royalties
- * upload before the log; the genesis (files in the run's seed files, entries
- * in the record log); logged writes through the minting writers with the
- * area's flags on (card 1's photos and a claim action, card 2, a rememe, an
- * upload of each kind, NextGen collections 1 and 2, a Main Stage
- * collaboration); the record log closed into a segment in the records wave;
- * then mint stats, on the chain's clock, and the minted counts from the NFT
- * and transactions loops.
+ * (src/mint-log/mint-log-rebuild.seed.ts): through the minting writers with
+ * the mint log off, as in production (card 1, its photos and claim
+ * actions, card 2, rememes, an upload of each kind, NextGen collections 1
+ * and 2, a Main Stage collaboration); then mint stats, on the chain's
+ * clock, and the minted counts from the NFT and transactions loops.
  */
 const MINT_PROBES_SEED: RebuildStep = {
   id: 'mint.probes.seed',
@@ -95,13 +71,9 @@ const MINT_PROBES_SEED: RebuildStep = {
     exportName: 'seedMintProbes'
   },
   writes: [
-    ...MINT_LOG_TABLES,
+    ...MINTING_TABLES,
     'memes_mint_stats',
-    'signed_record_log_entries',
-    'signed_record_log_segments',
-    // The records wave when it is missing (the records service itself is
-    // the world's actor, read by wallet); the Main Stage wave, the
-    // collaboration's artwork and the records wave's head drops, with what
+    // The Main Stage wave and the collaboration's artwork, with what
     // creating them writes (follows, the creator's group, the drop metrics;
     // not the subscriber count a follow adds); and the collaboration's
     // notifications.
@@ -114,54 +86,46 @@ const MINT_PROBES_SEED: RebuildStep = {
     'wave_group_notification_subscriptions',
     'identity_notifications'
   ],
-  // The mint log's capture reads the legacy final rows' phases, and for a
-  // memes card the subscriptions switch and, after the switch, the identity
-  // final rows' phases.
   reads: [
     'nfts',
     'transactions',
     'subscriptions_redeemed',
     'drops_metadatas',
     'subscriptions_nfts_final',
+    // The phase split's phaseTargets() reads the subscriptions switch on
+    // every call and, after the switch, the identity final rows.
     'subscriptions_id_state',
     'subscriptions_id_nfts_final'
   ],
   // The holdings fixture's mints first: the mint stats and the minted
   // counts count them. And the world's actors, proven held: the seed reads
-  // the probes by their fixed ids and the records service by wallet.
+  // the probes by their fixed ids.
   after: ['holdings.seed', 'identity.actors-check'],
-  sources: ['files', 'ethereum'],
+  sources: ['ethereum'],
   timeoutMinutes: 10
 };
 
 /**
- * The mint log's rebuild from empty: the genesis files, then every mint
- * entry of the record log in order, read from the records wave's head drops
- * and the segment files; then the minted counts and the loop's cursor from
- * the transactions (src/mint-log/mint-log-rebuild-check.steps.ts).
+ * The minting data's rebuild from the 6529 chain, to come: minting data moves
+ * to the chain itself, and until the chain carries it these tables stay
+ * MySQL-owned (no interim mint log; the mint-log module stays deployed
+ * with its flags off). Planned: its module comes with the chain's minting
+ * types, so a run keeps the tables and a final run fails on the step.
  */
-const MINT_LOG_REBUILD: RebuildStep = {
-  id: 'mint.log',
+const MINT_CHAIN_REBUILD: RebuildStep = {
+  id: 'mint.chain',
   run: {
-    module: 'src/mint-log/mint-log-rebuild-check.steps',
-    exportName: 'rebuildMintLogInCheck'
+    module: 'src/mint-chain/mint-chain.rebuild',
+    exportName: 'rebuildMintFromChain'
   },
-  writes: MINT_LOG_TABLES,
-  reads: [
-    // The records wave: the head drops the records service posted.
-    'drops',
-    'drops_parts',
-    // Minted counts after the cursor block, card names and mint dates.
-    'transactions',
-    'nfts',
-    'nfts_meme_lab',
-    // A card's state includes its subscription phases; the seed writes none.
-    'subscriptions_nfts_final'
-  ],
-  // The transactions and NFTs it reads are the holdings rebuild's.
+  writes: MINTING_TABLES,
+  // The minted counts and their cursor come from the transactions, card
+  // names and mint dates from the NFT index: the holdings rebuild's.
+  reads: ['transactions', 'nfts', 'nfts_meme_lab'],
   after: ['holdings.ethereum'],
-  sources: ['files'],
-  timeoutMinutes: 30
+  sources: ['gateway'],
+  timeoutMinutes: 30,
+  origin: 'planned'
 };
 
 /**
@@ -196,11 +160,12 @@ const MINT_STATS_REBUILD: RebuildStep = {
     'minting_claims',
     'drops_metadatas'
   ],
-  // The NFTs and transactions are the holdings rebuild's, the claims the
-  // mint log's. The redeemed subscriptions (subs) and the drop metadata
-  // (waves) have no rebuilder yet; the registry asks for theirs here once
-  // they do.
-  after: ['holdings.ethereum', 'mint.log'],
+  // The NFTs and transactions are the holdings rebuild's. The claims are
+  // kept (mint.chain is planned), so this proves the arithmetic over kept
+  // claims, not the claims. The redeemed subscriptions (subs) and the drop
+  // metadata (waves) have no rebuilder yet; the registry asks for theirs
+  // here once they do.
+  after: ['holdings.ethereum'],
   sources: ['ethereum'],
   timeoutMinutes: 10
 };
@@ -302,7 +267,7 @@ const PROBES: Probe[] = [
       {
         path: '$.data[*].updated_at',
         reason:
-          'Moves with every provider refresh, which is not logged; a rebuilt row takes the time of the rebuild.'
+          'Moves with every provider refresh, which the chain does not carry.'
       }
     ]
   },
@@ -381,17 +346,16 @@ const NO_MAIN_STAGE_WINNER =
  */
 export const mintManifest: AreaManifest = {
   area: 'mint',
-  // The mint area's flags for its new path. MAIN_STAGE_DECISION_IDS waits for
-  // the chain's decision ids.
+  // The mint area's flags. As in production, the mint log is off (no
+  // FEATURE_MINT_LOG_*) and so is FEATURE_REMEMES_KEEP_ADDED.
+  // MAIN_STAGE_DECISION_IDS waits for the chain's decision ids.
   flags: {
-    ...FIXTURE_RECORDS_FLAGS,
     // The seed's Main Stage wave, where collaborations are invited.
     MAIN_STAGE_WAVE_ID: PROBE_MAIN_STAGE_WAVE,
-    FEATURE_MINT_LOG_SHADOW: 'true',
-    FEATURE_MINT_LOG_PRIMARY: 'true',
-    FEATURE_MINT_LOG_REPLAY_CHECK: 'true',
+    // These two change nothing in the check: the first is read only by the
+    // NextGen allowlist upload route (the seed calls persistAllowlist), the
+    // second only by the team loop's handler (the team steps call saveTeam).
     FEATURE_NEXTGEN_ALLOWLIST_SIGNED_FILE: 'true',
-    FEATURE_REMEMES_KEEP_ADDED: 'true',
     FEATURE_MINT_HAND_LISTS: 'true',
     // Not a behaviour flag: the claims and distribution routes answer only
     // their admins, so the probe caller is one in the check's API.
@@ -400,12 +364,17 @@ export const mintManifest: AreaManifest = {
   },
   tables: {
     distribution: { class: 'INDEX' },
+    distribution_github_publications: {
+      class: 'EXEMPT',
+      why: 'Successful GitHub publishes retain the ordered photo-list hash in MySQL backups. The published PDF does not contain that list.'
+    },
     distribution_normalized: { class: 'INDEX' },
     distribution_photo: { class: 'INDEX' },
     minting_merkle_proofs: { class: 'INDEX' },
     minting_merkle_roots: { class: 'INDEX' },
     // The distribution loop's cursor. Not ephemeral: lost, the loop would
-    // add every mint to the minted counts again. The rebuild sets it.
+    // add every mint to the minted counts again. mint.chain will set it
+    // when it lands; until then it is kept.
     transactions_processed_distribution_blocks: {
       class: 'INDEX',
       volatileColumns: [
@@ -482,7 +451,8 @@ export const mintManifest: AreaManifest = {
       volatileColumns: [
         {
           column: 'updated_at',
-          reason: 'Moves with every provider refresh, which is not logged.'
+          reason:
+            'Moves with every provider refresh, which the chain does not carry.'
         },
         {
           column: 's3_image_original',
@@ -519,29 +489,22 @@ export const mintManifest: AreaManifest = {
       ]
     },
     uploads_rememes: { class: 'INDEX' },
+    // The mint log's own heads. The log is off in production (no
+    // FEATURE_MINT_LOG_* flag), so nothing writes them; RETIRED if the
+    // mint-log module is removed.
     mint_log_head: {
-      class: 'INDEX',
-      volatileColumns: [
-        {
-          column: 'updated_at',
-          reason: 'Set when the rebuild writes the head.'
-        }
-      ]
+      class: 'EXEMPT',
+      why: "The mint log's sequence heads; the mint log is off in production and its module stays deployed with its flags off, so no write reaches this table; kept by the database's backups, not by the rebuild"
     },
     mint_log_card_heads: {
-      class: 'INDEX',
-      volatileColumns: [
-        {
-          column: 'updated_at',
-          reason: 'Set when the rebuild writes the head.'
-        }
-      ]
+      class: 'EXEMPT',
+      why: "Each collaboration's mint log sequence head; the mint log is off in production and its module stays deployed with its flags off, so no write reaches this table; kept by the database's backups, not by the rebuild"
     }
   },
   seeds: [saveTeamFromFile('mint.team.seed'), MINT_PROBES_SEED],
   rebuilders: [
     saveTeamFromFile('mint.team'),
-    MINT_LOG_REBUILD,
+    MINT_CHAIN_REBUILD,
     MINT_STATS_REBUILD,
     MINT_ANNOUNCEMENTS_REBUILD
   ],
@@ -564,19 +527,9 @@ export const mintManifest: AreaManifest = {
           'No GET route reads it; minting claims read it when an admin sets an edition size.'
       },
       {
-        target: 'mint_log_head',
-        reason:
-          "No GET route reads it: the mint log's sequence heads; its rows are compared."
-      },
-      {
-        target: 'mint_log_card_heads',
-        reason:
-          "No GET route reads it: each collaboration's sequence head; its rows are compared."
-      },
-      {
         target: 'transactions_processed_distribution_blocks',
         reason:
-          "No GET route reads it: the distribution loop's cursor; its rows are compared."
+          "No GET route reads it: the distribution loop's cursor, kept with distribution_normalized's minted counts until mint.chain rebuilds both."
       }
     ]
   }

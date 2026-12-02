@@ -9,7 +9,10 @@ plugins:
 provider:
   name: aws
   runtime: nodejs22.x
-  memorySize: 2048
+  # 8192 MB: large mint videos (226 MB for Meme #579) upload to Arweave in
+  # chunks; Lambda gives CPU and network in proportion to memory. Raised by
+  # hand during the 2026-11-25 upload failures and kept here so deploys keep it.
+  memorySize: 8192
   timeout: 900
   architecture: arm64
   logRetentionInDays: 60

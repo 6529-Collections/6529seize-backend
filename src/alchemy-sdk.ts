@@ -57,6 +57,20 @@ export type AssetTransfersResponse = {
 
 export type Nft = Record<string, any>;
 export type NftContract = Record<string, any>;
+/**
+ * Per-call options. Aborting `signal` cancels the active attempt and any
+ * pending retry wait, including one stretched by a Retry-After header.
+ */
+export type AlchemyRequestOptions = {
+  signal?: AbortSignal;
+};
+/** Body options of a batch metadata call. */
+export type NftMetadataBatchOptions = {
+  /** Ask the provider to fetch every token's metadata again. */
+  refreshCache?: boolean;
+  /** How long the provider waits for each token's metadata host. */
+  tokenUriTimeoutInMs?: number;
+};
 type AlchemyConfig = {
   network?: Network;
   apiKey?: string;
@@ -180,6 +194,10 @@ type JsonRpcEnvelope<T> = {
  * axios-retry helpers.
  */
 function isRetryableAlchemyError(error: AxiosError): boolean {
+  // A cancelled request is never retried.
+  if (error.code === 'ERR_CANCELED') {
+    return false;
+  }
   const status = error.response?.status ?? 0;
   return (
     axiosRetry.isNetworkError(error) ||
@@ -268,7 +286,8 @@ async function getNftRest<T>(
   network: Network,
   apiKey: string,
   path: string,
-  params: Record<string, unknown> = {}
+  params: Record<string, unknown> = {},
+  { signal }: AlchemyRequestOptions = {}
 ): Promise<T> {
   try {
     const response = await http.get<T>(
@@ -277,7 +296,8 @@ async function getNftRest<T>(
         params: toNftQueryParams(params),
         paramsSerializer: {
           serialize: serializeNftQueryParams
-        }
+        },
+        ...(signal ? { signal } : {})
       }
     );
     return response.data;
@@ -291,13 +311,17 @@ async function postNftRest<T>(
   network: Network,
   apiKey: string,
   path: string,
-  body: unknown
+  body: unknown,
+  { signal }: AlchemyRequestOptions = {}
 ): Promise<T> {
   try {
     const response = await http.post<T>(
       `${getNftApiBaseUrl(network, apiKey)}/${path}`,
       body,
-      { headers: { 'Content-Type': 'application/json' } }
+      {
+        headers: { 'Content-Type': 'application/json' },
+        ...(signal ? { signal } : {})
+      }
     );
     return response.data;
   } catch (e) {
@@ -355,7 +379,8 @@ class AlchemyNftClient {
   async getNftMetadata(
     contractAddress: string,
     tokenId: string,
-    options?: Record<string, unknown>
+    options?: Record<string, unknown>,
+    request?: AlchemyRequestOptions
   ): Promise<Nft> {
     return await getNftRest<Nft>(
       this.http,
@@ -366,42 +391,56 @@ class AlchemyNftClient {
         contractAddress,
         tokenId,
         ...options
-      }
+      },
+      request
     );
   }
 
-  async getContractMetadata(contractAddress: string): Promise<NftContract> {
+  async getContractMetadata(
+    contractAddress: string,
+    request?: AlchemyRequestOptions
+  ): Promise<NftContract> {
     return await getNftRest<NftContract>(
       this.http,
       this.network,
       this.apiKey,
       'getContractMetadata',
-      { contractAddress }
+      { contractAddress },
+      request
     );
   }
 
   async getNftsForOwner(
     owner: string,
-    options?: Record<string, unknown>
+    options?: Record<string, unknown>,
+    request?: AlchemyRequestOptions
   ): Promise<Record<string, any>> {
     return await getNftRest<Record<string, any>>(
       this.http,
       this.network,
       this.apiKey,
       'getNFTsForOwner',
-      { owner, ...options }
+      { owner, ...options },
+      request
     );
   }
 
+  /**
+   * Up to 100 tokens per call (the provider's limit). Results are matched
+   * to tokens by contract and token id, not by position.
+   */
   async getNftMetadataBatch(
-    tokens: { contractAddress: string; tokenId: string }[]
+    tokens: { contractAddress: string; tokenId: string }[],
+    request?: AlchemyRequestOptions,
+    options?: NftMetadataBatchOptions
   ): Promise<{ nfts: Nft[] }> {
     return await postNftRest<{ nfts: Nft[] }>(
       this.http,
       this.network,
       this.apiKey,
       'getNFTMetadataBatch',
-      { tokens }
+      { tokens, ...toNftQueryParams({ ...options }) },
+      request
     );
   }
 }

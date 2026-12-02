@@ -62,7 +62,10 @@ export { covers, isInactive };
 import { toDelegationRow } from './delegation-rows';
 import {
   decodeProfileDoc,
+  isImportedProfileDoc,
+  strictInteger,
   ProfileDocFields,
+  ProfileDocTally,
   toProfileDocFields
 } from './profile-doc';
 
@@ -229,6 +232,11 @@ export interface MirrorRunReport {
   /** Where the wallet bindings stopped: the next feed height they read. */
   bindingsNextHeight: number | null;
   docProblems: string[];
+  /**
+   * Bios left out for being longer than their column (16,000 characters),
+   * each also named in `docProblems` and logged.
+   */
+  biosTooLong: number;
   nextHeight: number | null;
   /** Levels of mapped identities a level sweep gave to write. */
   levelsSwept: number;
@@ -462,6 +470,14 @@ export class IdentityChainMirror {
   private seenTdhDay: number | null = null;
   /** The lowest chain height that day was seen at in this run. */
   private seenTdhDayHeight: number | null = null;
+  /**
+   * The identity import's done height, read at the start of each run: which
+   * profile documents are the import's (`isImportedProfileDoc`). Null when
+   * the gateway leaves it out: documents are then not applied that run.
+   */
+  private importDone: number | null = null;
+  /** Whether this run has already reported documents held back. */
+  private docsHeldBack = false;
   /** When the current pin was taken. */
   private pinnedAt = 0;
   /**
@@ -540,6 +556,7 @@ export class IdentityChainMirror {
       feedBlocks: 0,
       skippedTooManyWallets: [],
       docProblems: [],
+      biosTooLong: 0,
       levelsSwept: 0,
       levelSweepDay: null,
       deferred: 0,
@@ -641,6 +658,10 @@ export class IdentityChainMirror {
       report.skipped = 'import_not_complete';
       return;
     }
+    // Only a whole height counts: anything else (text, "", a negative
+    // number or a float) is unknown, and documents are held back.
+    this.importDone = strictInteger(importState.doneHeight);
+    this.docsHeldBack = false;
     this.ids.setImportHeights(
       numberOrNull(importState.startHeight),
       numberOrNull(importState.doneHeight)
@@ -1827,12 +1848,33 @@ export class IdentityChainMirror {
     return this.identities.get(key) ?? null;
   }
 
+  /**
+   * The identity's profile document, checked; null: it has none; undefined:
+   * leave the profile columns and statements as they are (the document
+   * can't be read, or can't be classed this run).
+   */
   private async docOf(
     identity: ChainIdentity,
     report: MirrorRunReport
   ): Promise<ProfileDocFields | null | undefined> {
     const cid = identity.profile?.docCid;
     if (!cid) return null;
+    if (this.importDone === null) {
+      // Which checks a document gets depends on the import's done height.
+      // Without it no document is applied: the rows stay as they are, and
+      // the identity's next feed change or the next full sync applies them
+      // (one that runs meanwhile still counts: up to about 12 hours).
+      if (!this.docsHeldBack) {
+        this.docsHeldBack = true;
+        logger.error(
+          `[PROFILE DOCUMENTS NOT APPLIED] [THE IMPORT'S DONE HEIGHT IS UNKNOWN]`
+        );
+        report.docProblems.push(
+          "profile documents not applied this run: the import's done height is unknown"
+        );
+      }
+      return undefined;
+    }
     try {
       const bytes = await this.gateway.getProfileDoc(cid);
       if (!bytes) {
@@ -1842,7 +1884,19 @@ export class IdentityChainMirror {
         return undefined;
       }
       const problems: string[] = [];
-      const fields = toProfileDocFields(decodeProfileDoc(bytes), problems);
+      const tally: ProfileDocTally = { biosTooLong: 0 };
+      const fields = toProfileDocFields(
+        decodeProfileDoc(bytes),
+        problems,
+        { imported: isImportedProfileDoc(identity, this.importDone) },
+        tally
+      );
+      if (tally.biosTooLong) {
+        report.biosTooLong += tally.biosTooLong;
+        logger.warn(
+          `[PROFILE BIO LEFT OUT] [${identity.principalId}] [${tally.biosTooLong} OVER 16000 CHARACTERS]`
+        );
+      }
       problems.forEach((it) =>
         report.docProblems.push(`${identity.principalId}: ${it}`)
       );

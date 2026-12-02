@@ -741,10 +741,10 @@ const REBUILDER: RebuildStep = {
   // The rebuilders that read the tables it writes (identities, profiles,
   // address_consolidation_keys, identity_chain_principals), declared here
   // as the writer, by the registry's convention. Those not yet in the tree
-  // are noted, not refused.
+  // are noted, not refused. The personal settings rebuilder reads them too;
+  // it is to come from the 6529 chain, and its edge comes back here then.
   before: [
     'holdings.ethereum',
-    'personal.settings',
     'subs.legacy-history',
     'subs.top-ups',
     'waves.chain-mirror',

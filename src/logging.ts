@@ -11,6 +11,7 @@ import {
   OperationalDiagnostic,
   operationalError
 } from './operational-errors';
+import { redactProviderSecrets } from './provider-secret-redaction';
 
 const { combine, timestamp, printf, errors, splat } = format;
 
@@ -46,9 +47,12 @@ const messageFormat = (loggerName: string) =>
           .join(' ')
       : '';
 
-    return `[${info.timestamp}] [${requestId}] [${jwtSub}] [${info.level}] [${loggerName}] : ${info.message}${extrasStr}${
-      info.stack ? '\n' + info.stack : ''
-    }`;
+    // RPC client errors carry the full provider URL, credentials included.
+    return redactProviderSecrets(
+      `[${info.timestamp}] [${requestId}] [${jwtSub}] [${info.level}] [${loggerName}] : ${info.message}${extrasStr}${
+        info.stack ? '\n' + info.stack : ''
+      }`
+    );
   });
 
 function getWinstonInstance(name: string): WinstonLogger {

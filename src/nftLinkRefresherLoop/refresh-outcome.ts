@@ -10,6 +10,7 @@ import {
 } from '@/nft-links/nft-link-page-retry';
 import { HttpError, NftLinkHttpTimeoutError } from '@/nft-links/lib/http';
 import { NftLinkResolutionDeadlineError } from '@/nft-links/resolution-budget';
+import { isFoundationMediaUnavailable } from '@/nft-links/foundation-media-unavailable';
 
 const logger = Logger.get('NFT_REFRESH_OUTCOME');
 const counters = [
@@ -21,7 +22,8 @@ const counters = [
   'PreviouslyWorkingUnavailable'
 ] as const;
 
-function missingPage(error: unknown, canonical: CanonicalLink): boolean {
+function unavailableMedia(error: unknown, canonical: CanonicalLink): boolean {
+  if (isFoundationMediaUnavailable(error, canonical)) return true;
   return (
     ['TRANSIENT', 'MANIFOLD'].includes(canonical.platform) &&
     error instanceof RequiredNftPageNotFoundError &&
@@ -73,7 +75,7 @@ function refreshEnvironment(): 'prod' | 'staging' | undefined {
 export const nftRefreshObserver: NftRefreshObserver = {
   isExpectedFailure: (error, canonical) =>
     refreshEnvironment() !== undefined &&
-    (missingPage(error, canonical) || expectedFetchFailure(error)),
+    (unavailableMedia(error, canonical) || expectedFetchFailure(error)),
   completed(canonical, entity, result) {
     const environment = refreshEnvironment();
     if (!environment) {
@@ -84,7 +86,7 @@ export const nftRefreshObserver: NftRefreshObserver = {
       return;
     }
     const error = result.success ? undefined : result.error;
-    const unavailable = missingPage(error, canonical);
+    const unavailable = unavailableMedia(error, canonical);
     const success = result.success;
     const firstUnavailable = unavailable && entity.failed_since == null;
     let outcome = 'unexpected_failure';

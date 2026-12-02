@@ -35,7 +35,7 @@ import { findNftTDH } from './nft_tdh';
 import { updateTDH } from './tdh';
 import { consolidateAndPersistTDH } from './tdh_consolidation';
 import { identityTdhSyncStateDb } from '../identity-tdh-sync-state.db';
-import { uploadTDH } from './tdh_upload';
+import { tdhUploadGuard } from './tdh-upload-guard';
 
 const logger = Logger.get('TDH_LOOP');
 const ALERT_TITLE = 'TDH Loop';
@@ -136,6 +136,9 @@ async function recordMetrics() {
 /** True when this run computed and wrote today's TDH. */
 async function tdh(force?: boolean): Promise<boolean> {
   const lastTDHCalc = Time.latestUtcMidnight().toDate();
+  // An export the newest committed day still lacks, before a recompute
+  // could replace its rows; never one it already has.
+  await tdhUploadGuard.uploadMissingForLatestBlock();
 
   const lastTdhDB = await fetchLatestTDHBDate();
   const lastTdhFromNow = lastTdhDB.timestamp.diffFromNow();
@@ -148,8 +151,12 @@ async function tdh(force?: boolean): Promise<boolean> {
       { mode: 'FULL' }
     );
     await recordMetrics();
-    await uploadTDH(block, blockTimestamp, tdh, false, true);
-    await uploadTDH(block, blockTimestamp, consolidatedTdh, true, true);
+    await tdhUploadGuard.uploadComputed(
+      block,
+      blockTimestamp,
+      tdh,
+      consolidatedTdh
+    );
     return true;
   } else {
     logger.info(

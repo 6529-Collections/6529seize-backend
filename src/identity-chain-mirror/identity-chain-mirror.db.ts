@@ -726,14 +726,22 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     return result;
   }
 
+  /**
+   * The principal a profile id is mapped to; null when none. A caller that
+   * must see a mapping made a moment ago asks the writer (`forcePool:
+   * DbPoolName.WRITE`), as with profileIdOfPrincipal.
+   */
   async principalOfProfile(
     profileId: string,
-    conn?: Conn
+    conn?: Conn,
+    options: { forcePool?: DbPoolName } = {}
   ): Promise<string | null> {
     const row = await this.db.oneOrNull<{ principal_id: string }>(
       `select principal_id from ${IDENTITY_CHAIN_PRINCIPALS_TABLE} where profile_id = :profileId`,
       { profileId },
-      conn ? { wrappedConnection: conn } : undefined
+      conn
+        ? { wrappedConnection: conn }
+        : options.forcePool && { forcePool: options.forcePool }
     );
     return row?.principal_id ?? null;
   }

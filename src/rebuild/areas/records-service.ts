@@ -5,7 +5,7 @@ import { profileIdByWallet } from '@/rebuild/run/probe-fixture.steps';
  * actor, which the identity seed writes (from the chain, or as plain rows
  * without an identity import): read by its wallet, it must be the profile
  * the records flags name. No seed writes its identity, keys or profile;
- * the seeds that need it (publish's, mint's) call this first.
+ * the seed that needs it (publish's) calls this first.
  */
 export async function assertRecordsServiceActor(
   profileId: string,

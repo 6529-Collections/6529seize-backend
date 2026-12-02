@@ -7,9 +7,19 @@ import {
   fetchDistributionsByPhase,
   PhaseDistributionData
 } from '@/api/distributions/api.distributions.db';
+import {
+  hashDistributionPhotos,
+  type GitHubDistributionPublication,
+  reserveGitHubPublicationRevision,
+  saveGitHubDistributionPublication
+} from '@/api/distributions/github-distribution-publication.db';
 import { env } from '@/env';
-import { BadRequestException } from '@/exceptions';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { Logger } from '@/logging';
+import {
+  downloadDistributionPhoto,
+  embedDistributionPhoto
+} from '@/api/distributions/distribution-photo-download';
 
 interface PhotoUpload {
   fileName: string;
@@ -31,6 +41,7 @@ interface GitHubFileInfo {
 }
 
 const API_BASE = 'https://api.github.com/repos';
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export class GitHubDistributionService {
   private readonly logger = Logger.get(this.constructor.name);
@@ -56,12 +67,8 @@ export class GitHubDistributionService {
   ): Promise<Buffer> {
     const doc = await PDFDocument.create();
     for (const img of images) {
-      const ext = img.fileName.replace(/^.*\./, '').toLowerCase();
-      const isPng = ext === 'png';
       const bytes = new Uint8Array(img.content);
-      const embed = isPng
-        ? await doc.embedPng(bytes)
-        : await doc.embedJpg(bytes);
+      const embed = await embedDistributionPhoto(doc, bytes);
       const width = embed.width;
       const height = embed.height;
       const page = doc.addPage([width, height]);
@@ -176,19 +183,7 @@ export class GitHubDistributionService {
       const fileName = `card${cardId}_${i + 1}.${extension}`;
 
       this.logger.info(`Fetching photo ${i + 1}/${photos.length}: ${photoUrl}`);
-      const photoResp = await fetch(photoUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (compatible; 6529DistributionBot/1.0; +https://6529.io)',
-          Accept: 'image/*,*/*;q=0.8'
-        }
-      });
-      if (!photoResp.ok) {
-        throw new BadRequestException(
-          `Failed to fetch photo from ${photoUrl}: ${photoResp.status} ${photoResp.statusText}`
-        );
-      }
-      const buffer = Buffer.from(await photoResp.arrayBuffer());
+      const buffer = await downloadDistributionPhoto(photoUrl);
       photoBuffers.push({ fileName, content: buffer });
     }
 
@@ -209,7 +204,9 @@ export class GitHubDistributionService {
       `Uploading to GitHub for card${cardId} (will replace existing folder)...`
     );
     const { uploadedFiles, deletedFiles } = await this.uploadDistributionFiles(
+      contract,
       cardId,
+      hashDistributionPhotos(photos),
       photoFilesForUpload,
       airdropFinalCsv,
       phaseCsvFiles
@@ -251,6 +248,7 @@ export class GitHubDistributionService {
         : {};
     const init: NodeFetchRequestInit = {
       ...options,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github.v3+json',
@@ -261,8 +259,10 @@ export class GitHubDistributionService {
     return fetch(`${API_BASE}/${this.owner}/${this.repo}${path}`, init);
   }
 
-  async uploadDistributionFiles(
+  private async uploadDistributionFiles(
+    contract: string,
     cardId: number,
+    photosHash: string,
     photos: PhotoUpload[],
     airdropFinalCsv: string,
     phaseCsvFiles: PhaseCsvFiles[]
@@ -397,21 +397,57 @@ export class GitHubDistributionService {
     }
     const newCommitData = (await newCommitResp.json()) as { sha: string };
 
-    const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sha: newCommitData.sha })
+    await this.publishCommitWithReceipt(newCommitData.sha, contract, cardId, {
+      folder: folderPath,
+      photos_hash: photosHash
     });
-    if (!updateRefResp.ok) {
-      throw new Error(
-        `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
-      );
-    }
 
     const uploadedFiles = treeEntries.map((e) => `${folderPath}/${e.path}`);
     this.logger.info(
       `Single commit for card ${cardId}: ${uploadedFiles.length} files`
     );
     return { uploadedFiles, deletedFiles };
+  }
+
+  private async publishCommitWithReceipt(
+    commitSha: string,
+    contract: string,
+    cardId: number,
+    publication: GitHubDistributionPublication
+  ): Promise<void> {
+    // The parent ref was read before this reservation. A publish based on the new
+    // commit receives a higher revision. A failed ref update leaves a gap.
+    const revision = await reserveGitHubPublicationRevision(
+      contract,
+      cardId,
+      publication.folder
+    );
+    const updateRefResp = await this.api(`/git/refs/heads/${this.branch}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commitSha, force: false })
+    });
+    if (!updateRefResp.ok) {
+      throw new Error(
+        `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
+      );
+    }
+    try {
+      await saveGitHubDistributionPublication(
+        contract,
+        cardId,
+        revision,
+        publication
+      );
+    } catch (error) {
+      this.logger.error(
+        `GitHub accepted the publish for ${contract}#${cardId}, but saving the receipt failed`,
+        error
+      );
+      throw new CustomApiCompliantException(
+        503,
+        'Files were published to GitHub, but the publish status could not be saved. Retry to record the publish.'
+      );
+    }
   }
 
   private async listFolderContents(

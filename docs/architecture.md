@@ -289,22 +289,20 @@ WebP from the file's own bytes, always strips identifying metadata with the
 lossless module in `src/media/metadata-strip/` (IPFS pins are permanent, so this
 ignores `DROP_MEDIA_SANITIZE_IMAGES`), and pins it with the shared IPFS uploader as a
 single unwrapped file (the configured `IPFS_API_UPLOAD_PATH` without
-`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }`; the caller then
-saves that URL through the existing `POST /profiles` validation. The web app
-uploads through this route instead of posting to the IPFS node from the
-browser. Deploy `api` before the frontend that calls it. No new service,
-database schema, or migration is required. The API bundle has no image decoder,
-so the strip is verified structurally (same size and orientation, byte-identical
+`wrap-with-directory`). It returns `{ pfp_url: "ipfs://<cid>" }` for legacy
+clients to save through `POST /profiles` in environments where database-backed
+profile editing is enabled. The API bundle has no image decoder, so the strip
+is verified structurally (same size and orientation, byte-identical
 image data and ICC, no removed blocks left) and an image that cannot be stripped
 that way is rejected with a 400 instead of being pinned. JPEG HDR gain maps are
 kept under the same structural checks (byte-identical gain map image data, MPF
 offsets on its SOI, allowlisted XMP only); a gain map that does not pass them
 is dropped and the SDR image is pinned.
 
-The older `POST /profiles/{identity}/pfp` route (a meme id, or a file stored in
-the images bucket under `pfp/<env>/`) runs uploaded files through the same
-checks and strip: 2 MiB limit, format from the bytes, and the object stored
-with that format's extension and content type.
+From identity switch-on, the web app saves the picture URL in the signed 6529
+Network profile document. The shared identity freeze guard rejects legacy
+profile writes, including the legacy IPFS upload and requests to the retired
+`POST /profiles/{identity}/pfp` URL.
 
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
@@ -367,6 +365,13 @@ continues to mean excluded from the ranking universe. These changes use the
 shared Memes/Meme Lab pipeline and do not add Gradient or NextGen supply fields.
 Deploy `dbMigrationsLoop` for entity synchronisation, then `nftsLoop` to populate
 the fields, then `api` and its frontend consumer.
+
+`GET /api/meme-labs` serves Meme Lab cards from the NFT index. It selects
+market data, raw metadata, and extended stats when requested and also uses
+the stats table to apply collection filters. Cards awaiting an extended-data
+refresh return null stats when requested. The API serializes dates as Unix
+milliseconds and Meme references as arrays. The three legacy read routes
+remain available. Deploy `api` before its frontend consumer.
 
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
@@ -929,7 +934,10 @@ checks and signs.
 
 Every operation the API answers has `final`: true once nothing about it
 will change (the chain's tx is final, or it is `FAILED`, `CANCELLED` or
-`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final.
+`EXPIRED`). Poll `GET /chain/pending/:tx_id` until it is final. Only a
+party reads a join there (the wallet that holds it, or one of its
+signers); to any other signed-in wallet it answers 404, as for a join that
+doesn't exist, and asks nothing of the chain.
 
 Every submit carries its draft's txId, the digest every signer signed: a
 direct submit's body needs `tx_id` (400 without it), and a held operation
@@ -1065,8 +1073,59 @@ its rows under the ids it could get stay, the target's other ratings
 already mapped are named from the mapping without reading their identity. A
 delegation expiry of 0 never expires. Profile documents come from the
 gateway's store; a value 6529.io can't hold (longer than its column, or a
-classification or statement group it doesn't have) is left out and reported
-in the run's `docProblems`, and the rest of the identity is written.
+classification or statement group it doesn't have), or one 6529.io's API
+checks refuse, is left out and reported in the run's `docProblems`, and
+the rest of the identity is written as the document gives it. The checks
+are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+The rule they follow: what the chain takes and a person paid to write is
+not dropped by the mirror, except for safety. They are of two kinds:
+
+- SAFETY, for every document, the import's included: the avatar an image
+  on the media host (checked exactly) or an ipfs:// link of any form; each
+  banner a hex colour or a URL on the media host (checked exactly), alone
+  or in any pair; the website, and every link-like statement (social media,
+  NFT account and verification post statements, WEBSITE and LINK in any
+  case), an http or https link, its scheme in any case.
+- FORMAT, for the statements other than the bio, in documents written
+  after the import only: the CIC statement checks (its type for its group,
+  NFT account and Ninfa hosts, art link labels, value and comment lengths;
+  one refused only for its comment is kept without it), with at most 20 NFT
+  accounts and 100 statements kept in the order they are written. The
+  chain's profile editor writes the avatar, banners, website and bio as
+  free text (the bio up to 2,000 characters) and the chain takes up to
+  65,536 bytes a field, so these get no FORMAT check: a bio is kept up to
+  its column (16,000 characters), and one longer is left out, named in
+  `docProblems`, logged and counted in the run's `biosTooLong`.
+
+A document is the import's (`isImportedProfileDoc`, from the chain alone)
+when its Profile record is version 1 (the number, or the string "1") and
+was written at or below the import's done height (`GET /v1/membership`,
+read every run): no identity existed before the import, identity
+operations are refused while it runs, and PROFILE_REPLACE counts the
+version up from 1. The start height isn't read (a gateway can leave it
+out, or report a later one after a restart from a checkpoint). In the
+block the import completed in, its units run before that block's
+transactions; a person's own version 1 there is taken as the import's
+too, without reading the import's document list as the profile site
+follower does, and gets the SAFETY checks only. While the gateway gives
+no done height (or one that isn't a whole number), no profile document is
+applied: the profile columns and statements stay as they are, and the run
+logs an error and notes it once in `docProblems`. A document held back is
+applied by the identity's next change on the feed or by the next full
+sync, every six hours; a full sync that runs while documents are held
+back still counts as one, so that can take about twelve hours. 6529.io's
+API keeps its stored values as they are; the import's documents are those
+values, so only what SAFETY refuses is left out of them. A document a
+person writes after the import gets the statements' FORMAT checks whole,
+statements they didn't change included, so until values unchanged from
+the import's own document are exempt (#2669), the profile pages the API
+serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
+chain: the site writes each new document from the current one, every
+field kept, and the first full sync after that change restores them. The
+media host comes from `FILE_SERVER_URL`, which the API and the delegations
+loop read from the same secret; the rebuild check's steps don't get it
+(the prod CDN), and the import's heights and each Profile record are chain
+reads, so the seed and the rebuilder write the same rows and problems.
 
 One writer per `identities` column: from switch-on the mirror alone writes
 `rep`, `cic`, `level_raw` and the profile columns, all from the chain (the
@@ -1370,10 +1429,12 @@ says what the lookups would ask the gateway, with the flag off or on. Each of
 the five call sites notes the lookup's kind (`login`, `by_wallet`,
 `by_handle`, `by_profile_id`, `availability`) and key, in memory only: no
 gateway call, no database read. A lookup is a would-send when its kind and
-key weren't seen on the instance in the current head window (the client
-answers a repeat from its cache), and counts two for a placeholder handle
-(`id-0x...`). Each window with any would-send adds one head read, which
-`would_send` includes. Once a minute each instance logs one line, written by
+key weren't seen on the instance since the head was last read (the client
+answers a repeat from its cache while its head is fresh), and counts two for
+a placeholder handle (`id-0x...`). As the client, the counter reads the head
+again on the first lookup after the last read's head TTL has run out: one
+more head read, which `would_send` includes, and every key counts again, as
+the pinned height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```
@@ -1462,11 +1523,12 @@ existing lookup contract.
 `NFT_INDEXER_RPC` remains the independently configured external-indexing/NFT-link
 capacity boundary. The unused API-root AWS Managed Blockchain `/rpc` proxy,
 including `/rpc/test` and all sub-paths, has been removed; requests fall through
-to the normal 404 response. The separate `rpc1.6529.io` API Gateway and `rpcProxy`
-Lambda continue to serve app-wallet fallback and mainnet tracing traffic to the
-same managed Ethereum node. Neither that Lambda nor the node is removed by this
-API retirement. The bulk indexer and tracing exceptions are not controlled by
-`ETHEREUM_RPC_URL`.
+to the normal 404 response. The separate `rpc1.6529.io` endpoint, still used for
+app-wallet fallback and mainnet tracing, is not deployed from this repository
+and was not changed by this API retirement. The `rpcProxy` Lambda is not in this
+repository's deploy catalog and is no longer in the production monitoring
+inventory; see [operational monitoring](../ops/monitoring/README.md). The bulk
+indexer and tracing exceptions are not controlled by `ETHEREUM_RPC_URL`.
 See the [implementation and rollout record](ethereum-rpc-provider-portability.md)
 and the historical [foundation record](../ops/workstreams/ethereum-rpc-foundation/README.md).
 Configuration is loaded once by warm services; redeploy/restart affected services
@@ -1641,6 +1703,47 @@ in the metadata URI and consumed metadata strings use the standard 64-digit
 lowercase hexadecimal token ID. Existing URI normalization and bounded HTTP
 handling apply; this does not establish token existence or media availability.
 
+Foundation links resolve through on-chain `tokenURI` and token metadata only;
+the indefinitely closed Foundation marketplace is never fetched for Open Graph
+enrichment, including when only the title is missing. Required token-URI RPC
+transport errors and metadata HTTP/JSON failures propagate unchanged through
+the existing retry and operational health policy. A confirmed EVM revert with
+returned revert data, an empty token URI, or successfully read metadata without
+media produces a typed, canonical-ID-scoped unavailable outcome instead.
+Inline `data:application/json` metadata is decoded locally (literal UTF-8,
+percent-encoded or base64), with a 2 MB decoded limit. Malformed or unsupported
+inline payloads use the unavailable outcome rather than HTTP retries. Embedded
+base64 PNG, JPEG, GIF and WebP images require matching file signatures and an
+encoded URI no longer than 65,535 characters to fit the existing media column.
+The 65,535-character URI cap limits embedded rasters to about 48 KiB decoded,
+even when the preview worker's general byte budget is larger. A configured
+preview byte limit below that size is also enforced. The worker decodes those
+images locally and runs the existing Sharp sanitization and WebP derivative
+pipeline. Inline SVG, HTML and other active content remain unsupported; external
+HTTPS media retains the existing network guards.
+The full inline source remains in storage and REST responses. `MEDIA_LINK_UPDATED`
+WebSocket patches substitute an existing preview card URL or null for inline
+`media_uri`, keeping image bytes out of the 32 KiB frame budget; clients retain
+their current preview when that field is null. A newly resolved inline image
+without a cached preview becomes visible on the next REST read. Preview queue
+messages carry only the canonical ID and source hash, and preview success logs
+do not include embedded image bytes.
+Collection naming and market reads remain optional enrichment.
+
+A Foundation media-unavailable refresh ends its immediate retry loop, stores
+`MEDIA_UNAVAILABLE`, preserves the complete prior card, media URI, price,
+last-success time and preview derivatives, and releases its processing lock.
+It does not enqueue an empty preview or emit an individual operational error.
+The existing `refresh_retry_state` JSON uses the distinct
+`FOUNDATION_MEDIA_UNAVAILABLE` code and the same demand-driven 5-, 15- and
+60-minute bounded backoff as required-page failures; no schema change is
+needed. Availability outcomes feed the existing provider-level unavailable
+metrics and surge alarms, while actual upstream failures remain in failure
+health. Successful media resolution clears the retry state; omitted descriptive
+fields retain their previously cached values unless discovery identifies a
+different token. Foundation link acceptance and the frontend card/preview API
+shape remain unchanged.
+
 The Manifold adapter requires selected-token and token-asset responses to match the requested
 instance ID and rejects known ID mismatches on legacy responses too.
 When present, it reads string metadata from `publicData.selectedToken`
@@ -1749,10 +1852,23 @@ provider limitations, deployment order and verification.
 
 `GET /alchemy-proxy/contract` retains its existing address lookup: `address`
 must be `0x` followed by 40 hexadecimal characters; missing or malformed input
-returns HTTP 400. It uses V3 `getContractMetadata` and returns the provider
-metadata with `_checksum`, or JSON `null` when the provider returns 404. The
-route retains its five-minute request-cache middleware. FE uses this endpoint
-as fallback for its address-only picker.
+returns HTTP 400. It uses V3 `getContractMetadata` on mainnet and returns the
+provider metadata with `_checksum` (the canonical checksum of the address, in
+any input casing), or JSON `null` when the provider returns 404. The route
+retains its five-minute request-cache middleware, keyed only by network and
+checksum address. FE uses this endpoint as fallback for its address-only
+picker.
+
+`GET /alchemy-proxy/owner-nfts` serves chain IDs 1 (mainnet) and 11155111
+(Sepolia), the chains the web and desktop apps use; other chain IDs return
+HTTP 400 before any provider call. Its one-minute request cache is keyed only
+by the validated network, lowercase contract and owner, and page key, so
+unrelated query parameters share an entry. `POST /alchemy-proxy/token-metadata`
+keys its cache by the resolved network and checksummed addresses rather than
+the chain name or address casing. Each provider call on these three routes is
+cancelled after 15 seconds, retries and Retry-After waits included. Provider
+failures on these three routes return HTTP 502 with a fixed message; a
+sanitized summary of the provider error is logged, not returned.
 
 `POST /alchemy-proxy/contracts` accepts up to 50 Ethereum contract addresses
 and deduplicates case variants before lookup. It returns `{ contracts: [...] }`
@@ -1909,6 +2025,16 @@ eligibility internally. Roll out this route removal by deploying `api`.
 
 `GET /api/delegations/minting/{wallet}` is retired. It served the former NextGen
 Pebbles profile Mints tab. Wallet Checker reads `GET /api/delegations/{wallet}`.
+
+`GET /api/profile-subclassifications` is retired. Profile saves validate the
+optional `sub_classification` against the backend catalog. Deploy `api` to roll
+out the route removal.
+
+`GET /api/profiles/{identity}/rep/ratings/received/category-raters` is retired.
+Profile REP category details use the paginated
+`GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
+The existing profile NIC-by-rater, Collected, and received REP routes keep
+their manual wiring and are documented in OpenAPI.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -3267,6 +3393,17 @@ handler runs queued checkpoints from the durable job. Reset Subscriptions clears
 subscriber results and retires previous jobs under the same preparation lock.
 A reset encountering an active worker step can be retried once that step exits.
 
+EMMA saves a GitHub publication receipt per contract and card when GitHub
+accepts the branch update. The receipt hashes the ordered photo URLs used for
+the published PDF. The distribution overview compares those URLs with the
+current photo list so operators can see when to republish manually. The API
+reserves a publication revision after reading the GitHub parent ref, then saves
+the receipt only after the fast-forward update succeeds. The revision prevents
+a delayed write from replacing a newer receipt. If saving fails after GitHub has
+accepted the update, the operator can retry the publish. Publishing and replacing
+photos invalidate the cached overview. Existing publications receive a receipt
+on their next successful manual publish.
+
 The `PAY_ARTIST` action stores the exact wei amount and designated payee in the
 existing launch ledger. Fresh paid-mint/subscription accounting must match confirmed
 indexed supply before reservation, and the positive payout cap is independent of
@@ -4427,3 +4564,42 @@ copying stale state. The earlier isolated candidate tooling remains for offline
 contracts and cannot target the live resources; it is not the production workflow.
 See the [IPFS runbook](../ops/ipfs/README.md) for operation order, authority,
 ownership boundaries and recovery procedures.
+
+### Shared Arweave recovery
+
+Backend Arweave reads, SDK network queries and uploads share the endpoint registry
+and recovery boundary in `src/arweave/`. Covered metadata, CSV/hash and media
+consumers complete their content checks inside fallback attempts; generic byte
+fetchers retain existing downstream format handling. The reusable upload engine preserves
+TDH's transaction/chunk coordination and supports existing durable upload
+checkpoints; retries never sign replacement transactions. NFT previews retain
+bounded public-network fetching and add gateway failover and body-idle detection.
+Expected size-policy rejection remains persisted without an individual operational
+error. Exhausted genuine failures remain observable. No API/DB/queue contract
+changes are introduced. See [Arweave recovery](arweave-recovery.md) for endpoint
+ownership, per-operation budgets, deployment inventory and verification.
+
+The shared backend Arweave transport does not change the separate CloudFront
+`/arweave/*` origin. The checked-in CDN adoption template keeps a single
+`arweave.net` origin and no origin failover group; runtime CDN behavior must be
+verified separately before changing that infrastructure.
+
+Unposted one-chunk file uploads, including saved resumes, retain inline signed data submission; an ambiguous
+header acknowledgement requires chunk confirmation. Durable checkpoint waits
+share the upload deadline, and CMS's existing row-lock/token fence protects
+replacement attempts from late persistence. Raw gateway recovery preserves raw
+bytes instead of resolving manifest indexes.
+
+Subscription opening/history reads validate the journal's expected file hash
+inside each gateway attempt. The subscription parity CLI uses the same gateway
+registry and recovery engine while retaining serial request pacing and host
+restrictions, including redirect checks. These readers introduce no new service
+or schema; the daily journal verification hook remains part of
+`subscriptionsDaily` and runs only once a journal source is bound.
+
+NextGen metadata supplied by collection base URIs uses shared Arweave recovery
+from both `nextgenContractLoop` and `nextgenMetadataLoop`; ordinary metadata
+origins retain their existing same-URL retry policy. Distribution-photo reads in
+API's GitHub publication flow use the same recovery boundary and validate complete
+PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
+rather than a URL extension. Both paths remain bounded and retain final failures.
