@@ -837,11 +837,20 @@ export * from '../models/ApiRefreshPushInstallationBadgeRequest';
 export * from '../models/ApiRefreshPushInstallationBadgeResponse';
 export * from '../models/ApiRegisterDeviceGrantRequest';
 export * from '../models/ApiRegisterPushNotificationTokenRequest';
+export * from '../models/ApiRememe';
 export * from '../models/ApiRememeContractMetadata';
+export * from '../models/ApiRememeImageMetadata';
+export * from '../models/ApiRememeMedia';
+export * from '../models/ApiRememeMetadata';
+export * from '../models/ApiRememeMetadataAnimationDetails';
 export * from '../models/ApiRememeNftLookupError';
 export * from '../models/ApiRememeNftMetadata';
 export * from '../models/ApiRememeNftMetadataRaw';
+export * from '../models/ApiRememeOpenSeaMetadata';
 export * from '../models/ApiRememePayload';
+export * from '../models/ApiRememeUploadItem';
+export * from '../models/ApiRememesPage';
+export * from '../models/ApiRememesUploadsPage';
 export * from '../models/ApiRenameDeviceRequest';
 export * from '../models/ApiRepCategoriesPage';
 export * from '../models/ApiRepCategory';
@@ -942,6 +951,7 @@ export * from '../models/ApiValidateMainStageTraitsRequest';
 export * from '../models/ApiValidateProfileCmsAgentCandidateRequest';
 export * from '../models/ApiValidateProfileCmsAgentPatchRequest';
 export * from '../models/ApiValidateProfileCmsPackageRequest';
+export * from '../models/ApiValidateRememeResponse';
 export * from '../models/ApiVotingCreditReleaseReason';
 export * from '../models/ApiWallet';
 export * from '../models/ApiWalletAggregatedActivity';
@@ -1949,11 +1959,20 @@ import { ApiRefreshPushInstallationBadgeRequest } from '../models/ApiRefreshPush
 import { ApiRefreshPushInstallationBadgeResponse } from '../models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '../models/ApiRegisterDeviceGrantRequest';
 import { ApiRegisterPushNotificationTokenRequest } from '../models/ApiRegisterPushNotificationTokenRequest';
+import { ApiRememe                 , ApiRememeS3ImageProcessingStatusEnum     , ApiRememeSourceEnum    } from '../models/ApiRememe';
 import { ApiRememeContractMetadata } from '../models/ApiRememeContractMetadata';
+import { ApiRememeImageMetadata } from '../models/ApiRememeImageMetadata';
+import { ApiRememeMediaClass } from '../models/ApiRememeMedia';
+import { ApiRememeMetadata } from '../models/ApiRememeMetadata';
+import { ApiRememeMetadataAnimationDetails } from '../models/ApiRememeMetadataAnimationDetails';
 import { ApiRememeNftLookupError } from '../models/ApiRememeNftLookupError';
 import { ApiRememeNftMetadata } from '../models/ApiRememeNftMetadata';
 import { ApiRememeNftMetadataRaw } from '../models/ApiRememeNftMetadataRaw';
+import { ApiRememeOpenSeaMetadata } from '../models/ApiRememeOpenSeaMetadata';
 import { ApiRememePayload } from '../models/ApiRememePayload';
+import { ApiRememeUploadItem } from '../models/ApiRememeUploadItem';
+import { ApiRememesPage } from '../models/ApiRememesPage';
+import { ApiRememesUploadsPage } from '../models/ApiRememesUploadsPage';
 import { ApiRenameDeviceRequest } from '../models/ApiRenameDeviceRequest';
 import { ApiRepCategoriesPage } from '../models/ApiRepCategoriesPage';
 import { ApiRepCategory } from '../models/ApiRepCategory';
@@ -2054,6 +2073,7 @@ import { ApiValidateMainStageTraitsRequest } from '../models/ApiValidateMainStag
 import { ApiValidateProfileCmsAgentCandidateRequest } from '../models/ApiValidateProfileCmsAgentCandidateRequest';
 import { ApiValidateProfileCmsAgentPatchRequest } from '../models/ApiValidateProfileCmsAgentPatchRequest';
 import { ApiValidateProfileCmsPackageRequest } from '../models/ApiValidateProfileCmsPackageRequest';
+import { ApiValidateRememeResponse } from '../models/ApiValidateRememeResponse';
 import { ApiVotingCreditReleaseReason } from '../models/ApiVotingCreditReleaseReason';
 import { ApiWallet } from '../models/ApiWallet';
 import { ApiWalletAggregatedActivity } from '../models/ApiWalletAggregatedActivity';
@@ -2507,6 +2527,8 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiRateMatter",
     "ApiRedeemConnectionShareRequestTargetClientTypeEnum",
     "ApiRedeemConnectionShareResponseClientTypeEnum",
+    "ApiRememeS3ImageProcessingStatusEnum",
+    "ApiRememeSourceEnum",
     "ApiRepDirection",
     "ApiReviewProfileCmsAgentProposalRequestStatusEnum",
     "ApiSessionLoginRequestClientTypeEnum",
@@ -3346,11 +3368,20 @@ let typeMap: {[index: string]: any} = {
     "ApiRefreshPushInstallationBadgeResponse": ApiRefreshPushInstallationBadgeResponse,
     "ApiRegisterDeviceGrantRequest": ApiRegisterDeviceGrantRequest,
     "ApiRegisterPushNotificationTokenRequest": ApiRegisterPushNotificationTokenRequest,
+    "ApiRememe": ApiRememe,
     "ApiRememeContractMetadata": ApiRememeContractMetadata,
+    "ApiRememeImageMetadata": ApiRememeImageMetadata,
+    "ApiRememeMedia": ApiRememeMediaClass,
+    "ApiRememeMetadata": ApiRememeMetadata,
+    "ApiRememeMetadataAnimationDetails": ApiRememeMetadataAnimationDetails,
     "ApiRememeNftLookupError": ApiRememeNftLookupError,
     "ApiRememeNftMetadata": ApiRememeNftMetadata,
     "ApiRememeNftMetadataRaw": ApiRememeNftMetadataRaw,
+    "ApiRememeOpenSeaMetadata": ApiRememeOpenSeaMetadata,
     "ApiRememePayload": ApiRememePayload,
+    "ApiRememeUploadItem": ApiRememeUploadItem,
+    "ApiRememesPage": ApiRememesPage,
+    "ApiRememesUploadsPage": ApiRememesUploadsPage,
     "ApiRenameDeviceRequest": ApiRenameDeviceRequest,
     "ApiRepCategoriesPage": ApiRepCategoriesPage,
     "ApiRepCategory": ApiRepCategory,
@@ -3440,6 +3471,7 @@ let typeMap: {[index: string]: any} = {
     "ApiValidateProfileCmsAgentCandidateRequest": ApiValidateProfileCmsAgentCandidateRequest,
     "ApiValidateProfileCmsAgentPatchRequest": ApiValidateProfileCmsAgentPatchRequest,
     "ApiValidateProfileCmsPackageRequest": ApiValidateProfileCmsPackageRequest,
+    "ApiValidateRememeResponse": ApiValidateRememeResponse,
     "ApiWallet": ApiWallet,
     "ApiWalletAggregatedActivity": ApiWalletAggregatedActivity,
     "ApiWalletAggregatedActivityMemes": ApiWalletAggregatedActivityMemes,
