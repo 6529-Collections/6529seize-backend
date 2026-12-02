@@ -165,6 +165,13 @@ export interface ChainIdentity {
    * neither; absent from a gateway older than the field.
    */
   readonly founder?: string | null;
+  /**
+   * Whether the identity holds an AccountPolicy record, in force or
+   * pending, at the read's height (CHAIN-SPEC 1.14). While it does, its
+   * answers of use case 1, 2 or 3 read its own identity records alone.
+   * Absent from a gateway older than the field, read as false.
+   */
+  readonly hasPolicy?: boolean;
 }
 
 export interface ChainHandle {

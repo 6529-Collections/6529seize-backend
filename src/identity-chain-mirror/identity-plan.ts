@@ -116,7 +116,11 @@ export interface IdentityPlan {
   /** Consolidation pairs of these wallets are replaced by `pairs`. */
   readonly pairWallets: string[];
   readonly pairs: WalletPair[];
-  /** Wallets whose identity changed: their delegation rows follow. */
+  /**
+   * Every wallet of the identity and those that left it: their delegation
+   * rows are written again (which of an identity's records count can change
+   * with it, CHAIN-SPEC 1.14).
+   */
   readonly touchedWallets: string[];
   /**
    * Wallets whose consolidation key changed (a join, a removal, another

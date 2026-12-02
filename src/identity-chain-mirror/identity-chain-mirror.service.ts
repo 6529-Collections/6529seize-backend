@@ -59,7 +59,11 @@ import { ChainReadRetryLater, messageOf } from './mirror-errors';
 import { covers, isInactive, ProfileIds } from './profile-ids';
 
 export { covers, isInactive };
-import { toDelegationRow } from './delegation-rows';
+import {
+  countsForReaders,
+  IDENTITY_RECORDS_ONLY_USE_CASES,
+  toDelegationRow
+} from './delegation-rows';
 import {
   decodeProfileDoc,
   isImportedProfileDoc,
@@ -428,6 +432,21 @@ export function feedEffects(records: readonly ChainFeedRecord[]): FeedEffects {
     } else if (/^rater/i.test(name)) {
       // A rater's own records (its budget, when it last rated) change no row
       // of 6529.io's: its ratings come with the Rating records.
+    } else if (/^accountpolicy$/i.test(name)) {
+      // While an identity holds a policy, its wallets' own records of use
+      // case 1, 2 or 3 don't count (CHAIN-SPEC 1.14): a policy set or gone
+      // writes all its wallets' delegation rows again as a holder's, whatever
+      // its status (applyIdentity touches no wallet of an inactive identity,
+      // or of one whose write fails), and reads the identity again, as any
+      // record. The identity is the key's `account`, read as such; the ids
+      // found in the record only if the key doesn't hold one.
+      const raw = record.keyFields?.account;
+      const account = typeof raw === 'string' ? raw.toLowerCase() : '';
+      (HEX32.test(account) ? [account] : Array.from(ids)).forEach((it) => {
+        effects.delegationHolders.add(it);
+        effects.principals.add(it);
+      });
+      wallets.forEach((it) => effects.wallets.add(it));
     } else {
       ids.forEach((it) => effects.principals.add(it));
       wallets.forEach((it) => effects.wallets.add(it));
@@ -454,6 +473,8 @@ function toNumber(value: string | number | null | undefined): number {
  */
 export class IdentityChainMirror {
   private readonly identities = new Map<string, ChainIdentity | null>();
+  /** Wallet to the identity it is bound to at the pin (null: unbound). */
+  private readonly walletIdentities = new Map<string, ChainIdentity | null>();
   private keyWidth = MAX_CONSOLIDATION_KEY_LENGTH;
   /** Keys a run failed to write, saved with the state. */
   private retry: RetrySets = emptyRetrySets();
@@ -620,6 +641,7 @@ export class IdentityChainMirror {
   private async runInto(report: MirrorRunReport, budgetMs: number) {
     const deadline = this.now() + budgetMs;
     this.identities.clear();
+    this.walletIdentities.clear();
     this.readAt = undefined;
     this.highestPin = 0;
     this.seenTdhDay = null;
@@ -1226,7 +1248,7 @@ export class IdentityChainMirror {
             { after, limit: 1000, ...this.pin() }
           )
         );
-        for (const record of records) {
+        for (const record of await this.countingRecords(records)) {
           for (const wallet of await this.walletsOfHolder(record)) {
             const row = toDelegationRow(wallet, record);
             if (!row) continue;
@@ -1594,6 +1616,7 @@ export class IdentityChainMirror {
     this.highestPin = head.finalizedHeight;
     this.pinnedAt = this.now();
     this.identities.clear();
+    this.walletIdentities.clear();
     return true;
   }
 
@@ -1752,6 +1775,18 @@ export class IdentityChainMirror {
         identity?.wallets.forEach((it) => touched.add(it.toLowerCase()));
       });
     }
+    // The wallets' identities (whose policy decides which records count,
+    // countsForReaders) in batches, before the wallets are written one at a
+    // time. If the batched read fails, each wallet reads its identity by
+    // itself as it is written (and is tried again if that fails too).
+    await this.walletIdentitiesOf(Array.from(touched)).catch(
+      (error: unknown) => {
+        if (isHeightGone(error)) throw error;
+        logger.warn(
+          `[WALLETS' IDENTITIES NOT READ IN BATCH] [${touched.size} WALLETS] [READ ONE BY ONE] ${messageOf(error)}`
+        );
+      }
+    );
     for (const wallet of Array.from(touched)) {
       if (!room('wallets', wallet)) continue;
       await this.isolated(['wallets'], wallet, report, () =>
@@ -1768,6 +1803,51 @@ export class IdentityChainMirror {
   }
 
   // ---------------------------------------------------------------- one identity
+
+  /**
+   * The identity each wallet is bound to at the pin (null: unbound), read
+   * by wallet so it carries `hasPolicy`, and kept for the pin.
+   */
+  private async walletIdentitiesOf(
+    wallets: readonly string[]
+  ): Promise<Map<string, ChainIdentity | null>> {
+    const asked = Array.from(new Set(wallets.map((it) => it.toLowerCase())));
+    const missing = asked.filter((it) => !this.walletIdentities.has(it));
+    if (missing.length) {
+      const read = await this.gateway.getIdentitiesByWallets(
+        missing,
+        this.pin()
+      );
+      for (const wallet of missing) {
+        this.walletIdentities.set(wallet, read[wallet] ?? null);
+      }
+    }
+    return new Map(
+      asked.map((it) => [it, this.walletIdentities.get(it) ?? null])
+    );
+  }
+
+  /**
+   * The records that count for 6529.io's readers (countsForReaders): for
+   * the use cases an identity with a policy answers from its own records,
+   * the wallets holding records are read for their identities first.
+   */
+  private async countingRecords(
+    records: readonly ChainDelegation[]
+  ): Promise<ChainDelegation[]> {
+    const walletHeld = records.filter(
+      (it) =>
+        it.scope === 'wallet' &&
+        IDENTITY_RECORDS_ONLY_USE_CASES.has(Number(it.useCase))
+    );
+    if (!walletHeld.length) return [...records];
+    const identities = await this.walletIdentitiesOf(
+      walletHeld.map((it) => it.holder)
+    );
+    return records.filter((it) =>
+      countsForReaders(it, identities.get(it.holder.toLowerCase()))
+    );
+  }
 
   private async identity(principalId: string): Promise<ChainIdentity | null> {
     const key = principalId.toLowerCase();
@@ -1842,9 +1922,11 @@ export class IdentityChainMirror {
   }
 
   /**
-   * Writes one identity's rows; returns the wallets whose identity changed.
-   * A change in which wallets share a key goes to the membership handlers
-   * in the same transaction.
+   * Writes one identity's rows; returns every wallet of it and those that
+   * left it (touchedWallets), whose delegation rows are written again. For
+   * an inactive identity, the wallets of the active survivor it was merged
+   * into, else none. A change in which wallets share a key goes to the
+   * membership handlers in the same transaction.
    */
   async applyIdentity(
     identity: ChainIdentity,
@@ -2061,11 +2143,14 @@ export class IdentityChainMirror {
     return unsettled.length ? ['targets'] : [];
   }
 
-  /** A wallet's delegation rows become its own and its identity's records. */
+  /**
+   * A wallet's delegation rows become its own and its identity's records,
+   * those that count for 6529.io's readers (countsForReaders).
+   */
   async syncWalletDelegations(wallet: string, report: MirrorRunReport) {
     const groups =
       (await this.gateway.getDelegationsOfWallet(wallet, this.pin())) ?? [];
-    const rows: DelegationRowWrite[] = [];
+    const all: ChainDelegation[] = [];
     for (const group of groups) {
       let records = group.records;
       if (group.more) {
@@ -2081,10 +2166,12 @@ export class IdentityChainMirror {
           after = page.next;
         }
       }
-      for (const record of records) {
-        const row = toDelegationRow(wallet, record);
-        if (row) rows.push(row);
-      }
+      all.push(...records);
+    }
+    const rows: DelegationRowWrite[] = [];
+    for (const record of await this.countingRecords(all)) {
+      const row = toDelegationRow(wallet, record);
+      if (row) rows.push(row);
     }
     await this.db.executeNativeQueriesInTransaction((conn) =>
       this.db.replaceWalletDelegations(wallet.toLowerCase(), rows, conn)

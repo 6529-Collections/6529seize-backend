@@ -1,6 +1,39 @@
 import { MAX_STORABLE_DELEGATION_TOKEN_ID } from '@/delegation-row';
-import { ChainDelegation } from '@/chain-gateway/chain-gateway.types';
+import {
+  ChainDelegation,
+  ChainIdentity
+} from '@/chain-gateway/chain-gateway.types';
+import { USE_CASE_AIRDROPS, USE_CASE_ALL, USE_CASE_MINTING } from '@/constants';
 import { CHAIN_BLOCK_BASE, NEVER_EXPIRES } from './identity-plan';
+
+/**
+ * The use cases (all, minting, airdrops) an identity with an AccountPolicy
+ * answers from its own identity records alone (CHAIN-SPEC 1.14).
+ */
+export const IDENTITY_RECORDS_ONLY_USE_CASES: ReadonlySet<number> = new Set([
+  USE_CASE_ALL,
+  USE_CASE_MINTING,
+  USE_CASE_AIRDROPS
+]);
+
+/**
+ * Whether a delegation record counts for 6529.io's readers, as the chain
+ * answers them (CHAIN-SPEC 1.14): while the identity a wallet is bound to
+ * holds an AccountPolicy record (in force or pending) at the read's
+ * height, that wallet's own records (set or imported) of use case 1, 2 or
+ * 3 don't count; its identity's records do. `holderIdentity`: the identity
+ * a wallet-held record's wallet is bound to at the read (null: unbound).
+ * Identity-held records, other use cases, and wallets whose identity has no
+ * policy (or a gateway without the field) count as before.
+ */
+export function countsForReaders(
+  record: ChainDelegation,
+  holderIdentity: ChainIdentity | null | undefined
+): boolean {
+  if (record.scope !== 'wallet') return true;
+  if (!IDENTITY_RECORDS_ONLY_USE_CASES.has(Number(record.useCase))) return true;
+  return holderIdentity?.hasPolicy !== true;
+}
 
 /** A row of 6529.io's delegations table, as the chain's records give it. */
 export interface DelegationRowWrite {

@@ -35,6 +35,7 @@ import {
   toDelegationRow
 } from './identity-chain-mirror.service';
 import { FOUNDER_WAIT_MS, ProfileIds } from './profile-ids';
+import { countsForReaders } from './delegation-rows';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
 import type {
   RatingEventsCursor,
@@ -1079,6 +1080,205 @@ describe('IdentityChainMirror', () => {
     ]);
     expect(db.delegations.get(B)).toHaveLength(1);
     expect(db.pairs).toEqual([{ wallet1: A, wallet2: B }]);
+  });
+
+  describe('with an AccountPolicy (CHAIN-SPEC 1.14)', () => {
+    /** Alice's wallets' records of several use cases, and her identity's. */
+    function policyWorld(hasPolicy: boolean | undefined) {
+      const ctx = world();
+      const { chain, alice } = ctx;
+      chain.identities.set(alice.principalId, {
+        ...alice,
+        ...(hasPolicy === undefined ? {} : { hasPolicy })
+      });
+      chain.delegations.push(
+        // Airdrops and minting, set by wallet A itself.
+        delegation(A, 'wallet', { useCase: 3, delegate: W(31) }),
+        delegation(A, 'wallet', { useCase: 2, delegate: W(32) }),
+        // All, imported for wallet B.
+        delegation(B, 'wallet', {
+          useCase: 1,
+          delegate: W(33),
+          source: 'imported',
+          ethBlock: 17_000_000,
+          logIndex: 3
+        }),
+        // Use cases the rule leaves alone.
+        delegation(A, 'wallet', { useCase: 997, delegate: W(34) }),
+        delegation(A, 'wallet', { useCase: 998, delegate: W(35) }),
+        delegation(A, 'wallet', { useCase: 4, delegate: W(36) }),
+        // Airdrops, set on the identity.
+        delegation(alice.principalId, 'identity', {
+          useCase: 3,
+          delegate: W(37)
+        }),
+        // Airdrops set by bob's wallet C: bob has no policy.
+        delegation(C, 'wallet', { useCase: 3, delegate: W(38) })
+      );
+      return ctx;
+    }
+
+    /** A feed page with one record. */
+    const page = (
+      height: number,
+      record: ChainFeedPage['blocks'][0]['records'][0]
+    ) => ({
+      from: height,
+      through: height,
+      next: height + 1,
+      blocks: [{ height, slot: 0, root: '0x', time: 0, records: [record] }]
+    });
+
+    /** Alice's AccountPolicy set or gone (the key names its account). */
+    const policyRecord = (account: string) => ({
+      family: '0x0109',
+      name: 'AccountPolicy',
+      key: '0x',
+      value: null,
+      keyFields: { account },
+      valueFields: null
+    });
+
+    /** A delegation record of a wallet, which writes its rows again. */
+    const walletDelegationRecord = (holder: string) => ({
+      family: '0x0120',
+      name: 'Delegation',
+      key: '0x',
+      value: null,
+      keyFields: { holder, useCase: 3 },
+      valueFields: { delegate: W(31) }
+    });
+
+    /** A wallet's rows as use case:delegate, sorted. */
+    const rowsOf = (db: FakeDb, wallet: string) =>
+      (db.delegations.get(wallet) ?? [])
+        .map((it) => `${it.use_case}:${it.to_address}`)
+        .sort();
+
+    const IDENTITY_ROWS = [`2:${W(9)}`, `3:${W(37)}`];
+
+    it("leaves out its wallets' own use case 1, 2 and 3 records, set or imported, and keeps its identity's", async () => {
+      const { mirror, db } = policyWorld(true);
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).toEqual(
+        [...IDENTITY_ROWS, `997:${W(34)}`, `998:${W(35)}`, `4:${W(36)}`].sort()
+      );
+      expect(rowsOf(db, B)).toEqual([...IDENTITY_ROWS].sort());
+      // Another identity's wallet, without a policy, keeps its own.
+      expect(rowsOf(db, C)).toContain(`3:${W(38)}`);
+    });
+
+    it('counts every record without a policy, or from a gateway without the field', async () => {
+      for (const hasPolicy of [false, undefined]) {
+        const { mirror, db } = policyWorld(hasPolicy);
+        await mirror.run({ budgetMs: 60_000 });
+        expect(rowsOf(db, A)).toEqual(
+          [
+            ...IDENTITY_ROWS,
+            `3:${W(31)}`,
+            `2:${W(32)}`,
+            `997:${W(34)}`,
+            `998:${W(35)}`,
+            `4:${W(36)}`
+          ].sort()
+        );
+        expect(rowsOf(db, B)).toEqual([...IDENTITY_ROWS, `1:${W(33)}`].sort());
+      }
+    });
+
+    it("writes its wallets' rows again when a policy is set or goes, from the feed", async () => {
+      const { mirror, db, chain, alice } = policyWorld(false);
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).toContain(`3:${W(31)}`);
+      const policyPage = (height: number) =>
+        page(height, policyRecord(alice.principalId));
+      // The policy is set: wallet A's airdrops, minting and wallet B's
+      // imported record go; the identity's and the other use cases stay.
+      chain.identities.set(alice.principalId, { ...alice, hasPolicy: true });
+      chain.feed.push(policyPage(101));
+      await mirror.run({ budgetMs: 60_000 });
+      expect(db.state?.next_height).toBe(102);
+      expect(rowsOf(db, A)).toEqual(
+        [...IDENTITY_ROWS, `997:${W(34)}`, `998:${W(35)}`, `4:${W(36)}`].sort()
+      );
+      expect(rowsOf(db, B)).toEqual([...IDENTITY_ROWS].sort());
+      // The policy goes: they count again.
+      chain.identities.set(alice.principalId, { ...alice, hasPolicy: false });
+      chain.feed.push(policyPage(102));
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).toContain(`3:${W(31)}`);
+      expect(rowsOf(db, B)).toContain(`1:${W(33)}`);
+    });
+
+    it("writes an inactive identity's wallets' rows again when its policy goes", async () => {
+      const { mirror, db, chain, alice } = policyWorld(true);
+      // HELD: its own write touches none of its wallets.
+      const held = { ...alice, status: 'held' };
+      chain.identities.set(alice.principalId, { ...held, hasPolicy: true });
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).not.toContain(`3:${W(31)}`);
+      expect(rowsOf(db, B)).not.toContain(`1:${W(33)}`);
+      // Its last policy member left: the policy goes, the identity stays
+      // HELD with its other wallets.
+      chain.identities.set(alice.principalId, { ...held, hasPolicy: false });
+      chain.feed.push(page(101, policyRecord(alice.principalId)));
+      await mirror.run({ budgetMs: 60_000 });
+      expect(db.state?.next_height).toBe(102);
+      expect(rowsOf(db, A)).toContain(`3:${W(31)}`);
+      expect(rowsOf(db, B)).toContain(`1:${W(33)}`);
+    });
+
+    it("reads the wallets' identities again at each page's pin", async () => {
+      const { mirror, db, chain, gateway } = policyWorld(false);
+      await mirror.run({ budgetMs: 60_000 });
+      // The first page's read finds no policy, the second's a policy: one
+      // run, a pin for each page.
+      const byWallets = gateway.getIdentitiesByWallets.getMockImplementation()!;
+      let calls = 0;
+      gateway.getIdentitiesByWallets.mockImplementation(
+        async (wallets: string[]) => {
+          calls++;
+          const answer = await byWallets(wallets);
+          return calls === 1
+            ? answer
+            : Object.fromEntries(
+                Object.entries(answer).map(([wallet, it]) => [
+                  wallet,
+                  it ? { ...it, hasPolicy: true } : it
+                ])
+              );
+        }
+      );
+      chain.feed.push(
+        page(101, walletDelegationRecord(A)),
+        page(102, walletDelegationRecord(A))
+      );
+      await mirror.run({ budgetMs: 60_000 });
+      expect(db.state?.next_height).toBe(103);
+      expect(calls).toBe(2);
+      expect(rowsOf(db, A)).not.toContain(`3:${W(31)}`);
+    });
+
+    it("keeps a wallet's rows and tries it again when its identity can't be read", async () => {
+      const { mirror, db, chain, gateway, alice } = policyWorld(false);
+      await mirror.run({ budgetMs: 60_000 });
+      const before = rowsOf(db, A);
+      expect(before).toContain(`3:${W(31)}`);
+      const byWallets = gateway.getIdentitiesByWallets.getMockImplementation()!;
+      gateway.getIdentitiesByWallets.mockRejectedValue(
+        new ChainGatewayError('gateway down', 503, 'network', '/v1')
+      );
+      chain.identities.set(alice.principalId, { ...alice, hasPolicy: true });
+      chain.feed.push(page(101, walletDelegationRecord(A)));
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).toEqual(before);
+      expect(db.state?.retry.wallets).toContain(A);
+      // Read again next run, the policy applies.
+      gateway.getIdentitiesByWallets.mockImplementation(byWallets);
+      await mirror.run({ budgetMs: 60_000 });
+      expect(rowsOf(db, A)).not.toContain(`3:${W(31)}`);
+      expect(db.state?.retry.wallets ?? []).not.toContain(A);
+    });
   });
 
   it('applies a join from the feed, moving the wallet into the identity', async () => {
@@ -6157,6 +6357,29 @@ describe('IdentityChainMirror', () => {
 });
 
 describe('feedEffects', () => {
+  it("writes an account's wallets' delegation rows again for its AccountPolicy record, set or gone", () => {
+    for (const valueFields of [
+      null,
+      { policy: { threshold: '2' }, pending: null, seq: '1' },
+      // A value naming another principal doesn't replace the key's account.
+      { policy: null, pending: null, seq: '2', principalId: PID(9) }
+    ]) {
+      const effects = feedEffects([
+        {
+          family: '0x0109',
+          name: 'AccountPolicy',
+          key: '0x',
+          value: null,
+          keyFields: { account: PID(7) },
+          valueFields
+        }
+      ]);
+      expect(Array.from(effects.delegationHolders)).toEqual([PID(7)]);
+      expect(Array.from(effects.principals)).toEqual([PID(7)]);
+      expect(Array.from(effects.ratingTargets)).toEqual([]);
+    }
+  });
+
   it('reads principals, wallets, ratings and delegations from records', () => {
     const effects = feedEffects([
       {
@@ -6203,6 +6426,40 @@ describe('feedEffects', () => {
     expect(Array.from(effects.delegationHolders).sort()).toEqual(
       [B, W(9)].sort()
     );
+  });
+});
+
+describe('countsForReaders (CHAIN-SPEC 1.14)', () => {
+  const withPolicy = { hasPolicy: true } as ChainIdentity;
+  const without = { hasPolicy: false } as ChainIdentity;
+  const older = {} as ChainIdentity;
+
+  it("leaves out a wallet's own use case 1, 2 or 3 record while its identity has a policy", () => {
+    for (const useCase of [1, 2, 3]) {
+      for (const source of ['set', 'imported'] as const) {
+        const record = delegation(A, 'wallet', { useCase, source });
+        expect(countsForReaders(record, withPolicy)).toBe(false);
+        expect(countsForReaders(record, without)).toBe(true);
+        expect(countsForReaders(record, older)).toBe(true);
+        expect(countsForReaders(record, null)).toBe(true);
+      }
+    }
+  });
+
+  it("always counts an identity's records and the other use cases", () => {
+    for (const useCase of [1, 2, 3]) {
+      expect(
+        countsForReaders(
+          delegation(PID(1), 'identity', { useCase }),
+          withPolicy
+        )
+      ).toBe(true);
+    }
+    for (const useCase of [4, 17, 997, 998]) {
+      expect(
+        countsForReaders(delegation(A, 'wallet', { useCase }), withPolicy)
+      ).toBe(true);
+    }
   });
 });
 
