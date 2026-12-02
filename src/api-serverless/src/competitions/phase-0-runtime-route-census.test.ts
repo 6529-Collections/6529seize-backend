@@ -42,6 +42,8 @@ const RETIRED_GET_ROUTES = new Set([
   RETIRED_RATINGS_SNAPSHOTS_PATH,
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
+  '/api/public/waves',
+  '/api/public/waves/:id',
   ...RETIRED_NEXTGEN_GET_ROUTES,
   '/deploy/release-bus/controls',
   '/deploy/release-candidates',
@@ -204,7 +206,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
-    const retiredRouteCount = 21;
+    const retiredRouteCount = 23;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
@@ -291,6 +293,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
     const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
     expect(routes).not.toContain(RETIRED_WALLET_TDH_ROUTE);
+  });
+
+  it('keeps the legacy public wave aliases retired', () => {
+    expect(appSource).not.toMatch(/['"`]\/(?:api\/)?public\/waves(?:\/|['"`])/);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

@@ -60,6 +60,9 @@ The former wallet TDH listing `/api/tdh/gradients` is retired.
 The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
 Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
 
+The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
+retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
+
 The runtime census starts with the 288 route shapes in the accepted baseline.
 It excludes each recorded retirement and verifies the remaining declarations.
 
