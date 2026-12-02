@@ -1114,7 +1114,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         plan.profile.external_id,
         plan.statements,
         now,
-        conn
+        conn,
+        plan.keepStatements
       );
     }
     await this.replacePairs(plan, block, now, conn);
@@ -1188,7 +1189,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     profileId: string,
     statements: ProfileDocStatement[],
     now: number,
-    conn: Conn
+    conn: Conn,
+    keepIfThere: readonly ProfileDocStatement[] = []
   ) {
     const existing = await this.db.execute<{
       id: string;
@@ -1212,12 +1214,27 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       });
       wanted.set(key, (wanted.get(key) ?? 0) + 1);
     }
+    // Refused statements whose own row 6529.io holds: that row stays, by
+    // group, type and value (its comment as it is), every row of it.
+    const keep = new Set(
+      keepIfThere.map((it) => JSON.stringify([it.group, it.type, it.value]))
+    );
     const remove: string[] = [];
     for (const row of existing) {
       const key = statementKey(row);
       const left = wanted.get(key) ?? 0;
       if (left > 0) wanted.set(key, left - 1);
-      else remove.push(row.id);
+      else if (
+        !keep.has(
+          JSON.stringify([
+            row.statement_group,
+            row.statement_type,
+            row.statement_value
+          ])
+        )
+      ) {
+        remove.push(row.id);
+      }
     }
     if (remove.length) {
       await this.db.execute(

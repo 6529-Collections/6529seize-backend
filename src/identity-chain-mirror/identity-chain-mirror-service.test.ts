@@ -5453,6 +5453,59 @@ describe('IdentityChainMirror', () => {
     ]);
   });
 
+  it('writes a link with no scheme with https://, counts it, and passes on a refused one 6529.io may keep', async () => {
+    const { mirror, db, chain, alice, gateway } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 2, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    gateway.getProfileDoc.mockResolvedValue(
+      Buffer.from(
+        JSON.stringify({
+          fields: {
+            'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'x.com/alice',
+            'statement.SOCIAL_MEDIA_ACCOUNT.GITHUB.0': '@alice'
+          }
+        })
+      ) as never
+    );
+    const plans: IdentityPlan[] = [];
+    const apply = db.applyIdentityPlan.bind(db);
+    jest
+      .spyOn(db, 'applyIdentityPlan')
+      .mockImplementation(async (plan: IdentityPlan) => {
+        if (plan.profile.external_id === ALICE_PROFILE) plans.push(plan);
+        return apply(plan);
+      });
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.failed).toEqual([]);
+    expect(report.linksWithHttps).toBe(1);
+    expect(report.docProblems).toEqual([
+      expect.stringContaining('statement.SOCIAL_MEDIA_ACCOUNT.GITHUB.0: '),
+      expect.stringContaining(
+        'statement.SOCIAL_MEDIA_ACCOUNT.X.0: written with https://'
+      )
+    ]);
+    const [plan] = plans;
+    expect(plan.statements).toEqual([
+      {
+        group: 'SOCIAL_MEDIA_ACCOUNT',
+        type: 'X',
+        value: 'https://x.com/alice',
+        comment: null
+      }
+    ]);
+    expect(plan.keepStatements).toEqual([
+      {
+        group: 'SOCIAL_MEDIA_ACCOUNT',
+        type: 'GITHUB',
+        value: '@alice',
+        comment: null
+      }
+    ]);
+  });
+
   it('tries again the keys behind ones that keep failing', async () => {
     const { mirror, db, gateway } = world();
     await mirror.run({ budgetMs: 60_000 });

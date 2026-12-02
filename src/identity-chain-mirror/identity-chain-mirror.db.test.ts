@@ -375,6 +375,83 @@ describeWithSeed(
       ]);
     });
 
+    it("keeps 6529.io's own row of a refused statement of the same group, type and value, and only it", async () => {
+      const insert = (
+        id: string,
+        group: string,
+        type: string,
+        value: string,
+        comment: string | null
+      ) =>
+        sqlExecutor.execute(
+          `insert into ${CIC_STATEMENTS_TABLE}
+             (id, profile_id, statement_group, statement_type, statement_comment, statement_value, crated_at)
+           values (:id, :profileId, :group, :type, :comment, :value, :at)`,
+          {
+            id,
+            profileId: ALICE,
+            group,
+            type,
+            comment,
+            value,
+            at: new Date(Date.UTC(2026, 0, 1))
+          }
+        );
+      await insert('s-1', 'SOCIAL_MEDIA_ACCOUNT', 'X', '@alice', 'mine');
+      await insert('s-2', 'SOCIAL_MEDIA_ACCOUNT', 'X', 'old-handle', null);
+      await insert('s-3', 'CONTACT', 'DISCORD', 'alice#1234', null);
+      await inTx((conn) =>
+        db.replaceStatements(
+          ALICE,
+          [
+            {
+              group: 'CONTACT',
+              type: 'DISCORD',
+              value: 'alice#1234',
+              comment: null
+            }
+          ],
+          Date.UTC(2026, 11, 2),
+          conn,
+          [
+            // The same value: its row stays, its comment as it is.
+            {
+              group: 'SOCIAL_MEDIA_ACCOUNT',
+              type: 'X',
+              value: '@alice',
+              comment: null
+            },
+            // No row of this value: nothing is written for it.
+            {
+              group: 'SOCIAL_MEDIA_ACCOUNT',
+              type: 'X',
+              value: 'someone-else',
+              comment: null
+            }
+          ]
+        )
+      );
+      const statements = await sqlExecutor.execute<any>(
+        `select id, statement_type, statement_value, statement_comment from ${CIC_STATEMENTS_TABLE}
+         where profile_id = :id order by statement_value`,
+        { id: ALICE }
+      );
+      expect(statements).toEqual([
+        {
+          id: 's-1',
+          statement_type: 'X',
+          statement_value: '@alice',
+          statement_comment: 'mine'
+        },
+        {
+          id: 's-3',
+          statement_type: 'DISCORD',
+          statement_value: 'alice#1234',
+          statement_comment: null
+        }
+      ]);
+    });
+
     it("finds a wallet's placeholder profile that no principal holds", async () => {
       // Listed in chunks of one; a later rename doesn't change the list.
       let after: string | null = '';

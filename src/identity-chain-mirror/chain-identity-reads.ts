@@ -32,6 +32,7 @@ import {
 } from './identity-reads-shadow';
 import { ProfileIdChoice, ProfileIdChoiceDb } from './profile-ids';
 import {
+  bannerOf,
   decodeProfileDoc,
   ProfileDocFields,
   toProfileDocFields
@@ -423,8 +424,10 @@ export class ChainIdentityReads {
         ? toNumber(identity.level.raw)
         : toNumber(indexRow?.level_raw),
       pfp: doc?.pfp ?? null,
-      banner1: doc?.banner1 ?? null,
-      banner2: doc?.banner2 ?? null,
+      // As the mirror writes them: a refused banner shows 6529.io's own
+      // value when it is the same (bannerOf).
+      banner1: doc ? bannerOf(doc, 'banner1', indexRow?.banner1 ?? null) : null,
+      banner2: doc ? bannerOf(doc, 'banner2', indexRow?.banner2 ?? null) : null,
       classification: doc?.classification
         ? (enums.resolve(ProfileClassification, doc.classification) ?? null)
         : null,

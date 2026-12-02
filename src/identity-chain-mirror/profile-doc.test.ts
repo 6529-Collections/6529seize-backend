@@ -153,7 +153,9 @@ describe('ProfileDoc.v1', () => {
           value: 'https://x.com/alice2',
           comment: null
         }
-      ]
+      ],
+      statementsKeptIfThere: [],
+      bannersRefused: { banner1: null, banner2: null }
     });
   });
 });

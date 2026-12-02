@@ -1093,17 +1093,37 @@ not dropped by the mirror, except for safety. They are of two kinds:
   banner a hex colour or a URL on the media host (checked exactly), alone
   or in any pair; the website, and every link-like statement (social media,
   NFT account and verification post statements, WEBSITE and LINK in any
-  case), an http or https link, its scheme in any case.
+  case), an http or https link, its scheme in any case. What SAFETY refuses
+  in a link-like statement is decided on the text the person wrote. A value
+  the URL parser reads as having a scheme (javascript:, data:, mailto:, a
+  refused http(s) link, also with tabs, line breaks or control characters
+  in it) is never written or kept. One with no scheme whose text starts
+  with a domain name (`x.com/name`; not a handle, a number, an IP address
+  or text with whitespace) is written with `https://`, then checked as any
+  other (for a later document by FORMAT too), named in `docProblems` and
+  counted in the run's `linksWithHttps`. Any other value with no scheme (a
+  handle, a word) is written as it is from the import's documents, which
+  hold 6529.io's own values; 6529.io's site shows a link-like statement
+  that isn't an http(s) link as text. From a document written after the
+  import it isn't written (nor one refused once given `https://`), and
+  6529.io's own rows of the same group, type and value stay, if it has
+  any. A banner the check refuses is never written either, but 6529.io's
+  own value stays when the document's is the same; the identity reads
+  show it so too. Each is named in `docProblems`. These kept rows and
+  values come from 6529.io's tables, not from the chain: a rebuild of
+  `cic_statements`, `identities` and `profiles` from the chain alone
+  doesn't have them.
 - FORMAT, for the statements other than the bio, in documents written
   after the import only: the CIC statement checks (its type for its group,
   NFT account and Ninfa hosts, art link labels, value and comment lengths;
   one refused only for its comment is kept without it), with at most 20 NFT
-  accounts and 100 statements kept in the order they are written. The
-  chain's profile editor writes the avatar, banners, website and bio as
-  free text (the bio up to 2,000 characters) and the chain takes up to
-  65,536 bytes a field, so these get no FORMAT check: a bio is kept up to
-  its column (16,000 characters), and one longer is left out, named in
-  `docProblems`, logged and counted in the run's `biosTooLong`.
+  accounts and 100 statements kept in the order they are written (6529.io's
+  own rows kept as above aren't counted). The chain's profile editor
+  writes the avatar, banners, website and bio as free text (the bio up to
+  2,000 characters) and the chain takes up to 65,536 bytes a field, so
+  these get no FORMAT check: a bio is kept up to its column (16,000
+  characters), and one longer is left out, named in `docProblems`, logged
+  and counted in the run's `biosTooLong`.
 
 A document is the import's (`isImportedProfileDoc`, from the chain alone)
 when its Profile record is version 1 (the number, or the string "1") and

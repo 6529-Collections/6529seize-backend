@@ -1,6 +1,6 @@
 import { consolidationTools } from '@/consolidation-tools';
 import type { MembershipChange } from './membership-change';
-import { ProfileDocFields, ProfileDocStatement } from './profile-doc';
+import { bannerOf, ProfileDocFields, ProfileDocStatement } from './profile-doc';
 
 /**
  * The 6529 chain is the source of truth for identities from switch-on.
@@ -113,6 +113,11 @@ export interface IdentityPlan {
   } | null;
   /** The statements to hold; null: leave them as they are. */
   readonly statements: ProfileDocStatement[] | null;
+  /**
+   * With `statements`: refused ones of which 6529.io's own row of the same
+   * group, type and value stays, if it has one.
+   */
+  readonly keepStatements: ProfileDocStatement[];
   /** Consolidation pairs of these wallets are replaced by `pairs`. */
   readonly pairWallets: string[];
   readonly pairs: WalletPair[];
@@ -278,6 +283,16 @@ function docColumn(
   return doc ? pick(doc) : null;
 }
 
+/** A banner column, as docColumn, with the safety rule's keep (bannerOf). */
+function bannerColumn(
+  doc: ProfileDocFields | null | undefined,
+  which: 'banner1' | 'banner2',
+  current: string | null
+): string | null {
+  if (doc === undefined) return current;
+  return doc ? bannerOf(doc, which, current) : null;
+}
+
 /**
  * Another identity's row that held some of this identity's wallets keeps its
  * profile and metrics on the wallets it has left; with none left it goes.
@@ -382,8 +397,16 @@ export function planIdentity(
       (it) => it.pfp,
       ownRow?.pfp ?? current?.pfp_url ?? null
     ),
-    banner1: docColumn(doc, (it) => it.banner1, ownRow?.banner1 ?? null),
-    banner2: docColumn(doc, (it) => it.banner2, ownRow?.banner2 ?? null),
+    banner1: bannerColumn(
+      doc,
+      'banner1',
+      ownRow?.banner1 ?? current?.banner_1 ?? null
+    ),
+    banner2: bannerColumn(
+      doc,
+      'banner2',
+      ownRow?.banner2 ?? current?.banner_2 ?? null
+    ),
     classification: docColumn(
       doc,
       (it) => it.classification,
@@ -432,6 +455,7 @@ export function planIdentity(
     profile,
     releaseHandle,
     statements: doc === undefined ? null : (doc?.statements ?? []),
+    keepStatements: doc?.statementsKeptIfThere ?? [],
     orphanedProfiles: uniqueSorted(rekeyed.orphaned),
     orphanedWallets: rekeyed.orphanedWallets,
     pairWallets: uniqueSorted([...wallets, ...oldWallets]),
