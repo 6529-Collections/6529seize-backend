@@ -50,10 +50,13 @@ category details use the paginated contributors endpoint.
 The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
 `/api/nfts_memelab` and `/api/memelab_lite` routes are retired.
 
+Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
+The former `/api/lab_extended_data` route is retired.
+
 The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
 Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
 
-The runtime census checks 270 route declarations after excluding eighteen
+The runtime census checks 269 route declarations after excluding nineteen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement

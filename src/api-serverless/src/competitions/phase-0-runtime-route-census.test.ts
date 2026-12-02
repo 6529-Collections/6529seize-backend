@@ -28,6 +28,7 @@ const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
   '/ratings/received/category-raters';
 const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
 const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
+const RETIRED_MEME_LAB_STATS_PATH = '/api/lab_extended_data';
 const RETIRED_WALLET_TDH_ROUTE = '/wallet/:wallet';
 
 const RETIRED_GET_ROUTES = new Set([
@@ -35,6 +36,7 @@ const RETIRED_GET_ROUTES = new Set([
   '/api/groups_im_eligible_for',
   RETIRED_MEME_LAB_LITE_PATH,
   RETIRED_MEME_LAB_NFTS_PATH,
+  RETIRED_MEME_LAB_STATS_PATH,
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   ...RETIRED_NEXTGEN_GET_ROUTES,
@@ -200,7 +202,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(18);
+    expect(RETIRED_GET_ROUTES.size).toBe(19);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -208,7 +210,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(270);
+    ).toHaveLength(269);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -246,7 +248,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
   });
 
-  it('keeps both legacy Meme Lab card listings retired', () => {
+  it('keeps the legacy Meme Lab read routes retired', () => {
     const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
       (source) =>
         getCalls(
@@ -256,6 +258,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_LITE_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
+    expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_STATS_PATH);
   });
 
   it('keeps the legacy wallet lookup out of the TDH router', () => {
