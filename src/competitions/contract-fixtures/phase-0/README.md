@@ -53,7 +53,10 @@ The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
 Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
 The former `/api/lab_extended_data` route is retired.
 
-The runtime census checks 270 route declarations after excluding eighteen
+The former wallet TDH listing `/api/tdh/gradients` is retired.
+`/api/nfts/gradients` continues to provide per-token TDH.
+
+The runtime census checks 269 route declarations after excluding nineteen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
