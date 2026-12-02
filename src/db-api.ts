@@ -1203,30 +1203,6 @@ function normalizeTransactionPagination(
   return { pageSize: normalizedPageSize, page: normalizedPage };
 }
 
-export async function fetchGradientTdh(pageSize: number, page: number) {
-  const tdhBlock = await fetchLatestTDHBlockNumber();
-
-  let filters = constructFilters('', `block=:block`);
-  filters = constructFilters(filters, `gradients_balance > 0`);
-  const params = {
-    block: tdhBlock
-  };
-
-  const fields = ` ${WALLETS_TDH_TABLE}.*,${ENS_TABLE}.display as wallet_display `;
-  const joins = `LEFT JOIN ${ENS_TABLE} ON ${WALLETS_TDH_TABLE}.wallet=${ENS_TABLE}.wallet`;
-
-  return fetchPaginated(
-    WALLETS_TDH_TABLE,
-    params,
-    `tdh DESC`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joins
-  );
-}
-
 export function returnEmpty() {
   return {
     count: 0,
