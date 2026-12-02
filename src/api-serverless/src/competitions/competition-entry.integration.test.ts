@@ -1575,6 +1575,42 @@ describeWithSeed(
         ).toMatchObject({ parts: [{ content: 'Just in time' }] });
       });
 
+      it('refuses an edit whose drop write waited past the deadline, and rolls it back', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const deadline = Number(entry.submitted_at) + 15 * 60_000;
+        let clock = deadline - 1_000;
+        const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+        const execute = createOrUpdateDrop.execute.bind(createOrUpdateDrop);
+        // The drop write's lock waits end after the window has closed.
+        const write = jest
+          .spyOn(createOrUpdateDrop, 'execute')
+          .mockImplementation(async (...args) => {
+            const written = await execute(...args);
+            clock = deadline;
+            return written;
+          });
+        try {
+          const late = await signedEdit(entry, 'Waited too long', clock);
+          expect(
+            await codeOf(
+              service.update(wave.id, competitionId, entry.id, late, ctx)
+            )
+          ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED);
+        } finally {
+          write.mockRestore();
+          now.mockRestore();
+        }
+        expect(
+          await service.getContent(wave.id, competitionId, entry.id, ctx)
+        ).not.toMatchObject({ parts: [{ content: 'Waited too long' }] });
+        expect(await versions(entry.id)).toHaveLength(1);
+      });
+
       it("refuses someone else's entry and an entry that is no longer active", async () => {
         const entry = await service.create(
           wave.id,
