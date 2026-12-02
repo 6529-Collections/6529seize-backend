@@ -28,6 +28,7 @@ const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
   '/ratings/received/category-raters';
 const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
 const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
+const RETIRED_GRADIENT_WALLET_TDH_PATH = '/api/tdh/gradients';
 
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
@@ -43,6 +44,7 @@ const RETIRED_GET_ROUTES = new Set([
   '/deploy/release-trains/:id',
   '/oracle/prenodes',
   '/rpc/test',
+  RETIRED_GRADIENT_WALLET_TDH_PATH,
   '/api/wave/:id/undiscovered-drop'
 ]);
 
@@ -198,7 +200,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(17);
+    expect(RETIRED_GET_ROUTES.size).toBe(18);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -206,7 +208,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(271);
+    ).toHaveLength(270);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -244,7 +246,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
   });
 
-  it('keeps both legacy Meme Lab card listings retired', () => {
+  it('keeps retired Meme Lab and Gradient routes out of the API routers', () => {
     const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
       (source) =>
         getCalls(
@@ -254,6 +256,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_LITE_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
+    expect(mountedPaths).not.toContain(RETIRED_GRADIENT_WALLET_TDH_PATH);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {
