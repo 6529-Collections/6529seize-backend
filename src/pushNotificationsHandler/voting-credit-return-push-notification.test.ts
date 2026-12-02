@@ -39,7 +39,7 @@ it("tells voters an author's edit reset their vote and links to the edited entry
     reason: 'AUTHOR_EDITED'
   });
   expect(message.body).toBe(
-    'Submission “Freedom To Transcend” was edited by its author, resetting its votes, in “The Memes - Main Stage”. 500 voting credits were returned to you.'
+    'Submission “Freedom To Transcend” in “The Memes - Main Stage” was edited by its author, so your vote was reset. 500 voting credits were returned to you.'
   );
   expect(message.data).toMatchObject({ competition_entry_id: 'entry' });
 });
@@ -50,6 +50,8 @@ it('still reads as a returned credit for a reason this build does not know', () 
   });
   expect(message.body).not.toContain('undefined');
   expect(message.body).toContain('500 voting credits were returned to you.');
+  // It might not keep the entry, so it links the decision.
+  expect(message.data).not.toHaveProperty('competition_entry_id');
 });
 it('respects vote settings and requires native-competition support on the device', () => {
   expect(

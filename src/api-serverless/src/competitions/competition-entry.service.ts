@@ -58,7 +58,7 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
-import { competitionPayloadHash } from '@/competitions/competition-command-identity';
+import { competitionEditReleaseKey } from '@/notifications/voting-credit-returns.db';
 import { votingCreditReturnsDb } from '@/notifications/voting-credit-returns.db';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
@@ -486,7 +486,9 @@ export class CompetitionEntryService {
     // check both again, with a fresh clock, before the entry's votes and
     // revision are written (a refusal rolls the drop write back).
     await assertDecisionWritable(competition, tx);
-    assertCompetitionEntryEditable(entry, actor, Date.now());
+    // One moment for the edit: the window check, the release and the event.
+    const editedAt = Date.now();
+    assertCompetitionEntryEditable(entry, actor, editedAt);
     // Voters whose vote the reset removes get the returned-credit notice;
     // its recipients are snapshotted from the live votes before the reset.
     await votingCreditReturnsDb.capture(
@@ -495,11 +497,8 @@ export class CompetitionEntryService {
         entryId: entry.id,
         reason: 'AUTHOR_EDITED',
         actorId: actor,
-        occurredAt: Date.now(),
-        // Derivable from the stored signed revision (D250), unlike the
-        // client's command key; a replay or a reused signature never
-        // reaches here twice (command replay, single-use nonce).
-        editKey: competitionPayloadHash(request.signature!.signature)
+        occurredAt: editedAt,
+        editKey: competitionEditReleaseKey(request.signature!.message)
       },
       tx
     );
@@ -533,7 +532,7 @@ export class CompetitionEntryService {
       {
         key: `entry-content:${entry.id}:${revision}`,
         event_type: 'COMPETITION_ENTRY_UPDATED',
-        occurred_at: Date.now(),
+        occurred_at: editedAt,
         wave_id: entry.wave_id,
         competition_id: entry.competition_id,
         competition_entry_id: entry.id,

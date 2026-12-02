@@ -4367,6 +4367,20 @@ set-based INSERT SELECT. Amounts are absolute allocations, never weighted scores
 The entry/competition lock serializes capture against voting and decision work.
 Titles, credit type, event identity and release time survive later hard deletion.
 
+An artist's edit in the entry's first 15 minutes also releases credit, because
+the edit resets the entry's votes. The edit keeps the entry, so each edit is its
+own release with reason `AUTHOR_EDITED`, beside the entry's single win-or-deletion
+release. Its key is `sha256(JSON.stringify(signature.message))` in lowercase hex:
+the checked, canonical `6529-competition-v1` message stored with the revision,
+whose nonce is single-use. The release id is
+`uuidv5("credit-release:<entry_id>:edit:<key>", namespace = competition_id)`, so
+any node holding the revision recomputes it. The capture runs in the edit
+transaction before the reset, uses the edit's one timestamp (also the
+`COMPETITION_ENTRY_UPDATED` event's `occurred_at`), and leaves out the artist's
+own vote; an entry whose only vote is the artist's gets no release. Like wins
+and deletions, it applies only to WAVE-scoped credit. `submission_title` is the
+edited title.
+
 `votingCreditReturnNotificationsLoop` is a separate 1-minute worker with reserved
 concurrency 1. Each invocation processes at most 20 pages of 100 recipients within
 40 seconds. A page locks its release header with SKIP LOCKED; notification rows,
@@ -4387,8 +4401,10 @@ consolidation transaction's own writes are included in candidate discovery.
 `VOTING_CREDITS_RETURNED` uses snapshot context, nullable actor/drop references,
 existing vote preferences and live wave visibility. This deliberately survives
 ordinary drop notification cancellation. Native-competition-capable push devices
-receive links to the winning entry or, after deletion, its competition. API V1/V2
-map the additive cause without hydrating deleted drops. The EventBridge schedule
+receive links to the entry after a win or an edit, or to its competition after a
+deletion or for a reason the build doesn't know. API V1/V2 map the additive cause
+without hydrating deleted drops, and leave out a returned-credit notice whose
+reason the running build doesn't know instead of failing the page. The EventBridge schedule
 is disabled on deployment and activated only after the dependent frontend is
 ready. See `ops/runbooks/voting-credit-returns.md` for activation and rollback.
 

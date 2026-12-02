@@ -7,11 +7,27 @@ import {
   VOTING_CREDIT_RELEASE_RECIPIENTS_TABLE
 } from '@/constants';
 import { stableUuid } from '@/competitions/competition-id';
+import { competitionPayloadHash } from '@/competitions/competition-command-identity';
 import type { RequestContext } from '@/request.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import type { VotingCreditReleaseEntity } from '@/entities/IVotingCreditRelease';
 import type { VotingCreditsReturnedNotificationData } from './user-notification.types';
 import { Logger } from '@/logging';
+
+/**
+ * The key of an edit's credit release: the lowercase hex sha256 of the
+ * edit's signed message as a JSON string, quotes included
+ * (`sha256(JSON.stringify(signature.message))`). The message is the
+ * canonical, checked `6529-competition-v1` envelope stored with the
+ * revision, and its nonce is single-use, so every edit has one key that any
+ * node holding the revision can recompute. The release id is then
+ * `uuidv5("credit-release:<entry_id>:edit:<key>", namespace = competition_id)`.
+ * Unlike the signature's own encoding (hex case, compact form, s value,
+ * contract-wallet wrappers), the message cannot vary.
+ */
+export function competitionEditReleaseKey(signedMessage: string): string {
+  return competitionPayloadHash(signedMessage);
+}
 
 export const CREDIT_RETURN_BATCH_SIZE = 100;
 export const CREDIT_RETURN_MAX_ATTEMPTS = 10;
@@ -48,8 +64,8 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
    * winning and deletion are mutually exclusive releases for this entry ID.
    * A later deletion of a winner must never create another refund notice.
    * An author's edit resets the votes but keeps the entry, so each edit is
-   * its own release (`editKey`: the digest of the edit's own signature,
-   * derivable from the stored signed revision), beside the entry's one
+   * its own release (`editKey`: `competitionEditReleaseKey` of the edit's
+   * signed message, derivable from the stored revision), beside the entry's one
    * win-or-deletion release. The author's own vote gets no edit notice.
    * Never hydrate voters or publish here. */
   public async capture(
