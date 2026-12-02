@@ -843,6 +843,7 @@ export * from '../models/ApiRememeImageMetadata';
 export * from '../models/ApiRememeMedia';
 export * from '../models/ApiRememeMetadata';
 export * from '../models/ApiRememeMetadataAnimationDetails';
+export * from '../models/ApiRememeMetadataAnimationDetailsOneOf';
 export * from '../models/ApiRememeNftLookupError';
 export * from '../models/ApiRememeNftMetadata';
 export * from '../models/ApiRememeNftMetadataRaw';
@@ -1964,7 +1965,8 @@ import { ApiRememeContractMetadata } from '../models/ApiRememeContractMetadata';
 import { ApiRememeImageMetadata } from '../models/ApiRememeImageMetadata';
 import { ApiRememeMediaClass } from '../models/ApiRememeMedia';
 import { ApiRememeMetadata } from '../models/ApiRememeMetadata';
-import { ApiRememeMetadataAnimationDetails } from '../models/ApiRememeMetadataAnimationDetails';
+import { ApiRememeMetadataAnimationDetailsClass } from '../models/ApiRememeMetadataAnimationDetails';
+import { ApiRememeMetadataAnimationDetailsOneOf } from '../models/ApiRememeMetadataAnimationDetailsOneOf';
 import { ApiRememeNftLookupError } from '../models/ApiRememeNftLookupError';
 import { ApiRememeNftMetadata } from '../models/ApiRememeNftMetadata';
 import { ApiRememeNftMetadataRaw } from '../models/ApiRememeNftMetadataRaw';
@@ -3373,7 +3375,8 @@ let typeMap: {[index: string]: any} = {
     "ApiRememeImageMetadata": ApiRememeImageMetadata,
     "ApiRememeMedia": ApiRememeMediaClass,
     "ApiRememeMetadata": ApiRememeMetadata,
-    "ApiRememeMetadataAnimationDetails": ApiRememeMetadataAnimationDetails,
+    "ApiRememeMetadataAnimationDetails": ApiRememeMetadataAnimationDetailsClass,
+    "ApiRememeMetadataAnimationDetailsOneOf": ApiRememeMetadataAnimationDetailsOneOf,
     "ApiRememeNftLookupError": ApiRememeNftLookupError,
     "ApiRememeNftMetadata": ApiRememeNftMetadata,
     "ApiRememeNftMetadataRaw": ApiRememeNftMetadataRaw,
