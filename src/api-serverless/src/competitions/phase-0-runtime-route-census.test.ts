@@ -30,6 +30,7 @@ const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
   '/api/groups_im_eligible_for',
+  '/api/lab_extended_data',
   '/api/profile-subclassifications',
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   ...RETIRED_NEXTGEN_GET_ROUTES,
@@ -78,7 +79,6 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/memelab_lite', 'src/api-serverless/src/app.ts:954'],
   ['/api/memes_latest', 'src/api-serverless/src/app.ts:970'],
   ['/api/nfts_search', 'src/api-serverless/src/app.ts:985'],
-  ['/api/lab_extended_data', 'src/api-serverless/src/app.ts:998'],
   ['/api/transactions', 'src/api-serverless/src/app.ts:1016'],
   ['/api/transactions_memelab', 'src/api-serverless/src/app.ts:1039'],
   ['/api/tdh/gradients', 'src/api-serverless/src/app.ts:1062'],
@@ -89,7 +89,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh_global_history', 'src/api-serverless/src/app.ts:1146'],
   [
     '/api/recent_tdh_history/:consolidation_key',
-    'src/api-serverless/src/app.ts:1165'
+    'src/api-serverless/src/app.ts:1150'
   ]
 ]);
 
@@ -190,7 +190,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(15);
+    expect(RETIRED_GET_ROUTES.size).toBe(16);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -198,7 +198,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(273);
+    ).toHaveLength(272);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -234,6 +234,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(appSource).not.toMatch(
       /['"`]\/(?:api\/)?profile-subclassifications\/?['"`]/
     );
+  });
+
+  it('keeps the legacy Meme Lab stats route retired', () => {
+    expect(appSource).not.toMatch(/['"`]\/(?:api\/)?lab_extended_data\/?['"`]/);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

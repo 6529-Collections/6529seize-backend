@@ -1013,24 +1013,6 @@ function wireApp() {
   );
 
   apiRouter.get(
-    `/lab_extended_data`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const nfts = optionalQueryString(req.query, 'id');
-      const collections = optionalQueryString(req.query, 'collection');
-
-      await db
-        .fetchLabExtended(pageSize, page, nfts, collections)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
     `/transactions`,
     cacheRequest(),
     async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
