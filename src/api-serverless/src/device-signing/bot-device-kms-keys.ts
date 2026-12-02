@@ -521,7 +521,10 @@ export class KmsKeySource implements BotDeviceKeySource {
   }
 }
 
-/** An error's text for a log line: AWS errors carry no key material. */
+/**
+ * An error's text for a log line: AWS errors carry no key material. Log
+ * lines built with it must never add a record's value or a credential.
+ */
 function errorText(error: unknown): string {
   const it = error as { name?: unknown; message?: unknown } | null;
   const message =

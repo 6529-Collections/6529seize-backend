@@ -401,6 +401,20 @@ export async function main(
   io.out(`${JSON.stringify({ [options.profileId]: entry })}\n`);
 }
 
+/** Writes a file that must not exist yet: never replaces one. */
+export function writeNewFile(path: string, text: string): void {
+  try {
+    writeFileSync(path, text, { flag: 'wx' });
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === 'EEXIST') {
+      throw new Error(
+        `${path} exists already; give --typed-data-out a new file`
+      );
+    }
+    throw error;
+  }
+}
+
 function defaultIo(): BotDeviceGrantCliIo {
   return {
     env: process.env,
@@ -419,7 +433,7 @@ function defaultIo(): BotDeviceGrantCliIo {
     newSeed: newEd25519Seed,
     kms: (region) => kmsPortOf(kmsClient(region)),
     ssm: (region) => ssmPortOf(ssmClient(region)),
-    writeFile: (path, text) => writeFileSync(path, text, { flag: 'wx' }),
+    writeFile: writeNewFile,
     callerAccount: async (region) => {
       const { Account } = await new STSClient({ region }).send(
         new GetCallerIdentityCommand({})

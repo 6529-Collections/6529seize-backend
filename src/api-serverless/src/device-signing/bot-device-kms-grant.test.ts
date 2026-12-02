@@ -17,7 +17,14 @@ import {
   APP_DEVICE_GRANT_TYPES_V2,
   AppDeviceGrant
 } from './app-device-grant';
-import { BotDeviceGrantCliIo, main } from './bot-device-grant.cli';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  BotDeviceGrantCliIo,
+  main,
+  writeNewFile
+} from './bot-device-grant.cli';
 import { findBotRelayGrantProblem } from './bot-device-keys';
 import {
   botSignerRecordOf,
@@ -476,5 +483,22 @@ describe('waves:bot-device-grant with a KMS device key', () => {
     });
     await expect(main(KMS_ARGS, cli.io)).rejects.toThrow(/not used with/);
     expect(aws.calls).toHaveLength(0);
+  });
+});
+
+describe('writeNewFile', () => {
+  it('writes a new file and never replaces one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bot-grant-'));
+    try {
+      const path = join(dir, 'grant.json');
+      writeNewFile(path, 'first');
+      expect(readFileSync(path, 'utf8')).toBe('first');
+      expect(() => writeNewFile(path, 'second')).toThrow(
+        'exists already; give --typed-data-out a new file'
+      );
+      expect(readFileSync(path, 'utf8')).toBe('first');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
