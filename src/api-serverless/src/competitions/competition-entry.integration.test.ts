@@ -1637,6 +1637,50 @@ describeWithSeed(
         ]);
       });
 
+      it('gives the shared in-window refusals codes the website can localize', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              { ...(await signedEdit(entry, 'Old rules')), config_version: 2 },
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_CONFIG_CHANGED');
+        // A signature from a client clock running ahead.
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              await signedEdit(entry, 'Clock ahead', Date.now() + 600_000),
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_SIGNATURE_EXPIRED');
+        await updateParticipation({ ends_at: 1 });
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              await signedEdit(entry, 'After closing'),
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_PARTICIPATION_CLOSED');
+      });
+
       it('refuses an edit made through a proxy acting for the artist', async () => {
         const entry = await service.create(
           wave.id,
@@ -1695,7 +1739,10 @@ describeWithSeed(
             edit('Unsigned'),
             ctx
           )
-        ).rejects.toThrow('requires a signature');
+        ).rejects.toMatchObject({
+          message: 'An edit must be signed by the artist',
+          code: 'COMPETITION_SIGNATURE_REQUIRED'
+        });
         await service.update(
           wave.id,
           competitionId,
@@ -1725,7 +1772,10 @@ describeWithSeed(
             edit('Unsigned'),
             ctx
           )
-        ).rejects.toThrow('requires a signature');
+        ).rejects.toMatchObject({
+          message: 'An edit must be signed by the artist',
+          code: 'COMPETITION_SIGNATURE_REQUIRED'
+        });
         const tampered = await signedEdit(entry, 'Signed content');
         tampered.drop.parts[0].content = 'Changed after signing';
         await expect(

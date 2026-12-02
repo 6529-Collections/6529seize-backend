@@ -332,7 +332,11 @@ export class CompetitionCommandRepository extends LazyDbAccessCompatibleService 
         { id },
         options(ctx)
       );
-      if (previous) competitionConflict('Signature nonce already consumed');
+      if (previous)
+        competitionConflict(
+          'Signature nonce already consumed',
+          'COMPETITION_SIGNATURE_NONCE_USED'
+        );
       await this.db.execute(
         `INSERT INTO ${COMPETITION_SIGNATURE_NONCES_TABLE} (id, competition_id, actor_id, consumed_at) VALUES (:id, :competitionId, :actorId, :now)`,
         { id, competitionId, actorId, now: Date.now() },

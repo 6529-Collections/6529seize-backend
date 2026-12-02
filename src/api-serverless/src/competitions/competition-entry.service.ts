@@ -472,7 +472,8 @@ export class CompetitionEntryService {
       // it resets other people's votes, so anyone must be able to verify it.
       true,
       Date.now(),
-      tx
+      tx,
+      'An edit must be signed by the artist'
     );
     const written = await this.writeEntryDrop(
       model,
