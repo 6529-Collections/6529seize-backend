@@ -47,10 +47,13 @@ The profile REP category-raters retirement removes
 `/api/profiles/:identity/rep/ratings/received/category-raters`. Profile REP
 category details use the paginated contributors endpoint.
 
+The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
+`/api/nfts_memelab` route is retired.
+
 Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
 The former `/api/lab_extended_data` route is retired.
 
-The runtime census checks 272 route declarations after excluding sixteen
+The runtime census checks 271 route declarations after excluding seventeen
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
