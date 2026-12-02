@@ -165,6 +165,12 @@ export function defaultBotSignerAws(): BotSignerAws {
   };
 }
 
+/** A public key read: the key, a key of the wrong kind, or a failure. */
+type PublicKeyRead =
+  | { readonly key: KmsEd25519PublicKey }
+  | { readonly problem: string }
+  | { readonly retry: string; readonly lasting: boolean };
+
 /** A signer record in SSM: its parameter name's last segment is the bot. */
 interface RawRecord {
   readonly profileId: string;
@@ -193,6 +199,10 @@ export class KmsKeySource implements BotDeviceKeySource {
   private assuming: Promise<AwsTemporaryCredentials> | null = null;
   /** Failed public key reads in a row, by key ARN. */
   private readonly publicKeyFailures = new Map<string, number>();
+  /** Public key reads in flight, by key ARN: records sharing a key share one. */
+  private readonly publicKeyReads = new Map<string, Promise<PublicKeyRead>>();
+  /** The listed profile ids, in lower case. */
+  private readonly listedIds: ReadonlySet<string>;
   /** Public keys checked once per key per process. */
   private readonly publicKeys = new Map<string, KmsEd25519PublicKey>();
   private readonly logged = new Set<string>();
@@ -214,22 +224,26 @@ export class KmsKeySource implements BotDeviceKeySource {
       loadMs: LOAD_LIMIT_MS,
       signMs: SIGN_LIMIT_MS
     }
-  ) {}
+  ) {
+    this.listedIds = new Set(
+      Array.from(config.profileIds, (it) => it.toLowerCase())
+    );
+  }
 
   mayHaveKey(profileId: string): boolean {
-    return this.config.profileIds.has(profileId);
+    return this.listedIds.has(profileId.toLowerCase());
   }
 
   mayHaveKeys(): boolean {
-    return this.config.profileIds.size > 0;
+    return this.listedIds.size > 0;
   }
 
   listed(profileId: string): boolean {
-    return this.config.profileIds.has(profileId);
+    return this.listedIds.has(profileId.toLowerCase());
   }
 
   listsBots(): boolean {
-    return this.config.profileIds.size > 0;
+    return this.listedIds.size > 0;
   }
 
   toJSON(): string {
@@ -353,7 +367,7 @@ export class KmsKeySource implements BotDeviceKeySource {
     unlisted: readonly string[]
   ): void {
     const found = new Set(records.map((it) => it.profileId));
-    for (const profileId of Array.from(this.config.profileIds)) {
+    for (const profileId of Array.from(this.listedIds)) {
       if (!found.has(profileId)) {
         this.logOnce(
           `no record ${profileId}`,
@@ -419,8 +433,8 @@ export class KmsKeySource implements BotDeviceKeySource {
       });
       for (const parameter of page.Parameters ?? []) {
         const name = parameter.Name ?? '';
-        const profileId = name.slice(name.lastIndexOf('/') + 1);
-        if (!this.config.profileIds.has(profileId)) {
+        const profileId = name.slice(name.lastIndexOf('/') + 1).toLowerCase();
+        if (!this.listedIds.has(profileId)) {
           unlisted.push(profileId);
         } else if (typeof parameter.Value === 'string') {
           records.push({ profileId, value: parameter.Value });
@@ -468,25 +482,14 @@ export class KmsKeySource implements BotDeviceKeySource {
     }
     let publicKey = this.publicKeys.get(keyArn.arn);
     if (!publicKey) {
-      try {
-        publicKey = await readKmsEd25519PublicKey(
-          this.aws.kms(keyArn.region, this.credentials),
-          keyArn.arn
-        );
-      } catch (error) {
-        if (error instanceof KmsKeyKindError) {
-          return error.message;
-        }
-        // A second failure in a row is no blip.
-        const failures = (this.publicKeyFailures.get(keyArn.arn) ?? 0) + 1;
-        this.publicKeyFailures.set(keyArn.arn, failures);
-        return {
-          retry: `the device key's public key could not be read: ${errorText(error)}`,
-          lasting: failures > 1
-        };
+      const read = await this.readPublicKey(keyArn.arn, keyArn.region);
+      if ('problem' in read) {
+        return read.problem;
       }
-      this.publicKeyFailures.delete(keyArn.arn);
-      this.publicKeys.set(keyArn.arn, publicKey);
+      if ('retry' in read) {
+        return read;
+      }
+      publicKey = read.key;
     }
     if (publicKey.raw !== signed.grant.device_key) {
       return "device_key_arn is not the grant's device key";
@@ -496,6 +499,47 @@ export class KmsKeySource implements BotDeviceKeySource {
       botGrantEntity(signed, this.now()),
       this.kmsSigner(keyArn.arn, keyArn.region, publicKey)
     );
+  }
+
+  /**
+   * A key's public key, read once at a time per key ARN (records sharing a
+   * key share the read and how a failure counts).
+   */
+  private readPublicKey(arn: string, region: string): Promise<PublicKeyRead> {
+    let read = this.publicKeyReads.get(arn);
+    if (!read) {
+      read = this.fetchPublicKey(arn, region).finally(() => {
+        this.publicKeyReads.delete(arn);
+      });
+      this.publicKeyReads.set(arn, read);
+    }
+    return read;
+  }
+
+  private async fetchPublicKey(
+    arn: string,
+    region: string
+  ): Promise<PublicKeyRead> {
+    try {
+      const key = await readKmsEd25519PublicKey(
+        this.aws.kms(region, this.credentials),
+        arn
+      );
+      this.publicKeyFailures.delete(arn);
+      this.publicKeys.set(arn, key);
+      return { key };
+    } catch (error) {
+      if (error instanceof KmsKeyKindError) {
+        return { problem: error.message };
+      }
+      // A second failure in a row is no blip.
+      const failures = (this.publicKeyFailures.get(arn) ?? 0) + 1;
+      this.publicKeyFailures.set(arn, failures);
+      return {
+        retry: `the device key's public key could not be read: ${errorText(error)}`,
+        lasting: failures > 1
+      };
+    }
   }
 
   private kmsSigner(

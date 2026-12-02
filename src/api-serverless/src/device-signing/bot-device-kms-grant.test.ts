@@ -31,14 +31,18 @@ import {
   buildKmsBotGrant,
   parseSsmParameterArn
 } from './bot-device-kms-grant';
-import { parseBotSignerConfig } from './bot-device-key-settings';
+import {
+  parseBotSignerConfig,
+  parseBotSignerProfileIds
+} from './bot-device-key-settings';
 import { KmsKeySource } from './bot-device-kms-keys';
 import { GRANT_MAX_LIFETIME_SECONDS } from './device-grant-message';
 
 // 2026-10-18T22:06:52.345Z: not on a minute.
 const NOW = new Date(1_792_324_012_345);
 const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
-const PROFILE = 'bot-profile';
+// A test profile id: profile ids are UUIDs, as the signer's settings take.
+const PROFILE = '00000000-0000-4000-8000-0000000000c0';
 const PARAMETER = `${TEST_SIGNER_PATH}/${PROFILE}`;
 const PARAMETER_ARN = `${TEST_SIGNER_PATH_ARN}/${PROFILE}`;
 const KMS_ARGS = [
@@ -96,8 +100,10 @@ function signerSource(aws: FakeBotAws, nowMs: number): KmsKeySource {
     TEST_SIGNER_ROLE_ARN,
     TEST_SIGNER_PATH_ARN,
     'test',
-    new Set([PROFILE])
+    // As the deployed signer reads WAVES_BOT_SIGNER_PROFILE_IDS.
+    parseBotSignerProfileIds(PROFILE)
   );
+  expect(config).not.toEqual(expect.any(String));
   if (typeof config === 'string') throw new Error(config);
   return new KmsKeySource(config, aws, () => nowMs);
 }

@@ -165,7 +165,7 @@ type SignedWrite<T> = (
 export class BotDeviceSigner {
   private readonly logger = Logger.get(this.constructor.name);
   private readonly warned = new Set<string>();
-  private readonly storedGrants = new Map<string, Promise<boolean>>();
+  private readonly storedGrants = new Map<string, Promise<string | null>>();
   private deps: Promise<BotDeviceSignerDeps> | null = null;
   private lastSeq = 0;
 
@@ -442,7 +442,21 @@ export class BotDeviceSigner {
     botProfileId: string | null
   ): Promise<BotDeviceKey | null> {
     const key = await this.keyOf(botProfileId);
-    return key && (await this.ensureGrantStored(key)) ? key : null;
+    if (!key) {
+      return null;
+    }
+    // Every write the failed store leaves unsigned is reported, also writes
+    // that waited on the same store.
+    const problem = await this.ensureGrantStored(key);
+    if (problem !== null) {
+      this.dropUnsigned(
+        key.profileId,
+        `store ${key.grant.id}`,
+        `[GRANT ${key.grant.id}] the device grant could not be stored: ${problem}`
+      );
+      return null;
+    }
+    return key;
   }
 
   private async keyOf(
@@ -475,7 +489,8 @@ export class BotDeviceSigner {
       );
       return null;
     }
-    const key = keys.get(botProfileId);
+    // Profile ids are UUIDs: KMS records are keyed in lower case.
+    const key = keys.get(botProfileId) ?? keys.get(botProfileId.toLowerCase());
     if (!key) {
       this.dropUnsigned(
         botProfileId,
@@ -553,7 +568,8 @@ export class BotDeviceSigner {
    * stores a browser's, so a signed write and the relays find its proof.
    * Idempotent on the grant id: a grant stored or revoked earlier stays so.
    */
-  private ensureGrantStored(key: BotDeviceKey): Promise<boolean> {
+  /** Null once stored, else why not. */
+  private ensureGrantStored(key: BotDeviceKey): Promise<string | null> {
     let stored = this.storedGrants.get(key.grant.id);
     if (!stored) {
       stored = this.storeGrant(key);
@@ -562,19 +578,15 @@ export class BotDeviceSigner {
     return stored;
   }
 
-  private async storeGrant(key: BotDeviceKey): Promise<boolean> {
+  private async storeGrant(key: BotDeviceKey): Promise<string | null> {
     try {
       const { grants } = await this.dependencies();
       await grants.insertGrant(key.grant, {});
-      return true;
+      return null;
     } catch (error) {
+      // Tried again on the next write.
       this.storedGrants.delete(key.grant.id);
-      this.dropUnsigned(
-        key.profileId,
-        `store ${key.grant.id}`,
-        `[GRANT ${key.grant.id}] the device grant could not be stored: ${(error as Error)?.message ?? error}`
-      );
-      return false;
+      return String((error as Error)?.message ?? error);
     }
   }
 

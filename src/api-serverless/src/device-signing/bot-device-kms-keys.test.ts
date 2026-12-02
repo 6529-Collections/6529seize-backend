@@ -1347,4 +1347,84 @@ describe('KMS bot device keys', () => {
       );
     });
   });
+  describe('review follow-ups', () => {
+    it('matches profile ids in any case', async () => {
+      const aws = FakeBotAws.withTestKeys(() => TEST_NOW);
+      aws.parameters.set(
+        `${TEST_SIGNER_PATH}/${BOT.toUpperCase()}`,
+        recordOf(entry)
+      );
+      const source = new EnvBotDeviceKeySource(
+        {
+          WAVES_BOT_SIGNER_ROLE_ARN: TEST_SIGNER_ROLE_ARN,
+          WAVES_BOT_SIGNER_PARAMETER_PATH: TEST_SIGNER_PATH_ARN,
+          WAVES_BOT_SIGNER_PROFILE_IDS: BOT.toUpperCase()
+        },
+        () => aws,
+        () => TEST_NOW
+      );
+      expect(source.listed(BOT)).toBe(true);
+      expect(source.mayHaveKey(BOT.toUpperCase())).toBe(true);
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write('cased'),
+        {}
+      );
+      expect(store.events.map((it) => it.drop_id)).toEqual(['cased']);
+      expect(logged(1)).not.toContain('[BOT SIGNER RECORD MISMATCH]');
+    });
+
+    it('reads a key shared by two records once, and counts its failure once', async () => {
+      let now = TEST_NOW;
+      const { aws, source } = kmsBot(() => now);
+      aws.parameters.set(`${TEST_SIGNER_PATH}/bot-1`, recordOf(entry));
+      aws.failing.add('getPublicKey');
+      await source.keys();
+      expect(aws.callsOf('getPublicKey')).toHaveLength(1);
+      // A first failure is a blip for both records: no alarm yet.
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
+      expect(logged(1).match(/BOT DEVICE KEY NOT CHECKED/g)).toHaveLength(2);
+      aws.failing.delete('getPublicKey');
+      now += 61_000;
+      await source.keys();
+      await flush();
+      expect((await source.keys()).size).toBe(2);
+      expect(logged(2)).not.toContain('BOT DEVICE KEY LEFT OUT');
+    });
+
+    it('reports a failed grant store for every write that waited on it', async () => {
+      const { source } = kmsBot();
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        keySource: source
+      });
+      store.failing.add('insertGrant');
+      await Promise.all(
+        [0, 1].map((i) =>
+          signer.createDrop(
+            BOT,
+            { waveId: WAVE_ID, replyToDropId: null, body: { i } },
+            write(`s${i}`),
+            {}
+          )
+        )
+      );
+      expect(store.events).toHaveLength(0);
+      expect(
+        logSpies[1].mock.calls
+          .flat()
+          .filter(
+            (line: string) =>
+              line.startsWith(
+                `[BOT DROPS UNSIGNED] [PROFILE ${BOT}] [GRANT `
+              ) && line.includes('the device grant could not be stored')
+          )
+      ).toHaveLength(2);
+    });
+  });
 });

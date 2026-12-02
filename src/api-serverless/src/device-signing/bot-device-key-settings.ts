@@ -86,7 +86,10 @@ export function readBotSignerProfileIds(raw: string | undefined): {
     .map((it) => it.trim())
     .filter((it) => it.length > 0);
   return {
-    ids: new Set(entries.filter((it) => PROFILE_ID.test(it))),
+    // UUIDs compare in lower case (as identities are created).
+    ids: new Set(
+      entries.filter((it) => PROFILE_ID.test(it)).map((it) => it.toLowerCase())
+    ),
     malformed: entries.filter((it) => !PROFILE_ID.test(it))
   };
 }
@@ -210,7 +213,7 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
   mayHaveKey(profileId: string): boolean {
     const mode = this.mode();
     return mode.kind === 'kms'
-      ? mode.config.profileIds.has(profileId)
+      ? mode.config.profileIds.has(profileId.toLowerCase())
       : this.seeds.mayHaveKey(profileId);
   }
 
@@ -223,7 +226,9 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
 
   listed(profileId: string): boolean {
     const mode = this.mode();
-    return mode.kind === 'kms' && mode.config.profileIds.has(profileId);
+    return (
+      mode.kind === 'kms' && mode.config.profileIds.has(profileId.toLowerCase())
+    );
   }
 
   listsBots(): boolean {

@@ -28,8 +28,9 @@ import {
 
 /**
  * The legacy setting that holds the bots' device seeds (env or the lambdas
- * secret), for local development; ignored when the KMS signer settings are
- * set.
+ * secret), for local development. Valid KMS signer settings take precedence
+ * and it is then ignored; incomplete or invalid role/path settings fall back
+ * to it.
  */
 export const BOT_DEVICE_KEYS_SETTING = 'WAVES_BOT_DEVICE_KEYS';
 
