@@ -11,7 +11,6 @@ import {
   DISTRIBUTION_NORMALIZED_TABLE,
   ENS_TABLE,
   GRADIENT_CONTRACT,
-  LAB_EXTENDED_DATA_TABLE,
   MANIFOLD,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -1307,36 +1306,6 @@ export function returnEmpty() {
 export async function fetchEns(address: string) {
   const sql = `SELECT * FROM ${ENS_TABLE} WHERE LOWER(wallet)=LOWER(:address) OR LOWER(display)=LOWER(:address)`;
   return sqlExecutor.execute(sql, { address: address });
-}
-
-export async function fetchLabExtended(
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  collections: string | undefined
-) {
-  let filters = '';
-  const params: any = {};
-
-  if (nfts) {
-    filters = constructFilters(filters, `id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-  if (collections) {
-    filters = constructFilters(
-      filters,
-      `metadata_collection in (:collections)`
-    );
-    params.collections = collections.split(',');
-  }
-  return fetchPaginated(
-    LAB_EXTENDED_DATA_TABLE,
-    params,
-    'id',
-    pageSize,
-    page,
-    filters
-  );
 }
 
 export async function fetchConsolidationsForWallet(
