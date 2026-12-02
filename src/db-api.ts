@@ -469,54 +469,6 @@ async function fetchArtistsNamesByTable(field: string) {
     });
 }
 
-export async function fetchLabNFTs(
-  memeIds: string | undefined,
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  sortDir: string
-) {
-  let filters = '';
-  const params: any = {};
-  if (memeIds) {
-    memeIds.split(',').forEach((nft_id, index) => {
-      const paramName = `nft_id${index}`;
-      filters = constructFilters(
-        filters,
-        `JSON_CONTAINS(meme_references, :${paramName},'$')`
-      );
-      params[paramName] = nft_id;
-    });
-  }
-
-  if (nfts) {
-    filters = constructFilters(filters, `${NFTS_MEME_LAB_TABLE}.id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-
-  const fields = `
-    ${NFTS_MEME_LAB_TABLE}.*,
-    IF(d.card_id IS NOT NULL, TRUE, FALSE) AS has_distribution
-  `;
-  const joinClause = `
-    LEFT JOIN distribution d ON d.card_id = ${NFTS_MEME_LAB_TABLE}.id AND d.contract = :meme_lab_contract
-  `;
-  const groupBy = `${NFTS_MEME_LAB_TABLE}.id, ${NFTS_MEME_LAB_TABLE}.contract`;
-  params.meme_lab_contract = MEMELAB_CONTRACT;
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
-    params,
-    `id ${sortDir}`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joinClause,
-    groupBy
-  );
-}
-
 export async function fetchNFTs(
   pageSize: number,
   page: number,
