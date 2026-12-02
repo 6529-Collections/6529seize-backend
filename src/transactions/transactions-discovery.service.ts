@@ -11,6 +11,7 @@ import {
   fromHex
 } from '@/alchemy-sdk';
 import { getAlchemyInstance } from '../alchemy';
+import { getRpcChainId, Network } from '@/ethereum-rpc/ethereum-rpc-network';
 import { Logger } from '../logging';
 import { Transaction } from '../entities/ITransaction';
 import {
@@ -30,14 +31,11 @@ export class TransactionsDiscoveryService {
     private readonly getAlchemyInstance: () => Alchemy,
     private readonly enhanceTransactionValues: (
       transactions: Transaction[],
-      onUnverifiedMintPricing: ReportUnverifiedMintPricing
+      onUnverifiedMintPricing: ReportUnverifiedMintPricing,
+      network: Network
     ) => Promise<Transaction[]>,
     private readonly reportMintPricing = reportUnverifiedMintPricing
   ) {}
-
-  private get alchemy(): Alchemy {
-    return this.getAlchemyInstance();
-  }
 
   async getAndSaveTransactionsForContract(
     contract: string,
@@ -50,7 +48,10 @@ export class TransactionsDiscoveryService {
     this.logger.info(
       `Discovering new transactions for contract ${contract}. Looking from block ${startingBlock} to block ${endBlock}.`
     );
+    const alchemy = this.getAlchemyInstance();
+    const network = alchemy.config.network;
     for await (const transactionsFullBlock of this.getTransactionsFullBlocks(
+      alchemy,
       contract,
       startingBlock,
       endBlock
@@ -67,7 +68,8 @@ export class TransactionsDiscoveryService {
         const unverifiedPricing = new Map<Transaction, readonly string[]>();
         const transactions = await this.enhanceTransactionValues(
           mergedTransactions,
-          (row, categories) => unverifiedPricing.set(row, categories)
+          (row, categories) => unverifiedPricing.set(row, categories),
+          network
         );
         const savedRows = consolidateTransactions(transactions);
         await this.transactionsDb.batchUpsertTransactions(savedRows);
@@ -77,7 +79,12 @@ export class TransactionsDiscoveryService {
           } transactions (blocks ${minBlock}-${maxBlock}) in ${start.diffFromNow()}`
         );
         if (unverifiedPricing.size > 0) {
-          await this.reportMintPricing(contract, savedRows, unverifiedPricing);
+          await this.reportMintPricing(
+            getRpcChainId(network),
+            contract,
+            savedRows,
+            unverifiedPricing
+          );
         }
         this.logger.info(`Registering new addresses for ENS`);
         const ensStart = Time.now();
@@ -95,6 +102,7 @@ export class TransactionsDiscoveryService {
   // Gets transactions from alchemy and yields them in batches. It never yields non-complete blocks data.
   // Finishes if it has gotten to current block and there are no more transactions.
   private async *getTransactionsFullBlocks(
+    alchemy: Alchemy,
     contract: string,
     startingBlock: number,
     endBlock: number | null
@@ -111,7 +119,7 @@ export class TransactionsDiscoveryService {
         pageKey
       );
       const { transfers, pageKey: nextPageKey } =
-        await this.alchemy.core.getAssetTransfers(alchemyParams);
+        await alchemy.core.getAssetTransfers(alchemyParams);
 
       const { transactions: newTransactions, duplicateCount } =
         this.mapNewAlchemyTransfers(transfers, seenTransferIds);

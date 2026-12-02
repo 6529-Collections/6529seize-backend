@@ -44,10 +44,9 @@ export async function sendPriorityAlertIfConfigured(
   error: unknown
 ): Promise<void> {
   try {
-    const posted = await publishPriorityAlert(alertTitle, async () => ({
-      content: formatErrorMessage(error),
-      result: true
-    }));
+    const posted = await publishPriorityAlert(alertTitle, () =>
+      Promise.resolve({ content: formatErrorMessage(error), result: true })
+    );
     if (posted) logger.info('Priority alert sent successfully');
   } catch (alertError: any) {
     logger.error('Failed to send priority alert', alertError);

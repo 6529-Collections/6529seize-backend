@@ -621,9 +621,10 @@ export const findTransactionValues = async (
 
 export const findDiscoveredTransactionValues = (
   transactions: Transaction[],
-  onUnverifiedMintPricing?: ReportUnverifiedMintPricing
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing,
+  network: SupportedRpcNetwork = Network.ETH_MAINNET
 ) =>
-  findTransactionValues(transactions, Network.ETH_MAINNET, false, {
+  findTransactionValues(transactions, network, false, {
     reconcileTokenCounts: true,
     onUnverifiedMintPricing
   });
@@ -1033,6 +1034,8 @@ function matchesManifoldAdminReceipt(
         equalIgnoreCase(edge.contract, MEMES_CONTRACT) &&
         equalIgnoreCase(edge.from, NULL_ADDRESS)
     );
+    // These admin methods operate on a single claim token. Another mint
+    // token in the receipt keeps the usual trace-based price verification.
     if (
       !mints.length ||
       mints.some(
@@ -1103,7 +1106,7 @@ function matchesManifoldAirdrop(
   }
 
   const mintKey = (recipient: string, amount: bigint) =>
-    `${recipient.toLowerCase()}:${amount}`;
+    `${recipient.toLowerCase()}:${amount.toString(10)}`;
   const expected = new Map<string, number>();
   recipients.forEach((recipient, index) => {
     const key = mintKey(recipient, amounts[index]);

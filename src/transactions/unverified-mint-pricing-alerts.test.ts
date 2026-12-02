@@ -81,8 +81,8 @@ describe('unverified mint pricing alerts', () => {
       [anotherRowOfB, ['TIMEOUT']]
     ]);
 
-    await reportUnverifiedMintPricing(CONTRACT, rows, unverified);
-    await reportUnverifiedMintPricing(CONTRACT, rows, unverified);
+    await reportUnverifiedMintPricing(1, CONTRACT, rows, unverified);
+    await reportUnverifiedMintPricing(1, CONTRACT, rows, unverified);
     expect(posted).toHaveLength(1);
     expect(posted[0].title).toBe('Mint pricing unverified after trace failure');
     expect(posted[0].content).toContain(B);
@@ -92,6 +92,7 @@ describe('unverified mint pricing alerts', () => {
     unverified.set(mintC, ['TIMEOUT']);
     unverified.set(anotherRowOfC, ['TIMEOUT']);
     await reportUnverifiedMintPricing(
+      1,
       CONTRACT,
       [...rows, mintC, anotherRowOfC],
       unverified
@@ -114,7 +115,7 @@ describe('unverified mint pricing alerts', () => {
     const unverified = new Map([[mint, ['TIMEOUT']]]);
     failOnce();
 
-    await reportUnverifiedMintPricing(CONTRACT, [mint], unverified);
+    await reportUnverifiedMintPricing(1, CONTRACT, [mint], unverified);
     expect(posted).toHaveLength(0);
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ operation: 'PUBLISH_MINT_PRICING_ALERT' }),
@@ -122,7 +123,7 @@ describe('unverified mint pricing alerts', () => {
       expect.any(Error)
     );
 
-    await reportUnverifiedMintPricing(CONTRACT, [mint], unverified);
+    await reportUnverifiedMintPricing(1, CONTRACT, [mint], unverified);
     expect(posted).toHaveLength(1);
     expect(posted[0].content).toContain(B);
   });

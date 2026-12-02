@@ -12,6 +12,7 @@ type UnverifiedMint = {
 };
 
 export async function reportUnverifiedMintPricing(
+  chainId: number,
   contract: string,
   savedRows: readonly Transaction[],
   unverifiedPricing: ReadonlyMap<Transaction, readonly string[]>
@@ -36,15 +37,15 @@ export async function reportUnverifiedMintPricing(
     try {
       const alert = await publishPriorityAlert(TITLE, async (dropId, ctx) => {
         const claimed = await transactionsDb.claimUnverifiedMintPricingAlerts(
-          1,
+          chainId,
           contract,
           Array.from(mints.keys()),
           dropId,
           ctx
         );
-        const newMints = Array.from(mints).filter(([hash]) =>
-          claimed.has(hash)
-        );
+        const newMints = Array.from(mints)
+          .filter(([hash]) => claimed.has(hash))
+          .sort(([left], [right]) => left.localeCompare(right));
         if (!newMints.length) return undefined;
 
         const rowCount = newMints.reduce(

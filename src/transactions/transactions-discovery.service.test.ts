@@ -1,5 +1,6 @@
 import { Alchemy, AssetTransfersWithMetadataResult } from '@/alchemy-sdk';
 import { Transaction } from '@/entities/ITransaction';
+import { Network } from '@/ethereum-rpc/ethereum-rpc-network';
 import { TransactionsDiscoveryService } from '@/transactions/transactions-discovery.service';
 import { TransactionsDiscoveryDb } from '@/transactions/transactions.discovery.db';
 import { ReportUnverifiedMintPricing } from '@/transaction_values';
@@ -35,7 +36,10 @@ function makeErc1155Transfer(
   };
 }
 
-function createService(pages: AssetTransfersWithMetadataResult[][]) {
+function createService(
+  pages: AssetTransfersWithMetadataResult[][],
+  network = Network.ETH_MAINNET
+) {
   const batchUpsertTransactions = jest.fn().mockResolvedValue(undefined);
   const getAssetTransfers = jest.fn();
   const reportMintPricing = jest.fn().mockResolvedValue(undefined);
@@ -46,7 +50,10 @@ function createService(pages: AssetTransfersWithMetadataResult[][]) {
     });
   });
   const enhanceTransactionValues = jest
-    .fn<Promise<Transaction[]>, [Transaction[], ReportUnverifiedMintPricing]>()
+    .fn<
+      Promise<Transaction[]>,
+      [Transaction[], ReportUnverifiedMintPricing, Network]
+    >()
     .mockImplementation(async (transactions) => transactions);
 
   const service = new TransactionsDiscoveryService(
@@ -55,6 +62,7 @@ function createService(pages: AssetTransfersWithMetadataResult[][]) {
     } as unknown as TransactionsDiscoveryDb,
     () =>
       ({
+        config: { network },
         core: {
           getAssetTransfers
         }
@@ -73,7 +81,7 @@ function createService(pages: AssetTransfersWithMetadataResult[][]) {
 }
 
 describe('TransactionsDiscoveryService', () => {
-  it('reports unverified prices only after the mint rows commit', async () => {
+  it('reports unverified prices on the configured chain after the mint rows commit', async () => {
     const transfer = makeErc1155Transfer('event', [
       { tokenId: '0x1', value: '0x1' }
     ]);
@@ -82,7 +90,7 @@ describe('TransactionsDiscoveryService', () => {
       batchUpsertTransactions,
       enhanceTransactionValues,
       reportMintPricing
-    } = createService([[transfer]]);
+    } = createService([[transfer]], Network.ETH_SEPOLIA);
     let release!: () => void;
     let writeStarted!: () => void;
     const writing = new Promise<void>((resolve) => {
@@ -104,7 +112,13 @@ describe('TransactionsDiscoveryService', () => {
     release();
     await saving;
     const [rows] = batchUpsertTransactions.mock.calls[0];
+    expect(enhanceTransactionValues).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.any(Function),
+      Network.ETH_SEPOLIA
+    );
     expect(reportMintPricing).toHaveBeenCalledWith(
+      11155111,
       CONTRACT,
       rows,
       new Map([[rows[0], ['TIMEOUT']]])
