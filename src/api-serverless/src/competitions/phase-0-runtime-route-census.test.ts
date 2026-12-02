@@ -28,6 +28,7 @@ const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
   '/ratings/received/category-raters';
 const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
 const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
+const RETIRED_RATINGS_SNAPSHOTS_PATH = '/api/ratings/snapshots';
 
 const RETIRED_GET_ROUTES = new Set([
   '/api/delegations/minting/:wallet',
@@ -39,6 +40,7 @@ const RETIRED_GET_ROUTES = new Set([
   `/api/profiles/:identity/rep${RETIRED_PROFILE_CATEGORY_RATERS_PATH}`,
   '/api/public/waves',
   '/api/public/waves/:id',
+  RETIRED_RATINGS_SNAPSHOTS_PATH,
   ...RETIRED_NEXTGEN_GET_ROUTES,
   '/deploy/release-bus/controls',
   '/deploy/release-candidates',
@@ -55,6 +57,7 @@ const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
 const NOTIFICATIONS_ROUTE_SOURCE =
   'src/api-serverless/src/notifications/notifications.routes.ts';
+const RATINGS_ROUTE_SOURCE = 'src/api-serverless/src/ratings/ratings.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -65,7 +68,8 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
     ])
   ],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])]
+  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
+  [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -201,7 +205,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
     expect(manifestPaths.size).toBe(288);
-    expect(RETIRED_GET_ROUTES.size).toBe(20);
+    expect(RETIRED_GET_ROUTES.size).toBe(21);
     expect(
       Array.from(RETIRED_GET_ROUTES).filter(
         (route) => !manifestPaths.has(route)
@@ -209,7 +213,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
     expect(
       manifest.routes.filter((route) => !RETIRED_GET_ROUTES.has(route.path))
-    ).toHaveLength(268);
+    ).toHaveLength(267);
   });
 
   it('excludes all four retired NextGen paths from the NextGen router', () => {
@@ -265,6 +269,21 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the legacy public wave aliases retired', () => {
     expect(appSource).not.toMatch(/['"`]\/(?:api\/)?public\/waves(?:\/|['"`])/);
+  });
+
+  it('keeps the ratings snapshots route retired', () => {
+    const mountedPaths = [
+      APP_SOURCE,
+      GENERATED_ROUTE_SOURCE,
+      RATINGS_ROUTE_SOURCE
+    ].flatMap((source) =>
+      getCalls(
+        path.join(repositoryRoot, source),
+        ROUTER_PREFIXES_BY_SOURCE.get(source)
+      ).flatMap(({ paths }) => paths)
+    );
+    expect(mountedPaths).toContain('/api/ratings/credit');
+    expect(mountedPaths).not.toContain(RETIRED_RATINGS_SNAPSHOTS_PATH);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

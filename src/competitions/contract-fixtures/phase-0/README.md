@@ -27,7 +27,7 @@ Three of those records were for routes already retired in
 The source revision identifies the original Phase 0 capture. The counts reflect
 the amended inventory.
 
-The census also excludes six other retired GET routes.
+The census also excludes seven other retired GET routes.
 
 - `/oracle/prenodes` (backend PR #2487)
 - `/rpc/test` (RPC proxy restriction)
@@ -35,6 +35,7 @@ The census also excludes six other retired GET routes.
 - `/api/wave/:id/undiscovered-drop` (the undocumented Quick Vote alias)
 - `/api/delegations/minting/:wallet` (the former profile Mints tab lookup)
 - `/api/profile-subclassifications` (the standalone profile subtype catalog)
+- `/api/ratings/snapshots` (the ratings snapshot listing)
 
 The NextGen retirement removes four legacy GET routes.
 
@@ -54,7 +55,7 @@ The unified `/api/meme-labs` endpoint serves cards and accepts
 The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
 retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
 
-The runtime census checks 268 route declarations after excluding twenty
+The runtime census checks 267 route declarations after excluding twenty-one
 retirement records from the 288 retained route shapes.
 
 ## Accepted Alchemy search retirement
