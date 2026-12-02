@@ -59,8 +59,8 @@ The former wallet TDH listing `/api/tdh/gradients` is retired.
 The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
 Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
 
-The runtime census checks 268 route declarations after excluding twenty
-retirement records from the 288 retained route shapes.
+The runtime census starts with the 288 route shapes in the accepted baseline.
+It excludes each recorded retirement and verifies the remaining declarations.
 
 ## Accepted Alchemy search retirement
 

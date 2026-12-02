@@ -381,6 +381,10 @@ The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
 `GET /api/nfts/gradients` serves the collection and token detail pages with
 per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
 
+The legacy standalone wallet lookup `GET /api/tdh/wallet/{wallet}` is retired.
+`GET /api/tdh/consolidation/{identity}` serves TDH details for both standalone
+wallets and consolidated groups.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -2395,10 +2399,7 @@ Important API responsibilities:
   before deploying `api`. See the device signing grants section of that
   document.
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
-  subscriptions, and notifications. `GET /api/tdh/consolidation/{identity}`
-  serves TDH details for both standalone wallets and consolidated groups. The
-  legacy `GET /api/tdh/wallet/{wallet}` route is retired.
-- Wallet distribution allocation reads
+  subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while
   returning card-level publication state without exposing the full Public
   subscription list. They intentionally accept any wallet address without
