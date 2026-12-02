@@ -60,6 +60,12 @@ export interface TdhUploadMarkers {
 
 const PREFIX = 'tdh-upload-markers';
 
+// Lambda configuration exists at module load. prepEnvironment() later overlays
+// process.env with the shared secret, including telemetry settings. Marker
+// identity must stay tied to the deployment throughout warm invocations.
+const deploymentSentryEnvironment = process.env.SENTRY_ENVIRONMENT ?? '';
+const deployedOnLambda = !!process.env.AWS_LAMBDA_FUNCTION_NAME;
+
 function statusOf(error: unknown): number | undefined {
   const record =
     error !== null && typeof error === 'object'
@@ -69,15 +75,16 @@ function statusOf(error: unknown): number | undefined {
 }
 
 /**
- * The deployment's stage, the suffix of the Lambda's SENTRY_ENVIRONMENT
- * (`tdhLoop_prod`, `populateHistoricConsolidatedTdh_staging`): markers of two
- * stages sharing a bucket never meet, and two functions of one stage share
- * them. On Lambda only `prod` and `staging` are accepted; elsewhere a
- * malformed or missing stage is `local`.
+ * Capture the deployment's stage suffix before runtime secrets are loaded
+ * (for example `prod` from `tdhLoop_prod`). Stages sharing a bucket never
+ * share markers; functions of one stage do. On Lambda only `prod` and
+ * `staging` are accepted; elsewhere a malformed or missing stage is `local`.
  */
 export function markerStage(
-  sentryEnvironment = process.env.SENTRY_ENVIRONMENT,
-  onLambda = !!process.env.AWS_LAMBDA_FUNCTION_NAME
+  sentryEnvironment = deployedOnLambda
+    ? deploymentSentryEnvironment
+    : process.env.SENTRY_ENVIRONMENT,
+  onLambda = deployedOnLambda
 ): string {
   const stage = (sentryEnvironment ?? '').split('_').pop() ?? '';
   if (onLambda) {

@@ -9,21 +9,17 @@ import {
   returnPaginatedResult
 } from '../api-helpers';
 import { parseCollectionReportQuery } from '@/api/collection-report-query';
+import type { ApiCollectionRoyaltyRow } from '@/api/generated/models/ApiCollectionRoyaltyRow';
+import type { ApiRoyaltiesUploadItem } from '@/api/generated/models/ApiRoyaltiesUploadItem';
 import { asyncRouter } from '../async.router';
 import { cacheRequest } from '../request-cache';
-import { fetchRoyalties, RoyaltyResponse } from './royalties.db';
+import { fetchRoyalties } from './royalties.db';
 
 const router = asyncRouter();
 
 const logger = Logger.get('ROYALTIES_API');
 
 export default router;
-
-interface RoyaltyUploadResponse {
-  created_at: string;
-  date: string;
-  url: string;
-}
 
 router.get(
   `/collection/:collection_type`,
@@ -44,7 +40,7 @@ router.get(
         download?: string;
       }
     >,
-    res: Response<RoyaltyResponse[] | string>
+    res: Response<ApiCollectionRoyaltyRow[] | string>
   ) {
     const collectionType = req.params.collection_type;
     if (collectionType === 'memes' || collectionType === 'memelab') {
@@ -79,12 +75,12 @@ router.get(
         page?: number;
       }
     >,
-    res: Response<PaginatedResponse<RoyaltyUploadResponse>>
+    res: Response<PaginatedResponse<ApiRoyaltiesUploadItem>>
   ) {
     const pageSize = getPageSize(req);
     const page = getPage(req);
     await fetchRoyaltiesUploads(pageSize, page).then((result) => {
-      return returnPaginatedResult<RoyaltyUploadResponse>(result, req, res);
+      return returnPaginatedResult<ApiRoyaltiesUploadItem>(result, req, res);
     });
   }
 );
@@ -100,7 +96,7 @@ async function returnRoyalties(
   download: boolean,
   res: Response
 ) {
-  const results: RoyaltyResponse[] = await fetchRoyalties(
+  const results = await fetchRoyalties(
     type,
     isPrimary,
     artist,
@@ -116,7 +112,9 @@ async function returnRoyalties(
   );
 
   if (download) {
-    results.forEach((r) => delete r.thumbnail);
+    results.forEach(
+      (r: Partial<ApiCollectionRoyaltyRow>) => delete r.thumbnail
+    );
     return await returnCSVResult(`royalties_${type}`, results, res);
   }
   return res.json(results);

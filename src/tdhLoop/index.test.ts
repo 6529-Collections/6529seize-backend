@@ -62,7 +62,7 @@ describe('tdhLoop xTDH completion trigger', () => {
   const tdh = [{ wallet: '0xabc' }];
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
     mockGetStringOrNull.mockReturnValue(null);
     mockFetchLatestTdhDate.mockResolvedValue({
       block: 122,
@@ -116,6 +116,37 @@ describe('tdhLoop xTDH completion trigger', () => {
     await expect(tdhLoop(true)).rejects.toThrow('persistence failed');
 
     expect(mockFindNftTdh).not.toHaveBeenCalled();
+    expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
+  });
+
+  it('finishes NFT calculations before an export failure, and still propagates the failure', async () => {
+    const order: string[] = [];
+    mockConsolidateAndPersistTdh.mockImplementationOnce(async () => {
+      order.push('persist');
+      return [];
+    });
+    mockFindNftTdh.mockImplementationOnce(async () => {
+      order.push('nft-calculations');
+    });
+    mockUploadComputed.mockImplementationOnce(async () => {
+      order.push('export');
+      throw new Error('export failed');
+    });
+
+    await expect(tdhLoop(true)).rejects.toThrow('export failed');
+
+    expect(order).toEqual(['persist', 'nft-calculations', 'export']);
+    expect(mockFindNftTdh).toHaveBeenCalledTimes(1);
+    expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
+  });
+
+  it('does not export or announce a day whose NFT calculations failed', async () => {
+    mockFindNftTdh.mockRejectedValueOnce(new Error('NFT persistence failed'));
+
+    await expect(tdhLoop(true)).rejects.toThrow('NFT persistence failed');
+
+    expect(mockConsolidateAndPersistTdh).toHaveBeenCalledTimes(1);
+    expect(mockUploadComputed).not.toHaveBeenCalled();
     expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
   });
 

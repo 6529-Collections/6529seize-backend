@@ -45,11 +45,11 @@ function emptyCounts(): Record<IdentityLookupKind, number> {
  * every lookup. A lookup is a would-send when its (kind, key) wasn't seen
  * since the head was last read, as the gateway client answers a repeat
  * from its cache while its head is fresh; a placeholder handle
- * (`id-0x...`) counts two (its handle, then its owner). As the client, the
- * shadow reads the head on the first lookup after the last head read's
- * CHAIN_GATEWAY_HEAD_TTL_MS has run out (a head read, which would_send
- * includes), and then counts every key again: the pinned height may have
- * moved, and with it the cache's keys. That can count high (a head that
+ * (`id-0x...`) counts two (its handle, then its owner). Like the client,
+ * the shadow counts a head read on the first lookup after the last head
+ * read's CHAIN_GATEWAY_HEAD_TTL_MS has run out (which would_send includes),
+ * and then counts every key again: the pinned height may have moved, and
+ * with it the cache's keys. That can count high (a head that
  * didn't move), never low. The keys are also cleared past SHADOW_MAX_KEYS
  * (counting high after that, never low).
  *
@@ -100,7 +100,10 @@ export class IdentityReadsShadow {
     });
   }
 
-  /** A lookup refused with 503 (no fallback, or the mirror isn't fresh). */
+  /**
+   * A lookup refused with 503 (no fallback, the mirror isn't fresh, or its
+   * tables can't be read).
+   */
   mirror503(): void {
     this.safely(() => {
       this.roll(this.now());

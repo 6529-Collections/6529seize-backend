@@ -43,6 +43,17 @@ describe('customReplayLoop handler', () => {
     expect(doInDbContext).not.toHaveBeenCalled();
   });
 
+  it('refuses an unreviewed Seaport transaction before connecting to the database', async () => {
+    await expect(
+      invoke({
+        job: 'SEAPORT_MEMES_SALE_PRICE_REPAIR',
+        mode: 'APPLY',
+        transaction_hash: `0x${'1'.repeat(64)}`
+      })
+    ).rejects.toThrow('requires a known transaction_hash');
+    expect(doInDbContext).not.toHaveBeenCalled();
+  });
+
   it('runs the removal job with the invocation time left', async () => {
     const result = await invoke({
       job: 'REP_RATINGS_REMOVE',

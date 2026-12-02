@@ -218,6 +218,7 @@ const MIRROR_TABLE_ENTRIES: Record<string, TableEntry> = {
     class: 'INDEX',
     volatileColumns: [
       { column: 'updated_at', reason: MIRROR_CLOCK },
+      { column: 'identities_synced_at', reason: MIRROR_CLOCK },
       {
         column: 'last_full_sync_at',
         reason: "When the mirror's full sync ended, by its clock."
