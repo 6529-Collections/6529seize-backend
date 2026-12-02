@@ -58,7 +58,7 @@ export function assertCompetitionEntryEditable(
 export function competitionEntryEditByProxy(): never {
   throw new CustomApiCompliantException(
     403,
-    'Edit your submission from your own profile, not through a proxy',
+    'Edit your submission yourself, not through a proxy',
     COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_AUTHOR
   );
 }
