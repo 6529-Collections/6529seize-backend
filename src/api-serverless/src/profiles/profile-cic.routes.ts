@@ -33,6 +33,7 @@ import { ApiRepDirection } from '../generated/models/ApiRepDirection';
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
 import { ApiCreateProfileCicStatement } from '@/api/generated/models/ApiCreateProfileCicStatement';
+import type { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
@@ -407,11 +408,6 @@ const ApiCicContributorsQuerySchema: Joi.ObjectSchema<ApiCicContributorsQueryPar
     page: Joi.number().integer().min(1).optional().default(1),
     page_size: Joi.number().integer().min(1).max(200).optional().default(50)
   });
-
-interface ApiProfileRaterCicState {
-  readonly cic_rating_by_rater: number | null;
-  readonly cic_ratings_left_to_give_by_rater: number | null;
-}
 
 interface ApiCicOverviewQueryParams {
   readonly direction: 'incoming' | 'outgoing';

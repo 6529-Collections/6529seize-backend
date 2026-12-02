@@ -51,3 +51,36 @@ to the function-specific Sentry environment.
 If the alarm remains active after provider recovery or a controlled repair,
 escalate with the function name, contract, block, transaction hash, and both
 the indexed and receipt representations.
+
+## Correcting the two matched Seaport purchases
+
+The pricing fix corrects future indexing. Apply the historical repair after
+deploying the fix and `customReplayLoop`.
+[Pricing PR](https://github.com/6529-Collections/6529seize-backend/pull/2694)
+
+The November 30, 2026 purchase covered 34 cards. The September 14, 2026
+purchase covered four.
+[November receipt](https://etherscan.io/tx/0xc035fa4d762759025c8ec53b4700a570ca403d9ce0efcf264024a078c46fdcb4),
+[September receipt](https://etherscan.io/tx/0x2a40ad8aa65cefd189dcf143ee4de4c0b38775d5ef8481347b70b89e8b029710)
+
+Invoke `customReplayLoop` for each purchase. Start with this payload and
+substitute the second hash for the September purchase.
+
+```json
+{
+  "job": "SEAPORT_MEMES_SALE_PRICE_REPAIR",
+  "mode": "DRY_RUN",
+  "transaction_hash": "0xc035fa4d762759025c8ec53b4700a570ca403d9ce0efcf264024a078c46fdcb4"
+}
+```
+
+Check the preview against the receipt's listing prices. They total
+2.877079 ETH for the November purchase and 0.0720689 ETH for the September
+purchase at indexer precision. Then invoke with `mode: "APPLY"`. Each apply
+validates the full set of sale rows, corrects the ETH and USD values, and
+queues the buyer and sellers for activity reconciliation in one database
+transaction. A repeat dry run should show an empty `changes` list.
+
+Verify the corrected rows through `/api/transactions`. Check the wallet
+activity totals after `aggregatedActivityLoop` processes the queued wallets,
+and card volume after the next successful Memes `marketStatsLoop` run.

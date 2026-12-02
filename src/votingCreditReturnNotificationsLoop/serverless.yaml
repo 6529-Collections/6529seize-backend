@@ -25,8 +25,9 @@ functions:
       - schedule:
           name: votingCreditReturnNotificationsLoop-${opt:stage, self:provider.stage}
           rate: rate(1 minute)
-          # Enable only after backend readers, push consumer and frontend are ready.
-          enabled: false
+          # On in prod since 2026-10-22, when the backend readers, push consumer
+          # and frontend were ready (enabled then by hand, now in the config).
+          enabled: true
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
       subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}
