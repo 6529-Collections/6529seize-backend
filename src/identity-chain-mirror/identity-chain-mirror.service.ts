@@ -1545,12 +1545,19 @@ export class IdentityChainMirror {
         logger.warn(`[FEED GONE AT ${from}] [STARTING A FULL SYNC]`);
         return await this.startFullSync(state, true);
       }
-      if (read.atHead || read.nextHeight <= from) {
+      if (read.atHead) {
         // Caught up: nothing more to read at the finalized height. The run
         // marks it at its end if no later step throws. A run that stops
         // before this (out of time, reads behind the feed, a pin refused, a
-        // page of another chain) marks only the pages it saved.
+        // page of another chain) marks only the pages it saved; so does one
+        // whose head was read from another chain than the mirror's.
+        if (isOtherChain(state.chain_id, read.network)) return state;
         this.caughtUp = true;
+        return state;
+      }
+      if (read.nextHeight <= from) {
+        // No block read whole: one the gateway can't give the rest of yet,
+        // read again from its height next run. Not caught up: no mark.
         return state;
       }
       if (!(await this.readsReach(state, read))) return state;

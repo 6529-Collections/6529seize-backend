@@ -4843,6 +4843,78 @@ describe('IdentityChainMirror', () => {
     expect(db.identitiesSyncedAt).toBe(synced);
   });
 
+  it("doesn't mark a run held at a block whose rest the gateway can't give yet", async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(101);
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    // The identity sync's page from 101 ends inside block 101, and the rest
+    // of it (from 101:1) isn't there yet: no block is read whole, and the
+    // block is read again from 101 next run.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        if (!opts?.families && String(from) === '101') {
+          return {
+            from,
+            through: 101,
+            next: '101:1',
+            nextHeight: 101,
+            atHead: false,
+            blocks: [{ ...block(101, []), complete: false, recordsFrom: 0 }]
+          };
+        }
+        if (!opts?.families && String(from) === '101:1') {
+          return {
+            from,
+            through: 100,
+            blocks: [],
+            next: from,
+            nextHeight: 101,
+            atHead: true
+          };
+        }
+        return await changesOf(from, opts);
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBeUndefined();
+    expect(gateway.getChanges).toHaveBeenCalledWith('101:1', expect.anything());
+    expect(db.state?.next_height).toBe(101);
+    // Held, not caught up: no mark.
+    expect(caughtUp).not.toHaveBeenCalled();
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it("doesn't mark a run whose feed head is read from another chain", async () => {
+    const { mirror, db, chain, gateway, tick } = world();
+    chain.network = '0xmain';
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.chain_id).toBe('0xmain');
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    // The head is still the mirror's chain, but the identity sync's read of
+    // the feed at its head comes from another.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        const page = await changesOf(from, opts);
+        return opts?.families ? page : { ...page, network: '0xother' };
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBeUndefined();
+    expect(caughtUp).not.toHaveBeenCalled();
+    expect(db.identitiesSyncedAt).toBe(synced);
+    // From the mirror's own chain again: caught up, marked.
+    gateway.getChanges.mockImplementation(changesOf);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(caughtUp).toHaveBeenCalledTimes(1);
+  });
+
   it('marks by page only in a run that runs out of time before the head', async () => {
     const { mirror, db, chain, gateway, now, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
