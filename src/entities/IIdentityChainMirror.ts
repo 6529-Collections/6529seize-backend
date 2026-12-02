@@ -340,6 +340,13 @@ export class IdentityChainMirrorStateEntity {
 
   @Column({ type: 'bigint', nullable: false })
   readonly updated_at!: number;
+
+  /**
+   * When the identity sync last saved a page or reached the feed's head
+   * (epoch ms).
+   */
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly identities_synced_at!: number | null;
 }
 
 /**

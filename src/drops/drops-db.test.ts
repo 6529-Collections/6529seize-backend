@@ -39,8 +39,10 @@ describe('DropsDb', () => {
 
     expect(execute).toHaveBeenCalledTimes(1);
     const [sql, params, options] = execute.mock.calls[0];
-    expect(sql).toContain('MAX_EXECUTION_TIME(1500)');
-    expect(sql).toContain('d.created_at >= :recentSince');
+    expect(sql).toContain('MAX_EXECUTION_TIME(2200)');
+    expect(sql).toContain('NO_MERGE(recent_drops)');
+    expect(sql).toContain('SKIP_SCAN(candidate idx_drop_wave_created_at)');
+    expect(sql).toContain('candidate.created_at >= :recentSince');
     expect(sql).toContain(
       'FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)'
     );
