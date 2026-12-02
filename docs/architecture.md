@@ -374,6 +374,9 @@ milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
 and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
 retirements.
 
+Clients of the retired `GET /api/lab_extended_data` route can request
+`include_stats=true` on `/api/meme-labs`.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
