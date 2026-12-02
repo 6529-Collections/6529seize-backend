@@ -2942,7 +2942,11 @@ requested seeds through old persisted and current confirmed groups, runs the
 same partial reconsolidation pipeline as chain-event handling, then updates
 affected primary addresses. It does not scan chain events or advance the
 delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. See
+no persistent action flag or new public API. From identity switch-on the action
+is refused, whatever the identity mirror's flag says: it writes nothing and
+returns `status=refused` with a `reason`, because primary addresses then come
+from the 6529 chain. After switch-on there is no manual way to rebuild a
+wallet's consolidated TDH, owners or balances. See
 [on-demand reconsolidation](delegations-reconsolidation.md) for validation,
 completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime
