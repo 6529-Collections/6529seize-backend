@@ -32,6 +32,10 @@ import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 const logger = Logger.get('CLAIMS_MEDIA_ARWEAVE_UPLOADER');
 const ALERT_TITLE = 'Claims Media Arweave Uploader';
 const HANDOFF_RESERVE_MS = 60000;
+// Temporary staging-only image recovery test. Revert after claim 490 is restored.
+const STAGING_490_IMAGE_RECOVERY_TEST =
+  process.env.AWS_REGION === 'eu-west-1' &&
+  process.env.SENTRY_ENVIRONMENT === 'claimsMediaArweaveUploader_staging';
 
 export class ClaimUploadRetryError extends Error {
   constructor(
@@ -218,8 +222,29 @@ export async function processMintingClaimUpload(
         await claimsMediaUploadLeaseDb.loadState(lease),
         claimUploadInputHash(claim)
       ),
-      (state) =>
-        claimsMediaUploadLeaseDb.update(lease, { media_upload_state: state }),
+      async (state) => {
+        await claimsMediaUploadLeaseDb.update(lease, {
+          media_upload_state: state
+        });
+        if (
+          STAGING_490_IMAGE_RECOVERY_TEST &&
+          contract.toLowerCase() ===
+            '0x33fd426905f149f8376e227d0c9d3340aad17af1' &&
+          claimId === 490 &&
+          claim.name === 'ARWEAVE IMAGE RECOVERY TEST 2026-12-02' &&
+          state.attempts === 1 &&
+          state.failures === 0 &&
+          state.attemptActive &&
+          state.files.image?.upload?.chunkIndex === 1
+        ) {
+          logger.warn('STAGING_IMAGE_RECOVERY_TEST_490_AFTER_CHUNK_1', {
+            claimId,
+            transactionId: state.files.image.upload.transaction.id,
+            chunkIndex: 1
+          });
+          throw new Error('STAGING_IMAGE_RECOVERY_TEST_490_AFTER_CHUNK_1');
+        }
+      },
       controller.signal
     );
     await recovery.begin();
