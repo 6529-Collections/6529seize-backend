@@ -40,8 +40,8 @@ not derive historical releases from a calendar. The upcoming-list starting id
 deliberately uses `getMaxMemeId(true)` (completed cards), while the cutoff uses the
 latest ingested card, so today's ingested card remains visible and closed.
 
-This status handling does not change the daily list-generation job or rebuild
-finalized subscription lists. Subscription selection and allocation remain
+The cutoff and status handling above does not rebuild finalized subscription
+lists. Subscription selection and allocation remain
 separate: a selected card can have no assigned phase. The frontend displays
 `No subscription allocation` only for a subscribed first upcoming card after
 normalized distribution is published and successful lookups establish that no
@@ -63,7 +63,20 @@ A lower estimate or allocation leaves a manually saved quantity intact.
 
 Both daily list paths use the same season selection. For card 4, the job reads
 the indexed holdings of all three opening cards directly since the cached
-season set totals may still reflect the first two. If the season metadata or
-the owner index has yet to reach the required card, the job reports the lag
-before it publishes a list. A retry after indexing catches up can build that
-list using the same workflow.
+season set totals may still reflect the first two. The job waits for mint
+transactions for all three cards, an ownership checkpoint through the latest
+of those transactions, and completion of any pending ownership replay for
+those mint recipients. The owner loop advances that checkpoint after saving
+the consolidated per-card holdings.
+
+If the season or owner index is behind, the job fails before publishing and
+the existing daily subscription priority alert reports which index is behind
+when alerts are configured. After indexing catches up, retry the daily job
+and verify the generated list before distribution.
+
+Roll out `ownersBalancesLoop`, `subscriptionsTopUpLoop`, `api`, and then the
+`subscriptionsDaily` stack (including coverage reconciliation) before the
+season's first list. To roll back, restore the previous releases as a group.
+If an affected list has already been published, verify its quantities before
+distribution. Eligibility forecasts refresh through the normal cache and
+coverage reconciliation paths.

@@ -25,6 +25,8 @@ class MockSqlExecutor extends SqlExecutor {
     private readonly opening?: {
       count: number;
       ownerBlock?: number;
+      indexedCards?: number;
+      pendingMintOwner?: boolean;
       openingSets?: number;
       previousSets: number;
     }
@@ -51,8 +53,15 @@ class MockSqlExecutor extends SqlExecutor {
         { id: this.maxSeasonId - 1, start_index: 71, end_index: 100, count: 30 }
       ] as T[];
     }
-    if (sql.includes('MAX(block)')) {
-      return [{ mint_block: 50, owner_block: this.opening?.ownerBlock }] as T[];
+    if (sql.includes('MAX(mint.block)')) {
+      return [
+        {
+          mint_block: 50,
+          owner_block: this.opening?.ownerBlock,
+          indexed_cards: this.opening?.indexedCards ?? 3,
+          pending_mint_owner: this.opening?.pendingMintOwner ?? false
+        }
+      ] as T[];
     }
     if (sql.includes('FROM nft_owners_consolidation')) {
       const sets = this.opening?.openingSets;
@@ -242,6 +251,40 @@ describe('season rollover eligibility', () => {
         (query) => query.options?.forcePool === DbPoolName.WRITE
       )
     ).toBe(true);
+  });
+
+  it.each([
+    [{ indexedCards: 2 }, 'indexed opening cards 2/3'],
+    [{ pendingMintOwner: true }, 'pending mint owner true']
+  ])(
+    'blocks publication when opening ownership still needs indexing (%j)',
+    async (state, reason) => {
+      setSqlExecutor(
+        new MockSqlExecutor(
+          12,
+          {},
+          {
+            count: 3,
+            previousSets: 12,
+            ownerBlock: 60,
+            ...state
+          }
+        )
+      );
+      await expect(fetchDailySubscriptionEligibilityBasis(104)).rejects.toThrow(
+        reason
+      );
+    }
+  );
+
+  it('can build a genesis list before the season index has rows', async () => {
+    setSqlExecutor(new MockSqlExecutor(null, {}));
+    await expect(fetchDailySubscriptionEligibilityBasis(1)).resolves.toEqual({
+      seasonId: null
+    });
+    await expect(fetchDailySubscriptionEligibilityBasis(2)).rejects.toThrow(
+      'season index is not ready'
+    );
   });
 
   it('gives a subscriber missing an opening card the minimum eligibility', async () => {

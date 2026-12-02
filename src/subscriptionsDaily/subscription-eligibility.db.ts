@@ -5,9 +5,11 @@ import {
   NFT_OWNERS_CONSOLIDATION_TABLE,
   NFT_OWNERS_SYNC_STATE_TABLE,
   NULL_ADDRESS,
-  TRANSACTIONS_TABLE
+  TRANSACTIONS_TABLE,
+  TRANSFER_RECONCILIATIONS_TABLE
 } from '@/constants';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
+import { inSequence } from '@/db/in-sequence';
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
@@ -27,7 +29,12 @@ interface IndexedSeason {
 
 export interface SubscriptionEligibilityBasis {
   readonly seasonId: number | null;
-  readonly openingCards?: { readonly first: number; readonly last: number };
+  readonly openingCards?: OpeningCards;
+}
+
+interface OpeningCards {
+  readonly first: number;
+  readonly last: number;
 }
 
 async function loadSeasons(db: SqlExecutor, options?: DbQueryOptions) {
@@ -44,6 +51,8 @@ function selectBasis(
   previous?: IndexedSeason
 ): SubscriptionEligibilityBasis {
   const count = Number(latest.count);
+  // The index creates a season row from its first released card. Before
+  // that, the preceding season is still the newest row.
   if (count > 0 && count < OPENING_CARDS) {
     return { seasonId: previous ? Number(previous.id) : null };
   }
@@ -59,7 +68,7 @@ function selectBasis(
   return { seasonId: Number(latest.id) };
 }
 
-/** Use the set basis of the next release for the existing shared estimate. */
+/** Use the next release's basis for estimates, which may lag the owner index. */
 export async function fetchSubscriptionEligibilityBasis(
   db: SqlExecutor,
   options?: DbQueryOptions
@@ -71,9 +80,9 @@ export async function fetchSubscriptionEligibilityBasis(
 /** Resolve and check the basis before either daily list path can publish. */
 export async function fetchDailySubscriptionEligibilityBasis(
   tokenId: number
-): Promise<SubscriptionEligibilityBasis | null> {
+): Promise<SubscriptionEligibilityBasis> {
   const [latest, previous] = await loadSeasons(sqlExecutor, PRIMARY);
-  if (!latest && tokenId === 1) return null;
+  if (!latest && tokenId === 1) return { seasonId: null };
   if (!latest || Number(latest.end_index) + 1 !== tokenId) {
     throw new Error(
       `Meme season index is not ready for subscription list #${tokenId}`
@@ -82,30 +91,50 @@ export async function fetchDailySubscriptionEligibilityBasis(
 
   const basis = selectBasis(latest, previous);
   if (basis.openingCards) {
-    const snapshot = await sqlExecutor.oneOrNull<{
-      mint_block: number | string | null;
-      owner_block: number | string | null;
-    }>(
-      `SELECT MAX(block) AS mint_block,
-          (SELECT block_reference FROM ${NFT_OWNERS_SYNC_STATE_TABLE} WHERE id = 1) AS owner_block
-       FROM ${TRANSACTIONS_TABLE}
-       WHERE contract = :contract AND token_id = :tokenId AND from_address = :zeroAddress`,
-      {
-        contract: MEMES_CONTRACT,
-        tokenId: basis.openingCards.last,
-        zeroAddress: NULL_ADDRESS
-      },
-      PRIMARY
-    );
-    const mintBlock = Number(snapshot?.mint_block ?? 0);
-    const ownerBlock = Number(snapshot?.owner_block ?? 0);
-    if (mintBlock <= 0 || ownerBlock < mintBlock) {
-      throw new Error(
-        `Meme ownership index is not ready for subscription list #${tokenId} (mint block ${mintBlock}, owner block ${ownerBlock})`
-      );
-    }
+    await assertOpeningOwnershipReady(tokenId, basis.openingCards);
   }
   return basis;
+}
+
+async function assertOpeningOwnershipReady(
+  tokenId: number,
+  openingCards: OpeningCards
+): Promise<void> {
+  // The owner loop commits its consolidated holdings before advancing the
+  // checkpoint. It also queues late transfers below the checkpoint for replay.
+  const snapshot = await sqlExecutor.oneOrNull<OpeningOwnership>(
+    `SELECT COUNT(DISTINCT mint.token_id) AS indexed_cards,
+            MAX(mint.block) AS mint_block, MAX(pending.wallet IS NOT NULL) AS pending_mint_owner,
+            (SELECT block_reference FROM ${NFT_OWNERS_SYNC_STATE_TABLE} WHERE id = 1) AS owner_block
+       FROM ${TRANSACTIONS_TABLE} mint
+       LEFT JOIN ${TRANSFER_RECONCILIATIONS_TABLE} pending
+         ON pending.consumer = 'owners' AND pending.wallet = mint.to_address
+      WHERE mint.contract = :contract AND mint.token_id BETWEEN :first AND :last
+        AND mint.from_address = :zeroAddress`,
+    { ...openingCards, contract: MEMES_CONTRACT, zeroAddress: NULL_ADDRESS },
+    PRIMARY
+  );
+  const indexedCards = Number(snapshot?.indexed_cards ?? 0);
+  const mintBlock = Number(snapshot?.mint_block ?? 0);
+  const ownerBlock = Number(snapshot?.owner_block ?? 0);
+  const pendingMintOwner = Number(snapshot?.pending_mint_owner ?? 0) > 0;
+  if (
+    indexedCards !== OPENING_CARDS ||
+    mintBlock <= 0 ||
+    ownerBlock < mintBlock ||
+    pendingMintOwner
+  ) {
+    throw new Error(
+      `Meme ownership index is not ready for subscription list #${tokenId} (indexed opening cards ${indexedCards}/${OPENING_CARDS}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
+    );
+  }
+}
+
+interface OpeningOwnership {
+  readonly indexed_cards: number | string;
+  readonly mint_block: number | string | null;
+  readonly owner_block: number | string | null;
+  readonly pending_mint_owner: number | string | boolean | null;
 }
 
 export async function fetchSubscriptionEligibility(
@@ -123,16 +152,14 @@ export async function fetchSubscriptionEligibility(
 export async function fetchSubscriptionEligibilityForKeys(
   keys: readonly string[],
   options?: DbQueryOptions,
-  basis?: SubscriptionEligibilityBasis | null
+  basis?: SubscriptionEligibilityBasis
 ): Promise<Map<string, number>> {
   const distinct = Array.from(
     new Set(keys.filter(Boolean).map((key) => key.toLowerCase()))
   );
   if (!distinct.length) return new Map();
   const selected =
-    basis === undefined
-      ? await fetchSubscriptionEligibilityBasis(sqlExecutor, options)
-      : basis;
+    basis ?? (await fetchSubscriptionEligibilityBasis(sqlExecutor, options));
   return fetchSubscriptionSets(sqlExecutor, distinct, selected, options);
 }
 
@@ -148,38 +175,37 @@ export async function fetchSubscriptionSets(
   if (basis?.seasonId == null) return eligibility;
 
   const { openingCards, seasonId } = basis;
+  // The season metadata can include card 3 while the cached set total still
+  // covers two cards. At the crossover, derive sets from all three holdings.
+  const sql = openingCards
+    ? `SELECT consolidation_key, MIN(balance) AS sets
+       FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
+       WHERE contract = :contract AND token_id BETWEEN :first AND :last
+         AND consolidation_key IN (:chunk) AND balance > 0
+       GROUP BY consolidation_key HAVING COUNT(*) = :openingCount`
+    : `SELECT consolidation_key, sets FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
+       WHERE consolidation_key IN (:chunk) AND season = :seasonId`;
+  const params = openingCards
+    ? { ...openingCards, contract: MEMES_CONTRACT, openingCount: OPENING_CARDS }
+    : { seasonId };
+  const tasks: (() => Promise<void>)[] = [];
   for (let i = 0; i < distinctKeys.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
     const chunk = distinctKeys.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
-    // At the crossover the season row can include card 3 while the cached
-    // set total still covers cards 1 and 2. Read the three indexed holdings.
-    const rows = openingCards
-      ? await db.execute<EligibilityRow>(
-          `SELECT consolidation_key, MIN(balance) AS sets
-           FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
-           WHERE contract = :contract AND token_id BETWEEN :first AND :last
-             AND consolidation_key IN (:chunk) AND balance > 0
-           GROUP BY consolidation_key HAVING COUNT(*) = :openingCount`,
-          {
-            ...openingCards,
-            contract: MEMES_CONTRACT,
-            chunk,
-            openingCount: OPENING_CARDS
-          },
-          options
-        )
-      : await db.execute<EligibilityRow>(
-          `SELECT consolidation_key, sets FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
-           WHERE consolidation_key IN (:chunk) AND season = :seasonId`,
-          { chunk, seasonId },
-          options
-        );
-    for (const row of rows) {
-      eligibility.set(
-        row.consolidation_key.toLowerCase(),
-        normalizeSubscriptionEligibility(row.sets)
+    tasks.push(async () => {
+      const rows = await db.execute<EligibilityRow>(
+        sql,
+        { ...params, chunk },
+        options
       );
-    }
+      for (const row of rows) {
+        eligibility.set(
+          row.consolidation_key.toLowerCase(),
+          normalizeSubscriptionEligibility(row.sets)
+        );
+      }
+    });
   }
+  await inSequence(tasks);
   return eligibility;
 }
 

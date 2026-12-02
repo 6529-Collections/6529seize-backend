@@ -101,7 +101,7 @@ export async function updateSubscriptions() {
     await fetchDailySubscriptionEligibilityBasis(nextMemeId);
 
   logger.info(
-    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}] [ELIGIBILITY SEASON ${eligibilityBasis?.seasonId ?? 'none'}]`
+    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}] [ELIGIBILITY SEASON ${eligibilityBasis.seasonId ?? 'none'}]`
   );
 
   // After the identity switch the identity tables build and publish the
@@ -219,7 +219,7 @@ export async function updateSubscriptions() {
 async function populateAutoSubscriptionsForMemeId(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
-  eligibilityBasis: SubscriptionEligibilityBasis | null
+  eligibilityBasis: SubscriptionEligibilityBasis
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -375,7 +375,7 @@ async function shadowIdentityList(
   tokenId: number,
   buildAtMs: number,
   legacy: LegacyBuild,
-  eligibilityBasis: SubscriptionEligibilityBasis | null
+  eligibilityBasis: SubscriptionEligibilityBasis
 ): Promise<IdentityListBuild | null> {
   const { legacyRows } = legacy;
   try {
@@ -543,7 +543,7 @@ interface LegacyBuild {
 async function buildFinalSubscription(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
-  eligibilityBasis: SubscriptionEligibilityBasis | null,
+  eligibilityBasis: SubscriptionEligibilityBasis,
   identity: IdentityTruth | null
 ): Promise<LegacyBuild> {
   logger.info(`[BUILDING FINAL SUBSCRIPTION FOR MEME #${newMeme}]`);
@@ -603,7 +603,7 @@ async function createFinalSubscriptions(
   newMeme: number,
   dateStr: string,
   autoSubscriptions: SubscriptionMode[],
-  eligibilityBasis: SubscriptionEligibilityBasis | null
+  eligibilityBasis: SubscriptionEligibilityBasis
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,

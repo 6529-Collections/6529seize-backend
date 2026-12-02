@@ -487,7 +487,9 @@ describeWithSeed('identity writers after the switch', [], () => {
         `INSERT INTO ${TRANSACTIONS_TABLE}
           (transaction, block, created_at, transaction_date, from_address, to_address, contract, token_id, token_count,
            value, primary_proceeds, royalties, gas_gwei, gas_price, gas_price_gwei, gas)
-         VALUES ('rollover-mint', 300, :time, :time, :zeroAddress, :a, :c, 103, 8, 0, 0, 0, 0, 0, 0, 0)`,
+         VALUES ('rollover-mint-1', 100, :time, :time, :zeroAddress, :a, :c, 101, 12, 0, 0, 0, 0, 0, 0, 0),
+                ('rollover-mint-2', 200, :time, :time, :zeroAddress, :a, :c, 102, 12, 0, 0, 0, 0, 0, 0, 0),
+                ('rollover-mint-3', 300, :time, :time, :zeroAddress, :a, :c, 103, 8, 0, 0, 0, 0, 0, 0, 0)`,
         { a: A, c: MEMES_CONTRACT, zeroAddress: NULL_ADDRESS, time: NOV_21 }
       );
       await execute(
@@ -2230,6 +2232,7 @@ describeWithSeed('identity writers after the switch', [], () => {
     );
     const first = await buildIdentityList({
       tokenId: CARD,
+      eligibilityBasis: { seasonId: null },
       buildAtMs: Date.parse('2026-11-25T00:01:00Z'),
       idOf: (identity) =>
         identity === P1 ? 1 : identity === LONE ? 2 : undefined
@@ -2237,6 +2240,7 @@ describeWithSeed('identity writers after the switch', [], () => {
     // The legacy table hands the next card ids 3 and 4.
     const second = await buildIdentityList({
       tokenId: CARD + 1,
+      eligibilityBasis: { seasonId: null },
       buildAtMs: Date.parse('2026-11-27T00:01:00Z'),
       idOf: (identity) => (identity === P1 ? 3 : undefined)
     });

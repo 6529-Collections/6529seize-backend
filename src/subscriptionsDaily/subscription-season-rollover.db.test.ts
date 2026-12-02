@@ -5,7 +5,8 @@ import {
   NFT_OWNERS_CONSOLIDATION_TABLE,
   NFT_OWNERS_SYNC_STATE_TABLE,
   NULL_ADDRESS,
-  TRANSACTIONS_TABLE
+  TRANSACTIONS_TABLE,
+  TRANSFER_RECONCILIATIONS_TABLE
 } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import { sqlExecutor } from '@/sql-executor';
@@ -34,6 +35,24 @@ const holdings = (key: string, balances: number[]) =>
   }));
 
 const time = '2027-01-06 15:00:00';
+const mint = (tokenId: number, block: number, recipient: string) => ({
+  transaction: `mint-card-${tokenId}`,
+  block,
+  created_at: time,
+  transaction_date: time,
+  from_address: NULL_ADDRESS,
+  to_address: recipient,
+  contract: MEMES_CONTRACT,
+  token_id: tokenId,
+  token_count: 8,
+  value: 0,
+  primary_proceeds: 0,
+  royalties: 0,
+  gas_gwei: 0,
+  gas_price: 0,
+  gas_price_gwei: 0,
+  gas: 0
+});
 
 describeWithSeed(
   'subscription rollover against indexed holdings',
@@ -68,30 +87,17 @@ describeWithSeed(
     },
     {
       table: NFT_OWNERS_CONSOLIDATION_TABLE,
-      rows: [...holdings('regular', [12, 12, 8]), ...holdings('buyer', [100])]
+      rows: [
+        ...holdings('regular', [12, 12, 8]),
+        ...holdings('buyer', [100]),
+        ...holdings('missing-middle', [12, 0, 12]).filter(
+          (row) => row.balance > 0
+        )
+      ]
     },
     {
       table: TRANSACTIONS_TABLE,
-      rows: [
-        {
-          transaction: 'mint-card-3',
-          block: 300,
-          created_at: time,
-          transaction_date: time,
-          from_address: NULL_ADDRESS,
-          to_address: 'wallet',
-          contract: MEMES_CONTRACT,
-          token_id: 103,
-          token_count: 8,
-          value: 0,
-          primary_proceeds: 0,
-          royalties: 0,
-          gas_gwei: 0,
-          gas_price: 0,
-          gas_price_gwei: 0,
-          gas: 0
-        }
-      ]
+      rows: [mint(102, 200, 'wallet-2'), mint(103, 300, 'wallet-3')]
     },
     {
       table: NFT_OWNERS_SYNC_STATE_TABLE,
@@ -103,14 +109,15 @@ describeWithSeed(
       const eligibilityFor = async (target: number) => {
         const basis = await fetchDailySubscriptionEligibilityBasis(target);
         return fetchSubscriptionEligibilityForKeys(
-          ['regular', 'buyer'],
+          ['regular', 'buyer', 'missing-middle'],
           { forcePool: DbPoolName.WRITE },
           basis
         );
       };
       const oldSeason = new Map([
         ['regular', 12],
-        ['buyer', 1]
+        ['buyer', 1],
+        ['missing-middle', 1]
       ]);
       expect(await eligibilityFor(101)).toEqual(oldSeason);
 
@@ -131,15 +138,39 @@ describeWithSeed(
         `UPDATE ${MEMES_SEASONS_TABLE} SET end_index = 103, \`count\` = 3 WHERE id = 17`
       );
       await expect(eligibilityFor(104)).rejects.toThrow(
-        'ownership index is not ready'
+        'indexed opening cards 2/3'
+      );
+      const earlierCardMint = mint(101, 310, 'wallet-1');
+      await sqlExecutor.bulkInsert(
+        TRANSACTIONS_TABLE,
+        [earlierCardMint],
+        Object.keys(earlierCardMint)
       );
       await sqlExecutor.execute(
         `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 300 WHERE id = 1`
       );
+      await expect(eligibilityFor(104)).rejects.toThrow(
+        'latest mint block 310, owner block 300'
+      );
+
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 310 WHERE id = 1`
+      );
+      await sqlExecutor.execute(
+        `INSERT INTO ${TRANSFER_RECONCILIATIONS_TABLE} (consumer, wallet, revision, requested_at)
+         VALUES ('owners', 'wallet-1', 'late-mint', 1)`
+      );
+      await expect(eligibilityFor(104)).rejects.toThrow(
+        'pending mint owner true'
+      );
+      await sqlExecutor.execute(
+        `DELETE FROM ${TRANSFER_RECONCILIATIONS_TABLE} WHERE consumer = 'owners' AND wallet = 'wallet-1'`
+      );
       expect(await eligibilityFor(104)).toEqual(
         new Map([
           ['regular', 8],
-          ['buyer', 1]
+          ['buyer', 1],
+          ['missing-middle', 1]
         ])
       );
     });

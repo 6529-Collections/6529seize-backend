@@ -96,7 +96,7 @@ function decisionLog(
 export async function buildIdentityList(params: {
   readonly tokenId: number;
   readonly buildAtMs: number;
-  readonly eligibilityBasis?: SubscriptionEligibilityBasis | null;
+  readonly eligibilityBasis: SubscriptionEligibilityBasis;
   readonly idOf?: (identityKey: string) => number | undefined;
   readonly directory?: IdentityDirectory;
 }): Promise<IdentityListBuild> {
