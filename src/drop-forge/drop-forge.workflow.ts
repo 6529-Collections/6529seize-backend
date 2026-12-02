@@ -99,7 +99,9 @@ function processMatchesDistribution(
   return (
     phaseRows.length === expected.size &&
     phaseRows.every((row) => {
-      const saved = expected.get(`${row.phase}:${row.wallet.toLowerCase()}`);
+      const key = `${row.phase}:${row.wallet.toLowerCase()}` as const;
+      const saved = expected.get(key);
+      expected.delete(key);
       return (
         saved?.count === row.count &&
         saved.count_airdrop === row.count_airdrop &&

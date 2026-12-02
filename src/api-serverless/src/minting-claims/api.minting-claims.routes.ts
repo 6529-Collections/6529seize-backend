@@ -372,6 +372,7 @@ router.patch(
               );
               if (!current || current.edition_size !== edition_size)
                 throw error;
+              if (!Object.keys(otherEdits).length) return current;
               return mintLogRecorder.write(spec, () =>
                 patchMintingClaim(
                   params.contract,

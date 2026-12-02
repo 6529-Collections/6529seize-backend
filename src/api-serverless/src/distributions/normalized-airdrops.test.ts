@@ -66,7 +66,7 @@ it('does not make a distribution look finalized before EMMA has normalized it', 
   expect(sqlExecutor.bulkUpsert).not.toHaveBeenCalled();
 });
 
-it('retains the mint count when an airdrop-only allocation is removed', async () => {
+it('clears all airdrops while retaining recorded mints and allowlist entries', async () => {
   jest.mocked(sqlExecutor.oneOrNull).mockResolvedValue(metadata);
   jest
     .mocked(sqlExecutor.execute)
@@ -78,16 +78,46 @@ it('retains the mint count when an airdrop-only allocation is removed', async ()
         minted: 4,
         phases: '["Airdrop"]',
         allowlist: '[]'
+      },
+      {
+        wallet: 'artist',
+        airdrops: 2,
+        minted: 0,
+        phases: '["Airdrop","Phase 1"]',
+        allowlist: '[{"phase":"Phase 1"}]'
+      },
+      {
+        wallet: 'museum',
+        airdrops: 33,
+        minted: 0,
+        phases: '["Airdrop"]',
+        allowlist: '[]'
       }
     ]);
   await refreshNormalizedAirdrops('contract', 582, ctx);
+  expect(sqlExecutor.execute).toHaveBeenNthCalledWith(
+    3,
+    expect.stringContaining(`DELETE FROM ${DISTRIBUTION_NORMALIZED_TABLE}`),
+    { contract: 'contract', cardId: 582, wallets: ['museum'] },
+    { wrappedConnection: ctx.connection }
+  );
   expect(jest.mocked(sqlExecutor.bulkUpsert).mock.calls[0][1]).toEqual([
     expect.objectContaining({
       wallet: 'team',
       total_count: 4,
       airdrops: 0,
       phases: '[]'
+    }),
+    expect.objectContaining({
+      wallet: 'artist',
+      total_count: 0,
+      airdrops: 0,
+      phases: '["Phase 1"]'
     })
   ]);
-  expect(sqlExecutor.execute).toHaveBeenCalledTimes(2);
+  expect(jest.mocked(sqlExecutor.bulkUpsert).mock.calls[0][3]).toEqual([
+    'airdrops',
+    'total_count',
+    'phases'
+  ]);
 });

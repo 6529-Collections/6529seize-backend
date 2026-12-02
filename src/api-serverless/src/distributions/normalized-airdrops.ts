@@ -97,7 +97,8 @@ export async function refreshNormalizedAirdrops(
     const amounts = new Map(
       allocations.map(({ wallet, airdrops }) => [wallet, Number(airdrops)])
     );
-    // The mint tracker also takes this row lock before recomputing total_count.
+    // The mint tracker uses the same row locks. Take them in the caller's
+    // transaction before any mint-log savepoints, through commit or rollback.
     const existing = await sqlExecutor.execute<NormalizedAirdropRow>(
       `SELECT wallet, airdrops, minted, allowlist, phases
        FROM ${DISTRIBUTION_NORMALIZED_TABLE}

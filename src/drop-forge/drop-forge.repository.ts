@@ -307,7 +307,9 @@ export class DropForgeRepository {
         !allocated.length ||
         allocated.length !== expected.size ||
         allocated.some(({ wallet, airdrops, allowlist }) => {
-          const allocation = expected.get(wallet.toLowerCase());
+          const key = wallet.toLowerCase();
+          const allocation = expected.get(key);
+          expected.delete(key);
           const entries =
             typeof allowlist === 'string'
               ? (JSON.parse(allowlist) as AllowlistNormalizedEntry[] | null)

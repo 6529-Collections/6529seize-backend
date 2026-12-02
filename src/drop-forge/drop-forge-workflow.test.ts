@@ -78,7 +78,7 @@ it.each([
 );
 
 describe('checking a completed EMMA distribution at Launch', () => {
-  const wallet = '0x0000000000000000000000000000000000000011';
+  const wallet = '0x00000000000000000000000000000000000000aa';
   const museum = '0x0000000000000000000000000000000000000022';
   const phaseRow = {
     phase: 'Phase 0',
@@ -94,6 +94,7 @@ describe('checking a completed EMMA distribution at Launch', () => {
     count_airdrop: 33,
     count_allowlist: 0
   };
+  const secondPhaseRow = { ...phaseRow, phase: 'Phase 1' };
 
   beforeEach(() => {
     jest.mocked(dropForgeJobsRepository.latest).mockResolvedValue(
@@ -102,14 +103,18 @@ describe('checking a completed EMMA distribution at Launch', () => {
         result: JSON.stringify({
           distribution_hash: 'legacy checksum covering every distribution row',
           lists: Object.fromEntries(
-            ['Phase 0', 'Phase 1', 'Phase 2', 'Public'].map((phase) => [
-              phase,
-              {
+            ['Phase 0', 'Phase 1', 'Phase 2', 'Public'].map((phase) => {
+              const hasAllocation =
+                phase === phaseRow.phase || phase === secondPhaseRow.phase;
+              return [
                 phase,
-                airdrops: phase === 'Phase 0' ? [{ wallet, amount: 1 }] : [],
-                allowlists: phase === 'Phase 0' ? [{ wallet, amount: 2 }] : []
-              }
-            ])
+                {
+                  phase,
+                  airdrops: hasAllocation ? [{ wallet, amount: 1 }] : [],
+                  allowlists: hasAllocation ? [{ wallet, amount: 2 }] : []
+                }
+              ];
+            })
           )
         })
       })
@@ -121,7 +126,7 @@ describe('checking a completed EMMA distribution at Launch', () => {
       assertCompletedProcessUnchanged(
         'contract',
         582,
-        [reserveRow, phaseRow],
+        [reserveRow, phaseRow, secondPhaseRow],
         {}
       )
     ).resolves.toBeUndefined();
@@ -136,7 +141,22 @@ describe('checking a completed EMMA distribution at Launch', () => {
       assertCompletedProcessUnchanged(
         'contract',
         582,
-        [reserveRow, changed],
+        [reserveRow, changed, secondPhaseRow],
+        {}
+      )
+    ).rejects.toThrow('EMMA phase allocations changed');
+  });
+
+  it('rejects a case-variant duplicate that masks a missing phase allocation', async () => {
+    const duplicate = {
+      ...phaseRow,
+      wallet: `0x${wallet.slice(2).toUpperCase()}`
+    };
+    await expect(
+      assertCompletedProcessUnchanged(
+        'contract',
+        582,
+        [reserveRow, phaseRow, duplicate],
         {}
       )
     ).rejects.toThrow('EMMA phase allocations changed');
