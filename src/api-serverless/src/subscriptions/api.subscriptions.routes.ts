@@ -823,6 +823,8 @@ router.get(
   }
 );
 
+// This internal Subscription Admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.get(
   `/allowlists/:contract/:token_id/:allowlist_id/:phase_id`,
   needsAuthenticatedUser(),
@@ -967,6 +969,8 @@ router.get(
   }
 );
 
+// This internal Subscription Admin endpoint is intentionally omitted from
+// the public OpenAPI spec (openapi.yaml).
 router.post(
   `/allowlists/:contract/:token_id/:allowlist_id/reset`,
   needsAuthenticatedUser(),

@@ -29,6 +29,7 @@ const RETIRED_PROFILE_CATEGORY_RATERS_PATH =
 const RETIRED_MEME_LAB_LITE_PATH = '/api/memelab_lite';
 const RETIRED_MEME_LAB_NFTS_PATH = '/api/nfts_memelab';
 const RETIRED_MEME_LAB_STATS_PATH = '/api/lab_extended_data';
+const RETIRED_GRADIENT_WALLET_TDH_PATH = '/api/tdh/gradients';
 const RETIRED_WALLET_TDH_ROUTE = '/wallet/:wallet';
 
 const RETIRED_GET_ROUTES = new Set([
@@ -46,6 +47,7 @@ const RETIRED_GET_ROUTES = new Set([
   '/deploy/release-trains/:id',
   '/oracle/prenodes',
   '/rpc/test',
+  RETIRED_GRADIENT_WALLET_TDH_PATH,
   `/api/tdh${RETIRED_WALLET_TDH_ROUTE}`,
   '/api/wave/:id/undiscovered-drop'
 ]);
@@ -198,7 +200,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
-    const retiredRouteCount = 19;
+    const retiredRouteCount = 20;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
@@ -249,7 +251,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     );
   });
 
-  it('keeps the legacy Meme Lab read routes retired', () => {
+  it('keeps retired Meme Lab and Gradient routes out of the API routers', () => {
     const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
       (source) =>
         getCalls(
@@ -260,6 +262,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_LITE_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_STATS_PATH);
+    expect(mountedPaths).not.toContain(RETIRED_GRADIENT_WALLET_TDH_PATH);
   });
 
   it('keeps the legacy wallet lookup out of the TDH router', () => {
