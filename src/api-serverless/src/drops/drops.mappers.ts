@@ -233,7 +233,7 @@ export class DropsMappers {
         (group: ApiDropGroupMention) =>
           enums.resolveOrThrow(DropGroupMention, group)
       ),
-      signature: request.signature,
+      signature: request.signature ?? null,
       is_additional_action_promised:
         request.is_additional_action_promised ?? null
     };
