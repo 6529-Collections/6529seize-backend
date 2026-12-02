@@ -239,9 +239,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps the legacy public wave aliases retired', () => {
-    expect(appSource).not.toMatch(
-      /['"`]\/(?:api\/)?public\/waves(?:\/:id)?\/?['"`]/
-    );
+    expect(appSource).not.toMatch(/['"`]\/(?:api\/)?public\/waves(?:\/|['"`])/);
   });
 
   it('keeps every non-retired route declaration mounted in its owning source', () => {

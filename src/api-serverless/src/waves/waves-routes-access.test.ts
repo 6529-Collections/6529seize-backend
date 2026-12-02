@@ -29,6 +29,7 @@ jest.mock('@/api/api-helpers', () => ({
 
 jest.mock('./wave.api.service', () => ({
   waveApiService: {
+    findWaveByIdOrThrow: jest.fn(),
     muteWave: jest.fn(),
     unmuteWave: jest.fn(),
     findOrCreateDirectMessageWave: jest.fn()
@@ -50,11 +51,17 @@ jest.mock('@/api/identities/identity.fetcher', () => ({
 
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { AuthenticationContext } from '@/auth-context';
-import { BadRequestException, ForbiddenException } from '@/exceptions';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException
+} from '@/exceptions';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { aWave } from '@/tests/fixtures/wave.fixture';
 import { waveApiService } from './wave.api.service';
+import { wavesApiDb } from './waves.api.db';
 import './waves.routes';
 
 const CREATOR_WALLET = '0x1111111111111111111111111111111111111111';
@@ -78,6 +85,35 @@ function route(method: string, path: string) {
   return mockRoutes.find((it) => it.method === method && it.path === path)!
     .handler;
 }
+
+describe('GET /waves/:id', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('masks group-restricted waves from anonymous readers with 404', async () => {
+    const wave = aWave({ visibility_group_id: 'viewers' });
+    jest
+      .spyOn(wavesApiDb, 'findWaveById')
+      .mockResolvedValueOnce({ ...wave, last_drop_time: 0 });
+    const { waveApiService: realWaveService } =
+      jest.requireActual<typeof import('./wave.api.service')>(
+        './wave.api.service'
+      );
+    jest
+      .mocked(waveApiService.findWaveByIdOrThrow)
+      .mockImplementationOnce(
+        realWaveService.findWaveByIdOrThrow.bind(realWaveService)
+      );
+    jest
+      .mocked(getAuthenticationContext)
+      .mockResolvedValueOnce(AuthenticationContext.notAuthenticated());
+    const res = { send: jest.fn() };
+
+    await expect(
+      route('get', '/:id')({ params: { id: wave.id } }, res)
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(res.send).not.toHaveBeenCalled();
+  });
+});
 
 describe('wave mute routes', () => {
   beforeEach(() => jest.clearAllMocks());
