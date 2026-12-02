@@ -1,7 +1,9 @@
+import { Logger } from '@/logging';
 import {
   aChainDecision,
   aChainDecisionState,
   aChainEntry,
+  aChainVote,
   aCompetition,
   anEvent,
   aTargetEntry,
@@ -893,6 +895,191 @@ describe('WavesChainMirror: writing', () => {
       7_000
     ]);
     expect(store.state).toMatchObject({ retryIds: [], replayFrom: {} });
+  });
+});
+
+describe('WavesChainMirror: votes waiting for their block time', () => {
+  const E1 = chainId('e1');
+  const V1 = chainId('b1');
+  const V2 = chainId('b2');
+  const T50 = 1_764_000_050_000;
+
+  /**
+   * D1 is live, with a vote set at height 50, below the cursor (the index
+   * stood at 100 last run): an incremental run looks no time up for it.
+   */
+  function waitingWorld() {
+    const { store, index } = world();
+    store.state = {
+      ...store.state,
+      network: 'net-1',
+      eventsCursor: '60:0@net-1',
+      indexGeneration: 1,
+      indexHeight: 100,
+      lastFullAt: NOW - 1000
+    };
+    store.live = [D1];
+    store.chain.set(D1, {
+      ...store.chain.get(D1)!,
+      votes: [aChainVote(E1, V1, 5, 50)]
+    });
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(21), dropId: uuid(11) })]
+      })
+    );
+    // Block times the event log has, and the heights each run asked for.
+    const times = store.blockTimesAt;
+    const asked = store.blockTimeReads;
+    const gateway = jest.fn().mockResolvedValue(null);
+    const run = () =>
+      new WavesChainMirror(
+        store,
+        index,
+        () => WRITE,
+        () => NOW,
+        undefined,
+        undefined,
+        undefined,
+        gateway
+      ).run({ budgetMs: 10_000 });
+    return { store, times, asked, gateway, run };
+  }
+
+  it('writes a vote below the cursor by a voter mapped after it was cast on the next run, not as a failure', async () => {
+    const { store, times, asked, run } = waitingWorld();
+    // The voter is not mapped yet: the vote waits for the mapping.
+    const first = await run();
+    expect(first.waiting).toMatchObject({ vote_voter_unmapped: 1 });
+    expect(store.state).toMatchObject({ retryIds: [], voteTimeWaits: {} });
+
+    // Mapped now; the incremental run looks no time up below the cursor.
+    store.profiles.set(V1, 'p1');
+    times.set(50, T50);
+    const second = await run();
+    expect(second.waiting).toMatchObject({ vote_without_time: 1 });
+    expect(second.decisions.failed).toBe(0);
+    expect(asked).toEqual([]);
+    expect(store.target.get(C1)!.votes).toEqual([]);
+    expect(store.state).toMatchObject({
+      retryIds: [D1],
+      voteTimeWaits: { [D1]: { retries: 0, waiting: 1 } },
+      lastError: null
+    });
+
+    // Next run retries it with every vote's time looked up: written.
+    const third = await run();
+    expect(asked).toEqual([[50]]);
+    expect(third.decisions).toMatchObject({ mirrored: 1, failed: 0 });
+    expect(third.waiting.vote_without_time).toBeUndefined();
+    expect(store.target.get(C1)!.votes).toEqual([
+      expect.objectContaining({
+        voterProfileId: 'p1',
+        value: 5,
+        createdAt: T50,
+        updatedAt: T50
+      })
+    ]);
+    expect(store.state).toMatchObject({
+      retryIds: [],
+      voteTimeWaits: {},
+      lastError: null
+    });
+  });
+
+  it('stops retrying a decision whose vote time stays unknown after 3 retries, logs it once, and starts again when a new vote waits', async () => {
+    const error = jest
+      .spyOn(Logger.get('WAVES_CHAIN_MIRROR'), 'error')
+      .mockImplementation(() => undefined);
+    try {
+      const { store, gateway, run } = waitingWorld();
+      store.profiles.set(V1, 'p1');
+      const stuckLines = () =>
+        error.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.includes('[VOTE TIME STUCK]'));
+      const reports: Awaited<ReturnType<typeof run>>[] = [];
+
+      // Found waiting, then 3 retries that look its time up and find none.
+      reports.push(await run());
+      expect(store.state.voteTimeWaits).toEqual({
+        [D1]: { retries: 0, waiting: 1 }
+      });
+      for (const retries of [1, 2]) {
+        reports.push(await run());
+        expect(store.state).toMatchObject({
+          retryIds: [D1],
+          voteTimeWaits: { [D1]: { retries, waiting: 1 } },
+          lastError: null
+        });
+      }
+      reports.push(await run());
+      expect(gateway.mock.calls).toEqual([[50], [50], [50]]);
+      expect(stuckLines()).toEqual([
+        `[WAVES CHAIN MIRROR] [VOTE TIME STUCK] decision ${D1} waiting 1 after 3 retries`
+      ]);
+      expect(store.state).toMatchObject({
+        retryIds: [],
+        voteTimeWaits: { [D1]: { retries: 3, waiting: 1 } },
+        lastError:
+          '1 decision(s) waiting for vote times after 3 retries; see the log'
+      });
+
+      // Stuck: no more lookups, retries or lines while the count stays.
+      for (let i = 0; i < 3; i++) reports.push(await run());
+      expect(gateway).toHaveBeenCalledTimes(3);
+      expect(stuckLines()).toHaveLength(1);
+      expect(store.state).toMatchObject({
+        retryIds: [],
+        voteTimeWaits: { [D1]: { retries: 3, waiting: 1 } }
+      });
+      // None of it is a failure.
+      expect(reports.map((r) => r.decisions.failed)).toEqual(
+        reports.map(() => 0)
+      );
+      expect(error.mock.calls.map(([line]) => String(line))).toEqual(
+        stuckLines()
+      );
+
+      // Another voter mapped late: 2 wait now, and the retries start again.
+      store.chain.set(D1, {
+        ...store.chain.get(D1)!,
+        votes: [aChainVote(E1, V1, 5, 50), aChainVote(E1, V2, 3, 60)]
+      });
+      store.profiles.set(V2, 'p2');
+      await run();
+      expect(store.state).toMatchObject({
+        retryIds: [D1],
+        voteTimeWaits: { [D1]: { retries: 0, waiting: 2 } },
+        lastError: null
+      });
+      await run();
+      expect(gateway.mock.calls.slice(3)).toEqual([[50], [60]]);
+      expect(store.state.voteTimeWaits).toEqual({
+        [D1]: { retries: 1, waiting: 2 }
+      });
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('counts a full pass that leaves votes waiting as a retry, and drops the record once none wait', async () => {
+    const { store, times, run } = waitingWorld();
+    store.profiles.set(V1, 'p1');
+    // Not live, so only the hourly full pass plans it.
+    store.live = [];
+    store.state = { ...store.state, lastFullAt: NOW - FULL_PASS_EVERY_MS };
+    const report = await run();
+    expect(report.full).toMatchObject({ started: 'hourly', completed: true });
+    expect(store.state).toMatchObject({
+      retryIds: [D1],
+      voteTimeWaits: { [D1]: { retries: 1, waiting: 1 } }
+    });
+    times.set(50, T50);
+    await run();
+    expect(store.target.get(C1)!.votes).toHaveLength(1);
+    expect(store.state).toMatchObject({ retryIds: [], voteTimeWaits: {} });
   });
 });
 

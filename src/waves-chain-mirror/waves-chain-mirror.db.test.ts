@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { WAVES_CHAIN_MIRROR_STATE_TABLE } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import {
   clearMirrorTables,
@@ -22,11 +23,13 @@ import {
 import { docCid } from './waves-chain-mirror.docs';
 import {
   EMPTY_MIRROR_STATE,
+  retryIdsOf,
   WavesChainMirrorDb
 } from './waves-chain-mirror.db';
 
 const D1 = chainId('d1');
 const D2 = chainId('d2');
+const D3 = chainId('d3');
 const E1 = chainId('e1');
 const E2 = chainId('e2');
 const V1 = chainId('b1');
@@ -84,17 +87,50 @@ describe('WavesChainMirrorDb', () => {
       lastFullAt: 1_764_000_000_000,
       retryIds: [D1, D2],
       replayFrom: { [D1]: null, [D2]: '10:0@net-1' },
+      voteTimeWaits: {
+        [D2]: { retries: 1, waiting: 4 },
+        [D3]: { retries: 3, waiting: 2 }
+      },
       lastError: '1 decision(s) failed; see the log'
     };
     await db.saveState(state, 5);
     expect(await db.loadState()).toEqual(state);
+    // The waits ride in retry_ids, one object after the ids: a reader that
+    // keeps only its strings reads the ids alone.
+    const retryColumn = async () =>
+      (
+        await sqlExecutor.execute<{ retry_ids: string }>(
+          `select retry_ids from ${WAVES_CHAIN_MIRROR_STATE_TABLE} where name = 'waves'`
+        )
+      )[0].retry_ids;
+    expect(JSON.parse(await retryColumn())).toEqual([
+      D1,
+      D2,
+      {
+        voteTimeWaits: {
+          [D2]: { retries: 1, waiting: 4 },
+          [D3]: { retries: 3, waiting: 2 }
+        }
+      }
+    ]);
+    expect(retryIdsOf(await retryColumn())).toEqual([D1, D2]);
+    // A column written before the waits were kept reads as none.
+    await sqlExecutor.execute(
+      `update ${WAVES_CHAIN_MIRROR_STATE_TABLE} set retry_ids = :ids where name = 'waves'`,
+      { ids: JSON.stringify([D1]) }
+    );
+    expect(await db.loadState()).toMatchObject({
+      retryIds: [D1],
+      voteTimeWaits: {}
+    });
     await db.saveState(
       {
         ...state,
         fullRunning: false,
         fullAfter: null,
         retryIds: [],
-        replayFrom: {}
+        replayFrom: {},
+        voteTimeWaits: {}
       },
       6
     );
@@ -102,8 +138,10 @@ describe('WavesChainMirrorDb', () => {
       fullRunning: false,
       fullAfter: null,
       retryIds: [],
-      replayFrom: {}
+      replayFrom: {},
+      voteTimeWaits: {}
     });
+    expect(JSON.parse(await retryColumn())).toEqual([]);
     // A report-only pass keeps its place in a row of its own.
     expect(await db.loadReportPlace()).toBeNull();
     await db.saveReportPlace(D1, 7);
