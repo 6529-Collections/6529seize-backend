@@ -28,8 +28,8 @@ import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { CompetitionRecord } from '@/competitions/competition.repository';
 import { competitionPayloadHash } from '@/competitions/competition-command-identity';
 
-export function competitionConflict(message: string): never {
-  throw new CustomApiCompliantException(409, message);
+export function competitionConflict(message: string, code?: string): never {
+  throw new CustomApiCompliantException(409, message, code);
 }
 
 function options(ctx: RequestContext) {

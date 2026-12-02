@@ -83,7 +83,10 @@ export async function lockNativeCompetition(
     ctx
   );
   if (Number(record.config_version) !== version)
-    competitionConflict('Decision rules changed. Reload before retrying');
+    competitionConflict(
+      'Decision rules changed. Reload before retrying',
+      'COMPETITION_CONFIG_CHANGED'
+    );
   const competition = await new NativeCompetitionReader(
     competitionRepository,
     ctx
@@ -104,7 +107,10 @@ export function assertCompetitionOpen(
     competition.lifecycle !== CompetitionLifecycle.PUBLISHED ||
     competition.execution_mode !== CompetitionExecutionMode.ACTIVE
   )
-    competitionConflict('Decision is not accepting entries or votes');
+    competitionConflict(
+      'Decision is not accepting entries or votes',
+      'COMPETITION_NOT_ACCEPTING'
+    );
   const period =
     action === 'submit' ? competition.participation : competition.voting;
   if (
@@ -112,11 +118,17 @@ export function assertCompetitionOpen(
     (period.ends_at !== null && now > period.ends_at)
   ) {
     competitionConflict(
-      action === 'submit' ? 'Participation is closed' : 'Voting is closed'
+      action === 'submit' ? 'Participation is closed' : 'Voting is closed',
+      action === 'submit'
+        ? 'COMPETITION_PARTICIPATION_CLOSED'
+        : 'COMPETITION_VOTING_CLOSED'
     );
   }
   if (isCompetitionDecisionPending(competition, now)) {
-    competitionConflict('Decision results are being finalized. Retry shortly');
+    competitionConflict(
+      'Decision results are being finalized. Retry shortly',
+      'COMPETITION_DECISION_PENDING'
+    );
   }
 }
 

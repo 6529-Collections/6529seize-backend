@@ -1251,14 +1251,14 @@ describeWithSeed(
       });
       async function signedEdit(
         entry: { id: string; drop_id: string },
-        content: string,
+        content: string | ApiUpdateCompetitionEntryContentRequest,
         now = Date.now(),
         target: { entryId: string | null; dropId: string | null } = {
           entryId: entry.id,
           dropId: entry.drop_id
         }
       ): Promise<ApiUpdateCompetitionEntryContentRequest> {
-        const input = edit(content);
+        const input = typeof content === 'string' ? edit(content) : content;
         const message = canonicalCompetitionJson({
           domain: '6529-competition-v1',
           audience: 'api.6529.io',
@@ -1327,7 +1327,7 @@ describeWithSeed(
           wave.id,
           competitionId,
           entry.id,
-          edit('Edited content'),
+          await signedEdit(entry, 'Edited content'),
           ctx
         );
         expect(updated).toMatchObject({
@@ -1393,7 +1393,7 @@ describeWithSeed(
           wave.id,
           competitionId,
           entry.id,
-          edit('Edited after a vote'),
+          await signedEdit(entry, 'Edited after a vote'),
           ctx
         );
         expect(
@@ -1453,7 +1453,7 @@ describeWithSeed(
           wave.id,
           competitionId,
           entry.id,
-          edit('Edited after a vote'),
+          await signedEdit(entry, 'Edited after a vote'),
           ctx
         );
         const spend = jest
@@ -1515,10 +1515,10 @@ describeWithSeed(
           wave.id,
           competitionId,
           entry.id,
-          {
+          await signedEdit(entry, {
             ...edit('Still for @mentioned'),
             drop: {
-              ...edit('Still for @mentioned').drop,
+              ...editDrop('Still for @mentioned'),
               mentioned_users: [
                 {
                   mentioned_profile_id: 'mentioned-profile',
@@ -1526,7 +1526,7 @@ describeWithSeed(
                 }
               ]
             }
-          },
+          }),
           ctx
         );
         // The mention notice and the collaboration invitation stay; the
@@ -1566,7 +1566,7 @@ describeWithSeed(
           wave.id,
           competitionId,
           entry.id,
-          edit('Just in time'),
+          await signedEdit(entry, 'Just in time'),
           ctx
         );
         now.mockRestore();
@@ -1663,6 +1663,35 @@ describeWithSeed(
             service.update(wave.id, competitionId, entry.id, edit('Moved'), ctx)
           )
         ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WAVE_MOVED);
+      });
+
+      it('signs every edit, even where entries need no signature', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            edit('Unsigned'),
+            ctx
+          )
+        ).rejects.toThrow('requires a signature');
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Signed'),
+          ctx
+        );
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null },
+          { version: 2, votes_reset: 0 }
+        ]);
       });
 
       it('requires a fresh signature over the new content, this entry and its drop', async () => {

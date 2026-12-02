@@ -466,7 +466,9 @@ export class CompetitionEntryService {
         payload: signedPayload
       },
       request.signature,
-      competition.participation.signature_required,
+      // Every edit is a signed event bound to the entry and its drop (D250):
+      // it resets other people's votes, so anyone must be able to verify it.
+      true,
       Date.now(),
       tx
     );
