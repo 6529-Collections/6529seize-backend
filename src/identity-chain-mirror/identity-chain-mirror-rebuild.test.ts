@@ -364,6 +364,45 @@ describe('mirrorToMark', () => {
     expect(seed.run).toHaveBeenCalledTimes(2);
   });
 
+  it('runs the extra run before the level walk, which still ends at the end of the identities', async () => {
+    const { run, deps } = setUp([
+      // Caught up, the walk at its end.
+      { report: report(), state: state() },
+      // The extra run starts a level walk (a new TDH day, say).
+      { report: report(), state: state({ off_chain_after: '0x10' }) },
+      // The walk run takes it to the end.
+      { report: report(), state: state() }
+    ]);
+    const result = await mirrorToMark(ctx(), {
+      ...deps,
+      runAfterCatchUp: true
+    });
+    expect(result).toMatchObject({ runs: 1, walkRuns: 1 });
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenNthCalledWith(2, { budgetMs: 60_000 });
+    expect(run).toHaveBeenNthCalledWith(3, { budgetMs: WALK_RUN_BUDGET_MS });
+    // Where the rebuilder's walk ends.
+    expect((await deps.db.getState())?.off_chain_after).toBeNull();
+  });
+
+  it('fails the step when the run after catch-up fails an identity or falls behind', async () => {
+    const failed = setUp([
+      { report: report(), state: state() },
+      { report: report({ failed: ['0x01'] as never }), state: state() }
+    ]);
+    await expect(
+      mirrorToMark(ctx(), { ...failed.deps, runAfterCatchUp: true })
+    ).rejects.toThrow(/the run after catch-up left the mirror behind/);
+    jest.clearAllMocks();
+    const behind = setUp([
+      { report: report(), state: state() },
+      { report: report(), state: state({ sync_phase: 'IDENTITIES' }) }
+    ]);
+    await expect(
+      mirrorToMark(ctx(), { ...behind.deps, runAfterCatchUp: true })
+    ).rejects.toThrow(/the run after catch-up left the mirror behind/);
+  });
+
   it('fails the step when the run after catch-up stops', async () => {
     const { run, deps } = setUp([{ report: report(), state: state() }]);
     run

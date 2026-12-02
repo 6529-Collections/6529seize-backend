@@ -153,7 +153,8 @@ export interface MirrorToMarkDeps {
    * One run more once caught up (the seed): the fill's walk, which logs the
    * rating events (ratingLogs), runs before the rating events follower in a
    * run, so the events the last run wrote are logged by the next one, as
-   * production's next minute does.
+   * production's next minute does. It runs before the level walk, so the
+   * walk still ends at the end of the identities, as the rebuilder's does.
    */
   readonly runAfterCatchUp: boolean;
 }
@@ -434,15 +435,23 @@ export async function mirrorToMark(
     const report = await mirror.run({ budgetMs: deps.budgetMs });
     logger.info(`[${ctx.stepId}] [RUN ${run}] ${summary(report)}`);
     checkRun(ctx, report);
-    const state = await deps.db.getState();
+    let state = await deps.db.getState();
     if (report.failed.length === 0 && caughtUpWithChain(state, height)) {
-      const walk = await finishLevelWalk(ctx, deps, mirror, state!, height);
-      let last = walk.last ?? report;
+      let last = report;
       if (deps.runAfterCatchUp) {
+        // Before the level walk: a run moves the walk's cursor, and the walk
+        // below then takes it to the end, as the rebuilder's ends.
         last = await mirror.run({ budgetMs: deps.budgetMs });
         logger.info(`[${ctx.stepId}] [RUN AFTER CATCH-UP] ${summary(last)}`);
         checkRun(ctx, last);
+        state = await deps.db.getState();
+        if (last.failed.length || !caughtUpWithChain(state, height)) {
+          throw new Error(
+            `${ctx.stepId}: the run after catch-up left the mirror behind the chain: ${summary(last)}`
+          );
+        }
       }
+      const walk = await finishLevelWalk(ctx, deps, mirror, state!, height);
       const after = (await deps.gateway.getHead(true)).finalizedHeight;
       if (after !== height) {
         throw new Error(
@@ -457,7 +466,7 @@ export async function mirrorToMark(
         height,
         runs: run,
         walkRuns: walk.runs,
-        last,
+        last: walk.last ?? last,
         regroupsDrained
       };
     }
