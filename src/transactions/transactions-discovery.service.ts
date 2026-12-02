@@ -13,7 +13,11 @@ import {
 import { getAlchemyInstance } from '../alchemy';
 import { Logger } from '../logging';
 import { Transaction } from '../entities/ITransaction';
-import { findDiscoveredTransactionValues } from '../transaction_values';
+import {
+  findDiscoveredTransactionValues,
+  ReportUnverifiedMintPricing
+} from '../transaction_values';
+import { reportUnverifiedMintPricing } from './unverified-mint-pricing-alerts';
 import { consolidateTransactions } from '../db';
 import { Time } from '../time';
 import { discoverEns } from '../ens';
@@ -25,8 +29,10 @@ export class TransactionsDiscoveryService {
     private readonly transactionsDb: TransactionsDiscoveryDb,
     private readonly getAlchemyInstance: () => Alchemy,
     private readonly enhanceTransactionValues: (
-      transactions: Transaction[]
-    ) => Promise<Transaction[]>
+      transactions: Transaction[],
+      onUnverifiedMintPricing: ReportUnverifiedMintPricing
+    ) => Promise<Transaction[]>,
+    private readonly reportMintPricing = reportUnverifiedMintPricing
   ) {}
 
   private get alchemy(): Alchemy {
@@ -58,16 +64,21 @@ export class TransactionsDiscoveryService {
         );
         // Receipt reconciliation must run after this semantic merge so each
         // row represents the complete transfer amount for its ownership key.
-        const transactions =
-          await this.enhanceTransactionsWithDetails(mergedTransactions);
-        await this.transactionsDb.batchUpsertTransactions(
-          consolidateTransactions(transactions)
+        const unverifiedPricing = new Map<Transaction, readonly string[]>();
+        const transactions = await this.enhanceTransactionValues(
+          mergedTransactions,
+          (row, categories) => unverifiedPricing.set(row, categories)
         );
+        const savedRows = consolidateTransactions(transactions);
+        await this.transactionsDb.batchUpsertTransactions(savedRows);
         this.logger.info(
           `Saved ${
             transactions.length
           } transactions (blocks ${minBlock}-${maxBlock}) in ${start.diffFromNow()}`
         );
+        if (unverifiedPricing.size > 0) {
+          await this.reportMintPricing(contract, savedRows, unverifiedPricing);
+        }
         this.logger.info(`Registering new addresses for ENS`);
         const ensStart = Time.now();
         await discoverEns(now);
@@ -335,15 +346,6 @@ export class TransactionsDiscoveryService {
     }
 
     return Array.from(transactionMap.values());
-  }
-
-  private async enhanceTransactionsWithDetails(
-    transactions: Transaction[]
-  ): Promise<Transaction[]> {
-    if (!transactions.length) {
-      return transactions;
-    }
-    return this.enhanceTransactionValues(transactions);
   }
 }
 

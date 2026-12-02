@@ -2,6 +2,7 @@ import { Alchemy, AssetTransfersWithMetadataResult } from '@/alchemy-sdk';
 import { Transaction } from '@/entities/ITransaction';
 import { TransactionsDiscoveryService } from '@/transactions/transactions-discovery.service';
 import { TransactionsDiscoveryDb } from '@/transactions/transactions.discovery.db';
+import { ReportUnverifiedMintPricing } from '@/transaction_values';
 
 jest.mock('@/ens', () => ({
   discoverEns: jest.fn().mockResolvedValue(undefined)
@@ -37,6 +38,7 @@ function makeErc1155Transfer(
 function createService(pages: AssetTransfersWithMetadataResult[][]) {
   const batchUpsertTransactions = jest.fn().mockResolvedValue(undefined);
   const getAssetTransfers = jest.fn();
+  const reportMintPricing = jest.fn().mockResolvedValue(undefined);
   pages.forEach((transfers, index) => {
     getAssetTransfers.mockResolvedValueOnce({
       transfers,
@@ -44,7 +46,7 @@ function createService(pages: AssetTransfersWithMetadataResult[][]) {
     });
   });
   const enhanceTransactionValues = jest
-    .fn<Promise<Transaction[]>, [Transaction[]]>()
+    .fn<Promise<Transaction[]>, [Transaction[], ReportUnverifiedMintPricing]>()
     .mockImplementation(async (transactions) => transactions);
 
   const service = new TransactionsDiscoveryService(
@@ -57,18 +59,79 @@ function createService(pages: AssetTransfersWithMetadataResult[][]) {
           getAssetTransfers
         }
       }) as unknown as Alchemy,
-    enhanceTransactionValues
+    enhanceTransactionValues,
+    reportMintPricing
   );
 
   return {
     service,
     batchUpsertTransactions,
     enhanceTransactionValues,
+    reportMintPricing,
     getAssetTransfers
   };
 }
 
 describe('TransactionsDiscoveryService', () => {
+  it('reports unverified prices only after the mint rows commit', async () => {
+    const transfer = makeErc1155Transfer('event', [
+      { tokenId: '0x1', value: '0x1' }
+    ]);
+    const {
+      service,
+      batchUpsertTransactions,
+      enhanceTransactionValues,
+      reportMintPricing
+    } = createService([[transfer]]);
+    let release!: () => void;
+    let writeStarted!: () => void;
+    const writing = new Promise<void>((resolve) => {
+      writeStarted = resolve;
+    });
+    batchUpsertTransactions.mockImplementationOnce(() => {
+      writeStarted();
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    enhanceTransactionValues.mockImplementationOnce(async (rows, report) => {
+      report(rows[0], ['TIMEOUT']);
+      return rows;
+    });
+    const saving = service.getAndSaveTransactionsForContract(CONTRACT, 1, 1);
+    await writing;
+    expect(reportMintPricing).not.toHaveBeenCalled();
+    release();
+    await saving;
+    const [rows] = batchUpsertTransactions.mock.calls[0];
+    expect(reportMintPricing).toHaveBeenCalledWith(
+      CONTRACT,
+      rows,
+      new Map([[rows[0], ['TIMEOUT']]])
+    );
+  });
+
+  it('does not report unverified prices if saving mint rows fails', async () => {
+    const transfer = makeErc1155Transfer('event', [
+      { tokenId: '0x1', value: '0x1' }
+    ]);
+    const {
+      service,
+      batchUpsertTransactions,
+      enhanceTransactionValues,
+      reportMintPricing
+    } = createService([[transfer]]);
+    enhanceTransactionValues.mockImplementationOnce(async (rows, report) => {
+      report(rows[0], ['TIMEOUT']);
+      return rows;
+    });
+    batchUpsertTransactions.mockRejectedValueOnce(new Error('save failed'));
+    await expect(
+      service.getAndSaveTransactionsForContract(CONTRACT, 1, 1)
+    ).rejects.toThrow('save failed');
+    expect(reportMintPricing).not.toHaveBeenCalled();
+  });
+
   it('counts each Alchemy event once while aggregating distinct events in one transaction', async () => {
     const duplicateBatchEvent = makeErc1155Transfer('event-1', [
       { tokenId: '0x87', value: '0x1' },

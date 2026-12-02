@@ -716,7 +716,10 @@ through `1a-staging` without deploying this service there. See
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
-error alarms. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
+error alarms. For saved mints with unverified pricing, the priority wave drop,
+notifications, and transaction-level alert records share one database
+transaction. The live and finalized scans use those records to avoid sending
+the same alert twice. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
 for alert triage and recovery.
 
 `ethPriceLoop` uses public Coinbase Exchange ticker/candle endpoints and repairs

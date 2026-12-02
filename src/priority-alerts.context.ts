@@ -43,16 +43,12 @@ export async function sendPriorityAlertIfConfigured(
   alertTitle: string,
   error: unknown
 ): Promise<void> {
-  if (!isConfigured()) {
-    logger.info(
-      'Priority alerts not configured - PRIORITY_ALERTS_WAVE env var not set - skipping priority alerts'
-    );
-    return;
-  }
-  const priorityWaveId = process.env.PRIORITY_ALERTS_WAVE!;
   try {
-    await handlePriorityAlert(priorityWaveId, error, alertTitle);
-    logger.info('Priority alert sent successfully');
+    const posted = await publishPriorityAlert(alertTitle, async () => ({
+      content: formatErrorMessage(error),
+      result: true
+    }));
+    if (posted) logger.info('Priority alert sent successfully');
   } catch (alertError: any) {
     logger.error('Failed to send priority alert', alertError);
     if (alertError?.stack) {
@@ -61,18 +57,33 @@ export async function sendPriorityAlertIfConfigured(
   }
 }
 
-async function handlePriorityAlert(
-  waveId: string,
-  error: any,
-  alertTitle: string
-) {
+/** Prepare any related writes on the same connection as the drop and notifications. */
+export async function publishPriorityAlert<T>(
+  alertTitle: string,
+  prepare: (
+    dropId: string,
+    ctx: RequestContext
+  ) => Promise<{ content: string; result: T } | undefined>
+): Promise<T | undefined> {
+  const waveId = process.env.PRIORITY_ALERTS_WAVE;
+  if (!waveId) {
+    logger.info(
+      'Priority alerts not configured - PRIORITY_ALERTS_WAVE env var not set - skipping priority alerts'
+    );
+    return undefined;
+  }
+
   const timer = new Timer('priorityAlerts->handlePriorityAlert');
   timer.start('priorityAlerts->handlePriorityAlert');
 
   try {
-    logger.info(`Sending priority alert for wave ${waveId}`);
     const db = dbSupplier();
-    await db.executeNativeQueriesInTransaction(async (connection) => {
+    const send = db.executeNativeQueriesInTransaction(async (connection) => {
+      const ctx: RequestContext = { connection, timer };
+      const dropId = randomUUID();
+      const alert = await prepare(dropId, ctx);
+      if (!alert) return undefined;
+
       const wave = await dropsDb.findWaveByIdOrNull(waveId, connection);
       if (!wave) {
         throw new Error(`Wave ${waveId} not found`);
@@ -90,7 +101,6 @@ async function handlePriorityAlert(
         throw new Error(`Wave ${waveId} has no group IDs`);
       }
 
-      const ctx: RequestContext = { connection, timer };
       const memberIds = await userGroupsDb.findIdentitiesInGroups(
         groupIds,
         ctx
@@ -99,9 +109,6 @@ async function handlePriorityAlert(
       if (memberIds.length === 0) {
         throw new Error(`No members found in groups for wave ${waveId}`);
       }
-
-      const errorMessage = formatErrorMessage(error);
-      const dropId = randomUUID();
 
       const senderIdentity = await identitiesDb.getIdentityByHandle(
         'punk6529',
@@ -114,10 +121,6 @@ async function handlePriorityAlert(
         throw new Error(`Identity 'punk6529' has no profile ID`);
       }
       const senderId = senderIdentity.profile_id;
-
-      logger.info(
-        `Creating priority alert drop in wave ${waveId} with author ${senderId}`
-      );
 
       await dropsDb.insertDrop(
         {
@@ -143,7 +146,7 @@ async function handlePriorityAlert(
           {
             drop_id: dropId,
             drop_part_id: 1,
-            content: errorMessage,
+            content: alert.content,
             quoted_drop_id: null,
             quoted_drop_part_id: null,
             wave_id: waveId
@@ -151,10 +154,6 @@ async function handlePriorityAlert(
         ],
         connection,
         timer
-      );
-
-      logger.info(
-        `Priority alert drop created with id ${dropId} in wave ${waveId}`
       );
 
       const memberIdsToNotify = memberIds.filter((id) => id !== senderId);
@@ -180,10 +179,9 @@ async function handlePriorityAlert(
         )
       );
 
-      logger.info(
-        `Priority alert sent to ${memberIdsToNotify.length} members in wave ${waveId} for drop ${dropId}`
-      );
+      return alert.result;
     });
+    return await send;
   } finally {
     timer.stop('priorityAlerts->handlePriorityAlert');
   }

@@ -6,6 +6,7 @@ import { doInDbContext } from '../secrets';
 import { numbers } from '../numbers';
 import { getDropForgePolicy } from '@/drop-forge/drop-forge.policy';
 import { TransactionScanCheckpoint } from '@/entities/ITransactionScanCheckpoint';
+import { UnverifiedMintPricingAlertEntity } from '@/entities/IUnverifiedMintPricingAlert';
 import {
   checkpointTransactionScan,
   needsDropForgeCoverage
@@ -63,6 +64,13 @@ export const handler = sentryContext.wrapLambdaHandler(async () => {
         sentryContext.captureException(error);
       }
     },
-    { logger, entities: [Transaction, TransactionScanCheckpoint] }
+    {
+      logger,
+      entities: [
+        Transaction,
+        TransactionScanCheckpoint,
+        UnverifiedMintPricingAlertEntity
+      ]
+    }
   );
 });

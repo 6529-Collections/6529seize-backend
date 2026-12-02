@@ -1,5 +1,9 @@
 import { dbSupplier, LazyDbAccessCompatibleService } from '../sql-executor';
-import { TRANSACTIONS_TABLE } from '@/constants';
+import {
+  TRANSACTIONS_TABLE,
+  UNVERIFIED_MINT_PRICING_ALERTS_TABLE
+} from '@/constants';
+import { RequestContext } from '@/request.context';
 import { refreshTransactionUsdAtWrite } from '@/eth-prices/transaction-usd';
 import { Transaction } from '../entities/ITransaction';
 import {
@@ -17,6 +21,54 @@ export class TransactionsDiscoveryDb extends LazyDbAccessCompatibleService {
         { contract }
       )
       .then((result: { block: number | null }[]) => result[0]?.block ?? 0);
+  }
+
+  async claimUnverifiedMintPricingAlerts(
+    chainId: number,
+    contract: string,
+    hashes: readonly string[],
+    dropId: string,
+    ctx: RequestContext
+  ): Promise<Set<string>> {
+    if (!hashes.length) return new Set();
+    if (!ctx.connection) {
+      throw new Error(
+        'Mint pricing alert claims require a database transaction'
+      );
+    }
+    const timerName = `${this.constructor.name}->claimUnverifiedMintPricingAlerts`;
+    ctx.timer?.start(timerName);
+    try {
+      const parameters: Record<string, string | number> = {
+        chainId,
+        contract: contract.toLowerCase(),
+        dropId
+      };
+      const values = [...hashes]
+        .sort((a, b) => a.localeCompare(b))
+        .map((hash, i) => {
+          parameters[`hash${i}`] = hash.toLowerCase();
+          return `(:chainId, :contract, :hash${i}, :dropId)`;
+        });
+      const options = { wrappedConnection: ctx.connection };
+      // The primary key also serializes live and finalized scans racing to
+      // report the same hash. Only rows owned by this drop may be published.
+      await this.db.execute(
+        `INSERT INTO ${UNVERIFIED_MINT_PRICING_ALERTS_TABLE}
+          (chain_id, contract, tx_hash, drop_id) VALUES ${values.join(', ')}
+          ON DUPLICATE KEY UPDATE drop_id = drop_id`,
+        parameters,
+        options
+      );
+      const claimed = await this.db.execute<{ tx_hash: string }>(
+        `SELECT tx_hash FROM ${UNVERIFIED_MINT_PRICING_ALERTS_TABLE} WHERE drop_id = :dropId`,
+        { dropId },
+        options
+      );
+      return new Set(claimed.map(({ tx_hash }) => tx_hash));
+    } finally {
+      ctx.timer?.stop(timerName);
+    }
   }
 
   async batchUpsertTransactions(transactions: Transaction[]): Promise<void> {
