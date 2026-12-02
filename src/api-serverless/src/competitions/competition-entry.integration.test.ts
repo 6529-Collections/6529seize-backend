@@ -1242,13 +1242,13 @@ describeWithSeed(
         ...request().drop,
         parts: [{ content, quoted_drop: null, media: [] }]
       });
-      const edit = (
-        content: string
-      ): ApiUpdateCompetitionEntryContentRequest => ({
-        idempotency_key: randomUUID(),
-        config_version: 1,
-        drop: editDrop(content)
-      });
+      // Unsigned, as a client that skips the required signature would send.
+      const edit = (content: string): ApiUpdateCompetitionEntryContentRequest =>
+        ({
+          idempotency_key: randomUUID(),
+          config_version: 1,
+          drop: editDrop(content)
+        }) as unknown as ApiUpdateCompetitionEntryContentRequest;
       async function signedEdit(
         entry: { id: string; drop_id: string },
         content: string | ApiUpdateCompetitionEntryContentRequest,
