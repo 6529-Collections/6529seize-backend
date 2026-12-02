@@ -566,6 +566,21 @@ describe('BotDeviceSigner', () => {
       expect(store.events).toHaveLength(0);
     });
 
+    // 6529-infra's Bots-SignerLogAlarms filter on [BOT DROP WRITTEN UNSIGNED]
+    // excludes lines containing "inside a caller": keep this wording exact.
+    it('says "a bot write ran inside a caller\'s transaction" verbatim (an alarm filter excludes "inside a caller")', async () => {
+      const { signer } = await signingBot({ profileId: BOT });
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write(),
+        { connection: {} as never }
+      );
+      expect(logSpies[1].mock.calls.flat()).toContain(
+        "[BOT DROP WRITTEN UNSIGNED] a bot write ran inside a caller's transaction; sign it after the commit with CommittedDropSignatures"
+      );
+    });
+
     it('never signs inside a caller transaction', async () => {
       const { signer, store } = await signingBot({ profileId: BOT });
       const created = write();

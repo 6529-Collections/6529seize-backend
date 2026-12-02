@@ -63,7 +63,9 @@ export function roleSessionNameOf(functionName: string | undefined): string {
   return name.length >= 2 ? name : DEFAULT_ROLE_SESSION;
 }
 
-const PROFILE_ID = /^[\w-]{1,64}$/;
+/** A profile id: a UUID, as identities are created with. */
+const PROFILE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** After the KMS source failed to load, try loading it again after this. */
 const IMPORT_RETRY_MS = 60_000;
 
@@ -314,7 +316,7 @@ export class EnvBotDeviceKeySource implements BotDeviceKeySource {
     }
     if (profileIds.malformed.length) {
       this.logOnce(
-        `[BOT SIGNER SETTINGS UNUSABLE] ${BOT_SIGNER_PROFILE_IDS_SETTING} holds ${profileIds.malformed.length} entries that are no profile id (left out)`
+        `[BOT SIGNER SETTINGS UNUSABLE] ${BOT_SIGNER_PROFILE_IDS_SETTING} holds ${profileIds.malformed.length} entries that are no profile id, a UUID (left out)`
       );
     }
     if (!config.profileIds.size) {

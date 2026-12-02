@@ -2395,7 +2395,8 @@ Important API responsibilities:
   existing wallet signs the grant in its own wallet app, and the record goes
   to SSM in the device key's account.
   Records must hold a bot grant the relays take: v2, scopes `post,react`,
-  origin `6529.io`, no encrypted-messages key.
+  origin `6529.io`, no encrypted-messages key. Its log tags, and which of them alarm, are in
+  [Bot signer log tags](bot-signer-log-tags.md).
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while

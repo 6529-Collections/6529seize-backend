@@ -38,6 +38,8 @@ import type { DeviceSigningDb } from './device-signing.db';
 // The keys come from a BotDeviceKeySource: KMS keys in the bots' own AWS
 // account (WAVES_BOT_SIGNER_ROLE_ARN and WAVES_BOT_SIGNER_PARAMETER_PATH), or
 // the legacy WAVES_BOT_DEVICE_KEYS seeds (bot-device-keys.ts).
+// Log tags such as [BOT DROPS UNSIGNED] are matched by alarms: see
+// docs/bot-signer-log-tags.md before changing any tag text.
 
 export {
   BotDeviceKey,
@@ -282,6 +284,10 @@ export class BotDeviceSigner {
       this.logger.warn(
         `[BOT DROP LEFT UNSIGNED] [DROP ${dropId}] ${(error as Error)?.message ?? error}`
       );
+      this.alarmIfListed(
+        botProfileId,
+        `[DROP ${dropId}] ${(error as Error)?.message ?? error}`
+      );
     }
   }
 
@@ -523,6 +529,8 @@ export class BotDeviceSigner {
    * A drop goes out unsigned before signing starts: the alarm for a listed
    * bot, else [BOT SIGNER OFF] (routine: no KMS settings, a bot that does
    * not sign, the legacy seeds), once per topic.
+   *
+   * @internal Public only for CommittedDropSignatures.
    */
   dropUnsigned(profileId: string | null, topic: string, reason: string): void {
     if (!this.alarmIfListed(profileId, reason)) {

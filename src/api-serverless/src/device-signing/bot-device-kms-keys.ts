@@ -191,6 +191,8 @@ export class KmsKeySource implements BotDeviceKeySource {
   private loaded: LoadedKeys | null = null;
   private loading: Promise<ReadonlyMap<string, BotDeviceKey>> | null = null;
   private assuming: Promise<AwsTemporaryCredentials> | null = null;
+  /** Failed public key reads in a row, by key ARN. */
+  private readonly publicKeyFailures = new Map<string, number>();
   /** Public keys checked once per key per process. */
   private readonly publicKeys = new Map<string, KmsEd25519PublicKey>();
   private readonly logged = new Set<string>();
@@ -270,10 +272,12 @@ export class KmsKeySource implements BotDeviceKeySource {
       const kept = this.loaded?.keys ?? new Map<string, BotDeviceKey>();
       this.loaded = { keys: kept, refreshAt: this.now() + RETRY_MS };
       const said = `${this.config.path}: ${errorText(error)}; kept the ${kept.size} keys read before`;
-      if (writeWaiting) {
+      // An alarm when a write waited, or when no key is at hand (every bot
+      // writes unsigned). A background read with keys at hand is routine:
+      // the keys read before still sign. Reads fail at most once a minute.
+      if (writeWaiting || kept.size === 0) {
         this.logger.warn(`[BOT SIGNER RECORDS NOT READ] ${said}`);
       } else {
-        // The keys read before still sign; an alarm is for writes that wait.
         this.logger.info(`Bot signer records not refreshed: ${said}`);
       }
       // A read that finishes after the limit still counts, unless a newer
@@ -307,7 +311,8 @@ export class KmsKeySource implements BotDeviceKeySource {
     keys: ReadonlyMap<string, BotDeviceKey>;
     retrySoon: boolean;
   }> {
-    const records = await this.readRecords();
+    const { records, unlisted } = await this.readRecords();
+    this.noteMismatches(records, unlisted);
     // Every key's public key at once: a write may be waiting.
     const reads = await Promise.all(
       records.map((record) => this.readRecord(record))
@@ -320,12 +325,58 @@ export class KmsKeySource implements BotDeviceKeySource {
         this.logLeftOut(record, read);
       } else if ('retry' in read) {
         retrySoon = true;
-        this.logLeftOut(record, read.retry);
+        if (read.lasting) {
+          this.logLeftOut(record, read.retry);
+        } else {
+          // Once: KMS may just have been unavailable; tried again in a
+          // minute, and left out (the alarm) if it fails again.
+          this.logOnce(
+            `unchecked ${record.profileId}`,
+            `[BOT DEVICE KEY NOT CHECKED] [PROFILE ${record.profileId}] ${read.retry}; trying again in a minute`
+          );
+        }
       } else {
         keys.set(record.profileId, read);
       }
     });
     return { keys, retrySoon };
+  }
+
+  /**
+   * Once per profile: a listed bot without a record, or a record of a
+   * profile that is not listed (a typo in WAVES_BOT_SIGNER_PROFILE_IDS, or a
+   * bot left off it). Not an alarm: a listed bot without a key logs
+   * [BOT DROPS UNSIGNED] on every write.
+   */
+  private noteMismatches(
+    records: readonly RawRecord[],
+    unlisted: readonly string[]
+  ): void {
+    const found = new Set(records.map((it) => it.profileId));
+    for (const profileId of Array.from(this.config.profileIds)) {
+      if (!found.has(profileId)) {
+        this.logOnce(
+          `no record ${profileId}`,
+          `[BOT SIGNER RECORD MISMATCH] [PROFILE ${profileId}] listed in WAVES_BOT_SIGNER_PROFILE_IDS, but no record under ${this.config.path}`
+        );
+      }
+    }
+    for (const profileId of unlisted) {
+      this.logOnce(
+        `unlisted ${profileId}`,
+        `[BOT SIGNER RECORD MISMATCH] [PROFILE ${profileId}] has a record under ${this.config.path}, but is not listed in WAVES_BOT_SIGNER_PROFILE_IDS`
+      );
+    }
+  }
+
+  private logOnce(topic: string, message: string): void {
+    if (!this.logged.has(topic)) {
+      if (this.logged.size >= MAX_LOGGED_PROBLEMS) {
+        this.logged.clear();
+      }
+      this.logged.add(topic);
+      this.logger.warn(message);
+    }
   }
 
   private logLeftOut(record: RawRecord, problem: string): void {
@@ -344,9 +395,13 @@ export class KmsKeySource implements BotDeviceKeySource {
     }
   }
 
-  private async readRecords(): Promise<RawRecord[]> {
+  private async readRecords(): Promise<{
+    records: RawRecord[];
+    unlisted: string[];
+  }> {
     const ssm = this.aws.ssm(this.config.region, this.credentials);
     const records: RawRecord[] = [];
+    const unlisted: string[] = [];
     let nextToken: string | undefined;
     let pages = 0;
     do {
@@ -365,21 +420,20 @@ export class KmsKeySource implements BotDeviceKeySource {
       for (const parameter of page.Parameters ?? []) {
         const name = parameter.Name ?? '';
         const profileId = name.slice(name.lastIndexOf('/') + 1);
-        if (
-          this.config.profileIds.has(profileId) &&
-          typeof parameter.Value === 'string'
-        ) {
+        if (!this.config.profileIds.has(profileId)) {
+          unlisted.push(profileId);
+        } else if (typeof parameter.Value === 'string') {
           records.push({ profileId, value: parameter.Value });
         }
       }
       nextToken = page.NextToken || undefined;
     } while (nextToken);
-    return records;
+    return { records, unlisted };
   }
 
   private async readRecord(
     record: RawRecord
-  ): Promise<BotDeviceKey | string | { retry: string }> {
+  ): Promise<BotDeviceKey | string | { retry: string; lasting: boolean }> {
     let entry: unknown;
     try {
       entry = JSON.parse(record.value);
@@ -420,12 +474,18 @@ export class KmsKeySource implements BotDeviceKeySource {
           keyArn.arn
         );
       } catch (error) {
-        return error instanceof KmsKeyKindError
-          ? error.message
-          : {
-              retry: `the device key's public key could not be read: ${errorText(error)}`
-            };
+        if (error instanceof KmsKeyKindError) {
+          return error.message;
+        }
+        // A second failure in a row is no blip.
+        const failures = (this.publicKeyFailures.get(keyArn.arn) ?? 0) + 1;
+        this.publicKeyFailures.set(keyArn.arn, failures);
+        return {
+          retry: `the device key's public key could not be read: ${errorText(error)}`,
+          lasting: failures > 1
+        };
       }
+      this.publicKeyFailures.delete(keyArn.arn);
       this.publicKeys.set(keyArn.arn, publicKey);
     }
     if (publicKey.raw !== signed.grant.device_key) {
