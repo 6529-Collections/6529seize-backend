@@ -117,12 +117,11 @@ Complete local/PR review and relevant checks first. In each environment:
 3. Deploy affected consumers sequentially, waiting for each run's build,
    integrity, runtime-version and health checks. Determine the final service set
    from the changed call paths and `src/config/deploy-services.json`, including
-   native claims, newsletter, curation, profile/delegation/TDH, notification and
+   native claims, curation, profile/delegation/TDH, notification and
    drop-producing consumers. The required core sequence is schema maintenance,
    claims/other downstream consumers, over-rate/delegation/TDH writers,
    leaderboard, decisions, and API. `helpBotReplyLoop` also verifies its daily
-   activity-credit companion; it is not a separate deploy choice. Newsletter is
-   production-only. Verify compatible unchanged dependencies instead of
+   activity-credit companion; it is not a separate deploy choice. Verify compatible unchanged dependencies instead of
    redeploying unrelated units. No frontend deployment is required.
 4. Drain old readers/writers using their configured timeouts and routing. Verify
    native drafts/DISABLED controls, original and sibling reads, special
@@ -160,7 +159,6 @@ processor dependencies through their existing catalog/runtime checks.
 | ----------------------------------------- | --------------------------------------------------------- |
 | `dbMigrationsLoop`                        | Guarded entity sync and permanent view maintenance        |
 | `claimsBuilder`                           | Native decision/winner context and card mapping           |
-| `newsletterLoop` (production)             | Native Main Stage winner reads                            |
 | `pushNotificationsHandler`                | Badge eligibility uses the native group catalogue         |
 | `dropMediaSanitizer`                      | Status broadcasts hydrate native profile/drop context     |
 | `artCurationNftWatchLoop`                 | Native entry/configuration and confirmed transfers        |
