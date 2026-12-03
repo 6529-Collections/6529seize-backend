@@ -83,6 +83,12 @@ export interface TargetCompetition {
   readonly id: string;
   readonly waveId: string;
   readonly legacyWaveId: string | null;
+  /**
+   * Its wave's legacy primary (legacy_wave_id = wave_id, read by the
+   * database as the runtime reads it): only its votes get the voter's
+   * Activity log. A wave's other competitions (a hub's) get none.
+   */
+  readonly legacyPrimary: boolean;
   readonly type: string;
   readonly lifecycle: string;
   readonly decisionConfig: Record<string, unknown>;

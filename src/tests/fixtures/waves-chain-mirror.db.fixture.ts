@@ -220,7 +220,12 @@ export async function seedChainDecision(
   );
 }
 
-/** An imported decision on 6529.io: its wave, competition, drops, entries. */
+/**
+ * An imported decision on 6529.io: its wave, competition, drops, entries.
+ * With `hubCompetitionId`, the decision is another competition of the wave
+ * (a hub's, not its legacy primary): the wave keeps its primary, and the
+ * drops' entries are the other competition's.
+ */
 export async function seedImportedCompetition(
   db: SqlExecutor,
   input: {
@@ -230,6 +235,7 @@ export async function seedImportedCompetition(
     timeLockMs?: number | null;
     nextDecisionTime?: number | null;
     createdAt?: number;
+    hubCompetitionId?: string;
   }
 ): Promise<{ competitionId: string; entryIds: Record<string, string> }> {
   const createdAt = input.createdAt ?? 1_700_000_000_000;
@@ -255,18 +261,24 @@ export async function seedImportedCompetition(
   );
   const seed = withWaves([wave]);
   for (const row of seed.rows) {
-    const columns = Object.keys(row);
-    await db.execute(
-      `insert into ${seed.table} (${columns.map((c) => mysql.escapeId(c)).join(',')})
-       values (${columns.map((c) => mysql.escape(normalize(row[c]))).join(',')})`
-    );
+    await insertRow(db, seed.table, row);
   }
-  const competition = await seedNativeOriginalPrimaryFixture(wave, {}, db);
+  const primary = await seedNativeOriginalPrimaryFixture(wave, {}, db);
   // Held, as the waves freeze holds every decision from 6529.io's runtime.
   await db.execute(
     `update ${COMPETITIONS_TABLE} set execution_mode = 'DISABLED' where id = :id`,
-    { id: competition.id }
+    { id: primary.id }
   );
+  let competitionId = primary.id;
+  if (input.hubCompetitionId) {
+    competitionId = input.hubCompetitionId;
+    await insertRow(db, COMPETITIONS_TABLE, {
+      ...primary,
+      id: competitionId,
+      legacy_wave_id: null,
+      execution_mode: 'DISABLED'
+    });
+  }
   const entryIds: Record<string, string> = {};
   for (let i = 0; i < input.dropIds.length; i++) {
     const dropId = input.dropIds[i];
@@ -284,7 +296,7 @@ export async function seedImportedCompetition(
         at: createdAt + i
       }
     );
-    const entryId = legacyCompetitionEntryId(competition.id, dropId);
+    const entryId = legacyCompetitionEntryId(competitionId, dropId);
     entryIds[dropId] = entryId;
     await db.execute(
       `insert into ${COMPETITION_ENTRIES_TABLE}
@@ -293,7 +305,7 @@ export async function seedImportedCompetition(
        values (:id, :competitionId, :wave, :dropId, :author, 'ACTIVE', 1, :at)`,
       {
         id: entryId,
-        competitionId: competition.id,
+        competitionId,
         wave: input.waveId,
         dropId,
         author: input.authorId,
@@ -301,7 +313,7 @@ export async function seedImportedCompetition(
       }
     );
   }
-  return { competitionId: competition.id, entryIds };
+  return { competitionId, entryIds };
 }
 
 /** A vote 6529.io holds (before the switch). */
@@ -323,6 +335,18 @@ export async function seedTargetVote(
      values (:id, :competitionId, :entryId, :voterProfileId, :value,
         abs(:value), :at, :at)`,
     { ...vote, at: vote.at ?? 1_700_000_000_000 }
+  );
+}
+
+async function insertRow(
+  db: SqlExecutor,
+  table: string,
+  row: Record<string, unknown>
+): Promise<void> {
+  const columns = Object.keys(row);
+  await db.execute(
+    `insert into ${mysql.escapeId(table)} (${columns.map((c) => mysql.escapeId(c)).join(',')})
+     values (${columns.map((c) => mysql.escape(normalize(row[c]))).join(',')})`
   );
 }
 

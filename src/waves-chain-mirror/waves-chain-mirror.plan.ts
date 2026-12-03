@@ -45,6 +45,11 @@ export type MirrorWrites = VoteWrites & {
 export interface DecisionPlan {
   readonly competitionId: string;
   readonly waveId: string;
+  /**
+   * The competition is its wave's legacy primary: its vote history writes
+   * the voter's Activity log too, as the runtime's does.
+   */
+  readonly legacyPrimary: boolean;
   /** The run's time: the stamp of the outbox events of the writes. */
   readonly at: number;
   /** The chain's network id (its events are marked written under it). */
@@ -129,6 +134,7 @@ export function planDecision(input: PlanInput): DecisionPlan {
   return {
     competitionId: target.competition.id,
     waveId: target.competition.waveId,
+    legacyPrimary: target.competition.legacyPrimary,
     at: input.lookups.now,
     network: input.lookups.network,
     capabilities: target.competition.capabilities,

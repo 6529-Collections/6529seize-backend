@@ -194,7 +194,7 @@ export function aChainDecisionState(
 export function aCompetition(
   fields: Partial<TargetCompetition> & { id: string }
 ): TargetCompetition {
-  return {
+  const competition = {
     waveId: uuid(900),
     legacyWaveId: uuid(900),
     type: 'RANK',
@@ -206,6 +206,13 @@ export function aCompetition(
     endedAt: null,
     archivedAt: null,
     ...fields
+  };
+  return {
+    // Its wave's legacy primary unless its legacy wave says otherwise.
+    legacyPrimary:
+      competition.legacyWaveId !== null &&
+      competition.legacyWaveId === competition.waveId,
+    ...competition
   };
 }
 

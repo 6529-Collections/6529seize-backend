@@ -725,8 +725,10 @@ export class WavesChainMirrorDb
     connection?: Conn
   ): Promise<TargetCompetitionState | null> {
     const row = await this.db.oneOrNull<Record<string, unknown>>(
-      `select id, wave_id, legacy_wave_id, type, lifecycle, decision_config,
-              outcome_config, published_at, ended_at, archived_at
+      `select id, wave_id, legacy_wave_id,
+              legacy_wave_id = wave_id as legacy_primary, type, lifecycle,
+              decision_config, outcome_config, published_at, ended_at,
+              archived_at
          from ${COMPETITIONS_TABLE} where id = :competitionId
          ${connection ? 'for update' : ''}`,
       { competitionId },
@@ -744,6 +746,8 @@ export class WavesChainMirrorDb
       id: String(row.id),
       waveId: String(row.wave_id),
       legacyWaveId: textOrNull(row.legacy_wave_id),
+      // The SQL comparison the Activity writer filters on (null: not one).
+      legacyPrimary: Number(row.legacy_primary) === 1,
       type: String(row.type),
       lifecycle: String(row.lifecycle),
       decisionConfig: json(row.decision_config),
@@ -1005,11 +1009,21 @@ export class WavesChainMirrorDb
   async applyWrites(
     plan: Pick<
       DecisionPlan,
-      'competitionId' | 'waveId' | 'at' | 'network' | 'capabilities' | 'writes'
+      | 'competitionId'
+      | 'waveId'
+      | 'legacyPrimary'
+      | 'at'
+      | 'network'
+      | 'capabilities'
+      | 'writes'
     >,
     connection: Conn
   ): Promise<void> {
     const rebuild = this.mode === 'rebuild';
+    // The runtime writes a vote's Activity log for its wave's legacy
+    // primary only, and the writer refuses any other competition; a
+    // rebuild writes none.
+    const voteActivity = !rebuild && plan.legacyPrimary;
     await applyNativeEntryWrites(
       this.db,
       plan.competitionId,
@@ -1027,7 +1041,7 @@ export class WavesChainMirrorDb
       plan.at,
       connection,
       rebuild ? NO_OUTBOX : undefined,
-      !rebuild
+      voteActivity
     );
     await applyVoteWrites(this.db, plan.competitionId, plan.writes, connection);
     await applyResultWrites(
