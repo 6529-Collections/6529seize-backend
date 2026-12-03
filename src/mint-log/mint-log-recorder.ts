@@ -268,12 +268,14 @@ export class MintLogRecorder {
    * entry commits or rolls back with the caller's changes. A writer that
    * throws leaves nothing to log, since the caller's transaction rolls back
    * with it. In shadow mode a failure of the log's own statements is rolled
-   * back to a savepoint and reported, and the caller's write goes on.
+   * back to a savepoint and reported, and the caller's write goes on by
+   * default. An audited write can require an entry when mint logging is on.
    */
   async writeWithin<T>(
     spec: MintWriteSpec<T>,
     connection: ConnectionWrapper<any>,
-    run: () => Promise<T>
+    run: () => Promise<T>,
+    { requireEntryWhenEnabled = false } = {}
   ): Promise<T> {
     const mode = this.mode();
     if (mode === 'off') return run();
@@ -281,12 +283,12 @@ export class MintLogRecorder {
     try {
       ports = this.ports();
     } catch (error) {
-      if (mode === 'primary') throw error;
+      if (mode === 'primary' || requireEntryWhenEnabled) throw error;
       await this.skipped(spec, error);
       return run();
     }
     if (!ports.log) {
-      if (mode === 'primary') {
+      if (mode === 'primary' || requireEntryWhenEnabled) {
         throw new MintLogUnavailableException('no record log is bound');
       }
       logger.warn(
@@ -295,25 +297,31 @@ export class MintLogRecorder {
       return run();
     }
     const record = await this.authorize(spec, mode, ports);
-    const started = await this.guarded(spec, mode, connection, async () => {
-      const card =
-        typeof spec.card === 'function'
-          ? await spec.card(connection)
-          : spec.card;
-      const head = await this.head.lock(
-        connection,
-        mintHeadKey(MINT_KIND_CHAIN[spec.kind], card)
-      );
-      const inputs = spec.inputs ? await spec.inputs(connection) : {};
-      const identityTruth = await this.reader.identityTruthFor?.(card);
-      const before = await this.reader.capture(card, connection, {
-        identityTruth
-      });
-      return { head, captured: { card, before, inputs, identityTruth } };
-    });
+    const failureMode = requireEntryWhenEnabled ? 'primary' : mode;
+    const started = await this.guarded(
+      spec,
+      failureMode,
+      connection,
+      async () => {
+        const card =
+          typeof spec.card === 'function'
+            ? await spec.card(connection)
+            : spec.card;
+        const head = await this.head.lock(
+          connection,
+          mintHeadKey(MINT_KIND_CHAIN[spec.kind], card)
+        );
+        const inputs = spec.inputs ? await spec.inputs(connection) : {};
+        const identityTruth = await this.reader.identityTruthFor?.(card);
+        const before = await this.reader.capture(card, connection, {
+          identityTruth
+        });
+        return { head, captured: { card, before, inputs, identityTruth } };
+      }
+    );
     const value = await run();
     if (!started) return value;
-    const entry = await this.guarded(spec, mode, connection, () =>
+    const entry = await this.guarded(spec, failureMode, connection, () =>
       this.finish(
         spec,
         record,
@@ -323,6 +331,9 @@ export class MintLogRecorder {
         connection
       )
     );
+    if (!entry && requireEntryWhenEnabled) {
+      throw new MintLogUnavailableException('no entry was recorded');
+    }
     if (entry) await this.report(entry);
     return value;
   }
