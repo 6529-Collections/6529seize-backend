@@ -292,6 +292,11 @@ function collectHex(
   }
 }
 
+/** A request the gateway refuses as malformed (trying again won't help). */
+function isBadRequest(error: unknown): boolean {
+  return error instanceof ChainGatewayError && error.code === 'bad_request';
+}
+
 /** An answer from another chain's node than the head names. */
 function isWrongNetwork(error: unknown): boolean {
   return error instanceof ChainGatewayError && error.code === 'wrong_network';
@@ -1099,7 +1104,8 @@ export class IdentityChainMirror {
             async () => {
               await this.applyIdentity(identity, report, at);
               const left = await this.syncTargetRatings(identity, report, at);
-              return this.docLeft(identity.principalId)
+              return this.docLeft(identity.principalId) ||
+                (identity.mergedInto && this.docLeft(identity.mergedInto))
                 ? [...left, 'principals' as const]
                 : left;
             }
@@ -1856,7 +1862,10 @@ export class IdentityChainMirror {
         (await this.applyIdentity(identity, report, at)).forEach((it) =>
           touched.add(it)
         );
-        return this.docLeft(identity.principalId) ? ['principals'] : [];
+        return this.docLeft(identity.principalId) ||
+          (identity.mergedInto && this.docLeft(identity.mergedInto))
+          ? ['principals']
+          : [];
       });
     }
     for (const target of Array.from(effects.ratingTargets)) {
@@ -1950,14 +1959,31 @@ export class IdentityChainMirror {
       }
       return undefined;
     }
-    try {
-      const bytes = await this.gateway.getProfileDoc(cid);
-      if (!bytes) {
-        report.docProblems.push(
-          `${identity.principalId}: ${cid} not in the store`
-        );
-        return undefined;
+    const read = await this.gateway.getProfileDoc(cid).then(
+      (bytes) => ({ bytes, error: null }),
+      (error: unknown) => ({ bytes: null, error: error ?? 'read failed' })
+    );
+    if (read.error !== null) {
+      report.docProblems.push(
+        `${identity.principalId}: ${messageOf(read.error)}`
+      );
+      // A read that failed is tried again; a CID the gateway refuses as a
+      // bad request is the document's own fault, and isn't.
+      if (!isBadRequest(read.error)) {
+        this.docsNotApplied.add(identity.principalId.toLowerCase());
       }
+      return undefined;
+    }
+    const bytes = read.bytes;
+    if (!bytes) {
+      report.docProblems.push(
+        `${identity.principalId}: ${cid} not in the store`
+      );
+      return undefined;
+    }
+    // A document that can't be decoded or checked is its own fault: it's
+    // reported, and not tried again until the identity's next change.
+    try {
       const problems: string[] = [];
       const tally: ProfileDocTally = { biosTooLong: 0 };
       const fields = toProfileDocFields(
@@ -1978,7 +2004,6 @@ export class IdentityChainMirror {
       return fields;
     } catch (error) {
       report.docProblems.push(`${identity.principalId}: ${messageOf(error)}`);
-      this.docsNotApplied.add(identity.principalId.toLowerCase());
       return undefined;
     }
   }

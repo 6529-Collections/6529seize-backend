@@ -5395,6 +5395,39 @@ describe('IdentityChainMirror', () => {
     expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
   });
 
+  it.each([
+    [
+      'bytes that do not decode',
+      (gateway: ReturnType<typeof world>['gateway']) =>
+        gateway.getProfileDoc.mockResolvedValue(
+          Buffer.from('not a profile document') as never
+        )
+    ],
+    [
+      'a CID the gateway refuses as a bad request',
+      (gateway: ReturnType<typeof world>['gateway']) =>
+        gateway.getProfileDoc.mockRejectedValue(
+          new ChainGatewayError('Not a CID', null, 'bad_request', '')
+        )
+    ]
+  ])("doesn't keep trying a document with %s", async (_case, docIs) => {
+    const { mirror, db, chain, alice, gateway, tick } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    docIs(gateway);
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.docProblems).toEqual([
+      expect.stringContaining(alice.principalId)
+    ]);
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+  });
+
   it("writes an identity whose document has values 6529.io can't hold, naming them", async () => {
     const { mirror, db, chain, alice, gateway } = world();
     chain.importDone = 10;
