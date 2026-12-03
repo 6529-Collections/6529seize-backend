@@ -3,6 +3,7 @@ import { PROFILES_TABLE } from '@/constants';
 import { ConnectionWrapper, SqlExecutor } from '@/sql-executor';
 import {
   DuplicateProfileRowsError,
+  duplicateRowsAsValue,
   PARKED_RETRY_MS,
   ParkedIdentity,
   parkAgain,
@@ -201,7 +202,8 @@ describe('parking', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 1e12 }),
-        fc.integer({ min: 0, max: 2 * PARKED_RETRY_MS }),
+        // Below 0: the clock went back since the last alert.
+        fc.integer({ min: -PARKED_RETRY_MS, max: 2 * PARKED_RETRY_MS }),
         fc.boolean(),
         (lastAlertAt, since, changed) => {
           const entry: ParkedIdentity = {
@@ -213,10 +215,31 @@ describe('parking', () => {
           };
           expect(
             parkedIsDue(entry, changed ? 'f2' : 'f1', lastAlertAt + since)
-          ).toBe(changed || since >= PARKED_RETRY_MS);
+          ).toBe(changed || since >= PARKED_RETRY_MS || since < 0);
         }
       )
     );
+  });
+
+  it('alerts again, from the new time, when the clock went back', () => {
+    const entry: ParkedIdentity = {
+      key: PRINCIPAL,
+      profileId: PROFILE,
+      fingerprint: error(W(1)).fingerprint,
+      parkedAt: 5_000,
+      lastAlertAt: 5_000
+    };
+    expect(parkAgain(entry, PRINCIPAL, error(W(1)), 4_999)).toEqual({
+      alert: true,
+      entry: { ...entry, lastAlertAt: 4_999 }
+    });
+  });
+
+  it('hands a DuplicateProfileRowsError back as a value, and throws any other', () => {
+    const duplicate = error(W(1));
+    expect(duplicateRowsAsValue(duplicate)).toBe(duplicate);
+    const other = new Error('deadlock');
+    expect(() => duplicateRowsAsValue(other)).toThrow(other);
   });
 
   it('reads back the entries it can, with lowercase keys', () => {
@@ -308,6 +331,66 @@ describe('IdentityChainMirrorDb with duplicate profile rows', () => {
     expect(fingerprints.get(PROFILE)).toBe(profileRowsFingerprint(rows));
     expect(sql.statements).toHaveLength(1);
     expect(sql.statements[0].params).toEqual({ ids: [PROFILE] });
+  });
+
+  it('reads the fingerprints of more than 500 profile ids in chunks of 500', async () => {
+    const ids = Array.from(
+      { length: 1001 },
+      (_, i) => `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`
+    );
+    const rowOf = (id: string) => profileRow(`handle-${id.slice(-4)}`);
+    // The table answers in its own case: the rows still go to their ids.
+    const sql = new RecordingExecutor((_statement, params) =>
+      (params.ids as string[]).map((id) => ({
+        ...rowOf(id),
+        external_id: id.toUpperCase()
+      }))
+    );
+    const fingerprints = await new IdentityChainMirrorDb(
+      () => sql
+    ).profileRowsFingerprints(ids);
+    expect(sql.statements.map((it) => it.params.ids.length)).toEqual([
+      500, 500, 1
+    ]);
+    expect(sql.statements.flatMap((it) => it.params.ids)).toEqual(ids);
+    for (const id of ids) {
+      expect(fingerprints.get(id)).toBe(profileRowsFingerprint([rowOf(id)]));
+    }
+  });
+
+  it("moves a released handle past a placeholder the holder's own stray row holds", async () => {
+    const handleRow = {
+      external_id: OTHER_PROFILE,
+      normalised_handle: 'handle-two',
+      primary_wallet: W(2)
+    };
+    const strayRow = { ...handleRow, normalised_handle: `id-${W(2)}` };
+    const releaseWith = async (holderRows: (typeof handleRow)[]) => {
+      // Rows by normalised handle, but for the profile id excepted.
+      const sql = new RecordingExecutor((statement, params) =>
+        statement.includes('where normalised_handle = :normalised')
+          ? holderRows.filter(
+              (it) =>
+                it.normalised_handle === params.normalised &&
+                it.external_id !== params.exceptProfileId
+            )
+          : []
+      );
+      const state = await new IdentityChainMirrorDb(
+        () => sql
+      ).readIdentityState(
+        [W(1)],
+        PROFILE,
+        'handle-two',
+        W(1),
+        {} as ConnectionWrapper<any>
+      );
+      return state.handleHolder?.releaseHandle;
+    };
+    expect(await releaseWith([handleRow])).toBe(`id-${W(2)}`);
+    expect(await releaseWith([handleRow, strayRow])).toBe(
+      `id-${OTHER_PROFILE}`
+    );
   });
 
   it('gives a profile id with no row the fingerprint of none', async () => {

@@ -89,9 +89,24 @@ export class DuplicateProfileRowsError extends Error {
   }
 }
 
-/** Whether a day has passed since the identity was last alerted on. */
+/**
+ * A DuplicateProfileRowsError as a value, any other error thrown: the
+ * transaction that read the rows ends without the failure its layer logs.
+ */
+export function duplicateRowsAsValue(
+  error: unknown
+): DuplicateProfileRowsError {
+  if (error instanceof DuplicateProfileRowsError) return error;
+  throw error;
+}
+
+/**
+ * Whether a day has passed since the identity was last alerted on. A last
+ * alert after `now` (the clock went back, or a value written wrong) counts
+ * as due too, so the identity can't wait for longer than a day.
+ */
 export function parkedDueByTime(entry: ParkedIdentity, now: number): boolean {
-  return now - entry.lastAlertAt >= PARKED_RETRY_MS;
+  return now - entry.lastAlertAt >= PARKED_RETRY_MS || now < entry.lastAlertAt;
 }
 
 /**
@@ -154,8 +169,9 @@ function isParkedIdentity(value: unknown): value is ParkedIdentity {
 
 /**
  * The parked list of a saved retry list (missing in one saved before it
- * existed); entries that can't be read are left out, and their identities
- * are tried again as new.
+ * existed). Entries that can't be read are dropped: such an identity is on
+ * no list until a feed page or a full sync reaches it, which parks it
+ * again if its rows are still duplicated.
  */
 export function parkedListOf(value: unknown): ParkedIdentity[] {
   if (!Array.isArray(value)) return [];

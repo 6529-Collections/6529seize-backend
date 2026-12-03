@@ -1219,6 +1219,7 @@ describeWithSeed(
 
 const DUPLICATED = '00000000-0000-4000-8000-000000000d11';
 const HOLDER = '00000000-0000-4000-8000-000000000d22';
+const CLAIMER = '00000000-0000-4000-8000-000000000d33';
 
 describeWithSeed(
   'IdentityChainMirrorDb with two profiles rows for one profile id',
@@ -1234,6 +1235,7 @@ describeWithSeed(
         handle: `id-${W(0x11)}`,
         primary_wallet: W(0x11)
       }),
+      // The holder's stray row holds the holder's own placeholder.
       aProfile({
         external_id: HOLDER,
         handle: 'handle-two',
@@ -1243,6 +1245,11 @@ describeWithSeed(
         external_id: HOLDER,
         handle: `id-${W(0x22)}`,
         primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: CLAIMER,
+        handle: 'handle-three',
+        primary_wallet: W(0x33)
       })
     ])
   ],
@@ -1255,6 +1262,17 @@ describeWithSeed(
           { profileId }
         )
       ).map((it) => it.normalised_handle);
+    const view = (profileId: string, handle: string, wallet: string) => ({
+      principalId: P,
+      profileId,
+      handle,
+      wallets: [wallet],
+      primary: wallet,
+      doc: undefined,
+      rep: 0,
+      cic: 0,
+      levelRaw: null
+    });
 
     it('reads every row of the profile id and throws before any write', async () => {
       const error = await inTx((conn) =>
@@ -1272,9 +1290,40 @@ describeWithSeed(
       ]);
     });
 
-    it('updates only the row it read, and releases only the row that held the handle', async () => {
-      // A plan read before the second rows came: the profile takes
-      // handle-two from the holder, whose row moves to a placeholder.
+    it("releases a handle from a holder whose stray row holds the holder's placeholder", async () => {
+      await inTx(async (conn) => {
+        const state = await db.readIdentityState(
+          [W(0x33)],
+          CLAIMER,
+          'handle-two',
+          W(0x33),
+          conn
+        );
+        // id-<its primary wallet> is held by the holder's own other row.
+        expect(state.handleHolder).toEqual({
+          external_id: HOLDER,
+          normalised_handle: 'handle-two',
+          releaseHandle: `id-${HOLDER}`
+        });
+        await db.applyIdentityPlan(
+          planIdentity(view(CLAIMER, 'handle-two', W(0x33)), state),
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        );
+      });
+      expect(await handlesOf(CLAIMER)).toEqual(['handle-two']);
+      // Only the row that held the handle moved; the stray row stays.
+      expect(await handlesOf(HOLDER)).toEqual([
+        `id-${HOLDER}`,
+        `id-${W(0x22)}`
+      ]);
+    });
+
+    it('updates only the row it read', async () => {
+      // As read before the stray row came (now readIdentityState refuses
+      // the profile id): the update must not reach the stray row.
       const state: CurrentIdentityState = {
         rows: [],
         walletsByKey: {},
@@ -1290,30 +1339,12 @@ describeWithSeed(
           classification: null,
           sub_classification: null
         },
-        handleHolder: {
-          external_id: HOLDER,
-          normalised_handle: 'handle-two',
-          releaseHandle: `id-${W(0x33)}`
-        },
+        handleHolder: null,
         placeholderTaken: false
       };
-      const plan = planIdentity(
-        {
-          principalId: P,
-          profileId: DUPLICATED,
-          handle: 'handle-two',
-          wallets: [W(0x11)],
-          primary: W(0x11),
-          doc: undefined,
-          rep: 0,
-          cic: 0,
-          levelRaw: null
-        },
-        state
-      );
       await inTx((conn) =>
         db.applyIdentityPlan(
-          plan,
+          planIdentity(view(DUPLICATED, 'handle-four', W(0x11)), state),
           1_000_000_050,
           77,
           conn,
@@ -1321,12 +1352,8 @@ describeWithSeed(
         )
       );
       expect(await handlesOf(DUPLICATED)).toEqual([
-        'handle-two',
+        'handle-four',
         `id-${W(0x11)}`
-      ]);
-      expect(await handlesOf(HOLDER)).toEqual([
-        `id-${W(0x22)}`,
-        `id-${W(0x33)}`
       ]);
     });
   }

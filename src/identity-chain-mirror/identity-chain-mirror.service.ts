@@ -58,6 +58,7 @@ import {
 import { ChainReadRetryLater, messageOf } from './mirror-errors';
 import {
   DuplicateProfileRowsError,
+  duplicateRowsAsValue,
   ParkedIdentity,
   parkAgain,
   parkedDueByTime,
@@ -1788,6 +1789,8 @@ export class IdentityChainMirror {
   /**
    * Parks an identity, or keeps it parked with its rows' new fingerprint:
    * an alert the first time and then at most once a day, else a quiet line.
+   * The entry is stored with the run's next save of the state; a run that
+   * stops before that save (rare) alerts on the identity again next run.
    */
   private park(
     id: string,
@@ -2085,15 +2088,19 @@ export class IdentityChainMirror {
       cic: toNumber(identity.nic?.total),
       levelRaw: identity.level ? toNumber(identity.level.raw) : null
     };
-    const plan = await this.db.executeNativeQueriesInTransaction(
+    const planned = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
-        const state = await this.db.readIdentityState(
-          wallets,
-          profileId,
-          identity.handle,
-          view.primary,
-          conn
-        );
+        const state = await this.db
+          .readIdentityState(
+            wallets,
+            profileId,
+            identity.handle,
+            view.primary,
+            conn
+          )
+          .catch(duplicateRowsAsValue);
+        // Nothing is written yet: the transaction ends with its reads only.
+        if (state instanceof DuplicateProfileRowsError) return state;
         // A level read below the height of the last one written (a sweep's)
         // isn't written over it: the row keeps its own.
         const readHeight = this.readAt ?? at.height;
@@ -2128,6 +2135,10 @@ export class IdentityChainMirror {
         return plan;
       }
     );
+    // Thrown once the transaction has ended, so the transaction layer
+    // doesn't log each try of a parked identity as a failed transaction.
+    if (planned instanceof DuplicateProfileRowsError) throw planned;
+    const plan = planned;
     report.regroupedWallets = Array.from(
       new Set([...report.regroupedWallets, ...plan.regroupedWallets])
     );

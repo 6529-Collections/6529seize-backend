@@ -333,7 +333,10 @@ export class IdentityChainMirrorStateEntity {
 
   /**
    * What the mirror could not write, tried again by the next run (JSON:
-   * principals, rating targets and wallets). A full sync starts it again.
+   * principals, rating targets and wallets), and, when there are any, the
+   * `parked` identities: their profile id has more than one profiles row,
+   * and they are tried again when those rows change or once a day. A full
+   * sync starts the three lists again and keeps `parked`.
    */
   @Column({ type: 'mediumtext', nullable: true, default: null })
   readonly retry_json!: string | null;

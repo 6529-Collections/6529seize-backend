@@ -984,6 +984,16 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   // ---------------------------------------------------------------- identities
 
+  /** Whether any profiles row holds this normalised handle now. */
+  private async handleHeld(normalised: string, conn: Conn): Promise<boolean> {
+    return !!(await this.db.oneOrNull<{ normalised_handle: string }>(
+      `select normalised_handle from ${PROFILES_TABLE}
+       where normalised_handle = :normalised for update`,
+      { normalised },
+      { wrappedConnection: conn }
+    ));
+  }
+
   /** Another profile that holds this normalised handle now. */
   private async holderOf(
     normalised: string,
@@ -1071,9 +1081,11 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
       if (holder) {
         const placeholder = `id-${holder.primary_wallet.toLowerCase()}`;
+        // Held by any row, the holder's own too: a stray second row of the
+        // holder's profile id can hold its placeholder already.
         const placeholderHeld =
           placeholder === chainHandle.toLowerCase() ||
-          !!(await this.holderOf(placeholder, holder.external_id, conn));
+          (await this.handleHeld(placeholder, conn));
         handleHolder = {
           external_id: holder.external_id,
           normalised_handle: holder.normalised_handle,
