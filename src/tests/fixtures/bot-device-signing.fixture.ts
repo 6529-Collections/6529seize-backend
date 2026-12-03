@@ -38,16 +38,21 @@ export const TEST_NOW = 1_792_324_900_000;
 export async function testBotDeviceKeyEntry({
   issuedAt = new Date(TEST_NOW - 60_000),
   origin = BOT_GRANT_ORIGIN,
-  walletKey = TEST_BOT_WALLET_KEY
+  walletKey = TEST_BOT_WALLET_KEY,
+  deviceKey = TEST_BOT_DEVICE_KEY,
+  deviceSeed = TEST_BOT_DEVICE_SEED
 }: {
   readonly issuedAt?: Date;
   readonly origin?: string;
   readonly walletKey?: string;
+  /** Another device key than the DN1 test key (with its seed). */
+  readonly deviceKey?: string;
+  readonly deviceSeed?: string;
 } = {}): Promise<BotDeviceKeyEntry> {
   const message = buildAppDeviceGrantMessage(
     buildBotDeviceGrant({
       wallet: TEST_BOT_WALLET,
-      deviceKey: TEST_BOT_DEVICE_KEY,
+      deviceKey,
       issuedAt,
       origin
     })
@@ -58,7 +63,7 @@ export async function testBotDeviceKeyEntry({
     message
   );
   return {
-    device_seed: TEST_BOT_DEVICE_SEED,
+    device_seed: deviceSeed,
     grant_message: serializeAppDeviceGrantMessage(message),
     grant_signature: signature
   };
