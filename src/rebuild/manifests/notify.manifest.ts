@@ -61,6 +61,10 @@ export const notifyManifest: AreaManifest = {
       why: 'Bot stream cursor.'
     },
     identity_notifications: { class: 'INDEX' },
+    unverified_mint_pricing_alerts: {
+      class: 'EPHEMERAL',
+      why: 'Pending mint pricing alerts and delivery receipts retained across rebuilds to avoid duplicate posts.'
+    },
     // The notifications view: derived from the indexes and personal
     // records, or carried from a sealed archive.
     notification_view: { class: 'INDEX', origin: 'planned' },

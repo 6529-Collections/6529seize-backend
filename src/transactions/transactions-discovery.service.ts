@@ -18,7 +18,11 @@ import {
   findDiscoveredTransactionValues,
   ReportUnverifiedMintPricing
 } from '../transaction_values';
-import { reportUnverifiedMintPricing } from './unverified-mint-pricing-alerts';
+import { isConfigured as isPriorityWaveConfigured } from '@/priority-alerts.context';
+import {
+  collectUnverifiedMintPricing,
+  reportUnconfiguredMintPricing
+} from './unverified-mint-pricing-alerts';
 import { consolidateTransactions } from '../db';
 import { Time } from '../time';
 import { discoverEns } from '../ens';
@@ -34,7 +38,7 @@ export class TransactionsDiscoveryService {
       onUnverifiedMintPricing: ReportUnverifiedMintPricing,
       network: Network
     ) => Promise<Transaction[]>,
-    private readonly reportMintPricing = reportUnverifiedMintPricing
+    private readonly reportMintPricing = reportUnconfiguredMintPricing
   ) {}
 
   async getAndSaveTransactionsForContract(
@@ -72,19 +76,35 @@ export class TransactionsDiscoveryService {
           network
         );
         const savedRows = consolidateTransactions(transactions);
-        await this.transactionsDb.batchUpsertTransactions(savedRows);
+        const affected = collectUnverifiedMintPricing(
+          savedRows,
+          unverifiedPricing
+        );
+        const queueAlerts = isPriorityWaveConfigured();
+        const affectedHashes = new Set(affected.map((mint) => mint.tx_hash));
+        const savedHashes = new Set(
+          savedRows.map((row) => row.transaction.toLowerCase())
+        );
+        await this.transactionsDb.batchUpsertTransactions(
+          savedRows,
+          queueAlerts
+            ? {
+                chainId: getRpcChainId(network),
+                contract,
+                mints: affected,
+                resolvedHashes: Array.from(savedHashes).filter(
+                  (hash) => !affectedHashes.has(hash)
+                )
+              }
+            : undefined
+        );
         this.logger.info(
           `Saved ${
             transactions.length
           } transactions (blocks ${minBlock}-${maxBlock}) in ${start.diffFromNow()}`
         );
-        if (unverifiedPricing.size > 0) {
-          await this.reportMintPricing(
-            getRpcChainId(network),
-            contract,
-            savedRows,
-            unverifiedPricing
-          );
+        if (affected.length > 0 && !queueAlerts) {
+          this.reportMintPricing(contract, affected);
         }
         this.logger.info(`Registering new addresses for ENS`);
         const ensStart = Time.now();
@@ -357,8 +377,10 @@ export class TransactionsDiscoveryService {
   }
 }
 
+export const TRANSACTIONS_DISCOVERY_NETWORK = Network.ETH_MAINNET;
+
 export const transactionsDiscoveryService = new TransactionsDiscoveryService(
   transactionsDb,
-  getAlchemyInstance,
+  () => getAlchemyInstance(TRANSACTIONS_DISCOVERY_NETWORK),
   findDiscoveredTransactionValues
 );

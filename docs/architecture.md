@@ -727,10 +727,11 @@ through `1a-staging` without deploying this service there. See
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
-error alarms. For saved mints with unverified pricing, the priority wave drop,
-notifications, and transaction-level alert records share one database
-transaction. The live and finalized scans use those records to avoid sending
-the same alert twice. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
+error alarms. The mint write queues alerts for unverified pricing. The
+transaction loop retries pending wave posts independently of the scan
+checkpoint. Each priority wave post, its notifications, and the delivery marks
+for its transaction hashes commit together, so live and finalized scans can
+share deduplication receipts. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
 for alert triage and recovery.
 
 `ethPriceLoop` uses public Coinbase Exchange ticker/candle endpoints and repairs

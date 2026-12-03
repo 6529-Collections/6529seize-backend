@@ -4,6 +4,12 @@ import { Network } from '@/ethereum-rpc/ethereum-rpc-network';
 import { TransactionsDiscoveryService } from '@/transactions/transactions-discovery.service';
 import { TransactionsDiscoveryDb } from '@/transactions/transactions.discovery.db';
 import { ReportUnverifiedMintPricing } from '@/transaction_values';
+import { isConfigured } from '@/priority-alerts.context';
+
+jest.mock('@/priority-alerts.context', () => ({
+  ...jest.requireActual('@/priority-alerts.context'),
+  isConfigured: jest.fn()
+}));
 
 jest.mock('@/ens', () => ({
   discoverEns: jest.fn().mockResolvedValue(undefined)
@@ -42,7 +48,7 @@ function createService(
 ) {
   const batchUpsertTransactions = jest.fn().mockResolvedValue(undefined);
   const getAssetTransfers = jest.fn();
-  const reportMintPricing = jest.fn().mockResolvedValue(undefined);
+  const reportMintPricing = jest.fn();
   pages.forEach((transfers, index) => {
     getAssetTransfers.mockResolvedValueOnce({
       transfers,
@@ -81,16 +87,26 @@ function createService(
 }
 
 describe('TransactionsDiscoveryService', () => {
-  it('reports unverified prices on the configured chain after the mint rows commit', async () => {
+  beforeEach(() => {
+    jest.mocked(isConfigured).mockReturnValue(false);
+  });
+  it('queues unverified prices on the scan chain in the mint write', async () => {
+    jest.mocked(isConfigured).mockReturnValue(true);
     const transfer = makeErc1155Transfer('event', [
       { tokenId: '0x1', value: '0x1' }
     ]);
+    const resolvedHash = `0x${'b'.repeat(64)}`;
+    const resolved = {
+      ...transfer,
+      uniqueId: 'resolved-event',
+      hash: resolvedHash
+    };
     const {
       service,
       batchUpsertTransactions,
       enhanceTransactionValues,
       reportMintPricing
-    } = createService([[transfer]], Network.ETH_SEPOLIA);
+    } = createService([[transfer, resolved]], Network.ETH_SEPOLIA);
     let release!: () => void;
     let writeStarted!: () => void;
     const writing = new Promise<void>((resolve) => {
@@ -111,18 +127,22 @@ describe('TransactionsDiscoveryService', () => {
     expect(reportMintPricing).not.toHaveBeenCalled();
     release();
     await saving;
-    const [rows] = batchUpsertTransactions.mock.calls[0];
+    const [rows, alertBatch] = batchUpsertTransactions.mock.calls[0];
     expect(enhanceTransactionValues).toHaveBeenCalledWith(
       expect.any(Array),
       expect.any(Function),
       Network.ETH_SEPOLIA
     );
-    expect(reportMintPricing).toHaveBeenCalledWith(
-      11155111,
-      CONTRACT,
-      rows,
-      new Map([[rows[0], ['TIMEOUT']]])
-    );
+    expect(alertBatch).toEqual({
+      chainId: 11155111,
+      contract: CONTRACT,
+      mints: [
+        { block: 1, tx_hash: HASH, row_count: 1, trace_categories: 'TIMEOUT' }
+      ],
+      resolvedHashes: [resolvedHash]
+    });
+    expect(rows).toHaveLength(2);
+    expect(reportMintPricing).not.toHaveBeenCalled();
   });
 
   it('does not report unverified prices if saving mint rows fails', async () => {

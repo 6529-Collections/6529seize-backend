@@ -4,12 +4,38 @@ import {
   UNVERIFIED_MINT_PRICING_ALERTS_TABLE
 } from '@/constants';
 import { RequestContext } from '@/request.context';
+import { DbPoolName } from '@/db-query.options';
 import { refreshTransactionUsdAtWrite } from '@/eth-prices/transaction-usd';
 import { Transaction } from '../entities/ITransaction';
 import {
   transferReconciliationDb,
   transferWallets
 } from './transfer-reconciliation.db';
+
+export interface UnverifiedMintPricing {
+  readonly block: number;
+  readonly tx_hash: string;
+  readonly row_count: number;
+  readonly trace_categories: string;
+}
+
+export interface MintPricingAlertScope {
+  readonly chainId: number;
+  readonly contract: string;
+}
+
+export interface MintPricingAlertBatch extends MintPricingAlertScope {
+  readonly mints: readonly UnverifiedMintPricing[];
+  readonly resolvedHashes: readonly string[];
+}
+
+const ALERTS_TABLE = UNVERIFIED_MINT_PRICING_ALERTS_TABLE;
+const DUE_ALERTS =
+  'chain_id = :chainId AND contract = :contract AND drop_id IS NULL AND next_attempt_at <= :now';
+
+function alertScope(scope: MintPricingAlertScope) {
+  return { chainId: scope.chainId, contract: scope.contract.toLowerCase() };
+}
 
 export class TransactionsDiscoveryDb extends LazyDbAccessCompatibleService {
   async getLatestTransactionsBlockForContract(
@@ -23,55 +49,110 @@ export class TransactionsDiscoveryDb extends LazyDbAccessCompatibleService {
       .then((result: { block: number | null }[]) => result[0]?.block ?? 0);
   }
 
+  async recordMintPricingAlerts(
+    batch: MintPricingAlertBatch,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!ctx.connection)
+      throw new Error('Mint pricing alert updates require a transaction');
+    const scope = alertScope(batch);
+    if (batch.resolvedHashes.length > 0) {
+      // A scan that resolved an item can retire it before a delayed retry.
+      // Keep successful delivery receipts for future scan replays.
+      await this.db.execute(
+        `DELETE FROM ${ALERTS_TABLE}
+         WHERE chain_id = :chainId AND contract = :contract AND tx_hash IN (:resolvedHashes) AND drop_id IS NULL`,
+        { ...scope, resolvedHashes: batch.resolvedHashes },
+        { wrappedConnection: ctx.connection }
+      );
+    }
+    const rows = batch.mints
+      .map((mint) => ({
+        ...mint,
+        chain_id: scope.chainId,
+        contract: scope.contract,
+        tx_hash: mint.tx_hash.toLowerCase()
+      }))
+      .sort((a, b) => a.tx_hash.localeCompare(b.tx_hash));
+    // Keep an existing pending item or delivery receipt when a scan replays.
+    await this.db.bulkUpsert(
+      ALERTS_TABLE,
+      rows,
+      [
+        'chain_id',
+        'contract',
+        'tx_hash',
+        'block',
+        'row_count',
+        'trace_categories'
+      ],
+      ['tx_hash'],
+      ctx
+    );
+  }
+
+  async pendingMintPricingAlertBlocks(
+    scope: MintPricingAlertScope,
+    now: number
+  ): Promise<number[]> {
+    const rows = await this.db.execute<{ block: number }>(
+      `SELECT block FROM ${ALERTS_TABLE} WHERE ${DUE_ALERTS}
+       GROUP BY block ORDER BY MIN(next_attempt_at), block LIMIT 10`,
+      { ...alertScope(scope), now },
+      { forcePool: DbPoolName.WRITE }
+    );
+    return rows.map(({ block }) => block);
+  }
+
   async claimUnverifiedMintPricingAlerts(
-    chainId: number,
-    contract: string,
-    hashes: readonly string[],
+    scope: MintPricingAlertScope,
+    block: number,
+    now: number,
     dropId: string,
     ctx: RequestContext
-  ): Promise<Set<string>> {
-    if (!hashes.length) return new Set();
-    if (!ctx.connection) {
+  ): Promise<UnverifiedMintPricing[]> {
+    if (!ctx.connection)
       throw new Error(
         'Mint pricing alert claims require a database transaction'
       );
-    }
     const timerName = `${this.constructor.name}->claimUnverifiedMintPricingAlerts`;
     ctx.timer?.start(timerName);
     try {
-      const parameters: Record<string, string | number> = {
-        chainId,
-        contract: contract.toLowerCase(),
-        dropId
-      };
-      const values = [...hashes]
-        .sort((a, b) => a.localeCompare(b))
-        .map((hash, i) => {
-          parameters[`hash${i}`] = hash.toLowerCase();
-          return `(:chainId, :contract, :hash${i}, :dropId)`;
-        });
       const options = { wrappedConnection: ctx.connection };
-      // The primary key also serializes live and finalized scans racing to
-      // report the same hash. Only rows owned by this drop may be published.
+      // The update locks pending rows until the wave post commits. Rollback
+      // leaves them pending for a later invocation.
       await this.db.execute(
-        `INSERT INTO ${UNVERIFIED_MINT_PRICING_ALERTS_TABLE}
-          (chain_id, contract, tx_hash, drop_id) VALUES ${values.join(', ')}
-          ON DUPLICATE KEY UPDATE drop_id = drop_id`,
-        parameters,
+        `UPDATE ${ALERTS_TABLE} SET drop_id = :dropId WHERE ${DUE_ALERTS} AND block = :block`,
+        { ...alertScope(scope), block, now, dropId },
         options
       );
-      const claimed = await this.db.execute<{ tx_hash: string }>(
-        `SELECT tx_hash FROM ${UNVERIFIED_MINT_PRICING_ALERTS_TABLE} WHERE drop_id = :dropId`,
+      return await this.db.execute<UnverifiedMintPricing>(
+        `SELECT block, tx_hash, row_count, trace_categories FROM ${ALERTS_TABLE} WHERE drop_id = :dropId ORDER BY tx_hash`,
         { dropId },
         options
       );
-      return new Set(claimed.map(({ tx_hash }) => tx_hash));
     } finally {
       ctx.timer?.stop(timerName);
     }
   }
 
-  async batchUpsertTransactions(transactions: Transaction[]): Promise<void> {
+  async deferMintPricingAlertBlock(
+    scope: MintPricingAlertScope,
+    block: number,
+    now: number,
+    retryAt: number
+  ): Promise<void> {
+    await this.db.execute(
+      `UPDATE ${ALERTS_TABLE} SET next_attempt_at = :retryAt WHERE ${DUE_ALERTS} AND block = :block`,
+      { ...alertScope(scope), block, now, retryAt },
+      { forcePool: DbPoolName.WRITE }
+    );
+  }
+
+  async batchUpsertTransactions(
+    transactions: Transaction[],
+    mintPricingAlerts?: MintPricingAlertBatch
+  ): Promise<void> {
     await this.db.executeNativeQueriesInTransaction(
       async (connection) => {
         for (const transaction of transactions) {
@@ -143,6 +224,11 @@ export class TransactionsDiscoveryDb extends LazyDbAccessCompatibleService {
             transaction,
             { wrappedConnection: connection }
           );
+        }
+        if (mintPricingAlerts) {
+          await this.recordMintPricingAlerts(mintPricingAlerts, {
+            connection
+          });
         }
         await transferReconciliationDb.enqueue(
           transferWallets(transactions),

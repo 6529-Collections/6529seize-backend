@@ -267,7 +267,7 @@ export const LEGACY_DM_KEPT_TABLES: Readonly<Record<string, string>> = {
   [DROP_FORGE_READINESS_TABLE]:
     'Mint readiness checkpoints and Ops report acknowledgements; retained to prevent duplicate processing',
   [UNVERIFIED_MINT_PRICING_ALERTS_TABLE]:
-    'On-chain mint pricing alert receipts retain deduplication history and store only chain, contract, transaction hash, and alert drop ID',
+    'On-chain mint pricing alert receipts retain deduplication history and contain blockchain references and delivery metadata only',
   [ATTACHMENTS_TABLE]:
     'Deleted only when no remaining drop links the attachment (shared assets survive)',
   [DROPS_TABLE]: 'Deleted by id after every drop-owned row is gone',

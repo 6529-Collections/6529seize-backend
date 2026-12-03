@@ -34,20 +34,23 @@ to the function-specific Sentry environment.
 
 ### Pricing alerts
 
-A **Mint pricing unverified after trace failure** alert means the mint rows were
-saved but payment attribution could not be verified. Use the priority wave
-post or correlated CloudWatch logs to find the block, transaction hashes, and
-affected row count. The live and finalized scans share a record of hashes
-reported to the priority wave. If the wave is unconfigured, each scan emits
-one grouped diagnostic per affected block and the hashes remain eligible for a
-wave post on a later scan. Verified free Memes airdrops and zero-quantity claim
-initializations on the known Manifold deployment bypass payment tracing after
-receipt verification.
+A **Mint pricing unverified after trace failure** alert means payment attribution
+could not be verified when the mint rows were saved. The priority wave post
+or correlated CloudWatch logs list the block, hashes, and affected row count.
+Verified free Memes airdrops and zero-quantity Manifold claim initializations
+bypass payment tracing after receipt verification.
+
+When the priority wave is configured, the mint write queues affected hashes
+for delivery. The loop drains up to ten due blocks per invocation, even when
+the index scan produces no new rows. Failed wave posts remain pending and are
+eligible again after five minutes. A subsequent scan that verifies pricing
+clears any pending alert for that hash. A committed post and its notifications
+mark the hashes as delivered in the same transaction. An unconfigured wave produces
+one grouped diagnostic per affected block per scan.
 
 Check the affected hashes for internal payment and investigate the stored price
 and primary proceeds if there is evidence of payment. The finalized scan may
-advance while the price is unverified. These alerts do not schedule pricing
-recovery.
+advance while the price is unverified. The delivery retry only posts the alert.
 
 ## Triage and recovery
 
