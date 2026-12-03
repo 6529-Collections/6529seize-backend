@@ -693,6 +693,11 @@ describe("a rebuild's rows of imported objects", () => {
         { c: COMPETITION, at }
       );
     }
+    await sqlExecutor.execute(
+      `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
+        (voter_profile_id, activity_only, legacy_activity_id)
+        values ('profile-1', 1, 'retained-drop-vote')`
+    );
 
     const counts = new Map<(typeof PLANNED)[number], number>();
     for (const entry of PLANNED) {
@@ -742,10 +747,9 @@ describe("a rebuild's rows of imported objects", () => {
     );
     expect(count('competition_decisions', null)).toBe(1);
     expect(count('competition_decision_winners', ['created_at'])).toBe(1);
-    // The vote before the switch only.
-    expect(count('competition_vote_history', null)).toBe(1);
-    // An index that hasn't read the import complete keeps no switch: the
-    // history entries then excuse nothing.
+    // The vote before the switch and the archived vote activity.
+    expect(count('competition_vote_history', null)).toBe(2);
+    // Without a switch timestamp, only the archived vote activity applies.
     await sqlExecutor.execute(
       `update ${WAVES_CHAIN_INDEX_STATE_TABLE} set import_started_at = null`
     );
@@ -756,7 +760,7 @@ describe("a rebuild's rows of imported objects", () => {
       await sqlExecutor.execute(
         `select count(*) as n from ${history.table} where ${history.where}`
       )
-    ).toEqual([{ n: 0 }]);
+    ).toEqual([{ n: 1 }]);
     // The imported group the chain never replaced (matched by the rebuild)
     // and its list; not the replaced one, which the mirror rewrote, nor the
     // direct-message group.

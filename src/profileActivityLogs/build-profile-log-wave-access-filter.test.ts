@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import * as mysql from 'mysql2';
+import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { RateMatter } from '@/entities/IRating';
@@ -124,8 +125,12 @@ function searchWith(
       {}
     )
     .then(() => {
-      const call = executor.execute.mock.calls.find(
-        ([sql]) => !sql.includes('information_schema.columns')
+      const logSource = new RegExp(
+        `\\bfrom\\s+${PROFILES_ACTIVITY_LOGS_TABLE}\\b`,
+        'i'
+      );
+      const call = executor.execute.mock.calls.find(([sql]) =>
+        logSource.test(sql)
       )!;
       return {
         sql: call[0],
@@ -277,6 +282,10 @@ describe('ProfileActivityLogsDb.searchLogs shared viewer groups', () => {
       viewer_eligible_group_ids: []
     });
     expect(sql).not.toContain('pa_viewer_groups');
-    expect(executor.execute).toHaveBeenCalledTimes(1);
+    expect(
+      executor.execute.mock.calls.some(([query]) =>
+        query.includes('information_schema.columns')
+      )
+    ).toBe(false);
   });
 });

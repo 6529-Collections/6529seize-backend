@@ -346,7 +346,12 @@ describe('generated deployment source guard', () => {
         'competition-lifecycle-events',
         'competition-score-resets',
         'pinned-wave-order-schema',
-        'pinned-wave-order-backfill'
+        'pinned-wave-order-backfill',
+        'competition-vote-activity-schema',
+        'competition-vote-activity-backfill',
+        'competition-vote-activity-enable-reads',
+        'competition-vote-activity-retire-writes',
+        'competition-vote-activity-resume-writes'
       ]
     });
     expect(job.env.DB_SCHEMA_SCOPE).toBe(
@@ -473,6 +478,37 @@ describe('generated deployment source guard', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('Pinned wave backfill paused');
   });
+
+  it.each([
+    ['enable-reads', 'reads_enabled', true],
+    ['retire-writes', 'writes_retired', true],
+    ['resume-writes', 'writes_retired', false]
+  ])(
+    'requires the reported vote activity state after %s',
+    (action, field, enabled) => {
+      const scope = `competition-vote-activity-${action}`;
+      const response = {
+        schema_scope: scope,
+        backfill_complete: true,
+        reads_enabled: true,
+        writes_retired: true,
+        [field]: enabled
+      };
+      expect(
+        invokeMigrationScope(scope, { StatusCode: 200 }, response).status
+      ).toBe(0);
+      expect(
+        invokeMigrationScope(
+          scope,
+          { StatusCode: 200 },
+          {
+            ...response,
+            [field]: !enabled
+          }
+        ).status
+      ).toBe(1);
+    }
+  );
 
   it.each([
     'full',
