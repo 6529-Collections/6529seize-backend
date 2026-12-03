@@ -1,5 +1,6 @@
 import {
   COMPETITION_ENTRIES_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   PROFILES_ACTIVITY_LOGS_TABLE
 } from '@/constants';
@@ -8,6 +9,9 @@ import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { CompetitionVoteActivityRepository } from './competition-vote-activity.repository';
+import { competitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
+import { DropsDb } from '@/drops/drops.db';
+import { PageSortDirection } from '@/api/page-request';
 
 const transferredAt = Date.UTC(2026, 9, 9, 7);
 const competitionId = 'competition';
@@ -67,6 +71,7 @@ function legacy(
 describeWithSeed(
   'transferred competition vote activity',
   [
+    { table: COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE, rows: [] },
     {
       table: COMPETITION_ENTRIES_TABLE,
       rows: [entry('entry'), entry('hidden', competitionId, true)]
@@ -205,6 +210,64 @@ describeWithSeed(
       });
       expect(Number(rows[0].occurred_at)).toBe(transferredAt - 1000);
       expect(JSON.parse(rows[0].legacy_contents!)).toEqual(contents);
+    });
+
+    it('serves the same competition and wave logs after migrating historical activity', async () => {
+      const source = [
+        { ...legacy('no-date', transferredAt), created_at: null },
+        {
+          ...legacy(`${competitionId}:2`, transferredAt),
+          target_id: 'drop-entry'
+        }
+      ];
+      await sqlExecutor.bulkInsert(
+        PROFILES_ACTIVITY_LOGS_TABLE,
+        source.map((row) => ({
+          ...row,
+          contents: JSON.stringify(row.contents)
+        })),
+        Object.keys(source[0]),
+        {}
+      );
+      const drops = new DropsDb(() => sqlExecutor);
+      const waveLogs = () =>
+        drops.findDropLogEntities(
+          {
+            wave_id: waveId,
+            drop_id: 'drop-entry',
+            log_types: [ProfileActivityLogType.DROP_VOTE_EDIT],
+            offset: 0,
+            limit: 20,
+            sort_direction: PageSortDirection.DESC
+          },
+          {}
+        );
+      const expectedCompetition = await list(0, 25);
+      const expectedWave = await waveLogs();
+      expect(expectedWave).toHaveLength(1);
+
+      const migration = competitionVoteActivityMigrationRepository;
+      await expect(migration.advance('enable-reads')).rejects.toThrow(
+        'backfill'
+      );
+      expect(await migration.backfillNext()).toBeGreaterThan(0);
+      expect(await migration.backfillNext()).toBe(0);
+      await expect(migration.advance('retire-writes')).rejects.toThrow('reads');
+      await migration.advance('enable-reads');
+      await migration.advance('retire-writes');
+
+      expect(await list(0, 25)).toEqual(expectedCompetition);
+      expect(await waveLogs()).toEqual(expectedWave);
+      expect(await migration.status({})).toMatchObject({
+        backfill_complete: true,
+        reads_enabled: true,
+        writes_retired: true
+      });
+      await migration.advance('resume-writes');
+      expect(await migration.status({})).toMatchObject({
+        reads_enabled: true,
+        writes_retired: false
+      });
     });
 
     it('keeps separate competition activity isolated from shared primary logs and hidden entries', async () => {

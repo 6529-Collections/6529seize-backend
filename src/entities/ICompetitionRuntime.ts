@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import {
   COMPETITION_VOTE_HISTORY_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_SCORE_HISTORY_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
   COMPETITION_WINNER_VOTES_TABLE,
@@ -35,33 +36,84 @@ import {
   'competition_id',
   'voter_profile_id'
 ])
+@Index('idx_competition_vote_activity_wave_time', [
+  'activity_wave_id',
+  'activity_created_at'
+])
+@Index('idx_competition_vote_activity_drop_time', [
+  'activity_target_id',
+  'activity_created_at'
+])
+@Index('idx_competition_vote_activity_actor_time', [
+  'activity_profile_id',
+  'activity_created_at'
+])
+@Index('idx_competition_vote_activity_proxy_time', [
+  'activity_proxy_id',
+  'activity_created_at'
+])
+@Index('idx_competition_vote_activity_author', ['activity_author_id'])
+@Index('idx_competition_vote_activity_time', ['activity_created_at'])
 export class CompetitionVoteHistoryEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   readonly sequence!: number;
-  @Column({ type: 'varchar', length: 36 })
-  readonly competition_id!: string;
-  @Column({ type: 'varchar', length: 36 })
-  readonly entry_id!: string;
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  readonly competition_id!: string | null;
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  readonly entry_id!: string | null;
   @Column({ type: 'varchar', length: 100, nullable: true, default: null })
   readonly drop_id!: string | null;
   @Column({ type: 'varchar', length: 100, nullable: true, default: null })
   readonly submitter_id!: string | null;
   @Column({ type: 'varchar', length: 100 })
   readonly voter_profile_id!: string;
-  @Column({ type: 'bigint' })
-  readonly value!: number;
-  @Column({ type: 'bigint' })
-  readonly previous_value!: number;
-  @Column({ type: 'bigint' })
-  readonly aggregate_value!: number;
-  @Column({ type: 'bigint' })
-  readonly credit_delta!: number;
-  @Column({ type: 'bigint' })
-  readonly occurred_at!: number;
+  @Column({ type: 'bigint', nullable: true })
+  readonly value!: number | null;
+  @Column({ type: 'bigint', nullable: true })
+  readonly previous_value!: number | null;
+  @Column({ type: 'bigint', nullable: true })
+  readonly aggregate_value!: number | null;
+  @Column({ type: 'bigint', nullable: true })
+  readonly credit_delta!: number | null;
+  @Column({ type: 'bigint', nullable: true })
+  readonly occurred_at!: number | null;
   @Column({ type: 'varchar', length: 100, nullable: true, default: null })
   readonly proxy_id!: string | null;
   @Column({ type: 'json', nullable: true })
   readonly contents!: Record<string, unknown> | null;
+  /** Historical display events may have no corresponding vote mutation. */
+  @Column({ type: 'boolean', default: false })
+  readonly activity_only!: boolean;
+  @Column({ type: 'varchar', length: 100, nullable: true, unique: true })
+  readonly legacy_activity_id!: string | null;
+  @Column({ type: 'varchar', length: 256, nullable: true })
+  readonly activity_wave_id!: string | null;
+  @Column({ type: 'datetime', nullable: true })
+  readonly activity_created_at!: Date | null;
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  readonly activity_profile_id!: string | null;
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  readonly activity_target_id!: string | null;
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  readonly activity_proxy_id!: string | null;
+  @Column({ type: 'varchar', length: 256, nullable: true })
+  readonly activity_author_id!: string | null;
+  @Column({ type: 'json', nullable: true })
+  readonly legacy_activity!: Record<string, unknown> | null;
+}
+
+@Entity(COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE)
+export class CompetitionVoteActivityMigrationEntity {
+  @PrimaryColumn({ type: 'varchar', length: 40 })
+  readonly id!: string;
+  @Column({ type: 'varchar', length: 100, default: '' })
+  readonly after_log_id!: string;
+  @Column({ type: 'boolean', default: false })
+  readonly backfill_complete!: boolean;
+  @Column({ type: 'boolean', default: false })
+  readonly reads_enabled!: boolean;
+  @Column({ type: 'boolean', default: false })
+  readonly writes_retired!: boolean;
 }
 
 /** Aggregate and individual voter observations are independent time series.

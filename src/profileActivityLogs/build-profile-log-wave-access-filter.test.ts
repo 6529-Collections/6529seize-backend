@@ -124,8 +124,8 @@ function searchWith(
       {}
     )
     .then(() => {
-      const call = executor.execute.mock.calls.find(
-        ([sql]) => !sql.includes('information_schema.columns')
+      const call = executor.execute.mock.calls.find(([sql]) =>
+        sql.includes('SELECT pa_logs.*')
       )!;
       return {
         sql: call[0],
@@ -277,6 +277,10 @@ describe('ProfileActivityLogsDb.searchLogs shared viewer groups', () => {
       viewer_eligible_group_ids: []
     });
     expect(sql).not.toContain('pa_viewer_groups');
-    expect(executor.execute).toHaveBeenCalledTimes(1);
+    expect(
+      executor.execute.mock.calls.some(([query]) =>
+        query.includes('information_schema.columns')
+      )
+    ).toBe(false);
   });
 });

@@ -112,6 +112,11 @@ on:
           - competition-score-resets
           - pinned-wave-order-schema
           - pinned-wave-order-backfill
+          - competition-vote-activity-schema
+          - competition-vote-activity-backfill
+          - competition-vote-activity-enable-reads
+          - competition-vote-activity-retire-writes
+          - competition-vote-activity-resume-writes
       release_pull_request:
         type: string
         description: 'Merged PR represented by this production release'
@@ -192,7 +197,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(api|aggregatedActivityLoop|attachmentsOrchestrator|attachmentsProcessor|artCurationNftWatchLoop|claimsBuilder|claimsMediaArweaveUploader|customReplayLoop|dbDumpsDaily|dbMigrationsLoop|delegationsLoop|discoverEnsLoop|dropMediaIngestStorage|dropMediaSanitizer|dropVideoConversionInvokerLoop|ethPriceLoop|externalCollectionLiveTailingLoop|externalCollectionSnapshottingLoop|helpBotReplyLoop|marketStatsLoop|marketDepthStreamLoop|mediaResizerLoop|mintAnnouncementsLoop|newsletterLoop|nextgenContractLoop|nextgenMediaImageResolutions|nextgenMediaProxyInterceptor|nextgenMediaUploader|nextgenMetadataLoop|nftHistoryLoop|nftLinkRefresherLoop|nftLinkMediaPreviewLoop|nftOwnersLoop|nftsLoop|overRatesRevocationLoop|ownersBalancesLoop|populateHistoricConsolidatedTdh|pushNotificationsHandler|rateEventProcessingLoop|releaseDigestLoop|releaseNotesGenerationLoop|refreshEnsLoop|rememesLoop|royaltiesLoop|s3Uploader|subscriptionsDaily|subscriptionsTopUpLoop|xTdhGrantsReviewerLoop|tdhHistoryLoop|tdhLoop|signedRecordLogLoop|teamLoop|transactionsLoop|transactionsProcessingLoop|votingCreditReturnNotificationsLoop|waveDecisionExecutionLoop|waveLeaderboardSnapshotterLoop|waveDropMetricsRefreshLoop|waveScoreRefreshLoop|xTdhLoop|artworkDocumentationStorage|artworkDocumentationProcessor|dropForgeLaunchHandler|memesDistributionHandler|webSocketDeliveryLoop)$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|competition-vote-activity-(schema|backfill|enable-reads|retire-writes|resume-writes))$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -687,6 +692,18 @@ jobs:
             echo "Pinned wave backfill paused. Rerun this scope before deploying the frontend."
             exit 1
           fi
+          case "$DB_SCHEMA_SCOPE" in
+            competition-vote-activity-backfill)
+              jq -c '{scanned, backfill_complete}' response.json
+              if ! jq -e '.backfill_complete == true' response.json > /dev/null; then
+                echo "Vote activity backfill paused. Rerun this scope to continue."
+                exit 1
+              fi
+              ;;
+            competition-vote-activity-enable-reads|competition-vote-activity-retire-writes|competition-vote-activity-resume-writes)
+              jq -c '{backfill_complete, reads_enabled, writes_retired}' response.json
+              ;;
+          esac
       - name: Verify resources-only CloudFormation stack
         if: (github.event.inputs.service == 'dropMediaIngestStorage' || github.event.inputs.service == 'artworkDocumentationStorage')
         timeout-minutes: 15

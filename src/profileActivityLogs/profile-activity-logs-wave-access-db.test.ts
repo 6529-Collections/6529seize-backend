@@ -1,5 +1,9 @@
 import 'reflect-metadata';
-import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
+import {
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE
+} from '@/constants';
+import { competitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { RateMatter } from '@/entities/IRating';
 import { RequestContext } from '@/request.context';
@@ -118,6 +122,7 @@ describeWithSeed(
   'ProfileActivityLogsDb wave read access',
   [
     withWaves([publicWave, memberWave, memberSubwave, otherWave]),
+    { table: COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE, rows: [] },
     { table: PROFILES_ACTIVITY_LOGS_TABLE, rows: logs }
   ],
   () => {
@@ -167,6 +172,36 @@ describeWithSeed(
         'member-drop',
         'public-drop'
       ]);
+    });
+
+    it('keeps mixed profile log ordering and wave visibility after vote activity cutover', async () => {
+      const byVoter = { profile_id: 'profile-1' };
+      const withGroup = {
+        ...byVoter,
+        viewer_eligible_group_ids: ['other-group']
+      };
+      const anonymous = await searchIds(byVoter);
+      const group = await searchIds(withGroup);
+      const nicLogs = () =>
+        repo.searchNicLogs(
+          {
+            profileId: 'profile-1',
+            direction: 'all',
+            types: [],
+            size: 50,
+            after: null
+          },
+          ['other-group'],
+          ctx
+        );
+      const nicBefore = await nicLogs();
+      expect(group).toContain('other-vote');
+      expect(anonymous).not.toContain('other-vote');
+      await competitionVoteActivityMigrationRepository.backfillNext();
+      await competitionVoteActivityMigrationRepository.advance('enable-reads');
+      await expect(searchIds(byVoter)).resolves.toEqual(anonymous);
+      await expect(searchIds(withGroup)).resolves.toEqual(group);
+      await expect(nicLogs()).resolves.toEqual(nicBefore);
     });
 
     it('preserves read access in the NIC cursor query with cleared type filters', async () => {

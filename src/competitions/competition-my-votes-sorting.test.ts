@@ -2,6 +2,7 @@ import {
   COMPETITION_ENTRIES_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
   COMPETITION_VOTES_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITIONS_TABLE,
   DROPS_TABLE,
@@ -13,6 +14,7 @@ import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { CompetitionInteractionRepository } from './competition-interaction.repository';
 import { CompetitionRepository } from './competition.repository';
+import { competitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
 
 const record = {
   id: 'aaa00000-0000-4000-8000-000000000002',
@@ -34,6 +36,7 @@ const entryId = (id: string) => (id === 'b' ? 'entry-zz' : `entry-${id}`);
 describeWithSeed(
   'My Votes complete server ordering',
   [
+    { table: COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE, rows: [] },
     {
       table: COMPETITIONS_TABLE,
       rows: [
@@ -288,6 +291,18 @@ describeWithSeed(
           noop: JSON.stringify({ oldVote: 9, newVote: 9 })
         }
       );
+      expect(await read(ApiCompetitionMyVotesSort.LastVoted)).toEqual([
+        'e',
+        'b',
+        'c',
+        'd',
+        'z',
+        'a',
+        'f'
+      ]);
+      const migration = competitionVoteActivityMigrationRepository;
+      await migration.backfillNext();
+      await migration.advance('enable-reads');
       expect(await read(ApiCompetitionMyVotesSort.LastVoted)).toEqual([
         'e',
         'b',
