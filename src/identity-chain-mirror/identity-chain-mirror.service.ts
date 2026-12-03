@@ -86,7 +86,6 @@ function compareCodeUnits(a: string, b: string): number {
  * back to this.
  */
 export const MAX_CONSOLIDATION_KEY_LENGTH = 200;
-const FULL_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
 const FEED_PAGE_BLOCKS = 200;
 /** Past this many keys to try again, a full sync is quicker. */
 const RETRY_LIMIT = 10_000;
@@ -417,8 +416,9 @@ export function feedEffects(records: readonly ChainFeedRecord[]): FeedEffects {
       ids.forEach((it) => effects.delegationHolders.add(it));
       wallets.forEach((it) => effects.delegationHolders.add(it));
       // An identity's `primary` comes from its use case 997 records at the
-      // read: the identity is read again (a record that only expires is
-      // caught by the next full sync).
+      // read: the identity is read again (a record that only expires, with
+      // no new record, shows at the identity's next change or the next full
+      // sync).
       const useCase = Number(
         record.keyFields?.useCase ?? record.valueFields?.useCase
       );
@@ -787,9 +787,14 @@ export class IdentityChainMirror {
   }
 
   /**
-   * The identity tables: the change feed, and a full sync when one is due
-   * or under way. A full sync takes hours; the feed goes first in every run
-   * with its share of the time, so the site's changes never wait for it.
+   * The identity tables: the change feed, and a full sync while none has
+   * ended. A full sync runs the first time and after a relaunch, when the
+   * retry list overflows or the feed no longer holds its height (each start
+   * clears `last_full_sync_at`), and when a person clears
+   * `last_full_sync_at`. Nothing starts one on a timer, so a restart or a
+   * deploy doesn't: the feed applies every change, and a full sync takes
+   * hours. While one runs, the feed goes first in every run with its share
+   * of the time, so the site's changes never wait for it.
    */
   private async syncIdentities(
     initial: MirrorState,
@@ -797,10 +802,17 @@ export class IdentityChainMirror {
     report: MirrorRunReport
   ): Promise<MirrorState> {
     let state = initial;
-    const fullSyncDue =
-      state.last_full_sync_at === null ||
-      this.now() - Number(state.last_full_sync_at) > FULL_SYNC_EVERY_MS;
-    if (!state.sync_phase && (state.next_height === null || fullSyncDue)) {
+    if (
+      state.sync_phase &&
+      state.last_full_sync_at !== null &&
+      state.next_height !== null
+    ) {
+      state = await this.stopTimedFullSync(state);
+    }
+    if (
+      !state.sync_phase &&
+      (state.next_height === null || state.last_full_sync_at === null)
+    ) {
       state = await this.startFullSync(state);
     }
     if (!state.sync_phase) {
@@ -881,7 +893,9 @@ export class IdentityChainMirror {
   /**
    * Starts a full sync at the gateway's finalized height. The feed goes on
    * from where it is, or, the first time or when the feed no longer holds
-   * its place (`feedGone`), from the height after the sync's.
+   * its place (`feedGone`), from the height after the sync's. It clears
+   * `last_full_sync_at` until it ends, which tells it from a full sync the
+   * timer of earlier versions started (`stopTimedFullSync`).
    */
   private async startFullSync(
     state: MirrorState,
@@ -900,6 +914,30 @@ export class IdentityChainMirror {
           : state.next_height,
       sync_from_height: head.finalizedHeight,
       sync_phase: 'IDENTITIES',
+      sync_after: null,
+      sync_use_case: null,
+      sync_wallet_after: null,
+      last_full_sync_at: null
+    });
+  }
+
+  /**
+   * A full sync under way while `last_full_sync_at` is set was started by
+   * the six-hourly timer of earlier versions: it stops, and the feed goes on
+   * from its own place, which the full sync never moved. Each identity,
+   * wallet and pair the sync wrote was written whole in its own
+   * transaction, so nothing is left half-written; the rows it didn't reach
+   * stay as the feed keeps them. Keys left to retry before it started (it
+   * cleared them) and not reached are not tried again until they change.
+   */
+  private async stopTimedFullSync(state: MirrorState): Promise<MirrorState> {
+    logger.warn(
+      `[TIMED FULL SYNC STOPPED] [PHASE ${state.sync_phase}] [AFTER ${state.sync_after ?? '-'}] [FEED FROM HEIGHT ${state.next_height}]`
+    );
+    return await this.save({
+      ...state,
+      sync_from_height: null,
+      sync_phase: null,
       sync_after: null,
       sync_use_case: null,
       sync_wallet_after: null
@@ -1870,7 +1908,7 @@ export class IdentityChainMirror {
       // Which checks a document gets depends on the import's done height.
       // Without it no document is applied: the rows stay as they are, and
       // the identity's next feed change or the next full sync applies them
-      // (one that runs meanwhile still counts: up to about 12 hours).
+      // (one that runs meanwhile still counts).
       if (!this.docsHeldBack) {
         this.docsHeldBack = true;
         logger.error(
