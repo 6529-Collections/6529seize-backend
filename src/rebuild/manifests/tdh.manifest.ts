@@ -18,11 +18,6 @@ const PROBES: Probe[] = [
     each: { key: PROBE_CONSOLIDATION_KEYS }
   },
   {
-    id: 'tdh.wallet',
-    path: '/api/tdh/wallet/{wallet}',
-    each: { wallet: PROBE_WALLETS }
-  },
-  {
     id: 'tdh.nft',
     path: `/api/tdh/nft/${PROBE_MEMES_CONTRACT}/{id}`,
     each: { id: PROBE_MEME_IDS }

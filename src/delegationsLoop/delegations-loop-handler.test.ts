@@ -77,6 +77,8 @@ import {
   startIdentitySyncBudget
 } from '../identity-tdh-sync';
 import { doInDbContext } from '../secrets';
+import { Logger } from '../logging';
+import { DelegationsLoopHealth } from './delegations-loop-health';
 import {
   getAffectedWallets,
   getAffectedWalletsForAddresses
@@ -118,6 +120,11 @@ describe('delegations loop on-demand reconsolidation', () => {
     jest.resetAllMocks();
     process.env = { ...env, SENTRY_ENVIRONMENT: 'delegationsLoop_staging' };
     delete process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL;
+    // Before switch-on, unless a test switches identities onto the chain.
+    delete process.env.FEATURE_IDENTITY_ON_CHAIN;
+    delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
+    delete process.env.IDENTITY_SWITCH_ON_AT;
+    delete process.env.IDENTITY_FREEZE_AT;
     jest.mocked(doInDbContext).mockImplementation(async (work) => work());
     jest
       .mocked(db.fetchAllConsolidatedTdh)
@@ -470,6 +477,103 @@ describe('delegations loop on-demand reconsolidation', () => {
     ).rejects.toThrow('backfill flag');
     loopPaths().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     expect(getAffectedWalletsForAddresses).not.toHaveBeenCalled();
+  });
+
+  describe('the switch-on gate', () => {
+    let warn: jest.SpyInstance;
+    let healthStart: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      healthStart = jest.spyOn(DelegationsLoopHealth, 'start');
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+      healthStart.mockRestore();
+    });
+
+    const expectRefused = (result: unknown, wallets: string[]) => {
+      const refused = {
+        action: 'reconsolidate',
+        status: 'refused',
+        reason: 'identities are on the chain',
+        requested_wallets: wallets
+      };
+      expect(result).toEqual(refused);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        `[RECONSOLIDATE REFUSED] [IDENTITIES ARE ON THE CHAIN] [${wallets.length} WALLETS NOT RECONSOLIDATED]`,
+        refused
+      );
+      expect(healthStart).not.toHaveBeenCalled();
+      expect(getAffectedWalletsForAddresses).not.toHaveBeenCalled();
+      loopPaths().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    };
+
+    const switchOns: [string, () => void][] = [
+      [
+        'the on-chain flag',
+        () => {
+          process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+        }
+      ],
+      [
+        'a switch-on time that has come',
+        () => {
+          // Not before 2026-11-24: an earlier switch-on time is refused.
+          process.env.IDENTITY_SWITCH_ON_AT = '2026-11-25T00:00:00Z';
+        }
+      ]
+    ];
+
+    describe.each(['true', 'false'])('with the mirror flag %s', (mirror) => {
+      it.each(switchOns)(
+        'refuses a requested reconsolidation after switch-on (%s): a log line and no writes',
+        async (_switch, switchOn) => {
+          process.env.FEATURE_IDENTITY_CHAIN_MIRROR = mirror;
+          switchOn();
+          const result = await invoke({
+            action: 'reconsolidate',
+            wallets: [COLD, HOT]
+          });
+          expectRefused(result, [COLD, HOT]);
+        }
+      );
+    });
+
+    it('reads the gate after the database context loads the settings', async () => {
+      // The switch-on settings arrive with the secret doInDbContext loads: a
+      // gate read before it would miss them and run the action.
+      jest.mocked(doInDbContext).mockImplementation(async (work) => {
+        process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+        return work();
+      });
+      const result = await invoke({ action: 'reconsolidate', wallets: [COLD] });
+      expectRefused(result, [COLD]);
+    });
+
+    it('still runs the reconsolidation while frozen, before the switch-on time comes', async () => {
+      process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
+      process.env.IDENTITY_FREEZE_AT = '2026-11-24T00:00:00Z';
+      process.env.IDENTITY_SWITCH_ON_AT = '2099-01-01T00:00:00Z';
+      const result = await invoke({ action: 'reconsolidate', wallets: [COLD] });
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('[RECONSOLIDATE REFUSED]'),
+        expect.anything()
+      );
+      expect(healthStart).toHaveBeenCalledWith(true);
+      expect(consolidateAndPersistTDH).toHaveBeenCalledTimes(1);
+      expect(identitiesService.updatePrimaryAddresses).toHaveBeenCalledWith(
+        affected
+      );
+      expect(result).toMatchObject({
+        action: 'reconsolidate',
+        status: 'completed'
+      });
+    });
   });
 
   it('rejects malformed maintenance input before indexing or opening the database', async () => {

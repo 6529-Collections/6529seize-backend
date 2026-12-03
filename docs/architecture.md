@@ -374,6 +374,17 @@ milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
 and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
 retirements.
 
+Clients of the retired `GET /api/lab_extended_data` route can request
+`include_stats=true` on `/api/meme-labs`.
+
+The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
+`GET /api/nfts/gradients` serves the collection and token detail pages with
+per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
+
+The legacy standalone wallet lookup `GET /api/tdh/wallet/{wallet}` is retired.
+`GET /api/tdh/consolidation/{identity}` serves TDH details for both standalone
+wallets and consolidated groups.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -1000,11 +1011,18 @@ The mirror keeps `profiles`, `identities`, `address_consolidation_keys`,
 `consolidations` (confirmed pairs), `delegations`, REP and CIC `ratings`,
 `cic_statements` and the `rep`/`cic`/`level_raw` aggregates equal to the
 chain, so the SQL readers keep working. It follows the gateway's change feed;
-a full sync (the first time, every six hours, and when the feed no longer
-holds its height) walks every identity, delegation and pair over several runs,
-and the feed goes first in each of those runs with its share of the time, so
-a full sync never holds the site's changes back (it never moves the feed's
-place back either). Delegations are walked one use case at a time, only the
+a full sync (the first time, after a relaunch, when more than 10,000 keys wait
+to be retried or the feed no longer holds its height, and when a person sets
+`last_full_sync_at` to NULL in `identity_chain_mirror_state`, row `identity`;
+never on a timer, so a restart or a deploy doesn't start one) walks every
+identity, delegation and pair over several runs, and the feed goes first in
+each of those runs with its share of the time, so a full sync never holds the
+site's changes back (it never moves the feed's place back either). Every full
+sync clears `last_full_sync_at` while it runs, as the first one does, so the
+profile site followers and the levels off the chain wait for it to end; a full
+sync under way while `last_full_sync_at` is set (one the six-hourly timer of
+earlier versions started) stops at the next run, and the feed goes on from its
+own place. Delegations are walked one use case at a time, only the
 use cases the chain's records take (1 to 17, 997, 998), the wallets of each in
 order, with the use case and the last wallet written saved (a new full sync
 starts from the first); rows of other use cases go at the end. Every chain
@@ -1023,7 +1041,8 @@ ids an identity waiting to be retried could have are left out. A feed page
 writes the identities, rating targets and wallets it touches (a rating touches
 its target, not its rater, and a rater's own records touch nothing; a
 delegation of use case 997 touches its holder identity too, whose `primary`
-it sets; a 997 record that only expires is caught by the next full sync)
+it sets; a 997 record that only expires, with no new record, shows at the
+identity's next change or the next full sync)
 until the run's deadline, for at most 2,000 keys and while its pin is under
 eight minutes old; the keys it doesn't reach go to the retry list, and its
 place moves on. Each key's reads are its own: one that fails is tried again
@@ -1113,8 +1132,8 @@ no done height (or one that isn't a whole number), no profile document is
 applied: the profile columns and statements stay as they are, and the run
 logs an error and notes it once in `docProblems`. A document held back is
 applied by the identity's next change on the feed or by the next full
-sync, every six hours; a full sync that runs while documents are held
-back still counts as one, so that can take about twelve hours. 6529.io's
+sync; a full sync that runs while documents are held back still counts
+as one. 6529.io's
 API keeps its stored values as they are; the import's documents are those
 values, so only what SAFETY refuses is left out of them. A document a
 person writes after the import gets the statements' FORMAT checks whole,
@@ -1235,6 +1254,37 @@ the height the import ended at, and from it OPERATION for a RATING_SET
 transaction, CAP_CUT for the daily rating reduction (RATING_SCAN), IMPORT for
 no writer on a record the import wrote, UNKNOWN otherwise. Only OPERATION
 notifies.
+
+The same walk writes the activity log rows of the chain's rating changes
+(`src/identity-chain-mirror/rating-activity-logs.ts`): 6529.io's own rating
+writes no longer run from switch-on, and they logged each change as a
+`RATING_EDIT` row of `profile_activity_logs`. Right after filling a range,
+the fill reads its OPERATION, CAP_CUT and UNKNOWN rows whose rater and target
+both have a profile id (and every UNKNOWN one, to count it), and writes a row
+for each OPERATION (`USER_EDIT`) and CAP_CUT (`LOST_TDH`) row in the shape
+6529.io's writes gave it: the rater's row about the target, the old and new
+value, the matter, the category (`'CIC'` for CIC, as 6529.io's) and the
+reason in `contents` and in `additional_data_1`/`_2`, no `proxy_id`, at the
+block's time. The help bot's credit category and values `ratings.rating`
+can't hold are left out, as the mirror's ratings leave them out. The id is
+`chain-rating:<height>:<the first 40 hex of the sha256 of the height, rater,
+target, matter and category>`; the ids already there are read first and the
+rest written with `INSERT IGNORE`, so a pass over the same rows writes
+nothing. Each new row moves its rater's `profile_latest_logs` row under
+`greatest()`: to the block's time at most, never back. So the whole passes
+log every row mapped so far (the backfill, after a deploy) and the day passes
+the rows written in the last day, once mapped; a row mapped after its day
+waits for the next whole pass, at the delegations loop's next cold start. A
+range whose logging fails (a lock wait, a deadlock) is counted and reported
+(`[RATING EVENT LOGS NOT WRITTEN]`) and the fill goes on. A later pass logs
+those rows: the next day pass for rows written in the last day, and for older
+rows the next whole pass, which runs right after a whole pass that left a
+range unlogged (such a pass doesn't count as the whole pass after a full
+sync). A relaunched chain's first start deletes the
+`chain-rating:` rows with the events. The identity rebuilder runs the mirror
+with these logs off (`ratingLogs: false`): neither log table is its to
+rebuild, and its walk only fills. The identity export's count of rating
+edits after a freeze leaves these rows out by their id prefix.
 
 The value before is the ledger's (0 without a row). A key whose ledger row is
 marked stale (a record of it the follower couldn't read) reads it from the
@@ -1423,7 +1473,10 @@ failure goes through as before. A login context with a profile is kept in
 memory for a minute on the instance, so a login answered from the mirror's
 tables can be reused for that minute without the header. Each fallback or
 503 logs a WARN, at most one a minute per instance for each lookup kind and
-outcome, with the count since the last.
+outcome, with the count since the last. A profile document a lookup reads
+gets the mirror's SAFETY checks of the avatar and banners (one refused is
+answered as none); its statements, which a lookup doesn't give, aren't read
+or checked.
 The mirror's state row is read only with the flag on or on the fallback
 path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
 instance. With the flag off, the lookups make no gateway call and no
@@ -2024,6 +2077,10 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
 
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
+
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group
 eligibility internally. Roll out this route removal by deploying `api`.
@@ -2040,6 +2097,10 @@ Profile REP category details use the paginated
 `GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
 The existing profile NIC-by-rater, Collected, and received REP routes keep
 their manual wiring and are documented in OpenAPI.
+
+`GET /api/ratings/snapshots` is retired. The `overRatesRevocationLoop` publishes
+ratings snapshots to Arweave when enabled. Deploy `api` to roll out the route
+removal.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -2975,7 +3036,11 @@ requested seeds through old persisted and current confirmed groups, runs the
 same partial reconsolidation pipeline as chain-event handling, then updates
 affected primary addresses. It does not scan chain events or advance the
 delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. See
+no persistent action flag or new public API. From identity switch-on the action
+is refused, whatever the identity mirror's flag says: it writes nothing and
+returns `status=refused` with a `reason`, because primary addresses then come
+from the 6529 chain. After switch-on there is no manual way to rebuild a
+wallet's consolidated TDH, owners or balances. See
 [on-demand reconsolidation](delegations-reconsolidation.md) for validation,
 completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime

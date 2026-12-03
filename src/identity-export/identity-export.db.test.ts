@@ -243,6 +243,13 @@ describeWithSeed(
         ),
         ratingEdit('edit-5', 'WAVE_REP', 'USER_EDIT', FREEZE + 60_000),
         ratingEdit('edit-6', 'REP', 'USER_EDIT', FREEZE - 60_000),
+        // The identity mirror's log of a chain rating change: not a site edit.
+        ratingEdit(
+          `chain-rating:48822:${'ab'.repeat(20)}`,
+          'REP',
+          'USER_EDIT',
+          FREEZE + 60_000
+        ),
         // Written in the freeze's own second: after it.
         ratingEdit('edit-7', 'CIC', 'USER_EDIT', FREEZE),
         { ...ratingEdit('edit-8', 'REP', '', FREEZE), type: 'HANDLE_EDIT' },
@@ -364,7 +371,8 @@ describeWithSeed(
       });
       expect(await source.ratingsChangedSince(FREEZE)).toEqual([]);
       // A REP and a CIC edit after the freeze; not the over-rate cut, the
-      // help bot's grant, the wave REP edit or the edit before.
+      // help bot's grant, the wave REP edit, the edit before or the
+      // mirror's log of a chain rating change.
       expect(await source.ratingEditsSince(FREEZE)).toBe(3);
       // The handle and statement edits at and after the freeze; the pfp
       // edit before it. No profile was created after it.

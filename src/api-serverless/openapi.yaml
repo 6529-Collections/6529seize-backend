@@ -5047,6 +5047,99 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+    put:
+      tags:
+        - Competitions
+      summary: replace Competition Entry Content V3
+      description: >-
+        The entry's author replaces the content of an active entry within 15
+        minutes of submitting it, measured by the server clock from the entry's
+        submitted_at. The decision (wave and competition) cannot change. The
+        edit resets the entry's votes: they count as never cast, so voters'
+        credit is free again. Every edit is signed, even where new entries need
+        no signature: the ENTRY_CREATE envelope with competition_entry_id and
+        drop_id set to this entry and its drop, over the payload {drop,
+        drop_id}. Refused for entries of a wave that moved to the 6529 Network.
+        Error codes: COMPETITION_ENTRY_EDIT_WINDOW_CLOSED,
+        COMPETITION_ENTRY_EDIT_NOT_AUTHOR, COMPETITION_ENTRY_EDIT_NOT_ACTIVE,
+        COMPETITION_ENTRY_EDIT_WAVE_MOVED; shared in-window refusals carry
+        COMPETITION_PARTICIPATION_CLOSED, COMPETITION_NOT_ACCEPTING,
+        COMPETITION_DECISION_PENDING, COMPETITION_CONFIG_CHANGED and
+        MEME_COLLABORATION_ARTWORK_LOCKED; signature refusals carry
+        COMPETITION_SIGNATURE_REQUIRED, COMPETITION_SIGNATURE_EXPIRED,
+        COMPETITION_SIGNATURE_INVALID and COMPETITION_SIGNATURE_NONCE_USED.
+      operationId: updateCompetitionEntryContentV3
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: competition_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      security:
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/competitions/competition-commands.handlers"
+          name: handleUpdateCompetitionEntryContentV3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiUpdateCompetitionEntryContentRequest"
+      responses:
+        "200":
+          description: Command result or identical idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntry"
+        "400":
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: Not the entry's author, or the edit window has closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
+        "404":
+          description: Resource missing or parent not visible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: >-
+            Config, lifecycle, entry status, moved wave, signature nonce or
+            idempotency conflict.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
   /v3/waves/{wave_id}/competitions/{competition_id}/configuration:
     get:
       tags:
@@ -16020,689 +16113,6 @@ paths:
           description: Claim not found
         "503":
           description: Creator admin permission could not be verified
-  /nft-link:
-    get:
-      tags:
-        - NFT Link
-      summary: Get marketplace data about NFT link
-      operationId: getNftLinkData
-      parameters:
-        - name: url
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftLinkResponse"
-  /market-depth/{contract}/{token_id}:
-    get:
-      tags:
-        - NFT Markets
-      summary: Read timestamped OpenSea order depth for a token
-      description: >-
-        Full quoted price levels and paginated individual orders from completed
-        collection snapshots. Currencies remain separate. Quantities are
-        advertised, may share inventory or funding, and are not a guarantee of
-        execution. Collection bids are scoped to their OpenSea collection;
-        uncertain criteria are exposed separately from price levels. An
-        interrupted refresh never replaces the completed book.
-      operationId: getNftMarketDepth
-      security: []
-      x-6529-router:
-        enabled: true
-        auth: none
-        handler:
-          import: "@/api/market-depth/market-depth.handlers"
-          name: handleGetNftMarketDepth
-      parameters:
-        - name: contract
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^0x[0-9a-fA-F]{40}$
-        - name: token_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9]{1,78}$
-        - name: page_size
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 2048
-      responses:
-        "200":
-          description: Successful response
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiMarketDepth"
-        "400":
-          description: Invalid query or expired snapshot cursor
-        "404":
-          description: Unsupported collection or unknown token
-  /nft-activity:
-    get:
-      tags:
-        - NFT Markets
-      summary: Read on-chain transactions and recorded marketplace actions
-      description: >-
-        Chronological merged feed. Canonical on-chain transfers provide sales,
-        mints and burns; matching marketplace sales are deduplicated.
-        Marketplace activity begins when capture starts and combines provider
-        event history, best-effort live streaming and explicitly labelled
-        observed status changes. It is not a guarantee of every historical
-        off-chain action.
-      operationId: getNftMarketActivity
-      security: []
-      x-6529-router:
-        enabled: true
-        auth: none
-        handler:
-          import: "@/api/market-depth/market-depth.handlers"
-          name: handleGetNftMarketActivity
-      parameters:
-        - name: contract
-          in: query
-          required: false
-          description: Comma-separated supported contract addresses.
-          schema:
-            type: string
-            maxLength: 1500
-        - name: token_id
-          in: query
-          required: false
-          description: >-
-            Filter by exact token ID. Requires one contract; includes collection
-            actions scoped to that token's collection.
-          schema:
-            type: string
-            pattern: ^[0-9]{1,78}$
-        - name: wallet
-          in: query
-          required: false
-          description: Comma-separated wallet addresses or ENS names.
-          schema:
-            type: string
-            maxLength: 2000
-        - name: filter
-          in: query
-          required: false
-          schema:
-            type: string
-            enum:
-              - all
-              - sales
-              - purchases
-              - mints
-              - airdrops
-              - transfers
-              - burns
-              - listings
-              - offers
-              - cancellations
-              - expirations
-              - invalidations
-              - revalidations
-            default: all
-        - name: page_size
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 2048
-      responses:
-        "200":
-          description: Successful response
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiNftActivityPage"
-        "400":
-          description: Invalid query or expired snapshot cursor
-        "404":
-          description: Unsupported collection or unknown token
-  /nft-owners:
-    get:
-      tags:
-        - NFT Owners
-      summary: Get NFT owners
-      operationId: getNftOwners
-      parameters:
-        - name: page_size
-          in: query
-          description: Default is 50
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 100
-        - name: page
-          in: query
-          description: Default is 1
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-        - name: sort_direction
-          in: query
-          description: Default is DESC
-          required: false
-          schema:
-            type: string
-            enum:
-              - ASC
-              - DESC
-        - name: contract
-          in: query
-          description: Filter by contract address
-          required: false
-          schema:
-            type: string
-        - name: token_id
-          in: query
-          description: Filter by token ID
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
-  /nft-owners/consolidation/{consolidation_key}:
-    get:
-      tags:
-        - NFT Owners
-      summary: Get NFT owners by consolidation key
-      operationId: getNftOwnersByConsolidationKey
-      parameters:
-        - name: consolidation_key
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: page_size
-          in: query
-          description: Default is 50
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 100
-        - name: page
-          in: query
-          description: Default is 1
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-        - name: sort_direction
-          in: query
-          description: Default is DESC
-          required: false
-          schema:
-            type: string
-            enum:
-              - ASC
-              - DESC
-        - name: contract
-          in: query
-          description: Filter by contract address
-          required: false
-          schema:
-            type: string
-        - name: token_id
-          in: query
-          description: Filter by token ID
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
-  /nfts:
-    get:
-      tags:
-        - NFTs
-      summary: Get NFTs
-      operationId: getNfts
-      parameters:
-        - name: page_size
-          in: query
-          description: Default is 50
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 101
-        - name: page
-          in: query
-          description: Default is 1
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-        - name: sort_direction
-          in: query
-          description: Default is DESC
-          required: false
-          schema:
-            type: string
-            enum:
-              - ASC
-              - DESC
-        - name: id
-          in: query
-          description: Filter by NFT ID
-          required: false
-          schema:
-            type: string
-        - name: contract
-          in: query
-          description: Filter by NFT ID
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiNftsPage"
-  /nfts/gradients:
-    get:
-      tags:
-        - NFTs
-      summary: Get 6529 Gradients
-      description: >-
-        Returns a page of 6529 Gradient NFTs with ownership and TDH data.
-        Production requests can be made without a bearer token. Staging uses the
-        shared environment access gate.
-      operationId: getGradients
-      security: []
-      parameters:
-        - name: id
-          in: query
-          description: A token ID or a comma-separated list of token IDs.
-          schema:
-            type: string
-          example: 0,1
-        - name: page_size
-          in: query
-          description: >-
-            Number of items per page. Missing or non-integer values use 101.
-            Integers are clamped to the range 1 to 101.
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 101
-            default: 101
-        - name: page
-          in: query
-          description: One-based page number. Values above 1000000 are capped.
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000000
-            default: 1
-        - name: sort
-          in: query
-          description: Sort by token ID or TDH. Unrecognized values use id.
-          schema:
-            type: string
-            enum:
-              - id
-              - tdh
-            default: id
-        - name: sort_direction
-          in: query
-          description: >-
-            ASC or DESC. Existing clients can use any letter case, including
-            mixed case. Unrecognized values use ASC.
-          schema:
-            type: string
-            default: ASC
-          example: dEsC
-      responses:
-        "200":
-          description: A page of Gradients. No matching tokens yields an empty data array.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiGradientsPage"
-              example:
-                count: 0
-                page: 1
-                next: null
-                data: []
-        "400":
-          description: Invalid query parameters, such as a repeated or nested id.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-  /nfts/{contract}/media:
-    get:
-      tags:
-        - NFTs
-      summary: Get NFT Media by Contract
-      operationId: getNftMediaByContract
-      parameters:
-        - name: contract
-          in: path
-          description: The NFT contract address to filter the media by
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Successful operation, returns an array of NFT media
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiNftMedia"
-  /notifications:
-    get:
-      tags:
-        - Notifications
-      summary: Get notifications for authenticated user.
-      deprecated: true
-      description: Deprecated. Use GET /v2/notifications instead.
-      operationId: getNotifications
-      parameters:
-        - name: limit
-          in: query
-          description: Default is 10
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 101
-        - name: id_less_than
-          in: query
-          description: Used to find older notifications
-          required: false
-          schema:
-            type: number
-            format: int64
-        - name: cause
-          in: query
-          description: Comma-separated list of notification causes to include
-          required: false
-          schema:
-            type: string
-        - name: cause_exclude
-          in: query
-          description: Comma-separated list of notification causes to exclude
-          required: false
-          schema:
-            type: string
-        - name: unread_only
-          in: query
-          description: Only return unread notifications
-          required: false
-          schema:
-            type: boolean
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiNotificationsResponse"
-  /notifications/read:
-    post:
-      tags:
-        - Notifications
-      summary: Mark all notifications as read
-      operationId: markAllNotificationsAsRead
-      responses:
-        "200":
-          description: successful operation
-  /notifications/{id}/read:
-    post:
-      tags:
-        - Notifications
-      summary: Mark notification as read
-      operationId: markNotificationAsRead
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Notification ID
-      responses:
-        "201":
-          description: successful operation
-  /notifications/wave/{wave_id}/read:
-    post:
-      tags:
-        - Notifications
-      summary: Mark wave notifications as read
-      operationId: markWaveNotificationsAsRead
-      parameters:
-        - name: wave_id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ApiMarkWaveReadRequest"
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiMarkWaveReadResponse"
-  /notifications/wave-subscription/{wave_id}:
-    get:
-      tags:
-        - Notifications
-      summary: Get wave subscription
-      operationId: getWaveSubscription
-      parameters:
-        - name: wave_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
-    post:
-      tags:
-        - Notifications
-      summary: Subscribe to wave notifications
-      operationId: subscribeToWaveNotifications
-      parameters:
-        - name: wave_id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ApiUpdateWaveNotificationPreferencesRequest"
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
-    delete:
-      tags:
-        - Notifications
-      summary: Unsubscribe from wave notifications
-      operationId: unsubscribeFromWaveNotifications
-      parameters:
-        - name: wave_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
-  /v2/notifications:
-    get:
-      tags:
-        - NotificationsV2
-      summary: Get V2 notifications for authenticated user.
-      operationId: getNotificationsV2
-      x-6529-router:
-        enabled: true
-        auth: required
-        handler:
-          import: "@/api/notifications/notifications-v2.handlers"
-          name: handleGetNotificationsV2
-      parameters:
-        - name: include_competitions
-          in: query
-          description: >-
-            Opt in to native competition lifecycle notifications and their
-            unread count. Defaults to false to preserve existing clients.
-          required: false
-          schema:
-            type: boolean
-            default: false
-        - name: limit
-          in: query
-          description: Default is 10
-          required: false
-          schema:
-            type: number
-            format: int64
-            minimum: 1
-            maximum: 100
-        - name: id_less_than
-          in: query
-          description: Used to find older notifications
-          required: false
-          schema:
-            type: number
-            format: int64
-        - name: cause
-          in: query
-          description: Comma-separated list of notification causes to include
-          required: false
-          schema:
-            type: string
-        - name: cause_exclude
-          in: query
-          description: Comma-separated list of notification causes to exclude
-          required: false
-          schema:
-            type: string
-        - name: unread_only
-          in: query
-          description: Only return unread notifications
-          required: false
-          schema:
-            type: boolean
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiNotificationsResponseV2"
-  /v2/notifications/unread-count:
-    get:
-      tags:
-        - NotificationsV2
-      summary: Get the authenticated user's unread notification count.
-      description: >-
-        Returns only the unread count that GET /v2/notifications reports as
-        unread_count, with the same authentication and capability filter,
-        without loading any notification.
-      operationId: getNotificationsUnreadCountV2
-      x-6529-router:
-        enabled: true
-        auth: required
-        handler:
-          import: "@/api/notifications/notifications-v2.handlers"
-          name: handleGetNotificationsUnreadCountV2
-      parameters:
-        - name: include_competitions
-          in: query
-          description: >-
-            Count native competition lifecycle notifications too. Defaults to
-            false, matching GET /v2/notifications.
-          required: false
-          schema:
-            type: boolean
-            default: false
-      responses:
-        "200":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiNotificationsUnreadCountV2"
   /nextgen/{collection_id}/allowlist_merkle:
     get:
       tags:
@@ -17029,8 +16439,8 @@ paths:
       summary: List collection-level provenance logs
       description: >-
         Returns collection and contract-wide logs with a null token_id. The path
-        requires a numeric tokenId for compatibility. The collection ID determines
-        the logs returned.
+        requires a numeric tokenId for compatibility. The collection ID
+        determines the logs returned.
       operationId: getNextgenCollectionOnlyLogs
       security: []
       parameters:
@@ -17077,10 +16487,10 @@ paths:
         - NextGen
       summary: List collection tokens
       description: >-
-        Returns tokens with their listing, rarity and owner fields. The next field
-        contains a URL when another page is available. The last_sale sort adds
-        last_sale_value and last_sale_date, and highest_sale adds max_sale_value
-        and max_sale_date. Other sorts omit all four sale fields.
+        Returns tokens with their listing, rarity and owner fields. The next
+        field contains a URL when another page is available. The last_sale sort
+        adds last_sale_value and last_sale_date, and highest_sale adds
+        max_sale_value and max_sale_date. Other sorts omit all four sale fields.
       operationId: getNextgenCollectionTokens
       security: []
       parameters:
@@ -17134,7 +16544,9 @@ paths:
         - name: sort_direction
           in: query
           required: false
-          description: Sort direction, matched case-insensitively. Random sorting ignores it.
+          description: >-
+            Sort direction, matched case-insensitively. Random sorting ignores
+            it.
           schema:
             type: string
             enum:
@@ -17159,8 +16571,8 @@ paths:
           in: query
           required: false
           description: >-
-            Pass true for listed tokens or false for unlisted tokens. Omit for all
-            tokens.
+            Pass true for listed tokens or false for unlisted tokens. Omit for
+            all tokens.
           schema:
             type: boolean
       responses:
@@ -17245,8 +16657,9 @@ paths:
         - NextGen
       summary: List collection traits and value counts
       description: >-
-        Returns traits and their values as an array, ordered by descending number
-        of values. A collection with no stored traits returns an empty array.
+        Returns traits and their values as an array, ordered by descending
+        number of values. A collection with no stored traits returns an empty
+        array.
       operationId: getNextgenCollectionTraits
       security: []
       parameters:
@@ -17279,8 +16692,8 @@ paths:
       summary: List complete collection trait sets
       description: >-
         Returns accounts that own every known value for every requested trait.
-        Each row has an empty token_values array and can include legacy top-level
-        trait counts alongside the trait_sets map.
+        Each row has an empty token_values array and can include legacy
+        top-level trait counts alongside the trait_sets map.
       operationId: getNextgenCollectionUltimateTraitSet
       security: []
       parameters:
@@ -17338,8 +16751,8 @@ paths:
       summary: Get the featured NextGen collection
       description: >-
         Prefers a current mint window, then the earliest upcoming mint, with
-        random selection among ties. If there are no collections, returns an empty
-        page with page zero.
+        random selection among ties. If there are no collections, returns an
+        empty page with page zero.
       operationId: getNextgenFeaturedCollection
       security: []
       responses:
@@ -17363,8 +16776,8 @@ paths:
         - NextGen
       summary: Get allowlist Merkle tree
       description: >-
-        Returns the stored phase with its parsed tree and nullable burn collection
-        fields. An unknown root returns JSON null.
+        Returns the stored phase with its parsed tree and nullable burn
+        collection fields. An unknown root returns JSON null.
       operationId: getNextgenMerkleRoot
       security: []
       parameters:
@@ -17424,8 +16837,8 @@ paths:
         - NextGen
       summary: List NextGen token TDH
       description: >-
-        Returns token TDH records ordered by token ID. Results can be filtered by
-        consolidation keys, token IDs, or both.
+        Returns token TDH records ordered by token ID. Results can be filtered
+        by consolidation keys, token IDs, or both.
       operationId: getNextgenTokenTdh
       security: []
       parameters:
@@ -17470,8 +16883,8 @@ paths:
         - NextGen
       summary: Get a NextGen token
       description: >-
-        Returns the stored token, its parsed JSON metadata fields, and the joined
-        rarity and listing fields.
+        Returns the stored token, its parsed JSON metadata fields, and the
+        joined rarity and listing fields.
       operationId: getNextgenToken
       security: []
       parameters:
@@ -17509,9 +16922,9 @@ paths:
         - NextGen
       summary: List NextGen token traits
       description: >-
-        Returns stored traits and their scores as an array, ordered by trait name
-        with mint-type traits first. A token without traits returns an empty
-        array.
+        Returns stored traits and their scores as an array, ordered by trait
+        name with mint-type traits first. A token without traits returns an
+        empty array.
       operationId: getNextgenTokenTraits
       security: []
       parameters:
@@ -17526,6 +16939,806 @@ paths:
                 items:
                   $ref: "#/components/schemas/ApiNextgenTokenTrait"
         "400": *ref_2
+  /nft-link:
+    get:
+      tags:
+        - NFT Link
+      summary: Get marketplace data about NFT link
+      operationId: getNftLinkData
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftLinkResponse"
+  /market-depth/{contract}/{token_id}:
+    get:
+      tags:
+        - NFT Markets
+      summary: Read timestamped OpenSea order depth for a token
+      description: >-
+        Full quoted price levels and paginated individual orders from completed
+        collection snapshots. Currencies remain separate. Quantities are
+        advertised, may share inventory or funding, and are not a guarantee of
+        execution. Collection bids are scoped to their OpenSea collection;
+        uncertain criteria are exposed separately from price levels. An
+        interrupted refresh never replaces the completed book.
+      operationId: getNftMarketDepth
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/market-depth/market-depth.handlers"
+          name: handleGetNftMarketDepth
+      parameters:
+        - name: contract
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^0x[0-9a-fA-F]{40}$
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiMarketDepth"
+        "400":
+          description: Invalid query or expired snapshot cursor
+        "404":
+          description: Unsupported collection or unknown token
+  /nft-activity:
+    get:
+      tags:
+        - NFT Markets
+      summary: Read on-chain transactions and recorded marketplace actions
+      description: >-
+        Chronological merged feed. Canonical on-chain transfers provide sales,
+        mints and burns; matching marketplace sales are deduplicated.
+        Marketplace activity begins when capture starts and combines provider
+        event history, best-effort live streaming and explicitly labelled
+        observed status changes. It is not a guarantee of every historical
+        off-chain action.
+      operationId: getNftMarketActivity
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/market-depth/market-depth.handlers"
+          name: handleGetNftMarketActivity
+      parameters:
+        - name: contract
+          in: query
+          required: false
+          description: Comma-separated supported contract addresses.
+          schema:
+            type: string
+            maxLength: 1500
+        - name: token_id
+          in: query
+          required: false
+          description: >-
+            Filter by exact token ID. Requires one contract; includes collection
+            actions scoped to that token's collection.
+          schema:
+            type: string
+            pattern: ^[0-9]{1,78}$
+        - name: wallet
+          in: query
+          required: false
+          description: Comma-separated wallet addresses or ENS names.
+          schema:
+            type: string
+            maxLength: 2000
+        - name: filter
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - all
+              - sales
+              - purchases
+              - mints
+              - airdrops
+              - transfers
+              - burns
+              - listings
+              - offers
+              - cancellations
+              - expirations
+              - invalidations
+              - revalidations
+            default: all
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNftActivityPage"
+        "400":
+          description: Invalid query or expired snapshot cursor
+        "404":
+          description: Unsupported collection or unknown token
+  /nft-owners:
+    get:
+      tags:
+        - NFT Owners
+      summary: Get NFT owners
+      operationId: getNftOwners
+      parameters:
+        - name: page_size
+          in: query
+          description: Default is 50
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 100
+        - name: page
+          in: query
+          description: Default is 1
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+        - name: sort_direction
+          in: query
+          description: Default is DESC
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+        - name: contract
+          in: query
+          description: Filter by contract address
+          required: false
+          schema:
+            type: string
+        - name: token_id
+          in: query
+          description: Filter by token ID
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftOwnerPage"
+  /nft-owners/consolidation/{consolidation_key}:
+    get:
+      tags:
+        - NFT Owners
+      summary: Get NFT owners by consolidation key
+      operationId: getNftOwnersByConsolidationKey
+      parameters:
+        - name: consolidation_key
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page_size
+          in: query
+          description: Default is 50
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 100
+        - name: page
+          in: query
+          description: Default is 1
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+        - name: sort_direction
+          in: query
+          description: Default is DESC
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+        - name: contract
+          in: query
+          description: Filter by contract address
+          required: false
+          schema:
+            type: string
+        - name: token_id
+          in: query
+          description: Filter by token ID
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ApiNftOwnerPage"
+  /nft_history/{contract}/{nft_id}:
+    get:
+      tags:
+        - NFTs
+      summary: Get NFT metadata history
+      description: >-
+        Public read of a token's indexed metadata history, newest block first.
+        New indexing and history repairs can change page boundaries between
+        requests.
+      operationId: getNftHistory
+      security: []
+      parameters:
+        - name: contract
+          in: path
+          description: Ethereum collection contract address
+          required: true
+          schema:
+            type: string
+        - name: nft_id
+          in: path
+          description: Token ID within the collection
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: page
+          in: query
+          description: >-
+            One-based page number. Missing or invalid values select the first
+            page. Values above the maximum are capped.
+          required: false
+          schema:
+            type: integer
+            format: int64
+            default: 1
+            minimum: 1
+            maximum: 1000000
+        - name: page_size
+          in: query
+          description: >-
+            Number of entries per page. Missing or invalid values select 50.
+            Integer values are clamped to the supported range.
+          required: false
+          schema:
+            type: integer
+            format: int64
+            default: 50
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: >-
+            A page of metadata history. A collection or token with no indexed
+            history returns an empty page with a zero count.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNftHistoryPage"
+        "429":
+          description: Global API request rate limit exceeded before route execution.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+  /nfts:
+    get:
+      tags:
+        - NFTs
+      summary: Get NFTs
+      operationId: getNfts
+      parameters:
+        - name: page_size
+          in: query
+          description: Default is 50
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 101
+        - name: page
+          in: query
+          description: Default is 1
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+        - name: sort_direction
+          in: query
+          description: Default is DESC
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+        - name: id
+          in: query
+          description: Filter by NFT ID
+          required: false
+          schema:
+            type: string
+        - name: contract
+          in: query
+          description: Filter by NFT ID
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiNftsPage"
+  /nfts/gradients:
+    get:
+      tags:
+        - NFTs
+      summary: Get 6529 Gradients
+      description: >-
+        Returns a page of 6529 Gradient NFTs with ownership and TDH data.
+        Production requests can be made without a bearer token. Staging uses the
+        shared environment access gate.
+      operationId: getGradients
+      security: []
+      parameters:
+        - name: id
+          in: query
+          description: A token ID or a comma-separated list of token IDs.
+          schema:
+            type: string
+          example: 0,1
+        - name: page_size
+          in: query
+          description: >-
+            Number of items per page. Missing or non-integer values use 101.
+            Integers are clamped to the range 1 to 101.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 101
+            default: 101
+        - name: page
+          in: query
+          description: One-based page number. Values above 1000000 are capped.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000000
+            default: 1
+        - name: sort
+          in: query
+          description: Sort by token ID or TDH. Unrecognized values use id.
+          schema:
+            type: string
+            enum:
+              - id
+              - tdh
+            default: id
+        - name: sort_direction
+          in: query
+          description: >-
+            ASC or DESC. Existing clients can use any letter case, including
+            mixed case. Unrecognized values use ASC.
+          schema:
+            type: string
+            default: ASC
+          example: dEsC
+      responses:
+        "200":
+          description: A page of Gradients. No matching tokens yields an empty data array.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiGradientsPage"
+              example:
+                count: 0
+                page: 1
+                next: null
+                data: []
+        "400":
+          description: Invalid query parameters, such as a repeated or nested id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /nfts/{contract}/media:
+    get:
+      tags:
+        - NFTs
+      summary: Get NFT Media by Contract
+      operationId: getNftMediaByContract
+      parameters:
+        - name: contract
+          in: path
+          description: The NFT contract address to filter the media by
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful operation, returns an array of NFT media
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiNftMedia"
+  /nfts_search:
+    get:
+      tags:
+        - NFTs
+      summary: Search NFTs by name or token ID
+      description: >-
+        Returns ranked matches from The Memes, Gradients, Meme Lab, and NextGen.
+        Exact ID and name matches rank first, followed by normalized exact
+        names, normalized phrase matches, and other matches. Text searches break
+        ties by shorter normalized names. Remaining ties are broken by contract
+        address and token ID in ascending order.
+      operationId: searchNfts
+      security: []
+      parameters:
+        - name: search
+          in: query
+          description: >-
+            NFT name or token ID as a single string. NextGen also accepts a
+            shortened token ID. Text searches tolerate punctuation and word
+            order. Missing or blank searches and nonnumeric searches with fewer
+            than three normalized characters return an empty array.
+          required: false
+          schema:
+            type: string
+          example: Seize
+        - name: page_size
+          in: query
+          description: >-
+            Maximum number of ranked matches to return. The server clamps
+            integers to 1–50 and defaults to 50 if absent or invalid.
+          required: false
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Ranked NFT matches
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  $ref: "#/components/schemas/ApiNftSearchResult"
+        "304":
+          description: The response is unchanged for the supplied If-None-Match header.
+        "400":
+          description: The search parameter must be a single value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /notifications:
+    get:
+      tags:
+        - Notifications
+      summary: Get notifications for authenticated user.
+      deprecated: true
+      description: Deprecated. Use GET /v2/notifications instead.
+      operationId: getNotifications
+      parameters:
+        - name: limit
+          in: query
+          description: Default is 10
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 101
+        - name: id_less_than
+          in: query
+          description: Used to find older notifications
+          required: false
+          schema:
+            type: number
+            format: int64
+        - name: cause
+          in: query
+          description: Comma-separated list of notification causes to include
+          required: false
+          schema:
+            type: string
+        - name: cause_exclude
+          in: query
+          description: Comma-separated list of notification causes to exclude
+          required: false
+          schema:
+            type: string
+        - name: unread_only
+          in: query
+          description: Only return unread notifications
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNotificationsResponse"
+  /notifications/read:
+    post:
+      tags:
+        - Notifications
+      summary: Mark all notifications as read
+      operationId: markAllNotificationsAsRead
+      responses:
+        "200":
+          description: successful operation
+  /notifications/{id}/read:
+    post:
+      tags:
+        - Notifications
+      summary: Mark notification as read
+      operationId: markNotificationAsRead
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Notification ID
+      responses:
+        "201":
+          description: successful operation
+  /notifications/wave/{wave_id}/read:
+    post:
+      tags:
+        - Notifications
+      summary: Mark wave notifications as read
+      operationId: markWaveNotificationsAsRead
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiMarkWaveReadRequest"
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiMarkWaveReadResponse"
+  /notifications/wave-subscription/{wave_id}:
+    get:
+      tags:
+        - Notifications
+      summary: Get wave subscription
+      operationId: getWaveSubscription
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+    post:
+      tags:
+        - Notifications
+      summary: Subscribe to wave notifications
+      operationId: subscribeToWaveNotifications
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiUpdateWaveNotificationPreferencesRequest"
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+    delete:
+      tags:
+        - Notifications
+      summary: Unsubscribe from wave notifications
+      operationId: unsubscribeFromWaveNotifications
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+  /v2/notifications:
+    get:
+      tags:
+        - NotificationsV2
+      summary: Get V2 notifications for authenticated user.
+      operationId: getNotificationsV2
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications-v2.handlers"
+          name: handleGetNotificationsV2
+      parameters:
+        - name: include_competitions
+          in: query
+          description: >-
+            Opt in to native competition lifecycle notifications and their
+            unread count. Defaults to false to preserve existing clients.
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: Default is 10
+          required: false
+          schema:
+            type: number
+            format: int64
+            minimum: 1
+            maximum: 100
+        - name: id_less_than
+          in: query
+          description: Used to find older notifications
+          required: false
+          schema:
+            type: number
+            format: int64
+        - name: cause
+          in: query
+          description: Comma-separated list of notification causes to include
+          required: false
+          schema:
+            type: string
+        - name: cause_exclude
+          in: query
+          description: Comma-separated list of notification causes to exclude
+          required: false
+          schema:
+            type: string
+        - name: unread_only
+          in: query
+          description: Only return unread notifications
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNotificationsResponseV2"
+  /v2/notifications/unread-count:
+    get:
+      tags:
+        - NotificationsV2
+      summary: Get the authenticated user's unread notification count.
+      description: >-
+        Returns only the unread count that GET /v2/notifications reports as
+        unread_count, with the same authentication and capability filter,
+        without loading any notification.
+      operationId: getNotificationsUnreadCountV2
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications-v2.handlers"
+          name: handleGetNotificationsUnreadCountV2
+      parameters:
+        - name: include_competitions
+          in: query
+          description: >-
+            Count native competition lifecycle notifications too. Defaults to
+            false, matching GET /v2/notifications.
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNotificationsUnreadCountV2"
   /og-metadata/profiles/{identity}:
     get:
       tags:
@@ -19720,6 +19933,84 @@ paths:
                 $ref: "#/components/schemas/ApiRepContributorsPage"
         "404":
           description: Profile not found
+  /rep/categories:
+    get:
+      tags:
+        - ProfileREP
+      summary: Search REP categories
+      operationId: searchRepCategories
+      security: []
+      parameters:
+        - name: param
+          in: query
+          required: false
+          description: >-
+            Case-insensitive search text. The response is an empty array when
+            this parameter is omitted or is outside 3 to 100 characters after
+            trimming.
+          schema:
+            type: string
+          example: art
+      responses:
+        "200":
+          description: Up to 10 matching allowed category names, shortest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 10
+                items:
+                  type: string
+  /rep/categories/availability:
+    get:
+      tags:
+        - ProfileREP
+      summary: Check REP category availability
+      description: Check whether an exact category name is allowed for REP.
+      operationId: checkRepCategoryAvailability
+      security: []
+      parameters:
+        - name: param
+          in: query
+          required: true
+          description: Category name, 3 to 100 characters after trimming.
+          schema:
+            type: string
+          example: Art
+      responses:
+        "200":
+          description: The category is allowed. The response body is true.
+          content:
+            application/json:
+              schema:
+                type: boolean
+                example: true
+        "400":
+          description: The category name is missing, invalid, or disallowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /rep/categories/top:
+    get:
+      tags:
+        - ProfileREP
+      summary: Get top REP categories
+      description: >-
+        Lists up to 12 categories ranked by the absolute value of their net REP.
+        Totals combine profile REP and publicly visible Wave REP.
+      operationId: getTopRepCategories
+      security: []
+      responses:
+        "200":
+          description: Ranked REP categories with rating totals and counts.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 12
+                items:
+                  $ref: "#/components/schemas/ApiGlobalRepCategorySuggestedCategory"
   /rep/categories/{category}/overview:
     get:
       tags:
@@ -21050,6 +21341,149 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiAvailableRatingCredit"
+  /rememes:
+    get:
+      tags:
+        - ReMemes
+      summary: List ReMemes
+      description: >-
+        Returns a paginated list of registered ReMemes. Browse results show one
+        representative per group sharing the same contract, image, Meme
+        references, and token type. Pass both contract and id to look up a
+        specific token, including a replica. If either value is missing or
+        empty, the endpoint returns browse results. An unknown token lookup
+        returns a page with an empty data array.
+      operationId: getRememes
+      security: []
+      parameters:
+        - name: meme_id
+          in: query
+          description: >-
+            Comma-separated list of up to 50 non-negative decimal Meme IDs. Each
+            ID can have up to 15 significant digits. Leading zeros are accepted.
+            Results must reference every ID in the list. Use `1,42` to require
+            Memes #1 and #42. An empty value leaves results unfiltered by Meme.
+          schema:
+            type: string
+            pattern: ^(?:(?:0*[1-9]\d{0,14}|0+)(?:,(?:0*[1-9]\d{0,14}|0+)){0,49})?$
+        - name: contract
+          in: query
+          description: The NFT contract address. Used together with id.
+          schema:
+            type: string
+            maxLength: 50
+            pattern: ^[A-Za-z0-9]*$
+        - name: id
+          in: query
+          description: The NFT token ID as a string. Used together with contract.
+          schema:
+            type: string
+            maxLength: 100
+            pattern: ^[A-Za-z0-9]*$
+        - name: token_type
+          in: query
+          description: Filter by token type, for example ERC721 or ERC1155.
+          schema:
+            type: string
+            maxLength: 50
+            pattern: ^[A-Za-z0-9]*$
+          example: ERC1155
+        - name: sort
+          in: query
+          description: Sort by creation time. Omit for random order.
+          schema:
+            type: string
+            enum:
+              - created_at
+        - name: sort_direction
+          in: query
+          description: Use asc or desc (case-insensitive) with sort.
+          schema:
+            type: string
+            default: desc
+        - name: page
+          in: query
+          description: One-based page number.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000000
+            default: 1
+        - name: page_size
+          in: query
+          description: Number of results per page. Values are clamped to 1–250.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 250
+      responses:
+        "200":
+          description: A page of registered ReMemes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiRememesPage"
+        "400":
+          description: Invalid filter value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /rememes/validate:
+    post:
+      tags:
+        - ReMemes
+      summary: Validate ReMemes before submission
+      description: >-
+        Looks up an Ethereum mainnet contract and its tokens and checks whether
+        the tokens are already registered. Validation is read-only and available
+        without a wallet signature. The signed /rememes/add request checks
+        submission eligibility separately.
+      operationId: validateRememe
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiRememePayload"
+            example:
+              contract: "0x1000000000000000000000000000000000000000"
+              token_ids:
+                - "123"
+              references:
+                - 1
+      responses:
+        "200":
+          description: The contract and all requested tokens passed validation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiValidateRememeResponse"
+        "400":
+          description: >-
+            An invalid request or unavailable contract yields a top-level error.
+            If token validation fails after contract lookup, the response
+            includes contract and per-token results in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiAddRememeBadRequest"
+              examples:
+                invalidContract:
+                  value:
+                    valid: false
+                    error: Invalid Contract
+                alreadyRegistered:
+                  value:
+                    valid: false
+                    contract:
+                      address: "0x1000000000000000000000000000000000000000"
+                    nfts:
+                      - tokenId: "123"
+                        raw:
+                          error: Rememe already exists
   /rememes/add:
     post:
       tags:
@@ -21103,6 +21537,38 @@ paths:
                       - metadataError: >-
                           Error fetching metadata for token_id 124: metadata
                           unavailable
+  /rememes_uploads:
+    get:
+      tags:
+        - ReMemes
+      summary: List ReMemes export links
+      description: Returns a page of published ReMemes dataset exports, newest first.
+      operationId: getRememesUploads
+      security: []
+      parameters:
+        - name: page
+          in: query
+          description: One-based page number.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000000
+            default: 1
+        - name: page_size
+          in: query
+          description: Number of results per page. Values are clamped to 1–250.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 250
+      responses:
+        "200":
+          description: A page of ReMemes export links
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiRememesUploadsPage"
   /royalties/collection/{collection_type}:
     get:
       tags:
@@ -22081,6 +22547,32 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiIncomingIdentitySubscriptionsPage"
+  /recent_tdh_history/{consolidation_key}:
+    get:
+      tags:
+        - TDH
+      summary: Get recent TDH history for a consolidation
+      description: >-
+        Returns the retained snapshots for the supplied consolidation key,
+        ordered by snapshot date descending and then block number descending.
+        The response is unpaginated. Days without a stored snapshot are omitted.
+      operationId: getRecentTdhHistory
+      parameters:
+        - name: consolidation_key
+          in: path
+          description: The consolidation_key returned for an identity.
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Recent snapshots, or an empty array if no history matches the key.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiRecentTdhHistoryItem"
   /tdh/consolidated_metrics:
     get:
       tags:
@@ -22172,6 +22664,42 @@ paths:
                 format: binary
         "400":
           description: Unsupported sort field or TDH view
+  /tdh_global_history:
+    get:
+      tags:
+        - TDH
+      summary: Get network-wide TDH history
+      description: Returns daily network TDH snapshots ordered by date, newest first.
+      operationId: getGlobalTdhHistory
+      security: []
+      parameters:
+        - name: page_size
+          in: query
+          description: >-
+            Rows per page. Defaults to 250 when omitted or invalid. Integer
+            values outside the supported range are clamped to 1 through 250.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 250
+        - name: page
+          in: query
+          description: >-
+            One-based page number. Omitted, invalid, or non-positive values use
+            the first page. Integer values above 1000000 are clamped to 1000000.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000000
+            default: 1
+      responses:
+        "200":
+          description: A page of daily TDH snapshots
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiGlobalTdhHistoryPage"
   /tdh/rules:
     get:
       tags:
@@ -22229,6 +22757,87 @@ paths:
                 $ref: "#/components/schemas/ApiConsolidatedTdh"
         "404":
           description: Consolidated TDH not found
+  /tdh/nft/{contract}/{nft_id}:
+    get:
+      tags:
+        - TDH
+      summary: List collectors and TDH for an NFT
+      operationId: getNftTdh
+      security: []
+      description: >-
+        Returns consolidated collectors for the requested token, with per-token
+        TDH, collector totals across TDH-eligible collections, and profile
+        details where available. A token with no matching collectors returns an
+        empty page.
+      parameters:
+        - name: contract
+          in: path
+          required: true
+          description: NFT contract address, matched case-insensitively.
+          schema:
+            type: string
+        - name: nft_id
+          in: path
+          required: true
+          description: Token ID within the contract.
+          schema:
+            type: integer
+            format: int64
+        - name: page
+          in: query
+          description: >-
+            One-based page number. Values below 1 or invalid integers use 1.
+            Values above 1000000 are clamped to 1000000.
+          schema:
+            type: integer
+            default: 1
+        - name: page_size
+          in: query
+          description: >-
+            Number of collectors per page. Integer values are clamped to 1
+            through 2000. Invalid integers use the default of 50.
+          schema:
+            type: integer
+            default: 50
+        - name: sort
+          in: query
+          description: >-
+            Sort field. Supported values are balance, boosted_tdh, tdh__raw,
+            total_balance, total_boosted_tdh, and total_tdh__raw. Names are
+            case-insensitive. Unrecognized values use balance. Ties are sorted
+            by the token's boosted_tdh in the same direction.
+          schema:
+            type: string
+            default: balance
+        - name: sort_direction
+          in: query
+          description: ASC or DESC, case-insensitive. Unrecognized values use DESC.
+          schema:
+            type: string
+            default: DESC
+        - name: search
+          in: query
+          description: >-
+            Up to 50 comma-separated terms. Matches any term as a substring of
+            the profile handle, consolidation display name, or consolidation key
+            from the token's TDH record.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            Collector page with a next-page URL, or null in next on the last
+            page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiNftTdhPage"
+        "400":
+          description: Search contains more than 50 comma-separated terms.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /tdh-editions/wallet/{wallet}:
     get:
       tags:
@@ -22512,6 +23121,81 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiTransactionPage"
+  /transactions_memelab:
+    get:
+      tags:
+        - Transactions
+      summary: Get Meme Lab transactions
+      description: Returns Meme Lab card transactions in descending transaction date order.
+      operationId: getMemeLabTransactions
+      security: []
+      parameters:
+        - name: wallet
+          in: query
+          description: >-
+            Filter by comma-separated wallet addresses or ENS names in a single
+            query value. Sales and burns match the sender, purchases match the
+            recipient, and other queries match either address.
+          schema:
+            type: string
+        - name: id
+          in: query
+          description: >-
+            Filter by comma-separated Meme Lab token IDs in a single query
+            value.
+          schema:
+            type: string
+        - name: filter
+          in: query
+          description: Filter by transaction type. Unrecognized values are ignored.
+          schema:
+            type: string
+            enum:
+              - sales
+              - purchases
+              - transfers
+              - airdrops
+              - mints
+              - burns
+        - name: page
+          in: query
+          description: >-
+            The page number starts at 1. Invalid or non-positive values use the
+            default, and values above 1000000 are capped at 1000000.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 1000000
+            default: 1
+        - name: page_size
+          in: query
+          description: >-
+            Invalid values use the default. Integers outside the range are
+            clamped to 1 through 50.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 50
+            default: 50
+      responses:
+        "200":
+          description: >-
+            Page of matching transactions. Count is the total number of matches
+            and next is the next page URL or null on the last page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTransactionPage"
+        "400":
+          description: >-
+            Each wallet or id parameter must be a single query value. Use
+            commas to pass multiple wallets or card IDs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /waves/{id}/rep/rating:
     post:
       tags:
@@ -26981,27 +27665,27 @@ components:
       properties:
         id:
           type: string
-        asset_id: &ref_0
+        asset_id: &ref_3
           type: string
-        role: &ref_1
+        role: &ref_4
           type: string
-        label: &ref_2
+        label: &ref_5
           type: string
-        description: &ref_3
+        description: &ref_6
           type: string
-        intended_visibility: &ref_4
+        intended_visibility: &ref_7
           type: string
-        source_of_asset: &ref_5
+        source_of_asset: &ref_8
           type: string
-        source_credit: &ref_6
+        source_credit: &ref_9
           type: string
-        derived_from_asset_ids: &ref_7
+        derived_from_asset_ids: &ref_10
           type: array
           items:
             type: string
-        deposit_note: &ref_8
+        deposit_note: &ref_11
           type: string
-        intended_terms: &ref_9
+        intended_terms: &ref_12
           $ref: "#/components/schemas/ApiArtworkDocumentationAssetTerms"
         manifest:
           $ref: "#/components/schemas/ApiArtworkDocumentationAsset"
@@ -27022,16 +27706,16 @@ components:
     ApiArtworkDocumentationAssetLinkRequest:
       type: object
       properties:
-        asset_id: *ref_0
-        role: *ref_1
-        label: *ref_2
-        description: *ref_3
-        intended_visibility: *ref_4
-        source_of_asset: *ref_5
-        source_credit: *ref_6
-        derived_from_asset_ids: *ref_7
-        deposit_note: *ref_8
-        intended_terms: *ref_9
+        asset_id: *ref_3
+        role: *ref_4
+        label: *ref_5
+        description: *ref_6
+        intended_visibility: *ref_7
+        source_of_asset: *ref_8
+        source_credit: *ref_9
+        derived_from_asset_ids: *ref_10
+        deposit_note: *ref_11
+        intended_terms: *ref_12
       required:
         - asset_id
         - role
@@ -27113,7 +27797,7 @@ components:
           type: array
           items:
             type: string
-            enum: &ref_11
+            enum: &ref_14
               - identity
               - artwork
               - files
@@ -27126,7 +27810,7 @@ components:
           type: array
           items:
             type: string
-            enum: &ref_10
+            enum: &ref_13
               - curatorial
               - technical
               - rights
@@ -27825,7 +28509,7 @@ components:
           type: array
           items:
             type: string
-            enum: *ref_10
+            enum: *ref_13
         modules:
           type: array
           items:
@@ -27873,7 +28557,7 @@ components:
       properties:
         id:
           type: string
-          enum: *ref_11
+          enum: *ref_14
         version:
           type: integer
           format: int64
@@ -27975,7 +28659,7 @@ components:
           type: string
         lane:
           type: string
-          enum: *ref_10
+          enum: *ref_13
         review_version:
           type: integer
           format: int64
@@ -32398,13 +33082,13 @@ components:
         - idempotency_key
         - config_version
       properties:
-        idempotency_key: &ref_12
+        idempotency_key: &ref_15
           type: string
           format: uuid
           description: >-
             Stable client-generated command identity. Reuse for identical
             retries only.
-        config_version: &ref_13
+        config_version: &ref_16
           type: integer
           format: int64
           minimum: 1
@@ -32917,6 +33601,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiCompetitionEntryContext"
+    ApiCompetitionEntryEditError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          description: >-
+            Why the edit was refused, for example
+            COMPETITION_ENTRY_EDIT_WINDOW_CLOSED. The codes are listed on
+            updateCompetitionEntryContentV3.
     ApiCompetitionEntryPage:
       type: object
       additionalProperties: false
@@ -34516,8 +35214,8 @@ components:
         - config_version
         - drop
       properties:
-        idempotency_key: *ref_12
-        config_version: *ref_13
+        idempotency_key: *ref_15
+        config_version: *ref_16
         drop:
           $ref: "#/components/schemas/ApiCreateDropRequest"
         signature:
@@ -34529,7 +35227,7 @@ components:
         - idempotency_key
         - config
       properties:
-        idempotency_key: *ref_12
+        idempotency_key: *ref_15
         config:
           $ref: "#/components/schemas/ApiCompetitionDraftInput"
     ApiCreateConnectionShareRequest:
@@ -35454,7 +36152,7 @@ components:
         - chat
         - admin_group
       properties:
-        idempotency_key: *ref_12
+        idempotency_key: *ref_15
         name:
           type: string
           minLength: 1
@@ -39591,6 +40289,127 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiGlobalRepCategoryWave"
+    ApiGlobalTdhHistory:
+      type: object
+      required:
+        - date
+        - block
+        - created_tdh
+        - destroyed_tdh
+        - net_tdh
+        - created_boosted_tdh
+        - destroyed_boosted_tdh
+        - net_boosted_tdh
+        - created_tdh__raw
+        - destroyed_tdh__raw
+        - net_tdh__raw
+        - created_balance
+        - destroyed_balance
+        - net_balance
+        - memes_balance
+        - gradients_balance
+        - nextgen_balance
+        - total_boosted_tdh
+        - total_tdh
+        - total_tdh__raw
+        - gradients_boosted_tdh
+        - gradients_tdh
+        - gradients_tdh__raw
+        - memes_boosted_tdh
+        - memes_tdh
+        - memes_tdh__raw
+        - total_consolidated_wallets
+        - total_wallets
+      properties:
+        date:
+          type: string
+          format: date
+          description: UTC snapshot date in YYYY-MM-DD format.
+          example: "2026-01-01"
+        block:
+          type: integer
+          description: Ethereum block number used for the snapshot.
+        created_tdh:
+          type: integer
+          format: int64
+        destroyed_tdh:
+          type: integer
+          format: int64
+        net_tdh:
+          type: integer
+          format: int64
+        created_boosted_tdh:
+          type: integer
+          format: int64
+        destroyed_boosted_tdh:
+          type: integer
+          format: int64
+        net_boosted_tdh:
+          type: integer
+          format: int64
+        created_tdh__raw:
+          type: integer
+          format: int64
+        destroyed_tdh__raw:
+          type: integer
+          format: int64
+        net_tdh__raw:
+          type: integer
+          format: int64
+        created_balance:
+          type: integer
+        destroyed_balance:
+          type: integer
+        net_balance:
+          type: integer
+        memes_balance:
+          type: integer
+        gradients_balance:
+          type: integer
+        nextgen_balance:
+          type: integer
+        total_boosted_tdh:
+          type: integer
+          format: int64
+        total_tdh:
+          type: integer
+          format: int64
+        total_tdh__raw:
+          type: integer
+          format: int64
+        gradients_boosted_tdh:
+          type: integer
+          format: int64
+        gradients_tdh:
+          type: integer
+          format: int64
+        gradients_tdh__raw:
+          type: integer
+          format: int64
+        memes_boosted_tdh:
+          type: integer
+          format: int64
+        memes_tdh:
+          type: integer
+          format: int64
+        memes_tdh__raw:
+          type: integer
+          format: int64
+        total_consolidated_wallets:
+          type: integer
+        total_wallets:
+          type: integer
+    ApiGlobalTdhHistoryPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiGlobalTdhHistory"
     ApiGradient:
       type: object
       required:
@@ -40580,11 +41399,11 @@ components:
           maxLength: 150
         order:
           $ref: "#/components/schemas/ApiMarketIdentity"
-        quantity: &ref_14
+        quantity: &ref_17
           type: string
           pattern: ^[1-9][0-9]{0,77}$
           maxLength: 78
-        amount_wei: *ref_14
+        amount_wei: *ref_17
         allocations:
           type: array
           minItems: 1
@@ -40617,11 +41436,11 @@ components:
           maxLength: 150
         order:
           $ref: "#/components/schemas/ApiMarketIdentity"
-        quantity: &ref_15
+        quantity: &ref_18
           type: string
           pattern: ^[1-9][0-9]{0,77}$
           maxLength: 78
-        amount_wei: *ref_15
+        amount_wei: *ref_18
         allocations:
           type: array
           minItems: 1
@@ -40638,12 +41457,12 @@ components:
       type: object
       additionalProperties: false
       properties:
-        start_time: &ref_16
+        start_time: &ref_19
           type: string
           pattern: ^(0|[1-9][0-9]{0,77})$
           maxLength: 78
-        end_time: *ref_16
-        salt: *ref_16
+        end_time: *ref_19
+        salt: *ref_19
       required:
         - start_time
         - end_time
@@ -40908,13 +41727,13 @@ components:
         transaction_hash:
           type: string
           pattern: ^0x[0-9a-fA-F]{64}$
-        block_number: &ref_17
+        block_number: &ref_20
           type: integer
           format: int64
         block_hash:
           type: string
           pattern: ^0x[0-9a-fA-F]{64}$
-        safe_block_number: *ref_17
+        safe_block_number: *ref_20
       required:
         - outcome
         - items
@@ -44310,8 +45129,8 @@ components:
     ApiNextgenCollectionToken:
       type: object
       description: >-
-        A collection-list token with owner fields and any sale fields selected by
-        the sort.
+        A collection-list token with owner fields and any sale fields selected
+        by the sort.
       required:
         - id
         - normalised_handle
@@ -44326,8 +45145,8 @@ components:
         id:
           type: integer
           description: >-
-            Token ID from the selected rows. The listing join can leave this field
-            null.
+            Token ID from the selected rows. The listing join can leave this
+            field null.
           format: int64
           nullable: true
         normalised_handle:
@@ -44349,17 +45168,21 @@ components:
           nullable: true
         last_sale_value:
           type: number
-          description: Present for last_sale sort. Null when there is no corresponding sale.
+          description: >-
+            Present for last_sale sort. Null when there is no corresponding
+            sale.
           nullable: true
         last_sale_date:
           type: string
           description: >-
-            ISO 8601 sale timestamp. Present for last_sale sort and null when there
-            is no corresponding sale.
+            ISO 8601 sale timestamp. Present for last_sale sort and null when
+            there is no corresponding sale.
           nullable: true
         max_sale_value:
           type: number
-          description: Present for highest_sale sort. Null when there is no corresponding sale.
+          description: >-
+            Present for highest_sale sort. Null when there is no corresponding
+            sale.
           nullable: true
         max_sale_date:
           type: string
@@ -44455,8 +45278,8 @@ components:
     ApiNextgenMerkleRoot:
       type: object
       description: >-
-        Stored phase and parsed Merkle tree, or null when the root is unknown. The
-        burn collection fields can be null.
+        Stored phase and parsed Merkle tree, or null when the root is unknown.
+        The burn collection fields can be null.
       nullable: true
       additionalProperties: false
       required:
@@ -44688,8 +45511,8 @@ components:
     ApiNextgenTokenData:
       type: object
       description: >-
-        Stored token data joined to rarity scores and listings. Fields from a left
-        join can be null.
+        Stored token data joined to rarity scores and listings. Fields from a
+        left join can be null.
       required:
         - created_at
         - updated_at
@@ -45379,6 +46202,87 @@ components:
           type: array
           items:
             type: string
+    ApiNftHistoryChange:
+      type: object
+      required:
+        - key
+      properties:
+        key:
+          type: string
+          description: Metadata field or trait that changed.
+        from:
+          description: >-
+            Previous metadata value. May be any JSON value, including null.
+            Legacy entries may omit this field.
+        to:
+          description: >-
+            New metadata value. May be any JSON value, including null.
+            Legacy entries may omit this field.
+    ApiNftHistoryDescription:
+      type: object
+      required:
+        - event
+        - changes
+      properties:
+        event:
+          type: string
+          enum:
+            - Initialized
+            - Mint
+            - Edit
+        changes:
+          type: array
+          description: Metadata differences. Empty for mint and initialization entries.
+          items:
+            $ref: "#/components/schemas/ApiNftHistoryChange"
+    ApiNftHistoryEntry:
+      type: object
+      required:
+        - nft_id
+        - contract
+        - uri
+        - created_at
+        - transaction_date
+        - transaction_hash
+        - block
+        - description
+      properties:
+        nft_id:
+          type: integer
+        contract:
+          type: string
+        uri:
+          type: string
+          description: Token metadata URI recorded by the event.
+        created_at:
+          type: string
+          format: date-time
+          description: History row creation timestamp.
+        transaction_date:
+          type: string
+          format: date-time
+          description: On-chain transaction timestamp.
+        transaction_hash:
+          type: string
+        block:
+          type: integer
+        description:
+          $ref: "#/components/schemas/ApiNftHistoryDescription"
+    ApiNftHistoryPage:
+      type: object
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      required:
+        - data
+      description: >-
+        Each page includes the total count of matching entries, the one-based
+        page number, and the next-page URL or null when no further page is
+        available.
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiNftHistoryEntry"
     ApiNftLinkData:
       type: object
       required:
@@ -45554,6 +46458,38 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiNftOwner"
+    ApiNftSearchResult:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - contract
+        - icon_url
+        - thumbnail_url
+        - image_url
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: >-
+            The full token ID, including for NextGen matches found by shortened
+            ID.
+        name:
+          type: string
+          nullable: true
+        contract:
+          type: string
+          description: Lowercase contract address.
+        icon_url:
+          type: string
+          nullable: true
+        thumbnail_url:
+          type: string
+          nullable: true
+        image_url:
+          type: string
+          nullable: true
     ApiNftsPage:
       type: object
       required:
@@ -45565,6 +46501,110 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiNft"
+    ApiNftTdhCollector:
+      type: object
+      required:
+        - token_id
+        - contract
+        - balance
+        - consolidation_key
+        - tdh
+        - boost
+        - boosted_tdh
+        - tdh__raw
+        - tdh_rank
+        - handle
+        - pfp_url
+        - rep_score
+        - cic_score
+        - primary_wallet
+        - xtdh
+        - consolidation_display
+        - total_balance
+        - total_tdh
+        - total_tdh__raw
+        - total_boosted_tdh
+        - level
+      properties:
+        token_id:
+          type: integer
+          format: int64
+        contract:
+          type: string
+        balance:
+          type: integer
+          description: Editions held for this token.
+        consolidation_key:
+          type: string
+        tdh:
+          type: integer
+          nullable: true
+        boost:
+          type: number
+          format: double
+          nullable: true
+        boosted_tdh:
+          type: integer
+          nullable: true
+        tdh__raw:
+          type: integer
+          nullable: true
+          description: Unweighted TDH for this token.
+        tdh_rank:
+          type: integer
+          nullable: true
+          description: TDH rank for this token from the snapshot.
+        handle:
+          type: string
+          nullable: true
+        pfp_url:
+          type: string
+          nullable: true
+        rep_score:
+          type: integer
+          format: int64
+          nullable: true
+        cic_score:
+          type: integer
+          format: int64
+          nullable: true
+        primary_wallet:
+          type: string
+          nullable: true
+        xtdh:
+          type: number
+          format: double
+          nullable: true
+        consolidation_display:
+          type: string
+          nullable: true
+        total_balance:
+          type: integer
+          nullable: true
+          description: Balance across TDH-eligible collections.
+        total_tdh:
+          type: integer
+          nullable: true
+        total_tdh__raw:
+          type: integer
+          nullable: true
+          description: Unweighted TDH across TDH-eligible collections.
+        total_boosted_tdh:
+          type: integer
+          nullable: true
+        level:
+          type: integer
+    ApiNftTdhPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiNftTdhCollector"
     ApiNonceResponse:
       type: object
       required:
@@ -48204,6 +49244,93 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiRatingWithProfileInfoAndLevel"
+    ApiRecentTdhHistoryItem:
+      type: object
+      additionalProperties: false
+      required:
+        - date
+        - block
+        - consolidation_key
+        - consolidation_display
+        - wallets
+        - boosted_tdh
+        - tdh
+        - tdh__raw
+        - created_tdh
+        - destroyed_tdh
+        - net_tdh
+        - created_boosted_tdh
+        - destroyed_boosted_tdh
+        - net_boosted_tdh
+        - created_tdh__raw
+        - destroyed_tdh__raw
+        - net_tdh__raw
+        - created_balance
+        - destroyed_balance
+        - net_balance
+      properties:
+        date:
+          type: string
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+          description: Snapshot calendar date in YYYY-MM-DD form.
+        block:
+          type: integer
+          format: int32
+          description: Ethereum block number used for the snapshot.
+        consolidation_key:
+          type: string
+        consolidation_display:
+          type: string
+        wallets:
+          type: array
+          description: Wallet addresses recorded for the consolidation in this snapshot.
+          items:
+            type: string
+        boosted_tdh:
+          type: integer
+          format: int32
+        tdh:
+          type: integer
+          format: int32
+        tdh__raw:
+          type: integer
+          format: int32
+        created_tdh:
+          type: integer
+          format: int32
+        destroyed_tdh:
+          type: integer
+          format: int32
+        net_tdh:
+          type: integer
+          format: int32
+        created_boosted_tdh:
+          type: integer
+          format: int32
+        destroyed_boosted_tdh:
+          type: integer
+          format: int32
+        net_boosted_tdh:
+          type: integer
+          format: int32
+        created_tdh__raw:
+          type: integer
+          format: int32
+        destroyed_tdh__raw:
+          type: integer
+          format: int32
+        net_tdh__raw:
+          type: integer
+          format: int32
+        created_balance:
+          type: integer
+          format: int32
+        destroyed_balance:
+          type: integer
+          format: int32
+        net_balance:
+          type: integer
+          format: int32
     ApiRedeemConnectionShareRequest:
       type: object
       required:
@@ -48357,6 +49484,121 @@ components:
         platform:
           type: string
           description: Optional platform (ios, android, web)
+    ApiRememe:
+      type: object
+      required:
+        - contract
+        - id
+        - created_at
+        - updated_at
+        - deployer
+        - token_uri
+        - token_type
+        - image
+        - animation
+        - meme_references
+        - metadata
+        - contract_opensea_data
+        - media
+        - s3_image_original
+        - s3_image_scaled
+        - s3_image_thumbnail
+        - s3_image_icon
+        - s3_image_processing_status
+        - s3_image_last_attempt_at
+        - s3_image_processing_attempts
+        - replicas
+        - source
+        - added_by
+      properties:
+        contract:
+          type: string
+        id:
+          type: string
+          description: Token ID as a string to preserve its full precision.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deployer:
+          type: string
+          description: Contract deployer address. Can be empty when unknown.
+        token_uri:
+          type: string
+        token_type:
+          type: string
+        image:
+          type: string
+        animation:
+          type: string
+        meme_references:
+          type: array
+          description: Referenced Meme card IDs. Older records can contain null entries.
+          items:
+            type: number
+            nullable: true
+        metadata:
+          $ref: "#/components/schemas/ApiRememeMetadata"
+        contract_opensea_data:
+          $ref: "#/components/schemas/ApiRememeOpenSeaMetadata"
+        media:
+          description: >-
+            Alchemy image metadata. Legacy data may contain an array of media
+            records instead.
+          x-nullable: true
+          oneOf:
+            - $ref: "#/components/schemas/ApiRememeImageMetadata"
+            - type: array
+              items:
+                type: object
+                additionalProperties: true
+        s3_image_original:
+          type: string
+          nullable: true
+        s3_image_scaled:
+          type: string
+          nullable: true
+        s3_image_thumbnail:
+          type: string
+          nullable: true
+        s3_image_icon:
+          type: string
+          nullable: true
+        s3_image_processing_status:
+          type: string
+          nullable: true
+          enum:
+            - complete
+            - partial
+            - unsupported
+            - transient_error
+            - permanent_error
+            - null
+        s3_image_last_attempt_at:
+          type: string
+          format: date-time
+          nullable: true
+        s3_image_processing_attempts:
+          type: integer
+          nullable: true
+        replicas:
+          type: array
+          description: >-
+            Token IDs with the same contract, image, and Meme references,
+            including the returned token's own ID.
+          items:
+            type: string
+        source:
+          type: string
+          enum:
+            - file
+            - seize
+        added_by:
+          type: string
+          nullable: true
+          description: Submitting wallet address, when recorded.
     ApiRememeContractMetadata:
       type: object
       description: Contract metadata from Alchemy. Additional fields may vary.
@@ -48366,8 +49608,65 @@ components:
       properties:
         address:
           type: string
+        name:
+          type: string
+          nullable: true
         contractDeployer:
           type: string
+          nullable: true
+        openSeaMetadata:
+          $ref: "#/components/schemas/ApiRememeOpenSeaMetadata"
+    ApiRememeImageMetadata:
+      type: object
+      nullable: true
+      additionalProperties: true
+      description: Alchemy image metadata. Additional fields may vary.
+      properties:
+        cachedUrl:
+          type: string
+          nullable: true
+        thumbnailUrl:
+          type: string
+          nullable: true
+        pngUrl:
+          type: string
+          nullable: true
+        originalUrl:
+          type: string
+          nullable: true
+        contentType:
+          type: string
+          nullable: true
+        size:
+          type: integer
+          nullable: true
+    ApiRememeMetadata:
+      type: object
+      nullable: true
+      additionalProperties: true
+      description: Parsed token metadata. Fields vary by NFT.
+      properties:
+        name:
+          type: string
+          nullable: true
+        image:
+          type: string
+          nullable: true
+        animation:
+          type: string
+          nullable: true
+        animation_details:
+          description: Animation metadata, stored as text in some legacy records.
+          x-nullable: true
+          oneOf:
+            - type: string
+            - type: object
+              nullable: true
+              additionalProperties: true
+              properties:
+                format:
+                  type: string
+                  nullable: true
     ApiRememeNftLookupError:
       type: object
       additionalProperties: false
@@ -48386,15 +49685,58 @@ components:
       properties:
         tokenId:
           type: string
+        name:
+          type: string
+          nullable: true
         raw:
           type: object
           additionalProperties: true
           properties:
             error:
               type: string
+              nullable: true
               description: >-
                 A provider metadata error or Rememe already exists for a
                 previously registered token.
+    ApiRememeOpenSeaMetadata:
+      type: object
+      nullable: true
+      additionalProperties: true
+      description: OpenSea collection metadata from Alchemy. Fields may vary.
+      properties:
+        collectionName:
+          type: string
+          nullable: true
+        collectionSlug:
+          type: string
+          nullable: true
+        imageUrl:
+          type: string
+          nullable: true
+        bannerImageUrl:
+          type: string
+          nullable: true
+        externalUrl:
+          type: string
+          nullable: true
+        twitterUsername:
+          type: string
+          nullable: true
+        discordUrl:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        floorPrice:
+          type: number
+          nullable: true
+        safelistRequestStatus:
+          type: string
+          nullable: true
+        lastIngestedAt:
+          type: string
+          nullable: true
     ApiRememePayload:
       type: object
       additionalProperties: false
@@ -48424,6 +49766,41 @@ components:
           maxItems: 1000
           items:
             type: number
+    ApiRememesPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiRememe"
+    ApiRememesUploadsPage:
+      type: object
+      required:
+        - data
+      allOf:
+        - $ref: "#/components/schemas/ApiPageWithNextUriBase"
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiRememeUploadItem"
+    ApiRememeUploadItem:
+      type: object
+      required:
+        - date
+        - url
+      properties:
+        date:
+          type: string
+          format: date-time
+          description: When the export was published.
+        url:
+          type: string
+          description: Download URL for the published export.
     ApiRenameDeviceRequest:
       type: object
       required:
@@ -49070,8 +50447,8 @@ components:
         - config_version
         - value
       properties:
-        idempotency_key: *ref_12
-        config_version: *ref_13
+        idempotency_key: *ref_15
+        config_version: *ref_16
         value:
           type: integer
           format: int64
@@ -49969,6 +51346,7 @@ components:
           nullable: true
         to_display:
           type: string
+          nullable: true
     ApiTransactionPage:
       type: object
       required:
@@ -50046,6 +51424,21 @@ components:
           enum:
             - automatic
             - manual
+    ApiUpdateCompetitionEntryContentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - idempotency_key
+        - config_version
+        - drop
+        - signature
+      properties:
+        idempotency_key: *ref_15
+        config_version: *ref_16
+        drop:
+          $ref: "#/components/schemas/ApiCreateDropRequest"
+        signature:
+          $ref: "#/components/schemas/ApiCompetitionSignature"
     ApiUpdateCompetitionRequest:
       type: object
       additionalProperties: false
@@ -50054,8 +51447,8 @@ components:
         - config_version
         - config
       properties:
-        idempotency_key: *ref_12
-        config_version: *ref_13
+        idempotency_key: *ref_15
+        config_version: *ref_16
         config:
           $ref: "#/components/schemas/ApiCompetitionDraftInput"
     ApiUpdateDropRequest:
@@ -50404,6 +51797,25 @@ components:
           type: boolean
         enforce_hashes:
           type: boolean
+    ApiValidateRememeResponse:
+      type: object
+      required:
+        - valid
+        - contract
+        - nfts
+      properties:
+        valid:
+          type: boolean
+          description: Always true for a successful validation.
+          enum:
+            - true
+        contract:
+          $ref: "#/components/schemas/ApiRememeContractMetadata"
+        nfts:
+          type: array
+          description: Alchemy NFT metadata in request order.
+          items:
+            $ref: "#/components/schemas/ApiRememeNftMetadata"
     ApiVotingCreditReleaseReason:
       type: string
       description: Why an active WAVE-scoped voting allocation was released.

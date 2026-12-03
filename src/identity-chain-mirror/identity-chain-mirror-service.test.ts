@@ -38,6 +38,12 @@ import {
 } from './identity-chain-mirror.service';
 import { FOUNDER_WAIT_MS, ProfileIds } from './profile-ids';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
+import {
+  ChainRatingLog,
+  chainRatingLogId,
+  LOGGED_ORIGINS,
+  ratingLogOf
+} from './rating-activity-logs';
 import type {
   RatingEventsCursor,
   RatingLedgerRow
@@ -216,7 +222,10 @@ class FakeDb {
         this.categoryNames.set(it.id, it.name);
     });
   }
-  async fillRatingEventProfiles(createdSince: number) {
+  async fillRatingEventProfiles(
+    createdSince: number,
+    opts: { log?: boolean } = {}
+  ) {
     let filled = 0;
     this.ratingEvents = this.ratingEvents.map((it) => {
       if (it.created_at < createdSince) return it;
@@ -234,8 +243,34 @@ class FakeDb {
       filled++;
       return { ...it, rater_profile_id: rater, target_profile_id: target };
     });
+    // Then the window's logs, as logRatingEvents writes them.
+    let logged = 0;
+    let unknown = 0;
+    for (const it of opts.log === false ? [] : this.ratingEvents) {
+      if (it.created_at < createdSince) continue;
+      if (!(LOGGED_ORIGINS as readonly string[]).includes(it.origin)) continue;
+      const log = ratingLogOf(it);
+      if ('skipped' in log) {
+        if (log.skipped === 'unknown') unknown++;
+        continue;
+      }
+      if (this.activityLogs.has(log.log.id)) continue;
+      this.activityLogs.set(log.log.id, log.log);
+      logged++;
+    }
     // The whole window in one pass (the chunks are the SQL's: db tests).
-    return { filled, after: null };
+    return {
+      filled,
+      logged,
+      unknown,
+      logsFailed: 0,
+      logProblem: null,
+      after: null
+    };
+  }
+  activityLogs = new Map<string, ChainRatingLog>();
+  async clearChainRatingLogs() {
+    this.activityLogs.clear();
   }
   keyWidth: number | null = null;
   bindings = new Map<string, WalletBindingRow>();
@@ -705,6 +740,11 @@ type FeedPage = Omit<ChainFeedPage, 'nextHeight' | 'atHead'> & {
 };
 
 const NOTHING_TO_RETRY = { principals: [], targets: [], wallets: [] };
+
+/** A person starts a full sync: last_full_sync_at set to NULL. */
+function startFullSyncByHand(db: FakeDb) {
+  db.state = { ...db.state!, last_full_sync_at: null };
+}
 
 afterEach(() => {
   delete process.env[RELAUNCH_ALLOWED_ENV];
@@ -1742,6 +1782,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 101,
       sync_after: null
     };
@@ -3193,9 +3235,11 @@ describe('IdentityChainMirror', () => {
     const { mirror, db, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
     const synced = db.identitiesSyncedAt;
-    // A full sync is due. The feed reaches its head first; the full sync's
-    // first page then fails a minute later (the clock moves between them).
-    tick(6 * 60 * 60 * 1000 + 1);
+    // A person starts a full sync. The feed reaches its head first; the full
+    // sync's first page then fails a minute later (the clock moves between
+    // them).
+    startFullSyncByHand(db);
+    tick(60_000);
     gateway.listIdentities.mockImplementationOnce(async () => {
       tick(60_000);
       throw new Error('timeout');
@@ -3236,7 +3280,8 @@ describe('IdentityChainMirror', () => {
       const { mirror, db, gateway, now, tick } = world();
       await mirror.run({ budgetMs: 60_000 });
       const synced = db.identitiesSyncedAt;
-      tick(6 * 60 * 60 * 1000 + 1);
+      startFullSyncByHand(db);
+      tick(60_000);
       let pagesAt = synced;
       const refuse = () => {
         pagesAt = now();
@@ -3373,8 +3418,22 @@ describe('IdentityChainMirror', () => {
     const { mirror, db, tick } = world();
     const fill = jest
       .fn()
-      .mockResolvedValueOnce({ filled: 3, after: 70 })
-      .mockResolvedValue({ filled: 0, after: null });
+      .mockResolvedValueOnce({
+        filled: 3,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: 70
+      })
+      .mockResolvedValue({
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
     db.fillRatingEventProfiles = fill as never;
     const first = await mirror.run({ budgetMs: 60_000 });
     expect(first.ratingEventsFilled).toBe(3);
@@ -3426,6 +3485,199 @@ describe('IdentityChainMirror', () => {
     ]);
   });
 
+  describe('the activity log rows of the rating events', () => {
+    const CAROL_PROFILE = '00000000-0000-4000-8000-00000000ca01';
+    const BLOCK_TIME = 1_700_000_000_000;
+    const event = (
+      createdAt: number,
+      other: Partial<RatingEventRow> = {}
+    ): RatingEventRow & { created_at: number } => ({
+      height: 40,
+      block_time_ms: BLOCK_TIME,
+      rater_principal: PID(9),
+      rater_profile_id: null,
+      target_principal: PID(1),
+      target_profile_id: null,
+      matter: 'REP',
+      matter_category: 'Kind',
+      old_rating: 2,
+      new_rating: 5,
+      total_after: 9,
+      origin: 'OPERATION',
+      by_import: false,
+      writer: 'tx:RATING_SET',
+      created_at: createdAt,
+      ...other
+    });
+    // The first full sync ends in the first run, and its whole pass with
+    // it: from the second run the fill walks the last day's rows.
+    const dayPasses = async () => {
+      const w = world();
+      await w.mirror.run({ budgetMs: 60_000 });
+      await w.mirror.run({ budgetMs: 60_000 });
+      return w;
+    };
+
+    it('logs a rating event once its rater is mapped, on the next pass of its day', async () => {
+      const { mirror, db, now, tick } = await dayPasses();
+      db.ratingEvents = [event(now())];
+      const unmapped = await mirror.run({ budgetMs: 60_000 });
+      expect(unmapped.ratingEventsLogged).toBe(0);
+      expect(db.activityLogs.size).toBe(0);
+      // The rater's identity is mapped later that day.
+      db.mapping.set(PID(9), { profile: CAROL_PROFILE, origin: 'NEW' });
+      tick(60 * 60 * 1000);
+      const mapped = await mirror.run({ budgetMs: 60_000 });
+      expect(mapped.ratingEventsLogged).toBe(1);
+      expect(Array.from(db.activityLogs.values())).toEqual([
+        {
+          id: chainRatingLogId(event(0)),
+          profile_id: CAROL_PROFILE,
+          target_id: ALICE_PROFILE,
+          contents: JSON.stringify({
+            old_rating: 2,
+            new_rating: 5,
+            rating_matter: 'REP',
+            rating_category: 'Kind',
+            change_reason: 'USER_EDIT'
+          }),
+          type: 'RATING_EDIT',
+          proxy_id: null,
+          additional_data_1: 'REP',
+          additional_data_2: 'Kind',
+          created_at: new Date(BLOCK_TIME)
+        }
+      ]);
+      // Once: the walk passes it again and leaves it.
+      const again = await mirror.run({ budgetMs: 60_000 });
+      expect(again.ratingEventsLogged).toBe(0);
+      expect(db.activityLogs.size).toBe(1);
+    });
+
+    it("leaves a row mapped after its day to the next whole pass, at the delegations loop's next cold start", async () => {
+      const { mirror, db, gateway, now, tick } = await dayPasses();
+      db.ratingEvents = [event(now())];
+      // Its day goes by before the rater is mapped.
+      tick(2 * 24 * 60 * 60 * 1000);
+      db.mapping.set(PID(9), { profile: CAROL_PROFILE, origin: 'NEW' });
+      const day = await mirror.run({ budgetMs: 60_000 });
+      expect(day.ratingEventsLogged).toBe(0);
+      expect(db.ratingEvents[0].rater_profile_id).toBeNull();
+      // A cold start: a new mirror's first pass is a whole one.
+      const coldStart = new IdentityChainMirror(
+        gateway as never,
+        db as unknown as IdentityChainMirrorDb,
+        now,
+        [],
+        [],
+        async () => undefined
+      );
+      const whole = await coldStart.run({ budgetMs: 60_000 });
+      expect(whole.ratingEventsLogged).toBe(1);
+      expect(Array.from(db.activityLogs.values())).toMatchObject([
+        { profile_id: CAROL_PROFILE, target_id: ALICE_PROFILE }
+      ]);
+    });
+
+    it('logs a cap cut as LOST_TDH, counts UNKNOWN events and leaves the import out', async () => {
+      const { mirror, db, bob, now } = await dayPasses();
+      const mapped = {
+        rater_principal: bob.principalId,
+        rater_profile_id: db.mapping.get(bob.principalId)!.profile,
+        target_profile_id: ALICE_PROFILE
+      };
+      db.ratingEvents = [
+        event(now(), { ...mapped, height: 41, origin: 'CAP_CUT' }),
+        event(now(), { ...mapped, height: 42, origin: 'UNKNOWN' }),
+        event(now(), { ...mapped, height: 43, origin: 'IMPORT' })
+      ];
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.ratingEventsLogged).toBe(1);
+      expect(report.ratingEventsUnknown).toBe(1);
+      const [log] = Array.from(db.activityLogs.values());
+      expect(JSON.parse(log.contents).change_reason).toBe('LOST_TDH');
+      expect(log.id).toBe(
+        chainRatingLogId(event(0, { ...mapped, height: 41 }))
+      );
+    });
+
+    it('with rating logs off (the identity rebuilder), still fills the profile ids but logs nothing', async () => {
+      const { db, gateway, now } = await dayPasses();
+      db.ratingEvents = [
+        event(now()),
+        event(now(), { height: 41, origin: 'CAP_CUT', new_rating: 1 })
+      ];
+      db.mapping.set(PID(9), { profile: CAROL_PROFILE, origin: 'NEW' });
+      const rebuilder = new IdentityChainMirror(
+        gateway as never,
+        db as unknown as IdentityChainMirrorDb,
+        now,
+        [],
+        [],
+        async () => undefined,
+        { ratingLogs: false }
+      );
+      const report = await rebuilder.run({ budgetMs: 60_000 });
+      expect(report.ratingEventsFilled).toBe(2);
+      expect(
+        db.ratingEvents.map((it) => [it.rater_profile_id, it.target_profile_id])
+      ).toEqual([
+        [CAROL_PROFILE, ALICE_PROFILE],
+        [CAROL_PROFILE, ALICE_PROFILE]
+      ]);
+      expect(report.ratingEventsLogged).toBe(0);
+      expect(db.activityLogs.size).toBe(0);
+    });
+
+    it('runs another whole pass after one that left a range unlogged, also when the failure was in an earlier call of the pass', async () => {
+      const { mirror, db } = world();
+      const result = (logsFailed: number, after: number | null) => ({
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed,
+        logProblem: logsFailed
+          ? 'Deadlock found when trying to get lock'
+          : null,
+        after
+      });
+      const fill = jest
+        .fn()
+        // The first whole pass after the sync: a range fails, then it ends.
+        .mockResolvedValueOnce(result(1, 70))
+        .mockResolvedValueOnce(result(0, null))
+        // Another whole pass, clean: then the last day's rows.
+        .mockResolvedValue(result(0, null));
+      db.fillRatingEventProfiles = fill as never;
+      for (let i = 0; i < 4; i++) await mirror.run({ budgetMs: 60_000 });
+      expect(fill.mock.calls.map(([since]) => since)).toEqual([
+        0,
+        0,
+        0,
+        1_000 - 24 * 60 * 60 * 1000
+      ]);
+    });
+
+    it('reports ranges whose logs were not written, with what the fill did', async () => {
+      const { mirror, db } = await dayPasses();
+      db.fillRatingEventProfiles = jest.fn(async () => ({
+        filled: 4,
+        logged: 1,
+        unknown: 0,
+        logsFailed: 2,
+        logProblem: 'Lock wait timeout exceeded',
+        after: null
+      })) as never;
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.ratingEventsFilled).toBe(4);
+      expect(report.ratingEventsLogged).toBe(1);
+      expect(report.ratingEventProblems).toContain(
+        '[RATING EVENT LOGS NOT WRITTEN] [2 RANGES] Lock wait timeout exceeded'
+      );
+      expect(report.error).toBeUndefined();
+    });
+  });
+
   it('starts a full sync when the feed no longer holds its height', async () => {
     const { mirror, db, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
@@ -3445,14 +3697,108 @@ describe('IdentityChainMirror', () => {
     expect(db.state?.sync_phase).toBeNull();
   });
 
-  it('runs a full sync again after six hours', async () => {
-    const { mirror, gateway, tick } = world();
+  it("doesn't start a full sync on a timer, nor after a restart", async () => {
+    const { mirror, db, gateway, now, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const ended = db.state?.last_full_sync_at;
+    expect(ended).not.toBeNull();
     gateway.listIdentities.mockClear();
-    tick(6 * 60 * 60 * 1000 + 1);
+    tick(7 * 24 * 60 * 60 * 1000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    // A cold start (a deploy, a recycled Lambda) reads the same state.
+    const restarted = new IdentityChainMirror(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      now,
+      [],
+      [],
+      async () => undefined
+    );
+    tick(7 * 24 * 60 * 60 * 1000);
+    const report = await restarted.run({ budgetMs: 60_000 });
+    expect(report.mode).toBe('feed');
+    expect(gateway.listIdentities).not.toHaveBeenCalled();
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).toBe(ended);
+  });
+
+  it('starts a full sync when a person sets last_full_sync_at to NULL', async () => {
+    const { mirror, db, gateway, now, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const feedAt = db.state!.next_height!;
+    gateway.listIdentities.mockClear();
+    startFullSyncByHand(db);
+    tick(60_000);
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.mode).toBe('full_sync');
     expect(gateway.listIdentities).toHaveBeenCalled();
+    // It ran to its end; the feed's place never went back.
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).toBe(now());
+    expect(Number(db.state?.next_height)).toBeGreaterThanOrEqual(feedAt);
+  });
+
+  it.each([
+    ['IDENTITIES', { sync_after: PID(1) }],
+    ['DELEGATIONS', { sync_use_case: 2, sync_wallet_after: W(1) }],
+    ['CONSOLIDATIONS', {}]
+  ] as const)(
+    'stops a full sync the six-hourly timer started, in %s, and goes on with the feed',
+    async (phase, cursor) => {
+      const { mirror, db, gateway, tick } = world();
+      await mirror.run({ budgetMs: 60_000 });
+      const ended = db.state!.last_full_sync_at;
+      const feedAt = db.state!.next_height!;
+      // As an earlier version left it: a repeat under way, its end time set.
+      db.state = {
+        ...db.state!,
+        sync_from_height: feedAt - 1,
+        sync_phase: phase,
+        sync_after: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        ...cursor
+      };
+      gateway.listIdentities.mockClear();
+      gateway.getDelegations.mockClear();
+      tick(60_000);
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.mode).toBe('feed');
+      expect(report.error).toBeUndefined();
+      expect(db.state).toMatchObject({
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        last_full_sync_at: ended
+      });
+      expect(Number(db.state?.next_height)).toBeGreaterThanOrEqual(feedAt);
+      expect(gateway.listIdentities).not.toHaveBeenCalled();
+      expect(gateway.getDelegations).not.toHaveBeenCalled();
+      // And it stays stopped.
+      expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    }
+  );
+
+  it('goes on with a full sync a person started while one was under way', async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const feedAt = db.state!.next_height!;
+    db.state = {
+      ...db.state!,
+      sync_from_height: feedAt - 1,
+      sync_phase: 'IDENTITIES',
+      sync_after: null,
+      last_full_sync_at: null
+    };
+    gateway.listIdentities.mockClear();
+    tick(60_000);
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   const bind = (wallet: string, principal: string | null) => ({
@@ -3733,6 +4079,7 @@ describe('IdentityChainMirror', () => {
     stale();
     db.ledger.set('of-the-old-chain', { value: 3, height: 50, stale: false });
     db.ratingEvents = [{ height: 50 } as never];
+    db.activityLogs.set('chain-rating:50:old', {} as ChainRatingLog);
     db.state = { ...db.state!, events_next_height: 120 };
     chain.network = '0x' + 'bb'.repeat(32);
     chain.importCompleted = false;
@@ -3751,6 +4098,8 @@ describe('IdentityChainMirror', () => {
     expect(db.ledger.size).toBe(0);
     expect(db.ratingEvents).toEqual([]);
     expect(db.state?.events_next_height).toBeNull();
+    // And the old chain's rating changes leave the activity logs.
+    expect(db.activityLogs.size).toBe(0);
     chain.importCompleted = true;
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(101);
@@ -4280,6 +4629,11 @@ describe('IdentityChainMirror', () => {
     expect(gateway.getIdentityByPrincipal).not.toHaveBeenCalled();
     expect(db.state?.sync_phase).toBe('IDENTITIES');
     expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+    // It isn't taken for one the old timer started: the next run ends it.
+    expect(db.state?.last_full_sync_at).toBeNull();
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('full_sync');
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   it('reads a feed page at one height at or past it, also when the head goes back', async () => {
@@ -4495,6 +4849,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -4527,6 +4883,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -5028,6 +5386,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: null
     };
@@ -5189,6 +5549,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: 5,
       sync_wallet_after: W(1)
@@ -5528,6 +5890,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -5638,6 +6002,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: 2,
       sync_wallet_after: null
@@ -6102,7 +6468,8 @@ describe('IdentityChainMirror', () => {
       ...db.state!,
       retry: { principals: [PID(77)], targets: [], wallets: [] }
     };
-    tick(6 * 60 * 60 * 1000 + 1);
+    startFullSyncByHand(db);
+    tick(60_000);
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.mode).toBe('full_sync');
     expect(gateway.getIdentityByPrincipal).not.toHaveBeenCalledWith(PID(77));
