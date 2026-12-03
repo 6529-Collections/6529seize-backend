@@ -1,5 +1,10 @@
 import { inSequence } from '@/db/in-sequence';
 import { collapsedDropReplyExistsSql } from '@/drops/collapsed-drop-reply.sql';
+import { CompetitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
+import {
+  competitionVoteActivityLogsSql,
+  profileActivityWithVoteHistorySql
+} from '@/competitions/competition-vote-activity-history';
 import {
   recordWebSocketEvent,
   withWebSocketMutation
@@ -3260,12 +3265,25 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->findDropLogs`);
     try {
+      const readHistory =
+        param.log_types.includes(ProfileActivityLogType.DROP_VOTE_EDIT) &&
+        (await new CompetitionVoteActivityMigrationRepository(
+          () => this.db
+        ).readsHistory(ctx));
+      const source = readHistory
+        ? param.log_types.length === 1
+          ? `(${competitionVoteActivityLogsSql})`
+          : profileActivityWithVoteHistorySql
+        : PROFILES_ACTIVITY_LOGS_TABLE;
+      const dropSource = readHistory
+        ? source
+        : `${source} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`;
       return await this.db.execute<ProfileActivityLog>(
         param.drop_id
-          ? `select * from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+          ? `select * from ${dropSource}${readHistory ? ' activity' : ''}
              where target_id = :drop_id and additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`
-          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${PROFILES_ACTIVITY_LOGS_TABLE}
+          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${source}${readHistory ? ' activity' : ''}
              where additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`,
         param,
@@ -3295,10 +3313,16 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     const timerKey = `${this.constructor.name}->findDropVoteEditLogEntities`;
     ctx.timer?.start(timerKey);
     try {
+      const readHistory = await new CompetitionVoteActivityMigrationRepository(
+        () => this.db
+      ).readsHistory(ctx);
+      const source = readHistory
+        ? `(${competitionVoteActivityLogsSql}) activity`
+        : `${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`;
       return await this.db.execute<ProfileActivityLog>(
         `
         select *
-        from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+        from ${source}
         where target_id = :drop_id
           and type = :log_type
           and additional_data_2 = :wave_id
