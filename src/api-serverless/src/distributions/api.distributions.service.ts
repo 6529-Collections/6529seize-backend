@@ -26,6 +26,7 @@ import {
   insertDistributions
 } from '@/api/distributions/api.distributions.db';
 import { BadRequestException } from '@/exceptions';
+import { fetchDistributionReserveWallets } from '@/api/distributions/normalized-airdrops';
 import {
   AllowlistNormalizedEntry,
   Distribution
@@ -231,6 +232,47 @@ export async function insertAutomaticAirdropsForPhase(
     airdrops,
     wrappedConnection,
     true
+  );
+}
+
+export async function replaceMemesTeamAirdrops(
+  contract: string,
+  cardId: number,
+  airdrops: Array<{ address: string; count: number }>,
+  ctx: RequestContext
+): Promise<void> {
+  const wallets = await fetchDistributionReserveWallets(ctx);
+  const reserved = wallets.length
+    ? await sqlExecutor.execute<{ wallet: string }>(
+        `SELECT LOWER(wallet) AS wallet FROM ${DISTRIBUTION_TABLE}
+         WHERE contract = :contract AND card_id = :cardId AND phase = :phase
+           AND wallet IN (:wallets)`,
+        {
+          contract: contract.toLowerCase(),
+          cardId,
+          phase: DISTRIBUTION_PHASE_AIRDROP_TEAM,
+          wallets
+        },
+        { wrappedConnection: ctx.connection }
+      )
+    : [];
+  const reservedWallets = new Set(reserved.map(({ wallet }) => wallet));
+  // Craft owns any already-saved reserve. A team CSV can replace its other entries.
+  await deleteAirdropDistributions(
+    contract,
+    cardId,
+    ctx.connection,
+    DISTRIBUTION_PHASE_AIRDROP_TEAM,
+    Array.from(reservedWallets)
+  );
+  await upsertAutomaticAirdropsForPhase(
+    contract,
+    cardId,
+    DISTRIBUTION_PHASE_AIRDROP_TEAM,
+    airdrops.filter(
+      ({ address }) => !reservedWallets.has(address.toLowerCase())
+    ),
+    ctx.connection
   );
 }
 

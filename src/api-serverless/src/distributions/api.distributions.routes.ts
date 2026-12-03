@@ -32,10 +32,11 @@ import {
 } from '@/api/distributions/api.distributions.db';
 import {
   insertAutomaticAirdropsForPhase,
-  populateDistributionNormalized
+  populateDistributionNormalized,
+  replaceMemesTeamAirdrops
 } from '@/api/distributions/api.distributions.service';
-import { refreshNormalizedAirdrops } from '@/api/distributions/normalized-airdrops';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
+import { isMemesContract } from '@/minting-claims/external-url';
 import { githubDistributionService } from '@/api/distributions/github-distribution.service';
 import {
   adminWriteSpec,
@@ -252,32 +253,35 @@ async function uploadAutomaticAirdropsForPhase(
     throw e;
   }
 
+  const spec = adminWriteSpec({
+    req,
+    kind: 'dist.airdrops',
+    route:
+      phase === DISTRIBUTION_PHASE_AIRDROP_ARTIST
+        ? MINT_ADMIN_ROUTES.distArtistAirdrops
+        : MINT_ADMIN_ROUTES.distTeamAirdrops,
+    card: mintCard(contract, cardId),
+    authority: MINT_AUTHORITY.distributionAdmins,
+    body: req.body
+  });
   try {
-    await loggedPreparationWrite({
-      spec: adminWriteSpec({
-        req,
-        kind: 'dist.airdrops',
-        route:
-          phase === DISTRIBUTION_PHASE_AIRDROP_ARTIST
-            ? MINT_ADMIN_ROUTES.distArtistAirdrops
-            : MINT_ADMIN_ROUTES.distTeamAirdrops,
-        card: mintCard(contract, cardId),
-        authority: MINT_AUTHORITY.distributionAdmins,
-        body: req.body
-      }),
-      contract,
-      claim: cardId,
-      write: async (ctx) => {
-        await insertAutomaticAirdropsForPhase(
-          contract,
-          cardId,
-          phase,
-          airdrops,
-          ctx.connection
-        );
-        await refreshNormalizedAirdrops(contract, cardId, ctx);
-      }
-    });
+    if (
+      phase === DISTRIBUTION_PHASE_AIRDROP_TEAM &&
+      isMemesContract(contract)
+    ) {
+      await loggedPreparationWrite({
+        spec,
+        contract,
+        claim: cardId,
+        allowPending: true,
+        write: (ctx) =>
+          replaceMemesTeamAirdrops(contract, cardId, airdrops, ctx)
+      });
+    } else {
+      await mintLogRecorder.write(spec, () =>
+        insertAutomaticAirdropsForPhase(contract, cardId, phase, airdrops)
+      );
+    }
   } catch (error) {
     if (!(error instanceof LaunchSafetyError)) throw error;
     res.status(409).json({ success: false, error: error.message });

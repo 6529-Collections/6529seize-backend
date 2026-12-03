@@ -1,5 +1,8 @@
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
-import { refreshNormalizedAirdrops } from '@/api/distributions/normalized-airdrops';
+import {
+  fetchDistributionReserveWallets,
+  refreshNormalizedAirdrops
+} from '@/api/distributions/normalized-airdrops';
 import { mintCard } from '@/mint-log/mint-log-parts';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { randomUUID, createHash } from 'node:crypto';
@@ -79,21 +82,26 @@ export async function readyLaunch(
           'Process Public subscriptions before launching'
         );
       // Older completed jobs can have a stale wallet summary after a Craft save.
-      await refreshNormalizedAirdrops(config.creator, claim, txCtx, (write) =>
-        mintLogRecorder.writeWithin(
-          {
-            kind: 'dist.airdrops',
-            card: mintCard(config.creator, claim),
-            actor: { type: 'service', wallet: null, authority: null },
-            intent: {
-              route: 'Drop Forge Launch airdrop reconciliation',
-              params: {},
-              body: null
-            }
-          },
-          txCtx.connection!,
-          write
-        )
+      await refreshNormalizedAirdrops(
+        config.creator,
+        claim,
+        await fetchDistributionReserveWallets(txCtx),
+        txCtx,
+        (write) =>
+          mintLogRecorder.writeWithin(
+            {
+              kind: 'dist.airdrops',
+              card: mintCard(config.creator, claim),
+              actor: { type: 'service', wallet: null, authority: null },
+              intent: {
+                route: 'Drop Forge Launch airdrop reconciliation',
+                params: {},
+                body: null
+              }
+            },
+            txCtx.connection!,
+            write
+          )
       );
       await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
       data.manual_transactions = (

@@ -6,8 +6,12 @@ import {
   type MintingClaimRow
 } from '@/api/minting-claims/api.minting-claims.db';
 import { upsertAutomaticAirdropsForPhase } from '@/api/distributions/api.distributions.service';
+import {
+  fetchDistributionReserveWallets,
+  refreshNormalizedAirdrops
+} from '@/api/distributions/normalized-airdrops';
 import { DISTRIBUTION_PHASE_AIRDROP_TEAM } from '@/airdrop-phases';
-import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
+import { MEMES_CONTRACT } from '@/constants';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import { RequestContext } from '@/request.context';
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
@@ -19,9 +23,7 @@ import {
   computeAnimationDetailsGlb,
   animationDetailsHtml
 } from '@/minting-claims/media-inspector';
-import { sqlExecutor } from '@/sql-executor';
 import { getMintingClaimSeasonWindow } from '@/minting-claims/minting-claim-season';
-import { ethers } from 'ethers';
 import { isDeepStrictEqual } from 'node:util';
 
 const MIN_EDITION_SIZE = 300;
@@ -30,8 +32,6 @@ const CLAIM_PATCH_READ_OPTIONS = { forcePool: DbPoolName.WRITE } as const;
 const logger = Logger.get('api.minting-claims.service');
 
 export type MintingClaimUpdates = Parameters<typeof updateMintingClaim>[2];
-
-const TEAM_COLLECTION_RESERVE = 'Reserve';
 
 function parseExistingAnimationFormat(
   animationDetails: string | null
@@ -534,17 +534,6 @@ export async function patchMintingClaim(
   return updated;
 }
 
-async function fetchReserveTeamWallets(ctx: RequestContext): Promise<string[]> {
-  const rows = await sqlExecutor.execute<{ wallet: string }>(
-    `SELECT wallet FROM ${TEAM_TABLE} WHERE collection = :collection`,
-    { collection: TEAM_COLLECTION_RESERVE },
-    { wrappedConnection: ctx.connection }
-  );
-  return rows
-    .map((row) => row.wallet?.trim().toLowerCase())
-    .filter((wallet): wallet is string => !!wallet && ethers.isAddress(wallet));
-}
-
 async function syncReserveTeamAirdrops(
   claimId: number,
   editionSize: number | null,
@@ -553,7 +542,7 @@ async function syncReserveTeamAirdrops(
   if (editionSize == null) {
     return;
   }
-  const reserveWallets = await fetchReserveTeamWallets(ctx);
+  const reserveWallets = await fetchDistributionReserveWallets(ctx);
   if (reserveWallets.length === 0) {
     return;
   }
@@ -572,4 +561,5 @@ async function syncReserveTeamAirdrops(
     ctx.connection,
     false
   );
+  await refreshNormalizedAirdrops(MEMES_CONTRACT, claimId, reserveWallets, ctx);
 }

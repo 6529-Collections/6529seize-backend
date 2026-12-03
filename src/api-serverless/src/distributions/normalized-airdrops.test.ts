@@ -31,10 +31,17 @@ it('adds the Museum reserve while preserving recorded mints and finalized phases
         phases: '["Phase 0","Airdrop"]',
         allowlist: '[{"phase":"Phase 0"}]'
       }
-    ]);
+    ])
+    .mockResolvedValueOnce([{ wallet: 'museum', display: '6529museum.eth' }]);
   const recordWrite = jest.fn(async (write: () => Promise<void>) => write());
 
-  await refreshNormalizedAirdrops('CONTRACT', 582, ctx, recordWrite);
+  await refreshNormalizedAirdrops(
+    'CONTRACT',
+    582,
+    ['museum', 'team'],
+    ctx,
+    recordWrite
+  );
 
   expect(recordWrite).toHaveBeenCalledTimes(1);
   const [table, rows, , updatedFields, context] = jest.mocked(
@@ -50,6 +57,7 @@ it('adds the Museum reserve while preserving recorded mints and finalized phases
     }),
     expect.objectContaining({
       wallet: 'museum',
+      wallet_display: '6529museum.eth',
       total_count: 33,
       airdrops: 33,
       allowlist: '[]'
@@ -61,7 +69,7 @@ it('adds the Museum reserve while preserving recorded mints and finalized phases
 
 it('does not make a distribution look finalized before EMMA has normalized it', async () => {
   jest.mocked(sqlExecutor.oneOrNull).mockResolvedValue(null);
-  await refreshNormalizedAirdrops('contract', 582, ctx);
+  await refreshNormalizedAirdrops('contract', 582, ['museum'], ctx);
   expect(sqlExecutor.execute).not.toHaveBeenCalled();
   expect(sqlExecutor.bulkUpsert).not.toHaveBeenCalled();
 });
@@ -94,7 +102,12 @@ it('clears all airdrops while retaining recorded mints and allowlist entries', a
         allowlist: '[]'
       }
     ]);
-  await refreshNormalizedAirdrops('contract', 582, ctx);
+  await refreshNormalizedAirdrops(
+    'contract',
+    582,
+    ['team', 'artist', 'museum'],
+    ctx
+  );
   expect(sqlExecutor.execute).toHaveBeenNthCalledWith(
     3,
     expect.stringContaining(`DELETE FROM ${DISTRIBUTION_NORMALIZED_TABLE}`),

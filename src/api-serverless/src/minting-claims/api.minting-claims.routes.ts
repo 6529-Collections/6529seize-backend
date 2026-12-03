@@ -56,7 +56,6 @@ import {
   MINT_AUTHORITY,
   mintCard
 } from '@/mint-log/mint-log-http';
-import { refreshNormalizedAirdrops } from '@/api/distributions/normalized-airdrops';
 import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
@@ -345,22 +344,15 @@ router.patch(
               spec,
               contract: params.contract,
               claim: claimId,
-              write: async (ctx) => {
-                const result = await patchMintingClaim(
+              allowPending: true,
+              write: (ctx) =>
+                patchMintingClaim(
                   params.contract,
                   claimId,
                   body,
                   memesContract,
                   ctx
-                );
-                if (result)
-                  await refreshNormalizedAirdrops(
-                    params.contract,
-                    claimId,
-                    ctx
-                  );
-                return result;
-              }
+                )
             }).catch(async (error: unknown) => {
               if (!(error instanceof LaunchSafetyError)) throw error;
               // Craft also sends the current edition size when saving a season edit.
