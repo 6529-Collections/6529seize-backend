@@ -13,7 +13,7 @@ jest.mock('@/sql-executor', () => ({
   }
 }));
 jest.mock('@/mint-log/mint-log-recorder', () => ({
-  mintLogRecorder: { writeWithin: jest.fn() }
+  mintLogRecorder: { mode: jest.fn(), writeWithin: jest.fn() }
 }));
 
 const connection = { connection: {} };
@@ -29,6 +29,7 @@ const candidate = {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(mintLogRecorder.mode).mockReturnValue('off');
   jest
     .mocked(sqlExecutor.executeNativeQueriesInTransaction)
     .mockImplementation((run) => run(connection));
@@ -54,7 +55,12 @@ it('previews the 43 audited rows using their saved amounts', async () => {
 
   const result = await repairMuseumDistributions('DRY_RUN');
 
-  expect(result).toMatchObject({ needed: 43, inserted: 0, conflicts: 0 });
+  expect(result).toMatchObject({
+    needed: 43,
+    inserted: 0,
+    conflicts: 0,
+    mint_log_mode: 'off'
+  });
   expect(result.rows[0]).toEqual({
     card_id: 493,
     status: 'needed',
@@ -98,6 +104,13 @@ it('inserts and logs only missing rows, then does nothing on a second apply', as
   });
 
   expect(mintLogRecorder.writeWithin).toHaveBeenCalledTimes(42);
+  expect(mintLogRecorder.writeWithin).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ kind: 'dist.airdrops' }),
+    connection,
+    expect.any(Function),
+    { requireEntryWhenEnabled: true }
+  );
   expect(sqlExecutor.execute).toHaveBeenCalledTimes(42);
   expect(sqlExecutor.execute).toHaveBeenNthCalledWith(
     1,
@@ -114,11 +127,38 @@ it('reports conflicting data without overwriting public rows or guessing mint co
     .mockResolvedValueOnce({ ...candidate, public_airdrops: 20 })
     .mockResolvedValueOnce({ ...candidate, paid_mints: 1 })
     .mockResolvedValueOnce({ ...candidate, other_allocations: 1 })
+    .mockResolvedValueOnce({ ...candidate, saved_airdrops: 0 })
     .mockResolvedValueOnce(null);
 
   const result = await repairMuseumDistributions('APPLY');
 
-  expect(result).toMatchObject({ complete: false, inserted: 0, conflicts: 4 });
+  expect(result).toMatchObject({ complete: false, inserted: 0, conflicts: 5 });
+  expect(result.rows[0]).toMatchObject({
+    reason: 'Existing public Museum row has 20 airdrops, expected 33'
+  });
   expect(sqlExecutor.execute).not.toHaveBeenCalled();
   expect(mintLogRecorder.writeWithin).not.toHaveBeenCalled();
 });
+
+it.each([
+  { publicAirdrops: 33, status: 'present', conflicts: 0 },
+  { publicAirdrops: 20, status: 'conflict', conflicts: 1 }
+])(
+  'uses the committed amount after a duplicate insert ($status)',
+  async ({ publicAirdrops, status, conflicts }) => {
+    jest
+      .mocked(sqlExecutor.oneOrNull)
+      .mockResolvedValue({ ...candidate, public_airdrops: 33 })
+      .mockResolvedValueOnce(candidate)
+      .mockResolvedValueOnce({ ...candidate, public_airdrops: publicAirdrops });
+    jest.mocked(sqlExecutor.execute).mockRejectedValueOnce({
+      code: 'ER_DUP_ENTRY'
+    });
+
+    const result = await repairMuseumDistributions('APPLY');
+
+    expect(result).toMatchObject({ inserted: 0, conflicts });
+    expect(result.rows[0]).toMatchObject({ card_id: 493, status });
+    expect(sqlExecutor.execute).toHaveBeenCalledTimes(1);
+  }
+);
