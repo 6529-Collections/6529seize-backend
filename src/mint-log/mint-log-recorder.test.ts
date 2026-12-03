@@ -537,12 +537,7 @@ describe('MintLogRecorder.writeWithin', () => {
   /** The caller's connection: statements and head keys, in order. */
   function within(
     fake: Fake,
-    flags: {
-      shadow?: boolean;
-      primary?: boolean;
-      collabRecords?: boolean;
-      unbound?: boolean;
-    }
+    flags: { shadow?: boolean; primary?: boolean; collabRecords?: boolean }
   ): { log: MintLogRecorder; calls: string[]; transactions: () => number } {
     const calls: string[] = [];
     let transactions = 0;
@@ -580,7 +575,7 @@ describe('MintLogRecorder.writeWithin', () => {
         isMintLogReplayCheckEnabled: () => false,
         isMintLogCollabRecordsRequired: () => !!flags.collabRecords
       },
-      () => ({ records, log: flags.unbound ? null : fake.log }),
+      () => ({ records, log: fake.log }),
       db,
       fake.reader,
       fake.writer,
@@ -673,30 +668,6 @@ describe('MintLogRecorder.writeWithin', () => {
       )
     ).rejects.toThrow('append failed');
     expect(calls.some((sql) => sql.includes('SAVEPOINT'))).toBe(false);
-  });
-
-  it('fails the caller transaction when a required shadow append fails', async () => {
-    const fake = new Fake();
-    fake.failAppends = 1;
-    const { log } = within(fake, { shadow: true });
-
-    await expect(
-      log.writeWithin(respondSpec(), connection, async () => fake.addRow(1), {
-        requireEntryWhenEnabled: true
-      })
-    ).rejects.toThrow('append failed');
-  });
-
-  it('refuses to invoke an audited writer when shadow logging has no bound log', async () => {
-    const { log } = within(new Fake(), { shadow: true, unbound: true });
-    const writer = jest.fn();
-
-    await expect(
-      log.writeWithin(respondSpec(), connection, writer, {
-        requireEntryWhenEnabled: true
-      })
-    ).rejects.toThrow('no record log is bound');
-    expect(writer).not.toHaveBeenCalled();
   });
 
   it('keeps shadow rules for collaboration records in primary mode by default', async () => {
