@@ -7,6 +7,10 @@ import { collections } from '@/collections';
 import { readSequentially } from '@/competitions/competition-read-sequence';
 import { recordNativePrimaryVoteActivity } from '@/competitions/competition-vote-activity.writer';
 import {
+  voteActivityColumns,
+  voteActivityValuesSql
+} from '@/competitions/competition-vote-activity-history';
+import {
   nativeScoreSequence,
   NATIVE_SCORE_SEQUENCE_BASE
 } from '@/competitions/competition-score-history';
@@ -621,6 +625,8 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
     const aggregateValue = safeAggregateRating(aggregate.value);
     const increasedAt =
       params.value > params.previousVote ? params.occurredAt : null;
+    const activityWaveId =
+      Number(entry.legacy_primary) === 1 ? entry.wave_id : null;
     await this.query(
       'recordVoteChange',
       `insert into ${COMPETITION_ENTRY_RUNTIME_TABLE}
@@ -633,14 +639,19 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
     await this.query(
       'recordVoteChange',
       `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
-      (competition_id, entry_id, voter_profile_id, value, previous_value, aggregate_value, credit_delta, occurred_at, proxy_id, contents, drop_id, submitter_id)
-      values (:competitionId, :entryId, :voterProfileId, :value, :previousVote, :aggregateValue, :creditDelta, :occurredAt, :proxyId, :contents, :dropId, :submitterId)`,
+      (competition_id, entry_id, voter_profile_id, value, previous_value,
+       aggregate_value, credit_delta, occurred_at, proxy_id, contents, drop_id,
+       submitter_id, ${voteActivityColumns})
+      values (:competitionId, :entryId, :voterProfileId, :value, :previousVote,
+       :aggregateValue, :creditDelta, :occurredAt, :proxyId, :contents, :dropId,
+       :submitterId, ${voteActivityValuesSql(':proxyId')})`,
       {
         ...params,
         aggregateValue,
         proxyId: params.proxyId ?? null,
         dropId: entry.drop_id,
         submitterId: entry.submitter_id,
+        activityWaveId,
         contents: JSON.stringify({
           oldVote: params.previousVote,
           newVote: params.value,
@@ -666,7 +677,7 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
       },
       ctx
     );
-    if (Number(entry.legacy_primary) === 1) {
+    if (activityWaveId !== null) {
       await recordNativePrimaryVoteActivity(this.db, params, sequence, ctx);
     }
     await this.enqueueEvent(
