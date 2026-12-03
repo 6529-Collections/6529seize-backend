@@ -1551,7 +1551,12 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       filled += this.db.getAffectedRows(result);
       if (log) {
         try {
-          const logs = await this.logRatingEvents(from, to, createdSince);
+          const logs =
+            await /* NOSONAR -- each chunk's log reads the profile ids its update just filled. */ this.logRatingEvents(
+              from,
+              to,
+              createdSince
+            );
           logged += logs.logged;
           unknown += logs.unknown;
         } catch (error) {
@@ -1612,7 +1617,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     const ids = Array.from(wanted.keys());
     for (let i = 0; i < ids.length; i += 1000) {
       const rows =
-        await /* NOSONAR -- one chunk at a time keeps each query small. */ this.db.execute<{
+        await /* NOSONAR -- one read at a time keeps this to one pool connection. */ this.db.execute<{
           id: string;
         }>(
           `select id from ${PROFILES_ACTIVITY_LOGS_TABLE} where id in (:ids)`,
@@ -1672,7 +1677,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         latest.set(log.profile_id, log.created_at);
     }
     // Sorted, so two such writers lock the rows in the same order. Any fixed
-    // order does; byte order needs no locale.
+    // order does; plain string order needs no locale.
     const raters = Array.from(latest.keys()).sort((a, b) =>
       a < b ? -1 : Number(a > b)
     );
