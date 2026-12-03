@@ -12,11 +12,6 @@ import {
   parseSeaportSalePriceRepairRequest,
   repairSeaportSalePrices
 } from '@/transactions/seaport-sale-repair';
-import {
-  MUSEUM_DISTRIBUTION_REPAIR_JOB,
-  parseMuseumDistributionRepairMode,
-  repairMuseumDistributions
-} from './museum-distribution-repair';
 
 const logger = Logger.get('CUSTOM_REPLAY_LOOP');
 
@@ -26,18 +21,6 @@ const logger = Logger.get('CUSTOM_REPLAY_LOOP');
  */
 export const handler = sentryContext.wrapLambdaHandler(
   async (event: unknown, context?: Context) => {
-    if (
-      event &&
-      typeof event === 'object' &&
-      'job' in event &&
-      event.job === MUSEUM_DISTRIBUTION_REPAIR_JOB
-    ) {
-      const mode = parseMuseumDistributionRepairMode(event);
-      return doInDbContext(() => repairMuseumDistributions(mode), {
-        logger,
-        skipRedis: true
-      });
-    }
     if (isSeaportSalePriceRepairEvent(event)) {
       const request = parseSeaportSalePriceRepairRequest(event);
       return doInDbContext(() => repairSeaportSalePrices(request), {
