@@ -464,8 +464,10 @@ export class MemeCollaborationsService {
       )
         return;
       if (accepted.length > 0 || existing.closed_at !== null)
-        throw new BadRequestException(
-          'Collaborator consent locks this artwork and artist credit. Create a new submission to replace it.'
+        throw new CustomApiCompliantException(
+          400,
+          'Collaborator consent locks this artwork and artist credit. Create a new submission to replace it.',
+          'MEME_COLLABORATION_ARTWORK_LOCKED'
         );
       await this.db.query(
         'updateArtwork',

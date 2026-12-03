@@ -269,6 +269,7 @@ import { ApiSubscriptionCoverage } from '@/api/generated/models/ApiSubscriptionC
 import { ApiTdhRules } from '@/api/generated/models/ApiTdhRules';
 import { ApiUndiscoveredDrops } from '@/api/generated/models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '@/api/generated/models/ApiUnpublishProfileCmsPackageRequest';
+import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiUpdateCompetitionRequest } from '@/api/generated/models/ApiUpdateCompetitionRequest';
 import { ApiUpdatePinnedWaveOrder } from '@/api/generated/models/ApiUpdatePinnedWaveOrder';
 import { ApiUpdateProfilePreferences } from '@/api/generated/models/ApiUpdateProfilePreferences';
@@ -4792,6 +4793,24 @@ export type GetCompetitionEntryContentV3Request = Request<
   ApiResponse<GetCompetitionEntryContentV3Response>,
   never,
   GetCompetitionEntryContentV3Query,
+  Record<string, never>
+>;
+
+export interface UpdateCompetitionEntryContentV3PathParams {
+  "wave_id": string;
+  "competition_id": string;
+  "entry_id": string;
+}
+
+export type UpdateCompetitionEntryContentV3Query = Record<string, never>;
+
+export type UpdateCompetitionEntryContentV3Response = ApiCompetitionEntry;
+
+export type UpdateCompetitionEntryContentV3Request = Request<
+  UpdateCompetitionEntryContentV3PathParams,
+  ApiResponse<UpdateCompetitionEntryContentV3Response>,
+  ApiUpdateCompetitionEntryContentRequest,
+  UpdateCompetitionEntryContentV3Query,
   Record<string, never>
 >;
 

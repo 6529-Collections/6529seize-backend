@@ -31,6 +31,10 @@ import { CreateOrUpdateDropModel } from '@/drops/create-or-update-drop.model';
 import { DropType } from '@/entities/IDrop';
 import { prePublicationModerationService } from '@/content-moderation/pre-publication-moderation.service';
 import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCreateCompetitionEntryRequest';
+import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
+import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { COMPETITION_ENTRY_EDIT_ERROR_CODES } from '@/competitions/competition-entry-edit-window';
+import { competitionVoteChangeBudget } from '@/competitions/competition-vote-change-budget';
 import { moderationFingerprint } from '@/content-moderation/moderation-review.types';
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { NotFoundException } from '@/exceptions';
@@ -60,6 +64,7 @@ const nativeExcluded = aUserGroup(
   { id: 'native-only-tdh', name: 'Native-only TDH' }
 );
 const wallet = Wallet.createRandom();
+const mentionedWallet = Wallet.createRandom();
 const competitionId = '10000000-0000-4000-8000-000000000001';
 const wave = aWave(
   { created_by: 'admin', chat_enabled: false, chat_group_id: 'chat-only' },
@@ -223,6 +228,15 @@ describeWithSeed(
           consolidation_key: wallet.address,
           primary_address: wallet.address,
           handle: 'entrant'
+        }
+      ),
+      anIdentity(
+        { tdh: 0 },
+        {
+          profile_id: 'mentioned-profile',
+          consolidation_key: mentionedWallet.address,
+          primary_address: mentionedWallet.address,
+          handle: 'mentioned'
         }
       )
     ]),
@@ -1221,6 +1235,618 @@ describeWithSeed(
       await expect(
         service.getContent(wave.id, competitionId, entry.id, ctx)
       ).rejects.toThrow('not found');
+    });
+
+    describe('author edits inside the 15-minute window', () => {
+      const editDrop = (content: string) => ({
+        ...request().drop,
+        parts: [{ content, quoted_drop: null, media: [] }]
+      });
+      // Unsigned, as a client that skips the required signature would send.
+      const edit = (content: string): ApiUpdateCompetitionEntryContentRequest =>
+        ({
+          idempotency_key: randomUUID(),
+          config_version: 1,
+          drop: editDrop(content)
+        }) as unknown as ApiUpdateCompetitionEntryContentRequest;
+      async function signedEdit(
+        entry: { id: string; drop_id: string },
+        content: string | ApiUpdateCompetitionEntryContentRequest,
+        now = Date.now(),
+        target: { entryId: string | null; dropId: string | null } = {
+          entryId: entry.id,
+          dropId: entry.drop_id
+        }
+      ): Promise<ApiUpdateCompetitionEntryContentRequest> {
+        const input = typeof content === 'string' ? edit(content) : content;
+        const message = canonicalCompetitionJson({
+          domain: '6529-competition-v1',
+          audience: 'api.6529.io',
+          chain_id: 1,
+          action: 'ENTRY_CREATE',
+          wave_id: wave.id,
+          competition_id: competitionId,
+          competition_entry_id: target.entryId,
+          drop_id: target.dropId,
+          config_version: 1,
+          actor_profile_id: actor,
+          actor_wallet: wallet.address.toLowerCase(),
+          payload_hash: competitionPayloadHash({
+            drop: input.drop,
+            drop_id: target.dropId
+          }),
+          nonce: randomUUID(),
+          issued_at: now,
+          expires_at: now + 300000
+        });
+        return {
+          ...input,
+          signature: { message, signature: await wallet.signMessage(message) }
+        };
+      }
+      async function versions(entryId: string) {
+        return sqlExecutor.execute<{
+          version: number;
+          votes_reset: number | null;
+        }>(
+          `select version,votes_reset from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:entryId order by version`,
+          { entryId }
+        );
+      }
+      async function budget() {
+        const current = (await competitionRepository.findCompetitionRecordById(
+          competitionId,
+          {}
+        ))!;
+        const competition = await new NativeCompetitionReader(
+          competitionRepository,
+          {}
+        ).getCompetition(current, Date.now());
+        return competitionCreditService.getBudget(
+          competition,
+          actor,
+          undefined,
+          {}
+        );
+      }
+      const codeOf = (promise: Promise<unknown>) =>
+        promise.then(
+          () => undefined,
+          (error: { code?: string }) => error.code
+        );
+
+      it('replaces the content in place, keeps the previous revision and marks the drop edited', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const before = (await dropsDb.findDropById(entry.drop_id))!;
+        const updated = await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Edited content'),
+          ctx
+        );
+        expect(updated).toMatchObject({
+          id: entry.id,
+          drop_id: entry.drop_id,
+          wave_id: wave.id,
+          competition_id: competitionId,
+          status: 'ACTIVE'
+        });
+        const after = (await dropsDb.findDropById(entry.drop_id))!;
+        expect(after).toMatchObject({
+          drop_type: 'COMPETITION',
+          created_at: before.created_at,
+          serial_no: before.serial_no
+        });
+        expect(after.updated_at).not.toBeNull();
+        expect(
+          await service.getContent(wave.id, competitionId, entry.id, ctx)
+        ).toMatchObject({ parts: [{ content: 'Edited content' }] });
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null },
+          { version: 2, votes_reset: 0 }
+        ]);
+        const first = await sqlExecutor.oneOrNull<{ content: string }>(
+          `select content from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:entryId and version=1`,
+          { entryId: entry.id }
+        );
+        expect(
+          typeof first!.content === 'string'
+            ? JSON.parse(first!.content)
+            : first!.content
+        ).toMatchObject({ parts: [{ content: 'Original content' }] });
+        const event = await sqlExecutor.oneOrNull<{ event: string }>(
+          `select event from ${tables.COMPETITION_OUTBOX_TABLE} where competition_id=:competitionId and semantic_key=:semanticKey`,
+          {
+            competitionId,
+            semanticKey: `${competitionId}:entry-content:${entry.id}:2`
+          }
+        );
+        expect(JSON.parse(event!.event)).toMatchObject({
+          event_type: 'COMPETITION_ENTRY_UPDATED',
+          competition_entry_id: entry.id,
+          data: { content_revision: 2, actor_id: actor, votes_reset: 0 }
+        });
+      });
+
+      it("resets the entry's votes, frees the voters' credit and lets them vote again", async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        await competitionVotingService.vote(
+          wave.id,
+          competitionId,
+          entry.id,
+          { idempotency_key: randomUUID(), config_version: 1, value: 70 },
+          ctx
+        );
+        expect(await budget()).toMatchObject({ spent: 70, remaining: 30 });
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Edited after a vote'),
+          ctx
+        );
+        expect(
+          await sqlExecutor.execute(
+            `select value from ${tables.COMPETITION_VOTES_TABLE} where entry_id=:entryId`,
+            { entryId: entry.id }
+          )
+        ).toEqual([]);
+        expect(
+          await sqlExecutor.execute(
+            `select real_time_rating from ${tables.COMPETITION_ENTRY_RUNTIME_TABLE} where entry_id=:entryId and real_time_rating<>0`,
+            { entryId: entry.id }
+          )
+        ).toEqual([]);
+        expect(await budget()).toMatchObject({ spent: 0, remaining: 100 });
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null },
+          { version: 2, votes_reset: 1 }
+        ]);
+        // The vote history stays for audit.
+        expect(
+          (
+            await sqlExecutor.execute(
+              `select value from ${tables.COMPETITION_VOTE_HISTORY_TABLE} where entry_id=:entryId`,
+              { entryId: entry.id }
+            )
+          ).length
+        ).toBeGreaterThan(0);
+        expect(
+          await competitionVotingService.vote(
+            wave.id,
+            competitionId,
+            entry.id,
+            { idempotency_key: randomUUID(), config_version: 1, value: 5 },
+            ctx
+          )
+        ).toMatchObject({ current_vote: 5 });
+      });
+
+      it("lets the voter's first vote back after the reset skip the vote-change budget", async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const vote = (value: number) =>
+          competitionVotingService.vote(
+            wave.id,
+            competitionId,
+            entry.id,
+            { idempotency_key: randomUUID(), config_version: 1, value },
+            ctx
+          );
+        await vote(70);
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Edited after a vote'),
+          ctx
+        );
+        const spend = jest
+          .spyOn(competitionVoteChangeBudget, 'spend')
+          .mockResolvedValue(undefined);
+        await vote(70);
+        expect(spend).not.toHaveBeenCalled();
+        await vote(40);
+        expect(spend).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps collaboration and mention notices across an edit and clears notices about removed reactions', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          {
+            ...request(),
+            drop: {
+              ...request().drop,
+              parts: [
+                { content: 'For @mentioned', quoted_drop: null, media: [] }
+              ],
+              mentioned_users: [
+                {
+                  mentioned_profile_id: 'mentioned-profile',
+                  handle_in_content: 'mentioned'
+                }
+              ]
+            }
+          },
+          ctx
+        );
+        for (const cause of [
+          'MEME_COLLABORATION',
+          'IDENTITY_MENTIONED',
+          'DROP_REACTED'
+        ]) {
+          await sqlExecutor.execute(
+            `insert into ${tables.IDENTITY_NOTIFICATIONS_TABLE} (identity_id,related_drop_id,cause,additional_data,created_at,wave_id) values ('mentioned-profile',:dropId,:cause,'{}',1,:waveId)`,
+            { dropId: entry.drop_id, cause, waveId: wave.id }
+          );
+        }
+        const notices = () =>
+          sqlExecutor.execute<{ id: number; cause: string }>(
+            `select id,cause from ${tables.IDENTITY_NOTIFICATIONS_TABLE} where related_drop_id=:dropId and identity_id='mentioned-profile' order by id`,
+            { dropId: entry.drop_id }
+          );
+        const before = await notices();
+        const notify = jest.spyOn(
+          createOrUpdateDrop as unknown as {
+            notifyWaveDropRecipients: (
+              params: { directlyMentionedIdentityIds: string[] },
+              ctx: unknown
+            ) => Promise<number[]>;
+          },
+          'notifyWaveDropRecipients'
+        );
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, {
+            ...edit('Still for @mentioned'),
+            drop: {
+              ...editDrop('Still for @mentioned'),
+              mentioned_users: [
+                {
+                  mentioned_profile_id: 'mentioned-profile',
+                  handle_in_content: 'mentioned'
+                }
+              ]
+            }
+          }),
+          ctx
+        );
+        // The mention notice and the collaboration invitation stay; the
+        // reaction notice goes with the reactions. The person already
+        // mentioned is not notified (or pushed) again.
+        expect(await notices()).toEqual(
+          before.filter((row) => row.cause !== 'DROP_REACTED')
+        );
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({ directlyMentionedIdentityIds: [] }),
+          expect.anything()
+        );
+      });
+
+      it('accepts an edit at 14:59.999 and refuses it at 15:00', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const now = jest.spyOn(Date, 'now');
+        now.mockReturnValue(Number(entry.submitted_at) + 15 * 60_000);
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              edit('Too late'),
+              ctx
+            )
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED);
+        now.mockReturnValue(Number(entry.submitted_at) + 15 * 60_000 - 1);
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Just in time'),
+          ctx
+        );
+        now.mockRestore();
+        expect(
+          await service.getContent(wave.id, competitionId, entry.id, ctx)
+        ).toMatchObject({ parts: [{ content: 'Just in time' }] });
+      });
+
+      it('refuses an edit whose drop write waited past the deadline, and rolls it back', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const deadline = Number(entry.submitted_at) + 15 * 60_000;
+        let clock = deadline - 1_000;
+        const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+        const execute = createOrUpdateDrop.execute.bind(createOrUpdateDrop);
+        // The drop write's lock waits end after the window has closed.
+        const write = jest
+          .spyOn(createOrUpdateDrop, 'execute')
+          .mockImplementation(async (...args) => {
+            const written = await execute(...args);
+            clock = deadline;
+            return written;
+          });
+        try {
+          const late = await signedEdit(entry, 'Waited too long', clock);
+          expect(
+            await codeOf(
+              service.update(wave.id, competitionId, entry.id, late, ctx)
+            )
+          ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WINDOW_CLOSED);
+        } finally {
+          write.mockRestore();
+          now.mockRestore();
+        }
+        expect(
+          await service.getContent(wave.id, competitionId, entry.id, ctx)
+        ).not.toMatchObject({ parts: [{ content: 'Waited too long' }] });
+        expect(await versions(entry.id)).toHaveLength(1);
+      });
+
+      it("refuses someone else's entry and an entry that is no longer active", async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const otherWallet = Wallet.createRandom();
+        const other = {
+          authenticationContext: new AuthenticationContext({
+            authenticatedWallet: otherWallet.address,
+            authenticatedProfileId: 'someone-else',
+            roleProfileId: null,
+            activeProxyActions: []
+          })
+        };
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              edit('Not mine'),
+              other
+            )
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_AUTHOR);
+        await sqlExecutor.execute(
+          `update ${tables.COMPETITION_ENTRIES_TABLE} set status='WINNER' where id=:id`,
+          { id: entry.id }
+        );
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              edit('After winning'),
+              ctx
+            )
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_ACTIVE);
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null }
+        ]);
+      });
+
+      it('gives the shared in-window refusals codes the website can localize', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              { ...(await signedEdit(entry, 'Old rules')), config_version: 2 },
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_CONFIG_CHANGED');
+        // A signature from a client clock running ahead.
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              await signedEdit(entry, 'Clock ahead', Date.now() + 600_000),
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_SIGNATURE_EXPIRED');
+        await updateParticipation({ ends_at: 1 });
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              await signedEdit(entry, 'After closing'),
+              ctx
+            )
+          )
+        ).toBe('COMPETITION_PARTICIPATION_CLOSED');
+      });
+
+      it('refuses an edit made through a proxy acting for the artist', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        const proxy = {
+          authenticationContext: new AuthenticationContext({
+            authenticatedWallet: Wallet.createRandom().address,
+            authenticatedProfileId: 'proxy-profile',
+            roleProfileId: actor,
+            activeProxyActions: []
+          })
+        };
+        expect(
+          await codeOf(
+            service.update(
+              wave.id,
+              competitionId,
+              entry.id,
+              edit('By proxy'),
+              proxy
+            )
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.NOT_AUTHOR);
+      });
+
+      it('refuses entries of a wave that moved to the 6529 Network', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        jest.spyOn(wavesScopeService, 'waveStays').mockResolvedValue(false);
+        expect(
+          await codeOf(
+            service.update(wave.id, competitionId, entry.id, edit('Moved'), ctx)
+          )
+        ).toBe(COMPETITION_ENTRY_EDIT_ERROR_CODES.WAVE_MOVED);
+      });
+
+      it('signs every edit, even where entries need no signature', async () => {
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          request(),
+          ctx
+        );
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            edit('Unsigned'),
+            ctx
+          )
+        ).rejects.toMatchObject({
+          message: 'An edit must be signed by the artist',
+          code: 'COMPETITION_SIGNATURE_REQUIRED'
+        });
+        await service.update(
+          wave.id,
+          competitionId,
+          entry.id,
+          await signedEdit(entry, 'Signed'),
+          ctx
+        );
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null },
+          { version: 2, votes_reset: 0 }
+        ]);
+      });
+
+      it('requires a fresh signature over the new content, this entry and its drop', async () => {
+        await updateParticipation({ signature_required: true });
+        const entry = await service.create(
+          wave.id,
+          competitionId,
+          await signedRequest(),
+          ctx
+        );
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            edit('Unsigned'),
+            ctx
+          )
+        ).rejects.toMatchObject({
+          message: 'An edit must be signed by the artist',
+          code: 'COMPETITION_SIGNATURE_REQUIRED'
+        });
+        const tampered = await signedEdit(entry, 'Signed content');
+        tampered.drop.parts[0].content = 'Changed after signing';
+        await expect(
+          service.update(wave.id, competitionId, entry.id, tampered, ctx)
+        ).rejects.toThrow('Invalid decision signature');
+        // A new entry's signature (no entry or drop) cannot sign an edit.
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            await signedEdit(entry, 'Create signature', Date.now(), {
+              entryId: null,
+              dropId: null
+            }),
+            ctx
+          )
+        ).rejects.toThrow('Invalid decision signature');
+        expect(await versions(entry.id)).toEqual([
+          { version: 1, votes_reset: null }
+        ]);
+        const signed = await signedEdit(entry, 'Signed content');
+        await service.update(wave.id, competitionId, entry.id, signed, ctx);
+        const stored = await sqlExecutor.oneOrNull<{
+          signed_payload: string;
+          signature: string;
+        }>(
+          `select signed_payload,signature from ${tables.COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} where entry_id=:entryId and version=2`,
+          { entryId: entry.id }
+        );
+        expect(stored!.signature).toBe(signed.signature!.signature);
+        expect(JSON.parse(stored!.signed_payload)).toEqual({
+          drop: signed.drop,
+          drop_id: entry.drop_id
+        });
+        // The same signed edit replays as the same result, never twice.
+        await service.update(wave.id, competitionId, entry.id, signed, ctx);
+        expect(await versions(entry.id)).toHaveLength(2);
+        // Its signature under a new command key is a spent nonce.
+        await expect(
+          service.update(
+            wave.id,
+            competitionId,
+            entry.id,
+            { ...signed, idempotency_key: randomUUID() },
+            ctx
+          )
+        ).rejects.toThrow('Signature nonce already consumed');
+        expect(await versions(entry.id)).toHaveLength(2);
+      });
     });
   }
 );
