@@ -1,4 +1,3 @@
-import { runStagingArweaveAbTest } from './staging-arweave-ab-test';
 import { fetchMintingClaimByClaimId } from '@/api/minting-claims/api.minting-claims.db';
 import { DbPoolName } from '@/db-query.options';
 import { Logger } from '@/logging';
@@ -319,7 +318,6 @@ const sqsHandler: SQSHandler = async (event, context) => {
     async () => {
       for (const record of event.Records) {
         try {
-          if (await runStagingArweaveAbTest(record.body, context)) continue;
           const message = parseRecordBody(record.body);
           const receiveCount = Number(
             record.attributes.ApproximateReceiveCount
