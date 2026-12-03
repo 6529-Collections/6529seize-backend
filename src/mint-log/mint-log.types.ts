@@ -224,7 +224,7 @@ export const MINT_KIND_PARTS: Readonly<
     'subscription_phases',
     'subscription_phases_identity'
   ],
-  'dist.airdrops': ['distribution'],
+  'dist.airdrops': ['distribution', 'normalized'],
   'dist.normalize': ['normalized'],
   'dist.photos': ['photos'],
   'card.published': [],
