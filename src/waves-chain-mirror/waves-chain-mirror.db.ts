@@ -42,6 +42,7 @@ import {
 import { CompetitionCapability } from '@/entities/ICompetition';
 import { freezeMemeCollaborationForNativeDecision } from '@/meme-collaborations/meme-collaboration-mint-selection';
 import { DocumentCache } from './waves-chain-mirror.docs';
+import { LEGACY_PRIMARY_SQL } from './waves-chain-mirror.legacy-primary';
 import { importedDecisionRows } from './waves-chain-mirror.legacy-rows';
 import { HistoryRead, PlanCounter } from './waves-chain-mirror.plan-support';
 import { writerPoolExecutor } from './waves-chain-mirror.writer';
@@ -725,11 +726,11 @@ export class WavesChainMirrorDb
     connection?: Conn
   ): Promise<TargetCompetitionState | null> {
     const row = await this.db.oneOrNull<Record<string, unknown>>(
-      `select id, wave_id, legacy_wave_id,
-              legacy_wave_id = wave_id as legacy_primary, type, lifecycle,
-              decision_config, outcome_config, published_at, ended_at,
-              archived_at
-         from ${COMPETITIONS_TABLE} where id = :competitionId
+      `select c.id, c.wave_id, c.legacy_wave_id,
+              ${LEGACY_PRIMARY_SQL} as legacy_primary, c.type, c.lifecycle,
+              c.decision_config, c.outcome_config, c.published_at,
+              c.ended_at, c.archived_at
+         from ${COMPETITIONS_TABLE} c where c.id = :competitionId
          ${connection ? 'for update' : ''}`,
       { competitionId },
       opts(connection)
@@ -746,7 +747,7 @@ export class WavesChainMirrorDb
       id: String(row.id),
       waveId: String(row.wave_id),
       legacyWaveId: textOrNull(row.legacy_wave_id),
-      // The SQL comparison the Activity writer filters on (null: not one).
+      // The mirror's one rule, in SQL as the Activity writer filters on it.
       legacyPrimary: Number(row.legacy_primary) === 1,
       type: String(row.type),
       lifecycle: String(row.lifecycle),
@@ -1200,11 +1201,12 @@ export class WavesChainMirrorDb
     const options = opts(connection);
     const competition = await this.db.oneOrNull<{
       wave_id: string;
-      legacy_wave_id: string | null;
+      legacy_primary: number | string | null;
       config_version: number | string;
     }>(
-      `select wave_id, legacy_wave_id, config_version
-         from ${COMPETITIONS_TABLE} where id = :competitionId`,
+      `select c.wave_id, ${LEGACY_PRIMARY_SQL} as legacy_primary,
+              c.config_version
+         from ${COMPETITIONS_TABLE} c where c.id = :competitionId`,
       { competitionId },
       options
     );
@@ -1219,7 +1221,7 @@ export class WavesChainMirrorDb
       {
         id: competitionId,
         waveId: competition.wave_id,
-        primary: competition.legacy_wave_id !== null,
+        primary: Number(competition.legacy_primary) === 1,
         configVersion: num(competition.config_version)
       },
       authors,

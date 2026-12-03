@@ -55,6 +55,7 @@ import type { EntryHold, MirrorMode } from './waves-chain-mirror.db';
 import { ChainDecisionRowRead } from './waves-chain-mirror.decisions';
 import { ChainGroupRow } from './waves-chain-mirror.groups';
 import { groupShortIdOf, legacyUuidOfGroupId } from './waves-chain-mirror.ids';
+import { isLegacyPrimaryRow } from './waves-chain-mirror.legacy-primary';
 import {
   ChainWaveRow,
   DESCRIPTION_DEFERRED,
@@ -1570,7 +1571,9 @@ export class WavesChainObjectsDb extends LazyDbAccessCompatibleService {
         options
       );
     }
-    if (record.legacy_wave_id !== null) return;
+    // A legacy primary's outcomes were written by 6529.io's retired
+    // migration (planned rows); the rest get theirs from the document.
+    if (isLegacyPrimaryRow(record)) return;
     const outcomes = input.outcomes.flatMap((o) =>
       typeof o.type === 'string' && typeof o.description === 'string'
         ? [

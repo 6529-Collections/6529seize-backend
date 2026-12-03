@@ -84,9 +84,10 @@ export interface TargetCompetition {
   readonly waveId: string;
   readonly legacyWaveId: string | null;
   /**
-   * Its wave's legacy primary (legacy_wave_id = wave_id, read by the
-   * database as the runtime reads it): only its votes get the voter's
-   * Activity log. A wave's other competitions (a hub's) get none.
+   * Its wave's legacy primary (legacy_wave_id = wave_id, the mirror's one
+   * rule: waves-chain-mirror.legacy-primary.ts, read by the database as the
+   * runtime reads it): only its votes get the voter's Activity log. A
+   * wave's other competitions (a hub's) get none.
    */
   readonly legacyPrimary: boolean;
   readonly type: string;

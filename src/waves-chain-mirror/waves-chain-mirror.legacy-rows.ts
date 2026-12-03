@@ -13,6 +13,10 @@ import {
 import { WAVES_CHAIN_INDEX_STATE_TABLE } from '@/constants';
 import { WAVES_CHAIN_INDEX_STATE_NAME } from '@/waves-chain-index/waves-chain-index.db';
 import { resultDecisionId } from './waves-chain-mirror.ids';
+import {
+  LEGACY_PRIMARY_SQL,
+  NOT_LEGACY_PRIMARY_SQL
+} from './waves-chain-mirror.legacy-primary';
 import { PlanCounter, timeOf } from './waves-chain-mirror.plan-support';
 import { ChainDecisionState } from './waves-chain-mirror.types';
 
@@ -95,6 +99,9 @@ const IMPORTED_GROUPS = `select m.group_id from waves_chain_mirror_groups m join
 const MIRROR_GROUP_LISTS = `select include_list_id from waves_chain_mirror_groups where include_list_id is not null union select exclude_list_id from waves_chain_mirror_groups where exclude_list_id is not null`;
 /** 6529.io's own executions of imported decisions (not the chain's). */
 const IMPORTED_EXECUTIONS = `competition_id in (${IMPORTED_DECISIONS}) and (execution_key is null or execution_key not like 'chain:%')`;
+/** Imported decisions that are their wave's legacy primary, and the rest. */
+const IMPORTED_PRIMARIES = `select c.id from competitions c where c.id in (${IMPORTED_DECISIONS}) and ${LEGACY_PRIMARY_SQL}`;
+const IMPORTED_OTHERS = `select c.id from competitions c where c.id in (${IMPORTED_DECISIONS}) and ${NOT_LEGACY_PRIMARY_SQL}`;
 
 const NOT_SCHEDULED = 'No change is scheduled yet.';
 const READER_STEP =
@@ -246,7 +253,7 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_outcomes',
-      where: `competition_id in (select id from competitions where id in (${IMPORTED_DECISIONS}) and legacy_wave_id is not null)`,
+      where: `competition_id in (${IMPORTED_PRIMARIES})`,
       rows: "imported waves' primary decisions",
       columns: null,
       reason:
@@ -255,7 +262,7 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_outcome_distribution_items',
-      where: `competition_id in (select id from competitions where id in (${IMPORTED_DECISIONS}) and legacy_wave_id is not null)`,
+      where: `competition_id in (${IMPORTED_PRIMARIES})`,
       rows: "imported waves' primary decisions",
       columns: null,
       reason: 'as competition_outcomes',
@@ -263,7 +270,7 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_outcomes',
-      where: `competition_id in (select id from competitions where id in (${IMPORTED_DECISIONS}) and legacy_wave_id is null)`,
+      where: `competition_id in (${IMPORTED_OTHERS})`,
       rows: 'other imported decisions',
       columns: ['created_at'],
       reason:
@@ -272,7 +279,7 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_entries',
-      where: `competition_id in (select id from competitions where id in (${IMPORTED_DECISIONS}) and legacy_wave_id is null) and drop_id in (${IMPORTED_ENTRY_DROPS})`,
+      where: `competition_id in (${IMPORTED_OTHERS}) and drop_id in (${IMPORTED_ENTRY_DROPS})`,
       rows: "entries of imported decisions that aren't a wave's primary",
       columns: null,
       reason:

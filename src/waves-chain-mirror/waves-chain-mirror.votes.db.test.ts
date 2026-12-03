@@ -1,8 +1,10 @@
 import 'reflect-metadata';
+import { legacyCompetitionId } from '@/competitions/competition-id';
 import { competitionRepository } from '@/competitions/competition.repository';
 import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
 import {
   CHAIN_DOCS_TABLE,
+  COMPETITION_ENTRIES_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
   COMPETITION_OUTBOX_TABLE,
@@ -30,7 +32,12 @@ import {
   seedImportedCompetition,
   seedTargetVote
 } from '@/tests/fixtures/waves-chain-mirror.db.fixture';
-import { chainId } from '@/tests/fixtures/waves-chain-mirror.fixture';
+import {
+  aChainDecision,
+  aChainDecisionState,
+  aChainEntry,
+  chainId
+} from '@/tests/fixtures/waves-chain-mirror.fixture';
 import {
   EMPTY_INDEX_STATE,
   WavesChainIndexDb
@@ -748,5 +755,55 @@ describe("WavesChainMirror: a vote's Activity log, as the runtime writes it", ()
       replayFrom: {},
       lastError: null
     });
+  });
+
+  it('takes a competition whose legacy wave is another wave for no legacy primary, live and in a rebuild', async () => {
+    await seed(true);
+    const primaryId = legacyCompetitionId(WAVE);
+    const OTHER_WAVE = '00000000-0000-4000-8000-0000000000a1';
+    const DROP9 = '00000000-0000-4000-8000-0000000000c9';
+    await sqlExecutor.execute(
+      `update ${COMPETITIONS_TABLE} set legacy_wave_id = :other where id = :id`,
+      { other: OTHER_WAVE, id: HUB }
+    );
+
+    // The live mirror reads it as no legacy primary.
+    const primaryOf = async (id: string) =>
+      (await db.targetCompetition(id, [], null))?.competition.legacyPrimary;
+    expect(await primaryOf(HUB)).toBe(false);
+    expect(await primaryOf(primaryId)).toBe(true);
+
+    // A rebuild writes an imported entry's row for the legacy primary only:
+    // elsewhere 6529.io's entry id was random, and the entry waits.
+    const rebuild = new WavesChainMirrorDb(() => sqlExecutor, 'rebuild');
+    const write = (competitionId: string) =>
+      sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+        rebuild.writeImportedDecisionRows(
+          aChainDecisionState(
+            aChainDecision({ decisionId: D, legacyId: competitionId }),
+            {
+              entries: [
+                aChainEntry({
+                  entryId: chainId('e9'),
+                  decisionId: D,
+                  legacyId: DROP9,
+                  author: V1
+                })
+              ]
+            }
+          ),
+          competitionId,
+          connection
+        )
+      );
+    expect(await write(HUB)).toEqual({ imported_entry_id_planned: 1 });
+    expect(await write(primaryId)).toEqual({});
+    expect(
+      await sqlExecutor.execute(
+        `select competition_id, submitter_id from ${COMPETITION_ENTRIES_TABLE}
+          where drop_id = :drop`,
+        { drop: DROP9 }
+      )
+    ).toEqual([{ competition_id: primaryId, submitter_id: 'p1' }]);
   });
 });

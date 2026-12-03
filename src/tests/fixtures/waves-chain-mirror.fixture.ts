@@ -10,6 +10,7 @@ import {
   WavesChainMirrorState
 } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { DecisionPlan } from '@/waves-chain-mirror/waves-chain-mirror.plan';
+import { isLegacyPrimaryRow } from '@/waves-chain-mirror/waves-chain-mirror.legacy-primary';
 import { NativeEntryLookup } from '@/waves-chain-mirror/waves-chain-mirror.native-entries';
 import { VoteEvent } from '@/waves-chain-mirror/waves-chain-mirror.history';
 import {
@@ -209,9 +210,10 @@ export function aCompetition(
   };
   return {
     // Its wave's legacy primary unless its legacy wave says otherwise.
-    legacyPrimary:
-      competition.legacyWaveId !== null &&
-      competition.legacyWaveId === competition.waveId,
+    legacyPrimary: isLegacyPrimaryRow({
+      wave_id: competition.waveId,
+      legacy_wave_id: competition.legacyWaveId
+    }),
     ...competition
   };
 }
