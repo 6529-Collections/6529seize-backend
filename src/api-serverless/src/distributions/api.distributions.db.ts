@@ -399,14 +399,19 @@ export async function deleteAirdropDistributions(
   contract: string,
   cardId: number,
   wrappedConnection?: any,
-  phase: string = DISTRIBUTION_PHASE_AIRDROP
+  phase: string = DISTRIBUTION_PHASE_AIRDROP,
+  keepWallets: string[] = []
 ): Promise<void> {
+  const keepFilter = keepWallets.length
+    ? ' AND wallet NOT IN (:keepWallets)'
+    : '';
   await sqlExecutor.execute(
-    `DELETE FROM ${DISTRIBUTION_TABLE} WHERE contract = :contract AND card_id = :cardId AND phase = :phase`,
+    `DELETE FROM ${DISTRIBUTION_TABLE} WHERE contract = :contract AND card_id = :cardId AND phase = :phase${keepFilter}`,
     {
       contract: contract.toLowerCase(),
       cardId,
-      phase
+      phase,
+      ...(keepWallets.length ? { keepWallets } : {})
     },
     wrappedConnection ? { wrappedConnection } : {}
   );

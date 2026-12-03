@@ -32,8 +32,11 @@ import {
 } from '@/api/distributions/api.distributions.db';
 import {
   insertAutomaticAirdropsForPhase,
-  populateDistributionNormalized
+  populateDistributionNormalized,
+  replaceMemesTeamAirdrops
 } from '@/api/distributions/api.distributions.service';
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
+import { isMemesContract } from '@/minting-claims/external-url';
 import { githubDistributionService } from '@/api/distributions/github-distribution.service';
 import {
   adminWriteSpec,
@@ -250,20 +253,40 @@ async function uploadAutomaticAirdropsForPhase(
     throw e;
   }
 
-  await mintLogRecorder.write(
-    adminWriteSpec({
-      req,
-      kind: 'dist.airdrops',
-      route:
-        phase === DISTRIBUTION_PHASE_AIRDROP_ARTIST
-          ? MINT_ADMIN_ROUTES.distArtistAirdrops
-          : MINT_ADMIN_ROUTES.distTeamAirdrops,
-      card: mintCard(contract, cardId),
-      authority: MINT_AUTHORITY.distributionAdmins,
-      body: req.body
-    }),
-    () => insertAutomaticAirdropsForPhase(contract, cardId, phase, airdrops)
-  );
+  const spec = adminWriteSpec({
+    req,
+    kind: 'dist.airdrops',
+    route:
+      phase === DISTRIBUTION_PHASE_AIRDROP_ARTIST
+        ? MINT_ADMIN_ROUTES.distArtistAirdrops
+        : MINT_ADMIN_ROUTES.distTeamAirdrops,
+    card: mintCard(contract, cardId),
+    authority: MINT_AUTHORITY.distributionAdmins,
+    body: req.body
+  });
+  try {
+    if (
+      phase === DISTRIBUTION_PHASE_AIRDROP_TEAM &&
+      isMemesContract(contract)
+    ) {
+      await loggedPreparationWrite({
+        spec,
+        contract,
+        claim: cardId,
+        allowPending: true,
+        write: (ctx) =>
+          replaceMemesTeamAirdrops(contract, cardId, airdrops, ctx)
+      });
+    } else {
+      await mintLogRecorder.write(spec, () =>
+        insertAutomaticAirdropsForPhase(contract, cardId, phase, airdrops)
+      );
+    }
+  } catch (error) {
+    if (!(error instanceof LaunchSafetyError)) throw error;
+    res.status(409).json({ success: false, error: error.message });
+    return;
+  }
 
   await invalidateDistributionOverviewCache(contract, cardId);
 
