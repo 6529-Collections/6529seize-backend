@@ -1006,7 +1006,7 @@ the re-keying (as many wallets as the time left allows, at 50 ms each, and
 half the last batch when that one didn't finish, the marks counting the last
 batch only; a failure there is logged,
 and a mirror error stays the run's), then the
-profile site followers (once a first full sync has ended). A gateway node
+profile site followers (once a full sync has ended, and while none runs). A gateway node
 that says it isn't ready is logged and still read (its finalized state); a
 feed page of another chain ends the run without moving on. Another network id
 than the mirror's is a misconfiguration in production: the run stops with an
@@ -1018,11 +1018,20 @@ The mirror keeps `profiles`, `identities`, `address_consolidation_keys`,
 `consolidations` (confirmed pairs), `delegations`, REP and CIC `ratings`,
 `cic_statements` and the `rep`/`cic`/`level_raw` aggregates equal to the
 chain, so the SQL readers keep working. It follows the gateway's change feed;
-a full sync (the first time, every six hours, and when the feed no longer
-holds its height) walks every identity, delegation and pair over several runs,
-and the feed goes first in each of those runs with its share of the time, so
-a full sync never holds the site's changes back (it never moves the feed's
-place back either). Delegations are walked one use case at a time, only the
+a full sync (the first time, after a relaunch, when more than 10,000 keys wait
+to be retried or the feed no longer holds its height, and when a person sets
+`last_full_sync_at` to NULL in `identity_chain_mirror_state`, row `identity`;
+never on a timer, so a restart or a deploy doesn't start one) walks every
+identity, delegation and pair over several runs, and the feed goes first in
+each of those runs with its share of the time, so a full sync never holds the
+site's changes back (it never moves the feed's place back either). Every full
+sync clears `last_full_sync_at` while it runs, as the first one does, so the
+profile site followers and the levels off the chain wait for it to end; a full
+sync under way while `last_full_sync_at` is set (one an earlier version
+started: its six-hourly timer, the retry overflow or a lost feed height)
+stops at the next run, and the feed goes on from its place. A NULL
+`last_full_sync_at` is set again only by the end of a full sync, so a run
+already going doesn't undo a person's NULL. Delegations are walked one use case at a time, only the
 use cases the chain's records take (1 to 17, 997, 998), the wallets of each in
 order, with the use case and the last wallet written saved (a new full sync
 starts from the first); rows of other use cases go at the end. Every chain
@@ -1041,7 +1050,8 @@ ids an identity waiting to be retried could have are left out. A feed page
 writes the identities, rating targets and wallets it touches (a rating touches
 its target, not its rater, and a rater's own records touch nothing; a
 delegation of use case 997 touches its holder identity too, whose `primary`
-it sets; a 997 record that only expires is caught by the next full sync)
+it sets; a 997 record that only expires, with no new record, shows at the
+identity's next change or the next full sync)
 until the run's deadline, for at most 2,000 keys and while its pin is under
 eight minutes old; the keys it doesn't reach go to the retry list, and its
 place moves on. Each key's reads are its own: one that fails is tried again
@@ -1129,18 +1139,19 @@ too, without reading the import's document list as the profile site
 follower does, and gets the SAFETY checks only. While the gateway gives
 no done height (or one that isn't a whole number), no profile document is
 applied: the profile columns and statements stay as they are, and the run
-logs an error and notes it once in `docProblems`. A document held back is
-applied by the identity's next change on the feed or by the next full
-sync, every six hours; a full sync that runs while documents are held
-back still counts as one, so that can take about twelve hours. 6529.io's
-API keeps its stored values as they are; the import's documents are those
+logs an error and notes it once in `docProblems`. A document held back, or
+one not in the gateway's store, is applied by the identity's next change on
+the feed or by the next full sync a person starts; a document whose read
+fails keeps its identity on the retry list, so a later run applies it.
+6529.io's API keeps its stored values as they are; the import's documents are those
 values, so only what SAFETY refuses is left out of them. A document a
 person writes after the import gets the statements' FORMAT checks whole,
 statements they didn't change included, so until values unchanged from
 the import's own document are exempt (#2669), the profile pages the API
 serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
 chain: the site writes each new document from the current one, every
-field kept, and the first full sync after that change restores them. The
+field kept, and a full sync a person starts after that change restores
+them. The
 media host comes from `FILE_SERVER_URL`, which the API and the delegations
 loop read from the same secret; the rebuild check's steps don't get it
 (the prod CDN), and the import's heights and each Profile record are chain

@@ -141,7 +141,9 @@ export async function identityMirrorAt(
       events_stuck_runs: 0,
       retry: NO_RETRY
     },
-    1
+    1,
+    undefined,
+    { fullSyncTime: true }
   );
 }
 
