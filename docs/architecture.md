@@ -68,8 +68,7 @@ a withdrawn membership tombstone so historical author activity stays private.
 
 The existing API, push notifications, Help Bot reply worker and media sanitizer
 share the identity presentation policy, including nested quote/reply and
-WebSocket fallback payloads. Newsletter source queries omit unrevealed entries
-before exposing their author attribution to the publishing pipeline. New drop
+WebSocket fallback payloads. New drop
 uploads use random public object paths and keep ownership in existing private
 upload records. Legacy owner-bearing upload paths remain compatible for public
 submissions; anonymous entries require a fresh upload instead. Privacy decisions read the writer database to
@@ -672,21 +671,6 @@ flowchart TD
 ## Lambda Inventory
 
 ### Scheduled Lambdas (EventBridge)
-
-`newsletterLoop` is production-only and runs directly from EventBridge at 00:00 UTC.
-It reads the previous UTC day of anonymous public wave activity from MySQL,
-including public reply/quote context, Main Stage winners, and indexed Meme and Meme Lab mints.
-Bedrock (`global.openai.gpt-6-astra` by default) composes a short newsletter;
-the configured wallet signs into the existing API to publish one formatted drop.
-Shared `prod/lambdas` secrets configure the destination, wallet, and signing key;
-any missing value makes the run a successful no-op. Scheduled retries recognize
-publication metadata on the primary DB, while manual `{}` invocations always
-produce a fresh rolling-24-hour edition. Reserved concurrency is one. Deploy only
-`newsletterLoop`, then refresh production operational monitoring to add its
-allowlist, log subscription, and platform alarms; there is no schema, API, or
-frontend dependency. Code passes
-through `1a-staging` without deploying this service there. See
-[public-wave newsletter operations](public-wave-newsletter.md).
 
 | Lambda                                   | Purpose                                                                                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2335,7 +2319,7 @@ lifecycle, locks, command idempotency receipts, signature nonces, outbox leases,
 per-effect receipts and delivery receipts remain authoritative. Draft/DISABLED
 competitions cannot vote or execute. MAIN_STAGE/CURATION/QUORUM capabilities,
 claim mapping, curation transfers, nomination cleanup, REP/TDH revocation,
-profile consolidation, winner notifications and newsletter readers use native
+profile consolidation and winner notifications use native
 configuration/entries/snapshots. Capability restrictions remain independent of
 storage history or sharing a special wave. Mixed chat handlers retain chat
 posting/reactions/visibility/notifications.
