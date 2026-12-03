@@ -144,7 +144,7 @@ describe('Native competition signature binding', () => {
         now,
         context
       )
-    ).rejects.toThrow('Expired or invalid');
+    ).rejects.toMatchObject({ code: 'COMPETITION_SIGNATURE_EXPIRED' });
   });
 
   it('requires a signature only when configured, but validates an optional supplied signature', async () => {
@@ -153,7 +153,10 @@ describe('Native competition signature binding', () => {
     ).resolves.toBeUndefined();
     await expect(
       verifyCompetitionSignature(action, undefined, true, now, context)
-    ).rejects.toThrow('requires a signature');
+    ).rejects.toMatchObject({
+      message: 'This decision requires a signature',
+      code: 'COMPETITION_SIGNATURE_REQUIRED'
+    });
     await expect(
       verifyCompetitionSignature(
         action,
