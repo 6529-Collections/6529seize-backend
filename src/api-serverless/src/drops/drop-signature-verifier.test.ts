@@ -225,6 +225,111 @@ describe('DropSignatureVerifier', () => {
     ).resolves.toBe(true);
   });
 
+  describe('signature format metric', () => {
+    let stdoutWrite: jest.SpyInstance;
+
+    beforeEach(() => {
+      stdoutWrite = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+    });
+
+    function formatLines(): Record<string, unknown>[] {
+      return stdoutWrite.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('6529.write_signature_format.v1'))
+        .map((line) => JSON.parse(line));
+    }
+
+    it.each([
+      { name: 'text hash', sign: signDropAsText, format: 'legacy_text' },
+      {
+        name: 'structured',
+        sign: signDropAsStructuredMessage,
+        format: 'structured'
+      }
+    ])('counts a valid $name drop signature', async ({ sign, format }) => {
+      const drop = await sign(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop,
+          termsOfService,
+          recordAs: 'drop'
+        })
+      ).resolves.toBe(true);
+      expect(formatLines()).toEqual([
+        expect.objectContaining({
+          Surface: 'drop',
+          Format: format,
+          Outcome: 'valid'
+        })
+      ]);
+      expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain(
+        drop.signature
+      );
+    });
+
+    it('counts a signature from a wallet outside the candidates as invalid', async () => {
+      const drop = await signDropAsStructuredMessage(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [otherWallet.address],
+          drop,
+          termsOfService,
+          recordAs: 'drop'
+        })
+      ).resolves.toBe(false);
+      expect(formatLines()).toEqual([
+        expect.objectContaining({ Format: 'structured', Outcome: 'invalid' })
+      ]);
+    });
+
+    it('counts a legacy signature refused because structured is required', async () => {
+      process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
+      const drop = await signDropAsText(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop,
+          termsOfService,
+          recordAs: 'drop'
+        })
+      ).resolves.toBe(false);
+      expect(formatLines()).toEqual([
+        expect.objectContaining({ Format: 'legacy_text', Outcome: 'refused' })
+      ]);
+    });
+
+    it('does not count a drop without a signature', async () => {
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop: createDrop(),
+          termsOfService,
+          recordAs: 'drop'
+        })
+      ).resolves.toBe(false);
+      expect(formatLines()).toEqual([]);
+    });
+
+    it('does not count a check made without recordAs (re-checks such as the chain mirror)', async () => {
+      const drop = await signDropAsText(createDrop());
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop,
+          termsOfService
+        })
+      ).resolves.toBe(true);
+      expect(formatLines()).toEqual([]);
+    });
+  });
+
   it('rejects legacy drop signatures when structured signatures are required', async () => {
     process.env.AUTH_STRUCTURED_SIGNATURES_REQUIRED = 'true';
     const drop = await signDropAsText(createDrop());
@@ -318,6 +423,34 @@ describe('DropSignatureVerifier', () => {
           audience: 'api.6529.io'
         })
       ).resolves.toBe(true);
+    });
+
+    it('counts a valid typed signature as memes_submission', async () => {
+      const stdoutWrite = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+
+      await expect(
+        verifier.isDropSignedByAnyOfGivenWallets({
+          wallets: [wallet.address],
+          drop: typedDrop(),
+          termsOfService: memesFixture.terms,
+          waveName: memesFixture.wave.name,
+          audience: 'api.6529.io',
+          recordAs: 'drop'
+        })
+      ).resolves.toBe(true);
+      const lines = stdoutWrite.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('6529.write_signature_format.v1'))
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        expect.objectContaining({
+          Surface: 'drop',
+          Format: 'memes_submission',
+          Outcome: 'valid'
+        })
+      ]);
     });
 
     it('rejects typed signatures when trusted context is missing', async () => {
