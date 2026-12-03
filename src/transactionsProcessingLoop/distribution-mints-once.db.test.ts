@@ -12,6 +12,7 @@ import {
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { EntityManager } from 'typeorm';
 import { updateDistributionMints } from './distribution';
 import * as bound from './distribution-mint-bound';
 
@@ -136,6 +137,32 @@ describeWithSeed(
       // Nothing new: nothing counted again.
       await updateDistributionMints();
       expect(await counts()).toEqual({ minted: 2, total: 3, cursor: 102 });
+    });
+
+    it('uses the airdrop amount committed after its wallet lookup', async () => {
+      await transfer(FIRST, 101);
+      const readWallet = EntityManager.prototype.query;
+      jest
+        .spyOn(EntityManager.prototype, 'query')
+        .mockImplementation(async function (this: EntityManager, sql, params) {
+          const result = await readWallet.call(this, sql, params);
+          if (
+            sql.startsWith(
+              `SELECT wallet, contract FROM ${DISTRIBUTION_NORMALIZED_TABLE}`
+            )
+          ) {
+            await sqlExecutor.execute(
+              `UPDATE ${DISTRIBUTION_NORMALIZED_TABLE}
+               SET airdrops = 33, total_count = minted + 33
+               WHERE contract = :contract AND card_id = :card AND wallet = :wallet`,
+              { contract: MEMES, card: CARD, wallet: WALLET }
+            );
+          }
+          return result;
+        });
+
+      await updateDistributionMints();
+      expect(await counts()).toEqual({ minted: 1, total: 34, cursor: 101 });
     });
 
     it('records the newest memes block as its cursor: other contracts have no say', async () => {

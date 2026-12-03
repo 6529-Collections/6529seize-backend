@@ -94,10 +94,11 @@ async function processTransaction(
     transaction.token_id
   ];
 
-  const distribution: DistributionNormalized[] = await entityManager.query(
-    `SELECT * FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters}`,
-    filterParams
-  );
+  const distribution: Pick<DistributionNormalized, 'wallet' | 'contract'>[] =
+    await entityManager.query(
+      `SELECT wallet, contract FROM ${DISTRIBUTION_NORMALIZED_TABLE} ${filters}`,
+      filterParams
+    );
 
   if (distribution.length === 0) {
     logger.info(
@@ -106,13 +107,20 @@ async function processTransaction(
   }
 
   if (distribution.length === 1) {
-    const newMinted = distribution[0].minted + transaction.token_count;
-    const newTotal = newMinted + distribution[0].airdrops;
+    const [{ wallet, contract }] = distribution;
+    // MySQL evaluates these single-table assignments left to right. Compute
+    // total_count from the locked row before incrementing its minted column.
     await entityManager.query(
       `UPDATE ${DISTRIBUTION_NORMALIZED_TABLE}
-      SET minted = ?, total_count = ?
-      ${filters}`,
-      [newMinted, newTotal, ...filterParams]
+      SET total_count = minted + airdrops + ?, minted = minted + ?
+      WHERE card_id = ? AND contract = ? AND wallet = ?`,
+      [
+        transaction.token_count,
+        transaction.token_count,
+        transaction.token_id,
+        contract,
+        wallet
+      ]
     );
   }
 

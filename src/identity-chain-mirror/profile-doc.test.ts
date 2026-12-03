@@ -206,6 +206,50 @@ describe('toProfileDocFields: what 6529.io can hold', () => {
     ).toBeNull();
     expect(problems).toEqual([expect.stringContaining('WIZARD')]);
   });
+
+  it('reads no statement with `statements` false, and checks the rest as before', () => {
+    const fields = {
+      displayName: 'Alice',
+      avatar: 'https://example.com/pfp.png',
+      banner1: 'javascript:alert(1)',
+      banner2: '#445566',
+      website: 'ftp://example.org',
+      classification: 'PSEUDONYM',
+      bio: 'x'.repeat(16_001),
+      'statement.UNKNOWN_GROUP.X.0': 'refused if read',
+      'statement.CONTACT.EMAIL.0': 'not an email'
+    };
+    const tally = { biosTooLong: 0 };
+    const problems: string[] = [];
+    expect(
+      toProfileDocFields(
+        fields,
+        problems,
+        { imported: false, statements: false },
+        tally
+      )
+    ).toMatchObject({
+      displayName: 'Alice',
+      pfp: null,
+      banner1: null,
+      banner2: '#445566',
+      website: null,
+      classification: 'PSEUDONYM',
+      statements: []
+    });
+    // The avatar, a banner and the website refused; no statement read, so
+    // none named.
+    expect(problems).toHaveLength(3);
+    expect(problems.join(' ')).toContain('avatar');
+    expect(problems.join(' ')).toContain('banner1');
+    expect(problems.join(' ')).toContain('website');
+    expect(tally.biosTooLong).toBe(0);
+    // Read as before, the same document's statements are named.
+    const before: string[] = [];
+    toProfileDocFields(fields, before, { imported: false }, tally);
+    expect(before.length).toBeGreaterThan(3);
+    expect(tally.biosTooLong).toBe(1);
+  });
 });
 
 describe('profileDocCms', () => {

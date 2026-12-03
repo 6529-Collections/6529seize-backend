@@ -84,7 +84,7 @@ describe('updateDistributionMints', () => {
   it('bounds the read and records the cursor from one read of the bound', async () => {
     mockExecute.mockResolvedValue([mint(110)]);
     mockManagerQuery
-      .mockResolvedValueOnce([{ minted: 0, airdrops: 0 }])
+      .mockResolvedValueOnce([{ wallet: WALLET, contract: CONTRACT }])
       .mockResolvedValueOnce(undefined);
 
     await updateDistributionMints();
@@ -99,7 +99,7 @@ describe('updateDistributionMints', () => {
     const hostile = `${WALLET}") OR ("1"="1`;
     mockExecute.mockResolvedValue([mint(110, hostile)]);
     mockManagerQuery
-      .mockResolvedValueOnce([{ minted: 3, airdrops: 1 }])
+      .mockResolvedValueOnce([{ wallet: hostile, contract: CONTRACT }])
       .mockResolvedValueOnce(undefined);
 
     await updateDistributionMints();
@@ -111,9 +111,13 @@ describe('updateDistributionMints', () => {
 
     const [update, updateParams] = mockManagerQuery.mock.calls[1];
     expect(update).not.toContain(hostile);
-    expect(update).toMatch(/SET minted = \?, total_count = \?/);
-    // minted 3 + 2 tokens, total 5 + 1 airdrop.
-    expect(updateParams).toEqual([5, 6, hostile, CONTRACT, 7]);
+    expect(update).toContain(
+      'SET total_count = minted + airdrops + ?, minted = minted + ?'
+    );
+    expect(update).toContain(
+      'WHERE card_id = ? AND contract = ? AND wallet = ?'
+    );
+    expect(updateParams).toEqual([2, 2, 7, CONTRACT, hostile]);
     expect(mockPersistBlock).toHaveBeenCalledWith(expect.anything(), cursor);
   });
 
