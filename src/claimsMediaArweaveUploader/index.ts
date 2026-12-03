@@ -8,7 +8,7 @@ import {
 import * as priorityAlertsContext from '@/priority-alerts.context';
 import { doInDbContext } from '@/secrets';
 import * as sentryContext from '@/sentry.context';
-import type { SQSHandler, SQSRecord } from 'aws-lambda';
+import type { Context, SQSHandler, SQSRecord } from 'aws-lambda';
 import { BadRequestException } from '@/exceptions';
 import {
   ArweaveUploadDeadlineError,
@@ -28,6 +28,10 @@ import {
 } from '@/minting-claims/claims-media-upload-lease.db';
 import { mintCard } from '@/mint-log/mint-log-parts';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
+import {
+  isStagingTwoInterruptionTest,
+  stagingInterruptionBoundary
+} from './staging-two-interruptions';
 
 const logger = Logger.get('CLAIMS_MEDIA_ARWEAVE_UPLOADER');
 const ALERT_TITLE = 'Claims Media Arweave Uploader';
@@ -183,7 +187,8 @@ export async function processMintingClaimUpload(
   contract: string,
   claimId: number,
   _receiveCount: number,
-  getRemainingTimeInMillis: () => number = () => 900000
+  getRemainingTimeInMillis: () => number = () => 900000,
+  testRuntime?: Pick<Context, 'invokedFunctionArn' | 'awsRequestId'>
 ): Promise<void> {
   assertExecutionBudget(getRemainingTimeInMillis());
   const primary = { forcePool: DbPoolName.WRITE };
@@ -213,16 +218,46 @@ export async function processMintingClaimUpload(
   try {
     const claim = await fetchMintingClaimByClaimId(contract, claimId, primary);
     if (!claim?.media_uploading) return;
+    const isInterruptionTest = isStagingTwoInterruptionTest(
+      testRuntime,
+      contract,
+      claimId,
+      claim.name
+    );
     recovery = new ClaimMediaUploadRecovery(
       restoreClaimUploadState(
         await claimsMediaUploadLeaseDb.loadState(lease),
         claimUploadInputHash(claim)
       ),
-      (state) =>
-        claimsMediaUploadLeaseDb.update(lease, { media_upload_state: state }),
+      async (state) => {
+        await claimsMediaUploadLeaseDb.update(lease, {
+          media_upload_state: state
+        });
+        const boundary = isInterruptionTest
+          ? stagingInterruptionBoundary(state)
+          : undefined;
+        if (boundary !== undefined) {
+          logger.warn('STAGING_TWO_INTERRUPTION_TEST_STOP', {
+            chunkIndex: boundary,
+            transactionId: state.files.animation?.upload?.transaction.id,
+            attempt: state.attempts,
+            requestId: testRuntime?.awsRequestId
+          });
+          throw new Error(
+            `STAGING_TWO_INTERRUPTION_TEST_AFTER_CHUNK_${boundary}`
+          );
+        }
+      },
       controller.signal
     );
     await recovery.begin();
+    if (isInterruptionTest)
+      logger.info('STAGING_TWO_INTERRUPTION_TEST_START', {
+        chunkIndex: recovery.state.files.animation?.upload?.chunkIndex ?? 0,
+        transactionId: recovery.state.files.animation?.upload?.transaction.id,
+        attempt: recovery.state.attempts,
+        requestId: testRuntime?.awsRequestId
+      });
     const uploadResult = await uploadMintingClaimToArweave(contract, claim, {
       beforePublish: async () => {
         controller.signal.throwIfAborted();
@@ -346,7 +381,8 @@ const sqsHandler: SQSHandler = async (event, context) => {
                 Number.isSafeInteger(receiveCount) && receiveCount > 0
                   ? receiveCount
                   : 1,
-                () => context.getRemainingTimeInMillis()
+                () => context.getRemainingTimeInMillis(),
+                context
               )
           );
         } catch (error) {
