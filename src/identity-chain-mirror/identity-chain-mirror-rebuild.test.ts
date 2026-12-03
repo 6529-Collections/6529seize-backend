@@ -236,6 +236,7 @@ function report(other: Partial<MirrorRunReport> = {}): MirrorRunReport {
     skippedTooManyWallets: [],
     skippedInactive: [],
     failed: [],
+    parked: [],
     retryLeft: 0,
     regroupedWallets: [],
     orphanedProfiles: [],

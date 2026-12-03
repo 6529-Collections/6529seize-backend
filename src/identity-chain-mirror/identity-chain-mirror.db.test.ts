@@ -19,7 +19,12 @@ import {
 } from '@/constants';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import { IdentityChainMirrorDb, NO_RETRY } from './identity-chain-mirror.db';
-import { consolidationKeyOf, planIdentity } from './identity-plan';
+import { DuplicateProfileRowsError } from './duplicate-profile-rows';
+import {
+  consolidationKeyOf,
+  CurrentIdentityState,
+  planIdentity
+} from './identity-plan';
 import { EMPTY_PROFILE_DOC_FIELDS } from './profile-doc';
 
 const W = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
@@ -1208,6 +1213,121 @@ describeWithSeed(
       expect(await db.profileIdsOfPrincipals([P.toUpperCase(), Q])).toEqual(
         new Map([[P, ALICE]])
       );
+    });
+  }
+);
+
+const DUPLICATED = '00000000-0000-4000-8000-000000000d11';
+const HOLDER = '00000000-0000-4000-8000-000000000d22';
+
+describeWithSeed(
+  'IdentityChainMirrorDb with two profiles rows for one profile id',
+  [
+    withProfiles([
+      aProfile({
+        external_id: DUPLICATED,
+        handle: 'handle-one',
+        primary_wallet: W(0x11)
+      }),
+      aProfile({
+        external_id: DUPLICATED,
+        handle: `id-${W(0x11)}`,
+        primary_wallet: W(0x11)
+      }),
+      aProfile({
+        external_id: HOLDER,
+        handle: 'handle-two',
+        primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: HOLDER,
+        handle: `id-${W(0x22)}`,
+        primary_wallet: W(0x22)
+      })
+    ])
+  ],
+  () => {
+    const handlesOf = async (profileId: string) =>
+      (
+        await sqlExecutor.execute<{ normalised_handle: string }>(
+          `select normalised_handle from ${PROFILES_TABLE}
+           where external_id = :profileId order by normalised_handle`,
+          { profileId }
+        )
+      ).map((it) => it.normalised_handle);
+
+    it('reads every row of the profile id and throws before any write', async () => {
+      const error = await inTx((conn) =>
+        db.readIdentityState([W(0x11)], DUPLICATED, 'handle-one', W(0x11), conn)
+      ).catch((it: unknown) => it);
+      expect(error).toBeInstanceOf(DuplicateProfileRowsError);
+      expect((error as DuplicateProfileRowsError).profileId).toBe(DUPLICATED);
+      // The parked check reads the same fingerprint.
+      expect(
+        (await db.profileRowsFingerprints([DUPLICATED])).get(DUPLICATED)
+      ).toBe((error as DuplicateProfileRowsError).fingerprint);
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-one',
+        `id-${W(0x11)}`
+      ]);
+    });
+
+    it('updates only the row it read, and releases only the row that held the handle', async () => {
+      // A plan read before the second rows came: the profile takes
+      // handle-two from the holder, whose row moves to a placeholder.
+      const state: CurrentIdentityState = {
+        rows: [],
+        walletsByKey: {},
+        profile: {
+          external_id: DUPLICATED,
+          handle: 'handle-one',
+          normalised_handle: 'handle-one',
+          primary_wallet: W(0x11),
+          pfp_url: null,
+          banner_1: null,
+          banner_2: null,
+          website: null,
+          classification: null,
+          sub_classification: null
+        },
+        handleHolder: {
+          external_id: HOLDER,
+          normalised_handle: 'handle-two',
+          releaseHandle: `id-${W(0x33)}`
+        },
+        placeholderTaken: false
+      };
+      const plan = planIdentity(
+        {
+          principalId: P,
+          profileId: DUPLICATED,
+          handle: 'handle-two',
+          wallets: [W(0x11)],
+          primary: W(0x11),
+          doc: undefined,
+          rep: 0,
+          cic: 0,
+          levelRaw: null
+        },
+        state
+      );
+      await inTx((conn) =>
+        db.applyIdentityPlan(
+          plan,
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        )
+      );
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-two',
+        `id-${W(0x11)}`
+      ]);
+      expect(await handlesOf(HOLDER)).toEqual([
+        `id-${W(0x22)}`,
+        `id-${W(0x33)}`
+      ]);
     });
   }
 );

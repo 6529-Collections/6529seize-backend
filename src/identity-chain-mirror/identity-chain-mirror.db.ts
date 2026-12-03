@@ -40,6 +40,13 @@ import {
   WalletPair
 } from './identity-plan';
 import { ProfileDocStatement } from './profile-doc';
+import {
+  DuplicateProfileRowsError,
+  ParkedIdentity,
+  parkedListOf,
+  ProfileRowKey,
+  profileRowsFingerprint
+} from './duplicate-profile-rows';
 import { WalletBindingRow } from './wallet-bindings';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
 import type { DelegationRowWrite } from './delegation-rows';
@@ -113,6 +120,12 @@ export interface MirrorRetry {
   readonly principals: readonly string[];
   readonly targets: readonly string[];
   readonly wallets: readonly string[];
+  /**
+   * Identities set aside because their profile id has more than one
+   * profiles row (duplicate-profile-rows.ts): tried again when those rows
+   * change or once a day, not with the lists above. Missing when none.
+   */
+  readonly parked?: readonly ParkedIdentity[];
 }
 
 /** Address-only id candidates read at a time (address-identity-id.ts). */
@@ -124,7 +137,10 @@ export const NO_RETRY: MirrorRetry = {
   wallets: []
 };
 
-/** The retry column's lists; anything unreadable is an empty list. */
+/**
+ * The retry column's lists; anything unreadable is an empty list. A value
+ * saved before the parked list existed reads without one.
+ */
 export function retryOf(json: string | null | undefined): MirrorRetry {
   let parsed: Record<string, unknown> = {};
   try {
@@ -136,10 +152,12 @@ export function retryOf(json: string | null | undefined): MirrorRetry {
     Array.isArray(value)
       ? value.filter((it): it is string => typeof it === 'string')
       : [];
+  const parked = parkedListOf(parsed.parked);
   return {
     principals: list(parsed.principals),
     targets: list(parsed.targets),
-    wallets: list(parsed.wallets)
+    wallets: list(parsed.wallets),
+    ...(parked.length ? { parked } : {})
   };
 }
 
@@ -148,11 +166,27 @@ export function numberOrNull(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
 
-function retryJson(retry: MirrorRetry | undefined): string | null {
-  const { principals = [], targets = [], wallets = [] } = retry ?? NO_RETRY;
-  return principals.length || targets.length || wallets.length
-    ? JSON.stringify({ principals, targets, wallets })
-    : null;
+/** The retry column's value: null when every list is empty. */
+export function retryJson(retry: MirrorRetry | undefined): string | null {
+  const {
+    principals = [],
+    targets = [],
+    wallets = [],
+    parked = []
+  } = retry ?? NO_RETRY;
+  if (
+    !principals.length &&
+    !targets.length &&
+    !wallets.length &&
+    !parked.length
+  ) {
+    return null;
+  }
+  return JSON.stringify(
+    parked.length
+      ? { principals, targets, wallets, parked }
+      : { principals, targets, wallets }
+  );
 }
 
 export interface RatingRowWrite {
@@ -260,6 +294,21 @@ const METRIC_COLUMNS: ReadonlySet<string> = new Set([
 function numberOf(value: unknown): number {
   const n = Number(value ?? 0);
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * A profiles row's updated_at as text: the identity's read and the parked
+ * identities' read select it alike, so their fingerprints compare.
+ */
+const UPDATED_AT_TEXT = 'cast(updated_at as char) as updated_at';
+/** Profile ids whose rows one statement reads for their fingerprints. */
+const FINGERPRINT_CHUNK = 500;
+
+function withoutUpdatedAt(
+  row: ProfileRowState & { updated_at?: unknown }
+): ProfileRowState {
+  const { updated_at: _updatedAt, ...profile } = row;
+  return profile;
 }
 
 function statementKey(it: {
@@ -940,12 +989,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     normalised: string,
     exceptProfileId: string,
     conn: Conn
-  ): Promise<{ external_id: string; primary_wallet: string } | null> {
+  ): Promise<{
+    external_id: string;
+    normalised_handle: string;
+    primary_wallet: string;
+  } | null> {
     return await this.db.oneOrNull<{
       external_id: string;
+      normalised_handle: string;
       primary_wallet: string;
     }>(
-      `select external_id, primary_wallet from ${PROFILES_TABLE}
+      `select external_id, normalised_handle, primary_wallet from ${PROFILES_TABLE}
        where normalised_handle = :normalised and external_id <> :exceptProfileId
        for update`,
       { normalised, exceptProfileId },
@@ -991,13 +1045,23 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         walletsByKey[row.consolidation_key] = list;
       }
     }
-    const profile = await this.db.oneOrNull<ProfileRowState>(
+    // Every row of the profile id: with more than one, nothing is written.
+    const profiles = await this.db.execute<
+      ProfileRowState & { updated_at: string | null }
+    >(
       `select external_id, handle, normalised_handle, primary_wallet, pfp_url,
-              banner_1, banner_2, website, classification, sub_classification
+              banner_1, banner_2, website, classification, sub_classification,
+              ${UPDATED_AT_TEXT}
        from ${PROFILES_TABLE} where external_id = :profileId for update`,
       { profileId },
       { wrappedConnection: conn }
     );
+    if (profiles.length > 1) {
+      throw new DuplicateProfileRowsError(profileId, profiles);
+    }
+    const profile: ProfileRowState | null = profiles.length
+      ? withoutUpdatedAt(profiles[0])
+      : null;
     let handleHolder: CurrentIdentityState['handleHolder'] = null;
     if (chainHandle) {
       const holder = await this.holderOf(
@@ -1012,6 +1076,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           !!(await this.holderOf(placeholder, holder.external_id, conn));
         handleHolder = {
           external_id: holder.external_id,
+          normalised_handle: holder.normalised_handle,
           releaseHandle: placeholderHeld
             ? `id-${holder.external_id.toLowerCase()}`
             : placeholder
@@ -1044,6 +1109,39 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   }
 
   /**
+   * Each profile id's rows' fingerprint (profileRowsFingerprint, as
+   * readIdentityState gives in DuplicateProfileRowsError), by the ids as
+   * given; an id with no row gets that of none. One indexed read per
+   * FINGERPRINT_CHUNK ids, without locks: the parked identities' check.
+   */
+  async profileRowsFingerprints(
+    profileIds: readonly string[]
+  ): Promise<Map<string, string>> {
+    const rowsOf = new Map<string, ProfileRowKey[]>();
+    profileIds.forEach((id) => rowsOf.set(id.toLowerCase(), []));
+    const ids = Array.from(rowsOf.keys());
+    for (let i = 0; i < ids.length; i += FINGERPRINT_CHUNK) {
+      const rows = await this.db.execute<
+        ProfileRowKey & { external_id: string }
+      >(
+        `select external_id, normalised_handle, handle, primary_wallet,
+                ${UPDATED_AT_TEXT}
+         from ${PROFILES_TABLE} where external_id in (:ids)`,
+        { ids: ids.slice(i, i + FINGERPRINT_CHUNK) }
+      );
+      rows.forEach((row) =>
+        rowsOf.get(row.external_id.toLowerCase())?.push(row)
+      );
+    }
+    return new Map(
+      profileIds.map((id) => [
+        id,
+        profileRowsFingerprint(rowsOf.get(id.toLowerCase()) ?? [])
+      ])
+    );
+  }
+
+  /**
    * Writes a plan. `eventTimeOf` gives the block time (ms) of the chain
    * event a wallet that left the identity follows: the wallet gets its own
    * row, and if that event is from switch-on the row's id is the address's
@@ -1069,11 +1167,14 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       const params = {
         externalId: plan.releaseHandle.external_id,
         handle: plan.releaseHandle.handle,
-        normalised: plan.releaseHandle.handle.toLowerCase()
+        normalised: plan.releaseHandle.handle.toLowerCase(),
+        current_normalised: plan.releaseHandle.current_normalised_handle
       };
+      // The row that holds the handle only: another row of the same
+      // profile id would otherwise get the same handle.
       await this.db.execute(
         `update ${PROFILES_TABLE} set handle = :handle, normalised_handle = :normalised
-         where external_id = :externalId`,
+         where external_id = :externalId and normalised_handle = :current_normalised`,
         params,
         opts
       );
@@ -1149,6 +1250,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       website: p.website,
       classification: p.classification,
       sub_classification: p.sub_classification,
+      current_normalised: p.current_normalised_handle,
       now: new Date(now)
     };
     if (p.insert) {
@@ -1165,6 +1267,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
       return;
     }
+    // The row read for the plan only (by its normalised handle as read).
     await this.db.execute(
       `update ${PROFILES_TABLE}
        set handle = :handle, normalised_handle = :normalised_handle,
@@ -1173,6 +1276,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
            classification = :classification,
            sub_classification = :sub_classification, updated_at = :now
        where external_id = :external_id
+         and normalised_handle = :current_normalised
          and not (handle <=> :handle and normalised_handle <=> :normalised_handle
            and primary_wallet <=> :primary_wallet and pfp_url <=> :pfp_url
            and banner_1 <=> :banner_1 and banner_2 <=> :banner_2

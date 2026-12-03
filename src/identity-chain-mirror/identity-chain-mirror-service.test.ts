@@ -25,6 +25,12 @@ import { WalletBindingRow } from './wallet-bindings';
 import { WalletBindingsFollower } from './wallet-bindings-follower';
 import { MIRROR_FRESH_MS } from './chain-identity-reads';
 import {
+  DuplicateProfileRowsError,
+  PARKED_RETRY_MS,
+  profileRowsFingerprint
+} from './duplicate-profile-rows';
+import { identityRowsReached } from './mirror-reached';
+import {
   addressIdentityId,
   addressIdentityIdsFrom
 } from '@/identities/address-identity-id';
@@ -525,6 +531,26 @@ class FakeDb {
           : Number(a.consolidation_key > b.consolidation_key)
       );
   }
+  /** More rows for profile ids `profiles` has (a stray placeholder row). */
+  strayProfiles: ProfileRowState[] = [];
+  private profileRowsOf(profileId: string): ProfileRowState[] {
+    const own = this.profiles.get(profileId);
+    return [
+      ...(own ? [own] : []),
+      ...this.strayProfiles.filter((it) => it.external_id === profileId)
+    ];
+  }
+  /** The profile ids of each fingerprint read. */
+  fingerprintReads: string[][] = [];
+  async profileRowsFingerprints(profileIds: readonly string[]) {
+    this.fingerprintReads.push([...profileIds]);
+    return new Map(
+      profileIds.map((id) => [
+        id,
+        profileRowsFingerprint(this.profileRowsOf(id))
+      ])
+    );
+  }
   async readIdentityState(
     wallets: string[],
     profileId: string,
@@ -543,7 +569,11 @@ class FakeDb {
         (walletsByKey[key] ??= []).push(address);
       }
     }
-    const profile = this.profiles.get(profileId) ?? null;
+    const profileRows = this.profileRowsOf(profileId);
+    if (profileRows.length > 1) {
+      throw new DuplicateProfileRowsError(profileId, profileRows);
+    }
+    const profile = profileRows[0] ?? null;
     const holderOf = (normalised: string) =>
       Array.from(this.profiles.values()).find(
         (it) =>
@@ -557,6 +587,7 @@ class FakeDb {
       handleHolder: holder
         ? {
             external_id: holder.external_id,
+            normalised_handle: holder.normalised_handle,
             releaseHandle: `id-${holder.primary_wallet}`
           }
         : null,
@@ -6730,6 +6761,247 @@ describe('IdentityChainMirror edge cases', () => {
     // The first run reads the feed once; the second, twice for the bindings
     // (one refused) and once for the identities.
     expect(gateway.getChanges).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('IdentityChainMirror duplicate profile rows', () => {
+  const STRAY = 'id-0x1111111111111111111111111111111111111111';
+  const errorLog = () =>
+    jest.spyOn(Logger.get('IDENTITY_CHAIN_MIRROR'), 'error');
+  const parkAlerts = (errors: jest.SpyInstance) =>
+    errors.mock.calls.filter(([line]) =>
+      String(line).startsWith('[IDENTITY PARKED: DUPLICATE PROFILE ROWS]')
+    );
+
+  /** A feed page at `height` that names `principal`. */
+  function principalPage(height: number, principal: string): FeedPage {
+    return {
+      from: height,
+      through: height,
+      next: height + 1,
+      blocks: [
+        {
+          height,
+          slot: 0,
+          root: '0x',
+          time: 0,
+          records: [
+            {
+              family: '0x0201',
+              name: 'Principal',
+              key: '0x',
+              value: null,
+              keyFields: { principal }
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  /**
+   * After a first full sync, Bob's profile id gets a stray second row and
+   * the feed renames Bob.
+   */
+  async function strayRowWorld() {
+    const w = world();
+    await w.mirror.run({ budgetMs: 60_000 });
+    const profileId = principalProfileId(w.bob.principalId);
+    const own = w.db.profiles.get(profileId)!;
+    w.db.strayProfiles.push({
+      ...own,
+      handle: STRAY,
+      normalised_handle: STRAY
+    });
+    w.chain.identities.set(w.bob.principalId, {
+      ...w.bob,
+      handle: 'bob-renamed'
+    });
+    w.chain.feed.push(principalPage(101, w.bob.principalId));
+    return { ...w, profileId };
+  }
+
+  /** No full sync is due: only the parked list's own check tries Bob. */
+  function noFullSyncDue(db: FakeDb, now: number) {
+    db.state = { ...db.state!, last_full_sync_at: now };
+  }
+
+  it('parks the identity: not failed, not retried, and the group lists do not wait for it', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, bob, profileId, now } = await strayRowWorld();
+      const apply = jest.spyOn(db, 'applyIdentityPlan');
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.failed).toEqual([]);
+      expect(report.parked).toEqual([
+        `${bob.principalId}: profile ${profileId} has 2 rows in profiles (bob, ${STRAY}); it is mirrored once only one is left`
+      ]);
+      expect(report.retryLeft).toBe(0);
+      // Nothing written for Bob: his rows stay as they were.
+      expect(apply).not.toHaveBeenCalled();
+      expect(db.profiles.get(profileId)?.handle).toBe('bob');
+      expect(db.state?.retry).toEqual({
+        principals: [],
+        targets: [],
+        wallets: [],
+        parked: [
+          {
+            key: bob.principalId,
+            profileId,
+            fingerprint: profileRowsFingerprint([
+              db.profiles.get(profileId)!,
+              ...db.strayProfiles
+            ]),
+            parkedAt: now(),
+            lastAlertAt: now()
+          }
+        ]
+      });
+      // The page is done, and a parked identity holds no writer back.
+      expect(db.state?.next_height).toBe(102);
+      expect(identityRowsReached(db.state, 101)).toBe(true);
+      expect(parkAlerts(errors)).toHaveLength(1);
+      expect(errors).toHaveBeenCalledTimes(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('tries it again only when its rows change, and lets it go once written', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, profileId, tick, now } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      const read = jest.spyOn(db, 'readIdentityState');
+      db.fingerprintReads = [];
+      tick(60_000);
+      const unchanged = await mirror.run({ budgetMs: 60_000 });
+      // One read of its rows, and no try.
+      expect(db.fingerprintReads).toEqual([[profileId]]);
+      expect(read).not.toHaveBeenCalled();
+      expect(unchanged.parked).toEqual([]);
+      expect(db.state?.retry.parked).toEqual([parked]);
+      // The stray row edited: tried, and parked again with the new
+      // fingerprint, the first park's times and no second alert.
+      db.strayProfiles[0] = {
+        ...db.strayProfiles[0],
+        primary_wallet: W(0x11)
+      };
+      tick(60_000);
+      const edited = await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(edited.parked).toHaveLength(1);
+      expect(edited.failed).toEqual([]);
+      const again = db.state!.retry.parked![0];
+      expect(again.fingerprint).not.toBe(parked.fingerprint);
+      expect(again.parkedAt).toBe(parked.parkedAt);
+      expect(again.lastAlertAt).toBe(parked.lastAlertAt);
+      expect(parkAlerts(errors)).toHaveLength(1);
+      // The stray row removed: written, and off the list.
+      db.strayProfiles = [];
+      tick(60_000);
+      noFullSyncDue(db, now());
+      const written = await mirror.run({ budgetMs: 60_000 });
+      expect(written.parked).toEqual([]);
+      expect(written.failed).toEqual([]);
+      expect(db.state?.retry.parked).toBeUndefined();
+      expect(db.profiles.get(profileId)?.handle).toBe('bob-renamed');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('tries it again, and alerts, once a day', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, tick, now } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parkedAt = now();
+      const read = jest.spyOn(db, 'readIdentityState');
+      tick(PARKED_RETRY_MS - 1);
+      noFullSyncDue(db, now());
+      const early = await mirror.run({ budgetMs: 60_000 });
+      expect(read).not.toHaveBeenCalled();
+      expect(early.parked).toEqual([]);
+      tick(1);
+      noFullSyncDue(db, now());
+      const daily = await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(daily.parked).toHaveLength(1);
+      expect(parkAlerts(errors)).toHaveLength(2);
+      expect(db.state?.retry.parked).toEqual([
+        expect.objectContaining({ parkedAt, lastAlertAt: now() })
+      ]);
+      // The next day is counted from that try.
+      tick(60_000);
+      noFullSyncDue(db, now());
+      await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(parkAlerts(errors)).toHaveLength(2);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('keeps the list through a full sync, which tries it without a second alert that day', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, bob, tick } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      tick(6 * 60 * 60 * 1000 + 1);
+      const sync = await mirror.run({ budgetMs: 60_000 });
+      expect(sync.mode).toBe('full_sync');
+      expect(sync.parked).toEqual([
+        expect.stringContaining(`${bob.principalId}: `)
+      ]);
+      expect(sync.failed).toEqual([]);
+      expect(db.state?.retry.principals).toEqual([]);
+      expect(db.state?.retry.parked).toEqual([parked]);
+      expect(parkAlerts(errors)).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('keeps its ratings as a target to write when a full sync parks it', async () => {
+    const { mirror, db, alice, bob } = world();
+    const own: ProfileRowState = {
+      external_id: ALICE_PROFILE,
+      handle: 'alice',
+      normalised_handle: 'alice',
+      primary_wallet: A,
+      pfp_url: null,
+      banner_1: null,
+      banner_2: null,
+      website: null,
+      classification: null,
+      sub_classification: null
+    };
+    db.profiles.set(ALICE_PROFILE, own);
+    db.strayProfiles.push({ ...own, handle: STRAY, normalised_handle: STRAY });
+    const sync = await mirror.run({ budgetMs: 60_000 });
+    expect(sync.mode).toBe('full_sync');
+    expect(sync.failed).toEqual([]);
+    expect(sync.parked).toHaveLength(1);
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(db.state?.retry.targets).toEqual([alice.principalId]);
+    await mirror.run({ budgetMs: 60_000 });
+    // The next run writes Alice's ratings; Alice stays parked.
+    expect(db.state?.retry.targets).toEqual([]);
+    expect(db.ratings.get(ALICE_PROFILE)).toEqual([
+      expect.objectContaining({
+        rater_profile_id: principalProfileId(bob.principalId),
+        rating: 5
+      })
+    ]);
+    expect(db.state?.retry.parked).toEqual([
+      expect.objectContaining({
+        key: alice.principalId,
+        profileId: ALICE_PROFILE
+      })
+    ]);
   });
 });
 
