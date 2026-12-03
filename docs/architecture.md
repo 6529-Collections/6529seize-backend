@@ -1258,6 +1258,37 @@ transaction, CAP_CUT for the daily rating reduction (RATING_SCAN), IMPORT for
 no writer on a record the import wrote, UNKNOWN otherwise. Only OPERATION
 notifies.
 
+The same walk writes the activity log rows of the chain's rating changes
+(`src/identity-chain-mirror/rating-activity-logs.ts`): 6529.io's own rating
+writes no longer run from switch-on, and they logged each change as a
+`RATING_EDIT` row of `profile_activity_logs`. Right after filling a range,
+the fill reads its OPERATION, CAP_CUT and UNKNOWN rows whose rater and target
+both have a profile id (and every UNKNOWN one, to count it), and writes a row
+for each OPERATION (`USER_EDIT`) and CAP_CUT (`LOST_TDH`) row in the shape
+6529.io's writes gave it: the rater's row about the target, the old and new
+value, the matter, the category (`'CIC'` for CIC, as 6529.io's) and the
+reason in `contents` and in `additional_data_1`/`_2`, no `proxy_id`, at the
+block's time. The help bot's credit category and values `ratings.rating`
+can't hold are left out, as the mirror's ratings leave them out. The id is
+`chain-rating:<height>:<the first 40 hex of the sha256 of the height, rater,
+target, matter and category>`; the ids already there are read first and the
+rest written with `INSERT IGNORE`, so a pass over the same rows writes
+nothing. Each new row moves its rater's `profile_latest_logs` row under
+`greatest()`: to the block's time at most, never back. So the whole passes
+log every row mapped so far (the backfill, after a deploy) and the day passes
+the rows written in the last day, once mapped; a row mapped after its day
+waits for the next whole pass, at the delegations loop's next cold start. A
+range whose logging fails (a lock wait, a deadlock) is counted and reported
+(`[RATING EVENT LOGS NOT WRITTEN]`) and the fill goes on. A later pass logs
+those rows: the next day pass for rows written in the last day, and for older
+rows the next whole pass, which runs right after a whole pass that left a
+range unlogged (such a pass doesn't count as the whole pass after a full
+sync). A relaunched chain's first start deletes the
+`chain-rating:` rows with the events. The identity rebuilder runs the mirror
+with these logs off (`ratingLogs: false`): neither log table is its to
+rebuild, and its walk only fills. The identity export's count of rating
+edits after a freeze leaves these rows out by their id prefix.
+
 The value before is the ledger's (0 without a row). A key whose ledger row is
 marked stale (a record of it the follower couldn't read) reads it from the
 chain at the height before; when the gateway no longer holds that height the
