@@ -2429,8 +2429,10 @@ Important API responsibilities:
   locally. Other profiles never call AWS. A write waits at most 3 s for the
   first read and 3 s for each signing attempt (a write re-signs past a taken
   sequence number, at most 8 attempts), and a failure is remembered for a
-  minute; any STS, SSM or KMS failure happens before the write, which then
-  runs unsigned with a warning. Without the two settings the legacy
+  minute; a failed refresh keeps the keys read before, which still sign,
+  and any STS, SSM or KMS failure that leaves a write without a usable key
+  or signature happens before the write, which then runs unsigned with a
+  warning. Without the two settings the legacy
   `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
   grants with `6529 run waves:bot-device-grant -- --profile-id <id>
   --kms-device-key <key ARN> --wallet <0x bot wallet> --write-parameter
@@ -2438,7 +2440,8 @@ Important API responsibilities:
   existing wallet signs the grant in its own wallet app, and the record goes
   to SSM in the device key's account.
   Records must hold a bot grant the relays take: v2, scopes `post,react`,
-  origin `6529.io`, no encrypted-messages key.
+  origin `6529.io`, no encrypted-messages key. Its log tags, and which of them alarm, are in
+  [Bot signer log tags](bot-signer-log-tags.md).
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while
