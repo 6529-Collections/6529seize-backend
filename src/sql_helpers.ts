@@ -50,11 +50,6 @@ export function getConsolidationsSql() {
   `;
 }
 
-export function parseTdhResultsFromDB(results: any) {
-  results.data = results.data.map((d: any) => parseTdhDataFromDB(d));
-  return results;
-}
-
 export function parseTdhDataFromDB(d: any) {
   if (d.memes) {
     d.memes = JSON.parse(d.memes);

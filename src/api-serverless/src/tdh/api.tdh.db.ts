@@ -391,13 +391,14 @@ export const fetchConsolidatedMetrics = async (
   return results;
 };
 
-export const fetchTDH = async (key: string, value: string, table: string) => {
+export async function fetchConsolidatedTdh(consolidationKey: string) {
   const sql = `
-    SELECT * from ${table} where ${key} = :value
+    SELECT * FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
+    WHERE consolidation_key = :consolidationKey
     `;
-  const result = await sqlExecutor.execute(sql, { value });
+  const result = await sqlExecutor.execute(sql, { consolidationKey });
   if (result.length !== 1) {
     return null;
   }
   return result[0];
-};
+}
