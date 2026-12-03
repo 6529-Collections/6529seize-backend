@@ -258,6 +258,7 @@ export async function replaceMemesTeamAirdrops(
     : [];
   const reservedWallets = new Set(reserved.map(({ wallet }) => wallet));
   // Craft owns any already-saved reserve. A team CSV can replace its other entries.
+  // EMMA finalization still publishes the ordinary Team CSV allocations.
   await deleteAirdropDistributions(
     contract,
     cardId,

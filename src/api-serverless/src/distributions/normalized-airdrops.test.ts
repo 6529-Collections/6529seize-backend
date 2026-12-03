@@ -32,7 +32,7 @@ it('adds the Museum reserve while preserving recorded mints and finalized phases
         allowlist: '[{"phase":"Phase 0"}]'
       }
     ])
-    .mockResolvedValueOnce([{ wallet: 'museum', display: '6529museum.eth' }]);
+    .mockResolvedValueOnce([{ wallet: 'Museum', display: '6529museum.eth' }]);
   const recordWrite = jest.fn(async (write: () => Promise<void>) => write());
 
   await refreshNormalizedAirdrops(
@@ -44,6 +44,12 @@ it('adds the Museum reserve while preserving recorded mints and finalized phases
   );
 
   expect(recordWrite).toHaveBeenCalledTimes(1);
+  expect(sqlExecutor.execute).toHaveBeenNthCalledWith(
+    3,
+    expect.stringContaining('WHERE LOWER(wallet) IN (:wallets)'),
+    { wallets: ['museum'] },
+    { wrappedConnection: ctx.connection }
+  );
   const [table, rows, , updatedFields, context] = jest.mocked(
     sqlExecutor.bulkUpsert
   ).mock.calls[0];

@@ -139,7 +139,7 @@ export async function refreshNormalizedAirdrops(
       .filter((wallet) => !existingWallets.has(wallet));
     const displays = addedWallets.length
       ? await sqlExecutor.execute<{ wallet: string; display: string | null }>(
-          `SELECT wallet, display FROM ${ENS_TABLE} WHERE wallet IN (:wallets)`,
+          `SELECT wallet, display FROM ${ENS_TABLE} WHERE LOWER(wallet) IN (:wallets)`,
           { wallets: addedWallets },
           options
         )
