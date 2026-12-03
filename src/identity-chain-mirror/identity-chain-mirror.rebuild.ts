@@ -439,17 +439,7 @@ export async function mirrorToMark(
     if (report.failed.length === 0 && caughtUpWithChain(state, height)) {
       let last = report;
       if (deps.runAfterCatchUp) {
-        // Before the level walk: a run moves the walk's cursor, and the walk
-        // below then takes it to the end, as the rebuilder's ends.
-        last = await mirror.run({ budgetMs: deps.budgetMs });
-        logger.info(`[${ctx.stepId}] [RUN AFTER CATCH-UP] ${summary(last)}`);
-        checkRun(ctx, last);
-        state = await deps.db.getState();
-        if (last.failed.length || !caughtUpWithChain(state, height)) {
-          throw new Error(
-            `${ctx.stepId}: the run after catch-up left the mirror behind the chain: ${summary(last)}`
-          );
-        }
+        ({ last, state } = await runAfterCatchUp(ctx, deps, mirror, height));
       }
       const walk = await finishLevelWalk(ctx, deps, mirror, state!, height);
       const after = (await deps.gateway.getHead(true)).finalizedHeight;
@@ -474,6 +464,29 @@ export async function mirrorToMark(
   throw new Error(
     `${ctx.stepId}: the mirror had not caught up with height ${height} after ${deps.maxRuns} runs`
   );
+}
+
+/**
+ * One more run once caught up, before the level walk: a run moves the walk's
+ * cursor, and the walk then takes it to the end, as the rebuilder's ends.
+ * It must leave the mirror caught up with the chain.
+ */
+async function runAfterCatchUp(
+  ctx: RebuildContext,
+  deps: MirrorToMarkDeps,
+  mirror: IdentityChainMirror,
+  height: number
+) {
+  const last = await mirror.run({ budgetMs: deps.budgetMs });
+  logger.info(`[${ctx.stepId}] [RUN AFTER CATCH-UP] ${summary(last)}`);
+  checkRun(ctx, last);
+  const state = await deps.db.getState();
+  if (last.failed.length || !caughtUpWithChain(state, height)) {
+    throw new Error(
+      `${ctx.stepId}: the run after catch-up left the mirror behind the chain: ${summary(last)}`
+    );
+  }
+  return { last, state };
 }
 
 /** A run that skipped, stopped or found its rating events stuck fails the step. */

@@ -1611,10 +1611,13 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     // logged costs this one read, not a write.
     const ids = Array.from(wanted.keys());
     for (let i = 0; i < ids.length; i += 1000) {
-      const rows = await this.db.execute<{ id: string }>(
-        `select id from ${PROFILES_ACTIVITY_LOGS_TABLE} where id in (:ids)`,
-        { ids: ids.slice(i, i + 1000) }
-      );
+      const rows =
+        await /* NOSONAR -- one chunk at a time keeps each query small. */ this.db.execute<{
+          id: string;
+        }>(
+          `select id from ${PROFILES_ACTIVITY_LOGS_TABLE} where id in (:ids)`,
+          { ids: ids.slice(i, i + 1000) }
+        );
       for (const row of rows) wanted.delete(row.id);
     }
     const logs = Array.from(wanted.values());
@@ -1652,13 +1655,14 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           return `(:id${j}, :p${j}, :t${j}, :c${j}, :ty${j}, null, :at${j}, :a${j}, :b${j})`;
         })
         .join(', ');
-      const result = await this.db.execute(
-        `insert ignore into ${PROFILES_ACTIVITY_LOGS_TABLE}
+      const result =
+        await /* NOSONAR -- one transaction connection runs one statement at a time. */ this.db.execute(
+          `insert ignore into ${PROFILES_ACTIVITY_LOGS_TABLE}
            (id, profile_id, target_id, contents, type, proxy_id, created_at, additional_data_1, additional_data_2)
          values ${values}`,
-        params,
-        opts
-      );
+          params,
+          opts
+        );
       inserted += this.db.getAffectedRows(result);
     }
     const latest = new Map<string, Date>();
@@ -1667,8 +1671,11 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       if (!at || log.created_at > at)
         latest.set(log.profile_id, log.created_at);
     }
-    // Sorted, so two such writers lock the rows in the same order.
-    const raters = Array.from(latest.keys()).sort();
+    // Sorted, so two such writers lock the rows in the same order. Any fixed
+    // order does; byte order needs no locale.
+    const raters = Array.from(latest.keys()).sort((a, b) =>
+      a < b ? -1 : Number(a > b)
+    );
     for (let i = 0; i < raters.length; i += 500) {
       const params: Record<string, unknown> = {};
       const values = raters
@@ -1679,7 +1686,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           return `(:p${j}, :at${j})`;
         })
         .join(', ');
-      await this.db.execute(
+      await /* NOSONAR -- in lock order, on one transaction connection. */ this.db.execute(
         `insert into ${PROFILE_LATEST_LOG_TABLE} (profile_id, latest_activity)
          values ${values}
          on duplicate key update latest_activity = greatest(latest_activity, values(latest_activity))`,
@@ -1724,16 +1731,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           return `(:h${j}, :bt${j}, :rp${j}, :r${j}, :tp${j}, :t${j}, :m${j}, :c${j}, :o${j}, :n${j}, :ta${j}, :or${j}, :bi${j}, :w${j}, 'FEED', :now)`;
         })
         .join(', ');
-      const result = await this.db.execute(
-        `insert into ${IDENTITY_CHAIN_RATING_EVENTS_TABLE}
+      const result =
+        await /* NOSONAR -- one transaction connection runs one statement at a time. */ this.db.execute(
+          `insert into ${IDENTITY_CHAIN_RATING_EVENTS_TABLE}
              (height, block_time_ms, rater_principal, rater_profile_id, target_principal,
               target_profile_id, matter, matter_category, old_rating, new_rating, total_after,
               origin, by_import, writer, source, created_at)
            values ${values}
            on duplicate key update id = id`,
-        params,
-        { wrappedConnection: conn }
-      );
+          params,
+          { wrappedConnection: conn }
+        );
       written += this.db.getAffectedRows(result);
     }
     return written;
