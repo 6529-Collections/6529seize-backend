@@ -63,6 +63,19 @@ export interface ProfileDocFields {
   readonly subClassification: string | null;
   readonly statements: ProfileDocStatement[];
   /**
+   * Link-like statements refused and not written, of which 6529.io's own
+   * row of the same group, type and value is kept (profile-doc-checks.ts).
+   */
+  readonly statementsKeptIfThere: ProfileDocStatement[];
+  /**
+   * The banners refused, as the document gives them (null: none): 6529.io's
+   * own value is kept when it is the same.
+   */
+  readonly bannersRefused: {
+    readonly banner1: string | null;
+    readonly banner2: string | null;
+  };
+  /**
    * The profile site, rebuilt from its three keys in the shape the profile
    * site code reads; null: none (or only one of publication and package).
    * The profile site follower checks the files; the mirror only carries it.
@@ -286,6 +299,8 @@ const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
 export interface ProfileDocTally {
   /** Bios left out for being longer than their column (16,000 characters). */
   biosTooLong: number;
+  /** Links with no scheme written with https:// (profile-doc-checks.ts). */
+  linksWithHttps: number;
 }
 
 /**
@@ -398,40 +413,67 @@ export function toProfileDocFields(
     },
     problems
   );
+  // In main's order, which the run's docProblems keep.
+  const displayName = fit(
+    'displayName',
+    nonEmpty(fields.displayName),
+    PROFILE_DOC_WIDTHS.displayName
+  );
+  const pfp = accepted(
+    'avatar',
+    fit('avatar', nonEmpty(fields.avatar), text),
+    avatarRefusal
+  );
+  const website = accepted(
+    'website',
+    fit('website', nonEmpty(fields.website), text),
+    websiteRefusal
+  );
+  const subClassification = fit(
+    'subClassification',
+    nonEmpty(fields.subClassification),
+    PROFILE_DOC_WIDTHS.subClassification
+  );
+  const checked = checkedStatements(
+    statements.map(({ order: _order, ...rest }) => rest),
+    problems,
+    checks
+  );
+  if (tally) tally.linksWithHttps += checked.linksWithHttps;
   return {
-    displayName: fit(
-      'displayName',
-      nonEmpty(fields.displayName),
-      PROFILE_DOC_WIDTHS.displayName
-    ),
-    pfp: accepted(
-      'avatar',
-      fit('avatar', nonEmpty(fields.avatar), text),
-      avatarRefusal
-    ),
+    displayName,
+    pfp,
     banner1: banners.banner1,
     banner2: banners.banner2,
-    website: accepted(
-      'website',
-      fit('website', nonEmpty(fields.website), text),
-      websiteRefusal
-    ),
+    website,
     classification:
       classification !== null && CLASSIFICATIONS.has(classification)
         ? classification
         : null,
-    subClassification: fit(
-      'subClassification',
-      nonEmpty(fields.subClassification),
-      PROFILE_DOC_WIDTHS.subClassification
-    ),
-    statements: checkedStatements(
-      statements.map(({ order: _order, ...rest }) => rest),
-      problems,
-      checks
-    ),
+    subClassification,
+    statements: checked.taken,
+    statementsKeptIfThere: checked.keptIfThere,
+    bannersRefused: banners.refused,
     cms: profileDocCms(fields)
   };
+}
+
+/**
+ * A document's banner as 6529.io holds it: the document's when the safety
+ * check takes it; when the check refuses it, 6529.io's own value `current`
+ * if it is the same, else none. A refused value 6529.io doesn't hold is
+ * never written.
+ */
+export function bannerOf(
+  doc: ProfileDocFields,
+  which: 'banner1' | 'banner2',
+  current: string | null
+): string | null {
+  const refused = doc.bannersRefused[which];
+  if (refused !== null && current !== null && refused === current) {
+    return current;
+  }
+  return doc[which];
 }
 
 export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
@@ -443,6 +485,8 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   classification: null,
   subClassification: null,
   statements: [],
+  statementsKeptIfThere: [],
+  bannersRefused: { banner1: null, banner2: null },
   cms: null
 };
 

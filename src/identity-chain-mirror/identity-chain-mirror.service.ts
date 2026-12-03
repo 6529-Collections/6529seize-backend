@@ -237,6 +237,11 @@ export interface MirrorRunReport {
    * each also named in `docProblems` and logged.
    */
   biosTooLong: number;
+  /**
+   * Link-like statements with no scheme this run's documents give with
+   * https:// (each time a document is applied, so again at each full sync).
+   */
+  linksWithHttps: number;
   nextHeight: number | null;
   /** Levels of mapped identities a level sweep gave to write. */
   levelsSwept: number;
@@ -557,6 +562,7 @@ export class IdentityChainMirror {
       skippedTooManyWallets: [],
       docProblems: [],
       biosTooLong: 0,
+      linksWithHttps: 0,
       levelsSwept: 0,
       levelSweepDay: null,
       deferred: 0,
@@ -1891,13 +1897,14 @@ export class IdentityChainMirror {
         return undefined;
       }
       const problems: string[] = [];
-      const tally: ProfileDocTally = { biosTooLong: 0 };
+      const tally: ProfileDocTally = { biosTooLong: 0, linksWithHttps: 0 };
       const fields = toProfileDocFields(
         decodeProfileDoc(bytes),
         problems,
         { imported: isImportedProfileDoc(identity, this.importDone) },
         tally
       );
+      report.linksWithHttps += tally.linksWithHttps;
       if (tally.biosTooLong) {
         report.biosTooLong += tally.biosTooLong;
         logger.warn(

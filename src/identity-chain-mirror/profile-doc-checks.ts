@@ -22,7 +22,8 @@ import type { ProfileDocStatement } from './profile-doc';
  * chain is the record, so an identity is always written: a value the checks
  * refuse is left out (its column null, its statement not written) and named
  * in the run's problems, and every other value is written as the document
- * gives it. Each check is the API's own code, not a copy.
+ * gives it, but for the link-like statements and banners below. Each check
+ * is the API's own code, not a copy.
  *
  * The rule: what the chain takes and a person paid to write is not dropped,
  * except for safety. So the SAFETY checks apply to every document, and the
@@ -39,6 +40,16 @@ import type { ProfileDocStatement } from './profile-doc';
  *   any case);
  * - statements: `validateCicStatementLink` (a link-like statement is an
  *   http or https link).
+ * What the SAFETY check refuses is never written, with two exceptions it
+ * allows: a link-like statement whose text is a domain name with no scheme
+ * is written with https:// (then checked again, and for a later document
+ * by FORMAT too), and the import's own link-like value with no scheme that
+ * is no domain name is written as text, which 6529.io's site shows as text. A
+ * value the URL parser reads as having a scheme is never written or kept.
+ * Otherwise a refused statement or banner leaves 6529.io's own row or value
+ * as it is when the document's is the same: that value is 6529.io's
+ * already, so the safety rule, which keeps out what the chain would add,
+ * isn't broken (checkedStatements, checkedBanners and bannerOf).
  *
  * FORMAT, for the statements of a document someone wrote after the import
  * (the import's are 6529.io's own stored values, which its API keeps as
@@ -97,6 +108,15 @@ export interface DocBanners {
 
 const UNSAFE_BANNER = 'not a hex colour or a URL on the media host';
 
+/** The banners taken, and those refused as the document gives them. */
+export interface CheckedBanners extends DocBanners {
+  /**
+   * Each banner the check refuses (null: none refused): never written, but
+   * 6529.io's own value is kept when it is the same (bannerOf).
+   */
+  readonly refused: DocBanners;
+}
+
 /**
  * The banners taken (SAFETY, any document): each safe one stays, alone or
  * in any pair, and each one that isn't is left out and named in
@@ -105,15 +125,23 @@ const UNSAFE_BANNER = 'not a hex colour or a URL on the media host';
 export function checkedBanners(
   banners: DocBanners,
   problems: string[]
-): DocBanners {
+): CheckedBanners {
   const safe = (name: string, value: string | null) => {
     if (value === null || isSafeProfileBannerValue(value)) return value;
     problems.push(`${name}: ${UNSAFE_BANNER}`);
     return null;
   };
+  const refusedOf = (value: string | null, taken: string | null) =>
+    value !== null && taken === null ? value : null;
+  const banner1 = safe('banner1', banners.banner1);
+  const banner2 = safe('banner2', banners.banner2);
   return {
-    banner1: safe('banner1', banners.banner1),
-    banner2: safe('banner2', banners.banner2)
+    banner1,
+    banner2,
+    refused: {
+      banner1: refusedOf(banners.banner1, banner1),
+      banner2: refusedOf(banners.banner2, banner2)
+    }
   };
 }
 
@@ -158,6 +186,72 @@ function unnamed({
 /** The SAFETY check of a statement: a link-like one is an http(s) link. */
 function unsafeStatement(statement: ProfileDocStatement): string | null {
   return refusalOf(() => validateCicStatementLink(draftOf(statement)));
+}
+
+/** Text that starts with a scheme (`name:`). */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * The text as the URL parser reads it before its scheme: without tabs and
+ * line breaks anywhere, and without control characters and spaces at the
+ * start ("java\tscript:" is "javascript:").
+ */
+function asTheParserReads(value: string): string {
+  const text = value.replace(/[\t\n\r]/g, '');
+  let start = 0;
+  while (start < text.length && text.charCodeAt(start) <= 0x20) start++;
+  return text.slice(start);
+}
+
+/**
+ * Whether a value has a scheme: its text, read as the URL parser reads it,
+ * starts with one, or the parser reads it as an absolute URL, as a browser
+ * would. So "java\tscript:..." has one, and so has "ht\ttp://exa mple",
+ * which the parser then refuses.
+ */
+export function hasScheme(value: string): boolean {
+  // Trimmed too: trim() also drops spaces past ASCII (no-break, BOM).
+  if (SCHEME.test(value.trim()) || SCHEME.test(asTheParserReads(value))) {
+    return true;
+  }
+  try {
+    void new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whitespace or a control or format character, anywhere. */
+const SPACE_OR_CONTROL = new RegExp(String.raw`[\s\p{Cc}\p{Cf}]`, 'u'); // NOSONAR -- The ES5 TypeScript target rejects Unicode regex literals.
+
+/**
+ * A domain name as written: labels of letters, digits and hyphens (none at
+ * a label's ends), joined by dots, the last one letters only. No user part,
+ * port or IP address form: "@alice.art", "x.com:8080", "6529", "0x1f" and
+ * "192.0.2.4" are not domain names.
+ */
+// NOSONAR below: the ES5 TypeScript target rejects Unicode regex literals.
+const DOMAIN_NAME = new RegExp( // NOSONAR
+  String.raw`^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}$`,
+  'u'
+);
+
+/**
+ * A link-like statement's value as an https link, decided on the text the
+ * person wrote: when it has no scheme, no whitespace or control character,
+ * and starts with a domain name (up to its first /, ? or #), the trimmed
+ * text after `https://`, if the SAFETY check takes that (`x.com/name`
+ * becomes `https://x.com/name`); else null. A handle, a number or words
+ * stay text.
+ */
+export function httpsLinkOf(statement: ProfileDocStatement): string | null {
+  const value = statement.value.trim();
+  if (!value || hasScheme(statement.value)) return null;
+  if (SPACE_OR_CONTROL.test(value)) return null;
+  if (!DOMAIN_NAME.test(value.split(/[/?#]/, 1)[0])) return null;
+  const link = `https://${value}`;
+  return unsafeStatement({ ...statement, value: link }) === null ? link : null;
 }
 
 /** Whether a statement is a bio (GENERAL/BIO). */
@@ -229,38 +323,104 @@ function acceptedStatement(
   return null;
 }
 
+/** What a document's statements come to. */
+export interface CheckedStatements {
+  /** The statements written, in the order given. */
+  readonly taken: ProfileDocStatement[];
+  /**
+   * Link-like statements of a document written after the import that the
+   * SAFETY check refuses and that have no scheme: none is written, but
+   * 6529.io's own row of the same group, type and value is kept, if it has
+   * one (IdentityChainMirrorDb.replaceStatements).
+   */
+  readonly keptIfThere: ProfileDocStatement[];
+  /** Links with no scheme this document gives written with https://. */
+  readonly linksWithHttps: number;
+}
+
 /**
  * The statements taken, in the order given (the order they are written
  * in), each as the document gives it: every one must be safe, and for a
- * document after the import the FORMAT checks follow. Each value left out
- * is named in `problems`.
+ * document after the import the FORMAT checks follow. A link-like value the
+ * SAFETY check refuses:
+ * - with a scheme as the URL parser reads one (javascript:, data:, a
+ *   refused http(s) link, ...; hasScheme) is never written or kept;
+ * - whose text is a domain name with no scheme (httpsLinkOf) is written
+ *   with https://, then checked as any other: refused then by a later
+ *   document's FORMAT checks, it is left out and 6529.io's own row of the
+ *   value as given is kept, if it has one;
+ * - else, the import's own value is written as it is: 6529.io held it, and
+ *   6529.io's site shows a link-like statement that isn't an http(s) link
+ *   as text, not as a link (statement-presentation.ts in the frontend);
+ * - else (a document written after the import) it isn't written, and
+ *   6529.io's own row of the same value is kept, if it has one.
+ * A kept row isn't among the statements FORMAT counts (at most 100, and 20
+ * NFT accounts): whether 6529.io has it is known only when it is written.
+ * Each value changed, left out or kept is named in `problems`.
  */
 export function checkedStatements(
   statements: readonly NamedDocStatement[],
   problems: string[],
   { imported }: DocChecks
-): ProfileDocStatement[] {
+): CheckedStatements {
   const kept: (ProfileDocStatement & KeptStatement)[] = [];
+  const keptIfThere: ProfileDocStatement[] = [];
+  let linksWithHttps = 0;
   for (const it of statements) {
+    let given: NamedDocStatement = it;
+    let withHttps = false;
     const unsafe = unsafeStatement(it);
     if (unsafe !== null) {
-      problems.push(`${it.name}: ${unsafe}`);
-      continue;
+      const link = httpsLinkOf(it);
+      if (link !== null) {
+        given = { ...it, value: link };
+        withHttps = true;
+      } else if (hasScheme(it.value)) {
+        problems.push(`${it.name}: ${unsafe}`);
+        continue;
+      } else if (imported) {
+        problems.push(
+          `${it.name}: ${unsafe} (the import's own value, written as text)`
+        );
+      } else {
+        problems.push(
+          `${it.name}: ${unsafe} (6529.io's own row of the same value kept, if it has one)`
+        );
+        keptIfThere.push(unnamed(it));
+        continue;
+      }
     }
     const statement = imported
-      ? unnamed(it)
-      : acceptedStatement(it, kept, problems);
-    if (statement === null) continue;
+      ? unnamed(given)
+      : acceptedStatement(given, kept, problems);
+    if (statement === null) {
+      if (withHttps) {
+        // The value as given may be 6529.io's own: its row stays.
+        problems.push(
+          `${it.name}: refused with https:// too (6529.io's own row of the same value kept, if it has one)`
+        );
+        keptIfThere.push(unnamed(it));
+      }
+      continue;
+    }
+    if (withHttps) {
+      problems.push(`${it.name}: written with https://`);
+      linksWithHttps++;
+    }
     kept.push({
       ...statement,
       statement_group: statement.group as CicStatementGroup,
       statement_value: statement.value
     });
   }
-  return kept.map(({ group, type, value, comment }) => ({
-    group,
-    type,
-    value,
-    comment
-  }));
+  return {
+    taken: kept.map(({ group, type, value, comment }) => ({
+      group,
+      type,
+      value,
+      comment
+    })),
+    keptIfThere,
+    linksWithHttps
+  };
 }

@@ -286,6 +286,94 @@ describe('planIdentity', () => {
     // No level from the gateway: the row's own, not a mix of sources.
     expect(plan.identity.level_raw).toBe(777);
   });
+
+  describe('a banner the safety check refuses', () => {
+    const OTHER_HOST = 'https://example.com/b.png';
+    const withBanners = (banner1: string | null, banner2: string | null) =>
+      state({ rows: [row(AB, U, { banner1, banner2 })] });
+    const refusing = (
+      banner1: string | null,
+      banner2: string | null,
+      taken: { banner1?: string | null; banner2?: string | null } = {}
+    ) =>
+      chain({
+        doc: {
+          ...EMPTY_PROFILE_DOC_FIELDS,
+          banner1: taken.banner1 ?? null,
+          banner2: taken.banner2 ?? null,
+          bannersRefused: { banner1, banner2 }
+        }
+      });
+
+    it("leaves 6529.io's own value as it is when it is the same", () => {
+      const plan = planIdentity(
+        refusing(OTHER_HOST, 'red'),
+        withBanners(OTHER_HOST, 'red')
+      );
+      expect([plan.identity.banner1, plan.identity.banner2]).toEqual([
+        OTHER_HOST,
+        'red'
+      ]);
+      expect([plan.profile.banner_1, plan.profile.banner_2]).toEqual([
+        OTHER_HOST,
+        'red'
+      ]);
+    });
+
+    it('never writes a refused value 6529.io does not hold', () => {
+      for (const current of [null, 'https://example.com/old.png']) {
+        const plan = planIdentity(
+          refusing(OTHER_HOST, null),
+          withBanners(current, null)
+        );
+        expect(plan.identity.banner1).toBeNull();
+        expect(plan.profile.banner_1).toBeNull();
+      }
+    });
+
+    it('takes the safe one and keeps the other only when the same', () => {
+      const plan = planIdentity(
+        refusing(null, 'red', { banner1: '#112233' }),
+        withBanners('#000000', 'red')
+      );
+      expect([plan.identity.banner1, plan.identity.banner2]).toEqual([
+        '#112233',
+        'red'
+      ]);
+    });
+
+    it("compares with the profile row's banners when the identity has no row of its own", () => {
+      const plan = planIdentity(
+        refusing(OTHER_HOST, null),
+        state({
+          rows: [],
+          profile: profile(U, 'Alice', { banner_1: OTHER_HOST })
+        })
+      );
+      expect(plan.identity.banner1).toBe(OTHER_HOST);
+      expect(plan.profile.banner_1).toBe(OTHER_HOST);
+    });
+  });
+
+  it('passes on the refused statements whose own row 6529.io keeps', () => {
+    const kept = {
+      group: 'SOCIAL_MEDIA_ACCOUNT',
+      type: 'X',
+      value: '@alice',
+      comment: null
+    };
+    const plan = planIdentity(
+      chain({
+        doc: { ...EMPTY_PROFILE_DOC_FIELDS, statementsKeptIfThere: [kept] }
+      }),
+      state()
+    );
+    expect(plan.statements).toEqual([]);
+    expect(plan.keepStatements).toEqual([kept]);
+    expect(
+      planIdentity(chain({ doc: undefined }), state()).keepStatements
+    ).toEqual([]);
+  });
 });
 
 describe('principalProfileId', () => {

@@ -392,6 +392,29 @@ describe('ChainIdentityReads', () => {
     });
   });
 
+  it("shows a refused banner as 6529.io's own value when the row holds the same, and never otherwise, as the mirror writes it", async () => {
+    const OTHER_HOST = 'https://example.com/b.png';
+    const doc = Buffer.from(
+      JSON.stringify({
+        fields: { displayName: 'Alice', banner1: OTHER_HOST, banner2: 'red' }
+      })
+    );
+    const same = setup({
+      rows: [row({ banner1: OTHER_HOST, banner2: 'blue' })]
+    });
+    same.gateway.getProfileDoc.mockResolvedValue(doc);
+    expect(await same.reads.byWallet(W(2))).toMatchObject({
+      banner1: OTHER_HOST,
+      banner2: null
+    });
+    const other = setup({ rows: [row({ banner1: null, banner2: null })] });
+    other.gateway.getProfileDoc.mockResolvedValue(doc);
+    expect(await other.reads.byWallet(W(2))).toMatchObject({
+      banner1: null,
+      banner2: null
+    });
+  });
+
   it('keeps the level the row has when the chain gives none, as the mirror does', async () => {
     const { reads } = setup({
       identities: new Map([[P, chainIdentity({ level: null as never })]]),

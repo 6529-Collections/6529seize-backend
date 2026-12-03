@@ -8,6 +8,8 @@ import {
   checkedBanners,
   checkedStatements,
   DocChecks,
+  hasScheme,
+  httpsLinkOf,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
@@ -124,6 +126,8 @@ const VALID_FIELDS: ProfileDocFields = {
       comment: null
     }
   ],
+  statementsKeptIfThere: [],
+  bannersRefused: { banner1: null, banner2: null },
   cms: null
 };
 
@@ -226,7 +230,17 @@ describe('profile document values, checked as the API checks them', () => {
         else doc[key] = value;
       }
       const { fields, problems } = mapped(doc);
-      expect(fields).toEqual({ ...VALID_FIELDS, banner1, banner2 });
+      const refused = (name: 'banner1' | 'banner2') =>
+        named.includes(name) ? doc[name] : null;
+      expect(fields).toEqual({
+        ...VALID_FIELDS,
+        banner1,
+        banner2,
+        bannersRefused: {
+          banner1: refused('banner1'),
+          banner2: refused('banner2')
+        }
+      });
       expect(problems.map((it) => it.split(':')[0])).toEqual(named);
     }
   );
@@ -271,10 +285,6 @@ describe('profile document values, checked as the API checks them', () => {
 
   it.each<[string, Record<string, string>]>([
     ['a type its group has not', { 'statement.CONTACT.FAX.0': '123' }],
-    [
-      'a social account that is not a link',
-      { 'statement.SOCIAL_MEDIA_ACCOUNT.X.5': 'alice' }
-    ],
     [
       'a social account on another site',
       { 'statement.SOCIAL_MEDIA_ACCOUNT.X.5': 'https://evil.example/alice' }
@@ -341,7 +351,7 @@ describe('profile document values, checked as the API checks them', () => {
 
   it('keeps a bio of any length its column holds, and counts one over it', () => {
     for (const length of [501, 2000, 16_000]) {
-      const tally = { biosTooLong: 0 };
+      const tally = { biosTooLong: 0, linksWithHttps: 0 };
       const problems: string[] = [];
       const bio = 'b'.repeat(length);
       const fields = toProfileDocFields(
@@ -358,7 +368,7 @@ describe('profile document values, checked as the API checks them', () => {
           .map((it) => it.value)
       ).toEqual([bio, bio]);
     }
-    const tally = { biosTooLong: 0 };
+    const tally = { biosTooLong: 0, linksWithHttps: 0 };
     const problems: string[] = [];
     const fields = toProfileDocFields(
       { ...VALID, bio: 'b'.repeat(16_001) },
@@ -435,6 +445,205 @@ describe('profile document values, checked as the API checks them', () => {
   });
 });
 
+describe('a link-like statement the safety check refuses', () => {
+  const X = 'statement.SOCIAL_MEDIA_ACCOUNT.X.5';
+  const statementOf = (value: string) => ({
+    group: 'SOCIAL_MEDIA_ACCOUNT',
+    type: 'X',
+    value,
+    comment: null
+  });
+  const xs = (fields: ProfileDocFields) =>
+    fields.statements.filter((it) => it.type === 'X').map((it) => it.value);
+  const run = (value: string, checks: DocChecks) => {
+    const tally = { biosTooLong: 0, linksWithHttps: 0 };
+    const problems: string[] = [];
+    const fields = toProfileDocFields(
+      { ...VALID, [X]: value },
+      problems,
+      checks,
+      tally
+    );
+    return { fields, problems, tally };
+  };
+  const AS_TEXT = /\(the import's own value, written as text\)$/;
+  const ROW_KEPT =
+    /\(6529\.io's own row of the same value kept, if it has one\)$/;
+
+  it.each([
+    ['a host and path', 'x.com/alice_2', 'https://x.com/alice_2'],
+    ['spaces around it', '  x.com/alice_2 ', 'https://x.com/alice_2'],
+    ['a subdomain', 'www.x.com/alice_2', 'https://www.x.com/alice_2']
+  ])(
+    'writes one whose text is a domain name with no scheme (%s) with https://, named and counted, for any document',
+    (_, value, link) => {
+      for (const checks of [NEW_EDIT, IMPORTED]) {
+        const { fields, problems, tally } = run(value, checks);
+        expect(xs(fields)).toEqual(['https://x.com/alice_1', link]);
+        expect(fields.statementsKeptIfThere).toEqual([]);
+        expect(problems).toEqual([`${X}: written with https://`]);
+        expect(tally.linksWithHttps).toBe(1);
+      }
+    }
+  );
+
+  // Text that isn't a domain name, though a URL parser would make it a
+  // link to some host once given https://: it stays text.
+  const NOT_DOMAIN_NAMES: [string, string][] = [
+    ['a handle', '@alice'],
+    ['a handle with a dot', '@alice.art'],
+    ['a handle on another network', '@user.bsky.social'],
+    ['a bare word', 'alice'],
+    ['words', 'my site'],
+    ['a number', '6529'],
+    ['a hex number', '0x1f'],
+    ['an IP address', '192.0.2.4/x'],
+    ['a host with no dot', 'localhost/alice'],
+    ['a domain name with a space', 'x.com /alice']
+  ];
+
+  it.each(NOT_DOMAIN_NAMES)(
+    "writes the import's own value with no scheme that is no domain name (%s) exactly as given, never with https://",
+    (_, value) => {
+      const { fields, problems, tally } = run(value, IMPORTED);
+      // As 6529.io held it: its site shows it as text, not as a link.
+      expect(xs(fields)).toEqual(['https://x.com/alice_1', value]);
+      expect(fields.statementsKeptIfThere).toEqual([]);
+      expect(problems).toHaveLength(1);
+      expect(problems[0].startsWith(`${X}: `)).toBe(true);
+      expect(problems[0]).toMatch(AS_TEXT);
+      expect(tally.linksWithHttps).toBe(0);
+    }
+  );
+
+  it.each(NOT_DOMAIN_NAMES)(
+    "writes no value with no scheme that is no domain name (%s) from a later document, but keeps 6529.io's own row of it",
+    (_, value) => {
+      const { fields, problems, tally } = run(value, NEW_EDIT);
+      expect(xs(fields)).toEqual(['https://x.com/alice_1']);
+      expect(fields.statementsKeptIfThere).toEqual([statementOf(value)]);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(ROW_KEPT);
+      expect(tally.linksWithHttps).toBe(0);
+    }
+  );
+
+  it.each([
+    ['a script link', 'javascript:alert(1)'],
+    ['a script link with a tab in its scheme', 'java\tscript:alert(1)'],
+    ['a script link with a line break in its scheme', 'java\nscript:alert(1)'],
+    ['a script link after a control character', '\u0001javascript:alert(1)'],
+    ['a script link after spaces', '   javascript:alert(1)'],
+    ['a data link', 'data:text/html,<b>x</b>'],
+    ['ftp', 'ftp://x.com/alice'],
+    ['mail', 'mailto:alice@example.org'],
+    ['an http link the check refuses', 'https://u:p@x.com/alice'],
+    ['a host and port, read as a scheme', 'x.com:8080/alice'],
+    [
+      'an http link after a control character the parser refuses',
+      '\u0001http://exa mple'
+    ],
+    ['an http link with a tab the parser refuses', 'ht\ttp://exa mple.org'],
+    ['a script link after a no-break space', '\u00a0javascript:alert(1)'],
+    ['a script link after a BOM', '\ufeffjavascript:alert(1)']
+  ])(
+    'never writes or keeps one the URL parser reads with a scheme (%s), whatever the document',
+    (_, value) => {
+      for (const checks of [NEW_EDIT, IMPORTED]) {
+        const { fields, problems, tally } = run(value, checks);
+        expect(xs(fields)).toEqual(['https://x.com/alice_1']);
+        expect(fields.statementsKeptIfThere).toEqual([]);
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).not.toMatch(/kept|written/);
+        expect(tally.linksWithHttps).toBe(0);
+      }
+    }
+  );
+
+  it("keeps 6529.io's own row of a value a later document's format checks refuse once given https://, and counts no link", () => {
+    // A social account on another site: an http(s) link once given
+    // https://, then refused by the X account's own rule.
+    const { fields, problems, tally } = run('evil.example/alice', NEW_EDIT);
+    expect(xs(fields)).toEqual(['https://x.com/alice_1']);
+    expect(fields.statementsKeptIfThere).toEqual([
+      statementOf('evil.example/alice')
+    ]);
+    expect(problems).toHaveLength(2);
+    expect(problems[1]).toMatch(
+      /refused with https:\/\/ too \(6529\.io's own row of the same value kept, if it has one\)$/
+    );
+    expect(tally.linksWithHttps).toBe(0);
+    // The import's own value gets no FORMAT check: written with https://.
+    expect(xs(run('evil.example/alice', IMPORTED).fields)).toEqual([
+      'https://x.com/alice_1',
+      'https://evil.example/alice'
+    ]);
+  });
+
+  it('gives a text statement no https://', () => {
+    const { fields, problems } = mapped({
+      ...VALID,
+      'statement.CONTACT.DISCORD.5': 'x.com/alice'
+    });
+    expect(
+      fields.statements.find(
+        (it) => it.type === 'DISCORD' && it.value.includes('x.com')
+      )?.value
+    ).toBe('x.com/alice');
+    expect(problems).toEqual([]);
+  });
+});
+
+describe('hasScheme and httpsLinkOf', () => {
+  const x = (value: string) => ({
+    group: 'SOCIAL_MEDIA_ACCOUNT',
+    type: 'X',
+    value,
+    comment: null
+  });
+
+  it('reads a scheme as the URL parser does', () => {
+    for (const value of [
+      'javascript:alert(1)',
+      'java\tscript:alert(1)',
+      'java\r\nscript:alert(1)',
+      '\u0000javascript:alert(1)',
+      ' https://x.com',
+      'x.com:8080',
+      // Read with a scheme, though the parser then refuses the rest.
+      '\u0001http://exa mple',
+      'ht\ttp://exa mple.org',
+      // After spaces past ASCII: a no-break space, a BOM, an ideographic one.
+      '\u00a0javascript:alert(1)',
+      '\ufeffjavascript:alert(1)',
+      '\u3000javascript:alert(1)'
+    ]) {
+      expect(hasScheme(value)).toBe(true);
+    }
+    for (const value of ['x.com/alice', '@alice', '6529', 'my site', '']) {
+      expect(hasScheme(value)).toBe(false);
+    }
+  });
+
+  it('gives https:// only to text that starts with a domain name', () => {
+    expect(httpsLinkOf(x('x.com/alice'))).toBe('https://x.com/alice');
+    expect(httpsLinkOf(x('x.com?a=1#b'))).toBe('https://x.com?a=1#b');
+    for (const value of [
+      '@alice.art',
+      '6529',
+      '0x1f',
+      '192.0.2.4/x',
+      'x.com/al ice',
+      'x.com/\u200balice',
+      '-x.com',
+      'x.c',
+      'javascript:alert(1)'
+    ]) {
+      expect(httpsLinkOf(x(value))).toBeNull();
+    }
+  });
+});
+
 describe('the settings the media checks read', () => {
   it('takes the prod CDN, and only it, when FILE_SERVER_URL is unset', () => {
     const staged = `${STAGING_MEDIA}/pfp/a.webp`;
@@ -443,12 +652,16 @@ describe('the settings the media checks read', () => {
     const banner = { banner1: `${STAGING_MEDIA}/b.png`, banner2: null };
     expect(checkedBanners(banner, [])).toEqual({
       banner1: null,
-      banner2: null
+      banner2: null,
+      refused: banner
     });
     process.env.FILE_SERVER_URL = STAGING_MEDIA;
     expect(avatarRefusal(staged)).toBeNull();
     expect(avatarRefusal(`${CLOUDFRONT_LINK}/pfp/a.webp`)).toBeNull();
-    expect(checkedBanners(banner, [])).toEqual(banner);
+    expect(checkedBanners(banner, [])).toEqual({
+      ...banner,
+      refused: { banner1: null, banner2: null }
+    });
   });
 
   it('takes any ipfs:// avatar form, the strict switch on or off, without logging', () => {
@@ -553,7 +766,7 @@ function named(fields: ProfileDocFields): NamedDocStatement[] {
 }
 
 describe('profile document checks, over random documents', () => {
-  it('give the same answer twice, change no value, and keep only what the API takes', () => {
+  it('give the same answer twice, and write only what the API takes, a link given https:// at most', () => {
     fc.assert(
       fc.property(anyDoc, (doc) => {
         const first = mapped(doc);
@@ -573,17 +786,28 @@ describe('profile document checks, over random documents', () => {
           banner1: fields.banner1,
           banner2: fields.banner2
         };
-        expect(checkedBanners(banners, [])).toEqual(banners);
-        // What is kept passes again as a whole, in the same order.
+        expect(checkedBanners(banners, [])).toEqual({
+          ...banners,
+          refused: { banner1: null, banner2: null }
+        });
+        // What is written passes again as a whole, in the same order.
         const again: string[] = [];
-        expect(checkedStatements(named(fields), again, NEW_EDIT)).toEqual(
+        expect(checkedStatements(named(fields), again, NEW_EDIT).taken).toEqual(
           fields.statements
         );
         expect(again).toEqual([]);
+        // Each value as the document gives it, or given https:// at most.
         const values = new Set(Object.values(doc));
+        const withHttps = new Set(
+          Object.values(doc).map((it) => `https://${it.trim()}`)
+        );
         for (const it of fields.statements) {
-          expect(values.has(it.value)).toBe(true);
+          expect(values.has(it.value) || withHttps.has(it.value)).toBe(true);
           if (it.comment !== null) expect(values.has(it.comment)).toBe(true);
+        }
+        // A value refused but kept if 6529.io has it is one of the document's.
+        for (const it of fields.statementsKeptIfThere) {
+          expect(values.has(it.value)).toBe(true);
         }
       }),
       { numRuns: 300 }
@@ -735,12 +959,22 @@ describe('documents the import wrote: SAFETY checks only', () => {
     [
       'a banner on another host',
       { banner1: 'https://example.com/b.png', banner2: '#112233' },
-      { banner1: null, banner2: '#112233' }
+      {
+        banner1: null,
+        banner2: '#112233',
+        bannersRefused: { banner1: 'https://example.com/b.png', banner2: null }
+      }
     ],
     [
       'a banner that is CSS, not a colour',
       { banner1: 'red;background:url(https://example.com/t.png)' },
-      { banner1: null }
+      {
+        banner1: null,
+        bannersRefused: {
+          banner1: 'red;background:url(https://example.com/t.png)',
+          banner2: null
+        }
+      }
     ]
   ])('leaves out %s', (_, patch, expected) => {
     const { fields, problems } = mapped({ ...VALID, ...patch }, IMPORTED);
@@ -754,14 +988,30 @@ describe('documents the import wrote: SAFETY checks only', () => {
     ['NFT_ACCOUNTS.OPENSEA', 'javascript:alert(1)'],
     ['NFT_ACCOUNTS.LINK', 'vbscript:msgbox'],
     ['SOCIAL_MEDIA_VERIFICATION_POST.LINK', 'file:///etc/passwd'],
-    ['CONTACT.WEBSITE', 'mailto:alice@example.org'],
-    ['CONTACT.LINK', 'not a link']
-  ])('leaves out a %s statement that is not an http(s) link', (kind, value) => {
-    const key = `statement.${kind}.9`;
-    const { fields, problems } = mapped({ ...VALID, [key]: value }, IMPORTED);
-    expect(fields).toEqual(VALID_FIELDS);
-    expect(problems).toHaveLength(1);
-    expect(problems[0].startsWith(`${key}: `)).toBe(true);
+    ['CONTACT.WEBSITE', 'mailto:alice@example.org']
+  ])(
+    'never writes a %s statement with a scheme other than http(s)',
+    (kind, value) => {
+      const key = `statement.${kind}.9`;
+      const { fields, problems } = mapped({ ...VALID, [key]: value }, IMPORTED);
+      expect(fields).toEqual(VALID_FIELDS);
+      expect(problems).toHaveLength(1);
+      expect(problems[0].startsWith(`${key}: `)).toBe(true);
+    }
+  );
+
+  it("writes the import's own link-like value that is no link as text", () => {
+    const key = 'statement.CONTACT.LINK.9';
+    const { fields, problems } = mapped(
+      { ...VALID, [key]: 'not a link' },
+      IMPORTED
+    );
+    expect(fields.statements.map((it) => it.value)).toContain('not a link');
+    expect(problems).toEqual([
+      expect.stringMatching(
+        /^statement\.CONTACT\.LINK\.9: .*\(the import's own value, written as text\)$/
+      )
+    ]);
   });
 
   it('keeps an http(s) website or link whatever the case of its scheme', () => {
@@ -807,7 +1057,7 @@ describe('documents the import wrote: SAFETY checks only', () => {
     );
   });
 
-  it('keeps every value a new edit keeps, and gives the same answer every time', () => {
+  it('writes every value a new edit writes, and gives the same answer every time', () => {
     fc.assert(
       fc.property(anyDoc, (doc) => {
         const imported = mapped(doc, IMPORTED);
@@ -830,9 +1080,15 @@ describe('documents the import wrote: SAFETY checks only', () => {
         const { pfp, website } = imported.fields;
         if (pfp !== null) expect(avatarRefusal(pfp)).toBeNull();
         if (website !== null) expect(websiteRefusal(website)).toBeNull();
+        // Checked again, the same statements, and no problem but the import's
+        // own text values named again.
         const again: string[] = [];
-        checkedStatements(named(imported.fields), again, IMPORTED);
-        expect(again).toEqual([]);
+        expect(
+          checkedStatements(named(imported.fields), again, IMPORTED).taken
+        ).toEqual(imported.fields.statements);
+        for (const it of again) {
+          expect(it).toMatch(/\(the import's own value, written as text\)$/);
+        }
       }),
       { numRuns: 300 }
     );
