@@ -346,7 +346,12 @@ describe('generated deployment source guard', () => {
         'competition-lifecycle-events',
         'competition-score-resets',
         'pinned-wave-order-schema',
-        'pinned-wave-order-backfill'
+        'pinned-wave-order-backfill',
+        'competition-vote-activity-schema',
+        'competition-vote-activity-backfill',
+        'competition-vote-activity-enable-reads',
+        'competition-vote-activity-retire-writes',
+        'competition-vote-activity-resume-writes'
       ]
     });
     expect(job.env.DB_SCHEMA_SCOPE).toBe(
