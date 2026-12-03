@@ -12,6 +12,7 @@ import {
 } from '@/chain-gateway/chain-gateway.types';
 import { USE_CASE_PRIMARY_ADDRESS } from '@/constants';
 import { isHelpBotCreditCategory } from './help-bot-credit-category';
+import { MAX_RATING } from './rating-activity-logs';
 import { Logger } from '@/logging';
 import { ConnectionWrapper } from '@/sql-executor';
 import {
@@ -155,8 +156,6 @@ export const CHAIN_DELEGATION_USE_CASES: readonly number[] = [
   997,
   998
 ];
-/** ratings.rating is a signed 32-bit int. */
-const MAX_RATING = 2_147_483_647;
 
 /**
  * Called by `followProfileSites()`, which the delegations loop runs as its
@@ -264,6 +263,28 @@ export interface MirrorRunReport {
   eventsNextHeight: number | null;
   /** Rating event rows written in the last day given a profile id now mapped. */
   ratingEventsFilled: number;
+  /**
+   * Activity log rows (RATING_EDIT) written for rating events whose rater
+   * and target are mapped (the fill's walk logs them).
+   */
+  ratingEventsLogged: number;
+  /**
+   * Rating events of origin UNKNOWN this run's walk passed (never logged; a
+   * row is counted again by each later pass over it).
+   */
+  ratingEventsUnknown: number;
+}
+
+/** How the mirror runs where it isn't 6529.io's delegations loop. */
+export interface IdentityChainMirrorOptions {
+  /**
+   * Whether the profile fill's walk writes the chain's rating changes as
+   * 6529.io's activity log rows (profile_activity_logs, RATING_EDIT) and
+   * moves the raters' latest activity (profile_latest_logs). True but for
+   * the identity rebuilder, which doesn't own those tables: its walk still
+   * fills the rating events' profile ids.
+   */
+  readonly ratingLogs?: boolean;
 }
 
 /** A 32-byte word holding an address: 12 zero bytes, then the address. */
@@ -498,6 +519,12 @@ export class IdentityChainMirror {
    */
   private filledWholeLog = false;
   /**
+   * The pass under way left a range's activity logs unwritten: a whole pass
+   * after a full sync then doesn't count, and another whole pass runs, which
+   * logs them (rows older than a day are in no day pass).
+   */
+  private fillPassLogsFailed = false;
+  /**
    * This run's identity sync read the feed to its head, and no page of a
    * full sync was refused after that.
    */
@@ -505,6 +532,7 @@ export class IdentityChainMirror {
   private readonly ids: ProfileIds;
   private readonly bindings: WalletBindingsFollower;
   private readonly events: RatingEventsFollower;
+  private readonly ratingLogs: boolean;
 
   constructor(
     private readonly gateway: Gateway = chainGatewayClient,
@@ -512,8 +540,10 @@ export class IdentityChainMirror {
     private readonly now: () => number = () => Date.now(),
     private readonly membershipHandlers: readonly MembershipChangeHandler[] = MEMBERSHIP_CHANGE_HANDLERS,
     private readonly profileSiteFollowers: readonly ProfileSiteFollower[] = PROFILE_SITE_FOLLOWERS,
-    private readonly sleep: Sleep = realSleep
+    private readonly sleep: Sleep = realSleep,
+    options: IdentityChainMirrorOptions = {}
   ) {
+    this.ratingLogs = options.ratingLogs ?? true;
     this.bindings = new WalletBindingsFollower(gateway, db, now, sleep);
     this.ids = new ProfileIds(gateway, db, now);
     // The rating events map the raters and targets of the rows that notify
@@ -566,6 +596,8 @@ export class IdentityChainMirror {
       ratingRecordsWithoutWriter: 0,
       eventsNextHeight: null,
       ratingEventsFilled: 0,
+      ratingEventsLogged: 0,
+      ratingEventsUnknown: 0,
       skippedInactive: [],
       failed: [],
       retryLeft: 0,
@@ -738,8 +770,11 @@ export class IdentityChainMirror {
    * past the follower's own mapping): every row until a pass has run after
    * a full sync ended, then the last day's; with a share of the time left
    * and a bound of ids a run, a pass going on next run from where it got
-   * to. Then the rating events follower (from the stored state, up to the
-   * identity sync's place). Failures are reported.
+   * to. The same walk logs the rows mapped by then (their RATING_EDIT
+   * activity rows): a row mapped after its day has passed waits for the
+   * next whole pass, at the delegations loop's next cold start. Then the
+   * rating events follower (from the stored state, up to the identity
+   * sync's place). Failures are reported.
    */
   private async followRatingEvents(
     importState: { startHeight?: number | null; doneHeight?: number | null },
@@ -759,20 +794,37 @@ export class IdentityChainMirror {
           : synced
             ? 'whole after a sync'
             : 'whole';
+        this.fillPassLogsFailed = false;
       }
       const fill = await this.db.fillRatingEventProfiles(
         this.fillPass === 'day' ? this.now() - RATING_EVENT_FILL_MS : 0,
         {
           after: this.fillAfter,
           maxIds: RATING_EVENT_FILL_IDS,
-          inTime: () => this.now() < until
+          inTime: () => this.now() < until,
+          log: this.ratingLogs
         }
       );
       this.fillAfter = fill.after;
-      if (fill.after === null && this.fillPass === 'whole after a sync') {
+      if (fill.logsFailed) this.fillPassLogsFailed = true;
+      if (
+        fill.after === null &&
+        this.fillPass === 'whole after a sync' &&
+        !this.fillPassLogsFailed
+      ) {
         this.filledWholeLog = true;
       }
       report.ratingEventsFilled = fill.filled;
+      report.ratingEventsLogged = fill.logged;
+      report.ratingEventsUnknown = fill.unknown;
+      if (fill.logsFailed) {
+        // The fill went on; those ranges are logged by a later pass: the
+        // next day pass for the last day's rows, and for older ones another
+        // whole pass (a whole pass with a failed range is run again).
+        const message = `[RATING EVENT LOGS NOT WRITTEN] [${fill.logsFailed} RANGES] ${fill.logProblem}`;
+        logger.error(message);
+        noteRatingEventProblem(report, message);
+      }
     } catch (error) {
       const message = messageOf(error);
       logger.error(`[RATING EVENT PROFILE IDS NOT FILLED] ${message}`);
@@ -1004,6 +1056,8 @@ export class IdentityChainMirror {
       await this.db.clearChainMadeMappings(conn);
       await this.db.clearLevelHeights(conn);
       await this.db.clearRatingEvents(conn);
+      // The old chain's rating changes leave the activity logs with it.
+      if (this.ratingLogs) await this.db.clearChainRatingLogs(conn);
       // Not fresh: the identity tables are the old chain's until the
       // identity sync runs on the new one.
       await this.db.saveState(fresh, this.now(), conn, {

@@ -16,6 +16,7 @@ import {
   HELP_BOT_CREDIT_CATEGORY,
   HELP_BOT_HANDLE
 } from '@/help-bot/help-bot.config';
+import { CHAIN_RATING_LOG_ID_PREFIX } from '@/identity-chain-mirror/rating-activity-logs';
 import {
   IdentityExportDelegation,
   IdentityExportRating
@@ -187,7 +188,9 @@ export interface IdentityExportSource {
   rowsAfterBlock(block: number): Promise<RowsAfterBlock>;
   /**
    * REP and CIC rating edits logged after `sinceMs`, without the over-rates
-   * loop's cuts (LOST_TDH) and the help bot's credits.
+   * loop's cuts (LOST_TDH), the help bot's credits, and the identity
+   * mirror's logs of the chain's own rating changes (their ids start
+   * chain-rating:): the chain holds those.
    */
   ratingEditsSince(sinceMs: number): Promise<number>;
   /** Null when the state rows are missing. */
@@ -520,9 +523,13 @@ export class SqlIdentityExportSource implements IdentityExportSource {
        where type = 'RATING_EDIT'
          and additional_data_1 in ('REP', 'CIC')
          and created_at >= :since
+         and id not like :chainRatingIds
          and coalesce(json_unquote(json_extract(contents, '$.change_reason')), '') <> 'LOST_TDH'
          and left(coalesce(json_unquote(json_extract(contents, '$.change_reason')), ''), 9) <> 'HELP_BOT_'`,
-      { since: new Date(sinceMs) }
+      {
+        since: new Date(sinceMs),
+        chainRatingIds: `${CHAIN_RATING_LOG_ID_PREFIX}%`
+      }
     );
     return Number(rows[0]?.n ?? 0);
   }
