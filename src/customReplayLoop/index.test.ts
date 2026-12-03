@@ -54,6 +54,13 @@ describe('customReplayLoop handler', () => {
     expect(doInDbContext).not.toHaveBeenCalled();
   });
 
+  it('refuses a Museum repair with no explicit mode before connecting', async () => {
+    await expect(invoke({ job: 'MUSEUM_DISTRIBUTION_REPAIR' })).rejects.toThrow(
+      'Museum distribution repair mode must be DRY_RUN or APPLY'
+    );
+    expect(doInDbContext).not.toHaveBeenCalled();
+  });
+
   it('runs the removal job with the invocation time left', async () => {
     const result = await invoke({
       job: 'REP_RATINGS_REMOVE',
