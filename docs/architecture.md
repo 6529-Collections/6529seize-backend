@@ -381,6 +381,10 @@ The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
 `GET /api/nfts/gradients` serves the collection and token detail pages with
 per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
 
+The legacy standalone wallet lookup `GET /api/tdh/wallet/{wallet}` is retired.
+`GET /api/tdh/consolidation/{identity}` serves TDH details for both standalone
+wallets and consolidated groups.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -2034,6 +2038,10 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
 
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
+
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group
 eligibility internally. Roll out this route removal by deploying `api`.
@@ -2050,6 +2058,10 @@ Profile REP category details use the paginated
 `GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
 The existing profile NIC-by-rater, Collected, and received REP routes keep
 their manual wiring and are documented in OpenAPI.
+
+`GET /api/ratings/snapshots` is retired. The `overRatesRevocationLoop` publishes
+ratings snapshots to Arweave when enabled. Deploy `api` to roll out the route
+removal.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for

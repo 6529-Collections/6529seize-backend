@@ -60,7 +60,6 @@ import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
-import publicWavesRoutes from './waves/waves-public.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 import nftLinksRoutes from './nft-links/nft-links.routes';
@@ -971,7 +970,7 @@ function wireApp() {
   apiRouter.get(
     `/transactions_memelab`,
     cacheRequest(),
-    async function (req: any, res: any) {
+    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
       const pageSize = getPageSize(req);
       const page = getPage(req);
 
@@ -1084,21 +1083,14 @@ function wireApp() {
   apiRouter.get(
     `/recent_tdh_history/:consolidation_key`,
     cacheRequest(),
-    async function (req: any, res: any) {
-      const consolidationKey = req.params.consolidation_key;
-      await db.fetchRecentTDHHistory(consolidationKey).then((result) => {
-        result.map((d: any) => {
-          if (d.wallets && !Array.isArray(d.wallets)) {
-            d.wallets = JSON.parse(d.wallets);
-          }
-          const date = new Date(d.date);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          d.date = `${year}-${month}-${day}`;
-        });
-        return res.json(result);
-      });
+    async function (
+      req: Request<{ consolidation_key: string }>,
+      res: Response
+    ) {
+      const history = await db.fetchRecentTDHHistory(
+        req.params.consolidation_key
+      );
+      return res.json(history);
     }
   );
 
@@ -1349,7 +1341,6 @@ function wireApp() {
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
   apiRouter.use(`/waves`, waveQuickVoteRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
-  apiRouter.use(`/public/waves`, publicWavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);
