@@ -476,7 +476,8 @@ describe('WavesChainMirror: votes and boards in the database', () => {
           [point(aggregate, occurredAt)],
           1,
           connection,
-          { enqueueEvent: jest.fn() } as never
+          { enqueueEvent: jest.fn() } as never,
+          false
         )
       );
     await apply('net-1', 10, 1_765_000_000_000);

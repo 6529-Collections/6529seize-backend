@@ -40,6 +40,7 @@ import {
   applyVoteWrites
 } from './waves-chain-mirror.apply';
 import { CompetitionCapability } from '@/entities/ICompetition';
+import { nativeCompetitionRuntimeRepository } from '@/competitions/native-competition-runtime.repository';
 import { freezeMemeCollaborationForNativeDecision } from '@/meme-collaborations/meme-collaboration-mint-selection';
 import { DocumentCache } from './waves-chain-mirror.docs';
 import { LEGACY_PRIMARY_SQL } from './waves-chain-mirror.legacy-primary';
@@ -1041,7 +1042,7 @@ export class WavesChainMirrorDb
       plan.writes.history,
       plan.at,
       connection,
-      rebuild ? NO_OUTBOX : undefined,
+      rebuild ? NO_OUTBOX : nativeCompetitionRuntimeRepository,
       voteActivity
     );
     await applyVoteWrites(this.db, plan.competitionId, plan.writes, connection);

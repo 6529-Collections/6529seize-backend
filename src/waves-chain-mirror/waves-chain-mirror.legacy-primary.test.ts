@@ -33,12 +33,38 @@ describe("a wave's legacy primary: the mirror's one rule", () => {
   });
 
   it("splits an imported decision's planned rows by it", () => {
-    const wheres = mirrorPlannedRows({ switchAt: 1 }).map((r) => r.where);
-    const byRule = wheres.filter((w) => w.includes(LEGACY_PRIMARY_SQL));
-    expect(byRule).toHaveLength(4);
-    expect(
-      byRule.filter((w) => w.includes(NOT_LEGACY_PRIMARY_SQL))
-    ).toHaveLength(2);
-    expect(wheres.join('\n')).not.toMatch(/legacy_wave_id is (not )?null/);
+    const planned = mirrorPlannedRows({ switchAt: 1 });
+    const byRule = planned
+      .filter((r) => r.where.includes(LEGACY_PRIMARY_SQL))
+      .map((r) => ({
+        table: r.table,
+        rows: r.rows,
+        primary: !r.where.includes(NOT_LEGACY_PRIMARY_SQL)
+      }));
+    expect(byRule).toEqual([
+      {
+        table: 'competition_outcomes',
+        rows: "imported waves' primary decisions",
+        primary: true
+      },
+      {
+        table: 'competition_outcome_distribution_items',
+        rows: "imported waves' primary decisions",
+        primary: true
+      },
+      {
+        table: 'competition_outcomes',
+        rows: 'other imported decisions',
+        primary: false
+      },
+      {
+        table: 'competition_entries',
+        rows: "entries of imported decisions that aren't a wave's primary",
+        primary: false
+      }
+    ]);
+    expect(planned.map((r) => r.where).join('\n')).not.toMatch(
+      /legacy_wave_id is (not )?null/
+    );
   });
 });

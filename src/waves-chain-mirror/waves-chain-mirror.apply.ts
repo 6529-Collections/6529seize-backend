@@ -609,16 +609,14 @@ export async function applyHistoryWrites(
   writes: readonly HistoryWrite[],
   at: number,
   connection: Conn,
-  outbox: Pick<
-    NativeCompetitionRuntimeRepository,
-    'enqueueEvent'
-  > = nativeCompetitionRuntimeRepository,
+  /** Where the vote events go: the runtime's outbox, or none in a rebuild. */
+  outbox: Pick<NativeCompetitionRuntimeRepository, 'enqueueEvent'>,
   /**
    * The voter's profile activity log, as the runtime keeps it: true only
    * for its wave's legacy primary (recordNativePrimaryVoteActivity refuses
-   * any other competition).
+   * any other competition). Required: every caller decides it.
    */
-  recordActivity = true
+  recordActivity: boolean
 ): Promise<void> {
   const options = { wrappedConnection: connection };
   for (const write of writes) {

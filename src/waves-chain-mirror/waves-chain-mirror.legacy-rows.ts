@@ -461,7 +461,11 @@ export function parseImportedDecisionDoc(
   };
 }
 
-/** Whether a decision is its wave's primary (6529.io's legacy_wave_id). */
+/**
+ * Whether an imported decision is its wave's primary, by its id (the one
+ * 6529.io derives from the wave's): it sets the legacy_wave_id its row is
+ * written with, which waves-chain-mirror.legacy-primary.ts reads back.
+ */
 export function isPrimaryOf(doc: Pick<ImportedDecisionDoc, 'id' | 'waveId'>) {
   return doc.id === legacyCompetitionId(doc.waveId);
 }
