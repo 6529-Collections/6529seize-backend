@@ -11,7 +11,6 @@ import {
   DISTRIBUTION_NORMALIZED_TABLE,
   ENS_TABLE,
   GRADIENT_CONTRACT,
-  LAB_EXTENDED_DATA_TABLE,
   MANIFOLD,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -59,6 +58,7 @@ import {
   normalizePageSize
 } from './api-serverless/src/page-request';
 import { ApiNftMedia } from './api-serverless/src/generated/models/ApiNftMedia';
+import type { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHistoryItem';
 import { ApiTransaction } from './api-serverless/src/generated/models/ApiTransaction';
 import { ApiTransactionPage } from './api-serverless/src/generated/models/ApiTransactionPage';
 import {
@@ -71,7 +71,7 @@ import { numbers } from './numbers';
 import { redisCompareAndSetJson, redisGet } from './redis';
 import { NFT } from './entities/INFT';
 import { TDHBlock } from './entities/ITDH';
-import type { GlobalTDHHistory, TDHHistory } from './entities/ITDHHistory';
+import type { GlobalTDHHistory } from './entities/ITDHHistory';
 import { Upload } from './entities/IUpload';
 import { Logger } from './logging';
 import { NEXTGEN_TOKENS_TABLE } from './nextgen/nextgen_constants';
@@ -473,54 +473,6 @@ async function fetchArtistsNamesByTable(field: string) {
     });
 }
 
-export async function fetchLabNFTs(
-  memeIds: string | undefined,
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  sortDir: string
-) {
-  let filters = '';
-  const params: any = {};
-  if (memeIds) {
-    memeIds.split(',').forEach((nft_id, index) => {
-      const paramName = `nft_id${index}`;
-      filters = constructFilters(
-        filters,
-        `JSON_CONTAINS(meme_references, :${paramName},'$')`
-      );
-      params[paramName] = nft_id;
-    });
-  }
-
-  if (nfts) {
-    filters = constructFilters(filters, `${NFTS_MEME_LAB_TABLE}.id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-
-  const fields = `
-    ${NFTS_MEME_LAB_TABLE}.*,
-    IF(d.card_id IS NOT NULL, TRUE, FALSE) AS has_distribution
-  `;
-  const joinClause = `
-    LEFT JOIN distribution d ON d.card_id = ${NFTS_MEME_LAB_TABLE}.id AND d.contract = :meme_lab_contract
-  `;
-  const groupBy = `${NFTS_MEME_LAB_TABLE}.id, ${NFTS_MEME_LAB_TABLE}.contract`;
-  params.meme_lab_contract = MEMELAB_CONTRACT;
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
-    params,
-    `id ${sortDir}`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joinClause,
-    groupBy
-  );
-}
-
 export async function fetchNFTs(
   pageSize: number,
   page: number,
@@ -648,25 +600,6 @@ export async function fetchMemesLite(sortDir: string) {
 
   return fetchPaginated(
     NFTS_TABLE,
-    params,
-    `id ${sortDir}`,
-    ALL_ROWS_PAGE_SIZE,
-    1,
-    filters,
-    'id, name, contract, icon, thumbnail, scaled, image, animation',
-    ''
-  );
-}
-
-export async function fetchMemelabLite(sortDir: string) {
-  const filters = constructFilters(
-    '',
-    `${NFTS_MEME_LAB_TABLE}.contract = :memelab_contract`
-  );
-  const params = { memelab_contract: MEMELAB_CONTRACT };
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
     params,
     `id ${sortDir}`,
     ALL_ROWS_PAGE_SIZE,
@@ -873,8 +806,8 @@ export async function fetchLabTransactions(
   page: number,
   wallets: string | undefined,
   nfts: string | undefined,
-  type_filter: string
-) {
+  type_filter: string | null
+): Promise<ApiTransactionPage> {
   const filters = await getTransactionFilters(wallets, nfts, type_filter);
   if (!filters) {
     return returnEmpty();
@@ -887,7 +820,7 @@ export async function fetchLabTransactions(
     `contract = :memeLabContract`
   );
   filters.params.memeLabContract = MEMELAB_CONTRACT;
-  return fetchPaginated(
+  return fetchPaginated<ApiTransaction>(
     TRANSACTIONS_TABLE,
     filters.params,
     'transaction_date desc',
@@ -1271,30 +1204,6 @@ function normalizeTransactionPagination(
   return { pageSize: normalizedPageSize, page: normalizedPage };
 }
 
-export async function fetchGradientTdh(pageSize: number, page: number) {
-  const tdhBlock = await fetchLatestTDHBlockNumber();
-
-  let filters = constructFilters('', `block=:block`);
-  filters = constructFilters(filters, `gradients_balance > 0`);
-  const params = {
-    block: tdhBlock
-  };
-
-  const fields = ` ${WALLETS_TDH_TABLE}.*,${ENS_TABLE}.display as wallet_display `;
-  const joins = `LEFT JOIN ${ENS_TABLE} ON ${WALLETS_TDH_TABLE}.wallet=${ENS_TABLE}.wallet`;
-
-  return fetchPaginated(
-    WALLETS_TDH_TABLE,
-    params,
-    `tdh DESC`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joins
-  );
-}
-
 export function returnEmpty() {
   return {
     count: 0,
@@ -1307,36 +1216,6 @@ export function returnEmpty() {
 export async function fetchEns(address: string) {
   const sql = `SELECT * FROM ${ENS_TABLE} WHERE LOWER(wallet)=LOWER(:address) OR LOWER(display)=LOWER(:address)`;
   return sqlExecutor.execute(sql, { address: address });
-}
-
-export async function fetchLabExtended(
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  collections: string | undefined
-) {
-  let filters = '';
-  const params: any = {};
-
-  if (nfts) {
-    filters = constructFilters(filters, `id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-  if (collections) {
-    filters = constructFilters(
-      filters,
-      `metadata_collection in (:collections)`
-    );
-    params.collections = collections.split(',');
-  }
-  return fetchPaginated(
-    LAB_EXTENDED_DATA_TABLE,
-    params,
-    'id',
-    pageSize,
-    page,
-    filters
-  );
 }
 
 export async function fetchConsolidationsForWallet(
@@ -1734,16 +1613,53 @@ export async function fetchTDHGlobalHistory(pageSize: number, page: number) {
   return { ...result, data };
 }
 
+type RecentTdhHistoryRow = Omit<ApiRecentTdhHistoryItem, 'wallets'> & {
+  wallets: string;
+};
+
 export async function fetchRecentTDHHistory(
   consolidationKey: string
-): Promise<TDHHistory[]> {
-  return sqlExecutor.execute(
-    `SELECT * FROM 
-      ${RECENT_TDH_HISTORY_TABLE} 
-      WHERE consolidation_key = :consolidation_key 
-      ORDER BY date DESC`,
+): Promise<ApiRecentTdhHistoryItem[]> {
+  const rows = await sqlExecutor.execute<RecentTdhHistoryRow>(
+    `SELECT
+       DATE_FORMAT(history.date, '%Y-%m-%d') AS date,
+       block,
+       consolidation_key,
+       consolidation_display,
+       CAST(wallets AS CHAR CHARACTER SET utf8mb4) AS wallets,
+       boosted_tdh,
+       tdh,
+       tdh__raw,
+       created_tdh,
+       destroyed_tdh,
+       net_tdh,
+       created_boosted_tdh,
+       destroyed_boosted_tdh,
+       net_boosted_tdh,
+       created_tdh__raw,
+       destroyed_tdh__raw,
+       net_tdh__raw,
+       created_balance,
+       destroyed_balance,
+       net_balance
+     FROM ${RECENT_TDH_HISTORY_TABLE} AS history
+     WHERE consolidation_key = :consolidation_key
+     ORDER BY history.date DESC, history.block DESC`,
     { consolidation_key: consolidationKey }
   );
+
+  return rows.map(({ wallets, ...row }) => {
+    const addresses: unknown = JSON.parse(wallets);
+    if (
+      !Array.isArray(addresses) ||
+      !addresses.every((address: unknown) => typeof address === 'string')
+    ) {
+      throw new TypeError(
+        'Expected TDH history wallets to be an array of strings'
+      );
+    }
+    return { ...row, wallets: addresses };
+  });
 }
 
 export async function fetchRoyaltiesUploads(pageSize: number, page: number) {

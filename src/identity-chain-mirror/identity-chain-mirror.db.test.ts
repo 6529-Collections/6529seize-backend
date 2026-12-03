@@ -233,7 +233,57 @@ describeWithSeed(
         })
       ).toBe(ALICE);
       expect(await db.principalOfProfile(ALICE)).toBe(P);
+      expect(
+        await db.principalOfProfile(ALICE, undefined, {
+          forcePool: DbPoolName.WRITE
+        })
+      ).toBe(P);
       expect(await db.principalsOfWallets([B])).toEqual([P]);
+    });
+
+    it('sets a NULL last_full_sync_at again only at the end of a full sync', async () => {
+      const state = {
+        next_height: 101,
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        last_full_sync_at: 5 as number | null,
+        bindings_next_height: null,
+        chain_id: null,
+        placeholders_at: null,
+        bindings_exact: false,
+        levels_tdh_day: null,
+        level_sweep_day: null,
+        level_sweep_after: null,
+        levels_day_height: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        pin_floor: null,
+        off_chain_after: null,
+        events_next_height: null,
+        events_rebuild_height: null,
+        events_rebuild_after: null,
+        events_gone_at: null,
+        events_stuck_runs: 0,
+        retry: NO_RETRY
+      };
+      const endTime = async () => (await db.getState())?.last_full_sync_at;
+      await db.saveState(state, 9);
+      expect(await endTime()).toBe(5);
+      // A time saved over with NULL becomes NULL (a full sync starts).
+      await db.saveState({ ...state, last_full_sync_at: null }, 10);
+      expect(await endTime()).toBeNull();
+      // A run whose state still holds a time doesn't set a NULL row again.
+      await db.saveState(state, 11);
+      expect(await endTime()).toBeNull();
+      // The save that ends a full sync does.
+      await db.saveState({ ...state, last_full_sync_at: 12 }, 12, undefined, {
+        fullSyncTime: true
+      });
+      expect(await endTime()).toBe(12);
+      // Over a time, any save writes as before.
+      await db.saveState({ ...state, last_full_sync_at: 13 }, 13);
+      expect(await endTime()).toBe(13);
     });
 
     it('keeps a walk cursor as wide as a consolidation key', async () => {

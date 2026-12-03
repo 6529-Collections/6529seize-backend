@@ -60,7 +60,6 @@ import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
-import publicWavesRoutes from './waves/waves-public.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 import nftLinksRoutes from './nft-links/nft-links.routes';
@@ -113,7 +112,6 @@ import {
   createRetryableInitializer
 } from '@/api/app-initialization';
 import { describeE2eeSuiteTransition } from '@/e2ee/e2ee-suite-policy';
-import { parseTdhResultsFromDB } from '@/sql_helpers';
 import alchemyProxyRoutes from './alchemy-proxy/alchemy-proxy.routes';
 import {
   DEFAULT_PAGE_SIZE,
@@ -864,42 +862,6 @@ function wireApp() {
   );
 
   apiRouter.get(
-    `/nfts_memelab`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'desc';
-
-      const nfts = optionalQueryString(req.query, 'id');
-      const memeIds = optionalQueryString(req.query, 'meme_id');
-
-      await db
-        .fetchLabNFTs(memeIds, pageSize, page, nfts, sortDir)
-        .then(async (result) => {
-          result.data.map((d: any) => {
-            d.meme_references = JSON.parse(d.meme_references);
-            d.metadata = JSON.parse(d.metadata);
-            if (
-              d.metadata.animation_details &&
-              typeof d.metadata.animation_details === 'string'
-            ) {
-              d.metadata.animation_details = JSON.parse(
-                d.metadata.animation_details
-              );
-            }
-          });
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
     `/memes_extended_data`,
     cacheRequest(),
     async function (req: any, res: any) {
@@ -955,22 +917,6 @@ function wireApp() {
   );
 
   apiRouter.get(
-    `/memelab_lite`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'asc';
-
-      await db.fetchMemelabLite(sortDir).then((result) => {
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
     `/memes_latest`,
     cacheRequest(),
     async function (req: any, res: any) {
@@ -995,24 +941,6 @@ function wireApp() {
       await db.searchNfts(search, pageSize).then((result) => {
         return res.json(result);
       });
-    }
-  );
-
-  apiRouter.get(
-    `/lab_extended_data`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const nfts = optionalQueryString(req.query, 'id');
-      const collections = optionalQueryString(req.query, 'collection');
-
-      await db
-        .fetchLabExtended(pageSize, page, nfts, collections)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
     }
   );
 
@@ -1042,7 +970,7 @@ function wireApp() {
   apiRouter.get(
     `/transactions_memelab`,
     cacheRequest(),
-    async function (req: any, res: any) {
+    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
       const pageSize = getPageSize(req);
       const page = getPage(req);
 
@@ -1059,19 +987,6 @@ function wireApp() {
         .then((result) => {
           return returnPaginatedResult(result, req, res);
         });
-    }
-  );
-
-  apiRouter.get(
-    `/tdh/gradients/`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-      await db.fetchGradientTdh(pageSize, page).then((result) => {
-        result = parseTdhResultsFromDB(result);
-        return returnPaginatedResult(result, req, res);
-      });
     }
   );
 
@@ -1168,21 +1083,14 @@ function wireApp() {
   apiRouter.get(
     `/recent_tdh_history/:consolidation_key`,
     cacheRequest(),
-    async function (req: any, res: any) {
-      const consolidationKey = req.params.consolidation_key;
-      await db.fetchRecentTDHHistory(consolidationKey).then((result) => {
-        result.map((d: any) => {
-          if (d.wallets && !Array.isArray(d.wallets)) {
-            d.wallets = JSON.parse(d.wallets);
-          }
-          const date = new Date(d.date);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          d.date = `${year}-${month}-${day}`;
-        });
-        return res.json(result);
-      });
+    async function (
+      req: Request<{ consolidation_key: string }>,
+      res: Response
+    ) {
+      const history = await db.fetchRecentTDHHistory(
+        req.params.consolidation_key
+      );
+      return res.json(history);
     }
   );
 
@@ -1433,7 +1341,6 @@ function wireApp() {
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
   apiRouter.use(`/waves`, waveQuickVoteRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
-  apiRouter.use(`/public/waves`, publicWavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);

@@ -391,12 +391,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
    * again on another chain), in the same statement as the page's place.
    * Without it the column is left as it is, so a save of the wallet
    * bindings never moves it.
+   *
+   * A NULL `last_full_sync_at` (a full sync under way, or one a person
+   * asked for) is set again only by a save with `fullSyncTime` (the end of
+   * a full sync): a run already going, whose state still holds the old
+   * time, doesn't undo a person's NULL.
    */
   async saveState(
     state: MirrorState,
     now: number,
     conn?: Conn,
-    options: { identitiesSyncedAt?: number | null } = {}
+    options: { identitiesSyncedAt?: number | null; fullSyncTime?: boolean } = {}
   ) {
     await this.db.execute(
       `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
@@ -428,7 +433,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
          sync_from_height = values(sync_from_height),
          sync_phase = values(sync_phase),
          sync_after = values(sync_after),
-         last_full_sync_at = values(last_full_sync_at),
+         last_full_sync_at = if(:fullSyncTime = 1 or last_full_sync_at is not null,
+           values(last_full_sync_at), last_full_sync_at),
          updated_at = values(updated_at),
          identities_synced_at = if(:marks, values(identities_synced_at), identities_synced_at)`,
       {
@@ -438,7 +444,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         retry_json: retryJson(state.retry),
         now,
         identitiesSyncedAt: options.identitiesSyncedAt ?? null,
-        marks: options.identitiesSyncedAt === undefined ? 0 : 1
+        marks: options.identitiesSyncedAt === undefined ? 0 : 1,
+        fullSyncTime: options.fullSyncTime ? 1 : 0
       },
       conn ? { wrappedConnection: conn } : undefined
     );
