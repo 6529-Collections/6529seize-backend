@@ -370,8 +370,20 @@ the fields, then `api` and its frontend consumer.
 market data, raw metadata, and extended stats when requested and also uses
 the stats table to apply collection filters. Cards awaiting an extended-data
 refresh return null stats when requested. The API serializes dates as Unix
-milliseconds and Meme references as arrays. The three legacy read routes
-remain available. Deploy `api` before its frontend consumer.
+milliseconds and Meme references as arrays. The former `GET /api/nfts_memelab`
+and `GET /api/memelab_lite` routes are retired. Deploy `api` to roll out the
+retirements.
+
+Clients of the retired `GET /api/lab_extended_data` route can request
+`include_stats=true` on `/api/meme-labs`.
+
+The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
+`GET /api/nfts/gradients` serves the collection and token detail pages with
+per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
+
+The legacy standalone wallet lookup `GET /api/tdh/wallet/{wallet}` is retired.
+`GET /api/tdh/consolidation/{identity}` serves TDH details for both standalone
+wallets and consolidated groups.
 
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
@@ -989,7 +1001,7 @@ the re-keying (as many wallets as the time left allows, at 50 ms each, and
 half the last batch when that one didn't finish, the marks counting the last
 batch only; a failure there is logged,
 and a mirror error stays the run's), then the
-profile site followers (once a first full sync has ended). A gateway node
+profile site followers (once a full sync has ended, and while none runs). A gateway node
 that says it isn't ready is logged and still read (its finalized state); a
 feed page of another chain ends the run without moving on. Another network id
 than the mirror's is a misconfiguration in production: the run stops with an
@@ -1001,11 +1013,20 @@ The mirror keeps `profiles`, `identities`, `address_consolidation_keys`,
 `consolidations` (confirmed pairs), `delegations`, REP and CIC `ratings`,
 `cic_statements` and the `rep`/`cic`/`level_raw` aggregates equal to the
 chain, so the SQL readers keep working. It follows the gateway's change feed;
-a full sync (the first time, every six hours, and when the feed no longer
-holds its height) walks every identity, delegation and pair over several runs,
-and the feed goes first in each of those runs with its share of the time, so
-a full sync never holds the site's changes back (it never moves the feed's
-place back either). Delegations are walked one use case at a time, only the
+a full sync (the first time, after a relaunch, when more than 10,000 keys wait
+to be retried or the feed no longer holds its height, and when a person sets
+`last_full_sync_at` to NULL in `identity_chain_mirror_state`, row `identity`;
+never on a timer, so a restart or a deploy doesn't start one) walks every
+identity, delegation and pair over several runs, and the feed goes first in
+each of those runs with its share of the time, so a full sync never holds the
+site's changes back (it never moves the feed's place back either). Every full
+sync clears `last_full_sync_at` while it runs, as the first one does, so the
+profile site followers and the levels off the chain wait for it to end; a full
+sync under way while `last_full_sync_at` is set (one an earlier version
+started: its six-hourly timer, the retry overflow or a lost feed height)
+stops at the next run, and the feed goes on from its place. A NULL
+`last_full_sync_at` is set again only by the end of a full sync, so a run
+already going doesn't undo a person's NULL. Delegations are walked one use case at a time, only the
 use cases the chain's records take (1 to 17, 997, 998), the wallets of each in
 order, with the use case and the last wallet written saved (a new full sync
 starts from the first); rows of other use cases go at the end. Every chain
@@ -1024,7 +1045,8 @@ ids an identity waiting to be retried could have are left out. A feed page
 writes the identities, rating targets and wallets it touches (a rating touches
 its target, not its rater, and a rater's own records touch nothing; a
 delegation of use case 997 touches its holder identity too, whose `primary`
-it sets; a 997 record that only expires is caught by the next full sync)
+it sets; a 997 record that only expires, with no new record, shows at the
+identity's next change or the next full sync)
 until the run's deadline, for at most 2,000 keys and while its pin is under
 eight minutes old; the keys it doesn't reach go to the retry list, and its
 place moves on. Each key's reads are its own: one that fails is tried again
@@ -1112,18 +1134,19 @@ too, without reading the import's document list as the profile site
 follower does, and gets the SAFETY checks only. While the gateway gives
 no done height (or one that isn't a whole number), no profile document is
 applied: the profile columns and statements stay as they are, and the run
-logs an error and notes it once in `docProblems`. A document held back is
-applied by the identity's next change on the feed or by the next full
-sync, every six hours; a full sync that runs while documents are held
-back still counts as one, so that can take about twelve hours. 6529.io's
-API keeps its stored values as they are; the import's documents are those
+logs an error and notes it once in `docProblems`. A document held back, or
+one not in the gateway's store, is applied by the identity's next change on
+the feed or by the next full sync a person starts; a document whose read
+fails keeps its identity on the retry list, so a later run applies it.
+6529.io's API keeps its stored values as they are; the import's documents are those
 values, so only what SAFETY refuses is left out of them. A document a
 person writes after the import gets the statements' FORMAT checks whole,
 statements they didn't change included, so until values unchanged from
 the import's own document are exempt (#2669), the profile pages the API
 serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
 chain: the site writes each new document from the current one, every
-field kept, and the first full sync after that change restores them. The
+field kept, and a full sync a person starts after that change restores
+them. The
 media host comes from `FILE_SERVER_URL`, which the API and the delegations
 loop read from the same secret; the rebuild check's steps don't get it
 (the prod CDN), and the import's heights and each Profile record are chain
@@ -1395,13 +1418,28 @@ wallet, handle or profile id (a network error, a timeout, `not_held`,
 or 504), the lookup is answered from the `identities` table, the rows it
 reads with the flag off, and the response carries
 `X-6529-Identity-Source: mirror` (exposed to browsers through CORS). This
-holds only while the mirror is fresh: it saved its state
-(`identity_chain_mirror_state`) within the last five minutes, and its tables
-are of the network the lookups' client last read (not compared before that
-client has read a head). Otherwise the lookup answers 503
-(`IDENTITY_READS_UNAVAILABLE`). The save time also moves when only the
-wallet bindings or the rating events follower saves, so a mirror whose
-identity sync fails run after run can still count as fresh. Handle
+holds only while the mirror is fresh: its identity sync saved a page, or
+ended a run caught up with the feed's head, within the last 30 minutes
+(`identities_synced_at` in `identity_chain_mirror_state`, written with each
+page's place), and its tables are of the network the lookups' client last
+read (not compared before that client has read a head). Otherwise the lookup
+answers 503 (`IDENTITY_READS_UNAVAILABLE`). Only the identity sync sets that
+time: a save of the wallet bindings or the rating events follower doesn't,
+a page that fails moves nothing, a run that stops before the head without
+an error (reads behind the feed, a pin refused, a page of another chain) or
+throws after reaching it counts only the pages it saved, and a relaunch
+clears it. A mark says the identity sync is writing, not that its tables
+have caught up: a mirror working through a backlog marks with every page.
+In normal operation the gap between marks is a few minutes. The window
+covers the delegations loop's worst stacked run, about 24 minutes between
+marks on a healthy mirror (a run whose rating events, re-keying and profile
+site followers take the whole Lambda, followed by a TDH resume and a wallet
+bindings backlog): a 503 on a healthy mirror is worse than a read a little
+stale. A fallback whose read of the mirror's tables fails (a database error,
+say) answers the same 503; its WARN names the error's code (or its class),
+never its message, and is counted apart from the stale mirror's. A
+TypeError, ReferenceError or RangeError there is taken as a bug and goes
+through as before. Handle
 availability never falls back: a gateway failure there answers 503. A
 profile document that can't be read (bytes that don't decode, a CID that
 doesn't match) is left out: the identity is answered without it. Any other
@@ -1409,7 +1447,10 @@ failure goes through as before. A login context with a profile is kept in
 memory for a minute on the instance, so a login answered from the mirror's
 tables can be reused for that minute without the header. Each fallback or
 503 logs a WARN, at most one a minute per instance for each lookup kind and
-outcome, with the count since the last.
+outcome, with the count since the last. A profile document a lookup reads
+gets the mirror's SAFETY checks of the avatar and banners (one refused is
+answered as none); its statements, which a lookup doesn't give, aren't read
+or checked.
 The mirror's state row is read only with the flag on or on the fallback
 path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
 instance. With the flag off, the lookups make no gateway call and no
@@ -1422,10 +1463,10 @@ the five call sites notes the lookup's kind (`login`, `by_wallet`,
 gateway call, no database read. A lookup is a would-send when its kind and
 key weren't seen on the instance since the head was last read (the client
 answers a repeat from its cache while its head is fresh), and counts two for
-a placeholder handle (`id-0x...`). As the client, the counter reads the head
-again on the first lookup after the last read's head TTL has run out: one
-more head read, which `would_send` includes, and every key counts again, as
-the pinned height may have moved. Once a minute each instance logs one line, written by
+a placeholder handle (`id-0x...`). Like the client, the counter counts a
+head read on the first lookup after the last head read's TTL has run out,
+which `would_send` includes, and then counts every key again, as the pinned
+height may have moved. Once a minute each instance logs one line, written by
 the first lookup after the minute ends (there are no timers):
 
 ```
@@ -2010,6 +2051,10 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
 
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
+
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group
 eligibility internally. Roll out this route removal by deploying `api`.
@@ -2026,6 +2071,10 @@ Profile REP category details use the paginated
 `GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
 The existing profile NIC-by-rater, Collected, and received REP routes keep
 their manual wiring and are documented in OpenAPI.
+
+`GET /api/ratings/snapshots` is retired. The `overRatesRevocationLoop` publishes
+ratings snapshots to Arweave when enabled. Deploy `api` to roll out the route
+removal.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -2373,6 +2422,34 @@ Important API responsibilities:
   intact. The additive schema must be synchronized by `dbMigrationsLoop`
   before deploying `api`. See the device signing grants section of that
   document.
+- 6529.io's in-process bots (help6529, subs6529, 6529Deployer) sign their
+  drop writes through the same signed path with Ed25519 device keys held in
+  AWS KMS in a separate bots AWS account
+  (`src/api-serverless/src/device-signing/bot-device-kms-keys.ts`, loaded
+  only when configured). When a bot listed in `WAVES_BOT_SIGNER_PROFILE_IDS`
+  writes, the Lambda assumes `WAVES_BOT_SIGNER_ROLE_ARN` there (STS,
+  15-minute sessions named after the function), reads one public signer
+  record per listed bot from SSM Parameter Store under
+  `WAVES_BOT_SIGNER_PARAMETER_PATH` (re-read every 10 minutes, so renewed
+  grants need no deploy), checks each record's wallet-signed grant and that
+  its KMS key (`GetPublicKey`) is the grant's device key, and signs event ids
+  with KMS `Sign` (`ED25519_SHA_512`, `RAW`), verifying each signature
+  locally. Other profiles never call AWS. A write waits at most 3 s for the
+  first read and 3 s for each signing attempt (a write re-signs past a taken
+  sequence number, at most 8 attempts), and a failure is remembered for a
+  minute; a failed refresh keeps the keys read before, which still sign,
+  and any STS, SSM or KMS failure that leaves a write without a usable key
+  or signature happens before the write, which then runs unsigned with a
+  warning. Without the two settings the legacy
+  `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
+  grants with `6529 run waves:bot-device-grant -- --profile-id <id>
+  --kms-device-key <key ARN> --wallet <0x bot wallet> --write-parameter
+  <path ARN>/<id>`: the device's public key comes from KMS, the bot's
+  existing wallet signs the grant in its own wallet app, and the record goes
+  to SSM in the device key's account.
+  Records must hold a bot grant the relays take: v2, scopes `post,react`,
+  origin `6529.io`, no encrypted-messages key. Its log tags, and which of them alarm, are in
+  [Bot signer log tags](bot-signer-log-tags.md).
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while

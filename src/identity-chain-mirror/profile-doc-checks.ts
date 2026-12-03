@@ -68,6 +68,11 @@ import type { ProfileDocStatement } from './profile-doc';
 export interface DocChecks {
   /** Written by the identity import: SAFETY checks only. */
   readonly imported: boolean;
+  /**
+   * False for a reader that doesn't use the statements: none are read,
+   * checked or given back. The other fields get their checks as before.
+   */
+  readonly statements?: boolean;
 }
 
 /** A refusal named in the run's problems: long enough to say why. */

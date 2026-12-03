@@ -19,7 +19,7 @@ jest.mock('@/api/auth/auth', () => ({
 
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { identityFetcher } from './identity.fetcher';
-import profilesRouter from '../profiles/profiles.routes';
+import profilesRouter from '@/api/profiles/profiles.routes';
 
 const WALLET = '0x00000000000000000000000000000000000000e5';
 const PROFILE_ID = '00000000-0000-4000-8000-0000000000e5';

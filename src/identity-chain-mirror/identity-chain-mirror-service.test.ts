@@ -22,6 +22,8 @@ import { IdentityChainLookups } from './identity-chain-lookups';
 import { MembershipChange } from './membership-change';
 import { ProfileSiteFollower } from './profile-site-port';
 import { WalletBindingRow } from './wallet-bindings';
+import { WalletBindingsFollower } from './wallet-bindings-follower';
+import { MIRROR_FRESH_MS } from './chain-identity-reads';
 import {
   addressIdentityId,
   addressIdentityIdsFrom
@@ -423,10 +425,35 @@ class FakeDb {
   async getState() {
     return this.state;
   }
-  async saveState(state: MirrorState) {
+  /** identities_synced_at, and each time it was set. */
+  identitiesSyncedAt: number | null = null;
+  marks: (number | null)[] = [];
+  private mark(at: number | null) {
+    this.identitiesSyncedAt = at;
+    this.marks.push(at);
+  }
+  async markIdentitiesSynced(now: number) {
+    if (this.state) this.mark(now);
+  }
+  async saveState(
+    state: MirrorState,
+    _now?: number,
+    _conn?: unknown,
+    options: { identitiesSyncedAt?: number | null; fullSyncTime?: boolean } = {}
+  ) {
+    // Only a save that passes it writes identities_synced_at.
+    if (options.identitiesSyncedAt !== undefined) {
+      this.mark(options.identitiesSyncedAt);
+    }
+    // A stored NULL end time is set again only by the end of a full sync.
+    const keepsNull =
+      !!this.state &&
+      this.state.last_full_sync_at === null &&
+      !options.fullSyncTime;
     // The rating events follower's columns are its own (saveRatingEventsCursor).
     this.state = {
       ...state,
+      last_full_sync_at: keepsNull ? null : state.last_full_sync_at,
       events_next_height: this.state?.events_next_height ?? null,
       events_rebuild_height: this.state?.events_rebuild_height ?? null,
       events_rebuild_after: this.state?.events_rebuild_after ?? null,
@@ -684,6 +711,11 @@ type FeedPage = Omit<ChainFeedPage, 'nextHeight' | 'atHead'> & {
 };
 
 const NOTHING_TO_RETRY = { principals: [], targets: [], wallets: [] };
+
+/** A person starts a full sync: last_full_sync_at set to NULL. */
+function startFullSyncByHand(db: FakeDb) {
+  db.state = { ...db.state!, last_full_sync_at: null };
+}
 
 afterEach(() => {
   delete process.env[RELAUNCH_ALLOWED_ENV];
@@ -980,6 +1012,7 @@ function world(followers: ProfileSiteFollower[] = []) {
     changes,
     alice,
     bob,
+    now: () => now,
     tick: (ms: number) => {
       now += ms;
     }
@@ -1720,6 +1753,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 101,
       sync_after: null
     };
@@ -3130,6 +3165,162 @@ describe('IdentityChainMirror', () => {
     expect(feedRows(db.ratingEvents)).toEqual([[101, 5, 7, 7]]);
   });
 
+  it('marks a run that reads the feed to its head, with or without rows to write', async () => {
+    const { mirror, db, now, tick } = ratedWorld();
+    expect((await mirror.run({ budgetMs: 60_000 })).error).toBeUndefined();
+    expect(db.identitiesSyncedAt).toBe(now());
+    tick(60_000);
+    // Nothing new on the feed: no row changes, and marked again.
+    const rows = structuredClone(db.rows);
+    expect((await mirror.run({ budgetMs: 60_000 })).error).toBeUndefined();
+    expect(db.rows).toEqual(rows);
+    expect(db.identitiesSyncedAt).toBe(now());
+  });
+
+  it('marks a page saved before an identity step throws, not the step', async () => {
+    const { mirror, db, chain, alice, bob, now, tick } = ratedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 7, ratingSet)
+        ])
+      ]
+    });
+    const failedAt = now();
+    db.fixLevelsOffTheChain = jest.fn(async () => {
+      tick(60_000);
+      throw new Error('levels down');
+    }) as never;
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBe('levels down');
+    expect(db.state?.next_height).toBe(102);
+    expect(db.identitiesSyncedAt).toBe(failedAt);
+  });
+
+  it("doesn't move the mark for a page that fails", async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    // A person starts a full sync. The feed reaches its head first; the full
+    // sync's first page then fails a minute later (the clock moves between
+    // them).
+    startFullSyncByHand(db);
+    tick(60_000);
+    gateway.listIdentities.mockImplementationOnce(async () => {
+      tick(60_000);
+      throw new Error('timeout');
+    });
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBe('timeout');
+    expect(db.state?.sync_after).toBeNull();
+    // The full sync's start doesn't mark, the page failed, and the run
+    // threw after catching up: the earlier mark stands.
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it("doesn't mark a run that reaches the feed's head, then throws", async () => {
+    const { mirror, db, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    db.fixLevelsOffTheChain = jest.fn(async () => {
+      throw new Error('levels down');
+    }) as never;
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBe('levels down');
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it('leaves the mark when the node refuses a page of a full sync', async () => {
+    const gone = new ChainGatewayError('gone', 410, 'height_gone', '/v1');
+    // At the first identities page; later steps after the pages before them
+    // (which mark), a minute in: the delegations' read, the delegations'
+    // pin with the node behind, the pairs' read.
+    const cases = [
+      ['identities', 'IDENTITIES'],
+      ['delegations', 'DELEGATIONS'],
+      ['delegations behind', 'DELEGATIONS'],
+      ['pairs', 'CONSOLIDATIONS']
+    ] as const;
+    for (const [at, phase] of cases) {
+      const { mirror, db, gateway, now, tick } = world();
+      await mirror.run({ budgetMs: 60_000 });
+      const synced = db.identitiesSyncedAt;
+      startFullSyncByHand(db);
+      tick(60_000);
+      let pagesAt = synced;
+      const refuse = () => {
+        pagesAt = now();
+        tick(60_000);
+      };
+      const list = gateway.listIdentities.getMockImplementation()!;
+      const head = gateway.getHead.getMockImplementation()!;
+      if (at === 'identities') {
+        gateway.listIdentities.mockRejectedValueOnce(gone);
+      } else if (at === 'delegations') {
+        gateway.getDelegations.mockImplementationOnce(async () => {
+          refuse();
+          throw gone;
+        });
+      } else if (at === 'delegations behind') {
+        let behind = false;
+        gateway.getHead.mockImplementation((async () => {
+          const answer = await head();
+          if (db.state?.sync_phase !== 'DELEGATIONS') return answer;
+          if (!behind) refuse();
+          behind = true;
+          return { ...answer, finalizedHeight: 0 };
+        }) as never);
+      } else {
+        gateway.listIdentities.mockImplementation((async (opts: never) => {
+          if (db.state?.sync_phase !== 'CONSOLIDATIONS') return list(opts);
+          refuse();
+          throw gone;
+        }) as never);
+      }
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.error).toBeUndefined();
+      expect(db.state?.sync_phase).toBe(phase);
+      expect(db.identitiesSyncedAt).toBe(pagesAt);
+    }
+  });
+
+  it('keeps the mark within MIRROR_FRESH_MS through a full sync over runs longer than that', async () => {
+    const { mirror, db, chain, gateway, now, tick } = world();
+    for (let n = 10; n < 50; n++) {
+      chain.identities.set(PID(n), chainIdentity(PID(n), [W(n)]));
+    }
+    // Each page takes 4.5 minutes, and so does each run's work before the
+    // mirror; each run has twice the window. Holds for a window of 9
+    // minutes or more.
+    const page = 4.5 * 60_000;
+    const list = gateway.listIdentities.getMockImplementation()!;
+    gateway.listIdentities.mockImplementation((async (opts: never) => {
+      tick(page);
+      return await list(opts);
+    }) as never);
+    const took: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      tick(page);
+      const start = now();
+      const report = await mirror.run({ budgetMs: 2 * MIRROR_FRESH_MS });
+      expect(report.error).toBeUndefined();
+      expect(report.mode).toBe('full_sync');
+      took.push(now() - start);
+    }
+    // A mark at the end of each run alone would leave longer gaps.
+    expect(Math.min(...took)).toBeGreaterThan(MIRROR_FRESH_MS);
+    const times = [...(db.marks as number[]), now()];
+    const gaps = times.slice(1).map((it, i) => it - times[i]);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(MIRROR_FRESH_MS);
+    expect(db.state?.sync_phase).toBe('IDENTITIES');
+  });
+
   it("writes no row past the identity sync's place", async () => {
     const { mirror, db, chain, gateway, alice, bob } = ratedWorld();
     await mirror.run({ budgetMs: 60_000 });
@@ -3252,8 +3443,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('starts a full sync when the feed no longer holds its height', async () => {
-    const { mirror, db, gateway } = world();
+    const { mirror, db, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     // Three tries each for the bindings, then for the identities.
     for (let i = 0; i < 6; i++) {
       gateway.getChanges.mockRejectedValueOnce(
@@ -3262,18 +3455,147 @@ describe('IdentityChainMirror', () => {
     }
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.sync_phase).toBe('IDENTITIES');
-    await mirror.run({ budgetMs: 60_000 });
+    // Started by this version: no end time while it runs.
+    expect(db.state?.last_full_sync_at).toBeNull();
+    // A full sync's start is no page, and the feed never reached its head.
+    expect(db.identitiesSyncedAt).toBe(synced);
+    gateway.listIdentities.mockClear();
+    gateway.getDelegations.mockClear();
+    const next = await mirror.run({ budgetMs: 60_000 });
+    // Not stopped: it walked the identities and delegations, then ended.
+    expect(next.mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(gateway.getDelegations).toHaveBeenCalled();
     expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
-  it('runs a full sync again after six hours', async () => {
-    const { mirror, gateway, tick } = world();
+  it("doesn't start a full sync on a timer, nor after a restart", async () => {
+    const { mirror, db, gateway, now, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const ended = db.state?.last_full_sync_at;
+    expect(ended).not.toBeNull();
     gateway.listIdentities.mockClear();
-    tick(6 * 60 * 60 * 1000 + 1);
+    tick(7 * 24 * 60 * 60 * 1000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    // A cold start (a deploy, a recycled Lambda) reads the same state.
+    const restarted = new IdentityChainMirror(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      now,
+      [],
+      [],
+      async () => undefined
+    );
+    tick(7 * 24 * 60 * 60 * 1000);
+    const report = await restarted.run({ budgetMs: 60_000 });
+    expect(report.mode).toBe('feed');
+    expect(gateway.listIdentities).not.toHaveBeenCalled();
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).toBe(ended);
+  });
+
+  it('starts a full sync when a person sets last_full_sync_at to NULL', async () => {
+    const { mirror, db, gateway, now, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const feedAt = db.state!.next_height!;
+    gateway.listIdentities.mockClear();
+    startFullSyncByHand(db);
+    tick(60_000);
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.mode).toBe('full_sync');
     expect(gateway.listIdentities).toHaveBeenCalled();
+    // It ran to its end; the feed's place never went back.
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).toBe(now());
+    expect(Number(db.state?.next_height)).toBeGreaterThanOrEqual(feedAt);
+  });
+
+  it("keeps a person's NULL that lands while a run is going", async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const getHead = gateway.getHead.getMockImplementation()!;
+    let set = false;
+    gateway.getHead.mockImplementation((async () => {
+      // The run has read the state; then a person sets the column.
+      if (!set) {
+        set = true;
+        startFullSyncByHand(db);
+      }
+      return await getHead();
+    }) as never);
+    tick(60_000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    expect(db.state?.last_full_sync_at).toBeNull();
+    gateway.getHead.mockImplementation(getHead as never);
+    gateway.listIdentities.mockClear();
+    tick(60_000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
+  });
+
+  it.each([
+    ['IDENTITIES', { sync_after: PID(1) }],
+    ['DELEGATIONS', { sync_use_case: 2, sync_wallet_after: W(1) }],
+    ['CONSOLIDATIONS', {}]
+  ] as const)(
+    'stops a full sync the six-hourly timer started, in %s, and goes on with the feed',
+    async (phase, cursor) => {
+      const { mirror, db, gateway, tick } = world();
+      await mirror.run({ budgetMs: 60_000 });
+      const ended = db.state!.last_full_sync_at;
+      const feedAt = db.state!.next_height!;
+      // As an earlier version left it: a repeat under way, its end time set.
+      db.state = {
+        ...db.state!,
+        sync_from_height: feedAt - 1,
+        sync_phase: phase,
+        sync_after: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        ...cursor
+      };
+      gateway.listIdentities.mockClear();
+      gateway.getDelegations.mockClear();
+      tick(60_000);
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.mode).toBe('feed');
+      expect(report.error).toBeUndefined();
+      expect(db.state).toMatchObject({
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        last_full_sync_at: ended
+      });
+      expect(Number(db.state?.next_height)).toBeGreaterThanOrEqual(feedAt);
+      expect(gateway.listIdentities).not.toHaveBeenCalled();
+      expect(gateway.getDelegations).not.toHaveBeenCalled();
+      // And it stays stopped.
+      expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    }
+  );
+
+  it('goes on with a full sync a person started while one was under way', async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const feedAt = db.state!.next_height!;
+    db.state = {
+      ...db.state!,
+      sync_from_height: feedAt - 1,
+      sync_phase: 'IDENTITIES',
+      sync_after: null,
+      last_full_sync_at: null
+    };
+    gateway.listIdentities.mockClear();
+    tick(60_000);
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   const bind = (wallet: string, principal: string | null) => ({
@@ -3293,6 +3615,90 @@ describe('IdentityChainMirror', () => {
     root: '0x',
     time: 0,
     records
+  });
+
+  it('never marks it from the wallet bindings or the rating events follower', async () => {
+    const { mirror, db, chain, gateway, alice, bob, now, tick } = ratedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          bind(C, alice.principalId),
+          ratingRecord(bob.principalId, alice.principalId, 7, ratingSet)
+        ])
+      ]
+    });
+    // As if the identity sync had read the page: the followers go up to it.
+    db.state = { ...db.state!, next_height: 102 };
+    const report = {
+      walletBindings: 0,
+      bindingProblems: [] as string[],
+      ratingEvents: 0,
+      ratingEventProblems: [] as string[],
+      ratingEventProblemsLeftOut: 0,
+      ratingRecordsWithoutWriter: 0,
+      eventsNextHeight: null as number | null
+    };
+    const deadline = now() + 60_000;
+    await new WalletBindingsFollower(gateway as never, db as never, now).follow(
+      db.state,
+      50,
+      deadline,
+      report
+    );
+    const ids = new ProfileIds(gateway as never, db as never, now);
+    ids.setImportHeights(50, 60);
+    await new RatingEventsFollower(
+      gateway as never,
+      db as never,
+      ids,
+      now
+    ).follow(50, 60, deadline, report);
+    expect(db.state?.bindings_next_height).toBe(102);
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it("doesn't mark the chain's first note, the placeholder listing or a run that skips", async () => {
+    const { mirror, db, chain, gateway, now, tick } = world();
+    chain.network = '0xaa';
+    chain.importCompleted = false;
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.skipped).toBe('import_not_complete');
+    expect(db.state?.chain_id).toBe('0xaa');
+    chain.importCompleted = true;
+    // The placeholders are listed before the bindings, which take a second.
+    const listed = now();
+    const list = gateway.listMembershipWallets.getMockImplementation()!;
+    gateway.listMembershipWallets.mockImplementation((async (opts: never) => {
+      tick(1_000);
+      return await list(opts);
+    }) as never);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.placeholders_at).toBe(listed);
+    expect(db.marks.length).toBeGreaterThan(0);
+    expect(Math.min(...(db.marks as number[]))).toBeGreaterThan(listed);
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    chain.importCompleted = false;
+    const waiting = await mirror.run({ budgetMs: 60_000 });
+    expect(waiting.skipped).toBe('import_not_complete');
+    chain.importCompleted = true;
+    gateway.getHead.mockImplementationOnce(async () => ({
+      headHeight: 102,
+      finalizedHeight: 100,
+      finalizedTime: 0,
+      pinnable: null,
+      network: '0xbb'
+    }));
+    const unsettled = await mirror.run({ budgetMs: 60_000 });
+    expect(unsettled.skipped).toBe('network_unsettled');
+    expect(db.identitiesSyncedAt).toBe(synced);
   });
 
   it('lists the wallet bindings, bound since the list, without a feed to replay', async () => {
@@ -3464,6 +3870,7 @@ describe('IdentityChainMirror', () => {
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.chain_id).toBe(chain.network);
     expect(db.state?.next_height).toBe(101);
+    expect(db.identitiesSyncedAt).not.toBeNull();
     // A relaunch: another network. Bindings and identity tables start again.
     db.mapping.set(PID(98), { profile: 'made-on-old-chain', origin: 'NEW' });
     stale();
@@ -3475,6 +3882,8 @@ describe('IdentityChainMirror', () => {
     const during = await mirror.run({ budgetMs: 60_000 });
     expect(during.skipped).toBe('import_not_complete');
     expect(db.state?.chain_id).toBe(chain.network);
+    // Not fresh: the identity tables are the old chain's.
+    expect(db.identitiesSyncedAt).toBeNull();
     expect(db.state?.next_height).toBeNull();
     expect(db.state?.bindings_next_height).toBeNull();
     expect(db.bindings.has(W(9))).toBe(false);
@@ -3626,8 +4035,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('waits for the next run when the reads lag behind the feed', async () => {
-    const { mirror, db, chain } = world();
+    const { mirror, db, chain, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 105,
@@ -3638,6 +4049,8 @@ describe('IdentityChainMirror', () => {
     chain.headHeldAt = 100;
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(101);
+    // Stopped before the head without an error: no mark.
+    expect(db.identitiesSyncedAt).toBe(synced);
     chain.headHeldAt = null;
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(106);
@@ -3926,7 +4339,7 @@ describe('IdentityChainMirror', () => {
   });
 
   it('tries again next run what a feed page could not write', async () => {
-    const { mirror, db, chain, alice } = world();
+    const { mirror, db, chain, alice, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
     jest.spyOn(db, 'applyIdentityPlan').mockImplementationOnce(async () => {
       throw new Error('deadlock');
@@ -3954,7 +4367,15 @@ describe('IdentityChainMirror', () => {
     expect(db.state?.next_height).toBe(102);
     expect(db.state?.retry.principals).toEqual([alice.principalId]);
     expect(first.retryLeft).toBe(1);
+    // The next run retries the identity, then finds the reads behind the
+    // feed: a retry batch is no page, so nothing marks.
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    chain.feed.push({ from: 102, through: 105, next: 106, blocks: [] });
+    chain.headHeldAt = 101;
     const second = await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(102);
+    expect(db.identitiesSyncedAt).toBe(synced);
     expect(second.failed).toEqual([]);
     expect(second.retryLeft).toBe(0);
     expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
@@ -4002,6 +4423,11 @@ describe('IdentityChainMirror', () => {
     expect(gateway.getIdentityByPrincipal).not.toHaveBeenCalled();
     expect(db.state?.sync_phase).toBe('IDENTITIES');
     expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+    // It isn't taken for one the old timer started: the next run ends it.
+    expect(db.state?.last_full_sync_at).toBeNull();
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('full_sync');
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   it('reads a feed page at one height at or past it, also when the head goes back', async () => {
@@ -4041,8 +4467,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('stops without moving on when a pinned read is refused, and fails nothing', async () => {
-    const { mirror, db, chain, alice, bob, gateway } = world();
+    const { mirror, db, chain, alice, bob, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 101,
@@ -4087,6 +4515,8 @@ describe('IdentityChainMirror', () => {
       expect(report.failed).toEqual([]);
       expect(db.state?.next_height).toBe(101);
       expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+      // Stopped before the head without an error: no mark.
+      expect(db.identitiesSyncedAt).toBe(synced);
     }
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.next_height).toBe(102);
@@ -4213,6 +4643,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -4245,6 +4677,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -4351,6 +4785,42 @@ describe('IdentityChainMirror', () => {
       tdh: String(raw),
       tdhDay
     }
+  });
+
+  it("doesn't mark a TDH day's note or a level sweep's pages", async () => {
+    const { mirror, db, chain, gateway, alice, bob, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    // The reads stay behind the feed, so no run reaches its head.
+    chain.feed.push({
+      from: 101,
+      through: 105,
+      next: 106,
+      blocks: [block(104, [])]
+    });
+    chain.headHeldAt = 100;
+    chain.identities.set(alice.principalId, leveled(alice, 2000, 26));
+    chain.identities.set(bob.principalId, leveled(bob, 700, 26));
+    db.state = {
+      ...db.state!,
+      retry: { principals: [], targets: [alice.principalId], wallets: [] }
+    };
+    // One ranking row a page: the sweep saves a page with a next one too.
+    const rank = gateway.getLevelRanking.getMockImplementation()!;
+    gateway.getLevelRanking.mockImplementation(
+      async (opts) => await rank({ ...opts, limit: 1 })
+    );
+    const noted = await mirror.run({ budgetMs: 60_000 });
+    expect(noted.levelSweepDay).toBe(26);
+    expect(db.state?.levels_tdh_day).toBe(26);
+    const swept = await mirror.run({ budgetMs: 60_000 });
+    expect(swept.levelSweepDay).toBeNull();
+    expect(gateway.getLevelRanking).toHaveBeenCalledWith(
+      expect.objectContaining({ after: alice.principalId })
+    );
+    expect(db.state?.next_height).toBe(101);
+    expect(db.identitiesSyncedAt).toBe(synced);
   });
 
   it('sweeps the levels after a TDH day, writing only level_raw of mapped identities', async () => {
@@ -4494,8 +4964,10 @@ describe('IdentityChainMirror', () => {
   });
 
   it('ends the run without moving on at a feed page of another chain', async () => {
-    const { mirror, db, chain, gateway } = world();
+    const { mirror, db, chain, gateway, tick } = world();
     await mirror.run({ budgetMs: 60_000 });
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
     chain.feed.push({
       from: 101,
       through: 101,
@@ -4519,6 +4991,112 @@ describe('IdentityChainMirror', () => {
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.error).toBeUndefined();
     expect(db.state?.next_height).toBe(101);
+    // Stopped before the head without an error: no mark.
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it("doesn't mark a run held at a block whose rest the gateway can't give yet", async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(101);
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    // The identity sync's page from 101 ends inside block 101, and the rest
+    // of it (from 101:1) isn't there yet: no block is read whole, and the
+    // block is read again from 101 next run.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        if (!opts?.families && String(from) === '101') {
+          return {
+            from,
+            through: 101,
+            next: '101:1',
+            nextHeight: 101,
+            atHead: false,
+            blocks: [{ ...block(101, []), complete: false, recordsFrom: 0 }]
+          };
+        }
+        if (!opts?.families && String(from) === '101:1') {
+          return {
+            from,
+            through: 100,
+            blocks: [],
+            next: from,
+            nextHeight: 101,
+            atHead: true
+          };
+        }
+        return await changesOf(from, opts);
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBeUndefined();
+    expect(gateway.getChanges).toHaveBeenCalledWith('101:1', expect.anything());
+    expect(db.state?.next_height).toBe(101);
+    // Held, not caught up: no mark.
+    expect(caughtUp).not.toHaveBeenCalled();
+    expect(db.identitiesSyncedAt).toBe(synced);
+  });
+
+  it("doesn't mark a run whose feed head is read from another chain", async () => {
+    const { mirror, db, chain, gateway, tick } = world();
+    chain.network = '0xmain';
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.chain_id).toBe('0xmain');
+    const synced = db.identitiesSyncedAt;
+    tick(60_000);
+    // The head is still the mirror's chain, but the identity sync's read of
+    // the feed at its head comes from another.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        const page = await changesOf(from, opts);
+        return opts?.families ? page : { ...page, network: '0xother' };
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.error).toBeUndefined();
+    expect(caughtUp).not.toHaveBeenCalled();
+    expect(db.identitiesSyncedAt).toBe(synced);
+    // From the mirror's own chain again: caught up, marked.
+    gateway.getChanges.mockImplementation(changesOf);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(caughtUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks by page only in a run that runs out of time before the head', async () => {
+    const { mirror, db, chain, gateway, now, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    for (const height of [101, 102, 103]) {
+      chain.feed.push({
+        from: height,
+        through: height,
+        next: height + 1,
+        blocks: [block(height, [])]
+      });
+    }
+    // Each read of the identity sync's feed takes half a minute.
+    const changesOf = gateway.getChanges.getMockImplementation()!;
+    gateway.getChanges.mockImplementation(
+      async (from: number | string, opts?: { families?: string[] }) => {
+        if (!opts?.families) tick(30_000);
+        return await changesOf(from, opts);
+      }
+    );
+    const caughtUp = jest.spyOn(db, 'markIdentitiesSynced');
+    const pages = db.marks.length;
+    const start = now();
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.next_height).toBe(103);
+    expect(db.marks.slice(pages)).toEqual([start + 30_000, start + 60_000]);
+    expect(caughtUp).not.toHaveBeenCalled();
+    // The next run reads the last page and finds the head.
+    await mirror.run({ budgetMs: 120_000 });
+    expect(db.state?.next_height).toBe(104);
+    expect(caughtUp).toHaveBeenCalledTimes(1);
   });
 
   it('writes a big feed page in part, leaving the rest to retry, and moves on', async () => {
@@ -4602,6 +5180,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: null
     };
@@ -4763,6 +5343,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: 5,
       sync_wallet_after: W(1)
@@ -4785,6 +5367,65 @@ describe('IdentityChainMirror', () => {
       .filter((it) => it !== undefined);
     expect(asked[0]).toBe(1);
     expect(asked).toEqual(CHAIN_DELEGATION_USE_CASES);
+  });
+
+  it('applies a document whose read failed at the next run, not the next change', async () => {
+    const { mirror, db, chain, alice, gateway, tick } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    gateway.getProfileDoc.mockRejectedValueOnce(new Error('timeout'));
+    gateway.getProfileDoc.mockResolvedValue(
+      Buffer.from(
+        JSON.stringify({ fields: { website: 'https://example.com' } })
+      ) as never
+    );
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.docProblems).toEqual([expect.stringContaining('timeout')]);
+    expect(db.profiles.get(ALICE_PROFILE)?.website ?? null).toBeNull();
+    expect(db.state?.retry.principals).toEqual([
+      alice.principalId.toLowerCase()
+    ]);
+    tick(60_000);
+    const second = await mirror.run({ budgetMs: 60_000 });
+    expect(second.failed).toEqual([]);
+    expect(db.profiles.get(ALICE_PROFILE)?.website).toBe('https://example.com');
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+  });
+
+  it.each([
+    [
+      'bytes that do not decode',
+      (gateway: ReturnType<typeof world>['gateway']) =>
+        gateway.getProfileDoc.mockResolvedValue(
+          Buffer.from('not a profile document') as never
+        )
+    ],
+    [
+      'a CID the gateway refuses as a bad request',
+      (gateway: ReturnType<typeof world>['gateway']) =>
+        gateway.getProfileDoc.mockRejectedValue(
+          new ChainGatewayError('Not a CID', null, 'bad_request', '')
+        )
+    ]
+  ])("doesn't keep trying a document with %s", async (_case, docIs) => {
+    const { mirror, db, chain, alice, gateway, tick } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    docIs(gateway);
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.docProblems).toEqual([
+      expect.stringContaining(alice.principalId)
+    ]);
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
   });
 
   it("writes an identity whose document has values 6529.io can't hold, naming them", async () => {
@@ -5102,6 +5743,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'IDENTITIES',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_after: null
     };
@@ -5212,6 +5855,8 @@ describe('IdentityChainMirror', () => {
     db.state = {
       ...db.state!,
       sync_phase: 'DELEGATIONS',
+      // Started by this version: no end time while it runs.
+      last_full_sync_at: null,
       sync_from_height: 100,
       sync_use_case: 2,
       sync_wallet_after: null
@@ -5676,7 +6321,8 @@ describe('IdentityChainMirror', () => {
       ...db.state!,
       retry: { principals: [PID(77)], targets: [], wallets: [] }
     };
-    tick(6 * 60 * 60 * 1000 + 1);
+    startFullSyncByHand(db);
+    tick(60_000);
     const report = await mirror.run({ budgetMs: 60_000 });
     expect(report.mode).toBe('full_sync');
     expect(gateway.getIdentityByPrincipal).not.toHaveBeenCalledWith(PID(77));

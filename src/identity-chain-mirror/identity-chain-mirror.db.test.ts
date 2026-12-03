@@ -131,6 +131,7 @@ describeWithSeed(
   () => {
     it('keeps the mirror state and the principal mapping', async () => {
       expect(await db.getState()).toBeNull();
+      await db.markIdentitiesSynced(3);
       expect(await db.mirrorChainState()).toBeNull();
       const saved = {
         next_height: 101,
@@ -164,19 +165,65 @@ describeWithSeed(
       expect(await db.mirrorChainState()).toEqual({
         chainId: null,
         placeholdersAt: null,
-        updatedAt: 9
+        identitiesSyncedAt: null
       });
       await db.saveState(
         { ...saved, chain_id: 'chain', placeholders_at: 7 },
         10
       );
-      // The chain, the placeholders' listing and the last save alone,
-      // without the rest.
+      await db.markIdentitiesSynced(11);
+      // The wallet bindings' save and the rating events follower's leave
+      // the identity sync's time alone.
+      await db.saveState(
+        { ...saved, chain_id: 'chain', placeholders_at: 7 },
+        12
+      );
+      await db.saveRatingEventsCursor(
+        {
+          next: 8,
+          rebuildHeight: null,
+          rebuildAfter: null,
+          goneAt: null,
+          stuckRuns: 0
+        },
+        13
+      );
+      // The chain, the placeholders' listing and the identity sync's time
+      // alone, without the rest.
       expect(await db.mirrorChainState()).toEqual({
         chainId: 'chain',
         placeholdersAt: 7,
-        updatedAt: 10
+        identitiesSyncedAt: 11
       });
+      // An identity sync page writes it with its place; a page rolled back
+      // writes neither; a relaunch clears it; a first save can write it.
+      const page = (next: number) => ({
+        ...saved,
+        chain_id: 'chain',
+        placeholders_at: 7,
+        next_height: next
+      });
+      const syncedAt = async () =>
+        (await db.mirrorChainState())?.identitiesSyncedAt;
+      await db.saveState(page(102), 14, undefined, { identitiesSyncedAt: 14 });
+      expect(await syncedAt()).toBe(14);
+      await expect(
+        inTx(async (conn) => {
+          await db.saveState(page(103), 15, conn, { identitiesSyncedAt: 15 });
+          throw new Error('rolled back');
+        })
+      ).rejects.toThrow('rolled back');
+      expect((await db.getState())?.next_height).toBe(102);
+      expect(await syncedAt()).toBe(14);
+      await db.saveState(page(102), 16, undefined, {
+        identitiesSyncedAt: null
+      });
+      expect(await syncedAt()).toBeNull();
+      await sqlExecutor.execute(
+        `delete from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}`
+      );
+      await db.saveState(page(102), 17, undefined, { identitiesSyncedAt: 17 });
+      expect(await syncedAt()).toBe(17);
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       expect(await db.profileIdOfPrincipal(P)).toBe(ALICE);
       // Asked of the writer, as the reads ask right after a choice.
@@ -186,7 +233,57 @@ describeWithSeed(
         })
       ).toBe(ALICE);
       expect(await db.principalOfProfile(ALICE)).toBe(P);
+      expect(
+        await db.principalOfProfile(ALICE, undefined, {
+          forcePool: DbPoolName.WRITE
+        })
+      ).toBe(P);
       expect(await db.principalsOfWallets([B])).toEqual([P]);
+    });
+
+    it('sets a NULL last_full_sync_at again only at the end of a full sync', async () => {
+      const state = {
+        next_height: 101,
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        last_full_sync_at: 5 as number | null,
+        bindings_next_height: null,
+        chain_id: null,
+        placeholders_at: null,
+        bindings_exact: false,
+        levels_tdh_day: null,
+        level_sweep_day: null,
+        level_sweep_after: null,
+        levels_day_height: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        pin_floor: null,
+        off_chain_after: null,
+        events_next_height: null,
+        events_rebuild_height: null,
+        events_rebuild_after: null,
+        events_gone_at: null,
+        events_stuck_runs: 0,
+        retry: NO_RETRY
+      };
+      const endTime = async () => (await db.getState())?.last_full_sync_at;
+      await db.saveState(state, 9);
+      expect(await endTime()).toBe(5);
+      // A time saved over with NULL becomes NULL (a full sync starts).
+      await db.saveState({ ...state, last_full_sync_at: null }, 10);
+      expect(await endTime()).toBeNull();
+      // A run whose state still holds a time doesn't set a NULL row again.
+      await db.saveState(state, 11);
+      expect(await endTime()).toBeNull();
+      // The save that ends a full sync does.
+      await db.saveState({ ...state, last_full_sync_at: 12 }, 12, undefined, {
+        fullSyncTime: true
+      });
+      expect(await endTime()).toBe(12);
+      // Over a time, any save writes as before.
+      await db.saveState({ ...state, last_full_sync_at: 13 }, 13);
+      expect(await endTime()).toBe(13);
     });
 
     it('keeps a walk cursor as wide as a consolidation key', async () => {

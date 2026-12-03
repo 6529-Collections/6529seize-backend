@@ -116,7 +116,8 @@ export const WAVE_LOG_QUERY_BUDGET_MS = 5000;
 const PAL_TARGET_TYPE_CREATED_AT_INDEX = 'idx_pal_target_type_created_at';
 
 const RECENT_DROP_SEARCH_WINDOW_DAYS = 2;
-const RECENT_DROP_SEARCH_BUDGET_MS = 1500;
+const RECENT_DROP_SEARCH_BUDGET_MS = 2200;
+const DROP_SEARCH_WAVE_DATE_INDEX = 'idx_drop_wave_created_at';
 const DROP_SEARCH_PREFIX_MATCH_SQL =
   'MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0';
 const DROP_SEARCH_PHRASE_MATCH_SQL = String.raw`LOWER(p.content) LIKE LOWER(CONCAT('%', :likeTerm, '%')) ESCAPE '\\'`;
@@ -3699,23 +3700,27 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       : DROPS_TABLE;
     try {
       ctx.timer?.start(timerKey);
-      // The base tables keep the date and part lookups indexed. Compute the
-      // competition projection only for the selected page, in the caller's format.
+      // The covering index includes the InnoDB primary key (serial_no).
+      // A separate skip scan seeks to the date cutoff for each wave prefix.
       // CASE keeps MATCH as a predicate on the parts read by primary key.
       const recentPage = await withoutLegacyCompetitionGetFacade(() =>
         this.db.execute<DropEntity>(
           `SELECT /*+ MAX_EXECUTION_TIME(${RECENT_DROP_SEARCH_BUDGET_MS}) */ projected.*
           FROM (
-            SELECT DISTINCT d.id, d.created_at
+            SELECT /*+ NO_MERGE(recent_drops) */ DISTINCT d.id, d.created_at
             FROM (
+              SELECT /*+ SKIP_SCAN(candidate ${DROP_SEARCH_WAVE_DATE_INDEX}) */
+                candidate.serial_no, candidate.wave_id
+              FROM ${DROPS_TABLE} candidate FORCE INDEX (${DROP_SEARCH_WAVE_DATE_INDEX})
+              WHERE candidate.created_at >= :recentSince
+            ) recent_drops
+            STRAIGHT_JOIN (
               SELECT DISTINCT w.id
               FROM ${WAVES_TABLE} w
               WHERE w.is_direct_message = FALSE
                 AND ${waveReadAccessSql('w', false)}
-            ) readable_waves
-            STRAIGHT_JOIN ${DROPS_TABLE} d FORCE INDEX (idx_drop_wave_created_at)
-              ON d.wave_id = readable_waves.id
-             AND d.created_at >= :recentSince
+            ) readable_waves ON readable_waves.id = recent_drops.wave_id
+            STRAIGHT_JOIN ${DROPS_TABLE} d ON d.serial_no = recent_drops.serial_no
             STRAIGHT_JOIN ${DROPS_PARTS_TABLE} p
               FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)
               ON p.drop_id = d.id
