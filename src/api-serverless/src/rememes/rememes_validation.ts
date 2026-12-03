@@ -13,6 +13,10 @@ import {
   verifyStructuredWalletSignature
 } from '@/api/wallet-signatures/structured-wallet-signatures';
 import {
+  recordWriteSignatureFormat,
+  WriteSignatureCheck
+} from '@/api/wallet-signatures/write-signature-format-metrics';
+import {
   canonicalTokenId,
   ETH_ADDRESS_PATTERN,
   TOKEN_ID_PATTERN
@@ -93,13 +97,14 @@ async function validateRememeAddBody(
   if (value.rememe.token_ids.length === 0) {
     return { valid: false, error: 'token_ids must be an array of strings' };
   }
-  const signatureValidation = await validateSignature(
+  const signatureCheck = await validateSignature(
     value.address,
     value.signature,
     value.rememe,
     value.signature_message ?? null
   );
-  if (!signatureValidation) {
+  recordWriteSignatureFormat({ surface: 'rememe', ...signatureCheck });
+  if (!signatureCheck.valid) {
     return { valid: false, error: 'Invalid signature' };
   }
   // Provider lookups start only after the signature check, and the
@@ -340,12 +345,16 @@ async function markExistingRememes(
   );
 }
 
+/**
+ * Checks the rememe signature and reports the branch taken. Rememes have no
+ * Memes-submission form: any `signature_message` is checked as structured.
+ */
 async function validateSignature(
   address: string,
   signature: string,
   rememe: unknown,
   signatureMessage: string | null
-): Promise<boolean> {
+): Promise<WriteSignatureCheck> {
   if (signatureMessage) {
     const signingAddress = await verifyStructuredWalletSignature({
       message: signatureMessage,
@@ -356,11 +365,11 @@ async function validateSignature(
       expectedKind: 'action',
       expectedPayloadHash: hashStructuredWalletSignaturePayload(rememe)
     });
-    return signingAddress !== null;
+    return { format: 'structured', valid: signingAddress !== null };
   }
 
   if (isStructuredSignaturesRequired()) {
-    return false;
+    return { format: 'legacy_text', valid: false };
   }
 
   try {
@@ -368,9 +377,12 @@ async function validateSignature(
       hashMessage(JSON.stringify(rememe)),
       signature
     );
-    return equalIgnoreCase(address, verifySigner);
+    return {
+      format: 'legacy_text',
+      valid: equalIgnoreCase(address, verifySigner)
+    };
   } catch (e) {
-    return false;
+    return { format: 'legacy_text', valid: false };
   }
 }
 

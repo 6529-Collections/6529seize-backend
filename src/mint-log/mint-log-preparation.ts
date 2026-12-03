@@ -31,6 +31,7 @@ export async function loggedPreparationWrite<T>(args: {
   readonly write: (ctx: RequestContext) => Promise<T>;
   readonly ctx?: RequestContext;
   readonly start?: PreparationStart;
+  readonly allowPending?: boolean;
   readonly recorder?: MintLogRecorder;
 }): Promise<T> {
   const recorder = args.recorder ?? mintLogRecorder;
@@ -42,7 +43,7 @@ export async function loggedPreparationWrite<T>(args: {
         (_, txCtx) =>
           recorder.writeWithin(args.spec, connection, () => args.write(txCtx)),
         { ...args.ctx, connection },
-        false,
+        args.allowPending ?? false,
         false,
         args.start
       ),

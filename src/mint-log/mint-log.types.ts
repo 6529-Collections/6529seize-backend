@@ -206,7 +206,7 @@ export const MINT_KIND_PARTS: Readonly<
 > = {
   'mint.genesis': MINT_PARTS,
   'claim.built': ['claim', 'card_mapping', 'distribution'],
-  'claim.edit': ['claim', 'distribution'],
+  'claim.edit': ['claim', 'distribution', 'normalized'],
   'claim.media-request': [],
   'claim.media': ['claim'],
   'claim.action': ['claim_actions'],

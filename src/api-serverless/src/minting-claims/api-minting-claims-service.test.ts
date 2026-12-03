@@ -16,6 +16,7 @@ import {
   updateMintingClaimIfEditable
 } from '@/api/minting-claims/api.minting-claims.db';
 import { upsertAutomaticAirdropsForPhase } from '@/api/distributions/api.distributions.service';
+import { refreshNormalizedAirdrops } from '@/api/distributions/normalized-airdrops';
 import { MEMES_CONTRACT } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
@@ -40,6 +41,11 @@ jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
 
 jest.mock('@/api/distributions/api.distributions.service', () => ({
   upsertAutomaticAirdropsForPhase: jest.fn()
+}));
+
+jest.mock('@/api/distributions/normalized-airdrops', () => ({
+  ...jest.requireActual('@/api/distributions/normalized-airdrops'),
+  refreshNormalizedAirdrops: jest.fn()
 }));
 
 jest.mock('@/sql-executor', () => ({
@@ -474,7 +480,8 @@ describe('patchMintingClaim', () => {
           animation_location: null,
           metadata_location: null
         }),
-        existing.attributes
+        existing.attributes,
+        undefined
       );
       expect(context).not.toHaveBeenCalled();
       context.mockResolvedValue(null);
@@ -528,6 +535,7 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       { edition_size: 500 },
+      undefined,
       undefined
     );
     expect(upsertAutomaticAirdropsForPhaseMock).toHaveBeenCalledWith(
@@ -542,6 +550,12 @@ describe('patchMintingClaim', () => {
       ],
       undefined,
       false
+    );
+    expect(refreshNormalizedAirdrops).toHaveBeenCalledWith(
+      MEMES_CONTRACT,
+      existing.claim_id,
+      ['0xc6400a5584db71e41b0e5dfbdc769b54b91256cd'],
+      {}
     );
     expect(result).toEqual(updated);
   });
@@ -583,7 +597,8 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       expect.any(Object),
-      existing.attributes
+      existing.attributes,
+      undefined
     );
   });
 
@@ -677,7 +692,8 @@ describe('patchMintingClaim', () => {
       existing.contract,
       existing.claim_id,
       expect.objectContaining({ metadata_location: null }),
-      existing.attributes
+      existing.attributes,
+      undefined
     );
   });
 });
