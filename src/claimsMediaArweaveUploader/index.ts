@@ -32,6 +32,10 @@ import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 const logger = Logger.get('CLAIMS_MEDIA_ARWEAVE_UPLOADER');
 const ALERT_TITLE = 'Claims Media Arweave Uploader';
 const HANDOFF_RESERVE_MS = 60000;
+// Temporary staging-only small-video test. Revert after claim 490 is restored.
+const STAGING_490_SMALL_VIDEO_RECOVERY_TEST =
+  process.env.AWS_REGION === 'eu-west-1' &&
+  process.env.SENTRY_ENVIRONMENT === 'claimsMediaArweaveUploader_staging';
 
 export class ClaimUploadRetryError extends Error {
   constructor(
@@ -218,8 +222,33 @@ export async function processMintingClaimUpload(
         await claimsMediaUploadLeaseDb.loadState(lease),
         claimUploadInputHash(claim)
       ),
-      (state) =>
-        claimsMediaUploadLeaseDb.update(lease, { media_upload_state: state }),
+      async (state) => {
+        await claimsMediaUploadLeaseDb.update(lease, {
+          media_upload_state: state
+        });
+        if (
+          STAGING_490_SMALL_VIDEO_RECOVERY_TEST &&
+          contract.toLowerCase() ===
+            '0x33fd426905f149f8376e227d0c9d3340aad17af1' &&
+          claimId === 490 &&
+          claim.name === 'ARWEAVE SMALL VIDEO RECOVERY TEST 2026-12-03' &&
+          state.attempts === 1 &&
+          state.failures === 0 &&
+          state.attemptActive &&
+          state.files.animation?.sha256 ===
+            '5e70b96ad27dc8581424be7069ee9de8da9388b716e6fe213d88385f19baf80a' &&
+          state.files.animation.upload?.chunkIndex === 1
+        ) {
+          logger.warn('STAGING_SMALL_VIDEO_RECOVERY_TEST_490_AFTER_CHUNK_1', {
+            claimId,
+            transactionId: state.files.animation.upload.transaction.id,
+            chunkIndex: 1
+          });
+          throw new Error(
+            'STAGING_SMALL_VIDEO_RECOVERY_TEST_490_AFTER_CHUNK_1'
+          );
+        }
+      },
       controller.signal
     );
     await recovery.begin();
