@@ -439,15 +439,21 @@ class FakeDb {
     state: MirrorState,
     _now?: number,
     _conn?: unknown,
-    options: { identitiesSyncedAt?: number | null } = {}
+    options: { identitiesSyncedAt?: number | null; fullSyncTime?: boolean } = {}
   ) {
     // Only a save that passes it writes identities_synced_at.
     if (options.identitiesSyncedAt !== undefined) {
       this.mark(options.identitiesSyncedAt);
     }
+    // A stored NULL end time is set again only by the end of a full sync.
+    const keepsNull =
+      !!this.state &&
+      this.state.last_full_sync_at === null &&
+      !options.fullSyncTime;
     // The rating events follower's columns are its own (saveRatingEventsCursor).
     this.state = {
       ...state,
+      last_full_sync_at: keepsNull ? null : state.last_full_sync_at,
       events_next_height: this.state?.events_next_height ?? null,
       events_rebuild_height: this.state?.events_rebuild_height ?? null,
       events_rebuild_after: this.state?.events_rebuild_after ?? null,
@@ -3449,10 +3455,19 @@ describe('IdentityChainMirror', () => {
     }
     await mirror.run({ budgetMs: 60_000 });
     expect(db.state?.sync_phase).toBe('IDENTITIES');
+    // Started by this version: no end time while it runs.
+    expect(db.state?.last_full_sync_at).toBeNull();
     // A full sync's start is no page, and the feed never reached its head.
     expect(db.identitiesSyncedAt).toBe(synced);
-    await mirror.run({ budgetMs: 60_000 });
+    gateway.listIdentities.mockClear();
+    gateway.getDelegations.mockClear();
+    const next = await mirror.run({ budgetMs: 60_000 });
+    // Not stopped: it walked the identities and delegations, then ended.
+    expect(next.mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(gateway.getDelegations).toHaveBeenCalled();
     expect(db.state?.sync_phase).toBeNull();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   it("doesn't start a full sync on a timer, nor after a restart", async () => {
@@ -3494,6 +3509,30 @@ describe('IdentityChainMirror', () => {
     expect(db.state?.sync_phase).toBeNull();
     expect(db.state?.last_full_sync_at).toBe(now());
     expect(Number(db.state?.next_height)).toBeGreaterThanOrEqual(feedAt);
+  });
+
+  it("keeps a person's NULL that lands while a run is going", async () => {
+    const { mirror, db, gateway, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const getHead = gateway.getHead.getMockImplementation()!;
+    let set = false;
+    gateway.getHead.mockImplementation((async () => {
+      // The run has read the state; then a person sets the column.
+      if (!set) {
+        set = true;
+        startFullSyncByHand(db);
+      }
+      return await getHead();
+    }) as never);
+    tick(60_000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('feed');
+    expect(db.state?.last_full_sync_at).toBeNull();
+    gateway.getHead.mockImplementation(getHead as never);
+    gateway.listIdentities.mockClear();
+    tick(60_000);
+    expect((await mirror.run({ budgetMs: 60_000 })).mode).toBe('full_sync');
+    expect(gateway.listIdentities).toHaveBeenCalled();
+    expect(db.state?.last_full_sync_at).not.toBeNull();
   });
 
   it.each([
@@ -5328,6 +5367,32 @@ describe('IdentityChainMirror', () => {
       .filter((it) => it !== undefined);
     expect(asked[0]).toBe(1);
     expect(asked).toEqual(CHAIN_DELEGATION_USE_CASES);
+  });
+
+  it('applies a document whose read failed at the next run, not the next change', async () => {
+    const { mirror, db, chain, alice, gateway, tick } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    gateway.getProfileDoc.mockRejectedValueOnce(new Error('timeout'));
+    gateway.getProfileDoc.mockResolvedValue(
+      Buffer.from(
+        JSON.stringify({ fields: { website: 'https://example.com' } })
+      ) as never
+    );
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.docProblems).toEqual([expect.stringContaining('timeout')]);
+    expect(db.profiles.get(ALICE_PROFILE)?.website ?? null).toBeNull();
+    expect(db.state?.retry.principals).toEqual([
+      alice.principalId.toLowerCase()
+    ]);
+    tick(60_000);
+    const second = await mirror.run({ budgetMs: 60_000 });
+    expect(second.failed).toEqual([]);
+    expect(db.profiles.get(ALICE_PROFILE)?.website).toBe('https://example.com');
+    expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
   });
 
   it("writes an identity whose document has values 6529.io can't hold, naming them", async () => {
