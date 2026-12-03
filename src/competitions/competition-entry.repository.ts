@@ -6,6 +6,7 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITION_SCORE_HISTORY_TABLE,
+  COMPETITION_SCORE_RESETS_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
   CONTENT_MODERATION_ITEMS_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
@@ -397,6 +398,80 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     };
   }
 
+  /**
+   * The author's edit inside the entry's edit window resets the entry's
+   * votes: they count as never cast, so each voter's credit is free again
+   * (spending is read from the live votes) and the entry's realtime rating
+   * restarts. The vote history stays for audit; the returned sequences mark
+   * where the entry's score history restarts (COMPETITION_ENTRY_UPDATED).
+   * Caller holds the decision lock, in the edit's transaction.
+   */
+  public async resetEntryVotes(
+    competitionId: string,
+    entryId: string,
+    ctx: RequestContext
+  ): Promise<{
+    votes_reset: number;
+    vote_history_sequence: number;
+    aggregate_history_sequence: number;
+    voter_history_sequence: number;
+  }> {
+    if (!ctx.connection)
+      throw new Error('Entry vote reset requires a transaction');
+    const [counted] = await this.rows<{ votes: number }>(
+      'countEntryVotes',
+      `select count(*) as votes from ${COMPETITION_VOTES_TABLE}
+       where competition_id=:competitionId and entry_id=:entryId and value<>0`,
+      { competitionId, entryId },
+      ctx
+    );
+    const history = await this.voteHistoryReset(competitionId, entryId, ctx);
+    const params = { competitionId, entryId };
+    await this.rows(
+      'resetEntryVotes',
+      `delete from ${COMPETITION_VOTES_TABLE} where competition_id=:competitionId and entry_id=:entryId`,
+      params,
+      ctx
+    );
+    await this.rows(
+      'resetEntryRuntime',
+      `delete from ${COMPETITION_ENTRY_RUNTIME_TABLE} where competition_id=:competitionId and entry_id=:entryId`,
+      params,
+      ctx
+    );
+    return { votes_reset: Number(counted?.votes ?? 0), ...history };
+  }
+
+  /**
+   * Whether this vote is the voter's first on the entry since an edit reset
+   * a vote they had on it: they held a non-zero vote at the latest reset
+   * and have voted nothing on the entry since. Caller holds the decision lock.
+   */
+  public async isFirstVoteSinceReset(
+    competitionId: string,
+    entryId: string,
+    voterProfileId: string,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    const rows = await this.rows<{ restored: number }>(
+      'isFirstVoteSinceReset',
+      `select 1 as restored from ${COMPETITION_SCORE_RESETS_TABLE} r
+       where r.competition_id=:competitionId and r.entry_id=:entryId
+         and coalesce((select h.value from ${COMPETITION_VOTE_HISTORY_TABLE} h
+           where h.competition_id=r.competition_id and h.entry_id=r.entry_id
+             and h.voter_profile_id=:voterProfileId
+             and h.sequence<=r.vote_history_sequence
+           order by h.sequence desc limit 1),0)<>0
+         and not exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} h
+           where h.competition_id=r.competition_id and h.entry_id=r.entry_id
+             and h.voter_profile_id=:voterProfileId
+             and h.sequence>r.vote_history_sequence)`,
+      { competitionId, entryId, voterProfileId },
+      ctx
+    );
+    return rows.length > 0;
+  }
+
   public async saveContent(
     entry: CompetitionEntry,
     content: CompetitionEntryContent,
@@ -409,7 +484,9 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
           content?: unknown;
         }
       | undefined,
-    ctx: RequestContext & { competitionContentObservedAt?: number }
+    ctx: RequestContext & { competitionContentObservedAt?: number },
+    /** How many votes the author's edit reset (edit revisions only). */
+    votesReset: number | null = null
   ): Promise<number> {
     const [version] = await this.rows<{ version: number }>(
       'nextContentVersion',
@@ -419,8 +496,10 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     );
     await this.rows(
       'saveContent',
-      `insert into ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} (entry_id,version,competition_id,drop_id,content,signature_message,signature,signed_payload,signed_content,actor_id,created_at)
-      values (:entryId,:version,:competitionId,:dropId,:content,:message,:signature,:payload,:signedContent,:actorId,:now)`,
+      // votes_reset is written only by edits, so other revisions keep
+      // working while the column is being added by schema sync.
+      `insert into ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} (entry_id,version,competition_id,drop_id,content,signature_message,signature,signed_payload,signed_content,actor_id,created_at${votesReset === null ? '' : ',votes_reset'})
+      values (:entryId,:version,:competitionId,:dropId,:content,:message,:signature,:payload,:signedContent,:actorId,:now${votesReset === null ? '' : ',:votesReset'})`,
       {
         entryId: entry.id,
         version: Number(version.version),
@@ -438,7 +517,8 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
             ? null
             : JSON.stringify(signature.content),
         actorId,
-        now: ctx.competitionContentObservedAt ?? Date.now()
+        now: ctx.competitionContentObservedAt ?? Date.now(),
+        votesReset
       },
       ctx
     );
