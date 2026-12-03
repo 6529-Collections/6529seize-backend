@@ -379,6 +379,7 @@ export { MarketDepthPublicationLockEntity } from './IMarketDepthPublicationLock'
 
 export * from './IVotingCreditRelease';
 export * from './ITransactionScanCheckpoint';
+export * from './IUnverifiedMintPricingAlert';
 export { ReleaseNoteRecoveryJobEntity } from './IReleaseNoteRecoveryJob';
 
 export { ArtistArtworkAlertEntity } from './IArtistArtworkAlert';

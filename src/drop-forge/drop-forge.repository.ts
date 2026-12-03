@@ -285,18 +285,31 @@ export class DropForgeRepository {
       const normalized = await sqlExecutor.execute<{
         wallet: string;
         airdrops: number;
+        minted: number;
         allowlist: string | AllowlistNormalizedEntry[] | null;
       }>(
-        `SELECT wallet, airdrops, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
+        `SELECT wallet, airdrops, minted, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
         parameters,
         { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
       );
       const expected = normalizeDistributionAllocations(rows);
+      const allocated = normalized.filter(
+        ({ wallet, airdrops, minted, allowlist }) =>
+          expected.has(wallet.toLowerCase()) ||
+          Number(airdrops) !== 0 ||
+          !Number(minted) ||
+          !(
+            allowlist === '[]' ||
+            (Array.isArray(allowlist) && !allowlist.length)
+          )
+      );
       if (
-        !normalized.length ||
-        normalized.length !== expected.size ||
-        normalized.some(({ wallet, airdrops, allowlist }) => {
-          const allocation = expected.get(wallet.toLowerCase());
+        !allocated.length ||
+        allocated.length !== expected.size ||
+        allocated.some(({ wallet, airdrops, allowlist }) => {
+          const key = wallet.toLowerCase();
+          const allocation = expected.get(key);
+          expected.delete(key);
           const entries =
             typeof allowlist === 'string'
               ? (JSON.parse(allowlist) as AllowlistNormalizedEntry[] | null)
