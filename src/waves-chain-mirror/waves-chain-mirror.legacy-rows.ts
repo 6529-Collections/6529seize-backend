@@ -333,8 +333,8 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_vote_history',
-      where: `competition_id in (${IMPORTED_DECISIONS}) and (activity_only = 1 or occurred_at < ${switchAt})`,
-      rows: `votes and retained activity from before ${beforeSwitch}`,
+      where: `activity_only = 1 or (competition_id in (${IMPORTED_DECISIONS}) and occurred_at < ${switchAt})`,
+      rows: `retained vote activity and votes from before ${beforeSwitch}`,
       columns: null,
       reason:
         "the chain keeps each entry's total over time. 6529.io holds the individual votes and original activity records",
