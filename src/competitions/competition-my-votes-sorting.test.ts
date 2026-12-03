@@ -142,7 +142,10 @@ describeWithSeed(
     }
   ],
   () => {
-    const repository = new CompetitionInteractionRepository(() => sqlExecutor);
+    let repository: CompetitionInteractionRepository;
+    beforeEach(() => {
+      repository = new CompetitionInteractionRepository(() => sqlExecutor);
+    });
     const read = async (sort: ApiCompetitionMyVotesSort, legacy = true) => {
       const ids: string[] = [];
       for (let offset = 0; offset < entries.length; offset += 2) {

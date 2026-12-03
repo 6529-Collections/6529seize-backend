@@ -480,6 +480,37 @@ describe('generated deployment source guard', () => {
   });
 
   it.each([
+    ['enable-reads', 'reads_enabled', true],
+    ['retire-writes', 'writes_retired', true],
+    ['resume-writes', 'writes_retired', false]
+  ])(
+    'requires the reported vote activity state after %s',
+    (action, field, enabled) => {
+      const scope = `competition-vote-activity-${action}`;
+      const response = {
+        schema_scope: scope,
+        backfill_complete: true,
+        reads_enabled: true,
+        writes_retired: true,
+        [field]: enabled
+      };
+      expect(
+        invokeMigrationScope(scope, { StatusCode: 200 }, response).status
+      ).toBe(0);
+      expect(
+        invokeMigrationScope(
+          scope,
+          { StatusCode: 200 },
+          {
+            ...response,
+            [field]: !enabled
+          }
+        ).status
+      ).toBe(1);
+    }
+  );
+
+  it.each([
     'full',
     'maintenance',
     'wallet-transfer-analysis',

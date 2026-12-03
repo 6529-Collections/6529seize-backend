@@ -5,11 +5,16 @@ import {
 } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import { RequestContext } from '@/request.context';
-import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
+import {
+  dbSupplier,
+  LazyDbAccessCompatibleService,
+  SqlExecutor
+} from '@/sql-executor';
 import { isMissingTableError } from '@/waves-chain-index/waves-chain-mapping';
 
 const migrationId = 'competition-vote-activity';
 const batchSize = 1000;
+const enabledReaders = new WeakSet<SqlExecutor>();
 
 const initialState = {
   after_log_id: '',
@@ -74,8 +79,14 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
   }
 
   public async readsHistory(ctx: RequestContext): Promise<boolean> {
+    // The reader switch is permanent. A cached false could leave an old reader
+    // behind when writes stop, and a transaction must use its own snapshot.
+    const cacheable = !ctx.connection;
+    if (cacheable && enabledReaders.has(this.db)) return true;
     try {
-      return (await this.status(ctx)).reads_enabled;
+      const enabled = (await this.status(ctx)).reads_enabled;
+      if (enabled && cacheable) enabledReaders.add(this.db);
+      return enabled;
     } catch (error) {
       // The waves export can target a restore from before the migration.
       if (isMissingTableError(error)) return false;
@@ -97,19 +108,16 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
         if (state.backfill_complete) return 0;
         // Scanning by primary key bounds each transaction even if there are no
         // vote edits in a large stretch of the shared log.
-        const page = await this.query<{ id: string }>(
-          `select id from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (PRIMARY)
+        const page = await this.query<{ id: string; type: string }>(
+          `select id, type from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (PRIMARY)
          where id > :afterId order by id limit :limit`,
           { afterId: state.after_log_id, limit: batchSize },
           ctx
         );
-        if (page.length) {
-          await this.copyRange(
-            state.after_log_id,
-            page[page.length - 1].id,
-            ctx
-          );
-        }
+        const voteIds = page
+          .filter(({ type }) => type === 'DROP_VOTE_EDIT')
+          .map(({ id }) => id);
+        if (voteIds.length) await this.copyPage(voteIds, ctx);
         await this.query(
           `update ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}
          set after_log_id = :afterId, backfill_complete = :complete
@@ -127,14 +135,11 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
     );
   }
 
-  private async copyRange(
-    afterId: string,
-    endId: string,
-    ctx: RequestContext
-  ): Promise<void> {
-    const range =
-      "p.id > :afterId and p.id <= :endId and p.type = 'DROP_VOTE_EDIT'";
-    const params = { afterId, endId };
+  private async copyPage(ids: string[], ctx: RequestContext): Promise<void> {
+    // Copy and verify the same set of source rows even if a live writer adds a
+    // log inside this page's key range. Those new votes already have history.
+    const selected = "p.id in (:ids) and p.type = 'DROP_VOTE_EDIT'";
+    const params = { ids };
     await this.query(
       `update ${PROFILES_ACTIVITY_LOGS_TABLE} p force index (PRIMARY)
        straight_join ${COMPETITION_VOTE_HISTORY_TABLE} h on ${exactHistoryLink}
@@ -148,7 +153,7 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
            h.activity_author_id = p.additional_data_1,
            h.drop_id = coalesce(h.drop_id, p.target_id),
            h.submitter_id = coalesce(h.submitter_id, left(p.additional_data_1, 100))
-       where ${range}`,
+       where ${selected}`,
       params,
       ctx
     );
@@ -164,7 +169,7 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
          p.proxy_id, p.contents
        from ${PROFILES_ACTIVITY_LOGS_TABLE} p force index (PRIMARY)
        left join ${COMPETITION_VOTE_HISTORY_TABLE} h on h.legacy_activity_id = p.id
-       where ${range} and h.sequence is null`,
+       where ${selected} and h.sequence is null`,
       params,
       ctx
     );
@@ -172,7 +177,7 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
       `select count(*) as count
        from ${PROFILES_ACTIVITY_LOGS_TABLE} p force index (PRIMARY)
        left join ${COMPETITION_VOTE_HISTORY_TABLE} h on h.legacy_activity_id = p.id
-       where ${range} and (
+       where ${selected} and (
          h.sequence is null
          or not (h.legacy_activity <=> ${legacyRecord})
          or not (h.activity_wave_id <=> p.additional_data_2)
@@ -193,10 +198,11 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
   }
 
   public async advance(
-    action: 'enable-reads' | 'retire-writes' | 'resume-writes'
+    action: 'enable-reads' | 'retire-writes' | 'resume-writes',
+    reader: Pick<SqlExecutor, 'oneOrNull'> = this.db
   ): Promise<void> {
     if (action !== 'resume-writes') {
-      await this.requireReadPoolReady(action);
+      await this.requireReadPoolReady(action, reader);
     }
     await this.db.executeNativeQueriesInTransaction(async (connection) => {
       const ctx = { connection };
@@ -226,9 +232,10 @@ export class CompetitionVoteActivityMigrationRepository extends LazyDbAccessComp
   }
 
   private async requireReadPoolReady(
-    action: 'enable-reads' | 'retire-writes'
+    action: 'enable-reads' | 'retire-writes',
+    reader: Pick<SqlExecutor, 'oneOrNull'>
   ): Promise<void> {
-    const state = await this.db.oneOrNull<MigrationState>(
+    const state = await reader.oneOrNull<MigrationState>(
       `select backfill_complete, reads_enabled
        from ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE} where id = :id`,
       { id: migrationId },

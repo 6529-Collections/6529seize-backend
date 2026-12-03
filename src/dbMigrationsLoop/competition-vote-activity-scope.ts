@@ -1,4 +1,16 @@
+import { promisify } from 'node:util';
 import { competitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
+import {
+  isDbConnectionTargetComplete,
+  resolveDbConnectionTargets
+} from '@/db-iam-auth';
+import { DbPoolName } from '@/db-query.options';
+import {
+  apiDbConnection,
+  apiSqlExecutor,
+  createApiDbPool
+} from '@/db/api-sql-executor';
+import { env } from '@/env';
 
 export const COMPETITION_VOTE_ACTIVITY_SCHEMA =
   'competition-vote-activity-schema';
@@ -44,9 +56,33 @@ export async function runCompetitionVoteActivityScope(
       scanned += count;
     }
   } else {
-    await competitionVoteActivityMigrationRepository.advance(operations[scope]);
+    await advanceVoteActivityCutover(operations[scope]);
   }
   const { backfill_complete, reads_enabled, writes_retired } =
     await competitionVoteActivityMigrationRepository.status({});
   return { scanned, backfill_complete, reads_enabled, writes_retired };
+}
+
+async function advanceVoteActivityCutover(
+  action: (typeof operations)[keyof typeof operations]
+): Promise<void> {
+  const migration = competitionVoteActivityMigrationRepository;
+  if (action === 'resume-writes') return migration.advance(action);
+
+  // The migration Lambda's TypeORM executor only connects to the writer.
+  // Check visibility through the same read target the API uses.
+  const { read } = resolveDbConnectionTargets();
+  if (!isDbConnectionTargetComplete(read)) {
+    throw new Error('Vote activity cutover requires a configured read pool');
+  }
+  const pool = createApiDbPool(read, env.getIntOrThrow('DB_PORT'), 1);
+  try {
+    const reader = apiSqlExecutor({
+      poolFor: () => DbPoolName.READ,
+      connection: () => apiDbConnection(pool, DbPoolName.READ)
+    });
+    await migration.advance(action, reader);
+  } finally {
+    await promisify(pool.end.bind(pool))();
+  }
 }

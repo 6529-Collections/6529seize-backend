@@ -725,6 +725,20 @@ jobs:
               ;;
             competition-vote-activity-enable-reads|competition-vote-activity-retire-writes|competition-vote-activity-resume-writes)
               jq -c '{backfill_complete, reads_enabled, writes_retired}' response.json
+              if ! jq -e --arg scope "$DB_SCHEMA_SCOPE" '
+                .backfill_complete == true and (
+                  if $scope == "competition-vote-activity-resume-writes" then
+                    .writes_retired == false
+                  elif $scope == "competition-vote-activity-retire-writes" then
+                    .reads_enabled == true and .writes_retired == true
+                  else
+                    .reads_enabled == true
+                  end
+                )
+              ' response.json > /dev/null; then
+                echo "Vote activity cutover did not reach the requested state."
+                exit 1
+              fi
               ;;
           esac
       - name: Verify resources-only CloudFormation stack

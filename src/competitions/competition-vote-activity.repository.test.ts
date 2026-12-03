@@ -9,7 +9,10 @@ import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { CompetitionVoteActivityRepository } from './competition-vote-activity.repository';
-import { competitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
+import {
+  CompetitionVoteActivityMigrationRepository,
+  competitionVoteActivityMigrationRepository
+} from './competition-vote-activity-migration.repository';
 import { DropsDb } from '@/drops/drops.db';
 import { PageSortDirection } from '@/api/page-request';
 
@@ -105,7 +108,10 @@ describeWithSeed(
     }
   ],
   () => {
-    const repository = new CompetitionVoteActivityRepository(() => sqlExecutor);
+    let repository: CompetitionVoteActivityRepository;
+    beforeEach(() => {
+      repository = new CompetitionVoteActivityRepository(() => sqlExecutor);
+    });
     const list = (offset: number, limit: number) =>
       repository.list(competitionId, offset, limit, {});
 
@@ -252,6 +258,11 @@ describeWithSeed(
       );
       expect(await migration.backfillNext()).toBeGreaterThan(0);
       expect(await migration.backfillNext()).toBe(0);
+      await expect(
+        migration.advance('enable-reads', {
+          oneOrNull: jest.fn().mockResolvedValue(null)
+        })
+      ).rejects.toThrow('reach the read pool');
       await expect(migration.advance('retire-writes')).rejects.toThrow('reads');
       await migration.advance('enable-reads');
       await migration.advance('retire-writes');
@@ -268,6 +279,61 @@ describeWithSeed(
         reads_enabled: true,
         writes_retired: false
       });
+    });
+
+    it('does not copy a live vote that commits inside a page after selection', async () => {
+      const migration = new CompetitionVoteActivityMigrationRepository(
+        () => sqlExecutor
+      );
+      const sequence = 29;
+      const id = `${competitionId}:${sequence}`;
+      const lateVote = {
+        ...native(sequence, transferredAt),
+        activity_wave_id: waveId,
+        activity_target_id: 'drop-entry',
+        activity_created_at: new Date(transferredAt),
+        activity_profile_id: 'voter'
+      };
+      const lateLog = {
+        ...legacy(id, transferredAt),
+        target_id: 'drop-entry',
+        contents: JSON.stringify(contents)
+      };
+      const execute = sqlExecutor.execute.bind(sqlExecutor);
+      const spy = jest
+        .spyOn(sqlExecutor, 'execute')
+        .mockImplementation(async (sql, params, options) => {
+          const result = await execute(sql, params, options);
+          if (sql.startsWith(`update ${PROFILES_ACTIVITY_LOGS_TABLE} p`)) {
+            await sqlExecutor.executeNativeQueriesInTransaction(
+              async (connection) => {
+                for (const [table, row] of [
+                  [COMPETITION_VOTE_HISTORY_TABLE, lateVote],
+                  [PROFILES_ACTIVITY_LOGS_TABLE, lateLog]
+                ] as const) {
+                  await sqlExecutor.bulkInsert(table, [row], Object.keys(row), {
+                    connection
+                  });
+                }
+              }
+            );
+          }
+          return result;
+        });
+      try {
+        expect(await migration.backfillNext()).toBeGreaterThan(0);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await migration.status({})).toMatchObject({
+        backfill_complete: true
+      });
+      const copies = await sqlExecutor.execute(
+        `select sequence from ${COMPETITION_VOTE_HISTORY_TABLE}
+         where sequence = :sequence or legacy_activity_id = :id`,
+        { sequence, id }
+      );
+      expect(copies).toHaveLength(1);
     });
 
     it('keeps separate competition activity isolated from shared primary logs and hidden entries', async () => {

@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import * as mysql from 'mysql';
+import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { RateMatter } from '@/entities/IRating';
@@ -124,8 +125,12 @@ function searchWith(
       {}
     )
     .then(() => {
+      const logSource = new RegExp(
+        `\\bfrom\\s+${PROFILES_ACTIVITY_LOGS_TABLE}\\b`,
+        'i'
+      );
       const call = executor.execute.mock.calls.find(([sql]) =>
-        sql.includes('SELECT pa_logs.*')
+        logSource.test(sql)
       )!;
       return {
         sql: call[0],

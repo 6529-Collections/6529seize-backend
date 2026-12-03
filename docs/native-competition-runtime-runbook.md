@@ -266,8 +266,11 @@ allocations, score history and outbox events as usual.
    Repeat until `backfill_complete=true`. Each batch checks its copied fields
    against the source before committing the cursor. Exact linked logs enrich their
    native mutation, and unmatched records retain their original identity and
-   nullable date as historical activity.
+   nullable date as historical activity. Live writers save the history and its
+   activity fields in the same transaction as the duplicate, including votes
+   whose log IDs sort before the cursor.
 4. Run `dbMigrationsLoop` with `db_schema_scope=competition-vote-activity-enable-reads`.
+   This checks that the backfill is visible through the API's read database.
    Check the wave and drop logs, profile logs, competition Activity, My Votes
    recency and waves export. Cover old and new votes, hidden entries, group access
    and deleted drops. Verify that new primary votes still appear via the new reader

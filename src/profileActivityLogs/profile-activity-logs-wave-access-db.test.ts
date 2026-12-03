@@ -126,9 +126,10 @@ describeWithSeed(
     { table: PROFILES_ACTIVITY_LOGS_TABLE, rows: logs }
   ],
   () => {
-    const repo = new ProfileActivityLogsDb(() => sqlExecutor, {} as any);
-    // The repository keeps the executor it first saw, while each test installs
-    // a new one; spy on the repository's own.
+    let repo: ProfileActivityLogsDb;
+    beforeEach(() => {
+      repo = new ProfileActivityLogsDb(() => sqlExecutor, {} as any);
+    });
     const repoDb = () =>
       (repo as unknown as { readonly db: typeof sqlExecutor }).db;
     const ctx: RequestContext = { timer: undefined };
