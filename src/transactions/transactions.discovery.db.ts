@@ -5,6 +5,7 @@ import {
 } from '@/constants';
 import { RequestContext } from '@/request.context';
 import { DbPoolName } from '@/db-query.options';
+import { collections } from '@/collections';
 import { refreshTransactionUsdAtWrite } from '@/eth-prices/transaction-usd';
 import { Transaction } from '../entities/ITransaction';
 import {
@@ -30,6 +31,7 @@ export interface MintPricingAlertBatch extends MintPricingAlertScope {
 }
 
 const ALERTS_TABLE = UNVERIFIED_MINT_PRICING_ALERTS_TABLE;
+const ALERT_WRITE_BATCH_SIZE = 150;
 const DUE_ALERTS =
   'chain_id = :chainId AND contract = :contract AND drop_id IS NULL AND next_attempt_at <= :now';
 
@@ -56,39 +58,45 @@ export class TransactionsDiscoveryDb extends LazyDbAccessCompatibleService {
     if (!ctx.connection)
       throw new Error('Mint pricing alert updates require a transaction');
     const scope = alertScope(batch);
-    if (batch.resolvedHashes.length > 0) {
-      // A scan that resolved an item can retire it before a delayed retry.
-      // Keep successful delivery receipts for future scan replays.
+    const options = { wrappedConnection: ctx.connection };
+    // A scan can retire a pending item before a delayed retry. Keep delivery
+    // receipts, and limit how many transaction hashes any statement binds.
+    for (const resolvedHashes of collections.chunkArray(
+      [...batch.resolvedHashes],
+      ALERT_WRITE_BATCH_SIZE
+    )) {
       await this.db.execute(
         `DELETE FROM ${ALERTS_TABLE}
          WHERE chain_id = :chainId AND contract = :contract AND tx_hash IN (:resolvedHashes) AND drop_id IS NULL`,
-        { ...scope, resolvedHashes: batch.resolvedHashes },
-        { wrappedConnection: ctx.connection }
+        { ...scope, resolvedHashes },
+        options
       );
     }
-    const rows = batch.mints
-      .map((mint) => ({
-        ...mint,
-        chain_id: scope.chainId,
-        contract: scope.contract,
-        tx_hash: mint.tx_hash.toLowerCase()
-      }))
-      .sort((a, b) => a.tx_hash.localeCompare(b.tx_hash));
-    // Keep an existing pending item or delivery receipt when a scan replays.
-    await this.db.bulkUpsert(
-      ALERTS_TABLE,
-      rows,
-      [
-        'chain_id',
-        'contract',
-        'tx_hash',
-        'block',
-        'row_count',
-        'trace_categories'
-      ],
-      ['tx_hash'],
-      ctx
+    const mints = [...batch.mints].sort((a, b) =>
+      a.tx_hash.localeCompare(b.tx_hash)
     );
+    for (const chunk of collections.chunkArray(mints, ALERT_WRITE_BATCH_SIZE)) {
+      const parameters: Record<string, string | number> = { ...scope };
+      const values = chunk.map((mint, index) => {
+        parameters[`hash${index}`] = mint.tx_hash.toLowerCase();
+        parameters[`block${index}`] = mint.block;
+        parameters[`rows${index}`] = mint.row_count;
+        parameters[`categories${index}`] = mint.trace_categories;
+        return `(:chainId, :contract, :hash${index}, :block${index}, :rows${index}, :categories${index})`;
+      });
+      // Reorgs and rescans can change a pending mint's block or row details.
+      // Keep the original retry deadline and the metadata of delivered alerts.
+      await this.db.execute(
+        `INSERT INTO ${ALERTS_TABLE} (chain_id, contract, tx_hash, block, row_count, trace_categories)
+         VALUES ${values.join(', ')} AS incoming
+         ON DUPLICATE KEY UPDATE
+           block = IF(${ALERTS_TABLE}.drop_id IS NULL, incoming.block, ${ALERTS_TABLE}.block),
+           row_count = IF(${ALERTS_TABLE}.drop_id IS NULL, incoming.row_count, ${ALERTS_TABLE}.row_count),
+           trace_categories = IF(${ALERTS_TABLE}.drop_id IS NULL, incoming.trace_categories, ${ALERTS_TABLE}.trace_categories)`,
+        parameters,
+        options
+      );
+    }
   }
 
   async pendingMintPricingAlertBlocks(

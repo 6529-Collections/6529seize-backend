@@ -98,6 +98,61 @@ describe('durable unverified mint pricing alerts', () => {
     expect(await claim('replayed-drop')).toEqual([]);
   });
 
+  it('refreshes pending metadata after a reorg without resetting backoff or changing its receipt', async () => {
+    await enqueue(mint(B));
+    await db.deferMintPricingAlertBlock(scope, BLOCK, 1000, 2000);
+    const moved = {
+      ...mint(B, BLOCK + 1),
+      row_count: 7,
+      trace_categories: 'NETWORK_ERROR'
+    };
+    await enqueue(moved);
+    expect(await db.pendingMintPricingAlertBlocks(scope, 1999)).toEqual([]);
+    expect(await db.pendingMintPricingAlertBlocks(scope, 2000)).toEqual([
+      BLOCK + 1
+    ]);
+    expect(
+      await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+        db.claimUnverifiedMintPricingAlerts(
+          scope,
+          BLOCK + 1,
+          2000,
+          'posted-drop',
+          { connection }
+        )
+      )
+    ).toEqual([moved]);
+
+    await enqueue(mint(B, BLOCK + 2));
+    expect(await db.pendingMintPricingAlertBlocks(scope, 2001)).toEqual([]);
+    const [receipt] = await sqlExecutor.execute(
+      `SELECT block, row_count, trace_categories, drop_id FROM ${UNVERIFIED_MINT_PRICING_ALERTS_TABLE}
+       WHERE chain_id = :chainId AND contract = :contract AND tx_hash = :hash`,
+      { ...scope, hash: B }
+    );
+    expect(receipt).toEqual({
+      block: moved.block,
+      row_count: moved.row_count,
+      trace_categories: moved.trace_categories,
+      drop_id: 'posted-drop'
+    });
+  });
+
+  it('clears pending alerts at both ends of a large resolved hash list', async () => {
+    const hashes = Array.from(
+      { length: 301 },
+      (_, index) => `0x${index.toString(16).padStart(64, '0')}`
+    );
+    await enqueue(mint(hashes[0]), mint(hashes[300], BLOCK + 1));
+    await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+      db.recordMintPricingAlerts(
+        { ...scope, mints: [], resolvedHashes: hashes },
+        { connection }
+      )
+    );
+    expect(await db.pendingMintPricingAlertBlocks(scope, 1000)).toEqual([]);
+  });
+
   it('grants the same pending hash to only one concurrent transaction', async () => {
     await enqueue(mint(B));
     const racingClaims = await Promise.all([

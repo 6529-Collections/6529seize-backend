@@ -138,6 +138,7 @@ async function publishMintPricingAlertBlock(
       );
     }
   } catch (error) {
+    const retryAt = Time.currentMillis() + RETRY_DELAY_MS;
     logger.errorWithDiagnostic(
       {
         category: 'UNKNOWN',
@@ -147,12 +148,7 @@ async function publishMintPricingAlertBlock(
       'Could not publish the unverified mint pricing alert',
       error
     );
-    await transactionsDb.deferMintPricingAlertBlock(
-      scope,
-      block,
-      now,
-      now + RETRY_DELAY_MS
-    );
+    await transactionsDb.deferMintPricingAlertBlock(scope, block, now, retryAt);
   }
 }
 

@@ -185,7 +185,10 @@ describe('unverified mint pricing alerts', () => {
 
   it('retries a failed wave post on a later invocation without rescanning the block', async () => {
     const { posted, log, enqueue, defer, failOnce } = prepareAlerts();
-    const clock = jest.spyOn(Time, 'currentMillis').mockReturnValue(1000);
+    const clock = jest
+      .spyOn(Time, 'currentMillis')
+      .mockReturnValueOnce(1000)
+      .mockReturnValueOnce(61000);
     const mint = row(B);
     enqueue(
       collectUnverifiedMintPricing([mint], new Map([[mint, ['TIMEOUT']]]))
@@ -194,17 +197,17 @@ describe('unverified mint pricing alerts', () => {
 
     await publishPendingMintPricingAlerts(scope);
     expect(posted).toHaveLength(0);
-    expect(defer).toHaveBeenCalledWith(scope, BLOCK, 1000, 301000);
+    expect(defer).toHaveBeenCalledWith(scope, BLOCK, 1000, 361000);
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ operation: 'PUBLISH_MINT_PRICING_ALERT' }),
       expect.any(String),
       expect.any(Error)
     );
-    clock.mockReturnValue(300999);
+    clock.mockReturnValue(360999);
     await publishPendingMintPricingAlerts(scope);
     expect(publishPriorityAlert).toHaveBeenCalledTimes(1);
 
-    clock.mockReturnValue(301000);
+    clock.mockReturnValue(361000);
     await publishPendingMintPricingAlerts(scope);
     await publishPendingMintPricingAlerts(scope);
     expect(posted).toHaveLength(1);
