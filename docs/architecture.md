@@ -76,8 +76,7 @@ ordinary entries retain their existing proofs; stored signatures stay intact.
 
 The existing API, push notifications, Help Bot reply worker and media sanitizer
 share the identity presentation policy, including nested quote/reply and
-WebSocket fallback payloads. Newsletter source queries omit unrevealed entries
-before exposing their author attribution to the publishing pipeline. New drop
+WebSocket fallback payloads. New drop
 uploads use random public object paths and keep ownership in existing private
 upload records. Legacy owner-bearing upload paths remain compatible for public
 submissions; anonymous entries require a fresh upload instead. Privacy decisions read the writer database to
@@ -673,21 +672,6 @@ flowchart TD
 ## Lambda Inventory
 
 ### Scheduled Lambdas (EventBridge)
-
-`newsletterLoop` is production-only and runs directly from EventBridge at 00:00 UTC.
-It reads the previous UTC day of anonymous public wave activity from MySQL,
-including public reply/quote context, Main Stage winners, and indexed Meme and Meme Lab mints.
-Bedrock (`global.openai.gpt-6-astra` by default) composes a short newsletter;
-the configured wallet signs into the existing API to publish one formatted drop.
-Shared `prod/lambdas` secrets configure the destination, wallet, and signing key;
-any missing value makes the run a successful no-op. Scheduled retries recognize
-publication metadata on the primary DB, while manual `{}` invocations always
-produce a fresh rolling-24-hour edition. Reserved concurrency is one. Deploy only
-`newsletterLoop`, then refresh production operational monitoring to add its
-allowlist, log subscription, and platform alarms; there is no schema, API, or
-frontend dependency. Code passes
-through `1a-staging` without deploying this service there. See
-[public-wave newsletter operations](public-wave-newsletter.md).
 
 | Lambda                                   | Purpose                                                                                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1452,7 +1436,10 @@ failure goes through as before. A login context with a profile is kept in
 memory for a minute on the instance, so a login answered from the mirror's
 tables can be reused for that minute without the header. Each fallback or
 503 logs a WARN, at most one a minute per instance for each lookup kind and
-outcome, with the count since the last.
+outcome, with the count since the last. A profile document a lookup reads
+gets the mirror's SAFETY checks of the avatar and banners (one refused is
+answered as none); its statements, which a lookup doesn't give, aren't read
+or checked.
 The mirror's state row is read only with the flag on or on the fallback
 path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
 instance. With the flag off, the lookups make no gateway call and no
@@ -2398,7 +2385,7 @@ lifecycle, locks, command idempotency receipts, signature nonces, outbox leases,
 per-effect receipts and delivery receipts remain authoritative. Draft/DISABLED
 competitions cannot vote or execute. MAIN_STAGE/CURATION/QUORUM capabilities,
 claim mapping, curation transfers, nomination cleanup, REP/TDH revocation,
-profile consolidation, winner notifications and newsletter readers use native
+profile consolidation and winner notifications use native
 configuration/entries/snapshots. Capability restrictions remain independent of
 storage history or sharing a special wave. Mixed chat handlers retain chat
 posting/reactions/visibility/notifications.
@@ -2490,6 +2477,34 @@ Important API responsibilities:
   intact. The additive schema must be synchronized by `dbMigrationsLoop`
   before deploying `api`. See the device signing grants section of that
   document.
+- 6529.io's in-process bots (help6529, subs6529, 6529Deployer) sign their
+  drop writes through the same signed path with Ed25519 device keys held in
+  AWS KMS in a separate bots AWS account
+  (`src/api-serverless/src/device-signing/bot-device-kms-keys.ts`, loaded
+  only when configured). When a bot listed in `WAVES_BOT_SIGNER_PROFILE_IDS`
+  writes, the Lambda assumes `WAVES_BOT_SIGNER_ROLE_ARN` there (STS,
+  15-minute sessions named after the function), reads one public signer
+  record per listed bot from SSM Parameter Store under
+  `WAVES_BOT_SIGNER_PARAMETER_PATH` (re-read every 10 minutes, so renewed
+  grants need no deploy), checks each record's wallet-signed grant and that
+  its KMS key (`GetPublicKey`) is the grant's device key, and signs event ids
+  with KMS `Sign` (`ED25519_SHA_512`, `RAW`), verifying each signature
+  locally. Other profiles never call AWS. A write waits at most 3 s for the
+  first read and 3 s for each signing attempt (a write re-signs past a taken
+  sequence number, at most 8 attempts), and a failure is remembered for a
+  minute; a failed refresh keeps the keys read before, which still sign,
+  and any STS, SSM or KMS failure that leaves a write without a usable key
+  or signature happens before the write, which then runs unsigned with a
+  warning. Without the two settings the legacy
+  `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
+  grants with `6529 run waves:bot-device-grant -- --profile-id <id>
+  --kms-device-key <key ARN> --wallet <0x bot wallet> --write-parameter
+  <path ARN>/<id>`: the device's public key comes from KMS, the bot's
+  existing wallet signs the grant in its own wallet app, and the record goes
+  to SSM in the device key's account.
+  Records must hold a bot grant the relays take: v2, scopes `post,react`,
+  origin `6529.io`, no encrypted-messages key. Its log tags, and which of them alarm, are in
+  [Bot signer log tags](bot-signer-log-tags.md).
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. `GET /api/tdh/consolidation/{identity}`
   serves TDH details for both standalone wallets and consolidated groups. The

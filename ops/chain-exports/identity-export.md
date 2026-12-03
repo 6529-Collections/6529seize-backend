@@ -268,10 +268,12 @@ The delegations loop runs every minute, during the freeze too. So:
 
 The job refuses, and writes nothing, when:
 
-- the replica's session isn't what the export reads in: the reply to the
-  time zone SET inside the transaction shows no open transaction, the
+- the replica's session isn't what the export reads in: the server isn't
+  read-only (`read_only` and `innodb_read_only` both off), the reply to
+  the time zone SET inside the transaction doesn't show an open transaction, the
   session's time zone doesn't read `+00:00`, its isolation doesn't read
-  `REPEATABLE-READ`, or the connection changed before the first read. The
+  `REPEATABLE-READ`, the connection's id could not be read, the server's
+  clock could not be read, or the connection changed before the first read. The
   refusal and the log's `[READ ONLY SNAPSHOT REFUSED]` line carry the raw
   values; send that line with the refusal;
 - `IDENTITY_FREEZE_AT` is unset, is not a time, or is not `freezeAt`. It

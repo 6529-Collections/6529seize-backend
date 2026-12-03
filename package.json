@@ -52,7 +52,7 @@
     "profile-cms:log-existing-rows": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/profile-cms/personal-log/profile-cms-log-existing-rows.cli.ts",
     "ws:delivery-probe": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/ws-delivery/delivery-probe/delivery-probe.cli.ts",
     "signed-records:service-setup": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/signed-records/record-log/service-setup.cli.ts",
-    "waves:bot-device-grant": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/api-serverless/src/device-signing/bot-device-grant.cli.ts"
+    "waves:bot-device-grant": "node scripts/require-6529-command.cjs && ts-node -P tsconfig.json -r tsconfig-paths/register src/api-serverless/src/device-signing/bot-device-grant.cli.ts"
   },
   "keywords": [],
   "author": "",
@@ -115,6 +115,8 @@
     "@aws-sdk/client-sfn": "^3.984.0",
     "@aws-sdk/client-sns": "^3.980.0",
     "@aws-sdk/client-sqs": "^3.980.0",
+    "@aws-sdk/client-ssm": "3.980.0",
+    "@aws-sdk/client-sts": "3.980.0",
     "@aws-sdk/rds-signer": "^3.984.0",
     "@aws-sdk/s3-request-presigner": "^3.980.0",
     "@contentauth/c2pa-node": "file:vendor/c2pa-node/c2pa-node-0.9.5-6529.1.tgz",

@@ -1152,7 +1152,8 @@ async function assertDropIsCorrectlySigned(
           drop: drop,
           termsOfService: waveEntity.participation_terms,
           waveName: waveEntity.name,
-          audience: getStructuredWalletSignatureAudienceForHost(apiHostHeader)
+          audience: getStructuredWalletSignatureAudienceForHost(apiHostHeader),
+          recordAs: 'drop'
         });
       if (!isDropCorrectlySigned) {
         throw new BadRequestException(`Invalid drop signature`);

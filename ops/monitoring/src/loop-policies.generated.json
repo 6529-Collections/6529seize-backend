@@ -342,17 +342,6 @@
       ]
     },
     {
-      "service": "newsletterLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
       "service": "nextgenContractLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
