@@ -500,6 +500,11 @@ describe('ChainRelayService pending operations', () => {
       ...joinInput(),
       required: [{ role: 4, keyType: 1, signer: JOINER.address }]
     });
+    const [identitySigner] = joinInput().required;
+    await refused({
+      ...joinInput(),
+      required: [identitySigner!, identitySigner!]
+    });
     await refused({ ...joinInput(), principal: '0x' + 'ee'.repeat(32) });
     await refused({ ...joinInput(), principal: null });
     await refused({ ...joinInput(), expiresAt: EXPIRES + 1 });
