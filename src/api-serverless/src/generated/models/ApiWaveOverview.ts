@@ -36,6 +36,10 @@ export class ApiWaveOverview {
     'description_drop': ApiWaveOverviewDescriptionDrop;
     'total_drops_count': number;
     'is_private': boolean;
+    /**
+    * True when the wave stays on 6529.io, as on ApiWave; false when it moves to the 6529 chain.
+    */
+    'stays_on_site': boolean;
     'contributors'?: Array<ApiWaveOverviewContributor>;
     'context_profile_context'?: ApiWaveOverviewContextProfileContext;
     'parent_wave'?: ApiWaveOverview;
@@ -129,6 +133,12 @@ export class ApiWaveOverview {
         {
             "name": "is_private",
             "baseName": "is_private",
+            "type": "boolean",
+            "format": ""
+        },
+        {
+            "name": "stays_on_site",
+            "baseName": "stays_on_site",
             "type": "boolean",
             "format": ""
         },

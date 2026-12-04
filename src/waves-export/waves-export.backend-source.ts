@@ -36,7 +36,9 @@ import {
 } from '@/competitions/legacy-competition-get-facade';
 import {
   COMPETITIONS_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   DROPS_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   RATINGS_TABLE,
   USER_GROUPS_TABLE,
   WAVE_CURATIONS_TABLE,
@@ -48,6 +50,7 @@ import { DropType } from '@/entities/IDrop';
 import { RateMatter } from '@/entities/IRating';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
+import { isMissingTableError } from '@/waves-chain-index/waves-chain-mapping';
 import {
   ChainStateSql,
   MOVED_ON_CHAIN_COLUMN,
@@ -186,6 +189,28 @@ export class BackendWavesExportSource implements WavesExportSource {
   private readonly ctx: RequestContext = {
     authenticationContext: AuthenticationContext.notAuthenticated()
   };
+  private useVoteHistory?: Promise<boolean>;
+
+  /** Exports also run against restored snapshots from before the cutover. */
+  private async snapshotUsesVoteHistory(): Promise<boolean> {
+    try {
+      // On a fresh database the checkpoint is empty. The shared log's type
+      // index makes the existence check bounded to its vote entries.
+      const state = await sqlExecutor.oneOrNull<{ use_history: number }>(
+        `select coalesce(
+          (select reads_enabled from ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}
+            where id = :id),
+          not exists (select 1 from ${PROFILES_ACTIVITY_LOGS_TABLE}
+            where type = 'DROP_VOTE_EDIT')
+        ) as use_history`,
+        { id: 'competition-vote-activity' }
+      );
+      return Number(state?.use_history) === 1;
+    } catch (error) {
+      if (isMissingTableError(error)) return false;
+      throw error;
+    }
+  }
 
   async listWaves(scope: {
     readonly recordsWaveId: string | null;
@@ -414,6 +439,11 @@ export class BackendWavesExportSource implements WavesExportSource {
       }
       return rows;
     }
+    const useHistory = await (this.useVoteHistory ??=
+      this.snapshotUsesVoteHistory().catch((error: unknown) => {
+        this.useVoteHistory = undefined;
+        throw error;
+      }));
     for (let offset = 0; ; offset += LOG_PAGE) {
       const page = await asLegacyGet(() =>
         dropsDb.findDropVoteEditLogEntities(
@@ -422,7 +452,8 @@ export class BackendWavesExportSource implements WavesExportSource {
             drop_id: drop.id,
             offset,
             limit: LOG_PAGE,
-            sort_direction: PageSortDirection.DESC
+            sort_direction: PageSortDirection.DESC,
+            voteActivitySource: useHistory ? 'history' : 'legacy-snapshot'
           },
           this.ctx
         )

@@ -2711,6 +2711,9 @@ export class ChainGatewayClient {
     if (!stamp || !data || !txIdOf(data.txId)) {
       throw badAnswer(path, 'an answer without its read stamp or txId');
     }
+    if (data.accepted !== true) {
+      throw badAnswer(path, 'a successful submit without accepted: true');
+    }
     return data;
   }
 

@@ -1,4 +1,3 @@
-import { CompetitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
 import {
   competitionVoteActivityLogsSql,
   profileActivityLogColumns
@@ -331,13 +330,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       eligibleGroupIds,
       ctx
     );
-    const readHistory =
-      (!search.types.length ||
-        search.types.includes(ProfileActivityLogType.DROP_VOTE_EDIT)) &&
-      (await new CompetitionVoteActivityMigrationRepository(
-        () => this.db
-      ).readsHistory(ctx));
-    const query = buildProfileNicActivityQuery(search, access, readHistory);
+    const query = buildProfileNicActivityQuery(search, access);
     const rows = await this.db.execute<
       ProfileActivityLog & { nic_cursor_created_at: string | null }
     >(query.sql, query.params);
@@ -361,12 +354,9 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->searchLogs`);
-    const readHistory =
-      (!params.type?.length ||
-        params.type.includes(ProfileActivityLogType.DROP_VOTE_EDIT)) &&
-      (await new CompetitionVoteActivityMigrationRepository(
-        () => this.db
-      ).readsHistory(ctx));
+    const includesVotes =
+      !params.type?.length ||
+      params.type.includes(ProfileActivityLogType.DROP_VOTE_EDIT);
 
     const MAX_PAGE_SIZE = 500;
     const DEFAULT_PAGE_SIZE = 200;
@@ -457,7 +447,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     const viewerGroupsCteSql = sharedViewerGroups
       ? `${sharedViewerGroups.cteSql},`
       : '';
-    if (readHistory) {
+    if (includesVotes) {
       try {
         return await this.searchWithCompetitionVotes(params, {
           groupPieces,

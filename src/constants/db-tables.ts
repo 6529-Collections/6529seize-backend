@@ -470,3 +470,6 @@ export const IDENTITY_TDH_SYNC_SCOPE_TABLE = 'identity_tdh_sync_scope';
 export const COMPETITION_SCORE_RESETS_TABLE = 'competition_score_resets';
 export const COMPETITION_SCORE_RESET_STATE_TABLE =
   'competition_score_reset_state';
+
+export const UNVERIFIED_MINT_PRICING_ALERTS_TABLE =
+  'unverified_mint_pricing_alerts';
