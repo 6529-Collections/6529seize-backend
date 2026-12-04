@@ -139,7 +139,7 @@ export const moderationEvaluationsOf = (itemsWhere: string) =>
  * Each of these predicates reads far more rows than it matches, so a delete
  * under it would lock every row it reads in its write transaction. Live
  * writes to the table would then wait on the purge or deadlock with it.
- * Prod plans, 2026-12:
+ * The note on each entry gives what the production plan (2026-12) read.
  */
 export const LEGACY_DM_DELETE_BY_KEY: Readonly<
   Record<string, readonly string[]>
@@ -159,7 +159,10 @@ export const LEGACY_DM_DELETE_BY_KEY: Readonly<
   [DEVICE_SIGNED_EVENTS_TABLE]: ['id'],
   // No index leads with drop_id: full index scans.
   [DROP_BOOKMARKS_TABLE]: ['identity_id', 'drop_id'],
-  [DROP_QUICKVOTE_SKIPS_TABLE]: ['identity_id', 'wave_id', 'drop_id']
+  [DROP_QUICKVOTE_SKIPS_TABLE]: ['identity_id', 'wave_id', 'drop_id'],
+  // No index on wave (the relay step's `wave in (?)`): a full scan. The
+  // drop index's ingest writes rejects.
+  [WAVE_RELAY_REJECTS_TABLE]: ['id']
 };
 
 /** Steps beyond the plain `drop_id` tables, applied to the same batch. */

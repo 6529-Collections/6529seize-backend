@@ -291,7 +291,8 @@ describe('executeLegacyDmPurge', () => {
         content_moderation_evaluations: [{ id: 'eval-1' }],
         content_moderation_items: [{ id: 'item-1' }, { id: 'item-2' }],
         device_signed_events: [{ id: 'sig-1' }],
-        drop_bookmarks: [{ identity_id: 'p1', drop_id: 'd1' }]
+        drop_bookmarks: [{ identity_id: 'p1', drop_id: 'd1' }],
+        wave_relay_rejects: [{ id: 7 }]
       }
     });
     const result = await executeLegacyDmPurge(db, {
@@ -352,6 +353,9 @@ describe('executeLegacyDmPurge', () => {
     expect(result.rows.content_moderation_items).toBe(2);
     expect(result.rows['content_moderation_items (by wave)']).toBe(1);
     expect(result.rows['device_signed_events (by wave)']).toBe(1);
+    // The relay step goes by key too.
+    expect(deletesOf('wave_relay_rejects')[0].params).toEqual([[7]]);
+    expect(result.rows['wave_relay_rejects (by relay key)']).toBe(1);
   });
 
   it('splits a long key list into statements of LEGACY_DM_KEY_DELETE_BATCH keys', async () => {

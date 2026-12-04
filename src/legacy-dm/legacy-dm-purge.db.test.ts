@@ -5,6 +5,7 @@ import {
   CONTENT_MODERATION_ITEMS_TABLE,
   DEVICE_SIGNED_EVENTS_TABLE,
   DROP_BOOKMARKS_TABLE,
+  DROP_QUICKVOTE_SKIPS_TABLE,
   DROPS_TABLE,
   WAVE_RELAY_EVENTS_TABLE,
   WAVE_RELAY_REJECTS_TABLE,
@@ -352,6 +353,23 @@ const bookmark = (identityId: string, dropId: string) => ({
   bookmarked_at: 1
 });
 
+const quickvoteSkip = (identityId: string, waveId: string, dropId: string) => ({
+  identity_id: identityId,
+  wave_id: waveId,
+  drop_id: dropId,
+  skipped_at: 1
+});
+
+/** A relay reject as an insert takes it: its JSON columns as text. */
+const rejectRow = (n: number, wave: string) => {
+  const row = reject(n, wave);
+  return {
+    ...row,
+    event: JSON.stringify(row.event),
+    grant_proof: JSON.stringify(row.grant_proof)
+  };
+};
+
 describeWithSeed(
   'Legacy DM purge: deletes by key',
   [
@@ -386,6 +404,17 @@ describeWithSeed(
         bookmark('reader-1', 'dm-drop'),
         bookmark('reader-1', 'public-drop')
       ]
+    },
+    {
+      table: DROP_QUICKVOTE_SKIPS_TABLE,
+      rows: [
+        quickvoteSkip('reader-1', dmWave.id, 'dm-drop'),
+        quickvoteSkip('reader-1', publicWave.id, 'public-drop')
+      ]
+    },
+    {
+      table: WAVE_RELAY_REJECTS_TABLE,
+      rows: [reject(11, dmWave.id), reject(12, publicWave.id)]
     }
   ],
   () => {
@@ -439,6 +468,15 @@ describeWithSeed(
       expect(result.rows[DEVICE_SIGNED_EVENTS_TABLE]).toBe(1);
       expect(result.rows[`${DEVICE_SIGNED_EVENTS_TABLE} (by wave)`]).toBe(1);
       expect(result.rows[DROP_BOOKMARKS_TABLE]).toBe(1);
+      // The three-column key, and the relay step by key.
+      expect(await idsOf(DROP_QUICKVOTE_SKIPS_TABLE, 'wave_id')).toEqual([
+        publicWave.id
+      ]);
+      expect(result.rows[DROP_QUICKVOTE_SKIPS_TABLE]).toBe(1);
+      expect(await idsOf(WAVE_RELAY_REJECTS_TABLE, 'event_id')).toEqual([
+        hex(412)
+      ]);
+      expect(result.rows[`${WAVE_RELAY_REJECTS_TABLE} (by relay key)`]).toBe(1);
     });
 
     it('locks no row of another wave, so live writes in progress never wait on it', async () => {
@@ -461,7 +499,8 @@ describeWithSeed(
           })
       };
       // Another wave's writes, held open for the whole purge: a drop being
-      // published (its moderation item), a new signed event, a new bookmark.
+      // published (its moderation item), a new signed event, bookmark,
+      // quickvote skip and relay reject.
       const result = await sqlExecutor.executeNativeQueriesInTransaction(
         async (live) => {
           const sql = sqlOn(live.connection as Connection);
@@ -476,6 +515,12 @@ describeWithSeed(
           ]);
           await sql.execute(`insert into ${DROP_BOOKMARKS_TABLE} set ?`, [
             bookmark('reader-2', 'public-drop')
+          ]);
+          await sql.execute(`insert into ${DROP_QUICKVOTE_SKIPS_TABLE} set ?`, [
+            quickvoteSkip('reader-2', publicWave.id, 'public-drop')
+          ]);
+          await sql.execute(`insert into ${WAVE_RELAY_REJECTS_TABLE} set ?`, [
+            rejectRow(13, publicWave.id)
           ]);
           return await executeLegacyDmPurge(impatient, {
             nowMillis: CUTOFF,
@@ -497,6 +542,14 @@ describeWithSeed(
       expect(await idsOf(DROP_BOOKMARKS_TABLE, 'identity_id')).toEqual([
         'reader-1',
         'reader-2'
+      ]);
+      expect(await idsOf(DROP_QUICKVOTE_SKIPS_TABLE, 'identity_id')).toEqual([
+        'reader-1',
+        'reader-2'
+      ]);
+      expect(await idsOf(WAVE_RELAY_REJECTS_TABLE, 'event_id')).toEqual([
+        hex(412),
+        hex(413)
       ]);
     });
   }

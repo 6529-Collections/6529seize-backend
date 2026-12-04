@@ -161,10 +161,14 @@ export const LEGACY_DM_KEY_DELETE_BATCH = 200;
  * in key order, a consistent read that locks nothing under the CLI's
  * REPEATABLE READ, and the deletes then lock only the rows they remove.
  *
- * A row written after that read stays. DM writes are refused since the
- * cutoff, so none is expected, and the dry run after the purge counts by the
- * same predicates. One case it can't see: an evaluation added to an item
- * between the evaluations delete and the items delete is left with no item.
+ * Under REPEATABLE READ the key read sees the transaction's snapshot, taken
+ * at its first plain read, so a row committed after that stays. DM writes
+ * are refused since the cutoff, so none is expected, and the dry run after
+ * the purge counts by the same predicates. What it can't see: a row found
+ * only through a drop or item deleted in the same transaction, such as an
+ * evaluation committed to a purged item after the snapshot. Such an
+ * evaluation is left with no item, so a count of evaluations without an
+ * item before and after the run detects it.
  */
 async function deleteWhere(
   tx: LegacyDmSql,
@@ -692,9 +696,7 @@ async function purgeWaveLevel(
     if (!values.length) continue;
     add(
       `${step.table} (by relay key)`,
-      await tx.execute(`delete from ${step.table} where ${step.where}`, [
-        values
-      ])
+      await deleteWhere(tx, step.table, step.where, [values])
     );
   }
 }
