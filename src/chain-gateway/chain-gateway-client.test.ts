@@ -3509,6 +3509,21 @@ describe('ChainGatewayClient writes', () => {
     ).rejects.toMatchObject({ code: 'outcome_unknown', txId: TX });
   });
 
+  it('treats a 200 submit without an affirmative acceptance as unknown', async () => {
+    const { client } = setup(
+      withStatus(() => ({
+        status: 200,
+        json: { read: stamp(5, 'head'), data: { txId: TX, accepted: false } }
+      }))
+    );
+    await expect(
+      client.submit({ signed: '0x00', txId: TX })
+    ).rejects.toMatchObject({
+      code: 'outcome_unknown',
+      txId: TX
+    });
+  });
+
   it.each([
     ['body_too_large', 413],
     ['head_too_large', 431]

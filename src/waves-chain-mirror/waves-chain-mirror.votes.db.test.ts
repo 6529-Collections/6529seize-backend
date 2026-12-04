@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 import { competitionRepository } from '@/competitions/competition.repository';
-import { competitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
 import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
 import {
   CHAIN_DOCS_TABLE,
@@ -9,7 +8,6 @@ import {
   COMPETITION_OUTBOX_TABLE,
   COMPETITION_SCORE_HISTORY_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
-  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_VOTES_TABLE,
   COMPETITIONS_TABLE,
   DROP_REAL_VOTE_IN_TIME_TABLE,
@@ -85,9 +83,6 @@ const TABLES = [
 describe('WavesChainMirror: votes and boards in the database', () => {
   beforeEach(async () => {
     await clearMirrorTables(sqlExecutor);
-    await sqlExecutor.execute(
-      `delete from ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}`
-    );
     await sqlExecutor.execute(
       `delete from ${PROFILE_LATEST_LOG_TABLE} where profile_id = 'p1'`
     );
@@ -459,11 +454,7 @@ describe('WavesChainMirror: votes and boards in the database', () => {
     ).toEqual([]);
   });
 
-  it('writes primary activity into vote history and advances last activity after retiring duplicate writes', async () => {
-    const migration = competitionVoteActivityMigrationRepository;
-    await migration.backfillNext();
-    await migration.advance('enable-reads');
-    await migration.advance('retire-writes');
+  it('writes primary vote activity into history and advances profile recency', async () => {
     await applyMappedVote();
     expect(
       await sqlExecutor.execute(

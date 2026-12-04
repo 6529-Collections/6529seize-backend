@@ -961,7 +961,7 @@ describe('DropsDb', () => {
       wave_id: 'wave-1',
       offset: 0,
       limit: 20,
-      log_types: ['DROP_CREATED', 'DROP_VOTE_EDIT'],
+      log_types: ['DROP_CREATED'],
       sort_direction: PageSortDirection.DESC
     };
 
@@ -969,7 +969,7 @@ describe('DropsDb', () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropLogEntities({ ...logParams, drop_id: 'drop-1' }, {});
-      const [sql, params] = execute.mock.calls[1];
+      const [sql, params] = execute.mock.calls[0];
       expect(sql).toContain('force index (idx_pal_target_type_created_at)');
       expect(sql).toContain('target_id = :drop_id');
       expect(sql).toContain('additional_data_2 = :wave_id');
@@ -981,7 +981,7 @@ describe('DropsDb', () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropLogEntities({ ...logParams, drop_id: null }, {});
-      const [sql] = execute.mock.calls[1];
+      const [sql] = execute.mock.calls[0];
       expect(sql).toContain(
         `/*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */`
       );
@@ -989,29 +989,31 @@ describe('DropsDb', () => {
       expect(sql).not.toContain('force index');
     });
 
-    it("reads a drop's vote edits through the target index", async () => {
+    it("reads a legacy snapshot's drop vote edits through the target index", async () => {
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropVoteEditLogEntities(
+        {
+          ...logParams,
+          drop_id: 'drop-1',
+          voteActivitySource: 'legacy-snapshot'
+        },
+        {}
+      );
+      const [sql] = execute.mock.calls[0];
+      expect(sql).toContain('force index (idx_pal_target_type_created_at)');
+      expect(sql).toContain('target_id = :drop_id');
+    });
+
+    it('reads live drop vote edits from competition history', async () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropVoteEditLogEntities(
         { ...logParams, drop_id: 'drop-1' },
         {}
       );
-      const [sql] = execute.mock.calls[1];
-      expect(sql).toContain('force index (idx_pal_target_type_created_at)');
-      expect(sql).toContain('target_id = :drop_id');
-    });
-
-    it('reads drop vote edits from competition history after the switch', async () => {
-      const execute = jest
-        .fn()
-        .mockResolvedValueOnce([{ reads_enabled: 1 }])
-        .mockResolvedValueOnce([]);
-      const repo = new DropsDb(() => ({ execute }) as any);
-      await repo.findDropVoteEditLogEntities(
-        { ...logParams, drop_id: 'drop-1' },
-        {}
-      );
-      const [sql] = execute.mock.calls[1];
+      expect(execute).toHaveBeenCalledTimes(1);
+      const [sql] = execute.mock.calls[0];
       expect(sql).toContain(COMPETITION_VOTE_HISTORY_TABLE);
       expect(sql).not.toContain('profile_activity_logs');
       expect(sql).toContain('target_id = :drop_id');
