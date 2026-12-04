@@ -303,7 +303,9 @@ describe('executeLegacyDmPurge', () => {
     ]);
     for (const lookup of lookups) {
       expect(lookup.sql).toMatch(/^select id from content_moderation_items /);
-      expect(lookup.sql).not.toMatch(/for update|for share|lock in share mode/i);
+      expect(lookup.sql).not.toMatch(
+        /for update|for share|lock in share mode/i
+      );
     }
     // Deletes: by the ids read, evaluations before items, nothing else.
     const deletes = moderation.filter((s) => s.kind === 'execute');

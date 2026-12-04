@@ -364,7 +364,9 @@ describeWithSeed(
       // By the drop and its revision, by the description drop, then the
       // rejected draft by the wave.
       expect(result.rows[CONTENT_MODERATION_ITEMS_TABLE]).toBe(3);
-      expect(result.rows[`${CONTENT_MODERATION_ITEMS_TABLE} (by wave)`]).toBe(1);
+      expect(result.rows[`${CONTENT_MODERATION_ITEMS_TABLE} (by wave)`]).toBe(
+        1
+      );
       expect(result.rows[CONTENT_MODERATION_EVALUATIONS_TABLE]).toBe(3);
       expect(
         result.rows[`${CONTENT_MODERATION_EVALUATIONS_TABLE} (by wave)`]
