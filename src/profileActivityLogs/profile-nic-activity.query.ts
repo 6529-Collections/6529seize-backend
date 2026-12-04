@@ -21,8 +21,7 @@ export interface ProfileNicActivitySearch {
 
 export function buildProfileNicActivityQuery(
   search: ProfileNicActivitySearch,
-  access: { conditions: string[]; params: Record<string, unknown> },
-  readVoteHistory = false
+  access: { conditions: string[]; params: Record<string, unknown> }
 ) {
   const params: Record<string, unknown> = {
     ...access.params,
@@ -34,9 +33,12 @@ export function buildProfileNicActivityQuery(
   const types = search.types.length
     ? Array.from(new Set(search.types))
     : [null, ProfileActivityLogType.RATING_EDIT];
+  const includesVotes =
+    !search.types.length ||
+    search.types.includes(ProfileActivityLogType.DROP_VOTE_EDIT);
   const branches: string[] = [];
   const projection = (
-    readVoteHistory ? profileActivityLogColumns : ['id', 'created_at']
+    includesVotes ? profileActivityLogColumns : ['id', 'created_at']
   )
     .map((column) => `pa_logs.${column}`)
     .join(', ');
@@ -56,10 +58,7 @@ export function buildProfileNicActivityQuery(
         const predicates = matter ? [...conditions, matter] : conditions;
         // Existing composite indexes support these equality branches. Let the
         // optimizer select their deployed names; no schema/index change needed.
-        for (const { source, predicate } of activitySources(
-          type,
-          readVoteHistory
-        )) {
+        for (const { source, predicate } of activitySources(type)) {
           branches.push(`(SELECT ${projection}
             FROM ${source} pa_logs
             WHERE ${[...predicates, predicate].join(' AND ')}
@@ -70,7 +69,7 @@ export function buildProfileNicActivityQuery(
   }
   // Each branch needs K rows, even when every match comes from just one branch.
   // Deduplication precedes the final limit because actor/proxy/target overlap.
-  if (readVoteHistory) {
+  if (includesVotes) {
     return {
       sql: `WITH candidates AS (${branches.join('\nUNION DISTINCT\n')})
         SELECT candidates.*, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS nic_cursor_created_at
@@ -89,16 +88,12 @@ export function buildProfileNicActivityQuery(
   };
 }
 
-function activitySources(
-  type: ProfileActivityLogType | null,
-  readVoteHistory: boolean
-) {
+function activitySources(type: ProfileActivityLogType | null) {
   const shared = { source: PROFILES_ACTIVITY_LOGS_TABLE, predicate: '1 = 1' };
   const history = {
     source: `(${competitionVoteActivityLogsSql})`,
     predicate: '1 = 1'
   };
-  if (!readVoteHistory) return [shared];
   if (type === ProfileActivityLogType.DROP_VOTE_EDIT) return [history];
   return type === null
     ? [{ ...shared, predicate: "pa_logs.type <> 'DROP_VOTE_EDIT'" }, history]
