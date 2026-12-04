@@ -62,8 +62,7 @@ describe('delegations routes pagination', () => {
         undefined,
         false,
         size,
-        pageNo,
-        undefined
+        pageNo
       ]
     }
   ])('$route', ({ route, mock, expectedArgs }) => {
@@ -105,5 +104,12 @@ describe('delegations routes pagination', () => {
         expectedArgs(10, 3)
       );
     });
+
+    it.each(['1', '26553065', 'abc'])(
+      'ignores a block query value of %p',
+      async (block) => {
+        expect(await call({ block })).toEqual(expectedArgs(50, 1));
+      }
+    );
   });
 });
