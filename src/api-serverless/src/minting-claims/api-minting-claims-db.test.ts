@@ -1,4 +1,5 @@
 import {
+  fetchMintingClaimsPage,
   updateMintingClaimIfEditable,
   updateMintingClaimIfNotUploading
 } from '@/api/minting-claims/api.minting-claims.db';
@@ -10,6 +11,24 @@ jest.mock('@/sql-executor', () => ({
     executeNativeQueriesInTransaction: jest.fn()
   }
 }));
+
+it('looks up launch plan existence for the requested claim page and chain', async () => {
+  const rows = [
+    { claim_id: 583, has_auto_launch_plan: 1 },
+    { claim_id: 582, has_auto_launch_plan: 0 }
+  ];
+  jest.mocked(sqlExecutor.execute).mockResolvedValueOnce(rows);
+
+  await expect(fetchMintingClaimsPage('0xABC', 10, 20, 1)).resolves.toEqual(
+    rows
+  );
+  expect(sqlExecutor.execute).toHaveBeenLastCalledWith(
+    expect.stringContaining(
+      "launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id)"
+    ),
+    { contract: '0xabc', limit: 10, offset: 20, launchChainId: 1 }
+  );
+});
 
 describe('updateMintingClaimIfEditable', () => {
   const executeMock = sqlExecutor.execute as jest.MockedFunction<
