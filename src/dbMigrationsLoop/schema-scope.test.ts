@@ -58,11 +58,6 @@ jest.mock('./wave-score-input-index-schema', () => ({
 }));
 import { getDataSource } from '@/db';
 import { CompetitionLifecycleEventEntity } from '@/entities/ICompetition';
-import {
-  CompetitionVoteActivityMigrationEntity,
-  CompetitionVoteHistoryEntity
-} from '@/entities/ICompetitionRuntime';
-import { expandCompetitionVoteHistory } from './competition-vote-activity-schema';
 jest.mock('./competition-vote-activity-schema', () => ({
   expandCompetitionVoteHistory: jest.fn().mockResolvedValue(undefined)
 }));
@@ -150,39 +145,15 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       .mockResolvedValue([]);
   });
 
-  it('expands only the vote history and migration tables for the vote activity schema scope', async () => {
-    const schema_scope = 'competition-vote-activity-schema';
-    await expect(invoke({ schema_scope })).resolves.toEqual({ schema_scope });
-    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
-      logger: expect.anything(),
-      entities: [
-        CompetitionVoteHistoryEntity,
-        CompetitionVoteActivityMigrationEntity
-      ],
-      syncEntities: false,
-      skipRedis: true
-    });
-    expect(expandCompetitionVoteHistory).toHaveBeenCalledTimes(1);
-    expect(getDataSource().synchronize).toHaveBeenCalledTimes(1);
-    expect(migrations.getInstance).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    'competition-vote-activity-backfill',
-    'competition-vote-activity-enable-reads',
-    'competition-vote-activity-retire-writes',
-    'competition-vote-activity-resume-writes'
-  ])('rejects a scheduled invocation of %s', async (schema_scope) => {
-    await expect(invoke({ ...scheduledEvent, schema_scope })).rejects.toThrow(
-      'Unsupported database schema scope'
-    );
-    expect(doInDbContext).not.toHaveBeenCalled();
-  });
-
   it.each([
     'competition-history-preparation',
     'competition-runtime-schema',
     'competition-runtime-retirement',
+    'competition-vote-activity-schema',
+    'competition-vote-activity-backfill',
+    'competition-vote-activity-enable-reads',
+    'competition-vote-activity-retire-writes',
+    'competition-vote-activity-resume-writes',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
