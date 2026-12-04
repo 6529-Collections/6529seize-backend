@@ -150,6 +150,14 @@ function createMapper() {
       })
     })
   };
+  // The waves that stay on 6529.io; every other wave moves.
+  const staying = new Set<string>();
+  const wavesScope = {
+    staysForDisplay: jest.fn(
+      async (waveIds: string[]) =>
+        new Map(waveIds.map((id) => [id, staying.has(id)]))
+    )
+  };
 
   return {
     mapper: new ApiWaveOverviewMapper(
@@ -158,7 +166,8 @@ function createMapper() {
       identitySubscriptionsDb as any,
       userGroupsService as any,
       directMessageWaveDisplayService as any,
-      identityFetcher as any
+      identityFetcher as any,
+      wavesScope
     ),
     deps: {
       wavesApiDb,
@@ -166,8 +175,10 @@ function createMapper() {
       identitySubscriptionsDb,
       userGroupsService,
       directMessageWaveDisplayService,
-      identityFetcher
-    }
+      identityFetcher,
+      wavesScope
+    },
+    staying
   };
 }
 
@@ -226,6 +237,7 @@ describe('ApiWaveOverviewMapper', () => {
       description_drop: {},
       total_drops_count: 3,
       is_private: false,
+      stays_on_site: false,
       ...expectedNeutralWaveRepAndScore()
     });
     expect(result['wave-1']).not.toHaveProperty('pfp');
@@ -425,6 +437,56 @@ describe('ApiWaveOverviewMapper', () => {
     );
   });
 
+  it('says whether each wave stays on 6529.io, from one lookup for the response', async () => {
+    const { mapper, deps, staying } = createMapper();
+    staying.add('staying-wave');
+    const ctx = {
+      authenticationContext: AuthenticationContext.notAuthenticated()
+    };
+
+    const result = await mapper.mapWaves(
+      [makeWave({ id: 'moved-wave' }), makeWave({ id: 'staying-wave' })],
+      ctx
+    );
+
+    expect(result['moved-wave'].stays_on_site).toBe(false);
+    expect(result['staying-wave'].stays_on_site).toBe(true);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledWith(
+      ['moved-wave', 'staying-wave'],
+      ctx
+    );
+  });
+
+  it('gives a parent wave its own stays_on_site from the same lookup', async () => {
+    const { mapper, deps, staying } = createMapper();
+    const parentWave = makeWave({
+      id: 'moved-parent',
+      description_drop_id: 'parent-description-drop'
+    });
+    const subwave = makeWave({
+      id: 'staying-subwave',
+      parent_wave_id: parentWave.id
+    });
+    staying.add(subwave.id);
+    deps.wavesApiDb.findVisibleParentWavesByChildWaveIds.mockResolvedValue({
+      [subwave.id]: parentWave
+    });
+    const ctx = {
+      authenticationContext: AuthenticationContext.notAuthenticated()
+    };
+
+    const result = await mapper.mapWaves([subwave], ctx);
+
+    expect(result[subwave.id].stays_on_site).toBe(true);
+    expect(result[subwave.id].parent_wave?.stays_on_site).toBe(false);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledWith(
+      [subwave.id, parentWave.id],
+      ctx
+    );
+  });
+
   it('maps part-one description drop content, media, total drops count and privacy', async () => {
     const { mapper, deps } = createMapper();
     deps.dropsDb.getDropPartOnes.mockResolvedValue({
@@ -478,7 +540,8 @@ describe('ApiWaveOverviewMapper', () => {
   });
 
   it('maps authenticated context and direct-message display overrides', async () => {
-    const { mapper, deps } = createMapper();
+    const { mapper, deps, staying } = createMapper();
+    staying.add('wave-1');
     const wave = makeWave({
       type: WaveType.RANK,
       picture: 'original.png',
@@ -548,6 +611,7 @@ describe('ApiWaveOverviewMapper', () => {
       description_drop: {},
       total_drops_count: 3,
       is_private: false,
+      stays_on_site: true,
       contributors: [
         {
           handle: 'alice',
