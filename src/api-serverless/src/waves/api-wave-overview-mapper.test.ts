@@ -487,6 +487,41 @@ describe('ApiWaveOverviewMapper', () => {
     );
   });
 
+  it('says a wave moves when the stays_on_site lookup leaves it out', async () => {
+    const { mapper, deps } = createMapper();
+    deps.wavesScope.staysForDisplay.mockResolvedValueOnce(
+      new Map([['listed-wave', true]])
+    );
+
+    const result = await mapper.mapWaves(
+      [makeWave({ id: 'listed-wave' }), makeWave({ id: 'unlisted-wave' })],
+      { authenticationContext: AuthenticationContext.notAuthenticated() }
+    );
+
+    expect(result['listed-wave'].stays_on_site).toBe(true);
+    expect(result['unlisted-wave'].stays_on_site).toBe(false);
+  });
+
+  it('rejects with no partial result when the stays_on_site lookup fails', async () => {
+    const { mapper, deps } = createMapper();
+    const failure = new Error('scope lookup failed');
+    deps.wavesScope.staysForDisplay.mockRejectedValueOnce(failure);
+    let result: Awaited<ReturnType<typeof mapper.mapWaves>> | undefined;
+    let error: unknown;
+
+    try {
+      result = await mapper.mapWaves([makeWave({ id: 'moved-wave' })], {
+        authenticationContext: AuthenticationContext.notAuthenticated()
+      });
+    } catch (e) {
+      error = e;
+    }
+
+    expect(error).toBe(failure);
+    expect(result).toBeUndefined();
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+  });
+
   it('maps part-one description drop content, media, total drops count and privacy', async () => {
     const { mapper, deps } = createMapper();
     deps.dropsDb.getDropPartOnes.mockResolvedValue({
