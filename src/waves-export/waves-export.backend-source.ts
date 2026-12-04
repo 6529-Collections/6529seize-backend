@@ -189,11 +189,13 @@ export class BackendWavesExportSource implements WavesExportSource {
   private readonly ctx: RequestContext = {
     authenticationContext: AuthenticationContext.notAuthenticated()
   };
-  private voteHistoryAvailable?: Promise<boolean>;
+  private useVoteHistory?: Promise<boolean>;
 
   /** Exports also run against restored snapshots from before the cutover. */
   private async snapshotUsesVoteHistory(): Promise<boolean> {
     try {
+      // On a fresh database the checkpoint is empty. The shared log's type
+      // index makes the existence check bounded to its vote entries.
       const state = await sqlExecutor.oneOrNull<{ use_history: number }>(
         `select coalesce(
           (select reads_enabled from ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}
@@ -437,8 +439,11 @@ export class BackendWavesExportSource implements WavesExportSource {
       }
       return rows;
     }
-    const useHistory = await (this.voteHistoryAvailable ??=
-      this.snapshotUsesVoteHistory());
+    const useHistory = await (this.useVoteHistory ??=
+      this.snapshotUsesVoteHistory().catch((error: unknown) => {
+        this.useVoteHistory = undefined;
+        throw error;
+      }));
     for (let offset = 0; ; offset += LOG_PAGE) {
       const page = await asLegacyGet(() =>
         dropsDb.findDropVoteEditLogEntities(

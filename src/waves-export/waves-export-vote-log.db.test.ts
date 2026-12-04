@@ -303,5 +303,32 @@ describeWithSeed(
         query.mockRestore();
       }
     });
+
+    it('can retry source selection after a transient snapshot lookup error', async () => {
+      const read = sqlExecutor.oneOrNull.bind(sqlExecutor);
+      const error = new Error('Snapshot lookup interrupted');
+      let interrupted = false;
+      const query = jest
+        .spyOn(sqlExecutor, 'oneOrNull')
+        .mockImplementation((sql, params, options) => {
+          if (
+            !interrupted &&
+            sql.includes(COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE)
+          ) {
+            interrupted = true;
+            return Promise.reject(error);
+          }
+          return read(sql, params, options);
+        });
+      const source = new BackendWavesExportSource();
+      try {
+        await expect(source.entryVoteLog(legacyEntry)).rejects.toBe(error);
+        await expect(source.entryVoteLog(legacyEntry)).resolves.toEqual([
+          legacyLog
+        ]);
+      } finally {
+        query.mockRestore();
+      }
+    });
   }
 );

@@ -334,6 +334,7 @@ describeWithSeed(
           target_id: 'drop-hidden'
         }
       ];
+      // Attach the archived display fields to the existing native mutation.
       const linked = archivedVoteActivity(logs[0]);
       await sqlExecutor.execute(
         `UPDATE ${COMPETITION_VOTE_HISTORY_TABLE}

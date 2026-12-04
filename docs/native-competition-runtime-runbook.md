@@ -254,13 +254,19 @@ decision mirror records sibling votes in native history along with their scores
 and update events.
 
 Keep the vote-activity checkpoint and original historical logs in recovery
-snapshots. The waves exporter uses native history for native entries. For
-legacy entries, it reads vote history after the recorded cutover and the
-original log when exporting a snapshot taken before the cutover.
+snapshots. The checkpoint is a read-only record of the cutover. The waves
+exporter uses native history for native entries. For legacy entries, it reads
+vote history after the recorded cutover and the original log when exporting a
+snapshot taken before the cutover.
 
-An older database restored for live traffic needs the completed vote activity
-backfill before starting current application code. The original migration is
-documented in [PR #2759](https://github.com/6529-Collections/6529seize-backend/pull/2759).
+Prefer a post-cutover recovery snapshot with the completed checkpoint. For an
+older restore, run the [migration release from PR #2759](https://github.com/6529-Collections/6529seize-backend/pull/2759)
+in an isolated environment connected to the restored database. Apply that
+release's schema and backfill, enable its history readers, then retire its
+duplicate writes. Confirm `backfill_complete`, `reads_enabled` and
+`writes_retired` before starting the current application on the restored
+database for live traffic.
+
 For a code rollback, use a release that already reads vote activity from
 history so it can serve votes accepted after duplicate writes ended.
 
