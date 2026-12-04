@@ -35,6 +35,8 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWave.required': ['stays_on_site'],
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
+  // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
+  'schema ApiWaveOverview.required': ['stays_on_site'],
   // Rating credit always returned these three fields; the contract required an
   // undeclared `credit` instead, so it now requires the fields actually sent.
   'schema ApiAvailableRatingCredit.required': [
