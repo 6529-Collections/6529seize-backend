@@ -14,6 +14,8 @@ import {
   IDENTITIES_TABLE,
   IDENTITY_CHAIN_MIRROR_STATE_TABLE,
   IDENTITY_CHAIN_RATING_EVENTS_TABLE,
+  PROFILE_LATEST_LOG_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   PROFILES_TABLE,
   RATINGS_TABLE
 } from '@/constants';
@@ -21,6 +23,7 @@ import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import { IdentityChainMirrorDb, NO_RETRY } from './identity-chain-mirror.db';
 import { consolidationKeyOf, planIdentity } from './identity-plan';
 import { EMPTY_PROFILE_DOC_FIELDS } from './profile-doc';
+import { chainRatingLogId } from './rating-activity-logs';
 
 const W = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
 const A = W(1);
@@ -809,10 +812,18 @@ describeWithSeed(
       // Written before the window: left alone.
       expect(await db.fillRatingEventProfiles(51)).toEqual({
         filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
         after: null
       });
       expect(await db.fillRatingEventProfiles(50)).toEqual({
         filled: 1,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
         after: null
       });
       const [filled] = await sqlExecutor.execute<any>(
@@ -866,13 +877,24 @@ describeWithSeed(
       // Nothing mapped yet: nothing to fill, the whole window looked at.
       expect(await db.fillRatingEventProfiles(100)).toEqual({
         filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
         after: null
       });
       await inTx((conn) => db.insertMapping(P, BOB, 'LEGACY', 1, conn));
       // No time: nothing looked at, from the window's start next time.
       expect(
         await db.fillRatingEventProfiles(100, { inTime: () => false })
-      ).toEqual({ filled: 0, after: base + 1 });
+      ).toEqual({
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: base + 1
+      });
       expect(await unfilled()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       // From the place given, three ids a statement, to the window's end.
       expect(
@@ -881,24 +903,59 @@ describeWithSeed(
           chunk: 3,
           maxIds: 4
         })
-      ).toEqual({ filled: 4, after: null });
+      ).toEqual({
+        filled: 4,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
       expect(await unfilled()).toEqual([1, 2, 3, 4, 5, 10]);
       // From the window's start, four ids a call at most: two statements.
       expect(
         await db.fillRatingEventProfiles(100, { chunk: 3, maxIds: 4 })
-      ).toEqual({ filled: 3, after: base + 7 });
+      ).toEqual({
+        filled: 3,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: base + 7
+      });
       expect(await unfilled()).toEqual([1, 2, 10]);
       expect(
         await db.fillRatingEventProfiles(100, { after: base + 7, chunk: 3 })
-      ).toEqual({ filled: 0, after: null });
+      ).toEqual({
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
       // A place behind the window, or past its end, starts at its start.
       await inTx((conn) => db.insertMapping(Q, ALICE, 'LEGACY', 1, conn));
       expect(
         await db.fillRatingEventProfiles(100, { after: base - 1, chunk: 3 })
-      ).toEqual({ filled: 7, after: null });
+      ).toEqual({
+        filled: 7,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
       expect(
         await db.fillRatingEventProfiles(100, { after: base + 100 })
-      ).toEqual({ filled: 0, after: null });
+      ).toEqual({
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
       const targets = await sqlExecutor.execute<any>(
         `select height, target_profile_id from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE} order by id`
       );
@@ -910,6 +967,318 @@ describeWithSeed(
         ...[3, 4, 5, 6, 7, 8, 9].map((it) => [it, ALICE]),
         [10, null]
       ]);
+    });
+
+    it("logs a walk's mapped rating events once, and moves the raters' latest activity only forward", async () => {
+      const R = '0x' + 'ef'.repeat(32);
+      // Whole seconds: the datetime column holds no fraction.
+      const time = (height: number) =>
+        Date.UTC(2026, 11, 2, 12) + height * 1000;
+      const row = (height: number, other: Record<string, unknown> = {}) => ({
+        height,
+        block_time_ms: time(height),
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: 'Kind',
+        old_rating: 0,
+        new_rating: 5,
+        total_after: 5,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET',
+        ...other
+      });
+      await inTx((conn) =>
+        db.insertRatingEvents(
+          [
+            row(100),
+            row(101, { origin: 'CAP_CUT', old_rating: 5, new_rating: 3 }),
+            row(102, { origin: 'UNKNOWN' }),
+            row(103, { origin: 'IMPORT', by_import: true }),
+            row(104, {
+              matter: 'CIC',
+              matter_category: '',
+              new_rating: -2
+            }),
+            // A rater not mapped yet.
+            row(105, { rater_principal: R, rater_profile_id: null })
+          ],
+          100,
+          conn
+        )
+      );
+      // Bob's latest activity is later than any of these rows: it stays.
+      // The other rater's is earlier: it moves forward to its row's time.
+      const LATER = new Date(Date.UTC(2027, 0, 1));
+      const EARLIER = new Date(Date.UTC(2020, 0, 1));
+      await sqlExecutor.execute(
+        `insert into ${PROFILE_LATEST_LOG_TABLE} (profile_id, latest_activity)
+         values (:bob, :later), (:place, :earlier)`,
+        { bob: BOB, later: LATER, place: PLACE, earlier: EARLIER }
+      );
+      const logs = async () =>
+        (
+          await sqlExecutor.execute<any>(
+            `select id, profile_id, target_id, contents, type, proxy_id, created_at,
+                    additional_data_1, additional_data_2
+             from ${PROFILES_ACTIVITY_LOGS_TABLE} order by created_at, id`
+          )
+        ).map((it: any) => ({
+          ...it,
+          contents:
+            typeof it.contents === 'string'
+              ? JSON.parse(it.contents)
+              : it.contents,
+          created_at: new Date(it.created_at).getTime()
+        }));
+      const latest = async () =>
+        new Map(
+          (
+            await sqlExecutor.execute<any>(
+              `select profile_id, latest_activity from ${PROFILE_LATEST_LOG_TABLE}`
+            )
+          ).map((it: any) => [
+            it.profile_id,
+            new Date(it.latest_activity).getTime()
+          ])
+        );
+      // The set, the cap cut and the CIC set; the UNKNOWN row counted; the
+      // import and the unmapped rater's row left out.
+      expect(await db.fillRatingEventProfiles(100, { chunk: 2 })).toEqual({
+        filled: 0,
+        logged: 3,
+        unknown: 1,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
+      const id = (height: number, other: Record<string, unknown> = {}) =>
+        chainRatingLogId(row(height, other));
+      expect(await logs()).toEqual([
+        {
+          id: id(100),
+          profile_id: BOB,
+          target_id: ALICE,
+          contents: {
+            old_rating: 0,
+            new_rating: 5,
+            rating_matter: 'REP',
+            rating_category: 'Kind',
+            change_reason: 'USER_EDIT'
+          },
+          type: 'RATING_EDIT',
+          proxy_id: null,
+          created_at: time(100),
+          additional_data_1: 'REP',
+          additional_data_2: 'Kind'
+        },
+        expect.objectContaining({
+          id: id(101),
+          contents: expect.objectContaining({
+            old_rating: 5,
+            new_rating: 3,
+            change_reason: 'LOST_TDH'
+          })
+        }),
+        expect.objectContaining({
+          id: id(104, { matter: 'CIC', matter_category: '' }),
+          contents: expect.objectContaining({
+            rating_matter: 'CIC',
+            rating_category: 'CIC',
+            new_rating: -2
+          }),
+          additional_data_1: 'CIC',
+          additional_data_2: 'CIC'
+        })
+      ]);
+      expect((await latest()).get(BOB)).toBe(LATER.getTime());
+      expect((await latest()).get(PLACE)).toBe(EARLIER.getTime());
+      // The walk again: nothing written twice.
+      expect(await db.fillRatingEventProfiles(100)).toEqual({
+        filled: 0,
+        logged: 0,
+        unknown: 1,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
+      expect(await logs()).toHaveLength(3);
+      // The rater mapped: the next walk fills and logs the row, and the
+      // rater's latest activity becomes its time.
+      await inTx((conn) => db.insertMapping(R, PLACE, 'FOUNDER', 1, conn));
+      expect(await db.fillRatingEventProfiles(100)).toEqual({
+        filled: 1,
+        logged: 1,
+        unknown: 1,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      });
+      expect((await logs()).map((it: any) => it.id)).toContain(
+        id(105, { rater_principal: R })
+      );
+      expect((await latest()).get(PLACE)).toBe(time(105));
+      // A row of the window already logged by another run is left as it is.
+      await sqlExecutor.execute(
+        `update ${PROFILES_ACTIVITY_LOGS_TABLE} set additional_data_2 = 'kept' where id = :id`,
+        { id: id(100) }
+      );
+      await db.logRatingEvents(0, Number.MAX_SAFE_INTEGER, 100);
+      expect(
+        (await logs()).find((it: any) => it.id === id(100)).additional_data_2
+      ).toBe('kept');
+    });
+
+    describe('the rating logs of the fill', () => {
+      const R = '0x' + 'ef'.repeat(32);
+      const time = (height: number) =>
+        Date.UTC(2026, 11, 2, 12) + height * 1000;
+      const row = (height: number, other: Record<string, unknown> = {}) => ({
+        height,
+        block_time_ms: time(height),
+        rater_principal: R,
+        rater_profile_id: null,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: 'Kind',
+        old_rating: 0,
+        new_rating: 5,
+        total_after: 5,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET',
+        ...other
+      });
+      const count = async (table: string, where = '1 = 1') => {
+        const [it] = await sqlExecutor.execute<any>(
+          `select count(*) as n from ${table} where ${where}`
+        );
+        return Number(it.n);
+      };
+
+      it('with logging off (the identity rebuilder), fills the profile ids of set and cap cut events and writes no log or latest activity', async () => {
+        await inTx((conn) =>
+          db.insertRatingEvents(
+            [
+              row(100),
+              row(101, { origin: 'CAP_CUT', old_rating: 5, new_rating: 2 })
+            ],
+            100,
+            conn
+          )
+        );
+        await inTx((conn) => db.insertMapping(R, PLACE, 'FOUNDER', 1, conn));
+        expect(await db.fillRatingEventProfiles(100, { log: false })).toEqual({
+          filled: 2,
+          logged: 0,
+          unknown: 0,
+          logsFailed: 0,
+          logProblem: null,
+          after: null
+        });
+        expect(
+          await count(
+            IDENTITY_CHAIN_RATING_EVENTS_TABLE,
+            `rater_profile_id = '${PLACE}'`
+          )
+        ).toBe(2);
+        expect(await count(PROFILES_ACTIVITY_LOGS_TABLE)).toBe(0);
+        expect(await count(PROFILE_LATEST_LOG_TABLE)).toBe(0);
+        // With logging on, the next walk logs them.
+        expect(await db.fillRatingEventProfiles(100)).toMatchObject({
+          filled: 0,
+          logged: 2
+        });
+      });
+
+      it('goes on past a range whose logging fails, and logs it on a later pass', async () => {
+        await inTx((conn) =>
+          db.insertRatingEvents(
+            [1, 2, 3, 4].map((it) => row(it, { rater_profile_id: BOB })),
+            100,
+            conn
+          )
+        );
+        const spy = jest
+          .spyOn(db, 'logRatingEvents')
+          .mockRejectedValueOnce(new Error('Lock wait timeout exceeded'));
+        try {
+          // Two ranges of two: the first one's logging fails.
+          expect(await db.fillRatingEventProfiles(100, { chunk: 2 })).toEqual({
+            filled: 0,
+            logged: 2,
+            unknown: 0,
+            logsFailed: 1,
+            logProblem: 'Lock wait timeout exceeded',
+            after: null
+          });
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await count(PROFILES_ACTIVITY_LOGS_TABLE)).toBe(2);
+        expect(await db.fillRatingEventProfiles(100)).toMatchObject({
+          logged: 2,
+          logsFailed: 0
+        });
+        expect(await count(PROFILES_ACTIVITY_LOGS_TABLE)).toBe(4);
+      });
+
+      it('logs more rows than one statement takes: 1,001 events of 501 raters', async () => {
+        const rater = (i: number) =>
+          `00000000-0000-4000-8000-${String(i % 501).padStart(12, '0')}`;
+        await inTx((conn) =>
+          db.insertRatingEvents(
+            Array.from({ length: 1001 }, (_, i) =>
+              row(1000 + i, { rater_profile_id: rater(i) })
+            ),
+            100,
+            conn
+          )
+        );
+        expect(await db.fillRatingEventProfiles(100)).toMatchObject({
+          logged: 1001,
+          logsFailed: 0
+        });
+        expect(
+          await count(PROFILES_ACTIVITY_LOGS_TABLE, `id like 'chain-rating:%'`)
+        ).toBe(1001);
+        expect(await count(PROFILE_LATEST_LOG_TABLE)).toBe(501);
+        // Each rater's latest activity is its newest row's time.
+        const [last] = await sqlExecutor.execute<any>(
+          `select latest_activity from ${PROFILE_LATEST_LOG_TABLE} where profile_id = :p`,
+          { p: rater(0) }
+        );
+        expect(new Date(last.latest_activity).getTime()).toBe(time(1501));
+        // Again: the 1,001 ids are read back (two statements) and nothing
+        // is written.
+        expect(await db.fillRatingEventProfiles(100)).toMatchObject({
+          logged: 0
+        });
+        expect(await count(PROFILES_ACTIVITY_LOGS_TABLE)).toBe(1001);
+      });
+
+      it("deletes the chain's rating log rows on a relaunch, and 6529.io's own rows stay", async () => {
+        await inTx((conn) =>
+          db.insertRatingEvents([row(7, { rater_profile_id: BOB })], 100, conn)
+        );
+        await db.fillRatingEventProfiles(100);
+        await sqlExecutor.execute(
+          `insert into ${PROFILES_ACTIVITY_LOGS_TABLE}
+             (id, profile_id, target_id, contents, type, created_at)
+           values ('site-edit-1', :bob, :alice, '{}', 'RATING_EDIT', :at)`,
+          { bob: BOB, alice: ALICE, at: new Date(time(1)) }
+        );
+        expect(await count(PROFILES_ACTIVITY_LOGS_TABLE)).toBe(2);
+        await inTx((conn) => db.clearChainRatingLogs(conn));
+        const rows = await sqlExecutor.execute<any>(
+          `select id from ${PROFILES_ACTIVITY_LOGS_TABLE}`
+        );
+        expect(rows.map((it: any) => it.id)).toEqual(['site-edit-1']);
+      });
     });
 
     it('keeps the rating ledger: values set and removed, totals by target', async () => {

@@ -15,6 +15,8 @@ import {
   IDENTITY_CHAIN_RATING_LEDGER_TABLE,
   IDENTITY_CHAIN_REGROUPS_TABLE,
   IDENTITY_CHAIN_WALLETS_TABLE,
+  PROFILE_LATEST_LOG_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   PROFILES_TABLE,
   RATINGS_TABLE,
   USE_CASE_CONSOLIDATION
@@ -42,6 +44,13 @@ import {
 import { ProfileDocStatement } from './profile-doc';
 import { WalletBindingRow } from './wallet-bindings';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
+import {
+  CHAIN_RATING_LOG_ID_PREFIX,
+  ChainRatingLog,
+  LOGGED_ORIGINS,
+  RatingEventForLog,
+  ratingLogOf
+} from './rating-activity-logs';
 import type { DelegationRowWrite } from './delegation-rows';
 
 export type { DelegationRowWrite };
@@ -1468,8 +1477,16 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
    * last row), until `maxIds` ids are looked at or `inTime` says stop.
    * Neither null column is indexed: by primary key, each statement reads
    * and locks one short range, however many null rows the window holds.
-   * Returns the rows changed and where the next call goes on from (null:
-   * the window's end was reached, start again from its first row).
+   * Each range is then logged (logRatingEvents): the walk's rows mapped by
+   * now get their activity log rows, so a row mapped late is logged when the
+   * walk next reaches it, and a whole pass logs every row mapped so far. A
+   * range whose logging fails is counted, with the first error, and the walk
+   * goes on: its rows are logged by a later pass over them. With `log`
+   * false (the identity rebuilder) the walk only fills.
+   * Returns the rows changed, the log rows written, the UNKNOWN rows passed,
+   * the ranges not logged and the first error, and where the next call goes
+   * on from (null: the window's end was reached, start again from its first
+   * row).
    */
   async fillRatingEventProfiles(
     createdSince: number,
@@ -1477,14 +1494,23 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       after = null,
       maxIds = Number.POSITIVE_INFINITY,
       chunk = RATING_EVENT_FILL_CHUNK,
-      inTime = () => true
+      inTime = () => true,
+      log = true
     }: {
       after?: number | null;
       maxIds?: number;
       chunk?: number;
       inTime?: () => boolean;
+      log?: boolean;
     } = {}
-  ): Promise<{ filled: number; after: number | null }> {
+  ): Promise<{
+    filled: number;
+    logged: number;
+    unknown: number;
+    logsFailed: number;
+    logProblem: string | null;
+    after: number | null;
+  }> {
     // Both from the indexes alone (created_at, and the primary key).
     const [bounds] = await this.db.execute<{
       first: number | string | null;
@@ -1496,13 +1522,24 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       { createdSince }
     );
     if (bounds?.first === null || bounds?.first === undefined) {
-      return { filled: 0, after: null };
+      return {
+        filled: 0,
+        logged: 0,
+        unknown: 0,
+        logsFailed: 0,
+        logProblem: null,
+        after: null
+      };
     }
     const first = Number(bounds.first);
     const last = Number(bounds.last);
     let from =
       after === null || after < first - 1 || after >= last ? first - 1 : after;
     let filled = 0;
+    let logged = 0;
+    let unknown = 0;
+    let logsFailed = 0;
+    let logProblem: string | null = null;
     let looked = 0;
     while (from < last && looked < maxIds && inTime()) {
       const to = Math.min(from + chunk, last);
@@ -1519,10 +1556,145 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         { from, to, createdSince }
       );
       filled += this.db.getAffectedRows(result);
+      if (log) {
+        try {
+          const logs = await this.logRatingEvents(from, to, createdSince);
+          logged += logs.logged;
+          unknown += logs.unknown;
+        } catch (error) {
+          // A lock wait or deadlock on the log tables must not stop the fill.
+          logsFailed++;
+          logProblem ??= error instanceof Error ? error.message : String(error);
+        }
+      }
       looked += to - from;
       from = to;
     }
-    return { filled, after: from >= last ? null : from };
+    return {
+      filled,
+      logged,
+      unknown,
+      logsFailed,
+      logProblem,
+      after: from >= last ? null : from
+    };
+  }
+
+  /**
+   * The activity log rows (profile_activity_logs, RATING_EDIT) of the rating
+   * events in ids (`from`, `to`] written since `createdSince`: each
+   * event ratingLogOf logs, once both its rater and target are mapped. An
+   * event already logged is left as it is (its id says which event it is).
+   * The raters' latest activity moves under greatest(): to the newest new
+   * row's block time at most, never back. Returns the rows written and the
+   * UNKNOWN events passed.
+   */
+  async logRatingEvents(
+    from: number,
+    to: number,
+    createdSince: number
+  ): Promise<{ logged: number; unknown: number }> {
+    const events = await this.db.execute<RatingEventForLog>(
+      `select height, block_time_ms, rater_principal, rater_profile_id,
+              target_principal, target_profile_id, matter, matter_category,
+              old_rating, new_rating, origin
+       from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE}
+       where id > :from and id <= :to
+         and created_at >= :createdSince
+         and origin in (:origins)
+         and (origin = 'UNKNOWN'
+           or (rater_profile_id is not null and target_profile_id is not null))`,
+      { from, to, createdSince, origins: LOGGED_ORIGINS }
+    );
+    let unknown = 0;
+    const wanted = new Map<string, ChainRatingLog>();
+    for (const event of events) {
+      const it = ratingLogOf(event);
+      if ('log' in it) wanted.set(it.log.id, it.log);
+      else if (it.skipped === 'unknown') unknown++;
+    }
+    if (!wanted.size) return { logged: 0, unknown };
+    // Read first: a walk passes over the same rows again, and a row already
+    // logged costs this one read, not a write.
+    const ids = Array.from(wanted.keys());
+    for (let i = 0; i < ids.length; i += 1000) {
+      const rows = await this.db.execute<{ id: string }>(
+        `select id from ${PROFILES_ACTIVITY_LOGS_TABLE} where id in (:ids)`,
+        { ids: ids.slice(i, i + 1000) }
+      );
+      for (const row of rows) wanted.delete(row.id);
+    }
+    const logs = Array.from(wanted.values());
+    if (!logs.length) return { logged: 0, unknown };
+    const logged = await this.db.executeNativeQueriesInTransaction((conn) =>
+      this.insertRatingLogs(logs, conn)
+    );
+    return { logged, unknown };
+  }
+
+  /**
+   * Rating log rows, 500 a statement, a row already there left as it is;
+   * then each rater's latest activity, under greatest() so an older row
+   * never moves it back. Returns the rows inserted.
+   */
+  private async insertRatingLogs(
+    logs: readonly ChainRatingLog[],
+    conn: Conn
+  ): Promise<number> {
+    const opts = { wrappedConnection: conn };
+    let inserted = 0;
+    for (let i = 0; i < logs.length; i += 500) {
+      const params: Record<string, unknown> = {};
+      const values = logs
+        .slice(i, i + 500)
+        .map((log, j) => {
+          params[`id${j}`] = log.id;
+          params[`p${j}`] = log.profile_id;
+          params[`t${j}`] = log.target_id;
+          params[`c${j}`] = log.contents;
+          params[`ty${j}`] = log.type;
+          params[`at${j}`] = log.created_at;
+          params[`a${j}`] = log.additional_data_1;
+          params[`b${j}`] = log.additional_data_2;
+          return `(:id${j}, :p${j}, :t${j}, :c${j}, :ty${j}, null, :at${j}, :a${j}, :b${j})`;
+        })
+        .join(', ');
+      const result = await this.db.execute(
+        `insert ignore into ${PROFILES_ACTIVITY_LOGS_TABLE}
+           (id, profile_id, target_id, contents, type, proxy_id, created_at, additional_data_1, additional_data_2)
+         values ${values}`,
+        params,
+        opts
+      );
+      inserted += this.db.getAffectedRows(result);
+    }
+    const latest = new Map<string, Date>();
+    for (const log of logs) {
+      const at = latest.get(log.profile_id);
+      if (!at || log.created_at > at)
+        latest.set(log.profile_id, log.created_at);
+    }
+    // Sorted, so two such writers lock the rows in the same order.
+    const raters = Array.from(latest.keys()).sort();
+    for (let i = 0; i < raters.length; i += 500) {
+      const params: Record<string, unknown> = {};
+      const values = raters
+        .slice(i, i + 500)
+        .map((profileId, j) => {
+          params[`p${j}`] = profileId;
+          params[`at${j}`] = latest.get(profileId);
+          return `(:p${j}, :at${j})`;
+        })
+        .join(', ');
+      await this.db.execute(
+        `insert into ${PROFILE_LATEST_LOG_TABLE} (profile_id, latest_activity)
+         values ${values}
+         on duplicate key update latest_activity = greatest(latest_activity, values(latest_activity))`,
+        params,
+        opts
+      );
+    }
+    return inserted;
   }
 
   /**
@@ -1783,6 +1955,19 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
        where id = :id`,
       { id: STATE_ID },
       opts
+    );
+  }
+
+  /**
+   * The activity log rows of the chain's rating changes (their ids start
+   * chain-rating:), when the rating events start again on another chain.
+   * 6529.io's own rows are left as they are.
+   */
+  async clearChainRatingLogs(conn: Conn) {
+    await this.db.execute(
+      `delete from ${PROFILES_ACTIVITY_LOGS_TABLE} where id like :chainRatingIds`,
+      { chainRatingIds: `${CHAIN_RATING_LOG_ID_PREFIX}%` },
+      { wrappedConnection: conn }
     );
   }
 

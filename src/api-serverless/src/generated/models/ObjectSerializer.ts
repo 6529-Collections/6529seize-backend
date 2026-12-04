@@ -275,6 +275,7 @@ export * from '../models/ApiCompetitionDropVoteSummary';
 export * from '../models/ApiCompetitionEntry';
 export * from '../models/ApiCompetitionEntryContext';
 export * from '../models/ApiCompetitionEntryContextPage';
+export * from '../models/ApiCompetitionEntryEditError';
 export * from '../models/ApiCompetitionEntryPage';
 export * from '../models/ApiCompetitionEntryStatus';
 export * from '../models/ApiCompetitionEntryVote';
@@ -961,6 +962,7 @@ export * from '../models/ApiUndiscoveredDrop';
 export * from '../models/ApiUndiscoveredDrops';
 export * from '../models/ApiUnpublishProfileCmsPackageRequest';
 export * from '../models/ApiUpcomingMemeSubscriptionStatus';
+export * from '../models/ApiUpdateCompetitionEntryContentRequest';
 export * from '../models/ApiUpdateCompetitionRequest';
 export * from '../models/ApiUpdateDropRequest';
 export * from '../models/ApiUpdatePinnedWaveOrder';
@@ -1427,6 +1429,7 @@ import { ApiCompetitionDropVoteSummary } from '../models/ApiCompetitionDropVoteS
 import { ApiCompetitionEntry             } from '../models/ApiCompetitionEntry';
 import { ApiCompetitionEntryContext } from '../models/ApiCompetitionEntryContext';
 import { ApiCompetitionEntryContextPage } from '../models/ApiCompetitionEntryContextPage';
+import { ApiCompetitionEntryEditError } from '../models/ApiCompetitionEntryEditError';
 import { ApiCompetitionEntryPage } from '../models/ApiCompetitionEntryPage';
 import { ApiCompetitionEntryStatus } from '../models/ApiCompetitionEntryStatus';
 import { ApiCompetitionEntryVote } from '../models/ApiCompetitionEntryVote';
@@ -2113,6 +2116,7 @@ import { ApiUndiscoveredDrop } from '../models/ApiUndiscoveredDrop';
 import { ApiUndiscoveredDrops } from '../models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '../models/ApiUnpublishProfileCmsPackageRequest';
 import { ApiUpcomingMemeSubscriptionStatus   , ApiUpcomingMemeSubscriptionStatusSourceEnum   } from '../models/ApiUpcomingMemeSubscriptionStatus';
+import { ApiUpdateCompetitionEntryContentRequest } from '../models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiUpdateCompetitionRequest } from '../models/ApiUpdateCompetitionRequest';
 import { ApiUpdateDropRequest } from '../models/ApiUpdateDropRequest';
 import { ApiUpdatePinnedWaveOrder } from '../models/ApiUpdatePinnedWaveOrder';
@@ -2925,6 +2929,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCompetitionEntry": ApiCompetitionEntry,
     "ApiCompetitionEntryContext": ApiCompetitionEntryContext,
     "ApiCompetitionEntryContextPage": ApiCompetitionEntryContextPage,
+    "ApiCompetitionEntryEditError": ApiCompetitionEntryEditError,
     "ApiCompetitionEntryPage": ApiCompetitionEntryPage,
     "ApiCompetitionEntryVote": ApiCompetitionEntryVote,
     "ApiCompetitionEntryVotePage": ApiCompetitionEntryVotePage,
@@ -3556,6 +3561,7 @@ let typeMap: {[index: string]: any} = {
     "ApiUndiscoveredDrops": ApiUndiscoveredDrops,
     "ApiUnpublishProfileCmsPackageRequest": ApiUnpublishProfileCmsPackageRequest,
     "ApiUpcomingMemeSubscriptionStatus": ApiUpcomingMemeSubscriptionStatus,
+    "ApiUpdateCompetitionEntryContentRequest": ApiUpdateCompetitionEntryContentRequest,
     "ApiUpdateCompetitionRequest": ApiUpdateCompetitionRequest,
     "ApiUpdateDropRequest": ApiUpdateDropRequest,
     "ApiUpdatePinnedWaveOrder": ApiUpdatePinnedWaveOrder,
