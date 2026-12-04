@@ -1,3 +1,8 @@
+import { CompetitionVoteActivityMigrationRepository } from '@/competitions/competition-vote-activity-migration.repository';
+import {
+  competitionVoteActivityLogsSql,
+  profileActivityLogColumns
+} from '@/competitions/competition-vote-activity-history';
 import {
   buildProfileNicActivityQuery,
   ProfileNicActivitySearch
@@ -18,6 +23,7 @@ import {
 import {
   PROFILE_LATEST_LOG_TABLE,
   PROFILES_ACTIVITY_LOGS_TABLE,
+  COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITIONS_TABLE,
   COMPETITION_ENTRIES_TABLE,
   WAVES_TABLE
@@ -325,7 +331,13 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       eligibleGroupIds,
       ctx
     );
-    const query = buildProfileNicActivityQuery(search, access);
+    const readHistory =
+      (!search.types.length ||
+        search.types.includes(ProfileActivityLogType.DROP_VOTE_EDIT)) &&
+      (await new CompetitionVoteActivityMigrationRepository(
+        () => this.db
+      ).readsHistory(ctx));
+    const query = buildProfileNicActivityQuery(search, access, readHistory);
     const rows = await this.db.execute<
       ProfileActivityLog & { nic_cursor_created_at: string | null }
     >(query.sql, query.params);
@@ -349,6 +361,12 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->searchLogs`);
+    const readHistory =
+      (!params.type?.length ||
+        params.type.includes(ProfileActivityLogType.DROP_VOTE_EDIT)) &&
+      (await new CompetitionVoteActivityMigrationRepository(
+        () => this.db
+      ).readsHistory(ctx));
 
     const MAX_PAGE_SIZE = 500;
     const DEFAULT_PAGE_SIZE = 200;
@@ -439,6 +457,21 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     const viewerGroupsCteSql = sharedViewerGroups
       ? `${sharedViewerGroups.cteSql},`
       : '';
+    if (readHistory) {
+      try {
+        return await this.searchWithCompetitionVotes(params, {
+          groupPieces,
+          waveAccess,
+          viewerGroupsCteSql,
+          orderDir,
+          perBranchLimit,
+          offsetVal,
+          limitVal
+        });
+      } finally {
+        ctx.timer?.stop(`${this.constructor.name}->searchLogs`);
+      }
+    }
 
     // Build one branch that returns only (id, created_at)
     const buildIdsBranch = (
@@ -633,6 +666,90 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     return result;
   }
 
+  /** Limit each source before merging so a vote lookup never materializes the
+   * whole shared log or the whole vote history. Apply visibility before limits. */
+  private async searchWithCompetitionVotes(
+    params: ProfileLogSearchParams,
+    {
+      groupPieces,
+      waveAccess,
+      viewerGroupsCteSql,
+      orderDir,
+      perBranchLimit,
+      offsetVal,
+      limitVal
+    }: {
+      groupPieces: {
+        where: string;
+        join: string;
+        params: Record<string, unknown>;
+      };
+      waveAccess: { conditions: string[]; params: Record<string, unknown> };
+      viewerGroupsCteSql: string;
+      orderDir: 'ASC' | 'DESC';
+      perBranchLimit: number;
+      offsetVal: number;
+      limitVal: number;
+    }
+  ): Promise<ProfileActivityLog[]> {
+    const filters = [...waveAccess.conditions];
+    if (params.rating_matter)
+      filters.push('pa_logs.additional_data_1 = :ratingMatter');
+    if (params.category) filters.push('pa_logs.additional_data_2 = :category');
+    if (params.target_id) filters.push('pa_logs.target_id = :targetId');
+    if (params.type?.length) filters.push('pa_logs.type in (:types)');
+    const actorColumns = ['profile_id', 'proxy_id'];
+    if (params.includeProfileIdToIncoming) actorColumns.push('target_id');
+    const actorFilters = params.profile_id
+      ? actorColumns.map((column) => `pa_logs.${column} = :profileId`)
+      : ['1 = 1'];
+    const sources = [
+      {
+        table: PROFILES_ACTIVITY_LOGS_TABLE,
+        condition: "pa_logs.type <> 'DROP_VOTE_EDIT'"
+      },
+      { table: `(${competitionVoteActivityLogsSql})`, condition: '1 = 1' }
+    ];
+    const columns = profileActivityLogColumns
+      .map((column) => `pa_logs.${column}`)
+      .join(', ');
+    const branches = sources.flatMap(({ table, condition }) =>
+      actorFilters.map(
+        (actor) => `(
+        ${groupPieces.where}
+        select ${columns} from ${table} pa_logs ${groupPieces.join}
+        where ${[condition, actor, ...filters].join(' and ')}
+        order by pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
+        limit :branchLimit
+      )`
+      )
+    );
+    const rows = await this.db.execute<
+      Omit<ProfileActivityLog, 'created_at'> & { created_at: string }
+    >(
+      `with ${viewerGroupsCteSql} candidates as (${branches.join(' union all ')})
+       select * from candidates
+       order by created_at ${orderDir}, id ${orderDir}
+       limit :limit offset :offset`,
+      {
+        ...groupPieces.params,
+        ...waveAccess.params,
+        branchLimit: perBranchLimit,
+        limit: limitVal,
+        offset: offsetVal,
+        ratingMatter: params.rating_matter,
+        category: params.category,
+        targetId: params.target_id,
+        types: params.type,
+        profileId: params.profile_id
+      }
+    );
+    return rows.map((row) => ({
+      ...row,
+      created_at: new Date(row.created_at)
+    }));
+  }
+
   async changeSourceProfileIdInLogs(
     param: {
       newSourceId: string;
@@ -644,6 +761,18 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       `
       update ${PROFILES_ACTIVITY_LOGS_TABLE} set profile_id = :newSourceId where profile_id = :oldSourceId
       `,
+      param,
+      { wrappedConnection: connectionHolder }
+    );
+    await this.db.execute(
+      `update ${COMPETITION_VOTE_HISTORY_TABLE} set activity_profile_id = :newSourceId
+       where activity_profile_id = :oldSourceId`,
+      param,
+      { wrappedConnection: connectionHolder }
+    );
+    await this.db.execute(
+      `update ${COMPETITION_VOTE_HISTORY_TABLE} set activity_author_id = :newSourceId
+       where activity_author_id = :oldSourceId`,
       param,
       { wrappedConnection: connectionHolder }
     );

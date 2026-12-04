@@ -1,5 +1,6 @@
 import {
   ACTIVITY_EVENTS_TABLE,
+  COMPETITION_VOTE_HISTORY_TABLE,
   DROP_VOTER_STATE_TABLE,
   DROPS_TABLE,
   IDENTITIES_TABLE,
@@ -968,7 +969,7 @@ describe('DropsDb', () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropLogEntities({ ...logParams, drop_id: 'drop-1' }, {});
-      const [sql, params] = execute.mock.calls[0];
+      const [sql, params] = execute.mock.calls[1];
       expect(sql).toContain('force index (idx_pal_target_type_created_at)');
       expect(sql).toContain('target_id = :drop_id');
       expect(sql).toContain('additional_data_2 = :wave_id');
@@ -980,7 +981,7 @@ describe('DropsDb', () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropLogEntities({ ...logParams, drop_id: null }, {});
-      const [sql] = execute.mock.calls[0];
+      const [sql] = execute.mock.calls[1];
       expect(sql).toContain(
         `/*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */`
       );
@@ -995,8 +996,24 @@ describe('DropsDb', () => {
         { ...logParams, drop_id: 'drop-1' },
         {}
       );
-      const [sql] = execute.mock.calls[0];
+      const [sql] = execute.mock.calls[1];
       expect(sql).toContain('force index (idx_pal_target_type_created_at)');
+      expect(sql).toContain('target_id = :drop_id');
+    });
+
+    it('reads drop vote edits from competition history after the switch', async () => {
+      const execute = jest
+        .fn()
+        .mockResolvedValueOnce([{ reads_enabled: 1 }])
+        .mockResolvedValueOnce([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropVoteEditLogEntities(
+        { ...logParams, drop_id: 'drop-1' },
+        {}
+      );
+      const [sql] = execute.mock.calls[1];
+      expect(sql).toContain(COMPETITION_VOTE_HISTORY_TABLE);
+      expect(sql).not.toContain('profile_activity_logs');
       expect(sql).toContain('target_id = :drop_id');
     });
   });

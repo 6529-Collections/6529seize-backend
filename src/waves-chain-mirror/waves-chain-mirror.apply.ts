@@ -31,6 +31,10 @@ import { DecisionPlan } from './waves-chain-mirror.plan';
 import { nativeScoreSequence } from '@/competitions/competition-score-history';
 import { recordNativePrimaryVoteActivity } from '@/competitions/competition-vote-activity.writer';
 import {
+  voteActivityColumns,
+  voteActivityValuesSql
+} from '@/competitions/competition-vote-activity-history';
+import {
   nativeCompetitionRuntimeRepository,
   NativeCompetitionRuntimeRepository
 } from '@/competitions/native-competition-runtime.repository';
@@ -613,10 +617,19 @@ export async function applyHistoryWrites(
     NativeCompetitionRuntimeRepository,
     'enqueueEvent'
   > = nativeCompetitionRuntimeRepository,
-  /** The voter's profile activity log, as the runtime keeps it. */
+  /** Shared profile log side effects are live-only. */
   recordActivity = true
 ): Promise<void> {
   const options = { wrappedConnection: connection };
+  const primary = writes.some((write) => write.voterProfileId !== null)
+    ? await db.oneOrNull(
+        `select 1 from ${COMPETITIONS_TABLE}
+         where id = :id and legacy_wave_id = wave_id`,
+        { id: competition.id },
+        options
+      )
+    : null;
+  const activityWaveId = primary ? competition.waveId : null;
   for (const write of writes) {
     const marked = await db.execute(
       `insert ignore into ${WAVES_CHAIN_MIRROR_EVENTS_TABLE}
@@ -656,10 +669,10 @@ export async function applyHistoryWrites(
       `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
          (competition_id, entry_id, voter_profile_id, value, previous_value,
           aggregate_value, credit_delta, occurred_at, proxy_id, contents,
-          drop_id, submitter_id)
+          drop_id, submitter_id, ${voteActivityColumns})
        values (:competitionId, :entryId, :voterProfileId, :value, :previous,
           :aggregate, :creditDelta, :occurredAt, null, :contents, :dropId,
-          :submitterId)`,
+          :submitterId, ${voteActivityValuesSql('null')})`,
       {
         competitionId: competition.id,
         entryId: write.entryRowId,
@@ -676,7 +689,8 @@ export async function applyHistoryWrites(
           chain: { height: write.height, seq: write.seq }
         }),
         dropId: write.dropId,
-        submitterId: write.submitterId
+        submitterId: write.submitterId,
+        activityWaveId
       },
       options
     );
@@ -707,7 +721,7 @@ export async function applyHistoryWrites(
       },
       options
     );
-    if (recordActivity) {
+    if (recordActivity && activityWaveId !== null) {
       await recordNativePrimaryVoteActivity(
         db,
         {
