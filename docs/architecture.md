@@ -68,8 +68,7 @@ a withdrawn membership tombstone so historical author activity stays private.
 
 The existing API, push notifications, Help Bot reply worker and media sanitizer
 share the identity presentation policy, including nested quote/reply and
-WebSocket fallback payloads. Newsletter source queries omit unrevealed entries
-before exposing their author attribution to the publishing pipeline. New drop
+WebSocket fallback payloads. New drop
 uploads use random public object paths and keep ownership in existing private
 upload records. Legacy owner-bearing upload paths remain compatible for public
 submissions; anonymous entries require a fresh upload instead. Privacy decisions read the writer database to
@@ -672,21 +671,6 @@ flowchart TD
 ## Lambda Inventory
 
 ### Scheduled Lambdas (EventBridge)
-
-`newsletterLoop` is production-only and runs directly from EventBridge at 00:00 UTC.
-It reads the previous UTC day of anonymous public wave activity from MySQL,
-including public reply/quote context, Main Stage winners, and indexed Meme and Meme Lab mints.
-Bedrock (`global.openai.gpt-6-astra` by default) composes a short newsletter;
-the configured wallet signs into the existing API to publish one formatted drop.
-Shared `prod/lambdas` secrets configure the destination, wallet, and signing key;
-any missing value makes the run a successful no-op. Scheduled retries recognize
-publication metadata on the primary DB, while manual `{}` invocations always
-produce a fresh rolling-24-hour edition. Reserved concurrency is one. Deploy only
-`newsletterLoop`, then refresh production operational monitoring to add its
-allowlist, log subscription, and platform alarms; there is no schema, API, or
-frontend dependency. Code passes
-through `1a-staging` without deploying this service there. See
-[public-wave newsletter operations](public-wave-newsletter.md).
 
 | Lambda                                   | Purpose                                                                                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2321,10 +2305,15 @@ completes and verifies the copy and enables the projection. The operator-only
 `dbMigrationsLoop` scope can compare both readers in one snapshot and disable
 projected reads for rollback. See [score history rollout](competition-score-history-rollout.md).
 
-Vote Activity combines competition-scoped shared profile logs and native vote
-history. Exact `<competition-id>:<sequence>` identities deduplicate before
-pagination; equal values/timestamps never imply a duplicate. IDs, timestamps,
-proxy attribution, reason JSON and independent shared profile history survive.
+Competition vote activity is served from `competition_vote_history` after the
+reader cutover. The backfill links shared logs to exact
+`<competition-id>:<sequence>` identities and retains unmatched logs as historical
+activity rows. This preserves original IDs, payloads, timestamps, proxy and
+deleted-drop attribution. The historical rows do not represent accepted vote
+mutations. Original-primary vote writers populate the wave log projection and
+update the voter's latest-activity timestamp in the same transaction. The
+migration state controls the reader switch and retirement of duplicate writes
+independently. See [vote activity rollout](native-competition-runtime-runbook.md#vote-activity-rollout).
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
@@ -2335,7 +2324,7 @@ lifecycle, locks, command idempotency receipts, signature nonces, outbox leases,
 per-effect receipts and delivery receipts remain authoritative. Draft/DISABLED
 competitions cannot vote or execute. MAIN_STAGE/CURATION/QUORUM capabilities,
 claim mapping, curation transfers, nomination cleanup, REP/TDH revocation,
-profile consolidation, winner notifications and newsletter readers use native
+profile consolidation and winner notifications use native
 configuration/entries/snapshots. Capability restrictions remain independent of
 storage history or sharing a special wave. Mixed chat handlers retain chat
 posting/reactions/visibility/notifications.
@@ -3008,7 +2997,11 @@ requested seeds through old persisted and current confirmed groups, runs the
 same partial reconsolidation pipeline as chain-event handling, then updates
 affected primary addresses. It does not scan chain events or advance the
 delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. See
+no persistent action flag or new public API. From identity switch-on the action
+is refused, whatever the identity mirror's flag says: it writes nothing and
+returns `status=refused` with a `reason`, because primary addresses then come
+from the 6529 chain. After switch-on there is no manual way to rebuild a
+wallet's consolidated TDH, owners or balances. See
 [on-demand reconsolidation](delegations-reconsolidation.md) for validation,
 completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime

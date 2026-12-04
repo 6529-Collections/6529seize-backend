@@ -1070,8 +1070,8 @@ describe('CreateOrUpdateDropUseCase', () => {
     it('keeps the drops posted by internal callers far inside the caps', () => {
       const useCase = createUseCaseWithMocks();
       // Lambda loops (subscription notifier, deployer dropper, help bot,
-      // newsletter, release notes) post one text part, no media, and at most a
-      // handful of mentions and metadata entries.
+      // release notes) post one text part, no media, and at most a handful of
+      // mentions and metadata entries.
       const internalDrop = createChatDropModel({
         parts: [part({ content: 'x'.repeat(25_000) })],
         mentioned_users: each(20, (index) => ({ handle: `handle-${index}` })),

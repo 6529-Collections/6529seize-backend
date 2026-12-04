@@ -131,6 +131,11 @@ ${indent(yamlList(serviceNames))}
           - competition-score-resets
           - pinned-wave-order-schema
           - pinned-wave-order-backfill
+          - competition-vote-activity-schema
+          - competition-vote-activity-backfill
+          - competition-vote-activity-enable-reads
+          - competition-vote-activity-retire-writes
+          - competition-vote-activity-resume-writes
       release_pull_request:
         type: string
         description: 'Merged PR represented by this production release'
@@ -211,7 +216,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|competition-vote-activity-(schema|backfill|enable-reads|retire-writes|resume-writes))$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -710,6 +715,32 @@ jobs:
             echo "Pinned wave backfill paused. Rerun this scope before deploying the frontend."
             exit 1
           fi
+          case "$DB_SCHEMA_SCOPE" in
+            competition-vote-activity-backfill)
+              jq -c '{scanned, backfill_complete}' response.json
+              if ! jq -e '.backfill_complete == true' response.json > /dev/null; then
+                echo "Vote activity backfill paused. Rerun this scope to continue."
+                exit 1
+              fi
+              ;;
+            competition-vote-activity-enable-reads|competition-vote-activity-retire-writes|competition-vote-activity-resume-writes)
+              jq -c '{backfill_complete, reads_enabled, writes_retired}' response.json
+              if ! jq -e --arg scope "$DB_SCHEMA_SCOPE" '
+                .backfill_complete == true and (
+                  if $scope == "competition-vote-activity-resume-writes" then
+                    .writes_retired == false
+                  elif $scope == "competition-vote-activity-retire-writes" then
+                    .reads_enabled == true and .writes_retired == true
+                  else
+                    .reads_enabled == true
+                  end
+                )
+              ' response.json > /dev/null; then
+                echo "Vote activity cutover did not reach the requested state."
+                exit 1
+              fi
+              ;;
+          esac
       - name: Verify resources-only CloudFormation stack
         if: (${cloudFormationStackCondition})
         timeout-minutes: 15
