@@ -1,7 +1,5 @@
 import {
   ATTACHMENTS_TABLE,
-  CONTENT_MODERATION_EVALUATIONS_TABLE,
-  CONTENT_MODERATION_ITEMS_TABLE,
   DROP_ATTACHMENTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
@@ -23,7 +21,7 @@ import {
   LEGACY_DM_BLOCKERS,
   LEGACY_DM_DROP_ID_TABLES,
   LEGACY_DM_DROP_STEPS,
-  LEGACY_DM_MODERATION_TABLES,
+  LEGACY_DM_DELETE_BY_KEY,
   LEGACY_DM_RELAY_STEPS,
   LEGACY_DM_WAVE_STEPS,
   type LegacyDmRelayStep,
@@ -151,51 +149,49 @@ function bind(step: LegacyDmDropStep, value: unknown): unknown[] {
   return Array.from({ length: step.bindings }, () => value);
 }
 
-/** Moderation item ids per delete statement. */
-const MODERATION_DELETE_BATCH = 500;
+/**
+ * Keys per delete by key: at most eq_range_index_dive_limit (200 by
+ * default), so the optimizer estimates the ranges by index dives.
+ */
+export const LEGACY_DM_KEY_DELETE_BATCH = 200;
 
 /**
- * Deletes the moderation items a step list's items `where` selects, and
- * their evaluations, by id (LEGACY_DM_MODERATION_TABLES). The ids come from
- * a plain select, a consistent read that locks nothing, so the deletes lock
- * only the rows they remove. DM drops no longer change, and the dry run
- * after the purge would show any item added between the read and the
- * delete.
+ * Deletes a table's rows under a predicate. A table in
+ * LEGACY_DM_DELETE_BY_KEY goes by primary key: a plain select reads the keys
+ * in key order, a consistent read that locks nothing under the CLI's
+ * REPEATABLE READ, and the deletes then lock only the rows they remove.
+ *
+ * A row written after that read stays. DM writes are refused since the
+ * cutoff, so none is expected, and the dry run after the purge counts by the
+ * same predicates. One case it can't see: an evaluation added to an item
+ * between the evaluations delete and the items delete is left with no item.
  */
-async function purgeModerationById(
+async function deleteWhere(
   tx: LegacyDmSql,
-  steps: readonly LegacyDmDropStep[],
-  value: unknown,
-  add: (table: string, affected: number) => void,
-  label: (table: string) => string = (table) => table
-): Promise<void> {
-  const items = steps.find(
-    (step) => step.table === CONTENT_MODERATION_ITEMS_TABLE
+  table: string,
+  where: string,
+  params: unknown[]
+): Promise<number> {
+  const key = LEGACY_DM_DELETE_BY_KEY[table];
+  if (!key) return tx.execute(`delete from ${table} where ${where}`, params);
+  const columns = key.join(', ');
+  const rows = await tx.query<Record<string, unknown>>(
+    `select ${columns} from ${table} where ${where} order by ${columns}`,
+    params
   );
-  if (!items) return;
-  const ids = (
-    await tx.query<{ id: string }>(
-      `select id from ${CONTENT_MODERATION_ITEMS_TABLE} where ${items.where}`,
-      bind(items, value)
-    )
-  ).map((row) => row.id);
-  for (let i = 0; i < ids.length; i += MODERATION_DELETE_BATCH) {
-    const batch = ids.slice(i, i + MODERATION_DELETE_BATCH);
-    add(
-      label(CONTENT_MODERATION_EVALUATIONS_TABLE),
-      await tx.execute(
-        `delete from ${CONTENT_MODERATION_EVALUATIONS_TABLE} where item_id in (?)`,
-        [batch]
-      )
-    );
-    add(
-      label(CONTENT_MODERATION_ITEMS_TABLE),
-      await tx.execute(
-        `delete from ${CONTENT_MODERATION_ITEMS_TABLE} where id in (?)`,
-        [batch]
-      )
-    );
+  let deleted = 0;
+  for (let i = 0; i < rows.length; i += LEGACY_DM_KEY_DELETE_BATCH) {
+    const batch = rows.slice(i, i + LEGACY_DM_KEY_DELETE_BATCH);
+    deleted +=
+      key.length === 1
+        ? await tx.execute(`delete from ${table} where ${key[0]} in (?)`, [
+            batch.map((row) => row[key[0]])
+          ])
+        : await tx.execute(`delete from ${table} where (${columns}) in (?)`, [
+            batch.map((row) => key.map((column) => row[column]))
+          ]);
   }
+  return deleted;
 }
 
 /** What a relay step's `?` binds for these DM waves (LegacyDmRelayStep). */
@@ -571,22 +567,14 @@ async function purgeDropBatch(
   const ids = batch.map((d) => d.id);
   const attachmentIds = await captureMedia(tx, ids, onMedia);
   await cancelNotifications(tx, NOTIFICATIONS_FOR_DROPS, [ids, ids], add);
-  await purgeModerationById(tx, LEGACY_DM_DROP_STEPS, ids, add);
   for (const step of LEGACY_DM_DROP_STEPS) {
-    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       step.table,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, ids)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, ids))
     );
   }
   for (const table of LEGACY_DM_DROP_ID_TABLES) {
-    add(
-      table,
-      await tx.execute(`delete from ${table} where drop_id in (?)`, [ids])
-    );
+    add(table, await deleteWhere(tx, table, 'drop_id in (?)', [ids]));
   }
   if (attachmentIds.length) {
     add(
@@ -648,25 +636,15 @@ async function purgeWaveLevel(
     [description, description],
     add
   );
-  await purgeModerationById(tx, LEGACY_DM_DROP_STEPS, description, add);
   for (const step of LEGACY_DM_DROP_STEPS) {
-    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       step.table,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, description)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, description))
     );
   }
   for (const table of LEGACY_DM_DROP_ID_TABLES) {
     if (DESCRIPTION_DROP_KEPT_TABLES.includes(table)) continue;
-    add(
-      table,
-      await tx.execute(`delete from ${table} where drop_id in (?)`, [
-        description
-      ])
-    );
+    add(table, await deleteWhere(tx, table, 'drop_id in (?)', [description]));
   }
   if (attachmentIds.length) {
     add(
@@ -703,21 +681,10 @@ async function purgeWaveLevel(
     [wave.descriptionDropId, wave.id]
   );
   await cancelNotifications(tx, 'wave_id = ?', [wave.id], add);
-  await purgeModerationById(
-    tx,
-    LEGACY_DM_WAVE_STEPS,
-    wave.id,
-    add,
-    (table) => `${table} (by wave)`
-  );
   for (const step of LEGACY_DM_WAVE_STEPS) {
-    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       `${step.table} (by wave)`,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, wave.id)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, wave.id))
     );
   }
   for (const step of LEGACY_DM_RELAY_STEPS) {

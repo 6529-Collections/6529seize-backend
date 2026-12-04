@@ -1,5 +1,9 @@
-import { DM_WAVES_SQL } from './legacy-dm-purge.inventory';
 import {
+  DM_WAVES_SQL,
+  LEGACY_DM_DELETE_BY_KEY
+} from './legacy-dm-purge.inventory';
+import {
+  LEGACY_DM_KEY_DELETE_BATCH,
   executeLegacyDmPurge,
   planLegacyDmPurge,
   type LegacyDmDb,
@@ -23,7 +27,8 @@ function fakeDb(options: {
   drops?: { id: string; author_id: string }[];
   blockers?: number;
   media?: boolean;
-  moderationItems?: string[];
+  /** Rows a key read (`select <key> from <table> where …`) returns. */
+  keyRows?: Record<string, Record<string, unknown>[]>;
 }) {
   const statements: Statement[] = [];
   const events: string[] = [];
@@ -87,8 +92,9 @@ function fakeDb(options: {
       if (s.startsWith('select id from identity_notifications')) {
         return [{ id: 11 }, { id: 12 }] as T[];
       }
-      if (s.startsWith('select id from content_moderation_items')) {
-        return (options.moderationItems ?? []).map((id) => ({ id })) as T[];
+      const keyRead = /^select [\w, ]+ from (\w+) where /.exec(s);
+      if (keyRead && options.keyRows?.[keyRead[1]]) {
+        return options.keyRows[keyRead[1]] as T[];
       }
       return [] as T[];
     },
@@ -277,64 +283,108 @@ describe('executeLegacyDmPurge', () => {
     );
   });
 
-  it('deletes moderation evidence by id after a plain read, never through a scan that locks', async () => {
+  it('deletes by key after a plain read in key order, for every table whose predicate would scan', async () => {
     const { db, statements } = fakeDb({
       waves: [WAVE],
       drops: DROPS,
-      moderationItems: ['item-1', 'item-2']
+      keyRows: {
+        content_moderation_evaluations: [{ id: 'eval-1' }],
+        content_moderation_items: [{ id: 'item-1' }, { id: 'item-2' }],
+        device_signed_events: [{ id: 'sig-1' }],
+        drop_bookmarks: [{ identity_id: 'p1', drop_id: 'd1' }]
+      }
     });
     const result = await executeLegacyDmPurge(db, {
       nowMillis: CUTOFF,
       cutoffMillis: CUTOFF
     });
-    const moderation = statements.filter((s) =>
-      /content_moderation_(items|evaluations)/.test(s.sql)
-    );
-    // Lookups: plain reads under the inventory's predicates, by the batch's
-    // drops, the description drop and the wave.
-    const lookups = moderation.filter((s) => s.kind === 'query');
-    expect(lookups.map((s) => s.params)).toEqual([
-      [
-        ['d1', 'd2', 'd3'],
-        ['d1', 'd2', 'd3']
-      ],
-      [['desc-1'], ['desc-1']],
-      [WAVE.id]
-    ]);
-    for (const lookup of lookups) {
-      expect(lookup.sql).toMatch(/^select id from content_moderation_items /);
-      expect(lookup.sql).not.toMatch(
-        /for update|for share|lock in share mode/i
+    for (const [table, key] of Object.entries(LEGACY_DM_DELETE_BY_KEY)) {
+      const columns = key.join(', ');
+      const reads = statements.filter(
+        (s) =>
+          s.kind === 'query' &&
+          new RegExp(`^select [\\w, ]+ from ${table} `).test(s.sql)
       );
+      const writes = statements.filter(
+        (s) =>
+          s.kind === 'execute' &&
+          new RegExp(`^(delete from|update|insert into) ${table} `).test(s.sql)
+      );
+      // Reads: the key columns only, in key order, never locking.
+      for (const read of reads) {
+        expect(
+          read.sql.startsWith(`select ${columns} from ${table} where `)
+        ).toBe(true);
+        expect(read.sql.endsWith(` order by ${columns}`)).toBe(true);
+        expect(read.sql).not.toMatch(
+          /for update|for share|lock in share mode/i
+        );
+      }
+      // Writes: by the keys read, and nothing else.
+      for (const write of writes) {
+        expect([
+          `delete from ${table} where ${columns} in (?)`,
+          `delete from ${table} where (${columns}) in (?)`
+        ]).toContain(write.sql);
+      }
     }
-    // Deletes: by the ids read, evaluations before items, nothing else.
-    const deletes = moderation.filter((s) => s.kind === 'execute');
-    expect(deletes.map((s) => [s.sql, s.params])).toEqual(
+    const deletesOf = (table: string) =>
+      statements.filter(
+        (s) => s.kind === 'execute' && s.sql.startsWith(`delete from ${table} `)
+      );
+    expect(deletesOf('content_moderation_items')[0].params).toEqual([
+      ['item-1', 'item-2']
+    ]);
+    expect(deletesOf('drop_bookmarks')[0].params).toEqual([[['p1', 'd1']]]);
+    // Evaluations go before their items in each pass.
+    const order = statements
+      .filter((s) => s.kind === 'execute')
+      .map((s) => s.sql)
+      .filter((sql) => /content_moderation_(items|evaluations)/.test(sql));
+    expect(order).toEqual(
       Array.from({ length: 3 }, () => [
-        [
-          'delete from content_moderation_evaluations where item_id in (?)',
-          [['item-1', 'item-2']]
-        ],
-        [
-          'delete from content_moderation_items where id in (?)',
-          [['item-1', 'item-2']]
-        ]
+        'delete from content_moderation_evaluations where id in (?)',
+        'delete from content_moderation_items where id in (?)'
       ]).flat()
     );
-    // The fake reports one row per statement: drop batch + description drop,
-    // and the wave's own pass.
+    // Counted under the same keys as before: drop batch + description drop,
+    // and the wave's own pass (the fake reports one row per statement).
     expect(result.rows.content_moderation_items).toBe(2);
     expect(result.rows['content_moderation_items (by wave)']).toBe(1);
+    expect(result.rows['device_signed_events (by wave)']).toBe(1);
   });
 
-  it('sends no moderation delete when no item matches', async () => {
+  it('splits a long key list into statements of LEGACY_DM_KEY_DELETE_BATCH keys', async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => ({
+      id: `audit-${String(i).padStart(3, '0')}`
+    }));
+    const { db, statements } = fakeDb({
+      waves: [WAVE],
+      drops: DROPS,
+      keyRows: { content_moderation_audit_log: ids }
+    });
+    await executeLegacyDmPurge(db, { nowMillis: CUTOFF, cutoffMillis: CUTOFF });
+    const sizes = statements
+      .filter(
+        (s) =>
+          s.kind === 'execute' &&
+          s.sql.startsWith('delete from content_moderation_audit_log ')
+      )
+      .map((s) => (s.params[0] as unknown[]).length);
+    // The drop batch and the description pass each read all 450.
+    expect(LEGACY_DM_KEY_DELETE_BATCH).toBe(200);
+    expect(sizes).toEqual([200, 200, 50, 200, 200, 50]);
+  });
+
+  it('sends no delete by key when nothing matches', async () => {
     const { db, statements } = fakeDb({ waves: [WAVE], drops: DROPS });
     await executeLegacyDmPurge(db, { nowMillis: CUTOFF, cutoffMillis: CUTOFF });
+    const keyed = Object.keys(LEGACY_DM_DELETE_BY_KEY);
     expect(
       statements.filter(
         (s) =>
           s.kind === 'execute' &&
-          /content_moderation_(items|evaluations)/.test(s.sql)
+          keyed.some((table) => s.sql.startsWith(`delete from ${table} `))
       )
     ).toEqual([]);
   });

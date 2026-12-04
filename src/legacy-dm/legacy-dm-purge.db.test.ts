@@ -3,6 +3,8 @@ import * as mysql from 'mysql';
 import {
   CONTENT_MODERATION_EVALUATIONS_TABLE,
   CONTENT_MODERATION_ITEMS_TABLE,
+  DEVICE_SIGNED_EVENTS_TABLE,
+  DROP_BOOKMARKS_TABLE,
   DROPS_TABLE,
   WAVE_RELAY_EVENTS_TABLE,
   WAVE_RELAY_REJECTS_TABLE,
@@ -16,6 +18,7 @@ import {
 } from '@/tests/fixtures/user-group.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { relayWaveKey } from '@/wave-drop-index/relay-wave-key';
+import { LEGACY_DM_DELETE_BY_KEY } from './legacy-dm-purge.inventory';
 import {
   executeLegacyDmPurge,
   planLegacyDmPurge,
@@ -320,8 +323,37 @@ const MODERATION_ITEMS = [
   moderationItem('public-item', 'public-drop', 'public-drop', publicWave.id)
 ];
 
+/** A device-signed event, as the signed write path stores one. */
+const signedEvent = (n: number, waveId: string, dropId: string | null) => ({
+  id: hex(600 + n),
+  kind: 1,
+  kind_version: 1,
+  wave_id: waveId,
+  drop_id: dropId,
+  author: `0x${'2'.repeat(40)}`,
+  profile_id: 'author-1',
+  key_type: 1,
+  device_key: hex(700),
+  grant_id: hex(800),
+  seq: n,
+  anchor: 1,
+  claimed_time: 1,
+  refs: '[]',
+  body: null,
+  body_hash: hex(900),
+  body_size: 0,
+  signature: `0x${'3'.repeat(128)}`,
+  created_at: 1
+});
+
+const bookmark = (identityId: string, dropId: string) => ({
+  identity_id: identityId,
+  drop_id: dropId,
+  bookmarked_at: 1
+});
+
 describeWithSeed(
-  'Legacy DM purge: moderation evidence',
+  'Legacy DM purge: deletes by key',
   [
     withUserGroups([dmGroup]),
     withWaves([dmWave, publicWave]),
@@ -337,30 +369,63 @@ describeWithSeed(
     {
       table: CONTENT_MODERATION_EVALUATIONS_TABLE,
       rows: MODERATION_ITEMS.map((item) => evaluation(item.id))
+    },
+    {
+      table: DEVICE_SIGNED_EVENTS_TABLE,
+      rows: [
+        // The DM's: one for its drop, one known only by the wave.
+        signedEvent(1, dmWave.id, 'dm-drop'),
+        signedEvent(2, dmWave.id, null),
+        // The public wave's: stays.
+        signedEvent(3, publicWave.id, 'public-drop')
+      ]
+    },
+    {
+      table: DROP_BOOKMARKS_TABLE,
+      rows: [
+        bookmark('reader-1', 'dm-drop'),
+        bookmark('reader-1', 'public-drop')
+      ]
     }
   ],
   () => {
-    const itemsLeft = async () =>
+    const idsOf = async (table: string, column = 'id') =>
       (
-        await db.query<{ id: string }>(
-          `select id from ${CONTENT_MODERATION_ITEMS_TABLE} order by id`
+        await db.query<Record<string, string>>(
+          `select ${column} as k from ${table} order by k`
         )
-      ).map((row) => row.id);
-    const evaluationsLeft = async () =>
-      (
-        await db.query<{ id: string }>(
-          `select id from ${CONTENT_MODERATION_EVALUATIONS_TABLE} order by id`
-        )
-      ).map((row) => row.id);
+      ).map((row) => row.k);
 
-    it("deletes a direct message's moderation evidence and keeps other waves'", async () => {
+    it('keys each table it deletes by key by its primary key', async () => {
+      for (const [table, key] of Object.entries(LEGACY_DM_DELETE_BY_KEY)) {
+        const primary = (
+          await db.query<{ column_name: string }>(
+            `select column_name as column_name from information_schema.key_column_usage
+             where table_schema = database() and table_name = ? and constraint_name = 'PRIMARY'
+             order by ordinal_position`,
+            [table]
+          )
+        ).map((row) => row.column_name);
+        expect([table, primary]).toEqual([table, key]);
+      }
+    });
+
+    it("deletes a direct message's rows by key and keeps other waves'", async () => {
       const result = await executeLegacyDmPurge(db, {
         nowMillis: CUTOFF,
         cutoffMillis: CUTOFF
       });
       expect(result.waves).toBe(1);
-      expect(await itemsLeft()).toEqual(['public-item']);
-      expect(await evaluationsLeft()).toEqual(['eval-public-item']);
+      expect(await idsOf(CONTENT_MODERATION_ITEMS_TABLE)).toEqual([
+        'public-item'
+      ]);
+      expect(await idsOf(CONTENT_MODERATION_EVALUATIONS_TABLE)).toEqual([
+        'eval-public-item'
+      ]);
+      expect(await idsOf(DEVICE_SIGNED_EVENTS_TABLE)).toEqual([hex(603)]);
+      expect(await idsOf(DROP_BOOKMARKS_TABLE, 'drop_id')).toEqual([
+        'public-drop'
+      ]);
       // By the drop and its revision, by the description drop, then the
       // rejected draft by the wave.
       expect(result.rows[CONTENT_MODERATION_ITEMS_TABLE]).toBe(3);
@@ -371,31 +436,47 @@ describeWithSeed(
       expect(
         result.rows[`${CONTENT_MODERATION_EVALUATIONS_TABLE} (by wave)`]
       ).toBe(1);
+      expect(result.rows[DEVICE_SIGNED_EVENTS_TABLE]).toBe(1);
+      expect(result.rows[`${DEVICE_SIGNED_EVENTS_TABLE} (by wave)`]).toBe(1);
+      expect(result.rows[DROP_BOOKMARKS_TABLE]).toBe(1);
     });
 
-    it('locks no other moderation item, so a publication in progress never waits on it', async () => {
+    it('locks no row of another wave, so live writes in progress never wait on it', async () => {
       // The purge's transactions give up on any lock wait after a second.
       const impatient: LegacyDmDb = {
         ...db,
         inTransaction: (work) =>
           inTransaction(async (tx) => {
+            const [{ previous }] = await tx.query<{ previous: number }>(
+              'select @@session.innodb_lock_wait_timeout as previous'
+            );
             await tx.execute('set session innodb_lock_wait_timeout = 1');
             try {
               return await work(tx);
             } finally {
-              await tx.execute('set session innodb_lock_wait_timeout = 50');
+              await tx.execute('set session innodb_lock_wait_timeout = ?', [
+                previous
+              ]);
             }
           })
       };
-      // Another wave's drop being published: its item stays locked by an
-      // open write transaction for the whole purge.
+      // Another wave's writes, held open for the whole purge: a drop being
+      // published (its moderation item), a new signed event, a new bookmark.
       const result = await sqlExecutor.executeNativeQueriesInTransaction(
-        async (publication) => {
-          await sqlOn(publication.connection as Connection).execute(
+        async (live) => {
+          const sql = sqlOn(live.connection as Connection);
+          await sql.execute(
             `update ${CONTENT_MODERATION_ITEMS_TABLE}
              set published_subject_id = ?, version = version + 1 where id = ?`,
             ['public-drop-2', 'public-item']
           );
+          const event = signedEvent(4, publicWave.id, 'public-drop');
+          await sql.execute(`insert into ${DEVICE_SIGNED_EVENTS_TABLE} set ?`, [
+            event
+          ]);
+          await sql.execute(`insert into ${DROP_BOOKMARKS_TABLE} set ?`, [
+            bookmark('reader-2', 'public-drop')
+          ]);
           return await executeLegacyDmPurge(impatient, {
             nowMillis: CUTOFF,
             cutoffMillis: CUTOFF
@@ -403,7 +484,20 @@ describeWithSeed(
         }
       );
       expect(result.waves).toBe(1);
-      expect(await itemsLeft()).toEqual(['public-item']);
+      expect(await idsOf(CONTENT_MODERATION_ITEMS_TABLE)).toEqual([
+        'public-item'
+      ]);
+      expect(await idsOf(CONTENT_MODERATION_EVALUATIONS_TABLE)).toEqual([
+        'eval-public-item'
+      ]);
+      expect(await idsOf(DEVICE_SIGNED_EVENTS_TABLE)).toEqual([
+        hex(603),
+        hex(604)
+      ]);
+      expect(await idsOf(DROP_BOOKMARKS_TABLE, 'identity_id')).toEqual([
+        'reader-1',
+        'reader-2'
+      ]);
     });
   }
 );

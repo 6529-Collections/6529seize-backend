@@ -70,7 +70,10 @@ function dbFor(runner: QueryRunner): LegacyDmDb {
   return {
     ...sql,
     inTransaction: async (work) => {
-      await runner.startTransaction();
+      // REPEATABLE READ explicitly: the purge's plain selects must be
+      // consistent reads, which lock nothing (LEGACY_DM_DELETE_BY_KEY).
+      // SERIALIZABLE would turn them into locking reads.
+      await runner.startTransaction('REPEATABLE READ');
       try {
         const result = await work(sql);
         await runner.commitTransaction();
