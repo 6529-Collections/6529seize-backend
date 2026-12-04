@@ -57,6 +57,7 @@ import {
   mintCard
 } from '@/mint-log/mint-log-http';
 import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
+import { findDropForgePolicy } from '@/drop-forge/drop-forge.policy';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { NextFunction, Request, Response } from 'express';
@@ -257,14 +258,22 @@ router.get(
     const page = query.page ?? 1;
     const pageSize = query.page_size ?? DEFAULT_PAGE_SIZE;
     const offset = (page - 1) * pageSize;
+    const policy = findDropForgePolicy();
+    const launchChainId =
+      policy && equalIgnoreCase(policy.creator, contract)
+        ? policy.chainId
+        : null;
 
     const [rows, total] = await Promise.all([
-      fetchMintingClaimsPage(contract, pageSize, offset),
+      fetchMintingClaimsPage(contract, pageSize, offset, launchChainId),
       fetchMintingClaimsTotalCount(contract)
     ]);
 
     const response: MintingClaimsPageResponse = {
-      claims: rows.map(rowToMintingClaim),
+      claims: rows.map((row) => ({
+        ...rowToMintingClaim(row),
+        has_auto_launch_plan: row.has_auto_launch_plan === 1
+      })),
       count: total,
       page,
       page_size: pageSize,
