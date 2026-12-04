@@ -70,7 +70,7 @@ import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
-import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
+import { optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
 import { DropType } from '@/entities/IDrop';
@@ -1008,11 +1008,10 @@ function wireApp() {
     `/consolidations`,
     cacheRequest(),
     async function (req: any, res: any) {
-      const block = optionalQueryDigits(req.query, 'block');
       const pageSize = getPageSize(req, DEFAULT_MAX_SIZE);
       const page = getPage(req);
 
-      await db.fetchConsolidations(pageSize, page, block).then((result) => {
+      await db.fetchConsolidations(pageSize, page).then((result) => {
         result.data.map((a: any) => {
           a.wallets = JSON.parse(a.wallets);
         });
