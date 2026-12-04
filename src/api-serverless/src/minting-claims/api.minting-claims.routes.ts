@@ -40,6 +40,7 @@ import { enqueueClaimMediaArweaveUpload } from '@/api/minting-claims/claims-medi
 import { cacheRequest } from '@/api/request-cache';
 import { getDistributionAdminWallets } from '@/api/seize-settings';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
+import { DbPoolName } from '@/db-query.options';
 import { CustomApiCompliantException, ForbiddenException } from '@/exceptions';
 import { Logger } from '@/logging';
 import {
@@ -55,6 +56,8 @@ import {
   MINT_AUTHORITY,
   mintCard
 } from '@/mint-log/mint-log-http';
+import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
@@ -327,23 +330,61 @@ router.patch(
         : RelaxedMintingClaimUpdateRequestSchema;
       const body = getValidatedByJoiOrThrow(req.body ?? {}, bodySchema);
 
-      const updated = await mintLogRecorder.write(
-        adminWriteSpec({
-          req,
-          kind: 'claim.edit',
-          route: MINT_ADMIN_ROUTES.claimEdit,
-          card: mintCard(params.contract, claimId),
-          authority: MINT_AUTHORITY.distributionAdmins,
-          body: req.body
-        }),
-        () => patchMintingClaim(params.contract, claimId, body, memesContract)
-      );
+      const spec = adminWriteSpec({
+        req,
+        kind: 'claim.edit',
+        route: MINT_ADMIN_ROUTES.claimEdit,
+        card: mintCard(params.contract, claimId),
+        authority: MINT_AUTHORITY.distributionAdmins,
+        body: req.body
+      });
+      const updated =
+        memesContract && body.edition_size !== undefined
+          ? await loggedPreparationWrite({
+              spec,
+              contract: params.contract,
+              claim: claimId,
+              allowPending: true,
+              write: (ctx) =>
+                patchMintingClaim(
+                  params.contract,
+                  claimId,
+                  body,
+                  memesContract,
+                  ctx
+                )
+            }).catch(async (error: unknown) => {
+              if (!(error instanceof LaunchSafetyError)) throw error;
+              // Craft also sends the current edition size when saving a season edit.
+              const { edition_size, ...otherEdits } = body;
+              const current = await fetchMintingClaimByClaimId(
+                params.contract,
+                claimId,
+                { forcePool: DbPoolName.WRITE }
+              );
+              if (!current || current.edition_size !== edition_size)
+                throw error;
+              if (!Object.keys(otherEdits).length) return current;
+              return mintLogRecorder.write(spec, () =>
+                patchMintingClaim(
+                  params.contract,
+                  claimId,
+                  otherEdits,
+                  memesContract
+                )
+              );
+            })
+          : await mintLogRecorder.write(spec, () =>
+              patchMintingClaim(params.contract, claimId, body, memesContract)
+            );
       if (updated === null) {
         return res.status(404).json({ error: 'Claim not found' });
       }
 
       return res.json(rowToMintingClaim(updated));
     } catch (error) {
+      if (error instanceof LaunchSafetyError)
+        return next(new CustomApiCompliantException(409, error.message));
       return next(error);
     }
   }

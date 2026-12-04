@@ -246,6 +246,47 @@ help knowledge. This backend-only fix does not publish a frontend help-index
 update; the live help bot corpus needs a separate update to describe native
 competition vote notifications explicitly.
 
+## Vote activity rollout
+
+Run the following order in each authorized environment. The API responses and
+waves export format keep their existing fields. The vote path records current
+allocations, score history and outbox events as usual.
+
+1. Deploy `dbMigrationsLoop` with
+   `db_schema_scope=competition-vote-activity-schema`. This expands vote history
+   and creates the migration state. The nullability change uses online DDL with a
+   bounded metadata lock wait.
+2. Deploy `api`, `dbDumpsDaily`, `waveDecisionExecutionLoop`,
+   `waveLeaderboardSnapshotterLoop`, `overRatesRevocationLoop`, `delegationsLoop`
+   and `customReplayLoop` sequentially. The new writers populate the history
+   projection and keep writing the original-primary shared log during this step.
+   The reader switch is still off. Confirm the new versions are live and prior
+   invocation versions have drained before starting the copy.
+3. Run `dbMigrationsLoop` with `db_schema_scope=competition-vote-activity-backfill`.
+   Repeat until `backfill_complete=true`. Each batch checks its copied fields
+   against the source before committing the cursor. Exact linked logs enrich their
+   native mutation, and unmatched records retain their original identity and
+   nullable date as historical activity. Live writers save the history and its
+   activity fields in the same transaction as the duplicate, including votes
+   whose log IDs sort before the cursor.
+4. Run `dbMigrationsLoop` with `db_schema_scope=competition-vote-activity-enable-reads`.
+   This checks that the backfill is visible through the API's read database.
+   Check the wave and drop logs, profile logs, competition Activity, My Votes
+   recency and waves export. Cover old and new votes, hidden entries, group access
+   and deleted drops. Verify that new primary votes still appear via the new reader
+   before retiring the duplicate.
+5. Run `dbMigrationsLoop` with `db_schema_scope=competition-vote-activity-retire-writes`.
+   Confirm it reports `writes_retired=true`. Verify that a primary vote is visible
+   from history and advances the voter's latest activity. A sibling competition's
+   mirrored vote should update its native history, score and outbox.
+
+The three operator scopes can be invoked directly on the deployed
+`dbMigrationsLoop` or run through **Deploy a service**. Keep the history-backed
+readers in place for rollback. The `competition-vote-activity-resume-writes` scope
+restores duplicate writes for subsequent primary votes. Before rolling a reader
+back to the pre-migration version, reconcile the activity written while duplicate
+writes were retired.
+
 ## Verification gates
 
 Verify additive schema synchronization, permanent GET projections, independent

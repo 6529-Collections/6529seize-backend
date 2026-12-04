@@ -26,6 +26,7 @@ import {
   insertDistributions
 } from '@/api/distributions/api.distributions.db';
 import { BadRequestException } from '@/exceptions';
+import { fetchDistributionReserveWallets } from '@/api/distributions/normalized-airdrops';
 import {
   AllowlistNormalizedEntry,
   Distribution
@@ -110,6 +111,37 @@ function validateNormalization(
   }
 }
 
+export function phaseDistributionAllocations(
+  phase: string,
+  {
+    airdrops,
+    allowlists
+  }: { airdrops: ResultsResponse[]; allowlists: ResultsResponse[] }
+): Array<
+  Pick<
+    Distribution,
+    'phase' | 'wallet' | 'count' | 'count_airdrop' | 'count_allowlist'
+  >
+> {
+  const wallets = new Map<string, { airdrops: number; allowlist: number }>();
+  const lists = { airdrops, allowlist: allowlists } as const;
+  for (const category of ['airdrops', 'allowlist'] as const) {
+    for (const entry of lists[category]) {
+      const address = entry.wallet.toLowerCase();
+      const allocation = wallets.get(address) ?? { airdrops: 0, allowlist: 0 };
+      allocation[category] += entry.amount;
+      wallets.set(address, allocation);
+    }
+  }
+  return Array.from(wallets, ([wallet, allocation]) => ({
+    phase,
+    wallet,
+    count: allocation.airdrops + allocation.allowlist,
+    count_airdrop: allocation.airdrops,
+    count_allowlist: allocation.allowlist
+  }));
+}
+
 export async function populateDistribution(
   contract: string,
   cardId: number,
@@ -129,51 +161,22 @@ export async function populateDistribution(
       })
     );
   }
-  const walletAirdropCountMap = new Map<string, number>();
-  const walletAllowlistCountMap = new Map<string, number>();
-  const allWallets = new Set<string>();
-
-  for (const airdrop of splitResults.airdrops) {
-    const wallet = airdrop.wallet.toLowerCase();
-    allWallets.add(wallet);
-    const currentCount = walletAirdropCountMap.get(wallet) || 0;
-    walletAirdropCountMap.set(wallet, currentCount + airdrop.amount);
-  }
-
-  for (const allowlist of splitResults.allowlists) {
-    const wallet = allowlist.wallet.toLowerCase();
-    allWallets.add(wallet);
-    const currentCount = walletAllowlistCountMap.get(wallet) || 0;
-    walletAllowlistCountMap.set(wallet, currentCount + allowlist.amount);
-  }
-
-  const tdhWalletMap = await fetchWalletTdhData(Array.from(allWallets), ctx);
-
-  const distributionInserts: DistributionInsert[] = [];
-
-  for (const wallet of Array.from(allWallets)) {
-    const walletData = tdhWalletMap.get(wallet) || {
-      wallet_tdh: 0,
-      wallet_balance: 0,
-      wallet_unique_balance: 0
-    };
-    const countAirdrop = walletAirdropCountMap.get(wallet) || 0;
-    const countAllowlist = walletAllowlistCountMap.get(wallet) || 0;
-    const count = countAirdrop + countAllowlist;
-
-    distributionInserts.push({
+  const allocations = phaseDistributionAllocations(phase, splitResults);
+  const tdhWalletMap = await fetchWalletTdhData(
+    allocations.map(({ wallet }) => wallet),
+    ctx
+  );
+  const distributionInserts: DistributionInsert[] = allocations.map((row) => {
+    const walletData = tdhWalletMap.get(row.wallet);
+    return {
+      ...row,
       card_id: cardId,
       contract: contract.toLowerCase(),
-      phase,
-      wallet,
-      wallet_tdh: walletData.wallet_tdh,
-      wallet_balance: walletData.wallet_balance,
-      wallet_unique_balance: walletData.wallet_unique_balance,
-      count,
-      count_airdrop: countAirdrop,
-      count_allowlist: countAllowlist
-    });
-  }
+      wallet_tdh: walletData?.wallet_tdh ?? 0,
+      wallet_balance: walletData?.wallet_balance ?? 0,
+      wallet_unique_balance: walletData?.wallet_unique_balance ?? 0
+    };
+  });
 
   await insertDistributions(distributionInserts, ctx.connection);
 
@@ -229,6 +232,48 @@ export async function insertAutomaticAirdropsForPhase(
     airdrops,
     wrappedConnection,
     true
+  );
+}
+
+export async function replaceMemesTeamAirdrops(
+  contract: string,
+  cardId: number,
+  airdrops: Array<{ address: string; count: number }>,
+  ctx: RequestContext
+): Promise<void> {
+  const wallets = await fetchDistributionReserveWallets(ctx);
+  const reserved = wallets.length
+    ? await sqlExecutor.execute<{ wallet: string }>(
+        `SELECT LOWER(wallet) AS wallet FROM ${DISTRIBUTION_TABLE}
+         WHERE contract = :contract AND card_id = :cardId AND phase = :phase
+           AND wallet IN (:wallets)`,
+        {
+          contract: contract.toLowerCase(),
+          cardId,
+          phase: DISTRIBUTION_PHASE_AIRDROP_TEAM,
+          wallets
+        },
+        { wrappedConnection: ctx.connection }
+      )
+    : [];
+  const reservedWallets = new Set(reserved.map(({ wallet }) => wallet));
+  // Craft owns any already-saved reserve. A team CSV can replace its other entries.
+  // EMMA finalization still publishes the ordinary Team CSV allocations.
+  await deleteAirdropDistributions(
+    contract,
+    cardId,
+    ctx.connection,
+    DISTRIBUTION_PHASE_AIRDROP_TEAM,
+    Array.from(reservedWallets)
+  );
+  await upsertAutomaticAirdropsForPhase(
+    contract,
+    cardId,
+    DISTRIBUTION_PHASE_AIRDROP_TEAM,
+    airdrops.filter(
+      ({ address }) => !reservedWallets.has(address.toLowerCase())
+    ),
+    ctx.connection
   );
 }
 

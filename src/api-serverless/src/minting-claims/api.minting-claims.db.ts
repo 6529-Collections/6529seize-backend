@@ -418,7 +418,8 @@ export async function updateMintingClaimIfEditable(
   contract: string,
   claimId: number,
   updates: Parameters<typeof updateMintingClaim>[2],
-  expectedAttributes?: string
+  expectedAttributes?: string,
+  connection?: DbQueryOptions['wrappedConnection']
 ): Promise<boolean> {
   const { setClauses, params } = buildMintingClaimUpdateStatement(
     contract,
@@ -435,32 +436,35 @@ export async function updateMintingClaimIfEditable(
     params.expectedAttributes = expectedAttributes;
   }
 
-  return await sqlExecutor.executeNativeQueriesInTransaction(
-    async (connection) => {
-      const matchingRows = await sqlExecutor.execute<{ claim_id: number }>(
-        `SELECT claim_id
+  const update = async (
+    connection: NonNullable<DbQueryOptions['wrappedConnection']>
+  ) => {
+    const matchingRows = await sqlExecutor.execute<{ claim_id: number }>(
+      `SELECT claim_id
          FROM ${MINTING_CLAIMS_TABLE}
          WHERE contract = :contract
            AND claim_id = :claimId
            AND COALESCE(media_uploading, 0) = 0
            ${attributesPredicate}
          FOR UPDATE`,
-        params,
-        { wrappedConnection: connection }
-      );
-      if (matchingRows.length === 0) return false;
+      params,
+      { wrappedConnection: connection }
+    );
+    if (matchingRows.length === 0) return false;
 
-      await sqlExecutor.execute(
-        `UPDATE ${MINTING_CLAIMS_TABLE}
+    await sqlExecutor.execute(
+      `UPDATE ${MINTING_CLAIMS_TABLE}
          SET ${setClauses.join(', ')}
          WHERE contract = :contract
            AND claim_id = :claimId`,
-        params,
-        { wrappedConnection: connection }
-      );
-      return true;
-    }
-  );
+      params,
+      { wrappedConnection: connection }
+    );
+    return true;
+  };
+  return connection
+    ? update(connection)
+    : sqlExecutor.executeNativeQueriesInTransaction(update);
 }
 
 function buildMintingClaimUpdateStatement(
@@ -558,6 +562,17 @@ export async function updateMintingClaimIfNotUploading(
     updates
   );
   if (setClauses.length === 0) return true;
+  if (updates.media_uploading === true) {
+    // An explicit admin retry opens a new recovery budget while retaining the
+    // original signed transactions. NULL deliberately stays NULL: the worker
+    // initializes a complete fresh checkpoint, not a partial JSON envelope.
+    // Automatic SQS continuations never reset these budgets.
+    setClauses.push(`media_upload_state = CASE WHEN media_upload_state IS NULL THEN NULL
+      ELSE JSON_SET(media_upload_state,
+      '$.status', 'uploading', '$.failures', 0, '$.attempts', 0,
+      '$.attemptActive', CAST('false' AS JSON), '$.newRequest', CAST('true' AS JSON),
+      '$.startedAt', CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS UNSIGNED)) END`);
+  }
   const result = await sqlExecutor.execute<{ affectedRows: number }>(
     `UPDATE ${MINTING_CLAIMS_TABLE}
      SET ${setClauses.join(', ')}
