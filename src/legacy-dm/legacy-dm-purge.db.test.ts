@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import * as mysql from 'mysql';
 import {
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE,
   DROPS_TABLE,
   WAVE_RELAY_EVENTS_TABLE,
   WAVE_RELAY_REJECTS_TABLE,
@@ -255,6 +257,151 @@ describeWithSeed(
       ).rejects.toThrow('has not passed');
       expect(await left()).toHaveLength(11);
       expect(await rejectsLeft()).toHaveLength(5);
+    });
+  }
+);
+
+/** A DROP moderation item, as moderation review writes one. */
+const moderationItem = (
+  id: string,
+  subjectId: string,
+  publishedSubjectId: string | null,
+  waveId: string
+) => ({
+  id,
+  subject_type: 'DROP',
+  subject_id: subjectId,
+  author_profile_id: 'author-1',
+  actor_profile_id: null,
+  operation: 'CREATE',
+  policy_family: 'DROP',
+  policy_version: 'v1',
+  content_fingerprint: 'f'.repeat(64),
+  scope: { wave_id: waveId },
+  evidence: null,
+  outcome: 'ALLOW',
+  trigger: 'test',
+  review_status: 'NONE',
+  override: null,
+  permit_expires_at: null,
+  permit_consumed_at: null,
+  published_subject_id: publishedSubjectId,
+  suppressed: false,
+  version: 1,
+  created_at: 1,
+  updated_at: 1,
+  evidence_expires_at: null
+});
+
+const evaluation = (itemId: string) => ({
+  id: `eval-${itemId}`,
+  item_id: itemId,
+  retry_of: null,
+  trigger: 'test',
+  outcome: 'ALLOW',
+  provider: null,
+  model: null,
+  policy_version: 'v1',
+  result: null,
+  cache_hit: false,
+  fallback: null,
+  started_at: 1,
+  completed_at: 1
+});
+
+const MODERATION_ITEMS = [
+  // A direct message's: its drop, a later revision published as that drop,
+  // its description drop, and a rejected draft known only by the wave.
+  moderationItem('dm-item', 'dm-drop', 'dm-drop', dmWave.id),
+  moderationItem('dm-revision-item', 'dm-draft', 'dm-drop', dmWave.id),
+  moderationItem('dm-description-item', 'dm-description', null, dmWave.id),
+  moderationItem('dm-rejected-item', 'dm-rejected-draft', null, dmWave.id),
+  // A public wave's: stays.
+  moderationItem('public-item', 'public-drop', 'public-drop', publicWave.id)
+];
+
+describeWithSeed(
+  'Legacy DM purge: moderation evidence',
+  [
+    withUserGroups([dmGroup]),
+    withWaves([dmWave, publicWave]),
+    {
+      table: DROPS_TABLE,
+      rows: [
+        drop('dm-description', dmWave.id),
+        drop('dm-drop', dmWave.id),
+        drop('public-drop', publicWave.id)
+      ]
+    },
+    { table: CONTENT_MODERATION_ITEMS_TABLE, rows: MODERATION_ITEMS },
+    {
+      table: CONTENT_MODERATION_EVALUATIONS_TABLE,
+      rows: MODERATION_ITEMS.map((item) => evaluation(item.id))
+    }
+  ],
+  () => {
+    const itemsLeft = async () =>
+      (
+        await db.query<{ id: string }>(
+          `select id from ${CONTENT_MODERATION_ITEMS_TABLE} order by id`
+        )
+      ).map((row) => row.id);
+    const evaluationsLeft = async () =>
+      (
+        await db.query<{ id: string }>(
+          `select id from ${CONTENT_MODERATION_EVALUATIONS_TABLE} order by id`
+        )
+      ).map((row) => row.id);
+
+    it("deletes a direct message's moderation evidence and keeps other waves'", async () => {
+      const result = await executeLegacyDmPurge(db, {
+        nowMillis: CUTOFF,
+        cutoffMillis: CUTOFF
+      });
+      expect(result.waves).toBe(1);
+      expect(await itemsLeft()).toEqual(['public-item']);
+      expect(await evaluationsLeft()).toEqual(['eval-public-item']);
+      // By the drop and its revision, by the description drop, then the
+      // rejected draft by the wave.
+      expect(result.rows[CONTENT_MODERATION_ITEMS_TABLE]).toBe(3);
+      expect(result.rows[`${CONTENT_MODERATION_ITEMS_TABLE} (by wave)`]).toBe(1);
+      expect(result.rows[CONTENT_MODERATION_EVALUATIONS_TABLE]).toBe(3);
+      expect(
+        result.rows[`${CONTENT_MODERATION_EVALUATIONS_TABLE} (by wave)`]
+      ).toBe(1);
+    });
+
+    it('locks no other moderation item, so a publication in progress never waits on it', async () => {
+      // The purge's transactions give up on any lock wait after a second.
+      const impatient: LegacyDmDb = {
+        ...db,
+        inTransaction: (work) =>
+          inTransaction(async (tx) => {
+            await tx.execute('set session innodb_lock_wait_timeout = 1');
+            try {
+              return await work(tx);
+            } finally {
+              await tx.execute('set session innodb_lock_wait_timeout = 50');
+            }
+          })
+      };
+      // Another wave's drop being published: its item stays locked by an
+      // open write transaction for the whole purge.
+      const result = await sqlExecutor.executeNativeQueriesInTransaction(
+        async (publication) => {
+          await sqlOn(publication.connection as Connection).execute(
+            `update ${CONTENT_MODERATION_ITEMS_TABLE}
+             set published_subject_id = ?, version = version + 1 where id = ?`,
+            ['public-drop-2', 'public-item']
+          );
+          return await executeLegacyDmPurge(impatient, {
+            nowMillis: CUTOFF,
+            cutoffMillis: CUTOFF
+          });
+        }
+      );
+      expect(result.waves).toBe(1);
+      expect(await itemsLeft()).toEqual(['public-item']);
     });
   }
 );

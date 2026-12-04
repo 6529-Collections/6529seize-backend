@@ -125,6 +125,23 @@ export interface LegacyDmDropStep {
 
 const MODERATION_ITEM_FOR_DROPS = `subject_type = 'DROP' and (subject_id in (?) or published_subject_id in (?))`;
 
+/**
+ * The moderation tables `execute` deletes by id. It reads the item ids with
+ * a plain select under the items step's `where`, then deletes their
+ * evaluations and the items by id. Their steps below still define which
+ * rows go, and the plan counts by them.
+ *
+ * A delete under that `where`, or through its `in (select …)`, reads every
+ * DROP item: an OR across two columns, or a JSON path, leaves only the
+ * `subject_type` prefix of moderation_items_published_idx. In a write
+ * transaction that read locks each item, and publishing a drop updates
+ * live items, so the two deadlock.
+ */
+export const LEGACY_DM_MODERATION_TABLES: readonly string[] = [
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE
+];
+
 /** Steps beyond the plain `drop_id` tables, applied to the same batch. */
 export const LEGACY_DM_DROP_STEPS: readonly LegacyDmDropStep[] = [
   {

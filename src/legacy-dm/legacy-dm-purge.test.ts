@@ -23,6 +23,7 @@ function fakeDb(options: {
   drops?: { id: string; author_id: string }[];
   blockers?: number;
   media?: boolean;
+  moderationItems?: string[];
 }) {
   const statements: Statement[] = [];
   const events: string[] = [];
@@ -85,6 +86,9 @@ function fakeDb(options: {
       }
       if (s.startsWith('select id from identity_notifications')) {
         return [{ id: 11 }, { id: 12 }] as T[];
+      }
+      if (s.startsWith('select id from content_moderation_items')) {
+        return (options.moderationItems ?? []).map((id) => ({ id })) as T[];
       }
       return [] as T[];
     },
@@ -271,6 +275,66 @@ describe('executeLegacyDmPurge', () => {
         'attachment_ipfs'
       ])
     );
+  });
+
+  it('deletes moderation evidence by id after a plain read, never through a scan that locks', async () => {
+    const { db, statements } = fakeDb({
+      waves: [WAVE],
+      drops: DROPS,
+      moderationItems: ['item-1', 'item-2']
+    });
+    const result = await executeLegacyDmPurge(db, {
+      nowMillis: CUTOFF,
+      cutoffMillis: CUTOFF
+    });
+    const moderation = statements.filter((s) =>
+      /content_moderation_(items|evaluations)/.test(s.sql)
+    );
+    // Lookups: plain reads under the inventory's predicates, by the batch's
+    // drops, the description drop and the wave.
+    const lookups = moderation.filter((s) => s.kind === 'query');
+    expect(lookups.map((s) => s.params)).toEqual([
+      [
+        ['d1', 'd2', 'd3'],
+        ['d1', 'd2', 'd3']
+      ],
+      [['desc-1'], ['desc-1']],
+      [WAVE.id]
+    ]);
+    for (const lookup of lookups) {
+      expect(lookup.sql).toMatch(/^select id from content_moderation_items /);
+      expect(lookup.sql).not.toMatch(/for update|for share|lock in share mode/i);
+    }
+    // Deletes: by the ids read, evaluations before items, nothing else.
+    const deletes = moderation.filter((s) => s.kind === 'execute');
+    expect(deletes.map((s) => [s.sql, s.params])).toEqual(
+      Array.from({ length: 3 }, () => [
+        [
+          'delete from content_moderation_evaluations where item_id in (?)',
+          [['item-1', 'item-2']]
+        ],
+        [
+          'delete from content_moderation_items where id in (?)',
+          [['item-1', 'item-2']]
+        ]
+      ]).flat()
+    );
+    // The fake reports one row per statement: drop batch + description drop,
+    // and the wave's own pass.
+    expect(result.rows.content_moderation_items).toBe(2);
+    expect(result.rows['content_moderation_items (by wave)']).toBe(1);
+  });
+
+  it('sends no moderation delete when no item matches', async () => {
+    const { db, statements } = fakeDb({ waves: [WAVE], drops: DROPS });
+    await executeLegacyDmPurge(db, { nowMillis: CUTOFF, cutoffMillis: CUTOFF });
+    expect(
+      statements.filter(
+        (s) =>
+          s.kind === 'execute' &&
+          /content_moderation_(items|evaluations)/.test(s.sql)
+      )
+    ).toEqual([]);
   });
 
   it('cancels pushes for the notifications it deletes', async () => {

@@ -1,5 +1,7 @@
 import {
   ATTACHMENTS_TABLE,
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE,
   DROP_ATTACHMENTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
@@ -21,6 +23,7 @@ import {
   LEGACY_DM_BLOCKERS,
   LEGACY_DM_DROP_ID_TABLES,
   LEGACY_DM_DROP_STEPS,
+  LEGACY_DM_MODERATION_TABLES,
   LEGACY_DM_RELAY_STEPS,
   LEGACY_DM_WAVE_STEPS,
   type LegacyDmRelayStep,
@@ -146,6 +149,53 @@ function countOf(rows: { c?: unknown }[]): number {
 
 function bind(step: LegacyDmDropStep, value: unknown): unknown[] {
   return Array.from({ length: step.bindings }, () => value);
+}
+
+/** Moderation item ids per delete statement. */
+const MODERATION_DELETE_BATCH = 500;
+
+/**
+ * Deletes the moderation items a step list's items `where` selects, and
+ * their evaluations, by id (LEGACY_DM_MODERATION_TABLES). The ids come from
+ * a plain select, a consistent read that locks nothing, so the deletes lock
+ * only the rows they remove. DM drops no longer change, and the dry run
+ * after the purge would show any item added between the read and the
+ * delete.
+ */
+async function purgeModerationById(
+  tx: LegacyDmSql,
+  steps: readonly LegacyDmDropStep[],
+  value: unknown,
+  add: (table: string, affected: number) => void,
+  label: (table: string) => string = (table) => table
+): Promise<void> {
+  const items = steps.find(
+    (step) => step.table === CONTENT_MODERATION_ITEMS_TABLE
+  );
+  if (!items) return;
+  const ids = (
+    await tx.query<{ id: string }>(
+      `select id from ${CONTENT_MODERATION_ITEMS_TABLE} where ${items.where}`,
+      bind(items, value)
+    )
+  ).map((row) => row.id);
+  for (let i = 0; i < ids.length; i += MODERATION_DELETE_BATCH) {
+    const batch = ids.slice(i, i + MODERATION_DELETE_BATCH);
+    add(
+      label(CONTENT_MODERATION_EVALUATIONS_TABLE),
+      await tx.execute(
+        `delete from ${CONTENT_MODERATION_EVALUATIONS_TABLE} where item_id in (?)`,
+        [batch]
+      )
+    );
+    add(
+      label(CONTENT_MODERATION_ITEMS_TABLE),
+      await tx.execute(
+        `delete from ${CONTENT_MODERATION_ITEMS_TABLE} where id in (?)`,
+        [batch]
+      )
+    );
+  }
 }
 
 /** What a relay step's `?` binds for these DM waves (LegacyDmRelayStep). */
@@ -521,7 +571,9 @@ async function purgeDropBatch(
   const ids = batch.map((d) => d.id);
   const attachmentIds = await captureMedia(tx, ids, onMedia);
   await cancelNotifications(tx, NOTIFICATIONS_FOR_DROPS, [ids, ids], add);
+  await purgeModerationById(tx, LEGACY_DM_DROP_STEPS, ids, add);
   for (const step of LEGACY_DM_DROP_STEPS) {
+    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       step.table,
       await tx.execute(
@@ -596,7 +648,9 @@ async function purgeWaveLevel(
     [description, description],
     add
   );
+  await purgeModerationById(tx, LEGACY_DM_DROP_STEPS, description, add);
   for (const step of LEGACY_DM_DROP_STEPS) {
+    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       step.table,
       await tx.execute(
@@ -649,7 +703,15 @@ async function purgeWaveLevel(
     [wave.descriptionDropId, wave.id]
   );
   await cancelNotifications(tx, 'wave_id = ?', [wave.id], add);
+  await purgeModerationById(
+    tx,
+    LEGACY_DM_WAVE_STEPS,
+    wave.id,
+    add,
+    (table) => `${table} (by wave)`
+  );
   for (const step of LEGACY_DM_WAVE_STEPS) {
+    if (LEGACY_DM_MODERATION_TABLES.includes(step.table)) continue;
     add(
       `${step.table} (by wave)`,
       await tx.execute(
