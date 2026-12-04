@@ -2305,15 +2305,15 @@ completes and verifies the copy and enables the projection. The operator-only
 `dbMigrationsLoop` scope can compare both readers in one snapshot and disable
 projected reads for rollback. See [score history rollout](competition-score-history-rollout.md).
 
-Competition vote activity is served from `competition_vote_history` after the
-reader cutover. The backfill links shared logs to exact
+Live competition vote activity is served from `competition_vote_history`.
+The backfill linked shared logs to exact
 `<competition-id>:<sequence>` identities and retains unmatched logs as historical
 activity rows. This preserves original IDs, payloads, timestamps, proxy and
-deleted-drop attribution. The historical rows do not represent accepted vote
-mutations. Original-primary vote writers populate the wave log projection and
-update the voter's latest-activity timestamp in the same transaction. The
-migration state controls the reader switch and retirement of duplicate writes
-independently. See [vote activity rollout](native-competition-runtime-runbook.md#vote-activity-rollout).
+deleted-drop attribution. Vote calculations exclude display-only archive rows.
+Original-primary vote writers populate the wave log projection and update the
+voter's latest-activity timestamp in the same transaction. The retained
+migration checkpoint lets waves exports choose the vote source for older
+snapshots. See [vote activity operations](native-competition-runtime-runbook.md#vote-activity).
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
