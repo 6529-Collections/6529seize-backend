@@ -34,7 +34,9 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // added, so existing clients are unaffected.
   'schema ApiWave.required': ['stays_on_site'],
   'schema ApiWaveMin.required': ['stays_on_site'],
-  'schema ApiGroupFull.required': ['stays_on_site']
+  'schema ApiGroupFull.required': ['stays_on_site'],
+  // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
+  'schema ApiWaveOverview.required': ['stays_on_site']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([

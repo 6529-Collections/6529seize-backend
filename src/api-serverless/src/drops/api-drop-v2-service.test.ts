@@ -29,6 +29,8 @@ import {
 import { PageSortDirection } from '@/api/page-request';
 import { ApiPageSortDirection } from '@/api/generated/models/ApiPageSortDirection';
 import { Logger } from '@/logging';
+import { ApiWaveOverviewMapper } from '@/api/waves/api-wave-overview.mapper';
+import { waveOverviewMapperWithScope } from '@/tests/fixtures/api-wave-overview-mapper.fixture';
 
 function makeDrop(overrides: Partial<DropEntity> = {}): DropEntity {
   return {
@@ -210,7 +212,11 @@ function makeVoteEditLog(
   };
 }
 
-function createService() {
+function createService({
+  waveOverviewMapper
+}: {
+  readonly waveOverviewMapper?: ApiWaveOverviewMapper;
+} = {}) {
   const dropsDb = {
     findDropByIdWithEligibilityCheck: jest.fn().mockResolvedValue(makeDrop()),
     findWaveByIdOrNull: jest.fn().mockResolvedValue(makeWave()),
@@ -291,7 +297,7 @@ function createService() {
       userGroupsService as any,
       wavesApiDb as any,
       apiDropMapper as any,
-      apiWaveOverviewMapper as any,
+      (waveOverviewMapper ?? apiWaveOverviewMapper) as any,
       identityFetcher as any,
       attachmentsDb as any,
       reactionsDb as any,
@@ -2078,5 +2084,108 @@ describe('ApiDropV2Service', () => {
     expect(
       deps.identityFetcher.getApiIdentityOverviewsByIds
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApiDropV2Service wave stays_on_site', () => {
+  const ctx = () => ({
+    authenticationContext: AuthenticationContext.fromProfileId('viewer-1')
+  });
+
+  function setup() {
+    const overviews = waveOverviewMapperWithScope({
+      staying: ['staying-wave']
+    });
+    const { service, deps } = createService({
+      waveOverviewMapper: overviews.mapper
+    });
+    deps.wavesApiDb.findWavesByIdsEligibleForRead.mockResolvedValue([
+      makeWave({ id: 'moved-wave' }),
+      makeWave({ id: 'staying-wave' })
+    ]);
+    return { service, deps, staysForDisplay: overviews.staysForDisplay };
+  }
+
+  const drops = [
+    makeDrop({ id: 'moved-drop', wave_id: 'moved-wave' }),
+    makeDrop({ id: 'staying-drop', wave_id: 'staying-wave' })
+  ];
+
+  it('marks each drop wave in GET /v2/drops, from one lookup', async () => {
+    const { service, deps, staysForDisplay } = setup();
+    deps.dropsDb.findVisibleDrops.mockResolvedValue(drops);
+
+    const result = await service.findDrops(
+      {
+        parent_drop_id: null,
+        serial_nos: null,
+        ids: ['moved-drop', 'staying-drop'],
+        page_size: 50,
+        page: 1
+      },
+      ctx()
+    );
+
+    expect(
+      result.data.map((drop) => [drop.id, drop.wave?.stays_on_site])
+    ).toEqual([
+      ['moved-drop', false],
+      ['staying-drop', true]
+    ]);
+    expect(staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(staysForDisplay).toHaveBeenCalledWith(
+      ['moved-wave', 'staying-wave'],
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ['moved-wave', false],
+    ['staying-wave', true]
+  ])(
+    'marks the wave of GET /v2/drops/{id} in %s',
+    async (waveId, staysOnSite) => {
+      const { service, deps } = setup();
+      deps.dropsDb.findDropByIdWithEligibilityCheck.mockResolvedValue(
+        makeDrop({ id: 'drop-1', wave_id: waveId })
+      );
+      deps.dropsDb.findWaveByIdOrNull.mockResolvedValue(
+        makeWave({ id: waveId })
+      );
+
+      const result = await service.findWithWaveByIdOrThrow('drop-1', ctx());
+
+      expect(result.wave.id).toBe(waveId);
+      expect(result.wave.stays_on_site).toBe(staysOnSite);
+    }
+  );
+
+  it('marks each drop wave in global boosted drops', async () => {
+    const { service, deps, staysForDisplay } = setup();
+    deps.dropsDb.findBoostedDrops.mockResolvedValue(drops);
+    deps.dropsDb.countBoostedDrops.mockResolvedValue(2);
+
+    const result = await service.findBoostedDrops(
+      {
+        author: null,
+        booster: null,
+        wave_id: null,
+        min_boosts: null,
+        count_only_boosts_after: 1,
+        page_size: 2,
+        page: 1,
+        sort_direction: ApiPageSortDirection.Desc,
+        sort: 'last_boosted_at'
+      },
+      ctx()
+    );
+
+    expect(
+      result.data.map((drop) => [drop.id, drop.wave?.stays_on_site])
+    ).toEqual([
+      ['moved-drop', false],
+      ['staying-drop', true]
+    ]);
+    expect(staysForDisplay).toHaveBeenCalledTimes(1);
   });
 });
