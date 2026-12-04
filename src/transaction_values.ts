@@ -3,8 +3,10 @@ import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import {
   ACK_DEPLOYER,
   MANIFOLD,
+  MANIFOLD_LAZY_CLAIM_CONTRACT,
   MEMELAB_CONTRACT,
   MEMELAB_ROYALTIES_ADDRESS,
+  MEMES_CONTRACT,
   MEMES_DEPLOYER,
   NULL_ADDRESS,
   ROYALTIES_ADDRESS,
@@ -34,6 +36,16 @@ import pLimit from 'p-limit';
 const DEFAULT_TRANSACTION_VALUES_CONCURRENCY = 20;
 
 const logger = Logger.get('TRANSACTION_VALUES');
+const MANIFOLD_ADMIN_ABI = new ethers.Interface([
+  'function airdrop(address creator, uint256 instanceId, address[] recipients, uint256[] amounts)',
+  'function initializeClaim(address creator, uint256 instanceId, (uint32,uint32,uint48,uint48,uint8,bytes32,string,uint256,address,address,address) parameters)',
+  'event ClaimInitialized(address indexed creator, uint256 indexed instanceId, address initializer)'
+]);
+
+export type ReportUnverifiedMintPricing = (
+  row: Transaction,
+  categories: readonly string[]
+) => void;
 
 const TRANSFER_EVENT =
   '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -72,6 +84,9 @@ type TxRpcContext = {
 };
 
 type ResolveValueContext = {
+  network: SupportedRpcNetwork;
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing;
+  freeManifoldCalls: Map<string, boolean>;
   provider: RpcProvider;
   traceProvider: () => RpcProvider;
   fallbackTraceProvider: (() => RpcProvider) | null;
@@ -520,6 +535,7 @@ function sumErc20TransfersWei(
 }
 
 type FindTransactionValuesOptions = {
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing;
   reconcileTokenCounts?: boolean;
 };
 
@@ -545,6 +561,9 @@ export const findTransactionValues = async (
   );
 
   const context: ResolveValueContext = {
+    network,
+    onUnverifiedMintPricing: options.onUnverifiedMintPricing,
+    freeManifoldCalls: new Map(),
     provider,
     traceProvider,
     fallbackTraceProvider,
@@ -600,9 +619,14 @@ export const findTransactionValues = async (
   return transactionsWithValues;
 };
 
-export const findDiscoveredTransactionValues = (transactions: Transaction[]) =>
-  findTransactionValues(transactions, Network.ETH_MAINNET, false, {
-    reconcileTokenCounts: true
+export const findDiscoveredTransactionValues = (
+  transactions: Transaction[],
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing,
+  network: SupportedRpcNetwork = Network.ETH_MAINNET
+) =>
+  findTransactionValues(transactions, network, false, {
+    reconcileTokenCounts: true,
+    onUnverifiedMintPricing
   });
 
 type TransactionRowGroups = {
@@ -921,9 +945,11 @@ async function applyMintInternalValues(
         ? e
         : new TraceUnavailableError(t.block, ['UNKNOWN']);
     if (transactionValueWei <= BigInt(0)) {
-      // Paid by internal transfer or not paid at all: only the traces tell.
-      // Committed at value 0, as before; flagged for a manual backfill.
-      await reportMissingTraceValue(t, unavailable);
+      if (context.onUnverifiedMintPricing) {
+        context.onUnverifiedMintPricing(t, unavailable.categories);
+      } else {
+        await reportMissingTraceValue(t, unavailable);
+      }
       return;
     }
     // The transaction's own value stands; primary proceeds fall back to it.
@@ -995,6 +1021,131 @@ async function applyUsdValues(t: Transaction) {
   t.gas_usd = t.gas * ethPrice;
 }
 
+function matchesManifoldAdminReceipt(
+  transaction: NonNullable<RpcTransaction>,
+  receipt: RpcTransactionReceiptLike
+): boolean {
+  try {
+    const call = MANIFOLD_ADMIN_ABI.parseTransaction(transaction);
+    if (!call || !equalIgnoreCase(call.args[0], MEMES_CONTRACT)) return false;
+
+    const mints = extractNftTransferEdges(receipt).filter(
+      (edge) =>
+        equalIgnoreCase(edge.contract, MEMES_CONTRACT) &&
+        equalIgnoreCase(edge.from, NULL_ADDRESS)
+    );
+    // These admin methods operate on a single claim token. Another mint
+    // token in the receipt keeps the usual trace-based price verification.
+    if (
+      !mints.length ||
+      mints.some(
+        (mint) =>
+          !mint.operator ||
+          !equalIgnoreCase(mint.operator, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+          mint.tokenId !== mints[0].tokenId
+      )
+    )
+      return false;
+
+    return call.name === 'initializeClaim'
+      ? matchesManifoldClaimInitialization(
+          call.args[1],
+          transaction.from,
+          receipt,
+          mints
+        )
+      : matchesManifoldAirdrop(call.args[2], call.args[3], mints);
+  } catch {
+    return false;
+  }
+}
+
+function matchesManifoldClaimInitialization(
+  instanceId: bigint,
+  initializer: string,
+  receipt: ReceiptLike,
+  mints: NftTransferEdge[]
+): boolean {
+  const event = MANIFOLD_ADMIN_ABI.getEvent('ClaimInitialized')!;
+  return (
+    mints.length === 1 &&
+    mints[0].amount === BigInt(0) &&
+    equalIgnoreCase(mints[0].to, initializer) &&
+    receipt.logs.some((log) => {
+      if (
+        !equalIgnoreCase(log.address, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+        log.topics[0] !== event.topicHash
+      )
+        return false;
+      const args = MANIFOLD_ADMIN_ABI.decodeEventLog(
+        event,
+        log.data,
+        log.topics
+      );
+      return (
+        equalIgnoreCase(args[0], MEMES_CONTRACT) &&
+        args[1] === instanceId &&
+        equalIgnoreCase(args[2], initializer)
+      );
+    })
+  );
+}
+
+function matchesManifoldAirdrop(
+  recipients: readonly string[],
+  amounts: readonly bigint[],
+  mints: NftTransferEdge[]
+): boolean {
+  // The verified airdrop implementation mints only the token stored for
+  // this instance. Its token ID need not equal the instance ID in calldata.
+  if (
+    recipients.length !== amounts.length ||
+    mints.length !== recipients.length
+  ) {
+    return false;
+  }
+
+  const expected = new Map<string, Map<bigint, number>>();
+  recipients.forEach((recipient, index) => {
+    const address = recipient.toLowerCase();
+    const counts = expected.get(address) ?? new Map<bigint, number>();
+    const amount = amounts[index];
+    counts.set(amount, (counts.get(amount) ?? 0) + 1);
+    expected.set(address, counts);
+  });
+  for (const mint of mints) {
+    const counts = expected.get(mint.to.toLowerCase());
+    const count = counts?.get(mint.amount);
+    if (!counts || !count) return false;
+    counts.set(mint.amount, count - 1);
+  }
+  return true;
+}
+
+function isVerifiedFreeManifoldCall(
+  row: Transaction,
+  context: ResolveValueContext,
+  { transaction, receipt }: TxRpcContext
+): boolean {
+  if (
+    context.network !== Network.ETH_MAINNET ||
+    !equalIgnoreCase(row.contract, MEMES_CONTRACT) ||
+    !equalIgnoreCase(row.from_address, NULL_ADDRESS) ||
+    !transaction?.to ||
+    !equalIgnoreCase(transaction.to, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+    transaction.value !== BigInt(0) ||
+    receipt?.status !== 1
+  )
+    return false;
+
+  const key = row.transaction.toLowerCase();
+  const cached = context.freeManifoldCalls.get(key);
+  if (cached !== undefined) return cached;
+  const verified = matchesManifoldAdminReceipt(transaction, receipt);
+  context.freeManifoldCalls.set(key, verified);
+  return verified;
+}
+
 async function resolveValue(t: Transaction, context: ResolveValueContext) {
   const groups = buildTransactionRowGroups(t, context.rowsByHash);
   const { transaction, receipt } = await getTxRpcContext(
@@ -1032,13 +1183,19 @@ async function resolveValue(t: Transaction, context: ResolveValueContext) {
       t.value = weiToEth(grossMintWei);
     }
 
-    await applyMintInternalValues(
-      t,
-      context,
-      groups.rowUnits,
-      groups.mintUnits,
-      transactionValueWei
-    );
+    if (
+      t.value ||
+      t.primary_proceeds ||
+      !isVerifiedFreeManifoldCall(t, context, { transaction, receipt })
+    ) {
+      await applyMintInternalValues(
+        t,
+        context,
+        groups.rowUnits,
+        groups.mintUnits,
+        transactionValueWei
+      );
+    }
 
     if (!t.primary_proceeds && t.value) {
       t.primary_proceeds = t.value;
@@ -1240,6 +1397,8 @@ export const debugValues = async () => {
         transactionHash
       ]);
       const context: ResolveValueContext = {
+        network: Network.ETH_MAINNET,
+        freeManifoldCalls: new Map(),
         provider,
         traceProvider,
         fallbackTraceProvider,
@@ -1305,6 +1464,7 @@ const IFACE = new ethers.Interface([
 ]);
 
 type NftTransferEdge = {
+  operator?: string;
   from: string;
   to: string;
   contract: string;
@@ -1337,6 +1497,7 @@ function extractNftTransferEdgesFromLog(log: ReceiptLog): NftTransferEdge[] {
       );
       return [
         {
+          operator: decoded.operator as string,
           from: decoded.from as string,
           to: decoded.to as string,
           contract: log.address,
@@ -1357,6 +1518,7 @@ function extractNftTransferEdgesFromLog(log: ReceiptLog): NftTransferEdge[] {
       // positional values argument rather than decoded.values.
       const batchAmounts = decoded[4] as bigint[];
       return ids.map((id, index) => ({
+        operator: decoded.operator as string,
         from: decoded.from as string,
         to: decoded.to as string,
         contract: log.address,
