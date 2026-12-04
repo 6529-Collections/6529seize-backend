@@ -29,6 +29,7 @@ import {
   pickAddressIdentityId
 } from '@/identities/address-identity-id';
 import { identitiesDb } from '@/identities/identities.db';
+import { Logger } from '@/logging';
 import {
   ConnectionWrapper,
   dbSupplier,
@@ -150,6 +151,8 @@ export function retryOf(json: string | null | undefined): MirrorRetry {
   };
 }
 
+const logger = Logger.get('IDENTITY_CHAIN_MIRROR');
+
 /** An identity parked for a duplicate key (identity_chain_parked). */
 export interface ParkedIdentity {
   readonly principal_id: string;
@@ -160,6 +163,23 @@ export interface ParkedIdentity {
   readonly rows_state: string;
   readonly first_seen_at: number;
   readonly last_seen_at: number;
+  /** When an alert last named it; null: not yet. */
+  readonly alerted_at: number | null;
+}
+
+/**
+ * The one column of a unique key, by `table.index`, as a run looked it up
+ * (null: not one unique column): rowsStateOf reads each once a run.
+ */
+export type KeyColumns = Map<string, string | null>;
+
+/** Also matches a TypeORM QueryFailedError wrapping the driver error. */
+function isMissingTable(error: unknown): boolean {
+  const candidates = [error, (error as { driverError?: unknown })?.driverError];
+  return candidates.some(
+    (candidate) =>
+      (candidate as { code?: unknown } | null)?.code === 'ER_NO_SUCH_TABLE'
+  );
 }
 
 /**
@@ -2154,15 +2174,29 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     }
   }
 
-  /** Every parked identity, by principal id. */
+  /**
+   * Every parked identity, by principal id. Without the table (a mirror
+   * deployed before the dbMigrations loop has made it) an empty list, with
+   * a warning: nothing is skipped, and parkIdentity's error then sends a
+   * duplicate key the old way, to the failed and retry lists.
+   */
   async parkedIdentities(): Promise<Map<string, ParkedIdentity>> {
-    const rows = await this.db.execute<ParkedIdentity>(
-      `select principal_id, profile_id, error_code, error_message, chain_state,
-              rows_state, first_seen_at, last_seen_at
-       from ${IDENTITY_CHAIN_PARKED_TABLE}`,
-      undefined,
-      { forcePool: DbPoolName.WRITE }
-    );
+    let rows: ParkedIdentity[];
+    try {
+      rows = await this.db.execute<ParkedIdentity>(
+        `select principal_id, profile_id, error_code, error_message, chain_state,
+                rows_state, first_seen_at, last_seen_at, alerted_at
+         from ${IDENTITY_CHAIN_PARKED_TABLE}`,
+        undefined,
+        { forcePool: DbPoolName.WRITE }
+      );
+    } catch (error) {
+      if (!isMissingTable(error)) throw error;
+      logger.warn(
+        `[NO ${IDENTITY_CHAIN_PARKED_TABLE} TABLE] [NOTHING PARKED: A DUPLICATE KEY FAILS AND IS KEPT TO RETRY] [THE DBMIGRATIONS LOOP MAKES IT]`
+      );
+      return new Map();
+    }
     return new Map(
       rows.map((row) => [
         row.principal_id.toLowerCase(),
@@ -2171,7 +2205,8 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           principal_id: row.principal_id.toLowerCase(),
           profile_id: row.profile_id ?? null,
           first_seen_at: Number(row.first_seen_at),
-          last_seen_at: Number(row.last_seen_at)
+          last_seen_at: Number(row.last_seen_at),
+          alerted_at: numberOrNull(row.alerted_at)
         }
       ])
     );
@@ -2179,15 +2214,15 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   /**
    * Parks an identity, or keeps it parked with what its last failure met:
-   * an existing entry keeps its first_seen_at.
+   * an existing entry keeps its first_seen_at and alerted_at.
    */
   async parkIdentity(entry: ParkedIdentity) {
     await this.db.execute(
       `insert into ${IDENTITY_CHAIN_PARKED_TABLE}
          (principal_id, profile_id, error_code, error_message, chain_state,
-          rows_state, first_seen_at, last_seen_at)
+          rows_state, first_seen_at, last_seen_at, alerted_at)
        values (:principal_id, :profile_id, :error_code, :error_message,
-          :chain_state, :rows_state, :first_seen_at, :last_seen_at)
+          :chain_state, :rows_state, :first_seen_at, :last_seen_at, :alerted_at)
        on duplicate key update
          profile_id = values(profile_id),
          error_code = values(error_code),
@@ -2199,6 +2234,20 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     );
   }
 
+  /** An alert named these parked identities at `now`. */
+  async parkedAlerted(principalIds: string[], now: number) {
+    for (let i = 0; i < principalIds.length; i += 500) {
+      await this.db.execute(
+        `update ${IDENTITY_CHAIN_PARKED_TABLE} set alerted_at = :now
+         where principal_id in (:ids)`,
+        {
+          ids: principalIds.slice(i, i + 500).map((it) => it.toLowerCase()),
+          now
+        }
+      );
+    }
+  }
+
   /** An identity off the parked list. */
   async unparkIdentity(principalId: string) {
     await this.db.execute(
@@ -2207,13 +2256,20 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  /** Every parked identity off the list (another chain's identities). */
+  /**
+   * Every parked identity off the list (another chain's identities); none
+   * to take off without the table.
+   */
   async clearParked(conn: Conn) {
-    await this.db.execute(
-      `delete from ${IDENTITY_CHAIN_PARKED_TABLE}`,
-      undefined,
-      { wrappedConnection: conn }
-    );
+    try {
+      await this.db.execute(
+        `delete from ${IDENTITY_CHAIN_PARKED_TABLE}`,
+        undefined,
+        { wrappedConnection: conn }
+      );
+    } catch (error) {
+      if (!isMissingTable(error)) throw error;
+    }
   }
 
   /**
@@ -2223,8 +2279,13 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
    * the key is a one-column unique key of a table an identity's write
    * touches. Read again on later runs: a change (the stray row deleted,
    * the holder of the value gone) lets the identity be tried again.
+   * `columns`: the run's keys looked up so far, added to.
    */
-  async rowsStateOf(profileId: string | null, message: string) {
+  async rowsStateOf(
+    profileId: string | null,
+    message: string,
+    columns: KeyColumns = new Map()
+  ) {
     const own = profileId
       ? (
           await this.db.execute<{ normalised_handle: string }>(
@@ -2238,7 +2299,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
           .sort((a, b) => (a < b ? -1 : Number(a > b)))
       : [];
     const entry = duplicateEntryOf(message);
-    const holders = entry ? await this.holdersOf(entry) : null;
+    const holders = entry ? await this.holdersOf(entry, columns) : null;
     return sha256Hex(JSON.stringify({ own, holders }));
   }
 
@@ -2246,24 +2307,40 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
    * How many rows hold a duplicate value; null when its key isn't one
    * column of a unique key of a table an identity's write touches.
    */
-  private async holdersOf(entry: DuplicateEntry): Promise<number | null> {
+  private async holdersOf(
+    entry: DuplicateEntry,
+    columns: KeyColumns
+  ): Promise<number | null> {
     if (!IDENTITY_WRITE_TABLES.includes(entry.table)) return null;
-    const columns = await this.db.execute<{ column_name: string }>(
-      `select column_name as column_name from information_schema.statistics
-       where table_schema = database() and table_name = :table
-         and index_name = :index and non_unique = 0
-       order by seq_in_index`,
-      { table: entry.table, index: entry.index },
-      { forcePool: DbPoolName.WRITE }
-    );
-    const column = columns.length === 1 ? columns[0].column_name : null;
-    if (!column || !SQL_NAME.test(column)) return null;
+    const key = `${entry.table}.${entry.index}`;
+    if (!columns.has(key)) {
+      columns.set(key, await this.uniqueColumnOf(entry.table, entry.index));
+    }
+    const column = columns.get(key) ?? null;
+    if (!column) return null;
     const row = await this.db.oneOrNull<{ n: number | string }>(
       `select count(*) as n from ${entry.table} where ${column} = :value`,
       { value: entry.value },
       { forcePool: DbPoolName.WRITE }
     );
     return Number(row?.n ?? 0);
+  }
+
+  /** The column of a one-column unique key; null for any other index. */
+  private async uniqueColumnOf(
+    table: string,
+    index: string
+  ): Promise<string | null> {
+    const columns = await this.db.execute<{ column_name: string }>(
+      `select column_name as column_name from information_schema.statistics
+       where table_schema = database() and table_name = :table
+         and index_name = :index and non_unique = 0
+       order by seq_in_index`,
+      { table, index },
+      { forcePool: DbPoolName.WRITE }
+    );
+    const column = columns.length === 1 ? columns[0].column_name : null;
+    return column && SQL_NAME.test(column) ? column : null;
   }
 
   /** Every wallet with a stored binding (a rebuild's reconciliation). */

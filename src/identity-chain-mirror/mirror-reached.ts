@@ -9,6 +9,10 @@ import type { MirrorState } from './identity-chain-mirror.db';
  * lists) waits until this holds, so a mirror catching up and a rebuild
  * resolve it alike. The rating events, level sweeps and ledger rebuilds
  * don't change which identity holds a wallet, so they aren't waited for.
+ * Nor are parked identities (identity_chain_parked, whose writes hit a
+ * duplicate key): they are kept apart from the retry list, so one that no
+ * run can write doesn't hold these writers back; its rows stay as last
+ * written until it is written again.
  */
 export function identityRowsReached(
   state: MirrorState | null,

@@ -1084,13 +1084,21 @@ so it is parked in `identity_chain_parked` instead, with the error's code and
 message, when it was first and last seen, and digests of its chain state
 (handle, status, merge, wallets, primary) and of the rows its write met (its
 profile id's `profiles` rows, and how many rows hold the duplicate value).
-The first park logs one error, the alert; later runs skip it quietly. Its own
+The first park logs one error, the alert; later runs skip it quietly, and
+while any identity is parked one error line a day names them. Its own
 table keeps it through a full sync's start, a run cut short, a deploy and a
-restart. It is tried once when its chain state changes (the feed touches it)
-or those rows change (checked each run): a write takes it off, a duplicate
-again keeps it parked with a warning only. A merged or closed identity goes
-off the list; a relaunch empties it; a rebuild fails while one is parked.
-Any other error goes to the retry list as before. A rater whose profile id can't be settled yet is left as it is:
+restart. It is tried once when its chain state changes (the feed touches it),
+when those rows change (checked each run), or a day after it last failed: a
+write takes it off, a duplicate again keeps it parked with a warning (an
+alert when the key it hits is another). Its writes run after a savepoint, so
+a duplicate key undoes them and the transaction doesn't fail. A merged or
+closed identity, or one with too many wallets for a key, goes off the list;
+a relaunch empties it; a rebuild fails while one is parked. A parked
+identity isn't on the retry list, so it doesn't hold back the writers that
+wait for the identity rows to stand at a height (`identityRowsReached`).
+Without the table (the mirror deployed before the dbMigrations loop) nothing
+is parked and a duplicate key goes to the retry list as before; so does any
+other error. A rater whose profile id can't be settled yet is left as it is:
 its rows under the ids it could get stay, the target's other ratings
 (removals included) are written, and the target is kept to try again. Raters
 already mapped are named from the mapping without reading their identity. A

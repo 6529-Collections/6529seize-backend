@@ -20,6 +20,7 @@ import {
   identityChainMirrorDb,
   IdentityChainMirrorDb,
   MirrorRetry,
+  KeyColumns,
   MirrorState,
   NO_RETRY,
   numberOrNull,
@@ -60,6 +61,7 @@ import {
 import {
   ChainReadRetryLater,
   DuplicateKey,
+  duplicateEntryOf,
   duplicateKeyOf,
   messageOf
 } from './mirror-errors';
@@ -98,6 +100,17 @@ const FEED_PAGE_BLOCKS = 200;
 const RETRY_LIMIT = 10_000;
 /** A parked identity's error message is kept to this many characters. */
 const PARKED_MESSAGE_LENGTH = 2_000;
+/**
+ * A parked identity is tried again this long after it last failed, also
+ * with no change seen (its digests can't see every cause: a key of more
+ * than one column, a table outside the ones counted, a value the message
+ * cut, a race).
+ */
+const PARKED_RETRY_MS = 24 * 60 * 60 * 1000;
+/** While any identity is parked, one error line names them this often. */
+const PARKED_ALERT_MS = 24 * 60 * 60 * 1000;
+/** The daily line names this many parked identities at most. */
+const PARKED_NAMED = 50;
 /** At most this many keys are tried again in one run. */
 const RETRY_BATCH = 500;
 /** During a full sync, the feed's share of each run (it goes first). */
@@ -363,6 +376,12 @@ export function chainStateOf(identity: ChainIdentity): string {
     .digest('hex');
 }
 
+/** The `table.index` a duplicate key message names; null when none. */
+function duplicateKeyName(message: string): string | null {
+  const entry = duplicateEntryOf(message);
+  return entry ? `${entry.table}.${entry.index}` : null;
+}
+
 /** Where the mirror is reading: the height and how it got there. */
 export interface MirrorAt {
   readonly height: number;
@@ -508,6 +527,8 @@ export class IdentityChainMirror {
    * not yet) and changed with the table.
    */
   private parked: Map<string, ParkedIdentity> | null = null;
+  /** The unique keys' columns this run looked up (rowsStateOf). */
+  private keyColumns: KeyColumns = new Map();
   /**
    * The finalized height the current page's reads are pinned to, at or past
    * what the page needs (undefined between pages: the client's own).
@@ -691,6 +712,7 @@ export class IdentityChainMirror {
     this.caughtUp = false;
     // Read again from the table each run: a person may have taken one off.
     this.parked = null;
+    this.keyColumns = new Map();
     const loaded = (await this.db.getState()) ?? this.emptyState();
     this.leftByEarlierRuns = loaded.retry;
     this.retry = {
@@ -794,6 +816,7 @@ export class IdentityChainMirror {
     report.nextHeight = state.next_height;
     report.retryLeft = retrySize(state.retry);
     report.parkedLeft = (await this.parkedList()).size;
+    await this.alertParkedDaily();
   }
 
   /**
@@ -1713,9 +1736,10 @@ export class IdentityChainMirror {
   /**
    * Tries again, once a run and at most RETRY_BATCH keys, what earlier runs
    * could not write and is still left, then, in the room left, the parked
-   * identities whose rows changed (a parked one the feed touches is tried
-   * there when its chain state changed); all read at one finalized height
-   * past the last page read. What fails again, or isn't reached, stays.
+   * identities due a try: those whose rows changed, or that last failed a
+   * day ago or more (a parked one the feed touches is tried there when its
+   * chain state changed); all read at one finalized height past the last
+   * page read. What fails again, or isn't reached, stays.
    */
   private async retryFailed(
     state: MirrorState,
@@ -1734,9 +1758,7 @@ export class IdentityChainMirror {
     const targets = left('targets');
     const wallets = left('wallets');
     this.leftByEarlierRuns = NO_RETRY;
-    (await this.parkedWithRowsChanged())
-      .slice(0, room)
-      .forEach((it) => principals.add(it));
+    (await this.parkedDue(room)).forEach((it) => principals.add(it));
     if (!principals.size && !targets.size && !wallets.size) return state;
     const last = Number(state.next_height) - 1;
     if (!(await this.pinReads(last))) return state;
@@ -2085,10 +2107,11 @@ export class IdentityChainMirror {
    * succeed until a row or the identity changes: the identity is parked
    * (identity_chain_parked) with one alert, and this returns. A parked
    * identity is skipped until its chain state or the rows its write met
-   * change; then it is tried once: a write takes it off the list, a
-   * duplicate again keeps it there without another alert. A merged or
-   * closed one is no longer written itself and goes off the list. Any
-   * other error is thrown as before.
+   * change, or a day after it last failed; then it is tried once: a write
+   * takes it off the list, a duplicate again keeps it there with a warning
+   * (an alert when the key it hits is another). One that is merged or
+   * closed, or has too many wallets for a key, is no longer written itself
+   * and goes off the list. Any other error is thrown as before.
    */
   async applyIdentity(
     identity: ChainIdentity,
@@ -2112,6 +2135,8 @@ export class IdentityChainMirror {
         `[IDENTITY ${identity.principalId} HAS ${wallets.length} WALLETS: TOO MANY FOR A 6529.IO CONSOLIDATION KEY, NOT MIRRORED]`
       );
       report.skippedTooManyWallets.push(identity.principalId);
+      // Not written while so: off the parked list (the error above names it).
+      await this.unpark(identity.principalId, 'TOO MANY WALLETS FOR A KEY');
       // An imported one is mapped all the same, so its 6529.io row isn't
       // taken for a profile off the chain.
       if (identity.legacyId) await this.profileIdOf(identity);
@@ -2147,22 +2172,34 @@ export class IdentityChainMirror {
   }
 
   /**
-   * Whether a parked identity is tried again: its chain state, or the rows
-   * its write met, changed since it last hit the duplicate key.
+   * Why a parked identity is tried again, or null while it waits: its
+   * chain state changed, the rows its write met changed, or it last failed
+   * a day ago or more. `identity`: as the chain has it now, when read.
    */
+  private async parkedDueWhy(
+    entry: ParkedIdentity,
+    identity: ChainIdentity | null
+  ): Promise<string | null> {
+    if (identity && chainStateOf(identity) !== entry.chain_state) {
+      return 'ITS CHAIN STATE CHANGED';
+    }
+    if (this.now() - entry.last_seen_at >= PARKED_RETRY_MS) {
+      return 'A DAY SINCE IT LAST FAILED';
+    }
+    const rows = await this.db.rowsStateOf(
+      entry.profile_id,
+      entry.error_message,
+      this.keyColumns
+    );
+    return rows === entry.rows_state ? null : 'THE ROWS ITS WRITE MET CHANGED';
+  }
+
+  /** Whether a parked identity met in a page is tried again (logged). */
   private async parkedIsDue(
     entry: ParkedIdentity,
     identity: ChainIdentity
   ): Promise<boolean> {
-    let why: string | null = null;
-    if (chainStateOf(identity) !== entry.chain_state) {
-      why = 'ITS CHAIN STATE CHANGED';
-    } else if (
-      (await this.db.rowsStateOf(entry.profile_id, entry.error_message)) !==
-      entry.rows_state
-    ) {
-      why = 'THE ROWS ITS WRITE MET CHANGED';
-    }
+    const why = await this.parkedDueWhy(entry, identity);
     if (why) {
       logger.info(
         `[PARKED IDENTITY TRIED AGAIN] [${entry.principal_id}] [${why}]`
@@ -2172,30 +2209,33 @@ export class IdentityChainMirror {
   }
 
   /**
-   * The parked identities whose rows changed since they last hit the
-   * duplicate key (the stray row deleted, say): tried again in the retry
-   * batch, as no feed record may touch them.
+   * Up to `room` parked identities due a try with no chain change seen:
+   * their rows changed (the stray row deleted, say), or they last failed a
+   * day ago or more. Tried in the retry batch, as no feed record may touch
+   * them; the oldest failures first.
    */
-  private async parkedWithRowsChanged(): Promise<string[]> {
-    const changed: string[] = [];
-    for (const entry of Array.from((await this.parkedList()).values())) {
-      const now = await this.db.rowsStateOf(
-        entry.profile_id,
-        entry.error_message
-      );
-      if (now !== entry.rows_state) changed.push(entry.principal_id);
+  private async parkedDue(room: number): Promise<string[]> {
+    const due: string[] = [];
+    const entries = Array.from((await this.parkedList()).values()).sort(
+      (a, b) => a.last_seen_at - b.last_seen_at
+    );
+    for (const entry of entries) {
+      if (due.length >= room) break;
+      if (await this.parkedDueWhy(entry, null)) due.push(entry.principal_id);
     }
-    return changed;
+    return due;
   }
 
   /**
    * Parks an identity whose write hit a duplicate key, or keeps it parked
    * with what this failure met. The write's transaction undid its writes
    * and ended without failing (unlessDuplicateKey), so the transaction
-   * layer logs no error for it. The first park raises the one alert (an
-   * error line), before the entry is stored: a run cut short between the
-   * two alerts again next run rather than never. Kept parked after a try,
-   * it logs a warning only.
+   * layer logs no error for it. Stored first: an entry that can't be stored
+   * (no table yet) throws, and the duplicate key goes the old way, to the
+   * failed and retry lists. Then the first park raises the one alert (an
+   * error line) and marks it; a run cut short before the mark leaves it for
+   * the next run's daily line (alertParkedDaily). Kept parked after a try,
+   * it logs a warning, or an alert when the key it hits is another.
    */
   private async park(
     identity: ChainIdentity,
@@ -2214,22 +2254,66 @@ export class IdentityChainMirror {
       error_code: duplicate.code,
       error_message: message,
       chain_state: chainStateOf(identity),
-      rows_state: await this.db.rowsStateOf(profileId, message),
+      rows_state: await this.db.rowsStateOf(
+        profileId,
+        message,
+        this.keyColumns
+      ),
       first_seen_at: previous?.first_seen_at ?? now,
-      last_seen_at: now
+      last_seen_at: now,
+      alerted_at: previous?.alerted_at ?? null
     };
-    report.parked.push(`${key}: ${message}`);
-    if (previous) {
-      logger.warn(
-        `[PARKED IDENTITY STILL HITS A DUPLICATE KEY] [${key}] [${duplicate.code}] ${message} [PARKED SINCE ${new Date(entry.first_seen_at).toISOString()}]`
-      );
-    } else {
-      logger.error(
-        `[IDENTITY PARKED] [${key}] [${duplicate.code}] ${message} [SKIPPED UNTIL ITS CHAIN STATE OR THE ROWS ITS WRITE MET CHANGE]`
-      );
-    }
     await this.db.parkIdentity(entry);
     (await this.parkedList()).set(key, entry);
+    report.parked.push(`${key}: ${message}`);
+    const since = `[PARKED SINCE ${new Date(entry.first_seen_at).toISOString()}]`;
+    if (!previous) {
+      logger.error(
+        `[IDENTITY PARKED] [${key}] [${duplicate.code}] ${message} [SKIPPED UNTIL ITS CHAIN STATE OR THE ROWS ITS WRITE MET CHANGE, OR A DAY ON]`
+      );
+    } else if (
+      duplicateKeyName(previous.error_message) === duplicateKeyName(message)
+    ) {
+      logger.warn(
+        `[PARKED IDENTITY STILL HITS A DUPLICATE KEY] [${key}] [${duplicate.code}] ${message} ${since}`
+      );
+      return;
+    } else {
+      logger.error(
+        `[PARKED IDENTITY HITS ANOTHER DUPLICATE KEY] [${key}] [${duplicate.code}] ${message} [BEFORE: ${previous.error_message}] ${since}`
+      );
+    }
+    await this.markAlerted([key], now);
+  }
+
+  /** Parked identities named by an alert at `now`. */
+  private async markAlerted(keys: string[], now: number) {
+    await this.db.parkedAlerted(keys, now);
+    const parked = await this.parkedList();
+    for (const key of keys) {
+      const entry = parked.get(key);
+      if (entry) parked.set(key, { ...entry, alerted_at: now });
+    }
+  }
+
+  /**
+   * While any identity is parked, one error line a day names them: when
+   * one hasn't been named by an alert for a day, or ever (a run cut short
+   * after its park). Each is then marked.
+   */
+  private async alertParkedDaily() {
+    const parked = Array.from((await this.parkedList()).values());
+    const now = this.now();
+    const due = parked.some(
+      (it) => it.alerted_at === null || now - it.alerted_at >= PARKED_ALERT_MS
+    );
+    if (!due) return;
+    const keys = parked.map((it) => it.principal_id).sort(compareCodeUnits);
+    const more = keys.length - PARKED_NAMED;
+    logger.error(
+      `[IDENTITIES STILL PARKED] [${keys.length}] [${keys.slice(0, PARKED_NAMED).join(', ')}${more > 0 ? ` AND ${more} MORE` : ''}] [EACH SKIPPED SINCE ITS WRITE HIT A DUPLICATE KEY] [SEE IDENTITY_CHAIN_PARKED]`
+    );
+    await this.markAlerted(keys, now);
   }
 
   /** An identity off the parked list, if it was on it. */

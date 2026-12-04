@@ -451,7 +451,7 @@ function checkRun(ctx: RebuildContext, report: MirrorRunReport): void {
   }
   if (report.parked.length || report.parkedLeft) {
     throw new Error(
-      `${ctx.stepId}: the mirror parked ${report.parkedLeft} identities on a duplicate key: ${JSON.stringify(report.parked)}`
+      `${ctx.stepId}: the mirror parked ${report.parked.length} identities on a duplicate key this run, and ${report.parkedLeft} are parked: ${JSON.stringify(report.parked)}`
     );
   }
   if (report.ratingEventsStuck) {

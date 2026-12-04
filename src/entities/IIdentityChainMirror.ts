@@ -156,8 +156,9 @@ export class IdentityChainRegroupEntity {
  * An identity whose write hit a duplicate key (a stray second row, say):
  * parked here, not on the state's retry list, so a full sync's start, a
  * run cut short, a deploy or a restart keeps it. The mirror skips it until
- * its chain state or the rows its write met change, then tries it once: a
- * write takes it off, a duplicate again keeps it.
+ * its chain state or the rows its write met change, or a day after it last
+ * failed, then tries it once: a write takes it off, a duplicate again
+ * keeps it.
  */
 @Entity(IDENTITY_CHAIN_PARKED_TABLE)
 export class IdentityChainParkedEntity {
@@ -189,13 +190,21 @@ export class IdentityChainParkedEntity {
   @Column({ type: 'varchar', length: 64, nullable: false })
   readonly rows_state!: string;
 
-  /** When it was parked (ms); the one alert is raised then. */
+  /** When it was parked (ms). */
   @Column({ type: 'bigint', nullable: false })
   readonly first_seen_at!: number;
 
   /** When a write for it last hit the duplicate key (ms). */
   @Column({ type: 'bigint', nullable: false })
   readonly last_seen_at!: number;
+
+  /**
+   * When an alert last named it (ms): its first park, then the daily line
+   * while it stays parked. Null when parked and not alerted yet (a run cut
+   * short between the two): the next run's daily line names it.
+   */
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly alerted_at!: number | null;
 }
 
 /**

@@ -566,17 +566,22 @@ describe('mirrorToMark', () => {
   });
 
   it('fails on a run that parks an identity, or leaves one parked', async () => {
-    for (const bad of [
-      report({
-        parked: ['0x11: Duplicate entry'],
-        parkedLeft: 1
-      }),
-      report({ parkedLeft: 1 })
-    ]) {
+    for (const [bad, message] of [
+      [
+        report({ parked: ['0x11: Duplicate entry'], parkedLeft: 1 }),
+        'parked 1 identities on a duplicate key this run, and 1 are parked'
+      ],
+      [
+        report({ parked: ['0x11: Duplicate entry'], parkedLeft: 0 }),
+        'parked 1 identities on a duplicate key this run, and 0 are parked'
+      ],
+      [
+        report({ parkedLeft: 2 }),
+        'parked 0 identities on a duplicate key this run, and 2 are parked'
+      ]
+    ] as const) {
       const { deps, run } = setUp([{ report: bad, state: state() }]);
-      await expect(mirrorToMark(ctx(), deps)).rejects.toThrow(
-        /parked 1 identities on a duplicate key/
-      );
+      await expect(mirrorToMark(ctx(), deps)).rejects.toThrow(message);
       expect(run).toHaveBeenCalledTimes(1);
     }
   });

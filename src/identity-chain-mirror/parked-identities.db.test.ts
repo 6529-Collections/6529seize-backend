@@ -2,10 +2,12 @@ import 'reflect-metadata';
 import { ChainIdentity } from '@/chain-gateway/chain-gateway.types';
 import {
   ADDRESS_CONSOLIDATION_KEY,
+  IDENTITIES_TABLE,
   IDENTITY_CHAIN_PARKED_TABLE,
   IDENTITY_CHAIN_PRINCIPALS_TABLE,
   PROFILES_TABLE
 } from '@/constants';
+import { afterCommit } from '@/db/after-commit';
 import { Logger } from '@/logging';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -33,6 +35,7 @@ const HANDLE = 'parkedperson';
 const STRAY = `id-${S}`;
 const DUPLICATE = `Duplicate entry '${HANDLE}' for key '${PROFILES_TABLE}.PRIMARY'`;
 const AT: MirrorAt = { height: 100, source: 'FEED' };
+const DAY = 24 * 60 * 60 * 1000;
 
 const db = new IdentityChainMirrorDb(() => sqlExecutor);
 const logger = Logger.get('IDENTITY_CHAIN_MIRROR');
@@ -112,6 +115,14 @@ async function profileRows(): Promise<string[]> {
   return rows.map((it) => it.normalised_handle);
 }
 
+async function identityRep(): Promise<number> {
+  const row = await sqlExecutor.oneOrNull<{ rep: number | string }>(
+    `select rep from ${IDENTITIES_TABLE} where consolidation_key = :key`,
+    { key: A }
+  );
+  return Number(row?.rep);
+}
+
 async function parkedRows(): Promise<ParkedIdentity[]> {
   return Array.from((await db.parkedIdentities()).values());
 }
@@ -165,12 +176,13 @@ describeWithSeed(
       const errors = jest.spyOn(logger, 'error');
       const transactions = jest.spyOn(db, 'executeNativeQueriesInTransaction');
       const report = aReport();
-      const touched = await mirrorAt(1_000).applyIdentity(
-        chainIdentity(),
-        report,
-        AT
-      );
+      // Its REP on the chain differs: the plan writes its identities row
+      // (before the profiles row that hits the key).
+      const identity = chainIdentity({ rep: { total: '42', raters: 0 } });
+      const touched = await mirrorAt(1_000).applyIdentity(identity, report, AT);
       expect(touched).toEqual([]);
+      // The savepoint undid the writes before the duplicate key.
+      expect(await identityRep()).toBe(0);
       // The write's transaction ended without failing (the loop's
       // transaction layer would log a failed one as an error too).
       expect(transactions).toHaveBeenCalledTimes(1);
@@ -185,15 +197,102 @@ describeWithSeed(
           profile_id: PROFILE,
           error_code: 'ER_DUP_ENTRY',
           error_message: DUPLICATE,
-          chain_state: chainStateOf(chainIdentity()),
+          chain_state: chainStateOf(identity),
           rows_state: await db.rowsStateOf(PROFILE, DUPLICATE),
           first_seen_at: 1_000,
-          last_seen_at: 1_000
+          last_seen_at: 1_000,
+          alerted_at: 1_000
         }
       ]);
       expect(alerts(errors)).toBe(1);
       // Nothing written: both rows stay as they were.
       expect(await profileRows()).toEqual([STRAY, HANDLE].sort());
+    });
+
+    it('runs no after-commit work the savepoint undid', async () => {
+      const ran = jest.fn();
+      const original = db.applyIdentityPlan.bind(db);
+      jest
+        .spyOn(db, 'applyIdentityPlan')
+        .mockImplementation(async (plan, block, now, conn, eventTimeOf) => {
+          await afterCommit(conn, ran);
+          return original(plan, block, now, conn, eventTimeOf);
+        });
+      const report = aReport();
+      await mirrorAt(1_000).applyIdentity(chainIdentity(), report, AT);
+      expect(report.parked).toEqual([`${PRINCIPAL}: ${DUPLICATE}`]);
+      expect(ran).not.toHaveBeenCalled();
+    });
+
+    it('tries it again a day after it last failed, and keeps it parked while the stray row stays', async () => {
+      const errors = jest.spyOn(logger, 'error');
+      await mirrorAt(1_000).applyIdentity(chainIdentity(), aReport(), AT);
+      const write = jest.spyOn(db, 'applyIdentityPlan');
+      await mirrorAt(1_000 + DAY - 1).applyIdentity(
+        chainIdentity(),
+        aReport(),
+        AT
+      );
+      expect(write).not.toHaveBeenCalled();
+      const report = aReport();
+      await mirrorAt(1_000 + DAY).applyIdentity(chainIdentity(), report, AT);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(report.parked).toEqual([`${PRINCIPAL}: ${DUPLICATE}`]);
+      expect(await parkedRows()).toEqual([
+        expect.objectContaining({
+          first_seen_at: 1_000,
+          last_seen_at: 1_000 + DAY,
+          alerted_at: 1_000
+        })
+      ]);
+      expect(alerts(errors)).toBe(1);
+    });
+
+    it('sends a duplicate key the old way without the table, with one warning on the read', async () => {
+      const hidden = `${IDENTITY_CHAIN_PARKED_TABLE}_hidden`;
+      await sqlExecutor.execute(
+        `rename table ${IDENTITY_CHAIN_PARKED_TABLE} to ${hidden}`
+      );
+      try {
+        const warns = jest.spyOn(logger, 'warn');
+        const errors = jest.spyOn(logger, 'error');
+        expect(await db.parkedIdentities()).toEqual(new Map());
+        expect(
+          warns.mock.calls.filter((it) =>
+            String(it[0]).includes(`[NO ${IDENTITY_CHAIN_PARKED_TABLE} TABLE]`)
+          )
+        ).toHaveLength(1);
+        await expect(
+          mirrorAt(1_000).applyIdentity(chainIdentity(), aReport(), AT)
+        ).rejects.toMatchObject({ code: 'ER_NO_SUCH_TABLE' });
+        expect(alerts(errors)).toBe(0);
+        expect(await profileRows()).toEqual([STRAY, HANDLE].sort());
+        // A relaunch's clearing has nothing to take off.
+        await sqlExecutor.executeNativeQueriesInTransaction((conn) =>
+          db.clearParked(conn)
+        );
+      } finally {
+        await sqlExecutor.execute(
+          `rename table ${hidden} to ${IDENTITY_CHAIN_PARKED_TABLE}`
+        );
+      }
+    });
+
+    it("looks up a key's column once a run", async () => {
+      const lookup = jest.spyOn(
+        db as unknown as {
+          uniqueColumnOf: (table: string, index: string) => Promise<unknown>;
+        },
+        'uniqueColumnOf'
+      );
+      const columns = new Map<string, string | null>();
+      const first = await db.rowsStateOf(PROFILE, DUPLICATE, columns);
+      expect(await db.rowsStateOf(PROFILE, DUPLICATE, columns)).toBe(first);
+      await db.rowsStateOf(ANOTHER, DUPLICATE, columns);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(columns.get(`${PROFILES_TABLE}.PRIMARY`)).toBe(
+        'normalised_handle'
+      );
     });
 
     it('skips it after a restart: no write, no second alert', async () => {
@@ -297,7 +396,7 @@ describeWithSeed(
       expect(await db.rowsStateOf(null, DUPLICATE)).not.toBe(none);
     });
 
-    it('keeps first_seen_at when an entry is parked again, and takes entries off', async () => {
+    it('keeps first_seen_at and alerted_at when an entry is parked again, and takes entries off', async () => {
       const entry: ParkedIdentity = {
         principal_id: PRINCIPAL.toUpperCase().replace('0X', '0x'),
         profile_id: PROFILE,
@@ -306,16 +405,19 @@ describeWithSeed(
         chain_state: 'c1',
         rows_state: 'r1',
         first_seen_at: 10,
-        last_seen_at: 10
+        last_seen_at: 10,
+        alerted_at: null
       };
       await db.parkIdentity(entry);
+      await db.parkedAlerted([PRINCIPAL], 15);
       await db.parkIdentity({
         ...entry,
         error_message: 'again',
         chain_state: 'c2',
         rows_state: 'r2',
         first_seen_at: 20,
-        last_seen_at: 20
+        last_seen_at: 20,
+        alerted_at: null
       });
       expect(await parkedRows()).toEqual([
         {
@@ -325,7 +427,8 @@ describeWithSeed(
           chain_state: 'c2',
           rows_state: 'r2',
           first_seen_at: 10,
-          last_seen_at: 20
+          last_seen_at: 20,
+          alerted_at: 15
         }
       ]);
       await db.unparkIdentity(PRINCIPAL);
