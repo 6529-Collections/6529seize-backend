@@ -236,6 +236,8 @@ function report(other: Partial<MirrorRunReport> = {}): MirrorRunReport {
     skippedTooManyWallets: [],
     skippedInactive: [],
     failed: [],
+    parked: [],
+    parkedLeft: 0,
     retryLeft: 0,
     regroupedWallets: [],
     orphanedProfiles: [],
@@ -560,6 +562,22 @@ describe('mirrorToMark', () => {
     ]) {
       const { deps } = setUp([{ report: bad, state: state() }]);
       await expect(mirrorToMark(ctx(), deps)).rejects.toThrow();
+    }
+  });
+
+  it('fails on a run that parks an identity, or leaves one parked', async () => {
+    for (const bad of [
+      report({
+        parked: ['0x11: Duplicate entry'],
+        parkedLeft: 1
+      }),
+      report({ parkedLeft: 1 })
+    ]) {
+      const { deps, run } = setUp([{ report: bad, state: state() }]);
+      await expect(mirrorToMark(ctx(), deps)).rejects.toThrow(
+        /parked 1 identities on a duplicate key/
+      );
+      expect(run).toHaveBeenCalledTimes(1);
     }
   });
 

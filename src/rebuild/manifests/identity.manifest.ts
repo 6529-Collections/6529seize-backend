@@ -32,6 +32,7 @@ const MIRROR_TABLES = [
   'identity_chain_placeholders',
   'identity_chain_first_bindings',
   'identity_chain_regroups',
+  'identity_chain_parked',
   'identity_chain_rating_ledger',
   'identity_chain_rating_categories',
   'identity_chain_rating_events',
@@ -196,6 +197,15 @@ const MIRROR_TABLE_ENTRIES: Record<string, TableEntry> = {
         reason:
           "The clock when a re-keying batch took the wallets up (regroupsStarted): the delegations loop's, or the seed's and the rebuilder's own when they take the queue off at their end."
       }
+    ]
+  },
+  // Identities whose write hit a duplicate key, skipped until they change.
+  // Empty after a rebuild: one parked fails the rebuilder's run.
+  identity_chain_parked: {
+    class: 'INDEX',
+    volatileColumns: [
+      { column: 'first_seen_at', reason: MIRROR_CLOCK },
+      { column: 'last_seen_at', reason: MIRROR_CLOCK }
     ]
   },
   identity_chain_rating_ledger: { class: 'INDEX' },
@@ -843,6 +853,7 @@ export const identityManifest: AreaManifest = {
         'identity_chain_founder_waits',
         'identity_chain_placeholders',
         'identity_chain_regroups',
+        'identity_chain_parked',
         'identity_chain_rating_ledger',
         'identity_chain_rating_categories',
         'identity_chain_mirror_state'
@@ -867,6 +878,11 @@ export const identityManifest: AreaManifest = {
         target: 'identity_chain_founder_waits',
         reason:
           "Rows only while no history can tell an identity made on the chain whether its founding wallet was first bound to it; the world's histories are whole."
+      },
+      {
+        target: 'identity_chain_parked',
+        reason:
+          "Rows only while an identity's write hits a duplicate key (a stray row); the world has none, and one parked fails the rebuilder's run."
       }
     ]
   }

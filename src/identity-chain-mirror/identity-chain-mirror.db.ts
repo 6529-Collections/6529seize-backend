@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   CIC_STATEMENTS_TABLE,
@@ -8,6 +8,7 @@ import {
   IDENTITY_CHAIN_FIRST_BINDINGS_TABLE,
   IDENTITY_CHAIN_FOUNDER_WAITS_TABLE,
   IDENTITY_CHAIN_MIRROR_STATE_TABLE,
+  IDENTITY_CHAIN_PARKED_TABLE,
   IDENTITY_CHAIN_PLACEHOLDERS_TABLE,
   IDENTITY_CHAIN_PRINCIPALS_TABLE,
   IDENTITY_CHAIN_RATING_CATEGORIES_TABLE,
@@ -20,6 +21,7 @@ import {
   USE_CASE_CONSOLIDATION
 } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
+import { afterCommitMark, dropAfterCommitSince } from '@/db/after-commit';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import {
   addressIdentityId,
@@ -43,6 +45,11 @@ import { ProfileDocStatement } from './profile-doc';
 import { WalletBindingRow } from './wallet-bindings';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
 import type { DelegationRowWrite } from './delegation-rows';
+import {
+  DuplicateEntry,
+  duplicateEntryOf,
+  duplicateKeyOf
+} from './mirror-errors';
 
 export type { DelegationRowWrite };
 
@@ -141,6 +148,37 @@ export function retryOf(json: string | null | undefined): MirrorRetry {
     targets: list(parsed.targets),
     wallets: list(parsed.wallets)
   };
+}
+
+/** An identity parked for a duplicate key (identity_chain_parked). */
+export interface ParkedIdentity {
+  readonly principal_id: string;
+  readonly profile_id: string | null;
+  readonly error_code: string;
+  readonly error_message: string;
+  readonly chain_state: string;
+  readonly rows_state: string;
+  readonly first_seen_at: number;
+  readonly last_seen_at: number;
+}
+
+/**
+ * The tables an identity's write can hit a duplicate key in, whose rows
+ * holding the duplicate value a parked identity's rows state counts.
+ */
+const IDENTITY_WRITE_TABLES: readonly string[] = [
+  PROFILES_TABLE,
+  IDENTITIES_TABLE,
+  ADDRESS_CONSOLIDATION_KEY,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
+  CIC_STATEMENTS_TABLE,
+  CONSOLIDATIONS_TABLE
+];
+
+const SQL_NAME = /^\w+$/;
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 /** A nullable number column. */
@@ -2083,6 +2121,149 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       `update ${IDENTITY_CHAIN_REGROUPS_TABLE} set started_at = null
        where started_at is not null`
     );
+  }
+
+  // ---------------------------------------------------------------- parked identities
+
+  /**
+   * Runs an identity's writes inside the caller's transaction, after a
+   * SAVEPOINT. A duplicate key they hit rolls back to it (dropping the
+   * after-commit work registered since) and comes back as `duplicate`, the
+   * error as thrown: the transaction then ends with only its reads, so it
+   * isn't logged as failed; the caller throws the error once it has ended.
+   * Any other error is thrown.
+   */
+  async unlessDuplicateKey<T>(
+    conn: Conn,
+    work: () => Promise<T>
+  ): Promise<{ value: T } | { duplicate: unknown }> {
+    const opts = { wrappedConnection: conn };
+    await this.db.execute('SAVEPOINT identity_write', undefined, opts);
+    const mark = afterCommitMark(conn);
+    try {
+      return { value: await work() };
+    } catch (error) {
+      if (!duplicateKeyOf(error)) throw error;
+      await this.db.execute(
+        'ROLLBACK TO SAVEPOINT identity_write',
+        undefined,
+        opts
+      );
+      dropAfterCommitSince(conn, mark);
+      return { duplicate: error };
+    }
+  }
+
+  /** Every parked identity, by principal id. */
+  async parkedIdentities(): Promise<Map<string, ParkedIdentity>> {
+    const rows = await this.db.execute<ParkedIdentity>(
+      `select principal_id, profile_id, error_code, error_message, chain_state,
+              rows_state, first_seen_at, last_seen_at
+       from ${IDENTITY_CHAIN_PARKED_TABLE}`,
+      undefined,
+      { forcePool: DbPoolName.WRITE }
+    );
+    return new Map(
+      rows.map((row) => [
+        row.principal_id.toLowerCase(),
+        {
+          ...row,
+          principal_id: row.principal_id.toLowerCase(),
+          profile_id: row.profile_id ?? null,
+          first_seen_at: Number(row.first_seen_at),
+          last_seen_at: Number(row.last_seen_at)
+        }
+      ])
+    );
+  }
+
+  /**
+   * Parks an identity, or keeps it parked with what its last failure met:
+   * an existing entry keeps its first_seen_at.
+   */
+  async parkIdentity(entry: ParkedIdentity) {
+    await this.db.execute(
+      `insert into ${IDENTITY_CHAIN_PARKED_TABLE}
+         (principal_id, profile_id, error_code, error_message, chain_state,
+          rows_state, first_seen_at, last_seen_at)
+       values (:principal_id, :profile_id, :error_code, :error_message,
+          :chain_state, :rows_state, :first_seen_at, :last_seen_at)
+       on duplicate key update
+         profile_id = values(profile_id),
+         error_code = values(error_code),
+         error_message = values(error_message),
+         chain_state = values(chain_state),
+         rows_state = values(rows_state),
+         last_seen_at = values(last_seen_at)`,
+      { ...entry, principal_id: entry.principal_id.toLowerCase() }
+    );
+  }
+
+  /** An identity off the parked list. */
+  async unparkIdentity(principalId: string) {
+    await this.db.execute(
+      `delete from ${IDENTITY_CHAIN_PARKED_TABLE} where principal_id = :principalId`,
+      { principalId: principalId.toLowerCase() }
+    );
+  }
+
+  /** Every parked identity off the list (another chain's identities). */
+  async clearParked(conn: Conn) {
+    await this.db.execute(
+      `delete from ${IDENTITY_CHAIN_PARKED_TABLE}`,
+      undefined,
+      { wrappedConnection: conn }
+    );
+  }
+
+  /**
+   * A digest of the rows a write for an identity met when it hit a
+   * duplicate key: the profiles rows of its profile id (a stray second row
+   * among them), and how many rows hold the value the message names, when
+   * the key is a one-column unique key of a table an identity's write
+   * touches. Read again on later runs: a change (the stray row deleted,
+   * the holder of the value gone) lets the identity be tried again.
+   */
+  async rowsStateOf(profileId: string | null, message: string) {
+    const own = profileId
+      ? (
+          await this.db.execute<{ normalised_handle: string }>(
+            `select normalised_handle from ${PROFILES_TABLE}
+             where external_id = :profileId`,
+            { profileId },
+            { forcePool: DbPoolName.WRITE }
+          )
+        )
+          .map((it) => it.normalised_handle)
+          .sort((a, b) => (a < b ? -1 : Number(a > b)))
+      : [];
+    const entry = duplicateEntryOf(message);
+    const holders = entry ? await this.holdersOf(entry) : null;
+    return sha256Hex(JSON.stringify({ own, holders }));
+  }
+
+  /**
+   * How many rows hold a duplicate value; null when its key isn't one
+   * column of a unique key of a table an identity's write touches.
+   */
+  private async holdersOf(entry: DuplicateEntry): Promise<number | null> {
+    if (!IDENTITY_WRITE_TABLES.includes(entry.table)) return null;
+    const columns = await this.db.execute<{ column_name: string }>(
+      `select column_name as column_name from information_schema.statistics
+       where table_schema = database() and table_name = :table
+         and index_name = :index and non_unique = 0
+       order by seq_in_index`,
+      { table: entry.table, index: entry.index },
+      { forcePool: DbPoolName.WRITE }
+    );
+    const column = columns.length === 1 ? columns[0].column_name : null;
+    if (!column || !SQL_NAME.test(column)) return null;
+    const row = await this.db.oneOrNull<{ n: number | string }>(
+      `select count(*) as n from ${entry.table} where ${column} = :value`,
+      { value: entry.value },
+      { forcePool: DbPoolName.WRITE }
+    );
+    return Number(row?.n ?? 0);
   }
 
   /** Every wallet with a stored binding (a rebuild's reconciliation). */

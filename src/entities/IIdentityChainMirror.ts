@@ -10,6 +10,7 @@ import {
   IDENTITY_CHAIN_FIRST_BINDINGS_TABLE,
   IDENTITY_CHAIN_FOUNDER_WAITS_TABLE,
   IDENTITY_CHAIN_MIRROR_STATE_TABLE,
+  IDENTITY_CHAIN_PARKED_TABLE,
   IDENTITY_CHAIN_PLACEHOLDERS_TABLE,
   IDENTITY_CHAIN_PRINCIPALS_TABLE,
   IDENTITY_CHAIN_RATING_CATEGORIES_TABLE,
@@ -149,6 +150,52 @@ export class IdentityChainRegroupEntity {
    */
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly started_at!: number | null;
+}
+
+/**
+ * An identity whose write hit a duplicate key (a stray second row, say):
+ * parked here, not on the state's retry list, so a full sync's start, a
+ * run cut short, a deploy or a restart keeps it. The mirror skips it until
+ * its chain state or the rows its write met change, then tries it once: a
+ * write takes it off, a duplicate again keeps it.
+ */
+@Entity(IDENTITY_CHAIN_PARKED_TABLE)
+export class IdentityChainParkedEntity {
+  @PrimaryColumn({ type: 'varchar', length: 66, nullable: false })
+  readonly principal_id!: string;
+
+  /** The profile id its rows use; null when the mapping itself failed. */
+  @Column({ type: 'varchar', length: 50, nullable: true, default: null })
+  readonly profile_id!: string | null;
+
+  /** The database's error code (ER_DUP_ENTRY). */
+  @Column({ type: 'varchar', length: 50, nullable: false })
+  readonly error_code!: string;
+
+  @Column({ type: 'text', nullable: false })
+  readonly error_message!: string;
+
+  /**
+   * A digest of the identity's chain state when it last failed: handle,
+   * status, merge, wallets and primary.
+   */
+  @Column({ type: 'varchar', length: 64, nullable: false })
+  readonly chain_state!: string;
+
+  /**
+   * A digest of the rows its write met when it last failed: its profile
+   * id's profiles rows, and how many rows hold the duplicate value.
+   */
+  @Column({ type: 'varchar', length: 64, nullable: false })
+  readonly rows_state!: string;
+
+  /** When it was parked (ms); the one alert is raised then. */
+  @Column({ type: 'bigint', nullable: false })
+  readonly first_seen_at!: number;
+
+  /** When a write for it last hit the duplicate key (ms). */
+  @Column({ type: 'bigint', nullable: false })
+  readonly last_seen_at!: number;
 }
 
 /**
