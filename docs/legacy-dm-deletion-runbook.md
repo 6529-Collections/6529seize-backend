@@ -171,7 +171,11 @@ writer's CPU and replica lag; pause between runs if needed.
 `plan` again: `drops` 0 and every purged table 0, and
 `orphanedModerationEvaluations` no higher than in the dry run (an
 evaluation committed to a purged item mid-run would be left without its
-item). Then spot checks:
+item). If it grew, stop before §3.5: select the orphans that started during
+the run (`select e.id from content_moderation_evaluations e left join
+content_moderation_items i on i.id = e.item_id where i.id is null and
+e.started_at >= <run start, ms>`), delete them by id, 200 per statement, and
+run `plan` again. Then spot checks:
 
 ```sql
 select count(*) from drops d join waves w on w.id = d.wave_id
