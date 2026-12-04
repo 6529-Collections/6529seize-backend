@@ -2,19 +2,17 @@ import {
   COMPETITION_ENTRIES_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
   COMPETITION_VOTES_TABLE,
-  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITIONS_TABLE,
-  DROPS_TABLE,
-  PROFILES_ACTIVITY_LOGS_TABLE
+  DROPS_TABLE
 } from '@/constants';
 import { CompetitionExecutionMode } from '@/entities/ICompetition';
 import { ApiCompetitionMyVotesSort } from '@/api/generated/models/ApiCompetitionMyVotesSort';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { CompetitionInteractionRepository } from './competition-interaction.repository';
 import { CompetitionRepository } from './competition.repository';
-import { competitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
 
 const record = {
   id: 'aaa00000-0000-4000-8000-000000000002',
@@ -33,10 +31,21 @@ const entries = [
 ];
 const entryId = (id: string) => (id === 'b' ? 'entry-zz' : `entry-${id}`);
 
+async function insertArchivedLogs(
+  logs: Parameters<typeof archivedVoteActivity>[0][]
+) {
+  const rows = logs.map(archivedVoteActivity);
+  await sqlExecutor.bulkInsert(
+    COMPETITION_VOTE_HISTORY_TABLE,
+    rows,
+    Object.keys(rows[0]),
+    {}
+  );
+}
+
 describeWithSeed(
   'My Votes complete server ordering',
   [
-    { table: COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE, rows: [] },
     {
       table: COMPETITIONS_TABLE,
       rows: [
@@ -127,17 +136,16 @@ describeWithSeed(
         }))
     },
     {
-      table: PROFILES_ACTIVITY_LOGS_TABLE,
+      table: COMPETITION_VOTE_HISTORY_TABLE,
       rows: [
-        {
+        archivedVoteActivity({
           id: 'retained-user-change',
           competition_id: record.id,
           profile_id: 'viewer',
           target_id: 'e',
-          type: 'DROP_VOTE_EDIT',
           created_at: new Date(600),
           contents: { oldVote: -2, newVote: -1 }
-        }
+        })
       ]
     }
   ],
@@ -237,16 +245,16 @@ describeWithSeed(
       await sqlExecutor.execute(
         `UPDATE ${COMPETITION_VOTE_HISTORY_TABLE} SET occurred_at=1900 WHERE entry_id='entry-d'`
       );
-      await sqlExecutor.execute(
-        `INSERT INTO ${PROFILES_ACTIVITY_LOGS_TABLE}
-         (id,competition_id,profile_id,target_id,type,created_at,contents)
-         VALUES (:id,:competitionId,'viewer','a','DROP_VOTE_EDIT','1970-01-01 00:00:02',:contents)`,
+      await insertArchivedLogs([
         {
           id: `${record.id}:1`,
-          competitionId: record.id,
-          contents: JSON.stringify({ oldVote: 0, newVote: 10 })
+          competition_id: record.id,
+          profile_id: 'viewer',
+          target_id: 'a',
+          created_at: '1970-01-01 00:00:02',
+          contents: { oldVote: 0, newVote: 10 }
         }
-      );
+      ]);
       expect(
         (await read(ApiCompetitionMyVotesSort.LastVoted)).filter(
           (id) => id === 'a' || id === 'd'
@@ -256,7 +264,9 @@ describeWithSeed(
     it('uses confirmed history, retained legacy dates and deterministic time ties', async () => {
       // DATETIME retains seconds; use one second for the retained legacy edit.
       await sqlExecutor.execute(
-        `UPDATE ${PROFILES_ACTIVITY_LOGS_TABLE} SET created_at='1970-01-01 00:00:01' WHERE id='retained-user-change'`
+        `UPDATE ${COMPETITION_VOTE_HISTORY_TABLE}
+         SET activity_created_at='1970-01-01 00:00:01'
+         WHERE legacy_activity_id='retained-user-change'`
       );
       expect(await read(ApiCompetitionMyVotesSort.LastVoted)).toEqual([
         'e',
@@ -279,33 +289,29 @@ describeWithSeed(
           reason: JSON.stringify({ reason: 'CREDIT_OVERSPENT' })
         }
       );
-      await sqlExecutor.execute(
-        `INSERT INTO ${PROFILES_ACTIVITY_LOGS_TABLE}
-      (id,competition_id,profile_id,target_id,type,created_at,contents)
-      VALUES ('system-adjustment',:id,'viewer','a','DROP_VOTE_EDIT','1970-01-01 00:00:20',:reason),
-        ('no-op',:id,'viewer','a','DROP_VOTE_EDIT','1970-01-01 00:00:30',:noop)`,
+      const historicalLog = {
+        competition_id: record.id,
+        profile_id: 'viewer',
+        target_id: 'a'
+      };
+      await insertArchivedLogs([
         {
-          id: record.id,
-          reason: JSON.stringify({
+          ...historicalLog,
+          id: 'system-adjustment',
+          created_at: '1970-01-01 00:00:20',
+          contents: {
             oldVote: 10,
             newVote: 9,
             reason: 'CREDIT_OVERSPENT'
-          }),
-          noop: JSON.stringify({ oldVote: 9, newVote: 9 })
+          }
+        },
+        {
+          ...historicalLog,
+          id: 'no-op',
+          created_at: '1970-01-01 00:00:30',
+          contents: { oldVote: 9, newVote: 9 }
         }
-      );
-      expect(await read(ApiCompetitionMyVotesSort.LastVoted)).toEqual([
-        'e',
-        'b',
-        'c',
-        'd',
-        'z',
-        'a',
-        'f'
       ]);
-      const migration = competitionVoteActivityMigrationRepository;
-      await migration.backfillNext();
-      await migration.advance('enable-reads');
       expect(await read(ApiCompetitionMyVotesSort.LastVoted)).toEqual([
         'e',
         'b',

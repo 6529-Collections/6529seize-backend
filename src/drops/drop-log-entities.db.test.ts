@@ -1,10 +1,14 @@
 import 'reflect-metadata';
-import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
+import {
+  COMPETITION_VOTE_HISTORY_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE
+} from '@/constants';
 import { PageSortDirection } from '@/api/page-request';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { DropsDb } from './drops.db';
 
 const repo = new DropsDb(() => sqlExecutor);
@@ -26,6 +30,25 @@ const log = (
   created_at: new Date(Date.UTC(2026, 10, 7, 12, minute))
 });
 
+const votes = [
+  log('vote-1', 'drop-1', 'wave-1', ProfileActivityLogType.DROP_VOTE_EDIT, 1),
+  log('vote-2', 'drop-1', 'wave-1', ProfileActivityLogType.DROP_VOTE_EDIT, 3),
+  log(
+    'vote-other-drop',
+    'drop-2',
+    'wave-1',
+    ProfileActivityLogType.DROP_VOTE_EDIT,
+    2
+  ),
+  log(
+    'vote-other-wave',
+    'drop-1',
+    'wave-2',
+    ProfileActivityLogType.DROP_VOTE_EDIT,
+    4
+  )
+];
+
 describeWithSeed(
   'DropsDb drop and wave activity logs',
   [
@@ -33,41 +56,17 @@ describeWithSeed(
       table: PROFILES_ACTIVITY_LOGS_TABLE,
       rows: [
         log(
-          'vote-1',
-          'drop-1',
-          'wave-1',
-          ProfileActivityLogType.DROP_VOTE_EDIT,
-          1
-        ),
-        log(
-          'vote-2',
-          'drop-1',
-          'wave-1',
-          ProfileActivityLogType.DROP_VOTE_EDIT,
-          3
-        ),
-        log(
           'created-1',
           'drop-1',
           'wave-1',
           ProfileActivityLogType.DROP_CREATED,
           0
-        ),
-        log(
-          'vote-other-drop',
-          'drop-2',
-          'wave-1',
-          ProfileActivityLogType.DROP_VOTE_EDIT,
-          2
-        ),
-        log(
-          'vote-other-wave',
-          'drop-1',
-          'wave-2',
-          ProfileActivityLogType.DROP_VOTE_EDIT,
-          4
         )
       ]
+    },
+    {
+      table: COMPETITION_VOTE_HISTORY_TABLE,
+      rows: votes.map(archivedVoteActivity)
     }
   ],
   () => {

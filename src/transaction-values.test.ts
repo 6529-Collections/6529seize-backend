@@ -1,7 +1,11 @@
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { getRpcProvider } from '@/rpc-provider';
-import { MEMES_CONTRACT, MEMES_DEPLOYER } from '@/constants';
+import {
+  MANIFOLD_LAZY_CLAIM_CONTRACT,
+  MEMES_CONTRACT,
+  MEMES_DEPLOYER
+} from '@/constants';
 import {
   ReceiptLike,
   TraceUnavailableError,
@@ -645,10 +649,10 @@ describe('reconcileTransactionTokenCounts', () => {
       }
     ]);
 
-    const [firstResult, secondResult] = await findDiscoveredTransactionValues([
-      firstRow,
-      secondRow
-    ]);
+    const [firstResult, secondResult] = await findDiscoveredTransactionValues(
+      [firstRow, secondRow],
+      jest.fn()
+    );
 
     expect(firstResult.value).toBe(0.1);
     expect(firstResult.primary_proceeds).toBe(0.09);
@@ -916,9 +920,7 @@ describe('ordinary RPC and trace isolation', () => {
 
     // Two batches meet the same block (NextGen asks one transfer at a time).
     for (let run = 0; run < 2; run++) {
-      const [result] = await findDiscoveredTransactionValues([
-        { ...context.row }
-      ]);
+      const [result] = await findTransactionValues([{ ...context.row }]);
       expect(result.value).toBe(0);
     }
 
@@ -988,6 +990,184 @@ describe('ordinary RPC and trace isolation', () => {
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
     await commit(1000);
     expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(102);
+  });
+
+  const manifoldAbi = new ethers.Interface([
+    'function airdrop(address,uint256,address[],uint256[])',
+    'function initializeClaim(address,uint256,(uint32,uint32,uint48,uint48,uint8,bytes32,string,uint256,address,address,address))',
+    'event ClaimInitialized(address indexed creator,uint256 indexed instanceId,address initializer)'
+  ]);
+
+  function useManifoldAirdrop(context: ReturnType<typeof mintContext>) {
+    const data = manifoldAbi.encodeFunctionData('airdrop', [
+      MEMES_CONTRACT,
+      582,
+      [TO],
+      [1]
+    ]);
+    expect(data.slice(0, 10)).toBe('0xbd04e411');
+    const logs = [
+      makeLog(
+        'TransferSingle',
+        [MANIFOLD_LAZY_CLAIM_CONTRACT, ZERO_ADDRESS, TO, 537, 1],
+        MEMES_CONTRACT
+      )
+    ];
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+      from: FROM,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs
+    });
+    return { data, logs };
+  }
+
+  it('only reports ambiguous mints when the same block includes a verified free airdrop', async () => {
+    const context = mintContext();
+    const { data } = useManifoldAirdrop(context);
+    const ambiguous = { ...context.row, transaction: '0x' + 'b'.repeat(64) };
+    context.getTransaction
+      .mockResolvedValueOnce({
+        hash: HASH,
+        to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+        from: FROM,
+        value: BigInt(0),
+        data
+      })
+      .mockResolvedValueOnce({
+        hash: ambiguous.transaction,
+        to: CLAIM_CONTRACT,
+        from: FROM,
+        value: BigInt(0),
+        data: '0x'
+      });
+    context.fallbackSend.mockRejectedValue({ code: 'TIMEOUT' });
+    const onUnverified = jest.fn();
+    const error = jest.spyOn(Logger.prototype, 'error');
+    const rows = await findDiscoveredTransactionValues(
+      [context.row, ambiguous],
+      onUnverified
+    );
+    expect(
+      rows.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0, 0],
+      [0, 0]
+    ]);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+    expect(onUnverified).toHaveBeenCalledTimes(1);
+    expect(onUnverified).toHaveBeenCalledWith(ambiguous, ['TIMEOUT']);
+    expect(error).not.toHaveBeenCalled();
+    expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'wrong destination',
+    'different recipient',
+    'different quantity',
+    'wrong operator',
+    'wrong network'
+  ] as const)('retains tracing for a call with %s', async (mismatch) => {
+    const context = mintContext();
+    const { data } = useManifoldAirdrop(context);
+    const to =
+      mismatch === 'wrong destination'
+        ? CLAIM_CONTRACT
+        : MANIFOLD_LAZY_CLAIM_CONTRACT;
+    const operator =
+      mismatch === 'wrong operator'
+        ? CLAIM_CONTRACT
+        : MANIFOLD_LAZY_CLAIM_CONTRACT;
+    const recipient = mismatch === 'different recipient' ? FROM : TO;
+    const quantity = mismatch === 'different quantity' ? 2 : 1;
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to,
+      from: FROM,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs: [
+        makeLog(
+          'TransferSingle',
+          [operator, ZERO_ADDRESS, recipient, 537, quantity],
+          MEMES_CONTRACT
+        )
+      ]
+    });
+    const network =
+      mismatch === 'wrong network' ? Network.ETH_SEPOLIA : Network.ETH_MAINNET;
+    await findTransactionValues([context.row], network);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a zero-quantity claim initialization without asking for traces', async () => {
+    const context = mintContext();
+    const data = manifoldAbi.encodeFunctionData('initializeClaim', [
+      MEMES_CONTRACT,
+      582,
+      [
+        1,
+        0,
+        0,
+        0,
+        1,
+        ethers.ZeroHash,
+        'uri',
+        100,
+        FROM,
+        ZERO_ADDRESS,
+        ZERO_ADDRESS
+      ]
+    ]);
+    expect(data.slice(0, 10)).toBe('0x809e7c37');
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+      from: TO,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs: [
+        makeLog(
+          'TransferSingle',
+          [MANIFOLD_LAZY_CLAIM_CONTRACT, ZERO_ADDRESS, TO, 537, 0],
+          MEMES_CONTRACT
+        ),
+        {
+          address: MANIFOLD_LAZY_CLAIM_CONTRACT,
+          ...manifoldAbi.encodeEventLog(
+            manifoldAbi.getEvent('ClaimInitialized')!,
+            [MEMES_CONTRACT, 582, TO]
+          )
+        }
+      ]
+    });
+    context.row.token_count = 0;
+    const onUnverified = jest.fn();
+    const [result] = await findDiscoveredTransactionValues(
+      [context.row],
+      onUnverified
+    );
+    expect(result).toMatchObject({
+      token_count: 0,
+      value: 0,
+      primary_proceeds: 0
+    });
+    expect(context.fallbackSend).not.toHaveBeenCalled();
+    expect(onUnverified).not.toHaveBeenCalled();
   });
 
   it('takes a trace response that is not a list for no traces', async () => {
