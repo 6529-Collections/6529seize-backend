@@ -601,12 +601,12 @@ function sameSigners(
 ): boolean {
   return (
     held.length === given.length &&
-    given.every((it) =>
-      held.some(
-        (h) =>
-          h.role === it.role &&
-          h.key_type === it.key_type &&
-          h.signer === it.signer
+    held.every((expected) =>
+      given.some(
+        (signer) =>
+          signer.role === expected.role &&
+          signer.key_type === expected.key_type &&
+          signer.signer === expected.signer
       )
     )
   );
