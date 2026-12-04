@@ -192,7 +192,7 @@ export class IdentitySubscriptionsDb extends LazyDbAccessCompatibleService {
       select scr.*
       from scr
                join ${IDENTITIES_TABLE} i on scr.id = i.profile_id
-      order by i.level_raw desc
+      order by i.level_raw desc, i.consolidation_key desc
       limit :limit offset :offset
     `,
         {
