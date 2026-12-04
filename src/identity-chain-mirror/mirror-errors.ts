@@ -6,6 +6,18 @@ export function messageOf(error: unknown): string {
 }
 
 /**
+ * A statement on a table the database doesn't have (ER_NO_SUCH_TABLE);
+ * also matches a TypeORM QueryFailedError wrapping the driver error.
+ */
+export function isMissingTable(error: unknown): boolean {
+  const candidates = [error, (error as { driverError?: unknown })?.driverError];
+  return candidates.some(
+    (candidate) =>
+      (candidate as { code?: unknown } | null)?.code === 'ER_NO_SUCH_TABLE'
+  );
+}
+
+/**
  * A read the port can't answer now, which the follower should try again
  * later: it counts as one attempt at that change, the person's later
  * changes wait, and everyone else's go on. Thrown when a wallet's identity

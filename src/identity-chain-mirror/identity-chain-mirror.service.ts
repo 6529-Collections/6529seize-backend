@@ -63,6 +63,7 @@ import {
   DuplicateKey,
   duplicateEntryOf,
   duplicateKeyOf,
+  isMissingTable,
   messageOf
 } from './mirror-errors';
 import { covers, isInactive, ProfileIds } from './profile-ids';
@@ -2156,7 +2157,10 @@ export class IdentityChainMirror {
     } catch (error) {
       const duplicate = duplicateKeyOf(error);
       if (!duplicate) throw error;
-      await this.park(identity, mapped.profileId, duplicate, report, parked);
+      await this.park(identity, mapped.profileId, duplicate, error, {
+        report,
+        previous: parked
+      });
       return [];
     }
     if (parked) await this.unpark(key, 'MIRRORED');
@@ -2230,19 +2234,25 @@ export class IdentityChainMirror {
    * Parks an identity whose write hit a duplicate key, or keeps it parked
    * with what this failure met. The write's transaction undid its writes
    * and ended without failing (unlessDuplicateKey), so the transaction
-   * layer logs no error for it. Stored first: an entry that can't be stored
-   * (no table yet) throws, and the duplicate key goes the old way, to the
-   * failed and retry lists. Then the first park raises the one alert (an
-   * error line) and marks it; a run cut short before the mark leaves it for
-   * the next run's daily line (alertParkedDaily). Kept parked after a try,
-   * it logs a warning, or an alert when the key it hits is another.
+   * layer logs no error for it. Stored first: without the table (the
+   * mirror deployed before the dbMigrations loop has made it) a warning,
+   * and the duplicate key's own error (`thrown`) is thrown again, so it
+   * goes the old way, to the failed and retry lists, with its real cause;
+   * any other error storing it is thrown as it is. Then the first park
+   * raises the one alert (an error line) and marks it; a run cut short
+   * before the mark leaves it for the next run's daily line
+   * (alertParkedDaily). Kept parked after a try, it logs a warning, or an
+   * alert when the key it hits is another.
    */
   private async park(
     identity: ChainIdentity,
     profileId: string | null,
     duplicate: DuplicateKey,
-    report: MirrorRunReport,
-    previous: ParkedIdentity | undefined
+    thrown: unknown,
+    {
+      report,
+      previous
+    }: { report: MirrorRunReport; previous: ParkedIdentity | undefined }
   ) {
     const key = identity.principalId.toLowerCase();
     const now = this.now();
@@ -2263,7 +2273,15 @@ export class IdentityChainMirror {
       last_seen_at: now,
       alerted_at: previous?.alerted_at ?? null
     };
-    await this.db.parkIdentity(entry);
+    try {
+      await this.db.parkIdentity(entry);
+    } catch (error) {
+      if (!isMissingTable(error)) throw error;
+      logger.warn(
+        `[IDENTITY NOT PARKED] [${key}] [NO IDENTITY_CHAIN_PARKED TABLE] [ITS DUPLICATE KEY FAILS AND IS KEPT TO RETRY]`
+      );
+      throw thrown;
+    }
     (await this.parkedList()).set(key, entry);
     report.parked.push(`${key}: ${message}`);
     const since = `[PARKED SINCE ${new Date(entry.first_seen_at).toISOString()}]`;

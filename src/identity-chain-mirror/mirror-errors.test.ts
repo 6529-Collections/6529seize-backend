@@ -1,4 +1,8 @@
-import { duplicateEntryOf, duplicateKeyOf } from './mirror-errors';
+import {
+  duplicateEntryOf,
+  duplicateKeyOf,
+  isMissingTable
+} from './mirror-errors';
 
 const MESSAGE = "Duplicate entry 'some-handle' for key 'profiles.PRIMARY'";
 
@@ -45,6 +49,17 @@ describe('duplicateKeyOf', () => {
     ]) {
       expect(duplicateKeyOf(other)).toBeNull();
     }
+  });
+});
+
+describe('isMissingTable', () => {
+  it("reads the driver's missing table error, alone or wrapped", () => {
+    expect(isMissingTable({ code: 'ER_NO_SUCH_TABLE' })).toBe(true);
+    expect(isMissingTable({ driverError: { code: 'ER_NO_SUCH_TABLE' } })).toBe(
+      true
+    );
+    expect(isMissingTable({ code: 'ER_DUP_ENTRY' })).toBe(false);
+    expect(isMissingTable(null)).toBe(false);
   });
 });
 

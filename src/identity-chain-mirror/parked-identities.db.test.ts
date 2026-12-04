@@ -264,7 +264,10 @@ describeWithSeed(
         ).toHaveLength(1);
         await expect(
           mirrorAt(1_000).applyIdentity(chainIdentity(), aReport(), AT)
-        ).rejects.toMatchObject({ code: 'ER_NO_SUCH_TABLE' });
+        ).rejects.toMatchObject({
+          code: 'ER_DUP_ENTRY',
+          message: expect.stringContaining(DUPLICATE)
+        });
         expect(alerts(errors)).toBe(0);
         expect(await profileRows()).toEqual([STRAY, HANDLE].sort());
         // A relaunch's clearing has nothing to take off.

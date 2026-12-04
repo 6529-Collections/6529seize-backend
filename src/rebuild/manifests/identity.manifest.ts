@@ -205,7 +205,8 @@ const MIRROR_TABLE_ENTRIES: Record<string, TableEntry> = {
     class: 'INDEX',
     volatileColumns: [
       { column: 'first_seen_at', reason: MIRROR_CLOCK },
-      { column: 'last_seen_at', reason: MIRROR_CLOCK }
+      { column: 'last_seen_at', reason: MIRROR_CLOCK },
+      { column: 'alerted_at', reason: MIRROR_CLOCK }
     ]
   },
   identity_chain_rating_ledger: { class: 'INDEX' },

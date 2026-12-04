@@ -49,7 +49,8 @@ import type { DelegationRowWrite } from './delegation-rows';
 import {
   DuplicateEntry,
   duplicateEntryOf,
-  duplicateKeyOf
+  duplicateKeyOf,
+  isMissingTable
 } from './mirror-errors';
 
 export type { DelegationRowWrite };
@@ -172,15 +173,6 @@ export interface ParkedIdentity {
  * (null: not one unique column): rowsStateOf reads each once a run.
  */
 export type KeyColumns = Map<string, string | null>;
-
-/** Also matches a TypeORM QueryFailedError wrapping the driver error. */
-function isMissingTable(error: unknown): boolean {
-  const candidates = [error, (error as { driverError?: unknown })?.driverError];
-  return candidates.some(
-    (candidate) =>
-      (candidate as { code?: unknown } | null)?.code === 'ER_NO_SUCH_TABLE'
-  );
-}
 
 /**
  * The tables an identity's write can hit a duplicate key in, whose rows

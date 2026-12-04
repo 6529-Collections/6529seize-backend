@@ -7488,10 +7488,13 @@ describe('parked identities', () => {
       { code: 'ER_NO_SUCH_TABLE', errno: 1146 }
     );
     jest.spyOn(db, 'parkIdentity').mockRejectedValue(missing);
+    const warns = jest.spyOn(logger, 'warn');
+    // The duplicate key's own error, not the table's, is what fails.
+    const cause = duplicate('bob').message;
     for (let run = 0; run < 2; run++) {
       const report = await mirror.run({ budgetMs: 60_000 });
       expect(report.error).toBeUndefined();
-      expect(report.failed).toEqual([`${key}: ${missing.message}`]);
+      expect(report.failed).toEqual([`${key}: ${cause}`]);
       expect(report.parked).toEqual([]);
       expect(report.parkedLeft).toBe(0);
       tick(60_000);
@@ -7501,7 +7504,18 @@ describe('parked identities', () => {
     expect(db.state?.retry.principals).toEqual([key]);
     expect(db.state?.sync_phase).toBeNull();
     expect(db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
-    expect(said(errors, `[${key} NOT MIRRORED]`)).toBe(2);
+    expect(said(errors, `[${key} NOT MIRRORED] ${cause}`)).toBe(2);
+    expect(said(warns, `[IDENTITY NOT PARKED] [${key}]`)).toBe(2);
+    expect(alerts()).toBe(0);
+  });
+
+  it('throws any other error storing a parked identity as it is', async () => {
+    const { mirror, db, key, alerts } = parkedWorld();
+    jest.spyOn(db, 'parkIdentity').mockRejectedValue(lockTimeout());
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.failed).toEqual([`${key}: Lock wait timeout exceeded`]);
+    expect(report.parked).toEqual([]);
+    expect(db.state?.retry.principals).toEqual([key]);
     expect(alerts()).toBe(0);
   });
 
