@@ -171,11 +171,17 @@ describe('ProfileActivityLogsDb.searchLogs wave access', () => {
     expect(params.wave_access_group_ids).toEqual(['group-1']);
   });
 
-  it('applies the filter to the scan without a profile', async () => {
+  it('applies wave access before limiting either source in a scan without a profile', async () => {
     const { sql, params } = await search({});
 
-    expect(sql.match(/\(case/g)).toHaveLength(1);
-    expect(sql.indexOf('(case')).toBeLessThan(sql.indexOf('LIMIT'));
+    const branches = sql.split(' union all ');
+    expect(branches).toHaveLength(2);
+    for (const branch of branches) {
+      expect(branch.match(/\(case/g)).toHaveLength(1);
+      expect(branch.indexOf('(case')).toBeLessThan(
+        branch.indexOf('limit :branchLimit')
+      );
+    }
     expect(params.wave_access_rating_edit_type).toBe(
       ProfileActivityLogType.RATING_EDIT
     );
@@ -228,7 +234,7 @@ describe('ProfileActivityLogsDb.searchLogs shared viewer groups', () => {
     ).toHaveLength(references);
   });
 
-  it('shrinks the statement from megabytes to about one list', async () => {
+  it('shrinks the mixed activity query to about one viewer group list', async () => {
     const request = {
       profile_id: 'profile-1',
       viewer_eligible_group_ids: manyGroups,
@@ -243,7 +249,7 @@ describe('ProfileActivityLogsDb.searchLogs shared viewer groups', () => {
     const listBytes = Buffer.byteLength(
       mysql.escape(JSON.stringify(manyGroups))
     );
-    expect(inlineBytes).toBeGreaterThan(1_000_000);
+    expect(inlineBytes).toBeGreaterThan(listBytes * 20);
     expect(sharedBytes - listBytes).toBeLessThan(inlineBytes / 20);
   });
 
