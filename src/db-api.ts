@@ -1271,20 +1271,11 @@ export async function fetchPrimaryWallet(wallets: string[]) {
   }
 }
 
-export async function fetchConsolidations(
-  pageSize: number,
-  page: number,
-  block: string | undefined
-) {
-  let filters = constructFilters('', "wallets like '%, %'");
-  const params: any = {};
-  if (block) {
-    filters = constructFilters(filters, `block <= :block`);
-    params.block = block;
-  }
+export async function fetchConsolidations(pageSize: number, page: number) {
+  const filters = constructFilters('', "wallets like '%, %'");
   const results = await fetchPaginated(
     CONSOLIDATED_WALLETS_TDH_TABLE,
-    params,
+    {},
     'boosted_tdh desc',
     pageSize,
     page,
@@ -1331,8 +1322,7 @@ export async function fetchDelegationsByUseCase(
   useCases: string,
   showExpired: boolean,
   pageSize: number,
-  page: number,
-  block: string
+  page: number
 ) {
   let filters = '';
   const params: any = {};
@@ -1348,10 +1338,6 @@ export async function fetchDelegationsByUseCase(
   if (useCases) {
     filters = constructFilters(filters, `use_case in (:use_cases)`);
     params.use_cases = useCases.split(',');
-  }
-  if (block) {
-    filters = constructFilters(filters, `block <= :block`);
-    params.block = block;
   }
 
   return fetchPaginated(
