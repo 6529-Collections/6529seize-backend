@@ -354,18 +354,22 @@ export async function fetchMintingClaimsPage(
   limit: number,
   offset: number,
   launchChainId: number | null
-): Promise<(MintingClaimRow & { has_auto_launch_plan: 0 | 1 })[]> {
-  return sqlExecutor.execute<MintingClaimRow & { has_auto_launch_plan: 0 | 1 }>(
+): Promise<MintingClaimsPageRow[]> {
+  return sqlExecutor.execute<MintingClaimsPageRow>(
     `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details,
       (SELECT credit FROM ${MEME_COLLABORATIONS_TABLE} collaboration WHERE collaboration.drop_id = claim.drop_id) AS collaboration_credit,
-      EXISTS (SELECT 1 FROM ${DROP_FORGE_LAUNCHES_TABLE} launch
-        WHERE launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id)) AS has_auto_launch_plan
+      (:launchChainId IS NOT NULL AND EXISTS (SELECT 1 FROM ${DROP_FORGE_LAUNCHES_TABLE} launch
+        WHERE launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id))) AS has_auto_launch_plan
      FROM ${MINTING_CLAIMS_TABLE} claim
      WHERE contract = :contract
      ORDER BY claim_id DESC LIMIT :limit OFFSET :offset`,
     { contract: contract.toLowerCase(), limit, offset, launchChainId }
   );
 }
+
+type MintingClaimsPageRow = MintingClaimRow & {
+  has_auto_launch_plan: 0 | 1 | '0' | '1' | boolean;
+};
 
 export async function fetchMaxSeasonId(): Promise<number> {
   const rows = await sqlExecutor.execute<{ max_id: number }>(

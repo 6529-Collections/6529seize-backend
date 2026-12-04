@@ -259,6 +259,7 @@ router.get(
     const pageSize = query.page_size ?? DEFAULT_PAGE_SIZE;
     const offset = (page - 1) * pageSize;
     const policy = findDropForgePolicy();
+    // Drop Forge plans are visible for the creator on this deployment's chain.
     const launchChainId =
       policy && equalIgnoreCase(policy.creator, contract)
         ? policy.chainId
@@ -272,7 +273,7 @@ router.get(
     const response: MintingClaimsPageResponse = {
       claims: rows.map((row) => ({
         ...rowToMintingClaim(row),
-        has_auto_launch_plan: row.has_auto_launch_plan === 1
+        has_auto_launch_plan: Number(row.has_auto_launch_plan) === 1
       })),
       count: total,
       page,
