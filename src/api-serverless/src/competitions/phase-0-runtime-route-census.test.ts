@@ -34,6 +34,10 @@ const RETIRED_GRADIENT_WALLET_TDH_PATH = '/api/tdh/gradients';
 const RETIRED_WALLET_TDH_ROUTE = '/wallet/:wallet';
 
 const RETIRED_GET_ROUTES = new Set([
+  '/api/boosted-drops',
+  '/api/curated-profile-wave-drops',
+  '/api/drops/:drop_id',
+  '/api/drops/:drop_id/boosts',
   '/api/delegations/minting/:wallet',
   '/api/groups_im_eligible_for',
   RETIRED_MEME_LAB_LITE_PATH,
@@ -206,7 +210,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
-    const retiredRouteCount = 23;
+    const retiredRouteCount = 27;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
@@ -233,6 +237,18 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(
       routes.filter((route) => RETIRED_NEXTGEN_GET_ROUTES.includes(route))
     ).toEqual([]);
+  });
+
+  it('keeps the profile drop feed mounted and the four retired drop reads unmounted', () => {
+    const dropGets = getCalls(
+      path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
+    ).flatMap(({ paths }) => paths);
+    expect(dropGets).toContain('/');
+    expect(dropGets).not.toContain('/:drop_id');
+    expect(dropGets).not.toContain('/:drop_id/boosts');
+    expect(appSource).not.toMatch(
+      /['"`]\/(?:boosted-drops|curated-profile-wave-drops)\/?['"`]/
+    );
   });
 
   it('excludes the retired category-raters path from the profile REP router', () => {
