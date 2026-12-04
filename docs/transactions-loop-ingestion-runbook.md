@@ -32,6 +32,26 @@ The alarms publish to the existing `cloudwatch-alarms` SNS topic and Discord
 notification path. The wrapped Lambda handler also reports the original error
 to the function-specific Sentry environment.
 
+### Pricing alerts
+
+A **Mint pricing unverified after trace failure** alert means payment attribution
+could not be verified when the mint rows were saved. The priority wave post
+or correlated CloudWatch logs list the block, hashes, and affected row count.
+Verified free Memes airdrops and zero-quantity Manifold claim initializations
+bypass payment tracing after receipt verification.
+
+When the priority wave is configured, the mint write queues affected hashes
+for delivery. The loop drains up to ten due blocks per invocation, even when
+the index scan produces no new rows. Failed wave posts remain pending and are
+eligible again after five minutes. A subsequent scan that verifies pricing
+clears any pending alert for that hash. A committed post and its notifications
+mark the hashes as delivered in the same transaction. An unconfigured wave produces
+one grouped diagnostic per affected block per scan.
+
+Check the affected hashes for internal payment and investigate the stored price
+and primary proceeds if there is evidence of payment. The finalized scan may
+advance while the price is unverified. The delivery retry only posts the alert.
+
 ## Triage and recovery
 
 1. Identify the failing function, transaction hash, contract, token, and block
