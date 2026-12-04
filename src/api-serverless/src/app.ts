@@ -1120,6 +1120,7 @@ function wireApp() {
     });
   });
 
+  // This health probe is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health', async (req, res) => {
     const healthData = await getCachedHealthData();
 
@@ -1130,6 +1131,7 @@ function wireApp() {
     return res.json(healthData);
   });
 
+  // This Sentry webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/dev-alerts', async (req: any, res: any) => {
     const verification = verifySentryWebhook(req);
     if (!verification.ok) {
@@ -1147,6 +1149,7 @@ function wireApp() {
     return res.status(result.status).send(result.body);
   });
 
+  // This GitHub webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/gh-hooks', async (req: any, res: any) => {
     function timingSafeEqual(a: string, b: string) {
       const aBuf = Buffer.from(a);
@@ -1271,6 +1274,7 @@ function wireApp() {
 
   rootRouter.use('/ci-pipeline-alerts', ciPipelineAlertRoutes);
 
+  // The health dashboard is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health/ui', async (req, res) => {
     const healthData = await getCachedHealthData();
     const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -1282,12 +1286,14 @@ function wireApp() {
     return res.send(html);
   });
 
+  // This UI asset is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/favicon.svg', async (req, res) => {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(LOGO_SVG);
   });
 
+  // The welcome route is intentionally omitted from the public OpenAPI spec.
   rootRouter.get(``, async function (req: any, res: any) {
     const image = await db.fetchRandomImage();
     return res.json({

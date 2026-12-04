@@ -67,6 +67,7 @@ async function handlePaginatedRequest(
   );
 }
 
+// This sitemap feed is intentionally omitted from the public OpenAPI spec.
 router.get('/memes', cacheRequest(), (req, res) =>
   handlePaginatedRequest(req, res, {
     contract: MEMES_CONTRACT,
@@ -74,6 +75,7 @@ router.get('/memes', cacheRequest(), (req, res) =>
   })
 );
 
+// This sitemap feed is intentionally omitted from the public OpenAPI spec.
 router.get('/gradient', cacheRequest(), (req, res) =>
   handlePaginatedRequest(req, res, {
     contract: GRADIENT_CONTRACT,
@@ -81,6 +83,7 @@ router.get('/gradient', cacheRequest(), (req, res) =>
   })
 );
 
+// This sitemap feed is intentionally omitted from the public OpenAPI spec.
 router.get('/meme-lab', cacheRequest(), (req, res) =>
   handlePaginatedRequest(req, res, {
     contract: MEMELAB_CONTRACT,
@@ -88,12 +91,14 @@ router.get('/meme-lab', cacheRequest(), (req, res) =>
   })
 );
 
+// This sitemap feed is intentionally omitted from the public OpenAPI spec.
 router.get('/nextgen/tokens', cacheRequest(), (req, res) =>
   handlePaginatedRequest(req, res, {
     table: NEXTGEN_TOKENS_TABLE
   })
 );
 
+// This sitemap feed is intentionally omitted from the public OpenAPI spec.
 router.get('/nextgen/collections', cacheRequest(), (req, res) =>
   handlePaginatedRequest(req, res, {
     table: NEXTGEN_COLLECTIONS_TABLE,

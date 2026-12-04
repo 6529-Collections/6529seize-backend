@@ -76,6 +76,7 @@ function providerFailure(
 }
 
 // Keep a terminal response for older clients without contacting the retired API.
+// This retired search route is intentionally omitted from the public OpenAPI spec.
 router.get('/collections', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   throw new CustomApiCompliantException(
@@ -102,6 +103,7 @@ function validatedContractLookup(res: Response): ContractLookup {
   return res.locals[VALIDATED_CONTRACT_LOOKUP] as ContractLookup;
 }
 
+// This legacy proxy route is intentionally omitted from the public OpenAPI spec.
 router.get(
   '/contract',
   validateContractQuery,
@@ -146,6 +148,7 @@ function validatedOwnerNftsLookup(res: Response): OwnerNftsLookup {
   return res.locals[VALIDATED_OWNER_NFTS_LOOKUP] as OwnerNftsLookup;
 }
 
+// This legacy proxy route is intentionally omitted from the public OpenAPI spec.
 router.get(
   '/owner-nfts',
   validateOwnerNftsQuery,
@@ -198,6 +201,7 @@ function validatedTokenMetadataRequest(res: Response): TokenMetadataRequest {
   return res.locals[VALIDATED_TOKEN_METADATA] as TokenMetadataRequest;
 }
 
+// This legacy proxy route is intentionally omitted from the public OpenAPI spec.
 router.post(
   '/token-metadata',
   validateTokenMetadataRequest,
