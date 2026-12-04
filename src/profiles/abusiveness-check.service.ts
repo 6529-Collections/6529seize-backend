@@ -175,7 +175,7 @@ export class AbusivenessCheckService {
     if (text.length > 500)
       throw new BadRequestException('Text must be up to 500 characters');
     const id = query.profile_id;
-    if (!id) throw new BadRequestException('Profile ID is required');
+    if (!id) throw new BadRequestException('Identity ID is required');
     return this.evaluate(
       {
         subject_type: 'PROFILE_BIO',

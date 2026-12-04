@@ -261,7 +261,7 @@ export class ProfileCmsApiService {
       this.features.isIdentityFreezeOn()
     ) {
       throw profileCmsFrozenError(
-        "Profile sites can't change while profiles move to the 6529 Network."
+        "Profile sites can't change while identities move to the 6529 Network."
       );
     }
   }
@@ -1360,7 +1360,7 @@ export class ProfileCmsApiService {
       entity.profile_handle.toLowerCase() !== profile.handle.toLowerCase()
     ) {
       throw new NotFoundException(
-        `Profile ${handle} has no primary published CMS package`
+        `Identity ${handle} has no primary published CMS package`
       );
     }
     return this.toPrimaryPackageResponse(entity);
@@ -1616,7 +1616,7 @@ export class ProfileCmsApiService {
         ctx
       );
     if (!identity?.handle || !identity.id || !identity.primary_wallet) {
-      throw new NotFoundException(`Profile ${profileId} not found`);
+      throw new NotFoundException(`Identity ${profileId} not found`);
     }
     const wallets = new Set(
       [
@@ -1647,7 +1647,7 @@ export class ProfileCmsApiService {
     ) {
       throw new CustomApiCompliantException(
         409,
-        'Profile handle changed; save a new draft before publishing',
+        'Identity handle changed; save a new draft before publishing',
         'cms_profile_changed'
       );
     }
@@ -1669,7 +1669,7 @@ export class ProfileCmsApiService {
       cmsPackage.profile.handle.toLowerCase() !== profile.handle.toLowerCase()
     ) {
       throw new BadRequestException(
-        'CMS package handle does not match profile'
+        'CMS package handle does not match identity'
       );
     }
   }
@@ -1683,7 +1683,7 @@ export class ProfileCmsApiService {
     );
     if (!packagePrimaryWallet || !profile.wallets.has(packagePrimaryWallet)) {
       throw new BadRequestException(
-        'CMS package primary_wallet does not belong to the profile'
+        'CMS package primary_wallet does not belong to the identity'
       );
     }
     cmsPackage.signatures
@@ -1692,7 +1692,7 @@ export class ProfileCmsApiService {
         const signer = normalizeWallet(signature.signer);
         if (!signer || !profile.wallets.has(signer)) {
           throw new BadRequestException(
-            'CMS package eip712 signer does not belong to the profile'
+            'CMS package eip712 signer does not belong to the identity'
           );
         }
       });
@@ -1704,7 +1704,7 @@ export class ProfileCmsApiService {
   ): void {
     if (!signerAddress || !profile.wallets.has(signerAddress)) {
       throw new BadRequestException(
-        'CMS publish signature signer does not belong to the profile'
+        'CMS publish signature signer does not belong to the identity'
       );
     }
   }
@@ -1715,7 +1715,7 @@ export class ProfileCmsApiService {
   ): void {
     if (!this.canManageProfile(profileId, authenticationContext)) {
       throw new ForbiddenException(
-        'You cannot manage CMS packages for this profile'
+        'You cannot manage CMS packages for this identity'
       );
     }
   }
@@ -1727,7 +1727,7 @@ export class ProfileCmsApiService {
       authenticationContext?.getLoggedInUsersProfileId();
     if (!loggedInProfileId) {
       throw new ForbiddenException(
-        'You cannot manage CMS packages for this profile'
+        'You cannot manage CMS packages for this identity'
       );
     }
     return loggedInProfileId;
@@ -1784,7 +1784,7 @@ export class ProfileCmsApiService {
     if (!currentPrimary) {
       throw new CustomApiCompliantException(
         409,
-        'Profile has no current primary package'
+        'Identity has no current primary package'
       );
     }
     if (currentPrimary.id !== request.expected_current_package_id) {

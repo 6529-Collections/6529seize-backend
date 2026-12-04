@@ -51,7 +51,9 @@ function validateSource(
     !isAddress(request.recipient) ||
     request.recipient.toLowerCase() === NULL_ADDRESS
   )
-    throw new BadRequestException('A valid profile and recipient are required');
+    throw new BadRequestException(
+      'A valid identity and recipient are required'
+    );
   const age = now - Date.parse(source.input.snapshot_timestamp);
   if (!Number.isFinite(age) || age < 0 || age > 36 * 3600000)
     throw new CustomApiCompliantException(
@@ -69,7 +71,7 @@ function validateSource(
   if (!Number.isSafeInteger(work) || work * 4 > 10000000)
     throw new CustomApiCompliantException(
       503,
-      'The profile exceeds the daily analysis work window'
+      'The identity exceeds the daily analysis work window'
     );
   return { historyWork, baseWork: work };
 }

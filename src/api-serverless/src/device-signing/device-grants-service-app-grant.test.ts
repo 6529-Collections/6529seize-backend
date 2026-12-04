@@ -309,7 +309,7 @@ describe('DeviceGrantsService.registerAppGrant', () => {
         await signedRequest(),
         caller({ authenticatedProfileId: null })
       )
-    ).rejects.toThrow('encrypted messages need a profile');
+    ).rejects.toThrow('encrypted messages need an identity');
   });
 
   describe('registration record and origin check', () => {

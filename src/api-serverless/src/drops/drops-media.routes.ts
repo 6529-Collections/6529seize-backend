@@ -48,7 +48,7 @@ router.get(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const { media_upload_id } = getValidatedByJoiOrThrow(
       req.params,
@@ -80,7 +80,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       {
@@ -110,7 +110,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       {
@@ -141,7 +141,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       req.body,
@@ -168,7 +168,7 @@ router.post(
   ) => {
     const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const validatedRequest = getValidatedByJoiOrThrow(
       req.body,

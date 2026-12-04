@@ -35,7 +35,7 @@ router.get(
     const authenticatedUsedId = authenticationContext.getActingAsId();
     if (!authenticatedUsedId) {
       throw new ForbiddenException(
-        `Create a profile before using this service`
+        `Create an identity before using this service`
       );
     }
     const params = getValidatedByJoiOrThrow(

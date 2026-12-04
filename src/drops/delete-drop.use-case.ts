@@ -113,7 +113,9 @@ export class DeleteDropUseCase {
         { timer, connection }
       );
     if (!resolvedDeleterIdentity) {
-      throw new NotFoundException(`${deleterIdentity} doesn't have a profile`);
+      throw new NotFoundException(
+        `${deleterIdentity} doesn't have an identity`
+      );
     }
     return resolvedDeleterIdentity;
   }

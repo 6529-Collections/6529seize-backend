@@ -589,7 +589,7 @@ export class ProfileCmsAgentApiService {
       fail(
         403,
         'cms_agent_owner_required',
-        'Only the current profile owner can manage agent access'
+        'Only the current identity owner can manage agent access'
       );
     }
   }

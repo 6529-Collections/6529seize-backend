@@ -94,7 +94,7 @@ export class IdentitiesService {
           )
         ) {
           throw new BadRequestException(
-            `You can't follow a profile you have blocked`
+            `You can't follow an identity you have blocked`
           );
         }
         const proposedActions = Object.values(acceptedActions).map((it) =>

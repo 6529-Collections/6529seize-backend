@@ -171,7 +171,7 @@ router.post(
     }
     const authenticatedProfileId = authenticationContext.getActingAsId();
     if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     const { amount, category } = getValidatedByJoiOrThrow(
       req.body,

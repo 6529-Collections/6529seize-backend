@@ -95,16 +95,16 @@ export class ProposalFrameService {
       url.hash ||
       !url.pathname.startsWith('/drops/')
     ) {
-      throw new ForbiddenException('Use artwork uploaded by your profile');
+      throw new ForbiddenException('Use artwork uploaded by your identity');
     }
     assertMediaExtension(url, body.mime_type);
     const upload = await this.uploads.findByPublicUrl(url.href);
     if (!upload && !url.pathname.startsWith(`/drops/author_${profileId}/`)) {
-      throw new ForbiddenException('Use artwork uploaded by your profile');
+      throw new ForbiddenException('Use artwork uploaded by your identity');
     }
     if (upload) {
       if (upload.profile_id !== profileId) {
-        throw new ForbiddenException('Use artwork uploaded by your profile');
+        throw new ForbiddenException('Use artwork uploaded by your identity');
       }
       if (upload.status !== DropMediaUploadStatus.READY) {
         throw new BadRequestException('Wait for artwork processing to finish');

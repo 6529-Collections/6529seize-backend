@@ -741,7 +741,7 @@ function handleSubscriptionCoverage(
 
 async function handleIdentitySubscribed(additionalEntity: ApiIdentity) {
   const title = `${additionalEntity.handle} is now following you`;
-  const body = 'View profile';
+  const body = 'View identity';
   const imageUrl = additionalEntity.pfp;
   const data = {
     redirect: 'profile',

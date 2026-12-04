@@ -43,7 +43,7 @@ router.post(
     );
     if (!grantorProfileId) {
       throw new BadRequestException(
-        'You need to create a profile before you can manage a proxy'
+        'You need to create an identity before you can manage a proxy'
       );
     }
 
@@ -85,7 +85,7 @@ router.post(
     );
     if (!requesterProfileId) {
       throw new BadRequestException(
-        'You need to create a profile before you can create a proxy'
+        'You need to create an identity before you can create a proxy'
       );
     }
     const profileProxy =
@@ -175,7 +175,7 @@ router.post(
     );
     if (!requesterProfileId) {
       throw new BadRequestException(
-        'You need to create a profile before you can manage a proxy'
+        'You need to create an identity before you can manage a proxy'
       );
     }
     const validRequest = getValidatedByJoiOrThrow(
@@ -213,7 +213,7 @@ router.put(
     );
     if (!requesterProfileId) {
       throw new BadRequestException(
-        'You need to create a profile before you can manage a proxy'
+        'You need to create an identity before you can manage a proxy'
       );
     }
     const validRequest = getValidatedByJoiOrThrow(

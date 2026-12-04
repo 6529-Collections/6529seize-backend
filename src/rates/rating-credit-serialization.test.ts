@@ -509,7 +509,7 @@ describe('bulk REP checks what needs no profile before creating target profiles'
       service.bulkRep(request, {
         authenticationContext: AuthenticationContext.notAuthenticated()
       })
-    ).rejects.toThrow('Create a profile before you rate');
+    ).rejects.toThrow('Create an identity before you rate');
     expect(
       identitiesDb.executeNativeQueriesInTransaction
     ).not.toHaveBeenCalled();

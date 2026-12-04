@@ -45,7 +45,7 @@ router.post(
 
     if (!actingAsProfileId) {
       throw new ForbiddenException(
-        'You need to create a profile to register for push notifications'
+        'You need to create an identity to register for push notifications'
       );
     }
     rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
@@ -54,7 +54,7 @@ router.post(
 
     if (resolvedProfileId !== actingAsProfileId) {
       throw new UnauthorisedException(
-        'Profile ID does not match authenticated acting profile'
+        'Identity ID does not match authenticated acting identity'
       );
     }
 
@@ -110,7 +110,7 @@ router.get(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        'You need to create a profile to view devices'
+        'You need to create an identity to view devices'
       );
     }
     rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
@@ -131,7 +131,7 @@ router.delete(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        'You need to create a profile to delete devices'
+        'You need to create an identity to delete devices'
       );
     }
     rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
@@ -153,7 +153,7 @@ router.get(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        'You need to create a profile to access push notification settings'
+        'You need to create an identity to access push notification settings'
       );
     }
     rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
@@ -186,7 +186,7 @@ router.put(
     const profileId = authenticationContext.getActingAsId();
     if (!profileId) {
       throw new ForbiddenException(
-        'You need to create a profile to update push notification settings'
+        'You need to create an identity to update push notification settings'
       );
     }
     rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);

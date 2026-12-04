@@ -167,7 +167,7 @@ async function e2eeCaller(
   }
   const profileId = context.getActingAsId();
   if (!profileId) {
-    throw e2eeErrors.forbidden('Create a profile to use encrypted messaging');
+    throw e2eeErrors.forbidden('Create an identity to use encrypted messaging');
   }
   return profileId;
 }

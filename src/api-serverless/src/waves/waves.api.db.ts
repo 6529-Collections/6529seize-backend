@@ -4013,7 +4013,7 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ) {
     if (!(await this.lockPinnedWaveProfile(profileId, ctx))) {
-      throw new ForbiddenException('Please create a profile first');
+      throw new ForbiddenException('Please create an identity first');
     }
     const pins = await this.initializePinnedWavePositions(
       profileId,

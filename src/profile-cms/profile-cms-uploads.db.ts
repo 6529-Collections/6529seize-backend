@@ -41,7 +41,7 @@ export class ProfileCmsUploadsDb extends LazyDbAccessCompatibleService {
           { profileId },
           options
         );
-        if (!profile) throw new NotFoundException('CMS profile not found');
+        if (!profile) throw new NotFoundException('CMS identity not found');
         const row = await this.db.oneOrNull<ProfileCmsUploadEntity>(
           `select * from ${PROFILE_CMS_UPLOADS_TABLE} where id = :id for update`,
           { id },

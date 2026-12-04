@@ -134,7 +134,7 @@ export class IdentityMutesApiService {
   ) {
     const muterId = ctx.authenticationContext?.getActingAsId();
     if (!muterId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
     rejectProxySession(
       ctx.authenticationContext,
@@ -147,7 +147,7 @@ export class IdentityMutesApiService {
         ctx
       );
     if (muterId === mutedIdentityId) {
-      throw new BadRequestException(`You can't mute your own profile`);
+      throw new BadRequestException(`You can't mute your own identity`);
     }
     return { muter_id: muterId, muted_identity_id: mutedIdentityId };
   }

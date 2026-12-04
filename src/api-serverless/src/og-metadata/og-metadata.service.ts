@@ -106,9 +106,7 @@ export class OgMetadataService {
         ctx
       );
     if (!this.hasProfileId(profile)) {
-      throw new NotFoundException(
-        `Profile not found for identity ${identityKey}`
-      );
+      throw new NotFoundException(`Identity not found for ${identityKey}`);
     }
 
     const { description, profileEnabledAt, followersCount } =

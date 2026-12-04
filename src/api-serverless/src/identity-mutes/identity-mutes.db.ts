@@ -183,7 +183,7 @@ export class IdentityMutesDb extends LazyDbAccessCompatibleService {
 
   private assertNotSelfMute(pair: IdentityMutePair) {
     if (pair.muter_id === pair.muted_identity_id) {
-      throw new BadRequestException(`You can't mute your own profile`);
+      throw new BadRequestException(`You can't mute your own identity`);
     }
   }
 

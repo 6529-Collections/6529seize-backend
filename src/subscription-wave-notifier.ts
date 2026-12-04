@@ -114,7 +114,7 @@ export function buildSubscriptionTopUpWaveMessage({
     `💰 Subscription Top Up of ${topUp.amount} ETH from ${topUp.from_wallet}.`
   ];
   if (profileHandle) {
-    lines.push('', `Profile: @[${profileHandle}]`);
+    lines.push('', `Identity: @[${profileHandle}]`);
   }
   lines.push(
     '',

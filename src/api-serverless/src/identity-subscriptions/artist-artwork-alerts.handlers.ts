@@ -27,7 +27,7 @@ async function resolvePair(req: AlertRequest) {
   const subscriberId = authenticationContext.getActingAsId();
   if (!subscriberId || authenticationContext.isAuthenticatedAsProxy()) {
     throw new ForbiddenException(
-      'Sign in with your own profile to manage artwork alerts'
+      'Sign in with your own identity to manage artwork alerts'
     );
   }
   const { id } = getValidatedByJoiOrThrow(req.params, identitySchema);
@@ -36,11 +36,10 @@ async function resolvePair(req: AlertRequest) {
     { identityKey: id },
     ctx
   );
-  if (!artistId)
-    throw new NotFoundException(`Profile not found for identity ${id}`);
+  if (!artistId) throw new NotFoundException(`Identity not found for ${id}`);
   if (subscriberId === artistId) {
     throw new BadRequestException(
-      'You cannot enable artwork alerts for your own profile'
+      'You cannot enable artwork alerts for your own identity'
     );
   }
   return { pair: { subscriberId, artistId }, ctx };
@@ -63,7 +62,7 @@ export async function handleEnableArtistArtworkAlert(
     await contentModerationDb.isProfileBlocked(pair.subscriberId, pair.artistId)
   ) {
     throw new ForbiddenException(
-      'Unblock this profile before enabling artwork alerts'
+      'Unblock this identity before enabling artwork alerts'
     );
   }
   await artistArtworkAlertsDb.setEnabled(pair, true, ctx);

@@ -127,7 +127,7 @@ export async function handleVoteDropPollV2(
   const authenticationContext = await getAuthenticationContext(req, timer);
   const voterId = authenticationContext.getActingAsId();
   if (!voterId) {
-    throw new ForbiddenException(`Please create a profile first`);
+    throw new ForbiddenException(`Please create an identity first`);
   }
   return dropPollsApiService.vote(
     {

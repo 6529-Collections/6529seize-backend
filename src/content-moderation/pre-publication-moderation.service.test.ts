@@ -377,7 +377,7 @@ describe('PrePublicationModerationService', () => {
     await expect(service.evaluate(input('hello'), {})).rejects.toMatchObject({
       code: PROFILE_SUSPENDED_REJECTION_CODE,
       message:
-        'This profile is currently suspended from posting. Contact support if you believe this is an error.'
+        'This identity is currently suspended from posting. Contact support if you believe this is an error.'
     });
     expect(aiService.assessPrePublication).not.toHaveBeenCalled();
     expect(moderationDb.recordPrePublicationCheck).toHaveBeenCalledWith(

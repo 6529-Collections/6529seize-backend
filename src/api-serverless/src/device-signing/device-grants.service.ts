@@ -256,7 +256,7 @@ export class DeviceGrantsService {
       (await this.identities.getProfileIdByWallet(caller.wallet, ctx.timer));
     if (!profileId) {
       throw new BadRequestException(
-        'Invalid device grant: encrypted messages need a profile'
+        'Invalid device grant: encrypted messages need an identity'
       );
     }
   }

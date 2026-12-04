@@ -17,7 +17,7 @@ export async function validateForgeReporting(
   ]);
   const author = identity?.handle ?? identity?.primary_address;
   if (!author || recipients.length !== recipientIds.length)
-    throw new LaunchSafetyError('Reporting profiles are not available');
+    throw new LaunchSafetyError('Reporting identities are not available');
   if (!wave?.chat_enabled)
     throw new LaunchSafetyError('Reporting wave must exist and allow chat');
   const parent = wave.parent_wave_id

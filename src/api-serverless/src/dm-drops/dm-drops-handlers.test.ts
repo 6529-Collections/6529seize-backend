@@ -126,7 +126,7 @@ describe('handleGetDmDropsUnread', () => {
     const req = { query: {} } as any;
 
     await expect(handleGetDmDropsUnread(req)).rejects.toThrow(
-      'You need to create a profile before you can access direct messages'
+      'You need to create an identity before you can access direct messages'
     );
     expect(mockGetGroupsUserIsEligibleForReadContext).not.toHaveBeenCalled();
     expect(mockFindDmUnreadConversationStates).not.toHaveBeenCalled();

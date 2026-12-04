@@ -34,7 +34,7 @@ export async function handleValidateWaveGroups(
   const authenticatedProfileId = authenticationContext.getActingAsId();
   if (body.include_authenticated_user_as_admin && !authenticatedProfileId) {
     throw new ForbiddenException(
-      `Authentication with a profile is required to validate Admin access`
+      `Authentication with an identity is required to validate Admin access`
     );
   }
   const invalidRoles = await waveApiService.validateWaveGroupContainmentPreview(

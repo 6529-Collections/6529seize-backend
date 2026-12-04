@@ -103,7 +103,7 @@ it('rejects unknown identities before reading or writing preferences', async () 
     .mocked(identitiesDb.getProfileIdByIdentityKeyFast)
     .mockResolvedValue(null);
   await expect(handleGetArtistArtworkAlert(request)).rejects.toThrow(
-    'Profile not found'
+    'Identity not found'
   );
   expect(artistArtworkAlertsDb.isEnabled).not.toHaveBeenCalled();
   expect(artistArtworkAlertsDb.setEnabled).not.toHaveBeenCalled();

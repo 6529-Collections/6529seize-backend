@@ -103,7 +103,7 @@ export class ProfileCicOverviewApiService {
       ctx
     );
     if (!profileId) {
-      throw new NotFoundException(`Profile not found for identity ${identity}`);
+      throw new NotFoundException(`Identity not found for ${identity}`);
     }
     return profileId;
   }

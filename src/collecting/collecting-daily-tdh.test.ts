@@ -274,7 +274,7 @@ it('fails closed on stale snapshots, mismatched official TDH and another profile
   source.official.boosted_tdh++;
   expect(() => plan(source, request(), [])).toThrow('reproduce');
   expect(() => plan(fixture(), request({ profile_id: 'another' }), [])).toThrow(
-    'profile'
+    'identity'
   );
   expect(() =>
     plan(

@@ -319,7 +319,7 @@ export class ProfileCmsPackagesDb extends LazyDbAccessCompatibleService {
       { profileId },
       ctx
     );
-    if (!profile) throw new NotFoundException('CMS profile not found');
+    if (!profile) throw new NotFoundException('CMS identity not found');
     return profile.handle;
   }
 

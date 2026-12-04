@@ -77,7 +77,7 @@ describe('quick vote window handler', () => {
       .mocked(getAuthenticationContext)
       .mockResolvedValue(AuthenticationContext.notAuthenticated());
     await expect(handleGetWaveUndiscoveredDrops(request())).rejects.toThrow(
-      'Please create a profile'
+      'Please create an identity'
     );
   });
 

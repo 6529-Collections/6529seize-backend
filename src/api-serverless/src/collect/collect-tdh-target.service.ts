@@ -216,9 +216,9 @@ export async function createCollectTdhTargetPlan(
     },
     assumptions: [
       'Best found among bounded, whole-portfolio evaluations of supported captured OpenSea listings; not a globally minimum budget.',
-      'Purchases are assumed to arrive now in the selected profile wallet, with no subsequent transfers before the deadline.',
+      'Purchases are assumed to arrive now in the selected identity wallet, with no subsequent transfers before the deadline.',
       'Purchase cost includes the exact signed listing fees. Gas is unquoted until fresh atomic batch review.',
-      'Known supply, confirmed profile membership and TDH rules are frozen; future changes can change actual TDH.',
+      'Known supply, confirmed identity membership and TDH rules are frozen; future changes can change actual TDH.',
       'Listings are not reserved. Review refreshes the selected order identities, stock, recipients, exact payments and complete transaction simulation.',
       'Search uses cost-first states and completion bundles, at most 128 complete replays and 128 seller orders. Larger portfolios are not silently split.',
       'A gap means no meeting portfolio was found within captured coverage and search bounds, not that the target is impossible.'

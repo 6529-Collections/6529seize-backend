@@ -477,7 +477,7 @@ export class ModerationReviewService {
         );
       if (!item.author_profile_id)
         throw new BadRequestException(
-          'No profile is associated with this item'
+          'No identity is associated with this item'
         );
       await contentModerationDb.setProfileStatus(
         {

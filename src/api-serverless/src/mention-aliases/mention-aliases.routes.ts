@@ -73,7 +73,7 @@ async function getOwnerProfileId(req: Request): Promise<string> {
   }
   const ownerProfileId = context.getLoggedInUsersProfileId();
   if (!ownerProfileId) {
-    throw new ForbiddenException('A profile is required.');
+    throw new ForbiddenException('An identity is required.');
   }
   return ownerProfileId;
 }

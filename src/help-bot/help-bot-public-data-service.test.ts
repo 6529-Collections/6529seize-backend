@@ -96,7 +96,7 @@ describe('buildHelpBotPublicDataQuery', () => {
         queryId: 'profiles.max.tdh',
         compiledSql:
           "SELECT i.handle, i.tdh AS tdh FROM identities i WHERE i.handle IS NOT NULL AND i.handle <> '' AND i.tdh > 0 ORDER BY i.tdh DESC, i.handle ASC LIMIT 1",
-        title: 'Highest Profile TDH',
+        title: 'Highest Identity TDH',
         canonicalPath: '/network/tdh'
       })
     );
@@ -519,7 +519,7 @@ describe('HelpBotPublicDataService', () => {
     );
     expect(llm.renderPublicDataAnswer).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: 'Highest Profile TDH',
+        title: 'Highest Identity TDH',
         rows: [{ handle: 'punk6529', tdh: 123456 }],
         canonicalUrl: 'https://6529.io/punk6529',
         canonicalLabel: '@punk6529'

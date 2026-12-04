@@ -126,7 +126,7 @@ export function buildCollaborationCredit(
   const accepted = invitations.filter((item) => item.status === 'ACCEPTED');
   if (!authorHandle || accepted.some((item) => !item.profile.handle))
     throw new BadRequestException(
-      'All credited artists must have an available profile'
+      'All credited artists must have an available identity'
     );
   return {
     artist: formatMemeArtistNames([
@@ -272,7 +272,7 @@ export class MemeCollaborationsService {
       );
     if (model.proxy_id && model.collaborator_ids?.length)
       throw new ForbiddenException(
-        'Submit collaborator invitations directly from your own profile'
+        'Submit collaborator invitations directly from your own identity'
       );
     const ids = model.collaborator_ids ?? [];
     validateCollaborationInvitees(ids, model.author_id!);
@@ -313,7 +313,7 @@ export class MemeCollaborationsService {
       !auth.authenticatedWallet
     )
       throw new ForbiddenException(
-        'Invite directly using your own authenticated profile'
+        'Invite directly using your own authenticated identity'
       );
     return this.db.executeNativeQueriesInTransaction(async (connection) => {
       const tx = { ...ctx, connection };
@@ -502,7 +502,7 @@ export class MemeCollaborationsService {
       profiles.some((profile) => !profile.handle)
     )
       throw new BadRequestException(
-        'All collaborating artists must have an available profile'
+        'All collaborating artists must have an available identity'
       );
     const [wave] = await this.db.query<{
       participation_terms: string | null;
@@ -579,7 +579,7 @@ export class MemeCollaborationsService {
       profiles.some((profile) => !profile.handle)
     )
       throw new BadRequestException(
-        'All collaborating artists must have an available profile'
+        'All collaborating artists must have an available identity'
       );
     const [wave] = await this.db.query<{ visibility_group_id: string | null }>(
       'invitationWave',
@@ -687,7 +687,7 @@ export class MemeCollaborationsService {
       !auth.authenticatedWallet
     )
       throw new ForbiddenException(
-        'Respond directly using your own authenticated profile'
+        'Respond directly using your own authenticated identity'
       );
     return this.db.executeNativeQueriesInTransaction(async (connection) => {
       const tx = { ...ctx, connection };
@@ -704,7 +704,7 @@ export class MemeCollaborationsService {
           : invitation.profile_id !== actor
       )
         throw new ForbiddenException(
-          'This invitation belongs to another profile'
+          'This invitation belongs to another identity'
         );
       if (
         body.artwork_hash !== context.artwork_hash ||

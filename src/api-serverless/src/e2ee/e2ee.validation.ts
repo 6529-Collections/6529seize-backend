@@ -126,7 +126,7 @@ export const e2eeDeviceLookupSchema = Joi.object({
         ? value
         : helpers.error('any.invalid')
   )
-  .messages({ 'any.invalid': 'Give at least one profile id or device key' });
+  .messages({ 'any.invalid': 'Give at least one identity id or device key' });
 
 export const e2eeRevokeDeviceSchema = Joi.object({
   revoker_device_key: hex32().required(),

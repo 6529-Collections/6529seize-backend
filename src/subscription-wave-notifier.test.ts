@@ -117,7 +117,7 @@ describe('subscription wave notifier message formatting', () => {
       [
         '💰 Subscription Top Up of 0.06529 ETH from 0x1234.',
         '',
-        'Profile: @[6529er]',
+        'Identity: @[6529er]',
         '',
         'View on [6529.io](https://6529.io/0x1234/subscriptions) | [Etherscan](https://etherscan.io/tx/0xabc)'
       ].join('\n')
@@ -351,7 +351,7 @@ describe('subscription wave notifier message formatting', () => {
     const dropModel = (createOrUpdateDrop.execute as jest.Mock).mock
       .calls[0][0];
     expect(dropModel.mentioned_users).toEqual([{ handle: 'topper' }]);
-    expect(dropModel.parts[0].content).toContain('Profile: @[topper]');
+    expect(dropModel.parts[0].content).toContain('Identity: @[topper]');
   });
 
   it('swallows wave posting errors', async () => {

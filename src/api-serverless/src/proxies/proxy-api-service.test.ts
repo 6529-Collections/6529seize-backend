@@ -94,7 +94,7 @@ describe('ProfileProxyApiService.createProfileProxy', () => {
         grantorProfileId: GRANTOR
       })
     ).rejects.toThrow(
-      new BadRequestException('Profile proxy for target target already exists')
+      new BadRequestException('Identity proxy for target target already exists')
     );
     expect(profileProxiesDb.insertProfileProxy).not.toHaveBeenCalled();
   });

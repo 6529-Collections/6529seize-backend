@@ -31,17 +31,17 @@ export const IDENTITY_FREEZE_AT_ENV = 'IDENTITY_FREEZE_AT';
 export const IDENTITY_SWITCH_ON_AT_ENV = 'IDENTITY_SWITCH_ON_AT';
 
 export const IDENTITY_FROZEN_MESSAGE =
-  `Profiles, handles, REP and NIC are moving to the 6529 Network, ` +
+  `Identities, handles, REP and NIC are moving to the 6529 Network, ` +
   `so they can't be changed here right now. ` +
   `Soon you will change them on the 6529 Network, through this site.`;
 
 export const IDENTITY_FROZEN_NOMINATION_MESSAGE =
-  `This wallet has no profile yet, and new profiles can't be made here ` +
-  `while profiles move to the 6529 Network. ` +
-  `Nominate a wallet that already has a profile, or try again later.`;
+  `This wallet has no identity yet, and new identities can't be made here ` +
+  `while identities move to the 6529 Network. ` +
+  `Nominate a wallet that already has an identity, or try again later.`;
 
 export const IDENTITY_ON_CHAIN_MESSAGE =
-  `Profiles, handles, REP and NIC now live on the 6529 Network. ` +
+  `Identities, handles, REP and NIC now live on the 6529 Network. ` +
   `Change them on the 6529 Network, through this site.`;
 
 export const IDENTITY_ON_CHAIN_NOMINATION_MESSAGE =

@@ -162,7 +162,7 @@ router.post(
     const grantorId = authenticationContext.getActingAsId();
     if (!grantorId) {
       throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
+        `No identity found for authenticated user ${authenticationContext.authenticatedWallet}`
       );
     }
     if (authenticationContext.isAuthenticatedAsProxy()) {

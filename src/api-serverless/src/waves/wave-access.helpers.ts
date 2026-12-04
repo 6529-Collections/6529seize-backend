@@ -143,14 +143,14 @@ export function getAuthenticatedNonProxyProfileIdOrThrow(
 ): string {
   const authenticationContext = ctx.authenticationContext;
   if (!authenticationContext?.isUserFullyAuthenticated()) {
-    throw new ForbiddenException(`Please create a profile first`);
+    throw new ForbiddenException(`Please create an identity first`);
   }
   if (authenticationContext.isAuthenticatedAsProxy()) {
     throw new ForbiddenException(proxyErrorMessage);
   }
   const actingAsId = authenticationContext.getActingAsId();
   if (!actingAsId) {
-    throw new ForbiddenException(`Please create a profile first`);
+    throw new ForbiddenException(`Please create an identity first`);
   }
   return actingAsId;
 }

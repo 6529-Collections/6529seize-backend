@@ -26,7 +26,7 @@ export class DropBookmarksApiService {
     const identityId = ctx.authenticationContext?.getLoggedInUsersProfileId();
     if (!identityId) {
       throw new ForbiddenException(
-        'You need to create a profile before you can bookmark drops'
+        'You need to create an identity before you can bookmark drops'
       );
     }
 
@@ -70,7 +70,7 @@ export class DropBookmarksApiService {
     const identityId = ctx.authenticationContext?.getLoggedInUsersProfileId();
     if (!identityId) {
       throw new ForbiddenException(
-        'You need to create a profile before you can unbookmark drops'
+        'You need to create an identity before you can unbookmark drops'
       );
     }
 
@@ -117,7 +117,7 @@ export class DropBookmarksApiService {
     const identityId = ctx.authenticationContext?.getLoggedInUsersProfileId();
     if (!identityId) {
       throw new ForbiddenException(
-        'You need to create a profile before you can view bookmarks'
+        'You need to create an identity before you can view bookmarks'
       );
     }
     const groups = await this.userGroupsService.getGroupsUserIsEligibleFor(
@@ -159,7 +159,7 @@ export class DropBookmarksApiService {
     const identityId = ctx.authenticationContext?.getLoggedInUsersProfileId();
     if (!identityId) {
       throw new ForbiddenException(
-        'You need to create a profile before you can view bookmarked drops'
+        'You need to create an identity before you can view bookmarked drops'
       );
     }
 

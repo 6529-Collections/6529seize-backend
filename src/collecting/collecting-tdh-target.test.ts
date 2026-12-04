@@ -339,7 +339,7 @@ it('keeps the selected profile wallet in the canonical replay and rejects extern
   expect(result.projection).toEqual(recompute(fixture, result, secondWallet));
   expect(() =>
     solveCollectingTdhTarget(fixture, request({ recipient: seller }), [], now)
-  ).toThrow('in-profile');
+  ).toThrow('in-identity');
 });
 
 it('is deterministic under candidate input permutations', () => {

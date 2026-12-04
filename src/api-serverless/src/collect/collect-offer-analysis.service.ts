@@ -106,7 +106,7 @@ function assertAnalysisActor(
     actor.wallet !== request.wallet.toLowerCase()
   )
     throw new ForbiddenException(
-      'Analyze offers with the directly connected paying wallet and profile.'
+      'Analyze offers with the directly connected paying wallet and identity.'
     );
   const seconds = Math.floor(now / 1000);
   if (
@@ -138,7 +138,7 @@ export async function analyzeCollectOffers(
   );
   if (!wallets.includes(actor.wallet))
     throw new ForbiddenException(
-      'The paying wallet is no longer in this profile.'
+      'The paying wallet is no longer in this identity.'
     );
   if (
     !wallets.includes(request.recipient.toLowerCase()) &&

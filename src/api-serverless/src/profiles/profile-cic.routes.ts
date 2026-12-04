@@ -308,13 +308,13 @@ router.delete(
       );
     if (!isAuthenticatedWalletProfileOwner(req, resolvedIdentity)) {
       throw new ForbiddenException(
-        `User can only add statements to their own profile`
+        `User can only add statements to their own identity`
       );
     }
     const statementId = req.params.statementId;
     const profileId = resolvedIdentity?.id;
     if (!profileId) {
-      throw new NotFoundException(`No profile found for ${identity}`);
+      throw new NotFoundException(`No identity found for ${identity}`);
     }
     await cicService.deleteCicStatement({
       id: statementId,
@@ -348,7 +348,7 @@ router.post(
       );
     if (!isAuthenticatedWalletProfileOwner(req, resolvedIdentity)) {
       throw new ForbiddenException(
-        `User can only add statements to its own profile`
+        `User can only add statements to its own identity`
       );
     }
     const requestPayload = getValidatedByJoiOrThrow(
@@ -357,7 +357,7 @@ router.post(
     );
     const profileId = resolvedIdentity?.id;
     if (!profileId) {
-      throw new NotFoundException(`No profile found for ${identity}`);
+      throw new NotFoundException(`No identity found for ${identity}`);
     }
     const updatedStatement = await cicService.addCicStatement({
       moderationRequestId: req.get('Idempotency-Key'),

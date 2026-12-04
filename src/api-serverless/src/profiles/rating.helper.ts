@@ -29,7 +29,7 @@ export async function getRaterAuthenticationContext(
   const authContext = await getAuthenticationContext(req);
   if (!authContext.authenticatedProfileId) {
     throw new NotFoundException(
-      `No profile found for authenticated user ${req.params.identity.toLowerCase()}`
+      `No identity found for authenticated user ${req.params.identity.toLowerCase()}`
     );
   }
   return authContext;
@@ -51,7 +51,7 @@ export async function getRatingTargetProfileId(
     if (!ethTools.isEthAddress(wallet)) {
       wallet = await getWalletFromEns(identity).then((w) => {
         if (!w) {
-          throw new NotFoundException(`No profile found for ${identity}`);
+          throw new NotFoundException(`No identity found for ${identity}`);
         }
         return w;
       });

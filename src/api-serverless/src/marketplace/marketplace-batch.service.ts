@@ -43,7 +43,7 @@ async function membership(
   if (!wallets.includes(request.wallet.toLowerCase()))
     throw new CustomApiCompliantException(
       409,
-      'The paying wallet is no longer in this profile.',
+      'The paying wallet is no longer in this identity.',
       'RECIPIENT_SCOPE_CHANGED'
     );
   if (
@@ -57,7 +57,7 @@ async function membership(
   )
     throw new CustomApiCompliantException(
       409,
-      'Review every recipient that is now outside this profile.',
+      'Review every recipient that is now outside this identity.',
       'RECIPIENT_SCOPE_CHANGED'
     );
   return wallets;

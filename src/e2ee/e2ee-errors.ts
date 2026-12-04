@@ -39,13 +39,13 @@ export const e2eeErrors = {
     new E2eeApiException(
       403,
       E2EE_ERROR_CODES.NOT_YOUR_DEVICE,
-      'The device is not an active device of your profile'
+      'The device is not an active device of your identity'
     ),
   deviceLimit: (max: number) =>
     new E2eeApiException(
       409,
       E2EE_ERROR_CODES.DEVICE_LIMIT,
-      `A profile can have at most ${max} active encrypted-messaging devices`
+      `An identity can have at most ${max} active encrypted-messaging devices`
     ),
   deviceExists: () =>
     new E2eeApiException(
@@ -103,7 +103,7 @@ export const e2eeErrors = {
       403,
       E2EE_ERROR_CODES.POLICY,
       profileId
-        ? `Profile ${profileId} does not accept encrypted messages from you`
+        ? `Identity ${profileId} does not accept encrypted messages from you`
         : 'The recipient does not accept encrypted messages from you',
       admissionDetails(reason)
     ),
@@ -113,7 +113,7 @@ export const e2eeErrors = {
       403,
       E2EE_ERROR_CODES.BLOCKED,
       profileId
-        ? `You have blocked profile ${profileId}. Unblock them to message them`
+        ? `You have blocked identity ${profileId}. Unblock them to message them`
         : 'You have blocked the recipient. Unblock them to message them',
       admissionDetails(DirectMessageRefusalReason.SENDER_BLOCKED_RECIPIENT)
     ),

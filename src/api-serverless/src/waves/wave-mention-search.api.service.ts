@@ -97,7 +97,7 @@ export class WaveMentionSearchApiService {
   ): Promise<ApiWaveMentionSearchResult[]> {
     const actingProfileId = ctx.authenticationContext?.getActingAsId() ?? null;
     if (!actingProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
+      throw new ForbiddenException(`Please create an identity first`);
     }
 
     const eligibility = visibilityGroupId

@@ -104,7 +104,7 @@ export class ProfileProxyApiService {
       );
     if (!targetIdentity?.handle) {
       throw new NotFoundException(
-        `Profile with id ${target_id} does not exist`
+        `Identity with id ${target_id} does not exist`
       );
     }
     return targetIdentity;
@@ -128,7 +128,7 @@ export class ProfileProxyApiService {
       );
     if (profileProxy) {
       throw new BadRequestException(
-        `Profile proxy for target ${target_handle} already exists`
+        `Identity proxy for target ${target_handle} already exists`
       );
     }
   }
@@ -145,7 +145,9 @@ export class ProfileProxyApiService {
       connection
     });
     if (!profileProxy) {
-      throw new NotFoundException(`Profile proxy with id ${id} does not exist`);
+      throw new NotFoundException(
+        `Identity proxy with id ${id} does not exist`
+      );
     }
     const mappedProfileProxy =
       await this.profileProxiesMapper.profileProxyEntitiesToApiProfileProxies({
@@ -210,7 +212,7 @@ export class ProfileProxyApiService {
     const targetProfileId = target.id;
     if (!target.handle || !targetProfileId) {
       throw new NotFoundException(
-        `Profile with id ${target_id} does not exist`
+        `Identity with id ${target_id} does not exist`
       );
     }
     if (targetProfileId.toLowerCase() === grantorProfileId.toLowerCase()) {
@@ -389,7 +391,7 @@ export class ProfileProxyApiService {
       });
     if (!profileProxyAction) {
       throw new BadRequestException(
-        `Profile proxy action with id ${id} not found`
+        `Identity proxy action with id ${id} not found`
       );
     }
     return profileProxyAction;

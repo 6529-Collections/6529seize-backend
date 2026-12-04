@@ -5,7 +5,7 @@ import { ForbiddenException } from '@/exceptions';
 export function getQuickVoteIdentity(context: AuthenticationContext): string {
   const identityId = context.getActingAsId();
   if (!identityId) {
-    throw new ForbiddenException('Please create a profile first');
+    throw new ForbiddenException('Please create an identity first');
   }
   if (
     context.isAuthenticatedAsProxy() &&

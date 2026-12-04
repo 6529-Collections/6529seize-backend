@@ -48,7 +48,7 @@ export class ProfileWaveActivityApiService {
       ]);
       if (!targetProfileId) {
         throw new NotFoundException(
-          `Profile not found for identity ${request.identity}`
+          `Identity not found for ${request.identity}`
         );
       }
       switch (request.activityType) {
