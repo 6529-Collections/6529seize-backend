@@ -3,6 +3,16 @@ import {
   CompetitionScoreResetStateEntity
 } from '@/entities/ICompetitionScoreReset';
 import {
+  CompetitionVoteActivityMigrationEntity,
+  CompetitionVoteHistoryEntity
+} from '@/entities/ICompetitionRuntime';
+import {
+  COMPETITION_VOTE_ACTIVITY_SCHEMA,
+  isCompetitionVoteActivityOperation,
+  runCompetitionVoteActivityScope
+} from './competition-vote-activity-scope';
+import { expandCompetitionVoteHistory } from './competition-vote-activity-schema';
+import {
   COMPETITION_SCORE_RESETS_SCOPE,
   runCompetitionScoreResetsScope
 } from './competition-score-resets-scope';
@@ -131,7 +141,9 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'wave-score-input-index' &&
       scope !== E2EE_BLOB_MIGRATION_SCOPE &&
       scope !== PINNED_WAVE_ORDER_SCHEMA_SCOPE &&
-      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE)
+      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE &&
+      scope !== COMPETITION_VOTE_ACTIVITY_SCHEMA &&
+      !isCompetitionVoteActivityOperation(scope))
   ) {
     throw new Error('Unsupported database schema scope for this invocation');
   }
@@ -183,6 +195,33 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     ? { schemaSync: { acknowledgedDestructivePlanSha256 } }
     : {};
   logger.info(`[RUNNING]`);
+  if (scope === COMPETITION_VOTE_ACTIVITY_SCHEMA) {
+    await doInDbContext(
+      async () => {
+        await expandCompetitionVoteHistory();
+        await synchronizeSchemaBounded(getDataSource(), {
+          acknowledgedDestructivePlanSha256
+        });
+      },
+      {
+        logger,
+        entities: [
+          CompetitionVoteHistoryEntity,
+          CompetitionVoteActivityMigrationEntity
+        ],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    return { schema_scope: scope };
+  }
+  if (isCompetitionVoteActivityOperation(scope)) {
+    const report = await doInDbContext(
+      () => runCompetitionVoteActivityScope(scope),
+      { logger, syncEntities: false, skipRedis: true }
+    );
+    return { schema_scope: scope, ...report };
+  }
   if (scope === 'competition-score-resets') {
     await doInDbContext(() => Promise.resolve(), {
       logger,
@@ -364,6 +403,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         // or lengths.
         await widenGlobalTdhHistoryBeforeSchemaSync();
         await widenConsolidationKeysBeforeSchemaSync();
+        await expandCompetitionVoteHistory();
         await synchronizeSchemaBounded(getDataSource(), {
           acknowledgedDestructivePlanSha256
         });

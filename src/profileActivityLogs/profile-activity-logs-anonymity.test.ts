@@ -68,7 +68,7 @@ it('keeps the anonymous-entry restriction before each NIC cursor branch limit', 
     [],
     { authenticationContext: AuthenticationContext.fromProfileId('reader') }
   );
-  const [sql, params] = execute.mock.calls[0];
+  const [sql, params] = execute.mock.calls[1];
   const branches = sql.split('UNION DISTINCT');
   expect(branches).toHaveLength(12);
   for (const branch of branches) {

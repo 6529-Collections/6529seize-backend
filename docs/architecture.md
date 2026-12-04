@@ -2305,10 +2305,15 @@ completes and verifies the copy and enables the projection. The operator-only
 `dbMigrationsLoop` scope can compare both readers in one snapshot and disable
 projected reads for rollback. See [score history rollout](competition-score-history-rollout.md).
 
-Vote Activity combines competition-scoped shared profile logs and native vote
-history. Exact `<competition-id>:<sequence>` identities deduplicate before
-pagination; equal values/timestamps never imply a duplicate. IDs, timestamps,
-proxy attribution, reason JSON and independent shared profile history survive.
+Competition vote activity is served from `competition_vote_history` after the
+reader cutover. The backfill links shared logs to exact
+`<competition-id>:<sequence>` identities and retains unmatched logs as historical
+activity rows. This preserves original IDs, payloads, timestamps, proxy and
+deleted-drop attribution. The historical rows do not represent accepted vote
+mutations. Original-primary vote writers populate the wave log projection and
+update the voter's latest-activity timestamp in the same transaction. The
+migration state controls the reader switch and retirement of duplicate writes
+independently. See [vote activity rollout](native-competition-runtime-runbook.md#vote-activity-rollout).
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
@@ -2992,7 +2997,11 @@ requested seeds through old persisted and current confirmed groups, runs the
 same partial reconsolidation pipeline as chain-event handling, then updates
 affected primary addresses. It does not scan chain events or advance the
 delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. See
+no persistent action flag or new public API. From identity switch-on the action
+is refused, whatever the identity mirror's flag says: it writes nothing and
+returns `status=refused` with a `reason`, because primary addresses then come
+from the 6529 chain. After switch-on there is no manual way to rebuild a
+wallet's consolidated TDH, owners or balances. See
 [on-demand reconsolidation](delegations-reconsolidation.md) for validation,
 completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime

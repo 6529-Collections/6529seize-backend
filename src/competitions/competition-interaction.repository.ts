@@ -15,6 +15,8 @@ import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
 import { CompetitionRoutingRecord } from './competition.types';
 import { NativeDecisionAward } from './native-competition-runtime.repository';
+import { CompetitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
+import { archivedCompetitionVoteActivitySql } from './competition-vote-activity-history';
 
 export type CompetitionMyVotesSort =
   | 'vote_amount'
@@ -88,20 +90,27 @@ export class CompetitionInteractionRepository extends LazyDbAccessCompatibleServ
       // Retained primary logs supply pre-migration history. Exclude linked
       // native projections: their DATETIME rounding must not replace exact
       // native milliseconds. Unknown timestamps remain null, last.
+      const readHistory = await new CompetitionVoteActivityMigrationRepository(
+        () => this.db
+      ).readsHistory(ctx);
+      const logSource = readHistory
+        ? `(${archivedCompetitionVoteActivitySql})`
+        : PROFILES_ACTIVITY_LOGS_TABLE;
       joins = `LEFT JOIN (
         SELECT activity.drop_id,MAX(activity.occurred_at) AS last_voted_at FROM (
           SELECT entry.drop_id,h.occurred_at FROM ${COMPETITION_VOTE_HISTORY_TABLE} h
           JOIN ${COMPETITION_ENTRIES_TABLE} entry ON entry.id=h.entry_id AND entry.competition_id=h.competition_id
-          WHERE h.competition_id=:competitionId AND h.voter_profile_id=:profileId
+          WHERE h.competition_id=:competitionId AND h.voter_profile_id=:profileId AND h.activity_only=0
             AND h.value<>h.previous_value AND JSON_EXTRACT(h.contents,'$.reason') IS NULL
           UNION ALL
           SELECT log.target_id,TIMESTAMPDIFF(MICROSECOND,'1970-01-01',log.created_at) DIV 1000
-          FROM ${PROFILES_ACTIVITY_LOGS_TABLE} log
+          FROM ${logSource} log
           WHERE log.competition_id=:competitionId AND log.profile_id=:profileId AND log.type='DROP_VOTE_EDIT'
             AND NOT EXISTS (
               SELECT 1 FROM ${COMPETITION_VOTE_HISTORY_TABLE} linked
               WHERE linked.competition_id=:competitionId
                 AND linked.voter_profile_id=:profileId
+                AND linked.activity_only=0
                 AND log.id=CONCAT(linked.competition_id,':',linked.sequence)
             )
             AND JSON_EXTRACT(log.contents,'$.reason') IS NULL

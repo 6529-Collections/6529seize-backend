@@ -62,3 +62,20 @@ unchanged checkpoint when the maintenance invocation releases the slot.
 
 Deploy only `delegationsLoop` to make this handler change available. No schema,
 API contract, IAM policy, schedule, or queue configuration change is required.
+
+## After identity switch-on
+
+From switch-on (`FEATURE_IDENTITY_ON_CHAIN=true`, or a valid
+`IDENTITY_SWITCH_ON_AT` time that has come; a time before 2026-11-24 or before
+`IDENTITY_FREEZE_AT` does not switch on), identities, their wallets and their
+primary addresses come from the 6529 chain. The action is then refused,
+whatever the identity mirror's flag says. It writes nothing and runs none of
+the steps above. The invocation succeeds, and the response and log carry
+`action`, `status=refused`, a `reason` and the `requested_wallets`. The log
+line starts with `[RECONSOLIDATE REFUSED] [IDENTITIES ARE ON THE CHAIN]`.
+
+After switch-on there is no manual way to rebuild a wallet's consolidated TDH,
+owners or balances. Apart from the scheduled loops' own refreshes (`tdhLoop`'s
+daily full rewrite, and the owners and balances loops' updates for wallets with
+new transfers), the identity mirror's re-keying of the wallets the chain
+regroups (a join or a removal) is the only targeted rebuild.
