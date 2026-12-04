@@ -21,6 +21,7 @@ import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { relayWaveKey } from '@/wave-drop-index/relay-wave-key';
 import { LEGACY_DM_DELETE_BY_KEY } from './legacy-dm-purge.inventory';
 import {
+  countOrphanedModerationEvaluations,
   executeLegacyDmPurge,
   planLegacyDmPurge,
   type LegacyDmDb,
@@ -401,7 +402,9 @@ describeWithSeed(
     {
       table: DROP_BOOKMARKS_TABLE,
       rows: [
+        // Two of the DM's in one key batch: the delete binds two tuples.
         bookmark('reader-1', 'dm-drop'),
+        bookmark('reader-3', 'dm-drop'),
         bookmark('reader-1', 'public-drop')
       ]
     },
@@ -409,6 +412,7 @@ describeWithSeed(
       table: DROP_QUICKVOTE_SKIPS_TABLE,
       rows: [
         quickvoteSkip('reader-1', dmWave.id, 'dm-drop'),
+        quickvoteSkip('reader-3', dmWave.id, 'dm-drop'),
         quickvoteSkip('reader-1', publicWave.id, 'public-drop')
       ]
     },
@@ -440,11 +444,14 @@ describeWithSeed(
     });
 
     it("deletes a direct message's rows by key and keeps other waves'", async () => {
+      expect(await countOrphanedModerationEvaluations(db)).toBe(0);
       const result = await executeLegacyDmPurge(db, {
         nowMillis: CUTOFF,
         cutoffMillis: CUTOFF
       });
       expect(result.waves).toBe(1);
+      // Evaluations went with their items: none left without one.
+      expect(await countOrphanedModerationEvaluations(db)).toBe(0);
       expect(await idsOf(CONTENT_MODERATION_ITEMS_TABLE)).toEqual([
         'public-item'
       ]);
@@ -467,16 +474,25 @@ describeWithSeed(
       ).toBe(1);
       expect(result.rows[DEVICE_SIGNED_EVENTS_TABLE]).toBe(1);
       expect(result.rows[`${DEVICE_SIGNED_EVENTS_TABLE} (by wave)`]).toBe(1);
-      expect(result.rows[DROP_BOOKMARKS_TABLE]).toBe(1);
-      // The three-column key, and the relay step by key.
+      // Both DM bookmarks in one statement: the tuples bind as row values.
+      expect(result.rows[DROP_BOOKMARKS_TABLE]).toBe(2);
+      // The three-column key, two tuples at once, and the relay step by key.
       expect(await idsOf(DROP_QUICKVOTE_SKIPS_TABLE, 'wave_id')).toEqual([
         publicWave.id
       ]);
-      expect(result.rows[DROP_QUICKVOTE_SKIPS_TABLE]).toBe(1);
+      expect(result.rows[DROP_QUICKVOTE_SKIPS_TABLE]).toBe(2);
       expect(await idsOf(WAVE_RELAY_REJECTS_TABLE, 'event_id')).toEqual([
         hex(412)
       ]);
       expect(result.rows[`${WAVE_RELAY_REJECTS_TABLE} (by relay key)`]).toBe(1);
+    });
+
+    it('counts an evaluation left without its item', async () => {
+      await db.execute(
+        `insert into ${CONTENT_MODERATION_EVALUATIONS_TABLE} set ?`,
+        [evaluation('no-such-item')]
+      );
+      expect(await countOrphanedModerationEvaluations(db)).toBe(1);
     });
 
     it('locks no row of another wave, so live writes in progress never wait on it', async () => {

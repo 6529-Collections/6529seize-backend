@@ -4,6 +4,7 @@ import {
 } from './legacy-dm-purge.inventory';
 import {
   LEGACY_DM_KEY_DELETE_BATCH,
+  countOrphanedModerationEvaluations,
   executeLegacyDmPurge,
   planLegacyDmPurge,
   type LegacyDmDb,
@@ -142,6 +143,18 @@ describe('planLegacyDmPurge (dry run)', () => {
         !s.sql.includes('is_direct_message = 1)')
     );
     expect(unscoped).toEqual([]);
+  });
+});
+
+describe('countOrphanedModerationEvaluations', () => {
+  it('counts evaluations without an item in one read', async () => {
+    const { db, statements } = fakeDb({});
+    expect(await countOrphanedModerationEvaluations(db)).toBe(7);
+    expect(statements).toHaveLength(1);
+    expect(statements[0].kind).toBe('query');
+    expect(statements[0].sql.replace(/\s+/g, ' ')).toBe(
+      'select count(*) as c from content_moderation_evaluations e left join content_moderation_items i on i.id = e.item_id where i.id is null'
+    );
   });
 });
 

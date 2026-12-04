@@ -1,5 +1,7 @@
 import {
   ATTACHMENTS_TABLE,
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE,
   DROP_ATTACHMENTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
@@ -167,8 +169,8 @@ export const LEGACY_DM_KEY_DELETE_BATCH = 200;
  * the purge counts by the same predicates. What it can't see: a row found
  * only through a drop or item deleted in the same transaction, such as an
  * evaluation committed to a purged item after the snapshot. Such an
- * evaluation is left with no item, so a count of evaluations without an
- * item before and after the run detects it.
+ * evaluation is left with no item: the `plan` before and after a run
+ * reports countOrphanedModerationEvaluations, which must not grow.
  */
 async function deleteWhere(
   tx: LegacyDmSql,
@@ -196,6 +198,23 @@ async function deleteWhere(
           ]);
   }
   return deleted;
+}
+
+/**
+ * Read-only: moderation evaluations whose item no longer exists. Not scoped
+ * to DM waves, so it is not part of the plan; the CLI's `plan` writes it
+ * beside the plan. It must not grow across a purge (see deleteWhere).
+ */
+export async function countOrphanedModerationEvaluations(
+  sql: LegacyDmSql
+): Promise<number> {
+  return countOf(
+    await sql.query<{ c: unknown }>(
+      `select count(*) as c from ${CONTENT_MODERATION_EVALUATIONS_TABLE} e
+       left join ${CONTENT_MODERATION_ITEMS_TABLE} i on i.id = e.item_id
+       where i.id is null`
+    )
+  );
 }
 
 /** What a relay step's `?` binds for these DM waves (LegacyDmRelayStep). */
