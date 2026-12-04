@@ -7,6 +7,13 @@ const yaml = require('js-yaml') as {
 
 type JsonObject = Record<string, any>;
 
+const RETIRED_DROP_GETS = new Map([
+  ['/boosted-drops/', '/v2/boosted-drops'],
+  ['/curated-profile-wave-drops', '/v2/curated-profile-wave-drops'],
+  ['/drops/{dropId}', '/v2/drops/{id}'],
+  ['/drops/{dropId}/boosts', '/v2/drops/{id}/boosts']
+]);
+
 const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // Native lifecycle causes are returned only when v2 clients explicitly set
   // include_competitions=true; default v1/v2 pages and unread counts stay legacy.
@@ -208,7 +215,7 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
     expect(current.security).toEqual(baseline.security);
   });
 
-  it('retains every accepted GET operation and its semantic contract', () => {
+  it('checks each baseline GET against its contract or its explicit V2 replacement', () => {
     let operationCount = 0;
     for (const [route, pathItem] of Object.entries(
       baseline.paths as JsonObject
@@ -217,11 +224,33 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
       if (!baselineGet) continue;
       operationCount++;
       const currentGet = current.paths?.[route]?.get;
+      const replacement = RETIRED_DROP_GETS.get(route);
+      if (replacement) {
+        expect(currentGet).toBeUndefined();
+        expect(current.paths[replacement]?.get).toBeDefined();
+        continue;
+      }
       expect(currentGet).toBeDefined();
       assertOperationCompatible(baselineGet, currentGet, `GET ${route}`);
     }
     expect(operationCount).toBe(baseline.baseline.operation_count);
     expect(operationCount).toBe(183);
+  });
+
+  it('preserves the unversioned drop and boost writes', () => {
+    expect(current.paths['/drops'].post.operationId).toBe('createDrop');
+    expect(current.paths['/drops/{dropId}'].post.operationId).toBe(
+      'updateDropById'
+    );
+    expect(current.paths['/drops/{dropId}'].delete.operationId).toBe(
+      'deleteDropById'
+    );
+    expect(current.paths['/drops/{dropId}/boosts'].post.operationId).toBe(
+      'boostDrop'
+    );
+    expect(current.paths['/drops/{dropId}/boosts'].delete.operationId).toBe(
+      'deleteDropBoost'
+    );
   });
 
   it('retains the unread count contract in the extended DM unread snapshot', () => {

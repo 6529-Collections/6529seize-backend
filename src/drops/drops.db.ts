@@ -4118,40 +4118,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  async getDropBoosts(
-    {
-      drop_id,
-      order_by,
-      order,
-      limit,
-      offset
-    }: {
-      drop_id: string;
-      order_by: 'boosted_at';
-      order: 'ASC' | 'DESC';
-      limit: number;
-      offset: number;
-    },
-    ctx: RequestContext
-  ): Promise<DropBoostEntity[]> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->getDropBoosts`);
-      return await this.db.execute<DropBoostEntity>(
-        `select * from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id order by ${order_by} ${order} limit :limit offset :offset`,
-        {
-          drop_id,
-          order_by,
-          order,
-          limit,
-          offset
-        },
-        { wrappedConnection: ctx.connection }
-      );
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->getDropBoosts`);
-    }
-  }
-
   async findDropBoostsByDropId(
     dropId: string,
     ctx: RequestContext
@@ -4171,29 +4137,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(timerKey);
-    }
-  }
-
-  async countDropBoosts(
-    {
-      drop_id
-    }: {
-      drop_id: string;
-    },
-    ctx: RequestContext
-  ): Promise<number> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->countDropBoosts`);
-      const res = await this.db.oneOrNull<{ cnt: number }>(
-        `select count(*) as cnt from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id`,
-        {
-          drop_id
-        },
-        { wrappedConnection: ctx.connection }
-      );
-      return res?.cnt ?? 0;
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->countDropBoosts`);
     }
   }
 
