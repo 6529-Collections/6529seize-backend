@@ -43,7 +43,14 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site'],
+  // Rating credit always returned these three fields; the contract required an
+  // undeclared `credit` instead, so it now requires the fields actually sent.
+  'schema ApiAvailableRatingCredit.required': [
+    'cic_credit',
+    'rep_credit',
+    'wave_rep_credit'
+  ]
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
@@ -56,7 +63,16 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   'schema ApiReplyToDropAuthor.required': ['pfp'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
-  ]
+  ],
+  // `credit` was required but never declared or returned.
+  'schema ApiAvailableRatingCredit.required': ['credit'],
+  // animation_compact was required but never declared, so generated clients
+  // never had it. The server returns it only for The Memes, Gradients and
+  // Meme Lab, so it is now declared as an optional property.
+  'schema ApiNftMedia.required': ['animation_compact'],
+  // level was required but never declared. Profile CIC/REP ratings return it,
+  // wave REP ratings do not, so it is now declared as an optional property.
+  'schema ApiRatingWithProfileInfoAndLevel.required': ['level']
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
