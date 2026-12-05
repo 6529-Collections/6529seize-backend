@@ -364,6 +364,8 @@ function summary(report: MirrorRunReport): string {
     bindingsNextHeight: report.bindingsNextHeight,
     retryLeft: report.retryLeft,
     failed: report.failed,
+    parked: report.parked,
+    parkedLeft: report.parkedLeft,
     skippedInactive: report.skippedInactive,
     skippedTooManyWallets: report.skippedTooManyWallets,
     docProblems: report.docProblems,
@@ -435,13 +437,22 @@ export async function mirrorToMark(
   );
 }
 
-/** A run that skipped, stopped or found its rating events stuck fails the step. */
+/**
+ * A run that skipped, stopped, found its rating events stuck or left an
+ * identity parked (a write that hit a duplicate key: a rebuild without it
+ * isn't whole) fails the step.
+ */
 function checkRun(ctx: RebuildContext, report: MirrorRunReport): void {
   if (report.skipped) {
     throw new Error(`${ctx.stepId}: the mirror skipped: ${report.skipped}`);
   }
   if (report.error) {
     throw new Error(`${ctx.stepId}: the mirror stopped: ${report.error}`);
+  }
+  if (report.parked.length || report.parkedLeft) {
+    throw new Error(
+      `${ctx.stepId}: the mirror parked ${report.parked.length} identities on a duplicate key this run, and ${report.parkedLeft} are parked: ${JSON.stringify(report.parked)}`
+    );
   }
   if (report.ratingEventsStuck) {
     throw new Error(`${ctx.stepId}: ${report.ratingEventsStuck}`);

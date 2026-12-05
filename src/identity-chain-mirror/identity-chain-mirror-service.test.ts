@@ -14,6 +14,7 @@ import {
   FirstBinding,
   IdentityChainMirrorDb,
   MirrorState,
+  ParkedIdentity,
   RatingEventRow,
   RatingLedgerKey,
   RatingRowWrite
@@ -30,6 +31,7 @@ import {
 } from '@/identities/address-identity-id';
 import {
   CHAIN_DELEGATION_USE_CASES,
+  chainStateOf,
   feedEffects,
   feedEventTimes,
   IdentityChainMirror,
@@ -37,6 +39,8 @@ import {
   toDelegationRow
 } from './identity-chain-mirror.service';
 import { FOUNDER_WAIT_MS, ProfileIds } from './profile-ids';
+import { duplicateKeyOf } from './mirror-errors';
+import { identityRowsReached } from './mirror-reached';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
 import type {
   RatingEventsCursor,
@@ -236,6 +240,48 @@ class FakeDb {
     });
     // The whole window in one pass (the chunks are the SQL's: db tests).
     return { filled, after: null };
+  }
+  /** identity_chain_parked, by principal. */
+  parkedRows = new Map<string, ParkedIdentity>();
+  /**
+   * What the rows a parked identity's write met look like, by profile id
+   * (a test changes it when a stray row goes).
+   */
+  rowsStates = new Map<string, string>();
+  async parkedIdentities() {
+    return new Map(this.parkedRows);
+  }
+  async parkIdentity(entry: ParkedIdentity) {
+    const old = this.parkedRows.get(entry.principal_id);
+    this.parkedRows.set(entry.principal_id, {
+      ...entry,
+      first_seen_at: old?.first_seen_at ?? entry.first_seen_at,
+      alerted_at: old ? old.alerted_at : entry.alerted_at
+    });
+  }
+  async parkedAlerted(principals: string[], now: number) {
+    for (const principal of principals) {
+      const entry = this.parkedRows.get(principal);
+      if (entry) this.parkedRows.set(principal, { ...entry, alerted_at: now });
+    }
+  }
+  async unparkIdentity(principal: string) {
+    this.parkedRows.delete(principal.toLowerCase());
+  }
+  async clearParked() {
+    this.parkedRows.clear();
+  }
+  async rowsStateOf(profileId: string | null, message: string) {
+    return `${this.rowsStates.get(profileId ?? '') ?? 'as seeded'}|${message}`;
+  }
+  /** The writes throw before they change anything here: no savepoint. */
+  async unlessDuplicateKey<T>(_conn: unknown, work: () => Promise<T>) {
+    try {
+      return { value: await work() };
+    } catch (error) {
+      if (!duplicateKeyOf(error)) throw error;
+      return { duplicate: error };
+    }
   }
   keyWidth: number | null = null;
   bindings = new Map<string, WalletBindingRow>();
@@ -6967,5 +7013,550 @@ describe('feedEffects address words', () => {
       }
     ]);
     expect(Array.from(effects.delegationHolders)).toEqual([B]);
+  });
+});
+
+describe('parked identities', () => {
+  const logger = Logger.get('IDENTITY_CHAIN_MIRROR');
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** A MySQL duplicate key error, as the driver throws it. */
+  const duplicate = (value: string, key = 'profiles.PRIMARY') =>
+    Object.assign(
+      new Error(`ER_DUP_ENTRY: Duplicate entry '${value}' for key '${key}'`),
+      {
+        code: 'ER_DUP_ENTRY',
+        errno: 1062,
+        sqlMessage: `Duplicate entry '${value}' for key '${key}'`
+      }
+    );
+  const DAY = 24 * 60 * 60 * 1000;
+  const lockTimeout = () =>
+    Object.assign(new Error('Lock wait timeout exceeded'), {
+      code: 'ER_LOCK_WAIT_TIMEOUT',
+      errno: 1205
+    });
+  /** A feed page whose one record names a principal. */
+  const principalPage = (height: number, principal: string): FeedPage => ({
+    from: height,
+    through: height,
+    next: height + 1,
+    blocks: [
+      {
+        height,
+        slot: 0,
+        root: '0x',
+        time: 0,
+        records: [
+          {
+            family: '0x0201',
+            name: 'Principal',
+            key: '0x',
+            value: null,
+            keyFields: { principal }
+          }
+        ]
+      }
+    ]
+  });
+  const said = (spy: jest.SpyInstance, text: string) =>
+    spy.mock.calls.filter((it) => String(it[0]).includes(text)).length;
+
+  /**
+   * The world, where a write of Bob's rows throws what `failure` gives for
+   * it (by default a duplicate key until his stray row is gone).
+   */
+  function parkedWorld(failure?: (plan: IdentityPlan) => Error | null) {
+    const w = world();
+    const bobProfile = principalProfileId(w.bob.principalId);
+    const fails =
+      failure ??
+      ((plan: IdentityPlan) =>
+        plan.profile.external_id === bobProfile &&
+        w.db.rowsStates.get(bobProfile) !== 'stray row gone'
+          ? duplicate(plan.profile.normalised_handle)
+          : null);
+    const writes: string[] = [];
+    const apply = w.db.applyIdentityPlan.bind(w.db);
+    jest
+      .spyOn(w.db, 'applyIdentityPlan')
+      .mockImplementation(async (plan, block, now, conn, eventTimeOf) => {
+        writes.push(plan.profile.external_id);
+        const error = fails(plan);
+        if (error) throw error;
+        return apply(plan, block, now, conn, eventTimeOf);
+      });
+    const errors = jest.spyOn(logger, 'error');
+    return {
+      ...w,
+      key: w.bob.principalId.toLowerCase(),
+      bobProfile,
+      errors,
+      writesOf: (profileId: string) =>
+        writes.filter((it) => it === profileId).length,
+      alerts: () => said(errors, '[IDENTITY PARKED]')
+    };
+  }
+
+  it('parks an identity whose write hits a duplicate key, with one alert', async () => {
+    const { mirror, db, bob, key, bobProfile, errors, alerts, now } =
+      parkedWorld();
+    const report = await mirror.run({ budgetMs: 60_000 });
+    const message = "Duplicate entry 'bob' for key 'profiles.PRIMARY'";
+    expect(report.error).toBeUndefined();
+    expect(report.parked).toEqual([`${key}: ${message}`]);
+    expect(report.failed).toEqual([]);
+    expect(report.parkedLeft).toBe(1);
+    expect(db.parkedRows.get(key)).toEqual({
+      principal_id: key,
+      profile_id: bobProfile,
+      error_code: 'ER_DUP_ENTRY',
+      error_message: message,
+      chain_state: chainStateOf(bob),
+      rows_state: `as seeded|${message}`,
+      first_seen_at: now(),
+      last_seen_at: now(),
+      alerted_at: now()
+    });
+    // The parked list holds it, not the retry list.
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(alerts()).toBe(1);
+    expect(said(errors, 'NOT MIRRORED')).toBe(0);
+    // The others are written, its ratings too.
+    expect(db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    expect(db.profiles.has(bobProfile)).toBe(false);
+    expect(db.state?.retry.targets).toEqual([]);
+  });
+
+  it('skips a parked identity on later runs: no write, no second alert', async () => {
+    const { mirror, db, chain, key, bobProfile, writesOf, alerts, tick } =
+      parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const parked = db.parkedRows.get(key);
+    expect(writesOf(bobProfile)).toBe(1);
+    // The feed touches it with nothing changed; then a quiet run.
+    tick(60_000);
+    chain.feed.push(principalPage(101, key));
+    const second = await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    const third = await mirror.run({ budgetMs: 60_000 });
+    for (const report of [second, third]) {
+      expect(report.error).toBeUndefined();
+      expect(report.parked).toEqual([]);
+      expect(report.failed).toEqual([]);
+      expect(report.parkedLeft).toBe(1);
+    }
+    expect(db.state?.next_height).toBe(102);
+    expect(writesOf(bobProfile)).toBe(1);
+    expect(alerts()).toBe(1);
+    expect(db.parkedRows.get(key)).toEqual(parked);
+    expect(db.state?.retry.principals).toEqual([]);
+  });
+
+  it('keeps the list through a full sync, a scan cut short and a restart', async () => {
+    const {
+      mirror,
+      db,
+      gateway,
+      key,
+      bobProfile,
+      writesOf,
+      alerts,
+      now,
+      tick
+    } = parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const parked = db.parkedRows.get(key);
+    expect(parked).toBeDefined();
+    // A person starts a full sync (it starts the retry list again), and its
+    // scan of the identities is cut short part way.
+    startFullSyncByHand(db);
+    tick(60_000);
+    gateway.listIdentities.mockRejectedValueOnce(new Error('connection reset'));
+    const cut = await mirror.run({ budgetMs: 60_000 });
+    expect(cut.error).toBe('connection reset');
+    expect(db.state?.sync_phase).toBe('IDENTITIES');
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(db.parkedRows.get(key)).toEqual(parked);
+    // A restart: a new mirror over the same tables ends the full sync,
+    // which walks past the parked identity without writing or alerting.
+    tick(60_000);
+    const restarted = new IdentityChainMirror(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      now,
+      [],
+      [],
+      async () => undefined
+    );
+    const after = await restarted.run({ budgetMs: 60_000 });
+    expect(after.error).toBeUndefined();
+    expect(db.state?.sync_phase).toBeNull();
+    expect(after.parked).toEqual([]);
+    expect(after.parkedLeft).toBe(1);
+    expect(writesOf(ALICE_PROFILE)).toBe(2);
+    expect(writesOf(bobProfile)).toBe(1);
+    expect(alerts()).toBe(1);
+    expect(db.parkedRows.get(key)).toEqual(parked);
+  });
+
+  it('tries it again when its chain state changes, and takes it off once written', async () => {
+    const { mirror, db, chain, bob, key, bobProfile, writesOf, alerts, tick } =
+      parkedWorld((plan) =>
+        plan.profile.normalised_handle === 'bob' ? duplicate('bob') : null
+      );
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.parkedRows.has(key)).toBe(true);
+    // A new handle on the chain.
+    tick(60_000);
+    chain.identities.set(key, { ...bob, handle: 'bobby' });
+    chain.feed.push(principalPage(101, key));
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(report.parked).toEqual([]);
+    expect(report.failed).toEqual([]);
+    expect(report.parkedLeft).toBe(0);
+    expect(db.parkedRows.size).toBe(0);
+    expect(db.profiles.get(bobProfile)?.handle).toBe('bobby');
+    expect(alerts()).toBe(1);
+  });
+
+  it('tries it again in the retry batch when the rows its write met change', async () => {
+    const { mirror, db, key, bobProfile, writesOf, alerts, tick } =
+      parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(1);
+    // The stray row is deleted; no feed record touches the identity.
+    db.rowsStates.set(bobProfile, 'stray row gone');
+    tick(60_000);
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(report.parkedLeft).toBe(0);
+    expect(db.parkedRows.has(key)).toBe(false);
+    expect(db.profiles.get(bobProfile)?.handle).toBe('bob');
+    expect(alerts()).toBe(1);
+  });
+
+  it('keeps it parked without a second alert when a try after a change hits a duplicate key again', async () => {
+    const {
+      mirror,
+      db,
+      chain,
+      bob,
+      key,
+      bobProfile,
+      writesOf,
+      alerts,
+      tick,
+      now
+    } = parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const first = db.parkedRows.get(key)!;
+    tick(60_000);
+    const moved = { ...bob, handle: 'bobby' };
+    chain.identities.set(key, moved);
+    chain.feed.push(principalPage(101, key));
+    const warns = jest.spyOn(logger, 'warn');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    const message = "Duplicate entry 'bobby' for key 'profiles.PRIMARY'";
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(report.parked).toEqual([`${key}: ${message}`]);
+    expect(report.failed).toEqual([]);
+    expect(alerts()).toBe(1);
+    expect(said(warns, '[PARKED IDENTITY STILL HITS A DUPLICATE KEY]')).toBe(1);
+    expect(db.parkedRows.get(key)).toEqual({
+      ...first,
+      error_message: message,
+      chain_state: chainStateOf(moved),
+      rows_state: `as seeded|${message}`,
+      last_seen_at: now()
+    });
+    expect(first.first_seen_at).toBeLessThan(now());
+    // Nothing changed since: skipped again.
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(2);
+  });
+
+  it('takes a merged identity off the list', async () => {
+    const { mirror, db, chain, bob, alice, key, tick } = parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    chain.identities.set(key, {
+      ...bob,
+      status: 'merged',
+      mergedInto: alice.principalId,
+      wallets: []
+    });
+    chain.feed.push(principalPage(101, key));
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.skippedInactive).toContain(bob.principalId);
+    expect(report.parkedLeft).toBe(0);
+    expect(db.parkedRows.size).toBe(0);
+  });
+
+  it('parks no other error: it fails every run and stays on the retry list', async () => {
+    const { mirror, db, key, bobProfile, errors, writesOf, alerts, tick } =
+      parkedWorld((plan) =>
+        plan.profile.external_id === principalProfileId(PID(2))
+          ? lockTimeout()
+          : null
+      );
+    const first = await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    const second = await mirror.run({ budgetMs: 60_000 });
+    for (const report of [first, second]) {
+      expect(report.failed).toEqual([`${key}: Lock wait timeout exceeded`]);
+      expect(report.parked).toEqual([]);
+      expect(report.parkedLeft).toBe(0);
+    }
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(db.parkedRows.size).toBe(0);
+    expect(db.state?.retry.principals).toEqual([key]);
+    expect(said(errors, `[${key} NOT MIRRORED]`)).toBe(2);
+    expect(alerts()).toBe(0);
+  });
+
+  it('reports another error on a parked identity tried after a change, keeps it to retry, then writes it', async () => {
+    let failure: 'duplicate' | 'timeout' | 'none' = 'duplicate';
+    const { mirror, db, chain, bob, key, bobProfile, writesOf, alerts, tick } =
+      parkedWorld((plan) => {
+        if (plan.profile.external_id !== principalProfileId(PID(2))) {
+          return null;
+        }
+        if (failure === 'duplicate') return duplicate('bob');
+        return failure === 'timeout' ? lockTimeout() : null;
+      });
+    await mirror.run({ budgetMs: 60_000 });
+    const parked = db.parkedRows.get(key);
+    tick(60_000);
+    chain.identities.set(key, { ...bob, handle: 'bobby' });
+    chain.feed.push(principalPage(101, key));
+    failure = 'timeout';
+    const failed = await mirror.run({ budgetMs: 60_000 });
+    expect(failed.failed).toEqual([`${key}: Lock wait timeout exceeded`]);
+    expect(failed.parked).toEqual([]);
+    expect(db.state?.retry.principals).toEqual([key]);
+    // Still parked as it was: its chain state is still new to the entry.
+    expect(db.parkedRows.get(key)).toEqual(parked);
+    // The next run tries it from the retry list and writes it.
+    failure = 'none';
+    tick(60_000);
+    const written = await mirror.run({ budgetMs: 60_000 });
+    expect(written.failed).toEqual([]);
+    expect(writesOf(bobProfile)).toBe(3);
+    expect(db.parkedRows.size).toBe(0);
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(db.profiles.get(bobProfile)?.handle).toBe('bobby');
+    expect(alerts()).toBe(1);
+  });
+
+  it('tries a parked identity again a day after it last failed, with no change seen', async () => {
+    const { mirror, db, key, bobProfile, writesOf, alerts, tick, now } =
+      parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const first = db.parkedRows.get(key)!;
+    // Just under a day: still skipped.
+    tick(DAY - 60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(1);
+    // A day on: tried in the retry batch, and kept parked with a warning.
+    tick(60_000);
+    const warns = jest.spyOn(logger, 'warn');
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(report.parked).toEqual([`${key}: ${first.error_message}`]);
+    expect(said(warns, '[PARKED IDENTITY STILL HITS A DUPLICATE KEY]')).toBe(1);
+    expect(alerts()).toBe(1);
+    expect(db.parkedRows.get(key)).toEqual(
+      expect.objectContaining({
+        first_seen_at: first.first_seen_at,
+        last_seen_at: now()
+      })
+    );
+    // The next day's try is a day after this one.
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(2);
+  });
+
+  it('logs one error a day naming the parked identities while any is parked', async () => {
+    const { mirror, db, key, errors, tick, now } = parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    const daily = () => said(errors, '[IDENTITIES STILL PARKED]');
+    expect(daily()).toBe(0);
+    tick(DAY - 60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(daily()).toBe(0);
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(daily()).toBe(1);
+    const line = errors.mock.calls
+      .map((it) => String(it[0]))
+      .find((it) => it.includes('[IDENTITIES STILL PARKED]'));
+    expect(line).toContain(`[1] [${key}]`);
+    expect(db.parkedRows.get(key)?.alerted_at).toBe(now());
+    // Once a day only.
+    tick(60_000);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(daily()).toBe(1);
+    tick(DAY);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(daily()).toBe(2);
+  });
+
+  it('names a parked identity in the next run when its first alert was cut short', async () => {
+    const { mirror, db, bob, key, bobProfile, errors, writesOf, now } =
+      parkedWorld();
+    // As if a run stopped after storing the entry and before its alert.
+    const message = "Duplicate entry 'bob' for key 'profiles.PRIMARY'";
+    db.parkedRows.set(key, {
+      principal_id: key,
+      profile_id: bobProfile,
+      error_code: 'ER_DUP_ENTRY',
+      error_message: message,
+      chain_state: chainStateOf(bob),
+      rows_state: `as seeded|${message}`,
+      first_seen_at: now(),
+      last_seen_at: now(),
+      alerted_at: null
+    });
+    await mirror.run({ budgetMs: 60_000 });
+    expect(writesOf(bobProfile)).toBe(0);
+    expect(said(errors, '[IDENTITIES STILL PARKED]')).toBe(1);
+    expect(db.parkedRows.get(key)?.alerted_at).toBe(now());
+  });
+
+  it('alerts again when a parked identity tried after a change hits another key', async () => {
+    let onIdentities = false;
+    const { mirror, db, chain, bob, key, errors, alerts, tick, now } =
+      parkedWorld((plan) => {
+        if (plan.profile.external_id !== principalProfileId(PID(2))) {
+          return null;
+        }
+        return onIdentities
+          ? duplicate(W(3), 'identities.IDX_primary_address')
+          : duplicate('bob');
+      });
+    await mirror.run({ budgetMs: 60_000 });
+    tick(60_000);
+    chain.identities.set(key, { ...bob, handle: 'bobby' });
+    chain.feed.push(principalPage(101, key));
+    onIdentities = true;
+    await mirror.run({ budgetMs: 60_000 });
+    expect(alerts()).toBe(1);
+    expect(said(errors, '[PARKED IDENTITY HITS ANOTHER DUPLICATE KEY]')).toBe(
+      1
+    );
+    expect(db.parkedRows.get(key)).toEqual(
+      expect.objectContaining({
+        error_message: `Duplicate entry '${W(3)}' for key 'identities.IDX_primary_address'`,
+        alerted_at: now()
+      })
+    );
+  });
+
+  it('takes an identity with too many wallets for a key off the list', async () => {
+    const { mirror, db, chain, bob, key, tick } = parkedWorld();
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.parkedRows.has(key)).toBe(true);
+    tick(60_000);
+    // Two wallets don't fit a key this narrow.
+    db.keyWidth = 60;
+    chain.identities.set(key, { ...bob, wallets: [C, W(4)] });
+    chain.feed.push(principalPage(101, key));
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.skippedTooManyWallets).toContain(bob.principalId);
+    expect(report.parkedLeft).toBe(0);
+    expect(db.parkedRows.size).toBe(0);
+  });
+
+  it('sends a duplicate key the old way when the parked list has no table', async () => {
+    const { mirror, db, key, bobProfile, errors, writesOf, alerts, tick } =
+      parkedWorld();
+    // Before the dbMigrations loop has made the table: the read gives an
+    // empty list (the database layer's guard), the write fails.
+    const missing = Object.assign(
+      new Error(
+        "ER_NO_SUCH_TABLE: Table 'test.identity_chain_parked' doesn't exist"
+      ),
+      { code: 'ER_NO_SUCH_TABLE', errno: 1146 }
+    );
+    jest.spyOn(db, 'parkIdentity').mockRejectedValue(missing);
+    const warns = jest.spyOn(logger, 'warn');
+    // The duplicate key's own error, not the table's, is what fails.
+    const cause = duplicate('bob').message;
+    for (let run = 0; run < 2; run++) {
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.error).toBeUndefined();
+      expect(report.failed).toEqual([`${key}: ${cause}`]);
+      expect(report.parked).toEqual([]);
+      expect(report.parkedLeft).toBe(0);
+      tick(60_000);
+    }
+    // Tried every run, kept to retry; the rest goes on.
+    expect(writesOf(bobProfile)).toBe(2);
+    expect(db.state?.retry.principals).toEqual([key]);
+    expect(db.state?.sync_phase).toBeNull();
+    expect(db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    expect(said(errors, `[${key} NOT MIRRORED] ${cause}`)).toBe(2);
+    expect(said(warns, `[IDENTITY NOT PARKED] [${key}]`)).toBe(2);
+    expect(alerts()).toBe(0);
+  });
+
+  it('throws any other error storing a parked identity as it is', async () => {
+    const { mirror, db, key, alerts } = parkedWorld();
+    jest.spyOn(db, 'parkIdentity').mockRejectedValue(lockTimeout());
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.failed).toEqual([`${key}: Lock wait timeout exceeded`]);
+    expect(report.parked).toEqual([]);
+    expect(db.state?.retry.principals).toEqual([key]);
+    expect(alerts()).toBe(0);
+  });
+
+  it('lets the rows of identities stand with one parked, but not with one to retry', async () => {
+    const parked = parkedWorld();
+    await parked.mirror.run({ budgetMs: 60_000 });
+    expect(parked.db.parkedRows.size).toBe(1);
+    expect(identityRowsReached(parked.db.state, 100)).toBe(true);
+    const failing = parkedWorld((plan) =>
+      plan.profile.external_id === principalProfileId(PID(2))
+        ? lockTimeout()
+        : null
+    );
+    await failing.mirror.run({ budgetMs: 60_000 });
+    expect(failing.db.state?.retry.principals).toEqual([failing.key]);
+    expect(identityRowsReached(failing.db.state, 100)).toBe(false);
+  });
+
+  it("reads an identity's chain state from its handle, status, merge, wallets and primary", () => {
+    const base = chainIdentity(PID(9), [A, B], { handle: 'x' });
+    const state = chainStateOf(base);
+    for (const same of [
+      { ...base, rep: { total: '9', raters: 3 } },
+      { ...base, wallets: [B, A] },
+      {
+        ...base,
+        profile: { docCid: 'bafy', version: 2, updatedHeight: 7 }
+      }
+    ]) {
+      expect(chainStateOf(same)).toBe(state);
+    }
+    for (const other of [
+      { ...base, handle: 'y' },
+      { ...base, handle: null },
+      { ...base, wallets: [A] },
+      { ...base, wallets: [A, B, C] },
+      { ...base, mergedInto: PID(1) },
+      { ...base, status: 'closing' },
+      { ...base, primary: B }
+    ]) {
+      expect(chainStateOf(other)).not.toBe(state);
+    }
   });
 });

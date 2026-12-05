@@ -89,6 +89,8 @@ export const IDENTITY_CHAIN_REGROUPS_TABLE = 'identity_chain_regroups';
 /** Identities whose founder no history could tell yet, and since when. */
 export const IDENTITY_CHAIN_FOUNDER_WAITS_TABLE =
   'identity_chain_founder_waits';
+/** Identities whose write hit a duplicate key, skipped until they change. */
+export const IDENTITY_CHAIN_PARKED_TABLE = 'identity_chain_parked';
 export const TEAM_TABLE = 'team';
 export const DISTRIBUTION_TABLE = 'distribution';
 export const DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE =

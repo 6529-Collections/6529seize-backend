@@ -396,6 +396,7 @@ export {
   IdentityChainFirstBindingEntity,
   IdentityChainFounderWaitEntity,
   IdentityChainMirrorStateEntity,
+  IdentityChainParkedEntity,
   IdentityChainPrincipalEntity,
   IdentityChainPlaceholderEntity,
   IdentityChainRatingCategoryEntity,
