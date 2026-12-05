@@ -40,8 +40,8 @@ not derive historical releases from a calendar. The upcoming-list starting id
 deliberately uses `getMaxMemeId(true)` (completed cards), while the cutoff uses the
 latest ingested card, so today's ingested card remains visible and closed.
 
-This status handling does not change the daily list-generation job or rebuild
-finalized subscription lists. Subscription selection and allocation remain
+The cutoff and status handling above does not rebuild finalized subscription
+lists. Subscription selection and allocation remain
 separate: a selected card can have no assigned phase. The frontend displays
 `No subscription allocation` only for a subscribed first upcoming card after
 normalized distribution is published and successful lookups establish that no
@@ -51,3 +51,32 @@ Response shapes are unchanged. The frontend help corpus documents these states.
 Deploy `api` and `subscriptionsTopUpLoop` (which bundles the shared mode updater)
 before the companion frontend change. No entity synchronization or migration is
 required.
+
+## Season rollover eligibility
+
+The first three cards of a season use the preceding season's complete set
+count. Card 4 onward uses complete sets of the current season's released cards.
+An account without a qualifying set has a minimum eligibility of one. The
+profile's eligibility and funding forecast use the next drop as their estimate.
+Finalization applies eligibility and available balance to the saved request.
+A lower estimate or allocation leaves a manually saved quantity intact.
+
+Both daily list paths use the same season selection. For card 4, the job reads
+the indexed holdings of all three opening cards directly since the cached
+season set totals may still reflect the first two. The job waits for mint
+transactions for all three cards, an ownership checkpoint through the latest
+of those transactions, and completion of any pending ownership replay for
+those mint recipients. The owner loop advances that checkpoint after saving
+the consolidated per-card holdings.
+
+If the season or owner index is behind, the job fails before publishing and
+the existing daily subscription priority alert reports which index is behind
+when alerts are configured. After indexing catches up, retry the daily job
+and verify the generated list before distribution.
+
+Roll out `ownersBalancesLoop`, `subscriptionsTopUpLoop`, `api`, and then the
+`subscriptionsDaily` stack (including coverage reconciliation) before the
+season's first list. To roll back, restore the previous releases as a group.
+If an affected list has already been published, verify its quantities before
+distribution. Eligibility forecasts refresh through the normal cache and
+coverage reconciliation paths.
