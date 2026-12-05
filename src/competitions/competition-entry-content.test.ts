@@ -183,6 +183,33 @@ describe('Native entry content invariants', () => {
     );
   });
 
+  it('binds an edit permit to exactly the submission drop it replaces', () => {
+    const connection = {} as ConnectionWrapper<unknown>;
+    const permit = nativeEntryContentPermit({
+      competitionId: 'competition',
+      waveId: model.wave_id,
+      authorId: 'author',
+      dropId: 'submission',
+      connection
+    });
+    expect(
+      isNativeEntryContentPermit(
+        permit,
+        { ...model, drop_id: 'submission' },
+        connection
+      )
+    ).toBe(true);
+    for (const dropId of [null, 'other-submission']) {
+      expect(
+        isNativeEntryContentPermit(
+          permit,
+          { ...model, drop_id: dropId },
+          connection
+        )
+      ).toBe(false);
+    }
+  });
+
   it('enforces required metadata and media on dedicated submission content', () => {
     const required = {
       ...competition,
