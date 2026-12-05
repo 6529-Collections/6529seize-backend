@@ -178,8 +178,13 @@ env:
   ARTWORK_DOCUMENTATION_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_ENABLED_STAGING }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING }}
-  API_GATEWAY_WS_ENDPOINT_PROD: https://ws.6529.io
-  API_GATEWAY_WS_ENDPOINT_STAGING: https://ws.staging.6529.io
+  # @connections calls are SigV4-signed for this host, so it must reach API
+  # Gateway directly. The public ws.* hostname is moving behind CloudFront
+  # (hybrid post-quantum TLS), which forwards a different Host header.
+  # Lambdas that load the regional prod/lambdas secret take the secret's value
+  # instead; keep its API_GATEWAY_WS_ENDPOINT key equal to these.
+  API_GATEWAY_WS_ENDPOINT_PROD: https://u1q6hgewpe.execute-api.us-east-1.amazonaws.com/production
+  API_GATEWAY_WS_ENDPOINT_STAGING: https://qlpafsl00m.execute-api.eu-west-1.amazonaws.com/staging
 
 run-name: Deploy \${{ github.event.inputs.service }} to \${{ github.event.inputs.environment }}
 
