@@ -1,4 +1,6 @@
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
+import { dbAuthPlugins } from '@/db-iam-auth';
+import { mysqljsTypeCast } from '@/db/mysql-driver-compat';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 
 export interface AdminTarget {
@@ -123,7 +125,16 @@ async function openConnection(
     supportBigNumbers: true,
     bigNumberStrings: true,
     dateStrings: true,
-    connectTimeout: 5000
+    connectTimeout: 5000,
+    // On mysql2, values as mysqljs gave them for these options (JSON as
+    // text, for one), and a password login as mysqljs made it.
+    typeCast: mysqljsTypeCast({
+      supportBigNumbers: true,
+      bigNumberStrings: true,
+      dateStrings: true,
+      timezone: 'Z'
+    }),
+    authPlugins: dbAuthPlugins(null)
   });
   try {
     await new Promise<void>((resolve, reject) =>

@@ -61,7 +61,7 @@ import {
   pickAddressIdentityId
 } from '@/identities/address-identity-id';
 
-const mysql = require('mysql');
+const mysql = require('mysql2');
 
 /** Addresses per statement when giving address-only identities. */
 const ADDRESS_ONLY_CHUNK = 40;
