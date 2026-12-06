@@ -235,7 +235,7 @@ group if the global variable is not writable. Repeat the rebuild for
 
 The purge keeps each DM's shell: the wave, its description drop, its DM
 group and the group's member list, and per-member rows keyed by the wave.
-The owner asked that these go too, with no record of who spoke to whom.
+These go too, so no record of who spoke to whom remains.
 The shell modes also delete the activity log rows that name a DM wave
 (who wrote and who reacted), which the purge did not touch.
 

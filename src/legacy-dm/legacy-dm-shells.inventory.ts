@@ -29,10 +29,9 @@ import {
 import { DM_WAVES_SQL } from './legacy-dm-purge.inventory';
 
 /**
- * Inventory for the second D146 step (owner, 2026-12-04: "they should go away
- * completely, I do not want to even keep a record of who spoke to whom"):
- * deleting what the content purge kept of each unencrypted DM, the
- * conversation shell. That is the wave (named after its members), its
+ * Inventory for the second D146 step: deleting what the content purge kept
+ * of each unencrypted DM, the conversation shell, so no record of who spoke
+ * to whom remains. That is the wave (named after its members), its
  * description drop, its DM group and the group's member list, every
  * per-member row keyed by the wave or the group, and the activity log rows
  * that name a DM wave (who wrote and who reacted, and the reaction).
@@ -245,9 +244,9 @@ export const LEGACY_DM_SHELL_KEPT: Readonly<Record<string, string>> = {
     'Headers keyed by a hash of group ids, no viewer id; the DM group is removed from each set (its member row), the header stays and ages out unused after 14 days',
   profile_group_changes: 'A profile id and a time, no group or wave',
   [AD_DROP_LINKS]:
-    "An author's own import of their drop into artwork documentation (with ad_sources); counted, kept pending the owner's call",
+    "An author's own import of their drop into artwork documentation (with ad_sources); counted, kept for now; a later decision may remove them",
   [AD_SOURCES]:
-    "The imported copies those links point at: the author's own, kept with them pending the owner's call",
+    "The imported copies those links point at: the author's own, kept with them for now; a later decision may remove them",
   'redis wave caches':
     'Version stamps and short-TTL (<= 15 min) aggregates keyed by wave id; no names or members'
 };
