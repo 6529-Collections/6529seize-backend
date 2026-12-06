@@ -188,8 +188,10 @@ function heldWaveIdsFromEnv(): string[] {
  * The shell deletion's journal: a page's wave and group ids before its
  * groups go (`begin`), and an `end` once its last sweep ran. Pages begun and
  * not ended are swept again first on the next run, and ended then. A torn
- * last line (a crash mid-write) is ignored. Delete the file once the run is
- * verified: it lists DM wave and group ids.
+ * line (a crash mid-write) is skipped wherever it sits: a torn `begin` means
+ * the run stopped before that page's groups went, and a torn `end` only
+ * sweeps the page again. Delete the file once the run is verified: it lists
+ * DM wave and group ids.
  */
 function fileJournal(path: string): LegacyDmShellJournal {
   const text = (() => {
@@ -204,13 +206,12 @@ function fileJournal(path: string): LegacyDmShellJournal {
   let torn = text.length > 0 && !text.endsWith('\n');
   const open = new Map<string, { waveIds: string[]; groupIds: string[] }>();
   const everyGroup = new Set<string>();
-  lines.forEach((line, index) => {
+  lines.forEach((line) => {
     let entry: { id: string; waveIds?: string[]; groupIds?: string[] };
     try {
       entry = JSON.parse(line);
-    } catch (error) {
-      if (index === lines.length - 1) return;
-      throw error;
+    } catch {
+      return;
     }
     for (const id of entry.groupIds ?? []) everyGroup.add(id);
     if (entry.waveIds) {

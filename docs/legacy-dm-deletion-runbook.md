@@ -260,9 +260,13 @@ $RUN shells-execute ~/legacy-dm/prod-shells-media.jsonl \
   before the rows go; delete it with `media-execute` afterwards (§3.5).
 - `prod-shells-media.jsonl.journal` records each page's wave and group ids before
   its groups go. A run that stops is safe to rerun: it sweeps the pages
-  begun and not ended first. Keep the journal until the run is verified,
-  then delete it: it lists DM wave and group ids.
+  begun and not ended first. It is written without fsync: after a machine
+  crash (not just the process), check the plan before trusting it.
+- About 2 minutes after the run ends (past the 60 s eligibility cache),
+  run `shells-execute` once more: it finds no groups, and removes any
+  viewer-set row a stale cache wrote back for a deleted DM group.
 - Verify with `shells-plan`: DM waves and groups 0, every row count 0.
+  Then delete the journal: it lists DM wave and group ids.
 - Only then take the fresh snapshot and delete the post-purge snapshot
   (§4.3): a snapshot taken earlier would still hold the shells and the
   activity log rows.
