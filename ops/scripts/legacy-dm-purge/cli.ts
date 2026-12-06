@@ -8,6 +8,12 @@
  *   execute MANIFEST.jsonl CONFIRM        delete rows; append media to MANIFEST
  *   media-plan MANIFEST.jsonl OUT.json    list S3 versions that would go
  *   media-execute MANIFEST.jsonl OUT.json CONFIRM
+ *   shells-plan OUT.json                  read-only counts for the shell deletion
+ *   shells-execute MANIFEST.jsonl CONFIRM delete the DM shells (waves, groups,
+ *                                         member lists); append orphan-upload media
+ *
+ * The shell modes read LEGACY_DM_ORPHAN_UPLOADS_FILE (one drop_media_uploads
+ * id per line, optional) and LEGACY_DM_SHELLS_MAX_GROUPS (rehearsal limit).
  *
  * CONFIRM is `<environment>:<database>:<cutoff ISO>:<mode>`.
  */
@@ -40,13 +46,24 @@ import {
   type LegacyDmSql
 } from '../../../src/legacy-dm/legacy-dm-purge';
 import {
+  executeLegacyDmShells,
+  planLegacyDmShells
+} from '../../../src/legacy-dm/legacy-dm-shells';
+import {
   legacyDmDeletionCutoffIso,
   legacyDmDeletionCutoffMillis
 } from '../../../src/legacy-dm/legacy-dm-retention';
 import { getRedisClient, initRedis } from '../../../src/redis';
 import { bumpWaveUnreadCacheVersionOrThrow } from '../../../src/api-serverless/src/waves/wave-unread-cache';
 
-const MODES = ['plan', 'execute', 'media-plan', 'media-execute'] as const;
+const MODES = [
+  'plan',
+  'execute',
+  'media-plan',
+  'media-execute',
+  'shells-plan',
+  'shells-execute'
+] as const;
 type Mode = (typeof MODES)[number];
 
 function requireEnv(name: string): string {
@@ -145,6 +162,20 @@ function s3Store(client: S3Client): LegacyDmObjectStore {
   };
 }
 
+/** drop_media_uploads ids, one per line, from LEGACY_DM_ORPHAN_UPLOADS_FILE. */
+function orphanUploadIds(): string[] {
+  const path = process.env.LEGACY_DM_ORPHAN_UPLOADS_FILE?.trim();
+  if (!path) return [];
+  return Array.from(
+    new Set(
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 function readManifest(path: string): LegacyDmMediaEntry[] {
   return readFileSync(path, 'utf8')
     .split('\n')
@@ -212,15 +243,21 @@ async function main() {
     (environment !== 'staging' && environment !== 'prod')
   ) {
     throw new Error(
-      'Set LEGACY_DM_ENVIRONMENT=staging|prod and run plan OUT | execute MANIFEST CONFIRM | media-plan MANIFEST OUT | media-execute MANIFEST OUT CONFIRM'
+      'Set LEGACY_DM_ENVIRONMENT=staging|prod and run plan OUT | execute MANIFEST CONFIRM | media-plan MANIFEST OUT | media-execute MANIFEST OUT CONFIRM | shells-plan OUT | shells-execute MANIFEST CONFIRM'
     );
   }
   const database = requireEnv('LEGACY_DM_DB_DATABASE');
   const cutoffIso = legacyDmDeletionCutoffIso();
   const confirmation =
-    mode === 'execute' ? secondArg : mode === 'media-execute' ? thirdArg : null;
+    mode === 'execute' || mode === 'shells-execute'
+      ? secondArg
+      : mode === 'media-execute'
+        ? thirdArg
+        : null;
   if (
-    (mode === 'execute' || mode === 'media-execute') &&
+    (mode === 'execute' ||
+      mode === 'media-execute' ||
+      mode === 'shells-execute') &&
     confirmation !== `${environment}:${database}:${cutoffIso}:${mode}`
   ) {
     throw new Error(
@@ -279,6 +316,58 @@ async function main() {
       } finally {
         await runner.rollbackTransaction();
       }
+      return;
+    }
+    if (mode === 'shells-plan') {
+      await runner.query('set session max_execution_time=600000');
+      await runner.query('set session transaction read only');
+      await runner.startTransaction();
+      try {
+        const plan = await planLegacyDmShells(
+          sqlFor(runner),
+          orphanUploadIds()
+        );
+        writeFileSync(
+          firstPath,
+          JSON.stringify(
+            {
+              environment,
+              database,
+              cutoff: cutoffIso,
+              at: new Date().toISOString(),
+              plan
+            },
+            null,
+            2
+          ),
+          { mode: 0o600 }
+        );
+        log(
+          `shells plan written: ${plan.dmWaves} DM waves, ${plan.dmGroups} DM groups, ${plan.memberRows} member rows, blockers ${JSON.stringify(plan.blockers)}`
+        );
+      } finally {
+        await runner.rollbackTransaction();
+      }
+      return;
+    }
+    if (mode === 'shells-execute') {
+      const result = await executeLegacyDmShells(dbFor(runner), {
+        nowMillis: Date.now(),
+        cutoffMillis: legacyDmDeletionCutoffMillis(),
+        orphanUploadIds: orphanUploadIds(),
+        maxGroups: process.env.LEGACY_DM_SHELLS_MAX_GROUPS
+          ? Number(process.env.LEGACY_DM_SHELLS_MAX_GROUPS)
+          : undefined,
+        // Write-ahead: upload keys reach the manifest before their rows go.
+        onMedia: (entries) =>
+          appendFileSync(
+            firstPath,
+            entries.map((e) => JSON.stringify(e)).join('\n') + '\n',
+            { mode: 0o600 }
+          ),
+        log
+      });
+      log(`rows: ${JSON.stringify(result.rows)}`);
       return;
     }
     if (mode === 'execute') {
