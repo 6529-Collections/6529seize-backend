@@ -57,7 +57,11 @@ const HANDLED_SPECIALLY: Readonly<Record<string, string>> = {
   [tables.VIEWER_GROUP_SET_MEMBERS_TABLE]:
     "The deleted groups' member rows, after the groups go",
   [tables.DROP_MEDIA_UPLOADS_TABLE]:
-    'By wave (purge wave step, media captured) and listed orphans'
+    'By wave (purge wave step, media captured) and listed orphans',
+  [tables.ATTACHMENTS_TABLE]:
+    "A description drop's attachments, deleted once no drop links them (media captured)",
+  [tables.PUSH_NOTIFICATION_CANCELLATIONS_TABLE]:
+    'Receives the ids of the notifications cancelled with the shells (no content)'
 };
 
 /**
@@ -81,7 +85,13 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   [tables.ART_CURATION_TOKEN_WATCHES_TABLE]:
     'Blocker: any watch on a DM wave stops the purge and this deletion',
   [tables.OFFICIAL_WAVES_TABLE]:
-    'Official wave registry; DMs are never official'
+    'Official wave registry; DMs are never official',
+  [tables.DROP_FORGE_FUNDING_TABLE]:
+    'Mint operations receipts (public drops); no DM wave, group or member',
+  [tables.DROP_FORGE_JOBS_TABLE]:
+    'Mint distribution checkpoints (public drops); no DM wave, group or member',
+  [tables.DROP_FORGE_READINESS_TABLE]:
+    'Mint readiness checkpoints (public drops); no DM wave, group or member'
 };
 
 function entityFiles(dir: string): string[] {

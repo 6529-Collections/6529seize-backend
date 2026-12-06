@@ -1,4 +1,7 @@
-import { AD_DROP_LINKS } from '@/artwork-documentation/artwork-documentation.tables';
+import {
+  AD_DROP_LINKS,
+  AD_SOURCES
+} from '@/artwork-documentation/artwork-documentation.tables';
 import {
   ACTIVITY_EVENTS_TABLE,
   COMPETITIONS_TABLE,
@@ -243,6 +246,8 @@ export const LEGACY_DM_SHELL_KEPT: Readonly<Record<string, string>> = {
   profile_group_changes: 'A profile id and a time, no group or wave',
   [AD_DROP_LINKS]:
     "An author's own import of their drop into artwork documentation (with ad_sources); counted, kept pending the owner's call",
+  [AD_SOURCES]:
+    "The imported copies those links point at: the author's own, kept with them pending the owner's call",
   'redis wave caches':
     'Version stamps and short-TTL (<= 15 min) aggregates keyed by wave id; no names or members'
 };
