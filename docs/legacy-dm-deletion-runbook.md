@@ -239,10 +239,10 @@ The owner asked that these go too, with no record of who spoke to whom.
 The shell modes also delete the activity log rows that name a DM wave
 (who wrote and who reacted), which the purge did not touch.
 
-```sh
-LEGACY_DM_HELD_WAVES=none \
-LEGACY_DM_ORPHAN_UPLOADS_FILE=$PRIVATE/orphan-upload-ids.txt \
-  npx tsx ops/scripts/legacy-dm-purge/cli.ts shells-plan $PRIVATE/shells-plan.json
+```bash
+# LEGACY_DM_HELD_WAVES as in §3.3 (held DM wave ids, or none);
+# LEGACY_DM_ORPHAN_UPLOADS_FILE: optional, one upload id per line.
+$RUN shells-plan ~/legacy-dm/prod-shells-plan.json
 ```
 
 Every blocker in the plan must be 0, and `unknownHeldWaves` must be 0.
@@ -251,11 +251,9 @@ never touches them and fails only if it adds to them. Rehearse on a
 point-in-time copy first (`LEGACY_DM_SHELLS_MAX_GROUPS` limits a run).
 Then:
 
-```sh
-LEGACY_DM_HELD_WAVES=none \
-LEGACY_DM_ORPHAN_UPLOADS_FILE=$PRIVATE/orphan-upload-ids.txt \
-  npx tsx ops/scripts/legacy-dm-purge/cli.ts shells-execute \
-  $PRIVATE/shells-media.jsonl "<environment>:<database>:<cutoff>:shells-execute"
+```bash
+$RUN shells-execute ~/legacy-dm/prod-shells-media.jsonl \
+  "<environment>:<database>:<cutoff>:shells-execute"
 ```
 
 - The media of anything it deletes is appended to `prod-shells-media.jsonl`
