@@ -231,6 +231,44 @@ group if the global variable is not writable. Repeat the rebuild for
 `content_moderation_items`, `content_moderation_reports` and
 `identity_notifications` if their size allows.
 
+### 3.8 The conversation shells (after §3.4 passes)
+
+The purge keeps each DM's shell: the wave, its description drop, its DM
+group and the group's member list, and per-member rows keyed by the wave.
+The owner asked that these go too, with no record of who spoke to whom.
+The shell modes also delete the activity log rows that name a DM wave
+(who wrote and who reacted), which the purge did not touch.
+
+```sh
+LEGACY_DM_HELD_WAVES=none \
+LEGACY_DM_ORPHAN_UPLOADS_FILE=$PRIVATE/orphan-upload-ids.txt \
+  npx tsx ops/scripts/legacy-dm-purge/cli.ts shells-plan $PRIVATE/shells-plan.json
+```
+
+Every blocker in the plan must be 0, and `unknownHeldWaves` must be 0.
+`strandedDmWaves` counts DM waves already missing their group; the run
+never touches them and fails only if it adds to them. Rehearse on a
+point-in-time copy first (`LEGACY_DM_SHELLS_MAX_GROUPS` limits a run).
+Then:
+
+```sh
+LEGACY_DM_HELD_WAVES=none \
+LEGACY_DM_ORPHAN_UPLOADS_FILE=$PRIVATE/orphan-upload-ids.txt \
+  npx tsx ops/scripts/legacy-dm-purge/cli.ts shells-execute \
+  $PRIVATE/shells-media.jsonl "<environment>:<database>:<cutoff>:shells-execute"
+```
+
+- The media of anything it deletes is appended to `prod-shells-media.jsonl`
+  before the rows go; delete it with `media-execute` afterwards (§3.5).
+- `prod-shells-media.jsonl.journal` records each page's wave and group ids before
+  its groups go. A run that stops is safe to rerun: it sweeps the pages
+  begun and not ended first. Keep the journal until the run is verified,
+  then delete it: it lists DM wave and group ids.
+- Verify with `shells-plan`: DM waves and groups 0, every row count 0.
+- Only then take the fresh snapshot and delete the post-purge snapshot
+  (§4.3): a snapshot taken earlier would still hold the shells and the
+  activity log rows.
+
 ## 4. Backups
 
 Record each value privately before changing it.
