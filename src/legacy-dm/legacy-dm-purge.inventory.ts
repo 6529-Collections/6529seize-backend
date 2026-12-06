@@ -125,12 +125,52 @@ export interface LegacyDmDropStep {
 }
 
 const MODERATION_ITEM_FOR_DROPS = `subject_type = 'DROP' and (subject_id in (?) or published_subject_id in (?))`;
+const MODERATION_ITEM_FOR_WAVE = `subject_type = 'DROP' and json_unquote(json_extract(scope, '$.wave_id')) = ?`;
+
+/** The evaluations of exactly the items an items predicate selects. */
+export const moderationEvaluationsOf = (itemsWhere: string) =>
+  `item_id in (select id from ${CONTENT_MODERATION_ITEMS_TABLE} where ${itemsWhere})`;
+
+/**
+ * Tables `execute` deletes by primary key (its columns, in key order). It
+ * reads the keys under the step's predicate, or `drop_id in (?)`, with a
+ * plain select, then deletes by key. The predicates still define which rows
+ * go, and the plan counts by them.
+ *
+ * Each of these predicates reads far more rows than it matches, so a delete
+ * under it would lock every row it reads in its write transaction. Live
+ * writes to the table would then wait on the purge or deadlock with it.
+ * The note on each entry gives what the production plan (2026-12) read.
+ */
+export const LEGACY_DM_DELETE_BY_KEY: Readonly<
+  Record<string, readonly string[]>
+> = {
+  // An OR across subject_id and published_subject_id, or the scope's JSON
+  // wave id, uses only the subject_type prefix of
+  // moderation_items_published_idx: every DROP item. Publishing a drop
+  // updates items, and deadlocked with the purge.
+  [CONTENT_MODERATION_ITEMS_TABLE]: ['id'],
+  // Through the items predicate above.
+  [CONTENT_MODERATION_EVALUATIONS_TABLE]: ['id'],
+  // No index on target_drop_id: a full scan.
+  [CONTENT_MODERATION_AUDIT_LOG_TABLE]: ['id'],
+  // Only trigger_drop_id is indexed, so the three-column OR scans.
+  [HELP_BOT_INTERACTIONS_TABLE]: ['id'],
+  // No index on wave_id: the wave step scans every signed event.
+  [DEVICE_SIGNED_EVENTS_TABLE]: ['id'],
+  // No index leads with drop_id: full index scans.
+  [DROP_BOOKMARKS_TABLE]: ['identity_id', 'drop_id'],
+  [DROP_QUICKVOTE_SKIPS_TABLE]: ['identity_id', 'wave_id', 'drop_id'],
+  // No index on wave (the relay step's `wave in (?)`): a full scan. The
+  // drop index's ingest writes rejects.
+  [WAVE_RELAY_REJECTS_TABLE]: ['id']
+};
 
 /** Steps beyond the plain `drop_id` tables, applied to the same batch. */
 export const LEGACY_DM_DROP_STEPS: readonly LegacyDmDropStep[] = [
   {
     table: CONTENT_MODERATION_EVALUATIONS_TABLE,
-    where: `item_id in (select id from ${CONTENT_MODERATION_ITEMS_TABLE} where ${MODERATION_ITEM_FOR_DROPS})`,
+    where: moderationEvaluationsOf(MODERATION_ITEM_FOR_DROPS),
     bindings: 2
   },
   {
@@ -181,12 +221,12 @@ export const NOTIFICATIONS_FOR_DROPS =
 export const LEGACY_DM_WAVE_STEPS: readonly LegacyDmDropStep[] = [
   {
     table: CONTENT_MODERATION_EVALUATIONS_TABLE,
-    where: `item_id in (select id from ${CONTENT_MODERATION_ITEMS_TABLE} where subject_type = 'DROP' and json_unquote(json_extract(scope, '$.wave_id')) = ?)`,
+    where: moderationEvaluationsOf(MODERATION_ITEM_FOR_WAVE),
     bindings: 1
   },
   {
     table: CONTENT_MODERATION_ITEMS_TABLE,
-    where: `subject_type = 'DROP' and json_unquote(json_extract(scope, '$.wave_id')) = ?`,
+    where: MODERATION_ITEM_FOR_WAVE,
     bindings: 1
   },
   { table: DEVICE_SIGNED_EVENTS_TABLE, where: 'wave_id = ?', bindings: 1 },
