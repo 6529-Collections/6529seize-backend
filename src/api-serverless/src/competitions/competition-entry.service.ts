@@ -2,6 +2,7 @@ import { legacyCompetitionEntryId } from '@/competitions/competition-id';
 import { assertDecisionWritable } from '@/waves-freeze/waves-freeze-scope';
 import { randomUUID } from 'node:crypto';
 import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCreateCompetitionEntryRequest';
+import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiCreateDropRequest } from '@/api/generated/models/ApiCreateDropRequest';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiDropGroupMention } from '@/api/generated/models/ApiDropGroupMention';
@@ -57,6 +58,12 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
+import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import {
+  assertCompetitionEntryEditable,
+  competitionEntryEditByProxy,
+  competitionEntryEditWaveMoved
+} from '@/competitions/competition-entry-edit-window';
 import { competitionDeliveryErrorCode } from '@/competitions/competition-delivery-diagnostics';
 import {
   assertCompetitionGroup,
@@ -69,6 +76,7 @@ import { verifyCompetitionSignature } from './competition-signature';
 import { normalizeMainStageTraits } from './main-stage-traits';
 
 type EntryRequest = ApiCreateCompetitionEntryRequest;
+type EntryContentRequest = ApiUpdateCompetitionEntryContentRequest;
 type PreparedEntry = {
   model: CreateOrUpdateDropModel;
   preparation: PrePublicationPreparation;
@@ -194,45 +202,25 @@ export class CompetitionEntryService {
   }> {
     let pendingPushIds: number[] = [];
     let createdDropId: string | null = null;
-    const { competition, record } = await lockNativeCompetition(
+    const { competition, record } = await this.lockOpenCompetition(
       waveId,
       competitionId,
       request.config_version,
       tx
     );
-    await visibleCompetitionWave(waveId, tx);
-    await assertCompetitionGroup(
-      competition.participation.group_id,
-      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
-      tx
-    );
-    assertCompetitionOpen(competition, Date.now(), 'submit');
     const limit = competition.participation.max_entries_per_participant;
     if (
       limit !== null &&
       (await this.entries.countActive(competitionId, actor, tx)) >= limit
     )
       throw new ForbiddenException('Decision entry limit reached');
-    // Both paths start with DropMetadataListSchema. The structured-field
-    // sanitizer repeats its trim and empty checks without changing valid pairs.
-    const model = {
-      ...prepared.model,
-      metadata: normalizeMainStageTraits(
-        prepared.model.metadata,
-        competition.capabilities
-      )
-    };
-    await moderationReviewDb.lockProfile(actor, tx);
-    await prePublicationModerationService.assertPostingAllowed(actor, tx);
-    assertCompetitionEntryContent(competition, model);
-    await assertCompetitionEntryMedia(competition, model);
-    await this.dropWriter.normalizeNativeEntryIdentity(
-      model,
+    const model = await this.checkedEntryModel(
       competition,
-      prepared.identity,
+      prepared,
+      actor,
+      null,
       tx
     );
-    await assertNativeEntryNomination(competition, model, null, tx);
     await verifyCompetitionSignature(
       {
         action: 'ENTRY_CREATE',
@@ -248,22 +236,13 @@ export class CompetitionEntryService {
       Date.now(),
       tx
     );
-    const created = await this.dropWriter.execute(model, false, {
-      ...tx,
-      connection: tx.connection!,
-      prePublication: prepared.preparation,
-      preResolvedIdentityNomination: prepared.identity,
-      nativeEntryContent: nativeEntryContentPermit({
-        competitionId,
-        waveId,
-        authorId: actor,
-        dropId: null,
-        connection: tx.connection!
-      }),
-      // The decision was checked under its lock; the author's profile and
-      // review locks in the drop write can wait past the freeze.
-      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
-    });
+    const created = await this.writeEntryDrop(
+      model,
+      prepared,
+      competition,
+      { waveId, actor, dropId: null },
+      tx
+    );
     const dropId = created.drop_id;
     if (!created.replayed) {
       pendingPushIds = created.pending_push_notification_ids;
@@ -336,13 +315,385 @@ export class CompetitionEntryService {
     return { entry, pendingPushIds, createdDropId };
   }
 
-  private async prepare(
+  /**
+   * The author replaces an active entry's content within 15 minutes of
+   * submitting it (by this server's clock). The decision stays the same.
+   * The edit resets the entry's votes in the same transaction: they count as
+   * never cast, so voters' credit is free again, and the edit revision
+   * records how many votes it reset. Entries of a wave that moved to the
+   * 6529 Network keep their votes on chain and cannot be edited here.
+   */
+  public async update(
     waveId: string,
-    request: EntryRequest,
+    competitionId: string,
+    entryId: string,
+    request: EntryContentRequest,
+    ctx: RequestContext
+  ): Promise<CompetitionEntry> {
+    const actor = competitionActor(ctx);
+    await visibleCompetitionWave(waveId, ctx);
+    const command = {
+      action: 'ENTRY_CONTENT_UPDATE',
+      waveId,
+      competitionId,
+      entryId,
+      request
+    };
+    const saved =
+      await competitionCommandRepository.findSavedCommand<CompetitionEntry>(
+        actor,
+        request.idempotency_key,
+        command,
+        ctx
+      );
+    if (saved) return saved;
+    // Refuse early, before any moderation work; repeated under the lock.
+    const current = await this.findEditableEntry(
+      waveId,
+      competitionId,
+      entryId,
+      actor,
+      ctx
+    );
+    const prepared = await this.prepare(
+      waveId,
+      request,
+      actor,
+      { ...ctx, moderationRequestId: request.idempotency_key },
+      current.drop_id
+    );
+    let updatedDropId: string | null = null;
+    let pendingPushIds: number[] = [];
+    const result = await competitionCommandRepository.command(
+      actor,
+      request.idempotency_key,
+      command,
+      async (tx) => {
+        const updated = await this.updateUnderLock(
+          waveId,
+          competitionId,
+          entryId,
+          request,
+          actor,
+          prepared,
+          tx
+        );
+        updatedDropId = updated.entry.drop_id;
+        pendingPushIds = updated.pendingPushIds;
+        return updated.entry;
+      },
+      ctx
+    );
+    if (updatedDropId)
+      await this.afterUpdate(updatedDropId, pendingPushIds, ctx);
+    return result;
+  }
+
+  private async findEditableEntry(
+    waveId: string,
+    competitionId: string,
+    entryId: string,
     actor: string,
     ctx: RequestContext
+  ): Promise<CompetitionEntry> {
+    // An edit resets other people's votes: only the artist's own session
+    // makes it, never a proxy acting for them.
+    if (ctx.authenticationContext?.isAuthenticatedAsProxy())
+      competitionEntryEditByProxy();
+    const entry = await competitionRepository.findNativeEntry(
+      competitionId,
+      entryId,
+      ctx
+    );
+    if (entry?.wave_id !== waveId)
+      throw new NotFoundException('Decision entry not found');
+    assertCompetitionEntryEditable(entry, actor, Date.now());
+    if (!(await wavesScopeService.waveStays(waveId, ctx)))
+      competitionEntryEditWaveMoved();
+    return entry;
+  }
+
+  private async updateUnderLock(
+    waveId: string,
+    competitionId: string,
+    entryId: string,
+    request: EntryContentRequest,
+    actor: string,
+    prepared: PreparedEntry,
+    tx: RequestContext
+  ): Promise<{ entry: CompetitionEntry; pendingPushIds: number[] }> {
+    const { competition } = await this.lockOpenCompetition(
+      waveId,
+      competitionId,
+      request.config_version,
+      tx
+    );
+    // The decision lock serializes this edit with votes, wins and other
+    // edits of the entry; the window is checked again after the lock wait.
+    const entry = await this.findEditableEntry(
+      waveId,
+      competitionId,
+      entryId,
+      actor,
+      tx
+    );
+    if (prepared.model.drop_id !== entry.drop_id)
+      throw new Error('Prepared entry content does not match the entry');
+    await competitionCommandRepository.lockDrop(entry.drop_id, tx);
+    const drop = await dropsDb.findDropById(entry.drop_id, tx.connection);
+    if (
+      drop?.wave_id !== waveId ||
+      drop.author_id !== actor ||
+      drop.drop_type !== DropType.COMPETITION
+    )
+      throw new BadRequestException('This submission cannot be edited');
+    const model = await this.checkedEntryModel(
+      competition,
+      prepared,
+      actor,
+      entry.id,
+      tx
+    );
+    const signedPayload = { drop: request.drop, drop_id: entry.drop_id };
+    await verifyCompetitionSignature(
+      {
+        action: 'ENTRY_CREATE',
+        wave_id: waveId,
+        competition_id: competitionId,
+        competition_entry_id: entry.id,
+        drop_id: entry.drop_id,
+        config_version: request.config_version,
+        payload: signedPayload
+      },
+      request.signature,
+      // Every edit is a signed event bound to the entry and its drop (D250):
+      // it resets other people's votes, so anyone must be able to verify it.
+      true,
+      Date.now(),
+      tx,
+      'An edit must be signed by the artist'
+    );
+    const written = await this.writeEntryDrop(
+      model,
+      prepared,
+      competition,
+      { waveId, actor, dropId: entry.drop_id },
+      tx
+    );
+    // The drop write's locks can wait past the freeze and past the window:
+    // check both again, with a fresh clock, before the entry's votes and
+    // revision are written (a refusal rolls the drop write back).
+    await assertDecisionWritable(competition, tx);
+    // One moment for the edit: the window check, the revision and the event.
+    const editedAt = Date.now();
+    assertCompetitionEntryEditable(entry, actor, editedAt);
+    // Owner rule: an edit resets the entry's votes (none are refused).
+    const reset = await this.entries.resetEntryVotes(
+      competitionId,
+      entry.id,
+      tx
+    );
+    const updatedDrop = await dropsDb.findDropById(
+      entry.drop_id,
+      tx.connection
+    );
+    if (!updatedDrop) throw new Error('Edited entry drop is missing');
+    const content = await this.entries.loadDropContent(updatedDrop, tx);
+    const revision = await this.entries.saveContent(
+      entry,
+      { ...content, metadata: model.metadata },
+      actor,
+      request.signature
+        ? {
+            ...request.signature,
+            payload: signedPayload,
+            content: request.drop
+          }
+        : undefined,
+      { ...tx, competitionContentObservedAt: editedAt },
+      reset.votes_reset
+    );
+    await nativeCompetitionRuntimeRepository.enqueueEvent(
+      {
+        key: `entry-content:${entry.id}:${revision}`,
+        event_type: 'COMPETITION_ENTRY_UPDATED',
+        occurred_at: editedAt,
+        wave_id: entry.wave_id,
+        competition_id: entry.competition_id,
+        competition_entry_id: entry.id,
+        drop_id: entry.drop_id,
+        data: {
+          content_revision: revision,
+          actor_id: actor,
+          votes_reset: reset.votes_reset,
+          vote_history_sequence: reset.vote_history_sequence,
+          aggregate_history_sequence: reset.aggregate_history_sequence,
+          voter_history_sequence: reset.voter_history_sequence
+        }
+      },
+      tx
+    );
+    await nativeCompetitionRuntimeService.refreshCompetition(
+      competitionId,
+      Date.now(),
+      tx
+    );
+    return {
+      entry:
+        (await competitionRepository.findNativeEntry(
+          competitionId,
+          entry.id,
+          tx
+        )) ?? entry,
+      pendingPushIds: written.replayed
+        ? []
+        : written.pending_push_notification_ids
+    };
+  }
+
+  /** After commit, as afterCreate: pushes for the new content's mentions and the drop socket. */
+  private async afterUpdate(
+    dropId: string,
+    pendingPushIds: number[],
+    ctx: RequestContext
+  ): Promise<void> {
+    await this.deliverAfterCommit(
+      dropId,
+      [this.pushEffect(pendingPushIds), this.chatSocketEffect(dropId, ctx)],
+      'Native entry edit committed; chat notification delivery failed'
+    );
+  }
+
+  /** Locks the decision for an entry write and checks it takes entries now. */
+  private async lockOpenCompetition(
+    waveId: string,
+    competitionId: string,
+    configVersion: number,
+    tx: RequestContext
+  ) {
+    const locked = await lockNativeCompetition(
+      waveId,
+      competitionId,
+      configVersion,
+      tx
+    );
+    await visibleCompetitionWave(waveId, tx);
+    await assertCompetitionGroup(
+      locked.competition.participation.group_id,
+      ProfileProxyActionType.CREATE_DROP_TO_WAVE,
+      tx
+    );
+    assertCompetitionOpen(locked.competition, Date.now(), 'submit');
+    return locked;
+  }
+
+  /**
+   * The entry content as a new entry or an edit writes it, after the same
+   * checks. Both paths start with DropMetadataListSchema. The structured-field
+   * sanitizer repeats its trim and empty checks without changing valid pairs.
+   */
+  private async checkedEntryModel(
+    competition: Competition,
+    prepared: PreparedEntry,
+    actor: string,
+    excludedEntryId: string | null,
+    tx: RequestContext
+  ): Promise<CreateOrUpdateDropModel> {
+    const model = {
+      ...prepared.model,
+      metadata: normalizeMainStageTraits(
+        prepared.model.metadata,
+        competition.capabilities
+      )
+    };
+    await moderationReviewDb.lockProfile(actor, tx);
+    await prePublicationModerationService.assertPostingAllowed(actor, tx);
+    assertCompetitionEntryContent(competition, model);
+    await assertCompetitionEntryMedia(competition, model);
+    await this.dropWriter.normalizeNativeEntryIdentity(
+      model,
+      competition,
+      prepared.identity,
+      tx
+    );
+    await assertNativeEntryNomination(competition, model, excludedEntryId, tx);
+    return model;
+  }
+
+  /** Writes a new entry drop (`dropId` null) or replaces an entry's drop. */
+  private writeEntryDrop(
+    model: CreateOrUpdateDropModel,
+    prepared: PreparedEntry,
+    competition: Competition,
+    target: { waveId: string; actor: string; dropId: string | null },
+    tx: RequestContext
+  ) {
+    return this.dropWriter.execute(model, false, {
+      ...tx,
+      connection: tx.connection!,
+      prePublication: prepared.preparation,
+      preResolvedIdentityNomination: prepared.identity,
+      nativeEntryContent: nativeEntryContentPermit({
+        competitionId: competition.id,
+        waveId: target.waveId,
+        authorId: target.actor,
+        dropId: target.dropId,
+        connection: tx.connection!
+      }),
+      // The decision was checked under its lock; the author's profile and
+      // review locks in the drop write can wait past the freeze.
+      recheckWavesFreeze: () => assertDecisionWritable(competition, tx)
+    });
+  }
+
+  private pushEffect(pendingPushIds: number[]) {
+    return {
+      stage: 'push_handoff',
+      run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
+    };
+  }
+
+  private chatSocketEffect(dropId: string, ctx: RequestContext) {
+    return {
+      stage: 'chat_socket',
+      run: async () =>
+        wsListenersNotifier.notifyAboutDropUpdate(
+          await dropsService.findDropByIdOrThrow({ dropId }, ctx),
+          ctx
+        )
+    };
+  }
+
+  /** Best-effort deliveries after commit: each failure is logged, none throws. */
+  private async deliverAfterCommit(
+    dropId: string,
+    effects: { stage: string; run: () => Promise<unknown> }[],
+    message: string
+  ): Promise<void> {
+    const results = await Promise.allSettled(
+      effects.map((effect) => effect.run())
+    );
+    results.forEach((result, index) => {
+      if (result.status === 'rejected')
+        this.logger.warn(message, {
+          drop_id: dropId,
+          stage: effects[index].stage,
+          error_code: competitionDeliveryErrorCode(result.reason)
+        });
+    });
+  }
+
+  private async prepare(
+    waveId: string,
+    request: EntryRequest | EntryContentRequest,
+    actor: string,
+    ctx: RequestContext,
+    existingDropId: string | null = null
   ): Promise<PreparedEntry> {
-    const model = this.newModel(waveId, request.drop, actor, ctx);
+    const model = {
+      ...this.newModel(waveId, request.drop, actor, ctx),
+      drop_id: existingDropId
+    };
     const identity = await this.dropWriter.preResolveIdentityNomination(model, {
       timer: ctx.timer
     });
@@ -523,38 +874,18 @@ export class CompetitionEntryService {
     pendingPushIds: number[],
     ctx: RequestContext
   ): Promise<void> {
-    const effects = [
-      {
-        stage: 'unread_cache',
-        run: () => invalidateWaveUnreadCacheForWave(waveId)
-      },
-      {
-        stage: 'push_handoff',
-        run: () => sendIdentityPushNotificationsStrict(pendingPushIds)
-      },
-      {
-        stage: 'chat_socket',
-        run: async () =>
-          wsListenersNotifier.notifyAboutDropUpdate(
-            await dropsService.findDropByIdOrThrow({ dropId }, ctx),
-            ctx
-          )
-      }
-    ];
-    const results = await Promise.allSettled(
-      effects.map((effect) => effect.run())
+    await this.deliverAfterCommit(
+      dropId,
+      [
+        {
+          stage: 'unread_cache',
+          run: () => invalidateWaveUnreadCacheForWave(waveId)
+        },
+        this.pushEffect(pendingPushIds),
+        this.chatSocketEffect(dropId, ctx)
+      ],
+      'Native entry committed; shared chat notification delivery failed'
     );
-    results.forEach((result, index) => {
-      if (result.status === 'rejected')
-        this.logger.warn(
-          'Native entry committed; shared chat notification delivery failed',
-          {
-            drop_id: dropId,
-            stage: effects[index].stage,
-            error_code: competitionDeliveryErrorCode(result.reason)
-          }
-        );
-    });
   }
 }
 

@@ -11,19 +11,26 @@ const BATCH_SIZE = 1000;
 type NotificationReference = 'drop' | 'wave';
 export class PushNotificationCancellationsDb extends LazyDbAccessCompatibleService {
   /** Cancels existing rows atomically, locking both drop references in ID order. */
+  /** With `causes`, only notifications of those causes are removed. */
   async cancelAndDelete(
     reference: NotificationReference,
     values: string[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    causes?: readonly string[]
   ): Promise<void> {
     if (!ctx.connection)
       throw new Error('Notification cancellation requires a transaction');
     if (!values.length) return;
     const options = { wrappedConnection: ctx.connection };
-    const predicate =
+    const referencePredicate =
       reference === 'drop'
         ? '(related_drop_id in (:values) or related_drop_2_id in (:values))'
         : 'wave_id in (:values)';
+    if (causes?.length === 0) return;
+    const predicate = causes
+      ? `${referencePredicate} and cause in (:causes)`
+      : referencePredicate;
+    const causeParams = causes ? { causes } : {};
     let afterId = 0;
     // Discover the union without locks, then acquire only primary-key locks in
     // ascending order. ORDER BY alone on a secondary-index scan can lock rows
@@ -31,7 +38,7 @@ export class PushNotificationCancellationsDb extends LazyDbAccessCompatibleServi
     while (true) {
       const candidates = await this.db.execute<{ id: number }>(
         `select id from ${IDENTITY_NOTIFICATIONS_TABLE} where ${predicate} and id > :afterId order by id limit ${BATCH_SIZE}`,
-        { values, afterId },
+        { values, afterId, ...causeParams },
         options
       );
       const lastCandidate = candidates.at(-1);
@@ -40,7 +47,7 @@ export class PushNotificationCancellationsDb extends LazyDbAccessCompatibleServi
       const rows = await this.db.execute<{ id: number }>(
         `select id from ${IDENTITY_NOTIFICATIONS_TABLE} force index (PRIMARY)
          where id in (:ids) and ${predicate} order by id for update`,
-        { ids: candidates.map((row) => row.id), values },
+        { ids: candidates.map((row) => row.id), values, ...causeParams },
         options
       );
       if (!rows.length) continue;
