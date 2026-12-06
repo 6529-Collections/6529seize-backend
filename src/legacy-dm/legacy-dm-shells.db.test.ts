@@ -299,6 +299,9 @@ const seed = (
     table: VIEWER_GROUP_SET_MEMBERS_TABLE,
     rows: [
       { set_hash: 'h'.repeat(64), group_id: groupA.id },
+      { set_hash: 'h'.repeat(64), group_id: groupB.id },
+      { set_hash: 'h'.repeat(64), group_id: groupC.id },
+      { set_hash: 'h'.repeat(64), group_id: groupO.id },
       { set_hash: 'h'.repeat(64), group_id: groupP.id },
       // A group an interrupted run deleted (the journal names it).
       { set_hash: 'h'.repeat(64), group_id: 'gone-group' }
@@ -322,14 +325,23 @@ const count = async (table: string) =>
     (await db.query<{ c: unknown }>(`select count(*) as c from ${table}`))[0].c
   );
 /** An in-memory journal, as the CLI's file journal behaves. */
-const journal = (pending: LegacyDmShellJournalEntry[] = []) => {
+const journal = (
+  pending: LegacyDmShellJournalEntry[] = [],
+  endedGroupIds: string[] = []
+) => {
   const events: string[] = [];
   const open = new Map(pending.map((entry) => [entry.id, entry]));
+  const everyGroup = new Set([
+    ...endedGroupIds,
+    ...pending.flatMap((entry) => entry.groupIds)
+  ]);
   const j: LegacyDmShellJournal = {
     pending: () => Array.from(open.values()),
+    allGroupIds: () => Array.from(everyGroup),
     begin: (page, waveIds, groupIds) => {
       const id = `run:${page}`;
       open.set(id, { id, waveIds: [...waveIds], groupIds: [...groupIds] });
+      for (const groupId of groupIds) everyGroup.add(groupId);
       events.push(`begin ${page} ${waveIds.length} ${groupIds.length}`);
       return id;
     },
@@ -377,7 +389,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(plan.rows[PROFILES_ACTIVITY_LOGS_TABLE]).toBe(2);
     expect(plan.rows[WAVE_READER_METRICS_TABLE]).toBe(1);
     expect(plan.rows[`${WS_CONNECTIONS_TABLE} (DM wave cleared)`]).toBe(1);
-    expect(plan.rows[VIEWER_GROUP_SET_MEMBERS_TABLE]).toBe(1);
+    expect(plan.rows[VIEWER_GROUP_SET_MEMBERS_TABLE]).toBe(4);
     expect(plan.kept[WAVE_RELAY_SUBSCRIPTIONS_TABLE]).toBe(1);
     expect(plan.orphanUploads).toEqual({
       listed: 3,
@@ -389,9 +401,12 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
 
   it('deletes every DM shell and keeps public rows, relay cursors and sockets', async () => {
     const media: LegacyDmMediaEntry[] = [];
-    const { j, events } = journal([
-      { id: 'old', waveIds: ['gone-wave'], groupIds: ['gone-group'] }
-    ]);
+    // An earlier run: one page left begun (its cursor row stays), and one
+    // page ended whose group's viewer-set row was never removed.
+    const { j, events } = journal(
+      [{ id: 'old', waveIds: ['gone-wave'], groupIds: [] }],
+      ['gone-group']
+    );
     const result = await executeLegacyDmShells(db, {
       ...run,
       orphanUploadIds: ['up-orphan'],

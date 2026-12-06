@@ -192,14 +192,18 @@ function heldWaveIdsFromEnv(): string[] {
  * verified: it lists DM wave and group ids.
  */
 function fileJournal(path: string): LegacyDmShellJournal {
-  const lines = (() => {
+  const text = (() => {
     try {
-      return readFileSync(path, 'utf8').split('\n').filter(Boolean);
+      return readFileSync(path, 'utf8');
     } catch {
-      return [];
+      return '';
     }
   })();
+  const lines = text.split('\n').filter(Boolean);
+  // A crash mid-write leaves a last line without its newline.
+  let torn = text.length > 0 && !text.endsWith('\n');
   const open = new Map<string, { waveIds: string[]; groupIds: string[] }>();
+  const everyGroup = new Set<string>();
   lines.forEach((line, index) => {
     let entry: { id: string; waveIds?: string[]; groupIds?: string[] };
     try {
@@ -208,6 +212,7 @@ function fileJournal(path: string): LegacyDmShellJournal {
       if (index === lines.length - 1) return;
       throw error;
     }
+    for (const id of entry.groupIds ?? []) everyGroup.add(id);
     if (entry.waveIds) {
       open.set(entry.id, {
         waveIds: entry.waveIds,
@@ -218,13 +223,19 @@ function fileJournal(path: string): LegacyDmShellJournal {
     }
   });
   const runAt = new Date().toISOString();
-  const write = (entry: object) =>
-    appendFileSync(path, JSON.stringify(entry) + '\n', { mode: 0o600 });
+  const write = (entry: object) => {
+    appendFileSync(path, (torn ? '\n' : '') + JSON.stringify(entry) + '\n', {
+      mode: 0o600
+    });
+    torn = false;
+  };
   return {
     pending: () =>
       Array.from(open.entries()).map(([id, entry]) => ({ id, ...entry })),
+    allGroupIds: () => Array.from(everyGroup),
     begin: (page, waveIds, groupIds) => {
       const id = `${runAt}:${page}`;
+      for (const groupId of groupIds) everyGroup.add(groupId);
       write({ id, waveIds, groupIds });
       return id;
     },

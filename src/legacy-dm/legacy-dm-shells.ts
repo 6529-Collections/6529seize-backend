@@ -105,6 +105,11 @@ export interface LegacyDmShellJournalEntry {
 export interface LegacyDmShellJournal {
   /** Pages begun (by this or an earlier run) and not ended. */
   pending(): LegacyDmShellJournalEntry[];
+  /**
+   * Every group id any page ever recorded, ended or not: the viewer-set pass
+   * removes their rows even when an earlier run stopped before its own pass.
+   */
+  allGroupIds(): string[];
   /** Records a page's waves and groups before its groups go; returns its id. */
   begin(
     page: number,
@@ -932,7 +937,11 @@ export async function executeLegacyDmShells(
   }
 
   // 4. The deleted groups' member rows in viewer sets: one pass.
-  const deletedSet = new Set([...deletedGroupIds, ...journaledGroupIds]);
+  const deletedSet = new Set([
+    ...deletedGroupIds,
+    ...journaledGroupIds,
+    ...(options.journal?.allGroupIds() ?? [])
+  ]);
   const setRows = (
     await db.query<{ set_hash: unknown; group_id: unknown }>(
       `select set_hash, group_id from ${VIEWER_GROUP_SET_MEMBERS_TABLE}
