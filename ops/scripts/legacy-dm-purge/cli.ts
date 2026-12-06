@@ -12,8 +12,10 @@
  *   shells-execute MANIFEST.jsonl CONFIRM delete the DM shells (waves, groups,
  *                                         member lists); append orphan-upload media
  *
- * The shell modes read LEGACY_DM_ORPHAN_UPLOADS_FILE (one drop_media_uploads
- * id per line, optional) and LEGACY_DM_SHELLS_MAX_GROUPS (rehearsal limit).
+ * The shell modes need LEGACY_DM_HELD_WAVES (held wave ids or "none") and
+ * read LEGACY_DM_ORPHAN_UPLOADS_FILE (one drop_media_uploads id per line,
+ * optional) and LEGACY_DM_SHELLS_MAX_GROUPS (rehearsal limit). shells-execute
+ * keeps a journal at MANIFEST.jsonl.journal: keep it until the run is done.
  *
  * CONFIRM is `<environment>:<database>:<cutoff ISO>:<mode>`.
  */
@@ -47,7 +49,8 @@ import {
 } from '../../../src/legacy-dm/legacy-dm-purge';
 import {
   executeLegacyDmShells,
-  planLegacyDmShells
+  planLegacyDmShells,
+  type LegacyDmShellJournal
 } from '../../../src/legacy-dm/legacy-dm-shells';
 import {
   legacyDmDeletionCutoffIso,
@@ -159,6 +162,59 @@ function s3Store(client: S3Client): LegacyDmObjectStore {
       }
       return versions.length;
     }
+  };
+}
+
+/**
+ * Legal holds, stated before any deletion: held DM wave ids, comma-separated,
+ * or the word "none" (see the runbook, section 3.3).
+ */
+function heldWaveIdsFromEnv(): string[] {
+  const held = process.env.LEGACY_DM_HELD_WAVES?.trim();
+  if (!held) {
+    throw new Error(
+      'Set LEGACY_DM_HELD_WAVES to the held DM wave ids (comma-separated) or "none" after checking legal holds'
+    );
+  }
+  return held === 'none'
+    ? []
+    : held
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+/**
+ * The shell deletion's journal: a page's wave ids before its groups go
+ * (BEGIN), and END once its last sweep ran. Pages begun and not ended are
+ * swept again first on the next run.
+ */
+function fileJournal(path: string): LegacyDmShellJournal {
+  const lines = (() => {
+    try {
+      return readFileSync(path, 'utf8').split('\n').filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
+  const begun = new Map<string, string[]>();
+  for (const line of lines) {
+    const entry = JSON.parse(line) as {
+      at: string;
+      page: number;
+      waveIds?: string[];
+    };
+    const key = `${entry.at}:${entry.page}`;
+    if (entry.waveIds) begun.set(key, entry.waveIds);
+    else begun.delete(key);
+  }
+  const runAt = new Date().toISOString();
+  const write = (entry: object) =>
+    appendFileSync(path, JSON.stringify(entry) + '\n', { mode: 0o600 });
+  return {
+    pending: () => Array.from(begun.values()),
+    begin: (page, waveIds) => write({ at: runAt, page, waveIds }),
+    end: (page) => write({ at: runAt, page })
   };
 }
 
@@ -323,10 +379,11 @@ async function main() {
       await runner.query('set session transaction read only');
       await runner.startTransaction();
       try {
-        const plan = await planLegacyDmShells(
-          sqlFor(runner),
-          orphanUploadIds()
-        );
+        const plan = await planLegacyDmShells(sqlFor(runner), {
+          heldWaveIds: heldWaveIdsFromEnv(),
+          orphanUploadIds: orphanUploadIds(),
+          cutoffMillis: legacyDmDeletionCutoffMillis()
+        });
         writeFileSync(
           firstPath,
           JSON.stringify(
@@ -351,14 +408,22 @@ async function main() {
       return;
     }
     if (mode === 'shells-execute') {
+      const heldWaveIds = heldWaveIdsFromEnv();
+      log(`legal holds: ${heldWaveIds.length} DM waves held`);
+      const maxGroupsEnv = process.env.LEGACY_DM_SHELLS_MAX_GROUPS?.trim();
+      if (maxGroupsEnv && !/^[1-9]\d*$/.test(maxGroupsEnv)) {
+        throw new Error(
+          'LEGACY_DM_SHELLS_MAX_GROUPS must be a positive integer'
+        );
+      }
       const result = await executeLegacyDmShells(dbFor(runner), {
         nowMillis: Date.now(),
         cutoffMillis: legacyDmDeletionCutoffMillis(),
+        heldWaveIds,
         orphanUploadIds: orphanUploadIds(),
-        maxGroups: process.env.LEGACY_DM_SHELLS_MAX_GROUPS
-          ? Number(process.env.LEGACY_DM_SHELLS_MAX_GROUPS)
-          : undefined,
-        // Write-ahead: upload keys reach the manifest before their rows go.
+        maxGroups: maxGroupsEnv ? Number(maxGroupsEnv) : undefined,
+        journal: fileJournal(`${firstPath}.journal`),
+        // Write-ahead: media keys reach the manifest before their rows go.
         onMedia: (entries) =>
           appendFileSync(
             firstPath,
@@ -373,19 +438,7 @@ async function main() {
     if (mode === 'execute') {
       // Legal holds are checked before any deletion: the operator must state
       // them, as wave ids or the word "none" (see the runbook, section 3.3).
-      const held = process.env.LEGACY_DM_HELD_WAVES?.trim();
-      if (!held) {
-        throw new Error(
-          'Set LEGACY_DM_HELD_WAVES to the held DM wave ids (comma-separated) or "none" after checking legal holds'
-        );
-      }
-      const heldWaveIds =
-        held === 'none'
-          ? []
-          : held
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
+      const heldWaveIds = heldWaveIdsFromEnv();
       log(`legal holds: ${heldWaveIds.length} DM waves excluded`);
       const onWavePurged = await unreadCacheBump(log);
       const result = await executeLegacyDmPurge(dbFor(runner), {

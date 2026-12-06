@@ -464,7 +464,7 @@ async function assertStillDm(tx: LegacyDmSql, waveId: string): Promise<void> {
   }
 }
 
-async function captureMedia(
+export async function captureMedia(
   tx: LegacyDmSql,
   dropIds: readonly string[],
   onMedia: LegacyDmPurgeOptions['onMedia']
@@ -519,7 +519,7 @@ async function captureMedia(
   return attachments.map((a) => a.id);
 }
 
-function pushUploads(
+export function pushUploads(
   entries: LegacyDmMediaEntry[],
   uploads: {
     public_key: string | null;

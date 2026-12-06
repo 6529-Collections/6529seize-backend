@@ -7,11 +7,15 @@ import {
   IDENTITY_SUBSCRIPTIONS_TABLE,
   PINNED_WAVES_TABLE,
   PROFILE_GROUPS_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   USER_GROUPS_TABLE,
   VIEWER_GROUP_SET_MEMBERS_TABLE,
   VIEWER_GROUP_SETS_TABLE,
+  WAVE_CURATIONS_TABLE,
   WAVE_READER_METRICS_TABLE,
-  WAVES_TABLE
+  WAVE_RELAY_SUBSCRIPTIONS_TABLE,
+  WAVES_TABLE,
+  WS_CONNECTIONS_TABLE
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -25,9 +29,14 @@ import type {
   LegacyDmMediaEntry,
   LegacyDmSql
 } from './legacy-dm-purge';
-import { executeLegacyDmShells, planLegacyDmShells } from './legacy-dm-shells';
+import {
+  executeLegacyDmShells,
+  planLegacyDmShells,
+  type LegacyDmShellJournal
+} from './legacy-dm-shells';
 
 const CUTOFF = Date.parse('2026-12-04T00:00:00Z');
+const run = { nowMillis: CUTOFF, cutoffMillis: CUTOFF, heldWaveIds: [] };
 
 // The pool's connections format `:name` parameters; the shells' `?` ones are
 // formatted here, as the CLI's driver does (arrays become lists).
@@ -35,15 +44,15 @@ type Connection = {
   query: (sql: string, callback: (error: unknown, result: any) => void) => void;
 };
 function sqlOn(connection: Connection): LegacyDmSql {
-  const run = (sql: string, params: readonly unknown[] = []) =>
+  const exec = (sql: string, params: readonly unknown[] = []) =>
     new Promise<any>((resolve, reject) =>
       connection.query(mysql.format(sql, [...params]), (error, result) =>
         error ? reject(error) : resolve(result)
       )
     );
   return {
-    query: async (sql, params) => await run(sql, params),
-    execute: async (sql, params) => (await run(sql, params)).affectedRows
+    query: async (sql, params) => await exec(sql, params),
+    execute: async (sql, params) => (await exec(sql, params)).affectedRows
   };
 }
 const inTransaction = <T>(work: (tx: LegacyDmSql) => Promise<T>) =>
@@ -55,10 +64,24 @@ const db: LegacyDmDb = {
   execute: (sql, params) => inTransaction((tx) => tx.execute(sql, params)),
   inTransaction
 };
+/** Fails on anything but a SELECT: the plan must only read. */
+const readOnly: LegacyDmSql = {
+  query: (sql, params) => {
+    if (!/^\s*select\b/i.test(sql)) throw new Error(`not a select: ${sql}`);
+    return db.query(sql, params);
+  },
+  execute: (sql) => {
+    throw new Error(`plan wrote: ${sql}`);
+  }
+};
 
-// Two DM waves share group A (the 11 shared groups in production); B has one
+// Two DM groups share member list pg-a (A has two waves, C one); B has one
 // wave; O is a DM group no wave uses any more; P is a public group.
 const groupA = aUserGroup({
+  is_direct_message: true,
+  profile_group_id: 'pg-a'
+});
+const groupC = aUserGroup({
   is_direct_message: true,
   profile_group_id: 'pg-a'
 });
@@ -85,10 +108,12 @@ const dm = (group: typeof groupA, description: string) =>
 const waveA1 = dm(groupA, 'd-a1');
 const waveA2 = dm(groupA, 'd-a2');
 const waveB = dm(groupB, 'd-b');
+const waveC = dm(groupC, 'd-c');
 const publicWave = aWave({
   visibility_group_id: groupP.id,
   description_drop_id: 'd-p'
 });
+const dmWaves = [waveA1, waveA2, waveB, waveC];
 
 const drop = (id: string, waveId: string) => ({
   id,
@@ -110,7 +135,7 @@ const member = (list: string, profile: string) => ({
   profile_group_id: list,
   profile_id: profile
 });
-const upload = (id: string, waveId: string | null) => ({
+const upload = (id: string, waveId: string | null, createdAt = 1) => ({
   id,
   profile_id: 'p1',
   source: 'drop',
@@ -124,8 +149,8 @@ const upload = (id: string, waveId: string | null) => ({
   error_reason: null,
   drop_id: null,
   wave_id: waveId,
-  created_at: 1,
-  updated_at: 1,
+  created_at: createdAt,
+  updated_at: createdAt,
   completed_at: null
 });
 const subscription = (subscriber: string, waveId: string) => ({
@@ -135,23 +160,55 @@ const subscription = (subscriber: string, waveId: string) => ({
   target_action: 'DROP_CREATED',
   wave_id: waveId
 });
+const activity = (id: string, type: string, waveId: string) => ({
+  id,
+  profile_id: 'p1',
+  target_id: `drop-of-${id}`,
+  contents: JSON.stringify({ reaction: ':+1:' }),
+  type,
+  additional_data_1: 'p2',
+  additional_data_2: waveId
+});
+const curation = (id: string, waveId: string, groupId: string) => ({
+  id,
+  name: id,
+  wave_id: waveId,
+  community_group_id: groupId,
+  created_at: 1,
+  updated_at: 1
+});
+const socket = (id: string, waveId: string) => ({
+  connection_id: id,
+  jwt_expiry: 1,
+  identity_id: 'p1',
+  wave_id: waveId,
+  open_wave_id: waveId
+});
 
-const seed = (extraWaves: ReturnType<typeof aWave>[] = []) => [
-  withUserGroups([groupA, groupB, groupO, groupP]),
-  withWaves([waveA1, waveA2, waveB, publicWave, ...extraWaves]),
+const seed = (
+  extra: {
+    waves?: ReturnType<typeof aWave>[];
+    drops?: object[];
+    curations?: object[];
+  } = {}
+) => [
+  withUserGroups([groupA, groupB, groupC, groupO, groupP]),
+  withWaves([...dmWaves, publicWave, ...(extra.waves ?? [])]),
   {
     table: DROPS_TABLE,
     rows: [
       drop('d-a1', waveA1.id),
       drop('d-a2', waveA2.id),
       drop('d-b', waveB.id),
+      drop('d-c', waveC.id),
       drop('d-p', publicWave.id),
-      drop('public-drop', publicWave.id)
+      drop('public-drop', publicWave.id),
+      ...(extra.drops ?? [])
     ]
   },
   {
     table: DROPS_PARTS_TABLE,
-    rows: ['d-a1', 'd-a2', 'd-b', 'd-p', 'public-drop'].map(part)
+    rows: ['d-a1', 'd-a2', 'd-b', 'd-c', 'd-p', 'public-drop'].map(part)
   },
   {
     table: PROFILE_GROUPS_TABLE,
@@ -169,7 +226,9 @@ const seed = (extraWaves: ReturnType<typeof aWave>[] = []) => [
     table: WAVE_READER_METRICS_TABLE,
     rows: [
       { wave_id: waveA1.id, reader_id: 'p1', latest_read_timestamp: 1 },
-      { wave_id: publicWave.id, reader_id: 'p1', latest_read_timestamp: 1 }
+      { wave_id: publicWave.id, reader_id: 'p1', latest_read_timestamp: 1 },
+      // A row of a wave an earlier, interrupted run already deleted.
+      { wave_id: 'gone-wave', reader_id: 'p1', latest_read_timestamp: 1 }
     ]
   },
   {
@@ -182,6 +241,28 @@ const seed = (extraWaves: ReturnType<typeof aWave>[] = []) => [
   {
     table: IDENTITY_SUBSCRIPTIONS_TABLE,
     rows: [subscription('p2', waveA2.id), subscription('p1', publicWave.id)]
+  },
+  {
+    table: PROFILES_ACTIVITY_LOGS_TABLE,
+    rows: [
+      activity('log-dm-created', 'DROP_CREATED', waveA1.id),
+      activity('log-dm-reacted', 'DROP_REACTED', waveB.id),
+      activity('log-public', 'DROP_CREATED', publicWave.id)
+    ]
+  },
+  {
+    table: WS_CONNECTIONS_TABLE,
+    rows: [socket('c-dm', waveB.id), socket('c-public', publicWave.id)]
+  },
+  {
+    table: WAVE_RELAY_SUBSCRIPTIONS_TABLE,
+    rows: [
+      { relay_id: 'r1', wave: waveA1.id, log_epoch: 1, rseq: 1, updated_at: 1 }
+    ]
+  },
+  {
+    table: WAVE_CURATIONS_TABLE,
+    rows: [curation('cur-dm', waveA1.id, groupA.id), ...(extra.curations ?? [])]
   },
   {
     table: VIEWER_GROUP_SETS_TABLE,
@@ -203,7 +284,11 @@ const seed = (extraWaves: ReturnType<typeof aWave>[] = []) => [
   },
   {
     table: DROP_MEDIA_UPLOADS_TABLE,
-    rows: [upload('up-orphan', null), upload('up-linked', publicWave.id)]
+    rows: [
+      upload('up-orphan', null),
+      upload('up-linked', publicWave.id),
+      upload('up-new', null, CUTOFF + 1)
+    ]
   }
 ];
 
@@ -213,45 +298,62 @@ const count = async (table: string) =>
   Number(
     (await db.query<{ c: unknown }>(`select count(*) as c from ${table}`))[0].c
   );
+const journal = (pending: string[][] = []) => {
+  const events: string[] = [];
+  const j: LegacyDmShellJournal = {
+    pending: () => pending,
+    begin: (page, waveIds) => events.push(`begin ${page} ${waveIds.length}`),
+    end: (page) => events.push(`end ${page}`)
+  };
+  return { j, events };
+};
 
 describeWithSeed('Legacy DM shell deletion', seed(), () => {
-  it('plans waves, groups, member lists and listed orphan uploads', async () => {
-    const plan = await planLegacyDmShells(db, ['up-orphan', 'up-gone']);
-    expect(plan.dmWaves).toBe(3);
-    expect(plan.dmGroups).toBe(3);
+  it('plans with SELECTs only: waves, groups, member lists, uploads, kept rows', async () => {
+    const plan = await planLegacyDmShells(readOnly, {
+      orphanUploadIds: ['up-orphan', 'up-gone', 'up-new'],
+      cutoffMillis: CUTOFF
+    });
+    expect(plan.dmWaves).toBe(4);
+    expect(plan.dmGroups).toBe(4);
     expect(plan.orphanDmGroups).toBe(1);
     expect(plan.sharedDmGroups).toBe(1);
     expect(plan.memberRows).toBe(5);
     expect(Object.values(plan.blockers).every((n) => n === 0)).toBe(true);
+    expect(plan.rows[PROFILES_ACTIVITY_LOGS_TABLE]).toBe(2);
     expect(plan.rows[WAVE_READER_METRICS_TABLE]).toBe(1);
-    expect(plan.rows[PINNED_WAVES_TABLE]).toBe(1);
-    expect(plan.rows[IDENTITY_SUBSCRIPTIONS_TABLE]).toBe(1);
+    expect(plan.rows[`${WS_CONNECTIONS_TABLE} (DM wave cleared)`]).toBe(1);
     expect(plan.rows[VIEWER_GROUP_SET_MEMBERS_TABLE]).toBe(1);
+    expect(plan.kept[WAVE_RELAY_SUBSCRIPTIONS_TABLE]).toBe(1);
     expect(plan.orphanUploads).toEqual({
-      listed: 2,
+      listed: 3,
       deletable: 1,
       missing: 1,
-      linked: 0
+      refused: 1
     });
   });
 
-  it('deletes every DM shell and keeps public waves, groups and set members', async () => {
+  it('deletes every DM shell and keeps public rows, relay cursors and sockets', async () => {
     const media: LegacyDmMediaEntry[] = [];
+    const { j, events } = journal([['gone-wave']]);
     const result = await executeLegacyDmShells(db, {
-      nowMillis: CUTOFF,
-      cutoffMillis: CUTOFF,
+      ...run,
       orphanUploadIds: ['up-orphan'],
-      onMedia: (entries) => media.push(...entries)
+      journal: j,
+      onMedia: (entries) => {
+        media.push(...entries);
+      }
     });
-    expect(result.groups).toBe(3);
-    expect(result.waves).toBe(3);
+    expect(result.groups).toBe(4);
+    expect(result.waves).toBe(4);
     expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual([publicWave.id]);
     expect(await ids(`select id from ${USER_GROUPS_TABLE}`)).toEqual([
       groupP.id
     ]);
+    // pg-a went only once both groups using it were gone.
     expect(
-      await ids(`select profile_id as id from ${PROFILE_GROUPS_TABLE}`)
-    ).toEqual(['p1', 'p5']);
+      await ids(`select profile_group_id as id from ${PROFILE_GROUPS_TABLE}`)
+    ).toEqual(['pg-p', 'pg-p']);
     expect(await ids(`select id from ${DROPS_TABLE}`)).toEqual([
       'd-p',
       'public-drop'
@@ -259,22 +361,43 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(await ids(`select drop_id as id from ${DROPS_PARTS_TABLE}`)).toEqual(
       ['d-p', 'public-drop']
     );
+    // The journal's pending page was swept too.
     expect(
       await ids(`select wave_id as id from ${WAVE_READER_METRICS_TABLE}`)
     ).toEqual([publicWave.id]);
+    expect(events).toEqual(['begin 1 4', 'end 1']);
     expect(
       await ids(`select wave_id as id from ${PINNED_WAVES_TABLE}`)
     ).toEqual([publicWave.id]);
     expect(
       await ids(`select target_id as id from ${IDENTITY_SUBSCRIPTIONS_TABLE}`)
     ).toEqual([publicWave.id]);
-    // The set keeps its header and its public member; only the DM group's row goes.
+    expect(await ids(`select id from ${PROFILES_ACTIVITY_LOGS_TABLE}`)).toEqual(
+      ['log-public']
+    );
+    expect(await count(WAVE_CURATIONS_TABLE)).toBe(0);
+    // Sockets stay; only their pointer at the DM goes.
+    expect(
+      await db.query(
+        `select connection_id, wave_id, open_wave_id from ${WS_CONNECTIONS_TABLE} order by connection_id`
+      )
+    ).toEqual([
+      { connection_id: 'c-dm', wave_id: null, open_wave_id: null },
+      {
+        connection_id: 'c-public',
+        wave_id: publicWave.id,
+        open_wave_id: publicWave.id
+      }
+    ]);
+    expect(await count(WAVE_RELAY_SUBSCRIPTIONS_TABLE)).toBe(1);
+    // The set keeps its header and its public member.
     expect(await count(VIEWER_GROUP_SETS_TABLE)).toBe(1);
     expect(
       await ids(`select group_id as id from ${VIEWER_GROUP_SET_MEMBERS_TABLE}`)
     ).toEqual([groupP.id]);
     expect(await ids(`select id from ${DROP_MEDIA_UPLOADS_TABLE}`)).toEqual([
-      'up-linked'
+      'up-linked',
+      'up-new'
     ]);
     expect(
       media.map((m) => (m.kind === 'upload_object' ? m.key : '')).sort()
@@ -284,8 +407,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     ]);
     // A second run finds nothing more.
     const again = await executeLegacyDmShells(db, {
-      nowMillis: CUTOFF,
-      cutoffMillis: CUTOFF,
+      ...run,
       orphanUploadIds: ['up-orphan']
     });
     expect(again.groups).toBe(0);
@@ -293,27 +415,31 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual([publicWave.id]);
   });
 
-  it('stops after maxGroups and finishes on the next run, never splitting a group from its waves', async () => {
-    await executeLegacyDmShells(db, {
-      nowMillis: CUTOFF,
-      cutoffMillis: CUTOFF,
-      maxGroups: 1
-    });
-    const groupsLeft = await ids(
-      `select id from ${USER_GROUPS_TABLE} where is_direct_message = 1`
-    );
-    expect(groupsLeft).toHaveLength(2);
-    // Every DM wave left still has its group.
-    const orphanWaves = await db.query<{ c: unknown }>(
+  it('bounds every phase by maxGroups and never splits a group from its waves', async () => {
+    await executeLegacyDmShells(db, { ...run, maxGroups: 1 });
+    expect(
+      await ids(
+        `select id from ${USER_GROUPS_TABLE} where is_direct_message = 1`
+      )
+    ).toHaveLength(3);
+    const stranded = await db.query<{ c: unknown }>(
       `select count(*) as c from ${WAVES_TABLE} w
        where w.is_direct_message = 1 and not exists (
          select 1 from ${USER_GROUPS_TABLE} g where g.id = w.chat_group_id)`
     );
-    expect(Number(orphanWaves[0].c)).toBe(0);
-    await executeLegacyDmShells(db, {
-      nowMillis: CUTOFF,
-      cutoffMillis: CUTOFF
-    });
+    expect(Number(stranded[0].c)).toBe(0);
+    // A list two groups use stays while either exists.
+    const aOrC = await ids(
+      `select id from ${USER_GROUPS_TABLE} where id in ('${groupA.id}', '${groupC.id}')`
+    );
+    if (aOrC.length) {
+      expect(
+        await ids(
+          `select profile_id as id from ${PROFILE_GROUPS_TABLE} where profile_group_id = 'pg-a'`
+        )
+      ).toEqual(['p1', 'p2']);
+    }
+    await executeLegacyDmShells(db, run);
     expect(
       await ids(
         `select id from ${USER_GROUPS_TABLE} where is_direct_message = 1`
@@ -321,44 +447,101 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     ).toEqual([]);
   });
 
-  it('refuses a listed upload that now has a wave, and deletes nothing', async () => {
-    await expect(
-      executeLegacyDmShells(db, {
-        nowMillis: CUTOFF,
-        cutoffMillis: CUTOFF,
-        orphanUploadIds: ['up-orphan', 'up-linked']
-      })
-    ).rejects.toThrow(/listed uploads now have a drop or a wave/);
-    expect(await count(WAVES_TABLE)).toBe(4);
-    expect(await count(DROP_MEDIA_UPLOADS_TABLE)).toBe(2);
+  it('leaves a held wave, its group and its member list untouched', async () => {
+    const result = await executeLegacyDmShells(db, {
+      ...run,
+      heldWaveIds: [waveB.id]
+    });
+    expect(result.groups).toBe(3);
+    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
+      [publicWave.id, waveB.id].sort()
+    );
+    expect(
+      await ids(
+        `select profile_id as id from ${PROFILE_GROUPS_TABLE} where profile_group_id = 'pg-b'`
+      )
+    ).toEqual(['p1', 'p3']);
+    expect(
+      await ids(`select wave_id as id from ${PINNED_WAVES_TABLE}`)
+    ).toEqual([publicWave.id, waveB.id].sort());
   });
 
-  it('refuses before the cutoff and deletes nothing', async () => {
+  it('refuses listed uploads that are linked or newer than the cutoff', async () => {
+    for (const id of ['up-linked', 'up-new']) {
+      await expect(
+        executeLegacyDmShells(db, {
+          ...run,
+          orphanUploadIds: ['up-orphan', id]
+        })
+      ).rejects.toThrow(/listed uploads/);
+    }
+    expect(await count(WAVES_TABLE)).toBe(5);
+    expect(await count(DROP_MEDIA_UPLOADS_TABLE)).toBe(3);
+  });
+
+  it('refuses before the cutoff and a bad maxGroups, deleting nothing', async () => {
     await expect(
-      executeLegacyDmShells(db, { nowMillis: CUTOFF - 1, cutoffMillis: CUTOFF })
+      executeLegacyDmShells(db, { ...run, nowMillis: CUTOFF - 1 })
     ).rejects.toThrow(/has not passed/);
-    expect(await count(WAVES_TABLE)).toBe(4);
+    await expect(
+      executeLegacyDmShells(db, { ...run, maxGroups: 0 })
+    ).rejects.toThrow(/positive integer/);
+    expect(await count(WAVES_TABLE)).toBe(5);
   });
 });
 
-// A public wave that shows only to DM group A's members.
-const borrower = aWave({
+// Public waves that use DM group A: by a column, by hub JSON, by a curation.
+const byColumn = aWave({
   visibility_group_id: groupA.id,
-  description_drop_id: 'd-borrower'
+  description_drop_id: 'd-col'
 });
+const byJson = aWave({
+  description_drop_id: 'd-json',
+  hub_voting_config: JSON.stringify({ group_id: groupA.id }) as any
+});
+const curated = aWave({ description_drop_id: 'd-cur' });
 
 describeWithSeed(
-  'Legacy DM shell deletion: a DM group another wave uses',
-  seed([borrower]),
+  'Legacy DM shell deletion: blockers',
+  seed({
+    waves: [byColumn, byJson, curated],
+    curations: [curation('cur-public', curated.id, groupA.id)]
+  }),
   () => {
-    it('counts the blocker and refuses to delete anything', async () => {
-      const plan = await planLegacyDmShells(db);
+    it('counts each blocker and refuses to delete anything', async () => {
+      const plan = await planLegacyDmShells(readOnly, { cutoffMillis: CUTOFF });
       expect(plan.blockers['non-DM waves using a DM group']).toBe(1);
-      await expect(
-        executeLegacyDmShells(db, { nowMillis: CUTOFF, cutoffMillis: CUTOFF })
-      ).rejects.toThrow(/non-DM waves using a DM group/);
-      expect(await count(WAVES_TABLE)).toBe(5);
+      expect(
+        plan.blockers[
+          'waves.hub_voting_config group_id naming a DM group outside DM waves'
+        ]
+      ).toBe(1);
+      expect(
+        plan.blockers['wave curations of non-DM waves using a DM group']
+      ).toBe(1);
+      await expect(executeLegacyDmShells(db, run)).rejects.toThrow(/refused/);
+      expect(await count(WAVES_TABLE)).toBe(8);
       expect(await count(PROFILE_GROUPS_TABLE)).toBe(7);
+    });
+  }
+);
+
+describeWithSeed(
+  'Legacy DM shell deletion: a DM wave that still has content',
+  seed({ drops: [drop('b-extra', waveB.id)] }),
+  () => {
+    it('refuses unless the wave is held, and then leaves it alone', async () => {
+      await expect(executeLegacyDmShells(db, run)).rejects.toThrow(
+        /drops in DM waves other than the description drop/
+      );
+      expect(await count(WAVES_TABLE)).toBe(5);
+      await executeLegacyDmShells(db, { ...run, heldWaveIds: [waveB.id] });
+      expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
+        [publicWave.id, waveB.id].sort()
+      );
+      expect(
+        await ids(`select id from ${DROPS_TABLE} where wave_id = '${waveB.id}'`)
+      ).toEqual(['b-extra', 'd-b']);
     });
   }
 );

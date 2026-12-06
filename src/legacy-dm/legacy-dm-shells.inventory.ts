@@ -1,23 +1,27 @@
+import { AD_DROP_LINKS } from '@/artwork-documentation/artwork-documentation.tables';
 import {
   ACTIVITY_EVENTS_TABLE,
+  COMPETITIONS_TABLE,
   DELETED_DROPS_TABLE,
   IDENTITY_SUBSCRIPTIONS_TABLE,
   PINNED_WAVES_TABLE,
   PROFILE_GROUPS_TABLE,
   PROFILE_PREFERENCES_TABLE,
   PROFILE_WAVES_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   USER_GROUPS_TABLE,
-  VIEWER_GROUP_SET_MEMBERS_TABLE,
   WAVE_CHAT_DROP_COOLDOWNS_TABLE,
   WAVE_CURATIONS_TABLE,
+  WAVE_DROP_METRICS_REFRESH_REQUESTS_TABLE,
   WAVE_DROPPER_METRICS_TABLE,
   WAVE_GROUP_NOTIFICATION_SUBSCRIPTIONS_TABLE,
   WAVE_METRICS_TABLE,
   WAVE_READER_METRICS_TABLE,
+  WAVE_RELAY_SUBSCRIPTIONS_TABLE,
+  WAVE_SCORE_REFRESH_REQUESTS_TABLE,
   WAVES_ARCHIVE_TABLE,
   WAVES_METADATA_TABLE,
-  WAVES_TABLE,
-  WS_CONNECTIONS_TABLE
+  WAVES_TABLE
 } from '@/constants';
 import { DM_WAVES_SQL } from './legacy-dm-purge.inventory';
 
@@ -26,8 +30,9 @@ import { DM_WAVES_SQL } from './legacy-dm-purge.inventory';
  * completely, I do not want to even keep a record of who spoke to whom"):
  * deleting what the content purge kept of each unencrypted DM, the
  * conversation shell. That is the wave (named after its members), its
- * description drop, its DM group and the group's member list, and every
- * per-member row keyed by the wave or the group.
+ * description drop, its DM group and the group's member list, every
+ * per-member row keyed by the wave or the group, and the activity log rows
+ * that name a DM wave (who wrote and who reacted, and the reaction).
  *
  * A DM is selected exactly as the purge selects it (DM_WAVES_SQL: both flags
  * agree). A DM group is a community group with `is_direct_message`; one
@@ -40,9 +45,9 @@ export const DM_GROUPS_SQL = `select g.id from ${USER_GROUPS_TABLE} g where g.is
 
 /**
  * A step that removes rows keyed by a list of DM wave ids. `where` binds the
- * list `bindings` times; `key` is the table's primary key, which the step
- * deletes by after a plain read (as LEGACY_DM_DELETE_BY_KEY in the purge):
- * several of these tables have no index leading with the wave column.
+ * list `bindings` times; `key` is the table's primary key. The step reads the
+ * keys with a plain (lock-free) select, then deletes by key with the same
+ * predicate repeated, so a row that stopped matching in between stays.
  */
 export interface LegacyDmShellStep {
   readonly table: string;
@@ -51,8 +56,29 @@ export interface LegacyDmShellStep {
   readonly key: readonly string[];
 }
 
-/** Per-member and per-wave rows of DM waves; none of them is content. */
+/** Activity log types that name a drop and its wave (additional_data_2). */
+export const DM_ACTIVITY_LOG_TYPES: readonly string[] = [
+  'DROP_CREATED',
+  'DROP_REACTED',
+  'DROP_CLAPPED',
+  'DROP_VOTE_EDIT',
+  'DROP_COMMENT'
+];
+
+/**
+ * Rows keyed by DM wave ids; none of them is a wave or a group. The per-page
+ * sweep runs them before the page's groups go and again right after, so a
+ * row a live request writes in between (a read cursor, a socket's open
+ * wave, a score worker's metric row) goes too.
+ */
 export const LEGACY_DM_SHELL_WAVE_STEPS: readonly LegacyDmShellStep[] = [
+  // Who wrote and who reacted in the DM (and the reaction itself).
+  {
+    table: PROFILES_ACTIVITY_LOGS_TABLE,
+    where: `type in ('${DM_ACTIVITY_LOG_TYPES.join("','")}') and additional_data_2 in (?)`,
+    bindings: 1,
+    key: ['id']
+  },
   // Tombstones of drops deleted before the purge: id, wave, author, times.
   {
     table: DELETED_DROPS_TABLE,
@@ -96,18 +122,18 @@ export const LEGACY_DM_SHELL_WAVE_STEPS: readonly LegacyDmShellStep[] = [
     bindings: 1,
     key: ['identity_id', 'wave_id', 'mentioned_group']
   },
-  // Follows of the DM itself.
+  // Follows of the DM itself, and any subscription scoped to it.
   {
     table: IDENTITY_SUBSCRIPTIONS_TABLE,
-    where: `target_type = 'WAVE' and target_id in (?)`,
-    bindings: 1,
+    where: `(target_type = 'WAVE' and target_id in (?)) or wave_id in (?)`,
+    bindings: 2,
     key: ['id']
   },
   {
-    table: WS_CONNECTIONS_TABLE,
-    where: 'wave_id in (?) or open_wave_id in (?)',
-    bindings: 2,
-    key: ['connection_id', 'identity_id']
+    table: WAVE_CURATIONS_TABLE,
+    where: 'wave_id in (?)',
+    bindings: 1,
+    key: ['id']
   },
   {
     table: WAVES_METADATA_TABLE,
@@ -129,6 +155,18 @@ export const LEGACY_DM_SHELL_WAVE_STEPS: readonly LegacyDmShellStep[] = [
     key: ['wave_id']
   },
   {
+    table: WAVE_SCORE_REFRESH_REQUESTS_TABLE,
+    where: 'wave_id in (?)',
+    bindings: 1,
+    key: ['wave_id']
+  },
+  {
+    table: WAVE_DROP_METRICS_REFRESH_REQUESTS_TABLE,
+    where: 'wave_id in (?)',
+    bindings: 1,
+    key: ['wave_id']
+  },
+  {
     table: ACTIVITY_EVENTS_TABLE,
     where: 'wave_id in (?)',
     bindings: 1,
@@ -136,20 +174,7 @@ export const LEGACY_DM_SHELL_WAVE_STEPS: readonly LegacyDmShellStep[] = [
   }
 ];
 
-/**
- * Rows keyed by a DM group id (the group restricted who saw them). The
- * content purge removed these by wave; these catch any left by group.
- */
-export const LEGACY_DM_SHELL_GROUP_STEPS: readonly LegacyDmShellStep[] = [
-  {
-    table: ACTIVITY_EVENTS_TABLE,
-    where: 'visibility_group_id in (?)',
-    bindings: 1,
-    key: ['id']
-  }
-];
-
-/** Columns of `waves` that hold a group id (checked against the schema). */
+/** Columns of `waves` that may hold a group id (checked against the schema). */
 export const WAVE_GROUP_COLUMNS: readonly string[] = [
   'chat_group_id',
   'visibility_group_id',
@@ -158,55 +183,42 @@ export const WAVE_GROUP_COLUMNS: readonly string[] = [
   'voting_group_id'
 ];
 
-/**
- * References that make a DM group stay: the shell deletion refuses a group
- * anything outside DM waves still points at, and the plan counts them. Each
- * `sql` counts, over every DM group, the rows that would block.
- */
-export const LEGACY_DM_SHELL_GROUP_REFERENCES: readonly {
-  name: string;
+/** JSON columns holding `$.group_id` (checked against the schema). */
+export const GROUP_JSON_REFERENCES: readonly {
   table: string;
   column: string;
 }[] = [
+  { table: COMPETITIONS_TABLE, column: 'participation_config' },
+  { table: COMPETITIONS_TABLE, column: 'voting_config' },
+  { table: WAVES_TABLE, column: 'hub_participation_config' },
+  { table: WAVES_TABLE, column: 'hub_voting_config' }
+];
+
+/**
+ * Plain references that make a DM group stay, outside DM waves' own rows.
+ * `where` restricts to the rows that are not the DM waves' own.
+ */
+export const BLOCKING_GROUP_REFERENCES: readonly {
+  name: string;
+  table: string;
+  column: string;
+  where: string;
+}[] = [
   {
-    name: 'wave curations using a DM group',
+    name: 'wave curations of non-DM waves using a DM group',
     table: WAVE_CURATIONS_TABLE,
-    column: 'community_group_id'
+    column: 'community_group_id',
+    where: `wave_id not in (${DM_WAVES_SQL})`
   },
   {
     name: 'direct-message preference groups that are DM groups',
     table: PROFILE_PREFERENCES_TABLE,
-    column: 'direct_message_group_id'
-  },
-  {
-    name: 'viewer group set members (deleted, counted)',
-    table: VIEWER_GROUP_SET_MEMBERS_TABLE,
-    column: 'group_id'
+    column: 'direct_message_group_id',
+    where: '1 = 1'
   }
 ];
 
-/** Reference tables that block (all of the above except the viewer sets). */
-export const BLOCKING_GROUP_REFERENCES =
-  LEGACY_DM_SHELL_GROUP_REFERENCES.filter(
-    (ref) => ref.table !== VIEWER_GROUP_SET_MEMBERS_TABLE
-  );
-
-/** Non-DM waves that use a DM group in any group column (must be 0). */
-export const nonDmWavesUsingDmGroupsSql = (columns: readonly string[]) =>
-  `select count(*) as c from ${WAVES_TABLE} w
-   where w.id not in (${DM_WAVES_SQL})
-     and (${columns.map((c) => `w.${c} in (${DM_GROUPS_SQL})`).join(' or ')})`;
-
-/** DM waves using a group in any column that is not their chat group (must be 0). */
-export const dmWavesWithForeignGroupsSql = (columns: readonly string[]) =>
-  `select count(*) as c from ${WAVES_TABLE} w
-   where w.id in (${DM_WAVES_SQL})
-     and (${columns
-       .filter((c) => c !== 'chat_group_id')
-       .map((c) => `(w.${c} is not null and w.${c} <> w.chat_group_id)`)
-       .join(' or ')})`;
-
-/** Member lists of DM groups that another, non-DM group also uses (must be 0). */
+/** Member lists of DM groups that a non-DM group also uses (must be 0). */
 export const SHARED_MEMBER_LISTS_SQL = `select count(*) as c from ${USER_GROUPS_TABLE} o
   join ${USER_GROUPS_TABLE} g on g.is_direct_message = 1 and o.id <> g.id
     and (o.profile_group_id in (g.profile_group_id, g.excluded_profile_group_id)
@@ -224,9 +236,13 @@ export const DM_MEMBER_ROWS_SQL = `select count(*) as c from ${PROFILE_GROUPS_TA
  * the rows above are gone.
  */
 export const LEGACY_DM_SHELL_KEPT: Readonly<Record<string, string>> = {
+  [WAVE_RELAY_SUBSCRIPTIONS_TABLE]:
+    "The drop index's cursor per relay and wave (relay id, wave id, sequence); deleting one makes the index replay that relay's log, which could store device-signed DM events again",
   viewer_group_sets:
     'Headers keyed by a hash of group ids, no viewer id; the DM group is removed from each set (its member row), the header stays and ages out unused after 14 days',
   profile_group_changes: 'A profile id and a time, no group or wave',
+  [AD_DROP_LINKS]:
+    "An author's own import of their drop into artwork documentation (with ad_sources); counted, kept pending the owner's call",
   'redis wave caches':
     'Version stamps and short-TTL (<= 15 min) aggregates keyed by wave id; no names or members'
 };
