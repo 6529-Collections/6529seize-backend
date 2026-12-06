@@ -38,9 +38,8 @@ import { getConsolidationsSql } from './sql_helpers';
 
 import { Nft } from '@/alchemy-sdk';
 import { createHash, randomUUID } from 'node:crypto';
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
 import {
-  installMysqlIamAuthSupport,
   isDbConnectionTargetComplete,
   isDbIamAuthRequested,
   resolveDbConnectionTargets
@@ -163,9 +162,6 @@ export async function connect() {
     process.exit();
   }
   const port = +process.env.DB_PORT;
-  if (targets.write.iam || targets.read.iam) {
-    installMysqlIamAuthSupport();
-  }
   write_pool = createApiDbPool(targets.write, port, 5);
   read_pool = createApiDbPool(targets.read, port, 10);
   logger.info(

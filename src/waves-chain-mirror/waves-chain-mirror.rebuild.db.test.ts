@@ -3,7 +3,7 @@
 // stamps; and nothing outside the mirror's rows.
 import 'reflect-metadata';
 import * as fs from 'fs';
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
 import * as os from 'os';
 import * as path from 'path';
 import {

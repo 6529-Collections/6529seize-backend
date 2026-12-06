@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
 import {
   DROPS_TABLE,
   WAVE_RELAY_EVENTS_TABLE,

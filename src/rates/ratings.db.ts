@@ -16,7 +16,7 @@ import {
   LazyDbAccessCompatibleService
 } from '../sql-executor';
 
-const mysql = require('mysql');
+const mysql = require('mysql2');
 
 function compareStrings(a: string, b: string): number {
   if (a < b) return -1;
