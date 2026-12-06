@@ -5,7 +5,6 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
-  PROFILES_ACTIVITY_LOGS_TABLE,
   COMPETITION_OUTCOME_AWARDS_TABLE,
   COMPETITION_DECISIONS_TABLE,
   COMPETITION_DECISION_WINNERS_TABLE
@@ -15,7 +14,6 @@ import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
 import { CompetitionRoutingRecord } from './competition.types';
 import { NativeDecisionAward } from './native-competition-runtime.repository';
-import { CompetitionVoteActivityMigrationRepository } from './competition-vote-activity-migration.repository';
 import { archivedCompetitionVoteActivitySql } from './competition-vote-activity-history';
 
 export type CompetitionMyVotesSort =
@@ -90,12 +88,6 @@ export class CompetitionInteractionRepository extends LazyDbAccessCompatibleServ
       // Retained primary logs supply pre-migration history. Exclude linked
       // native projections: their DATETIME rounding must not replace exact
       // native milliseconds. Unknown timestamps remain null, last.
-      const readHistory = await new CompetitionVoteActivityMigrationRepository(
-        () => this.db
-      ).readsHistory(ctx);
-      const logSource = readHistory
-        ? `(${archivedCompetitionVoteActivitySql})`
-        : PROFILES_ACTIVITY_LOGS_TABLE;
       joins = `LEFT JOIN (
         SELECT activity.drop_id,MAX(activity.occurred_at) AS last_voted_at FROM (
           SELECT entry.drop_id,h.occurred_at FROM ${COMPETITION_VOTE_HISTORY_TABLE} h
@@ -104,7 +96,7 @@ export class CompetitionInteractionRepository extends LazyDbAccessCompatibleServ
             AND h.value<>h.previous_value AND JSON_EXTRACT(h.contents,'$.reason') IS NULL
           UNION ALL
           SELECT log.target_id,TIMESTAMPDIFF(MICROSECOND,'1970-01-01',log.created_at) DIV 1000
-          FROM ${logSource} log
+          FROM (${archivedCompetitionVoteActivitySql}) log
           WHERE log.competition_id=:competitionId AND log.profile_id=:profileId AND log.type='DROP_VOTE_EDIT'
             AND NOT EXISTS (
               SELECT 1 FROM ${COMPETITION_VOTE_HISTORY_TABLE} linked

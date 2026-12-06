@@ -49,6 +49,7 @@ import {
   PINNED_WAVES_TABLE,
   PROFILE_WAVES_TABLE,
   PUSH_NOTIFICATION_CANCELLATIONS_TABLE,
+  UNVERIFIED_MINT_PRICING_ALERTS_TABLE,
   USER_GROUPS_TABLE,
   WAVE_CHAT_DROP_COOLDOWNS_TABLE,
   WAVE_CURATIONS_TABLE,
@@ -305,6 +306,8 @@ export const LEGACY_DM_KEPT_TABLES: Readonly<Record<string, string>> = {
     'Distribution job checkpoints and report acknowledgements; no message content, retained to prevent duplicate processing',
   [DROP_FORGE_READINESS_TABLE]:
     'Mint readiness checkpoints and Ops report acknowledgements; retained to prevent duplicate processing',
+  [UNVERIFIED_MINT_PRICING_ALERTS_TABLE]:
+    'On-chain mint pricing alert receipts retain deduplication history and contain blockchain references and delivery metadata only',
   [ATTACHMENTS_TABLE]:
     'Deleted only when no remaining drop links the attachment (shared assets survive)',
   [DROPS_TABLE]: 'Deleted by id after every drop-owned row is gone',

@@ -321,6 +321,8 @@ function alertDescription(alert: Alert, amber: boolean): string {
   if (websocket) return websocket;
   const d = alert.diagnostic;
   if (!d) return DESCRIPTIONS[alert.code];
+  if (d.operation === 'MINT_PRICING_UNVERIFIED')
+    return 'Mint pricing unverified after trace failure. See the priority wave post or correlated logs for affected transactions.';
   let operation = d.operation ?? alert.service;
   if (operation === 'NFT_REFRESH') operation = 'NFT refresh';
   if (operation === 'WS_OUTBOUND_SEND') operation = 'WebSocket send';

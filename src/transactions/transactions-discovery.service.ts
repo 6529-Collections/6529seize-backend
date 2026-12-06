@@ -11,9 +11,18 @@ import {
   fromHex
 } from '@/alchemy-sdk';
 import { getAlchemyInstance } from '../alchemy';
+import { getRpcChainId, Network } from '@/ethereum-rpc/ethereum-rpc-network';
 import { Logger } from '../logging';
 import { Transaction } from '../entities/ITransaction';
-import { findDiscoveredTransactionValues } from '../transaction_values';
+import {
+  findDiscoveredTransactionValues,
+  ReportUnverifiedMintPricing
+} from '../transaction_values';
+import { isConfigured as isPriorityWaveConfigured } from '@/priority-alerts.context';
+import {
+  collectUnverifiedMintPricing,
+  reportUnconfiguredMintPricing
+} from './unverified-mint-pricing-alerts';
 import { consolidateTransactions } from '../db';
 import { Time } from '../time';
 import { discoverEns } from '../ens';
@@ -25,13 +34,12 @@ export class TransactionsDiscoveryService {
     private readonly transactionsDb: TransactionsDiscoveryDb,
     private readonly getAlchemyInstance: () => Alchemy,
     private readonly enhanceTransactionValues: (
-      transactions: Transaction[]
-    ) => Promise<Transaction[]>
+      transactions: Transaction[],
+      onUnverifiedMintPricing: ReportUnverifiedMintPricing,
+      network: Network
+    ) => Promise<Transaction[]>,
+    private readonly reportMintPricing = reportUnconfiguredMintPricing
   ) {}
-
-  private get alchemy(): Alchemy {
-    return this.getAlchemyInstance();
-  }
 
   async getAndSaveTransactionsForContract(
     contract: string,
@@ -44,7 +52,10 @@ export class TransactionsDiscoveryService {
     this.logger.info(
       `Discovering new transactions for contract ${contract}. Looking from block ${startingBlock} to block ${endBlock}.`
     );
+    const alchemy = this.getAlchemyInstance();
+    const network = alchemy.config.network;
     for await (const transactionsFullBlock of this.getTransactionsFullBlocks(
+      alchemy,
       contract,
       startingBlock,
       endBlock
@@ -58,16 +69,43 @@ export class TransactionsDiscoveryService {
         );
         // Receipt reconciliation must run after this semantic merge so each
         // row represents the complete transfer amount for its ownership key.
-        const transactions =
-          await this.enhanceTransactionsWithDetails(mergedTransactions);
+        const unverifiedPricing = new Map<Transaction, readonly string[]>();
+        const transactions = await this.enhanceTransactionValues(
+          mergedTransactions,
+          (row, categories) => unverifiedPricing.set(row, categories),
+          network
+        );
+        const savedRows = consolidateTransactions(transactions);
+        const affected = collectUnverifiedMintPricing(
+          savedRows,
+          unverifiedPricing
+        );
+        const queueAlerts = isPriorityWaveConfigured();
+        const affectedHashes = new Set(affected.map((mint) => mint.tx_hash));
+        const savedHashes = new Set(
+          savedRows.map((row) => row.transaction.toLowerCase())
+        );
         await this.transactionsDb.batchUpsertTransactions(
-          consolidateTransactions(transactions)
+          savedRows,
+          queueAlerts
+            ? {
+                chainId: getRpcChainId(network),
+                contract,
+                mints: affected,
+                resolvedHashes: Array.from(savedHashes).filter(
+                  (hash) => !affectedHashes.has(hash)
+                )
+              }
+            : undefined
         );
         this.logger.info(
           `Saved ${
             transactions.length
           } transactions (blocks ${minBlock}-${maxBlock}) in ${start.diffFromNow()}`
         );
+        if (affected.length > 0 && !queueAlerts) {
+          this.reportMintPricing(contract, affected);
+        }
         this.logger.info(`Registering new addresses for ENS`);
         const ensStart = Time.now();
         await discoverEns(now);
@@ -84,6 +122,7 @@ export class TransactionsDiscoveryService {
   // Gets transactions from alchemy and yields them in batches. It never yields non-complete blocks data.
   // Finishes if it has gotten to current block and there are no more transactions.
   private async *getTransactionsFullBlocks(
+    alchemy: Alchemy,
     contract: string,
     startingBlock: number,
     endBlock: number | null
@@ -100,7 +139,7 @@ export class TransactionsDiscoveryService {
         pageKey
       );
       const { transfers, pageKey: nextPageKey } =
-        await this.alchemy.core.getAssetTransfers(alchemyParams);
+        await alchemy.core.getAssetTransfers(alchemyParams);
 
       const { transactions: newTransactions, duplicateCount } =
         this.mapNewAlchemyTransfers(transfers, seenTransferIds);
@@ -336,19 +375,12 @@ export class TransactionsDiscoveryService {
 
     return Array.from(transactionMap.values());
   }
-
-  private async enhanceTransactionsWithDetails(
-    transactions: Transaction[]
-  ): Promise<Transaction[]> {
-    if (!transactions.length) {
-      return transactions;
-    }
-    return this.enhanceTransactionValues(transactions);
-  }
 }
+
+export const TRANSACTIONS_DISCOVERY_NETWORK = Network.ETH_MAINNET;
 
 export const transactionsDiscoveryService = new TransactionsDiscoveryService(
   transactionsDb,
-  getAlchemyInstance,
+  () => getAlchemyInstance(TRANSACTIONS_DISCOVERY_NETWORK),
   findDiscoveredTransactionValues
 );

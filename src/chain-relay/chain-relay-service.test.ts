@@ -419,17 +419,21 @@ describe('ChainRelayService pending operations', () => {
     expect(await service.awaiting(JOINER.address)).toEqual([]);
   });
 
-  it('relays at once when every signature comes with it', async () => {
-    const { service, gateway } = setup();
-    const op = await service.createPending(
-      { ...bothSigned(), opType: 271 },
-      ANCHOR.address
-    );
-    expect(op.status).toBe('SUBMITTED');
-    expect(op.op_type).toBe('IDENTITY_JOIN');
-    expect(gateway.submit).toHaveBeenCalledTimes(1);
-    expect(gateway.submit.mock.calls[0][0]).toMatchObject({ txId: TX });
-  });
+  it.each([271, '271'])(
+    'relays join code %p with both signers in reverse order',
+    async (opType) => {
+      const { service, gateway } = setup();
+      const input = bothSigned();
+      const op = await service.createPending(
+        { ...input, opType, required: [...input.required].reverse() },
+        ANCHOR.address
+      );
+      expect(op.status).toBe('SUBMITTED');
+      expect(op.op_type).toBe('IDENTITY_JOIN');
+      expect(gateway.submit).toHaveBeenCalledTimes(1);
+      expect(gateway.submit.mock.calls[0][0]).toMatchObject({ txId: TX });
+    }
+  );
 
   it('holds only identity joins', async () => {
     const { service, db } = setup();
@@ -499,6 +503,11 @@ describe('ChainRelayService pending operations', () => {
     await refused({
       ...joinInput(),
       required: [{ role: 4, keyType: 1, signer: JOINER.address }]
+    });
+    const [identitySigner] = joinInput().required;
+    await refused({
+      ...joinInput(),
+      required: [identitySigner!, identitySigner!]
     });
     await refused({ ...joinInput(), principal: '0x' + 'ee'.repeat(32) });
     await refused({ ...joinInput(), principal: null });

@@ -16,8 +16,6 @@ import desktopRoutes from './desktop/routes.desktop';
 import distributionPhotosRoutes from './distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
 import bookmarkedDropsRoutes from './drops/bookmarked-drops.routes';
-import boostedDropsRoutes from './drops/boosted-drops.routes';
-import curatedProfileWaveDropsRoutes from './drops/curated-profile-wave-drops.routes';
 import dropIdsRoutes from './drops/drop-ids.routes';
 import dropsMediaRoutes from './drops/drops-media.routes';
 import dropsRoutes from './drops/drops.routes';
@@ -72,7 +70,7 @@ import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
-import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
+import { optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
 import { DropType } from '@/entities/IDrop';
@@ -1010,11 +1008,10 @@ function wireApp() {
     `/consolidations`,
     cacheRequest(),
     async function (req: any, res: any) {
-      const block = optionalQueryDigits(req.query, 'block');
       const pageSize = getPageSize(req, DEFAULT_MAX_SIZE);
       const page = getPage(req);
 
-      await db.fetchConsolidations(pageSize, page, block).then((result) => {
+      await db.fetchConsolidations(pageSize, page).then((result) => {
         result.data.map((a: any) => {
           a.wallets = JSON.parse(a.wallets);
         });
@@ -1106,6 +1103,7 @@ function wireApp() {
     });
   });
 
+  // This health probe is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health', async (req, res) => {
     const healthData = await getCachedHealthData();
 
@@ -1116,6 +1114,7 @@ function wireApp() {
     return res.json(healthData);
   });
 
+  // This Sentry webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/dev-alerts', async (req: any, res: any) => {
     const verification = verifySentryWebhook(req);
     if (!verification.ok) {
@@ -1133,6 +1132,7 @@ function wireApp() {
     return res.status(result.status).send(result.body);
   });
 
+  // This GitHub webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/gh-hooks', async (req: any, res: any) => {
     function timingSafeEqual(a: string, b: string) {
       const aBuf = Buffer.from(a);
@@ -1257,6 +1257,7 @@ function wireApp() {
 
   rootRouter.use('/ci-pipeline-alerts', ciPipelineAlertRoutes);
 
+  // The health dashboard is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health/ui', async (req, res) => {
     const healthData = await getCachedHealthData();
     const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -1268,12 +1269,14 @@ function wireApp() {
     return res.send(html);
   });
 
+  // This UI asset is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/favicon.svg', async (req, res) => {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(LOGO_SVG);
   });
 
+  // The welcome route is intentionally omitted from the public OpenAPI spec.
   rootRouter.get(``, async function (req: any, res: any) {
     const image = await db.fetchRandomImage();
     return res.json({
@@ -1291,8 +1294,6 @@ function wireApp() {
   // freeze is on, wave, decision, entry, vote, wave REP and poll writes are
   // refused. Chat stays open.
   apiRouter.use(wavesFreezeMiddleware());
-  apiRouter.use(`/boosted-drops`, boostedDropsRoutes);
-  apiRouter.use(`/curated-profile-wave-drops`, curatedProfileWaveDropsRoutes);
   apiRouter.use(`/drop-ids`, dropIdsRoutes);
   apiRouter.use(`/drops-bookmarked`, bookmarkedDropsRoutes);
   apiRouter.use(`/feed`, feedRoutes);

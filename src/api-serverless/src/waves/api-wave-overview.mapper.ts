@@ -64,6 +64,10 @@ import {
   canDeleteRepliesInWave,
   canReplyInWaveChat
 } from '@/waves/wave-chat-replies.helpers';
+import {
+  wavesScopeService,
+  WavesScopeService
+} from '@/waves-scope/waves-scope.service';
 
 export interface ApiWaveOverviewMapperOptions {
   readonly groupIdsUserIsEligibleFor?: string[];
@@ -109,7 +113,8 @@ export class ApiWaveOverviewMapper {
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly userGroupsService: UserGroupsService,
     private readonly directMessageWaveDisplayService: DirectMessageWaveDisplayService,
-    private readonly identityFetcher: IdentityFetcher
+    private readonly identityFetcher: IdentityFetcher,
+    private readonly wavesScope: Pick<WavesScopeService, 'staysForDisplay'>
   ) {}
 
   public async mapWaves(
@@ -167,7 +172,8 @@ export class ApiWaveOverviewMapper {
         chatDropCooldownsByWaveId,
         waveIdsWithVisibleSubwaves,
         followedSubwaveContextsByParentWaveId,
-        waveIdsWithCompetitions
+        waveIdsWithCompetitions,
+        staysOnSiteByWaveId
       ] = await Promise.all([
         this.wavesApiDb.findWavesMetricsByWaveIds(waveIds, ctx),
         this.findStaticOverviewContextsByWaveId(relatedEntities, ctx),
@@ -247,7 +253,10 @@ export class ApiWaveOverviewMapper {
           : Promise.resolve(
               {} as Record<string, FollowedSubwaveOverviewContext>
             ),
-        this.wavesApiDb.findWaveIdsWithCompetitions(waveIds, ctx)
+        this.wavesApiDb.findWaveIdsWithCompetitions(waveIds, ctx),
+        // One lookup for every wave in the response, parents included: the
+        // same source as ApiWave's and ApiWaveMin's stays_on_site.
+        this.wavesScope.staysForDisplay(waveIds, ctx)
       ]);
       const {
         descriptionDropPartOnesByDropId,
@@ -281,6 +290,7 @@ export class ApiWaveOverviewMapper {
               chatDropCooldownsByWaveId[wave.id]?.next_drop_timestamp,
             hasSubwaves: waveIdsWithVisibleSubwaves.has(wave.id),
             hasCompetitions: waveIdsWithCompetitions.has(wave.id),
+            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false,
             profilesById
           });
           return acc;
@@ -433,6 +443,7 @@ export class ApiWaveOverviewMapper {
     nextDropTimestamp,
     hasSubwaves,
     hasCompetitions,
+    staysOnSite,
     profilesById
   }: {
     wave: WaveEntity;
@@ -451,6 +462,8 @@ export class ApiWaveOverviewMapper {
     nextDropTimestamp?: number;
     hasSubwaves: boolean;
     hasCompetitions: boolean;
+    /** Whether the wave stays on 6529.io (wavesScopeService.staysForDisplay). */
+    staysOnSite: boolean;
     profilesById: Record<string, ApiProfileMin>;
   }): ApiWaveOverview {
     const pfp = resolveWavePictureOverride(wave.picture, display);
@@ -474,6 +487,7 @@ export class ApiWaveOverviewMapper {
       }),
       total_drops_count: metrics?.drops_count ?? 0,
       is_private: wave.visibility_group_id !== null,
+      stays_on_site: staysOnSite,
       wave_rep: mapWaveRepSummary(metrics),
       wave_score: mapWaveScore(metrics)
     };
@@ -670,5 +684,6 @@ export const apiWaveOverviewMapper = new ApiWaveOverviewMapper(
   identitySubscriptionsDb,
   userGroupsService,
   directMessageWaveDisplayService,
-  identityFetcher
+  identityFetcher,
+  wavesScopeService
 );

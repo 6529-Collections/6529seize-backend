@@ -728,10 +728,7 @@ export async function applyHistoryWrites(
           competitionId: competition.id,
           entryId: write.entryRowId,
           voterProfileId: write.voterProfileId,
-          previousVote: write.previous,
-          value: write.value,
-          occurredAt: write.occurredAt,
-          ...(write.reason ? { reason: write.reason } : {})
+          occurredAt: write.occurredAt
         },
         sequence,
         { connection }
