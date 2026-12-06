@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import * as mysql from 'mysql';
 import {
+  DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
   DROPS_PARTS_TABLE,
   DROPS_TABLE,
@@ -32,7 +33,8 @@ import type {
 import {
   executeLegacyDmShells,
   planLegacyDmShells,
-  type LegacyDmShellJournal
+  type LegacyDmShellJournal,
+  type LegacyDmShellJournalEntry
 } from './legacy-dm-shells';
 
 const CUTOFF = Date.parse('2026-12-04T00:00:00Z');
@@ -114,6 +116,12 @@ const publicWave = aWave({
   description_drop_id: 'd-p'
 });
 const dmWaves = [waveA1, waveA2, waveB, waveC];
+// A DM-flagged wave whose group was already missing before any run.
+const strandedWave = aWave({
+  is_direct_message: true,
+  chat_group_id: 'missing-group',
+  description_drop_id: 'd-s'
+});
 
 const drop = (id: string, waveId: string) => ({
   id,
@@ -193,7 +201,7 @@ const seed = (
   } = {}
 ) => [
   withUserGroups([groupA, groupB, groupC, groupO, groupP]),
-  withWaves([...dmWaves, publicWave, ...(extra.waves ?? [])]),
+  withWaves([...dmWaves, publicWave, strandedWave, ...(extra.waves ?? [])]),
   {
     table: DROPS_TABLE,
     rows: [
@@ -209,6 +217,18 @@ const seed = (
   {
     table: DROPS_PARTS_TABLE,
     rows: ['d-a1', 'd-a2', 'd-b', 'd-c', 'd-p', 'public-drop'].map(part)
+  },
+  {
+    table: DROP_MEDIA_TABLE,
+    rows: [
+      {
+        drop_id: 'd-b',
+        drop_part_id: 1,
+        url: 'https://cdn.example/drops/d-b/photo.jpg',
+        mime_type: 'image/jpeg',
+        wave_id: waveB.id
+      }
+    ]
   },
   {
     table: PROFILE_GROUPS_TABLE,
@@ -279,7 +299,9 @@ const seed = (
     table: VIEWER_GROUP_SET_MEMBERS_TABLE,
     rows: [
       { set_hash: 'h'.repeat(64), group_id: groupA.id },
-      { set_hash: 'h'.repeat(64), group_id: groupP.id }
+      { set_hash: 'h'.repeat(64), group_id: groupP.id },
+      // A group an interrupted run deleted (the journal names it).
+      { set_hash: 'h'.repeat(64), group_id: 'gone-group' }
     ]
   },
   {
@@ -287,7 +309,8 @@ const seed = (
     rows: [
       upload('up-orphan', null),
       upload('up-linked', publicWave.id),
-      upload('up-new', null, CUTOFF + 1)
+      upload('up-new', null, CUTOFF + 1),
+      upload('up-dm-wave', waveB.id)
     ]
   }
 ];
@@ -298,14 +321,42 @@ const count = async (table: string) =>
   Number(
     (await db.query<{ c: unknown }>(`select count(*) as c from ${table}`))[0].c
   );
-const journal = (pending: string[][] = []) => {
+/** An in-memory journal, as the CLI's file journal behaves. */
+const journal = (pending: LegacyDmShellJournalEntry[] = []) => {
   const events: string[] = [];
+  const open = new Map(pending.map((entry) => [entry.id, entry]));
   const j: LegacyDmShellJournal = {
-    pending: () => pending,
-    begin: (page, waveIds) => events.push(`begin ${page} ${waveIds.length}`),
-    end: (page) => events.push(`end ${page}`)
+    pending: () => Array.from(open.values()),
+    begin: (page, waveIds, groupIds) => {
+      const id = `run:${page}`;
+      open.set(id, { id, waveIds: [...waveIds], groupIds: [...groupIds] });
+      events.push(`begin ${page} ${waveIds.length} ${groupIds.length}`);
+      return id;
+    },
+    end: (id) => {
+      open.delete(id);
+      events.push(`end ${id}`);
+    }
   };
   return { j, events };
+};
+/** Throws on the nth delete of a community group (a crash mid-page). */
+const failingOnGroupDelete = (n: number): LegacyDmDb => {
+  let seen = 0;
+  const guard = (tx: LegacyDmSql): LegacyDmSql => ({
+    query: (sql, params) => tx.query(sql, params),
+    execute: (sql, params) => {
+      if (sql.startsWith(`delete from ${USER_GROUPS_TABLE}`) && ++seen === n) {
+        throw new Error('simulated crash');
+      }
+      return tx.execute(sql, params);
+    }
+  });
+  return {
+    query: db.query,
+    execute: db.execute,
+    inTransaction: (work) => db.inTransaction((tx) => work(guard(tx)))
+  };
 };
 
 describeWithSeed('Legacy DM shell deletion', seed(), () => {
@@ -316,6 +367,9 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     });
     expect(plan.dmWaves).toBe(4);
     expect(plan.dmGroups).toBe(4);
+    expect(plan.strandedDmWaves).toBe(1);
+    expect(plan.inconsistentWaves).toBe(1);
+    expect(plan.unknownHeldWaves).toBe(0);
     expect(plan.orphanDmGroups).toBe(1);
     expect(plan.sharedDmGroups).toBe(1);
     expect(plan.memberRows).toBe(5);
@@ -335,7 +389,9 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
 
   it('deletes every DM shell and keeps public rows, relay cursors and sockets', async () => {
     const media: LegacyDmMediaEntry[] = [];
-    const { j, events } = journal([['gone-wave']]);
+    const { j, events } = journal([
+      { id: 'old', waveIds: ['gone-wave'], groupIds: ['gone-group'] }
+    ]);
     const result = await executeLegacyDmShells(db, {
       ...run,
       orphanUploadIds: ['up-orphan'],
@@ -346,7 +402,9 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     });
     expect(result.groups).toBe(4);
     expect(result.waves).toBe(4);
-    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual([publicWave.id]);
+    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
+      [publicWave.id, strandedWave.id].sort()
+    );
     expect(await ids(`select id from ${USER_GROUPS_TABLE}`)).toEqual([
       groupP.id
     ]);
@@ -365,7 +423,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(
       await ids(`select wave_id as id from ${WAVE_READER_METRICS_TABLE}`)
     ).toEqual([publicWave.id]);
-    expect(events).toEqual(['begin 1 4', 'end 1']);
+    expect(events).toEqual(['end old', 'begin 1 4 4', 'end run:1']);
     expect(
       await ids(`select wave_id as id from ${PINNED_WAVES_TABLE}`)
     ).toEqual([publicWave.id]);
@@ -402,9 +460,18 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(
       media.map((m) => (m.kind === 'upload_object' ? m.key : '')).sort()
     ).toEqual([
+      '',
+      'drops/up-dm-wave/up-dm-wave.jpg',
       'drops/up-orphan/up-orphan.jpg',
+      'prod/drop-media-ingest/drops/up-dm-wave.jpg',
       'prod/drop-media-ingest/drops/up-orphan.jpg'
     ]);
+    // The description drop's media reached the manifest before its row went.
+    expect(media).toContainEqual({
+      kind: 'drop_media_url',
+      url: 'https://cdn.example/drops/d-b/photo.jpg'
+    });
+    expect(await count(DROP_MEDIA_TABLE)).toBe(0);
     // A second run finds nothing more.
     const again = await executeLegacyDmShells(db, {
       ...run,
@@ -412,7 +479,9 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     });
     expect(again.groups).toBe(0);
     expect(again.waves).toBe(0);
-    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual([publicWave.id]);
+    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
+      [publicWave.id, strandedWave.id].sort()
+    );
   });
 
   it('bounds every phase by maxGroups and never splits a group from its waves', async () => {
@@ -427,7 +496,8 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
        where w.is_direct_message = 1 and not exists (
          select 1 from ${USER_GROUPS_TABLE} g where g.id = w.chat_group_id)`
     );
-    expect(Number(stranded[0].c)).toBe(0);
+    // Only the wave that had no group before the run.
+    expect(Number(stranded[0].c)).toBe(1);
     // A list two groups use stays while either exists.
     const aOrC = await ids(
       `select id from ${USER_GROUPS_TABLE} where id in ('${groupA.id}', '${groupC.id}')`
@@ -454,7 +524,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     });
     expect(result.groups).toBe(3);
     expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
-      [publicWave.id, waveB.id].sort()
+      [publicWave.id, waveB.id, strandedWave.id].sort()
     );
     expect(
       await ids(
@@ -475,8 +545,55 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
         })
       ).rejects.toThrow(/listed uploads/);
     }
-    expect(await count(WAVES_TABLE)).toBe(5);
-    expect(await count(DROP_MEDIA_UPLOADS_TABLE)).toBe(3);
+    expect(await count(WAVES_TABLE)).toBe(6);
+    expect(await count(DROP_MEDIA_UPLOADS_TABLE)).toBe(4);
+  });
+
+  it('refuses a held id that is not a DM wave', async () => {
+    await expect(
+      executeLegacyDmShells(db, { ...run, heldWaveIds: [waveB.id, 'typo'] })
+    ).rejects.toThrow(/held wave ids are not DM waves \(typo\)/);
+    expect(await count(WAVES_TABLE)).toBe(6);
+  });
+
+  it('survives a crash mid-page: the group in flight rolls back, the next run finishes and sweeps', async () => {
+    const { j, events } = journal();
+    await expect(
+      executeLegacyDmShells(failingOnGroupDelete(2), { ...run, journal: j })
+    ).rejects.toThrow(/simulated crash/);
+    // Begun, not ended; one group gone, the failing one intact with its waves.
+    expect(events).toEqual(['begin 1 4 4']);
+    expect(
+      await ids(
+        `select id from ${USER_GROUPS_TABLE} where is_direct_message = 1`
+      )
+    ).toHaveLength(3);
+    const stranded = await db.query<{ c: unknown }>(
+      `select count(*) as c from ${WAVES_TABLE} w
+       where w.is_direct_message = 1 and not exists (
+         select 1 from ${USER_GROUPS_TABLE} g where g.id = w.chat_group_id)`
+    );
+    // Only the wave that had no group before the run.
+    expect(Number(stranded[0].c)).toBe(1);
+    const result = await executeLegacyDmShells(db, { ...run, journal: j });
+    expect(events.slice(1)).toEqual([
+      'end run:1',
+      `begin 1 ${result.waves} ${result.groups}`,
+      'end run:1'
+    ]);
+    expect(
+      await ids(
+        `select id from ${USER_GROUPS_TABLE} where is_direct_message = 1`
+      )
+    ).toEqual([]);
+    // The group deleted before the crash left no row in the viewer set
+    // (gone-group is not in this run's journal, so it stays).
+    expect(
+      await ids(`select group_id as id from ${VIEWER_GROUP_SET_MEMBERS_TABLE}`)
+    ).toEqual(['gone-group', groupP.id].sort());
+    expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
+      [publicWave.id, strandedWave.id].sort()
+    );
   });
 
   it('refuses before the cutoff and a bad maxGroups, deleting nothing', async () => {
@@ -486,7 +603,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     await expect(
       executeLegacyDmShells(db, { ...run, maxGroups: 0 })
     ).rejects.toThrow(/positive integer/);
-    expect(await count(WAVES_TABLE)).toBe(5);
+    expect(await count(WAVES_TABLE)).toBe(6);
   });
 });
 
@@ -520,7 +637,7 @@ describeWithSeed(
         plan.blockers['wave curations of non-DM waves using a DM group']
       ).toBe(1);
       await expect(executeLegacyDmShells(db, run)).rejects.toThrow(/refused/);
-      expect(await count(WAVES_TABLE)).toBe(8);
+      expect(await count(WAVES_TABLE)).toBe(9);
       expect(await count(PROFILE_GROUPS_TABLE)).toBe(7);
     });
   }
@@ -534,10 +651,10 @@ describeWithSeed(
       await expect(executeLegacyDmShells(db, run)).rejects.toThrow(
         /drops in DM waves other than the description drop/
       );
-      expect(await count(WAVES_TABLE)).toBe(5);
+      expect(await count(WAVES_TABLE)).toBe(6);
       await executeLegacyDmShells(db, { ...run, heldWaveIds: [waveB.id] });
       expect(await ids(`select id from ${WAVES_TABLE}`)).toEqual(
-        [publicWave.id, waveB.id].sort()
+        [publicWave.id, waveB.id, strandedWave.id].sort()
       );
       expect(
         await ids(`select id from ${DROPS_TABLE} where wave_id = '${waveB.id}'`)

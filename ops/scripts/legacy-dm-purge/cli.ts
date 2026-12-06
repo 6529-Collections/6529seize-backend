@@ -185,9 +185,11 @@ function heldWaveIdsFromEnv(): string[] {
 }
 
 /**
- * The shell deletion's journal: a page's wave ids before its groups go
- * (BEGIN), and END once its last sweep ran. Pages begun and not ended are
- * swept again first on the next run.
+ * The shell deletion's journal: a page's wave and group ids before its
+ * groups go (`begin`), and an `end` once its last sweep ran. Pages begun and
+ * not ended are swept again first on the next run, and ended then. A torn
+ * last line (a crash mid-write) is ignored. Delete the file once the run is
+ * verified: it lists DM wave and group ids.
  */
 function fileJournal(path: string): LegacyDmShellJournal {
   const lines = (() => {
@@ -197,24 +199,36 @@ function fileJournal(path: string): LegacyDmShellJournal {
       return [];
     }
   })();
-  const begun = new Map<string, string[]>();
-  for (const line of lines) {
-    const entry = JSON.parse(line) as {
-      at: string;
-      page: number;
-      waveIds?: string[];
-    };
-    const key = `${entry.at}:${entry.page}`;
-    if (entry.waveIds) begun.set(key, entry.waveIds);
-    else begun.delete(key);
-  }
+  const open = new Map<string, { waveIds: string[]; groupIds: string[] }>();
+  lines.forEach((line, index) => {
+    let entry: { id: string; waveIds?: string[]; groupIds?: string[] };
+    try {
+      entry = JSON.parse(line);
+    } catch (error) {
+      if (index === lines.length - 1) return;
+      throw error;
+    }
+    if (entry.waveIds) {
+      open.set(entry.id, {
+        waveIds: entry.waveIds,
+        groupIds: entry.groupIds ?? []
+      });
+    } else {
+      open.delete(entry.id);
+    }
+  });
   const runAt = new Date().toISOString();
   const write = (entry: object) =>
     appendFileSync(path, JSON.stringify(entry) + '\n', { mode: 0o600 });
   return {
-    pending: () => Array.from(begun.values()),
-    begin: (page, waveIds) => write({ at: runAt, page, waveIds }),
-    end: (page) => write({ at: runAt, page })
+    pending: () =>
+      Array.from(open.entries()).map(([id, entry]) => ({ id, ...entry })),
+    begin: (page, waveIds, groupIds) => {
+      const id = `${runAt}:${page}`;
+      write({ id, waveIds, groupIds });
+      return id;
+    },
+    end: (id) => write({ id })
   };
 }
 

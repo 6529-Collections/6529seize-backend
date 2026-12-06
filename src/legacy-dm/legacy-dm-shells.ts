@@ -76,6 +76,10 @@ export interface LegacyDmShellPlan {
   readonly memberRows: number;
   /** DM-flagged waves whose group flag disagrees: reported, never touched. */
   readonly inconsistentWaves: number;
+  /** DM-flagged waves whose chat group row is missing (before any run). */
+  readonly strandedDmWaves: number;
+  /** Held wave ids that are not DM waves (the run refuses while any). */
+  readonly unknownHeldWaves: number;
   readonly blockers: Record<string, number>;
   readonly rows: Record<string, number>;
   /** Rows that name DM waves and stay (see LEGACY_DM_SHELL_KEPT). */
@@ -92,10 +96,22 @@ export interface LegacyDmShellPlan {
  * Wave ids of pages whose groups may already be gone but whose final sweep
  * has not run. The CLI keeps it in a file next to the media manifest.
  */
+export interface LegacyDmShellJournalEntry {
+  readonly id: string;
+  readonly waveIds: readonly string[];
+  readonly groupIds: readonly string[];
+}
+
 export interface LegacyDmShellJournal {
-  pending(): string[][];
-  begin(page: number, waveIds: readonly string[]): void;
-  end(page: number): void;
+  /** Pages begun (by this or an earlier run) and not ended. */
+  pending(): LegacyDmShellJournalEntry[];
+  /** Records a page's waves and groups before its groups go; returns its id. */
+  begin(
+    page: number,
+    waveIds: readonly string[],
+    groupIds: readonly string[]
+  ): string;
+  end(id: string): void;
 }
 
 export interface LegacyDmShellOptions {
@@ -328,6 +344,33 @@ async function heldGroupIds(
   return out;
 }
 
+/** DM-flagged waves whose chat group row is missing. */
+async function strandedDmWaves(sql: LegacyDmSql): Promise<number> {
+  return countOf(
+    await sql.query<{ c: unknown }>(
+      `select count(*) as c from ${WAVES_TABLE} w
+       where w.is_direct_message = 1 and w.chat_group_id is not null
+         and not exists (select 1 from ${USER_GROUPS_TABLE} g where g.id = w.chat_group_id)`
+    )
+  );
+}
+
+/** Held ids that do not name a DM wave (a typo would un-hold a DM). */
+async function unknownHeldWaves(
+  sql: LegacyDmSql,
+  heldWaveIds: readonly string[]
+): Promise<string[]> {
+  if (!heldWaveIds.length) return [];
+  const known = new Set(
+    await idsOf(
+      sql,
+      `select w.id from ${WAVES_TABLE} w where w.id in (?) and w.id in (${DM_WAVES_SQL})`,
+      [heldWaveIds]
+    )
+  );
+  return heldWaveIds.filter((id) => !known.has(id));
+}
+
 /** The DM groups this run deletes, in id order. */
 async function targetGroups(
   sql: LegacyDmSql,
@@ -485,6 +528,8 @@ export async function planLegacyDmShells(
     heldGroups: held.size,
     memberRows,
     inconsistentWaves: await count(INCONSISTENT_DM_WAVES_SQL),
+    strandedDmWaves: await strandedDmWaves(sql),
+    unknownHeldWaves: (await unknownHeldWaves(sql, heldWaveIds)).length,
     blockers: await blockers(sql, heldWaveIds),
     rows,
     kept: {
@@ -762,7 +807,14 @@ export async function executeLegacyDmShells(
     if (n) rows[name] = (rows[name] ?? 0) + n;
   };
 
+  const unknownHeld = await unknownHeldWaves(db, options.heldWaveIds);
+  if (unknownHeld.length) {
+    throw new Error(
+      `Legacy DM shell deletion refused: ${unknownHeld.length} held wave ids are not DM waves (${unknownHeld.join(', ')})`
+    );
+  }
   assertNoBlockers(await blockers(db, options.heldWaveIds));
+  const strandedBefore = await strandedDmWaves(db);
   const uploads = await checkOrphanUploads(
     db,
     options.orphanUploadIds ?? [],
@@ -776,9 +828,13 @@ export async function executeLegacyDmShells(
   const columns = await waveGroupColumns(db);
   const jsonRefs = await groupJsonReferences(db);
 
-  // A page that stopped after its groups went: sweep it first.
-  for (const waveIds of options.journal?.pending() ?? []) {
-    await sweepWaves(db, waveIds, add);
+  // A page that stopped after its groups went: sweep it first, and remember
+  // its groups for the viewer-set pass.
+  const journaledGroupIds: string[] = [];
+  for (const entry of options.journal?.pending() ?? []) {
+    await sweepWaves(db, entry.waveIds, add);
+    journaledGroupIds.push(...entry.groupIds);
+    options.journal?.end(entry.id);
   }
 
   // 1. Listed orphan uploads: media keys first.
@@ -857,7 +913,7 @@ export async function executeLegacyDmShells(
     await assertPageUnreferenced(db, page, columns, jsonRefs);
     await sweepWaves(db, waveIds, add);
     await clearPage(db, waves, add, options.onMedia);
-    options.journal?.begin(pageNo, waveIds);
+    const journalId = options.journal?.begin(pageNo, waveIds, page);
     for (const groupId of page) {
       const n = await db.inTransaction((tx) =>
         deleteGroupWithWaves(tx, groupId, add)
@@ -869,14 +925,14 @@ export async function executeLegacyDmShells(
       }
     }
     await sweepWaves(db, waveIds, add);
-    options.journal?.end(pageNo);
+    if (journalId !== undefined) options.journal?.end(journalId);
     log(
       `page ${pageNo}: ${deletedGroups} DM groups, ${deletedWaves} waves deleted`
     );
   }
 
   // 4. The deleted groups' member rows in viewer sets: one pass.
-  const deletedSet = new Set(deletedGroupIds);
+  const deletedSet = new Set([...deletedGroupIds, ...journaledGroupIds]);
   const setRows = (
     await db.query<{ set_hash: unknown; group_id: unknown }>(
       `select set_hash, group_id from ${VIEWER_GROUP_SET_MEMBERS_TABLE}
@@ -895,17 +951,12 @@ export async function executeLegacyDmShells(
     );
   }
 
-  // 5. Every DM wave must still have its group.
-  const stranded = countOf(
-    await db.query<{ c: unknown }>(
-      `select count(*) as c from ${WAVES_TABLE} w
-       where w.is_direct_message = 1 and w.chat_group_id is not null
-         and not exists (select 1 from ${USER_GROUPS_TABLE} g where g.id = w.chat_group_id)`
-    )
-  );
-  if (stranded) {
+  // 5. No DM wave may have lost its group in this run.
+  const strandedAfter = await strandedDmWaves(db);
+  if (strandedAfter > strandedBefore) {
+    log(`rows: ${JSON.stringify(rows)}`);
     throw new Error(
-      `${stranded} DM waves have no group after the run: investigate before anything else`
+      `${strandedAfter - strandedBefore} DM waves lost their group in this run: investigate before anything else`
     );
   }
   log(`done: ${deletedGroups} DM groups, ${deletedWaves} DM waves`);
