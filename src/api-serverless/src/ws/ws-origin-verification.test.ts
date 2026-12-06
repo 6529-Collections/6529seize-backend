@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import {
   parseWsOriginPolicy,
+  readOriginSecret,
   WS_ORIGIN_VERIFY_DEFAULT_SECRET_ID,
   WS_ORIGIN_VERIFY_HEADER,
   wsOriginOutcome,
@@ -24,6 +25,9 @@ function handshake(
     requestContext: { connectionId: 'conn-1', requestId: 'req-1' }
   } as any;
 }
+
+/** Lets a background reread finish. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function secret(policy: unknown): WsOriginSecretRead {
   return { kind: 'found', text: JSON.stringify(policy) };
@@ -298,8 +302,51 @@ describe('WsOriginVerifier', () => {
     await expect(t.verifier.check(direct)).resolves.toBe('allow');
     expect(t.readSecret).toHaveBeenCalledTimes(1);
     t.advance(60_000);
-    await expect(t.verifier.check(direct)).resolves.toBe('refuse');
+    // Decided with the policy it holds; the reread runs in the background.
+    await expect(t.verifier.check(direct)).resolves.toBe('allow');
+    await settle();
     expect(t.readSecret).toHaveBeenCalledTimes(2);
+    await expect(t.verifier.check(direct)).resolves.toBe('refuse');
+  });
+
+  it('never holds a handshake on a reread once it has a policy', async () => {
+    let finish: (read: WsOriginSecretRead) => void = () => undefined;
+    let calls = 0;
+    const readSecret = jest.fn((): Promise<WsOriginSecretRead> => {
+      calls += 1;
+      return calls === 1
+        ? Promise.resolve(secret({ mode: 'enforce', header: VALUE_A }))
+        : new Promise((resolve) => (finish = resolve));
+    });
+    let now = 0;
+    const verifier = new WsOriginVerifier({
+      secretId: () => 'ws-origin-verify',
+      readSecret,
+      now: () => now,
+      record: () => undefined,
+      logger: { info: jest.fn(), error: jest.fn() }
+    });
+    await expect(verifier.check(direct)).resolves.toBe('refuse');
+    now += 5 * 60_000;
+    await expect(verifier.check(direct)).resolves.toBe('refuse');
+    await expect(verifier.check(verified)).resolves.toBe('allow');
+    expect(readSecret).toHaveBeenCalledTimes(2);
+    finish(secret({ mode: 'off' }));
+    await settle();
+    await expect(verifier.check(direct)).resolves.toBe('allow');
+  });
+
+  it('rolls back to allowing everything when the mode changes to off', async () => {
+    const t = setup([
+      secret({ mode: 'enforce', header: VALUE_A }),
+      secret({ mode: 'off' })
+    ]);
+    await expect(t.verifier.check(direct)).resolves.toBe('refuse');
+    t.advance(5 * 60_000);
+    await t.verifier.check(direct);
+    await settle();
+    await expect(t.verifier.check(direct)).resolves.toBe('allow');
+    expect(t.logger.info).toHaveBeenLastCalledWith('[WS_ORIGIN] Policy: off');
   });
 
   it('shares one read between concurrent handshakes', async () => {
@@ -343,7 +390,10 @@ describe('WsOriginVerifier', () => {
     await expect(t.verifier.check(direct)).resolves.toBe('refuse');
     t.advance(5 * 60_000);
     await expect(t.verifier.check(direct)).resolves.toBe('refuse');
+    await settle();
     t.advance(30_000);
+    await expect(t.verifier.check(direct)).resolves.toBe('refuse');
+    await settle();
     await expect(t.verifier.check(direct)).resolves.toBe('refuse');
     expect(t.logger.error).toHaveBeenCalledTimes(2);
     expect(t.logger.error).toHaveBeenLastCalledWith(
@@ -358,9 +408,53 @@ describe('WsOriginVerifier', () => {
     await t.verifier.check(verified);
     t.advance(5 * 60_000);
     await t.verifier.check(verified);
+    await settle();
+    expect(t.readSecret).toHaveBeenCalledTimes(2);
     expect(t.logger.info).toHaveBeenCalledTimes(1);
     expect(t.logger.info).toHaveBeenCalledWith(
       '[WS_ORIGIN] Policy: report (1 accepted value)'
     );
+  });
+});
+
+describe('readOriginSecret', () => {
+  const named = (name: string) => Object.assign(new Error(name), { name });
+
+  it('returns the text of the current version of the named secret', async () => {
+    const send = jest.fn(async () => ({ SecretString: '{"mode":"off"}' }));
+    await expect(
+      readOriginSecret('ws-origin-verify', { send } as any)
+    ).resolves.toEqual({ kind: 'found', text: '{"mode":"off"}' });
+    expect((send.mock.calls[0] as any[])[0].input).toEqual({
+      SecretId: 'ws-origin-verify'
+    });
+  });
+
+  it('calls a secret that does not exist absent', async () => {
+    const send = jest.fn(async () => {
+      throw named('ResourceNotFoundException');
+    });
+    await expect(
+      readOriginSecret('ws-origin-verify', { send } as any)
+    ).resolves.toEqual({ kind: 'absent' });
+  });
+
+  it.each(['InvalidRequestException', 'AccessDeniedException', 'TimeoutError'])(
+    'throws %s, so the verifier keeps its policy',
+    async (name) => {
+      const send = jest.fn(async () => {
+        throw named(name);
+      });
+      await expect(
+        readOriginSecret('ws-origin-verify', { send } as any)
+      ).rejects.toMatchObject({ name });
+    }
+  );
+
+  it('throws for a secret without a text value', async () => {
+    const send = jest.fn(async () => ({ SecretBinary: new Uint8Array([1]) }));
+    await expect(
+      readOriginSecret('ws-origin-verify', { send } as any)
+    ).rejects.toThrow('The secret has no text value');
   });
 });

@@ -28,10 +28,14 @@ import { metricEnvironment } from '@/metric-environment';
  * - `also_accept`: further accepted values, used while the value rotates.
  *
  * No secret means `off`, so this code changes nothing until the secret
- * exists. A container reads the secret again at most every five minutes.
- * When it cannot be read, the container keeps the policy it last read, and
- * a container that never read one lets handshakes through and logs an
- * error. Values are compared as SHA-256 digests and are never logged.
+ * exists. A container reads the secret again at most every five minutes;
+ * once it holds a policy, it rereads in the background and decides each
+ * handshake with the policy it holds. When a read fails, the container
+ * keeps the policy it last read, and a container that never read one lets
+ * handshakes through and logs an error. A deleted secret stays unreadable
+ * through its recovery window, so containers keep their last policy: roll
+ * back by changing `mode`, not by deleting the secret. Values are compared
+ * as SHA-256 digests and are never logged.
  */
 
 /** Header name the distribution sends (lowercase; matched case-insensitively). */
@@ -219,7 +223,9 @@ export class WsOriginVerifier {
       this.reading ??= this.read(secretId).finally(() => {
         this.reading = null;
       });
-      await this.reading;
+      // With a policy in hand the reread runs in the background, so a slow
+      // Secrets Manager call never holds a handshake.
+      if (!this.policy) await this.reading;
     }
     return this.policy;
   }
@@ -286,7 +292,7 @@ export function wsOriginSecretId(
 
 let secretsClient: SecretsManagerClient | null = null;
 
-async function readOriginSecret(secretId: string): Promise<WsOriginSecretRead> {
+function defaultSecretsClient(): SecretsManagerClient {
   secretsClient ??= new SecretsManagerClient({
     region: process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION,
     maxAttempts: 2,
@@ -295,8 +301,20 @@ async function readOriginSecret(secretId: string): Promise<WsOriginSecretRead> {
       socketTimeout: 2_000
     })
   });
+  return secretsClient;
+}
+
+/**
+ * The secret's current text. Only a secret that does not exist is `absent`;
+ * every other failure, such as a secret scheduled for deletion or a denied
+ * read, is thrown, so the verifier keeps the policy it holds.
+ */
+export async function readOriginSecret(
+  secretId: string,
+  client: Pick<SecretsManagerClient, 'send'> = defaultSecretsClient()
+): Promise<WsOriginSecretRead> {
   try {
-    const answer = await secretsClient.send(
+    const answer = await client.send(
       new GetSecretValueCommand({ SecretId: secretId })
     );
     if (typeof answer.SecretString !== 'string') {
@@ -341,7 +359,7 @@ function recordOriginCheck(record: WsOriginCheckRecord): void {
 
 export const wsOriginVerifier = new WsOriginVerifier({
   secretId: () => wsOriginSecretId(),
-  readSecret: readOriginSecret,
+  readSecret: (secretId) => readOriginSecret(secretId),
   now: () => Date.now(),
   record: recordOriginCheck,
   logger: Logger.get('WS_ORIGIN')
