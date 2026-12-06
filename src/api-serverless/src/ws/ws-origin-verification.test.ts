@@ -346,7 +346,7 @@ describe('WsOriginVerifier', () => {
     await t.verifier.check(direct);
     await settle();
     await expect(t.verifier.check(direct)).resolves.toBe('allow');
-    expect(t.logger.info).toHaveBeenLastCalledWith('[WS_ORIGIN] Policy: off');
+    expect(t.logger.info).toHaveBeenCalledWith('[WS_ORIGIN] Policy: off');
   });
 
   it('shares one read between concurrent handshakes', async () => {

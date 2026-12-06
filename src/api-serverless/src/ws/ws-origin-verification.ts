@@ -247,11 +247,12 @@ export class WsOriginVerifier {
       this.problem('is not a valid policy');
       return;
     }
+    const count = policy.digests.length;
     this.use(
       policy,
-      `${policy.mode} (${policy.digests.length} accepted value${
-        policy.digests.length === 1 ? '' : 's'
-      })`
+      policy.mode === 'off'
+        ? 'off'
+        : `${policy.mode} (${count} accepted value${count === 1 ? '' : 's'})`
     );
   }
 
