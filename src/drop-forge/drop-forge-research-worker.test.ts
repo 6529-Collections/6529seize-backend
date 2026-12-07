@@ -10,9 +10,13 @@ import {
 import {
   LaunchRecord,
   LaunchSafetyError,
+  LaunchWalletBlockError,
   SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
-import { buildLaunchPlan } from '@/drop-forge/drop-forge.plan';
+import {
+  buildLaunchPlan,
+  SUBMISSION_CUTOFF_SECONDS
+} from '@/drop-forge/drop-forge.plan';
 import {
   testConfig,
   testPlan,
@@ -148,6 +152,30 @@ function setup(total = 287) {
   };
 }
 beforeEach(() => jest.clearAllMocks());
+it('reports the first out-of-window wallet failure after retry exhaustion', async () => {
+  const { worker, research, record, chain, advance, start } = setup();
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  start();
+  advance(cutoff - research.due);
+  research.late_delivery = true;
+  record.data.wallet_blocks = {
+    'post-mint': {
+      reason: 'INSUFFICIENT_ETH',
+      attempts: 2,
+      retry_at: cutoff,
+      exhaustion_reported: true
+    }
+  };
+  chain.prepare.mockRejectedValue(
+    new LaunchWalletBlockError('INSUFFICIENT_ETH')
+  );
+  await worker.tick();
+  expect(research.window_reported).toBe(true);
+  expect(record.data.events.filter((event) => event.error)).toMatchObject([
+    { audit_only: false, next_wallet_retry: null }
+  ]);
+});
+
 it('waits for Research instead of finishing at the Public update, then signs one eighteen-token intent and mirrors completion', async () => {
   const {
     worker,

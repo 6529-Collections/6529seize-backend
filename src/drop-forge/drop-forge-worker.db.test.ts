@@ -1317,6 +1317,55 @@ describe('scheduled groups and manual takeover', () => {
     expect(f.signer.sign).not.toHaveBeenCalled();
     expect(f.chain.broadcast).not.toHaveBeenCalled();
   });
+  it.each(['RUNNING', 'PAUSED'] as const)(
+    'retries a temporary manual configuration read failure while %s',
+    async (state) => {
+      const f = await setup();
+      const data = (await f.read())!.data;
+      const receipt = {
+        status: 1,
+        confirmations: 12,
+        blockHash: 'initialize',
+        blockNumber: 100
+      };
+      jest.mocked(f.chain.inspectTransaction!).mockResolvedValue({
+        calldata: encodeLaunchAction(data, data.actions[0]),
+        receipt
+      });
+      f.chain.receipt.mockResolvedValue(receipt);
+      jest
+        .mocked(f.chain.completed!)
+        .mockRejectedValueOnce(
+          new LaunchRpcUnavailableError('Confirmed configuration unavailable')
+        )
+        .mockResolvedValueOnce({ total: 0, metadata: data.metadata });
+      await f.repository.change(
+        f.id,
+        async (record) => {
+          record.state = state;
+          record.data.manual_transactions = [
+            { hash: 'initialize', state: 'PENDING' }
+          ];
+        },
+        {}
+      );
+      await expect(f.worker.tick(f.id)).rejects.toBeInstanceOf(
+        LaunchRpcUnavailableError
+      );
+      const beforeRetry = (await f.read())!;
+      expect(beforeRetry.state).toBe(state);
+      expect(beforeRetry.data.manual_transactions?.[0].state).toBe('PENDING');
+
+      await f.worker.tick(f.id);
+      const afterRetry = (await f.read())!;
+      expect(afterRetry.state).toBe(state);
+      expect(afterRetry.data.actions[0]).toMatchObject({
+        state: 'CONFIRMED',
+        hash: 'initialize'
+      });
+      expect(f.signer.sign).not.toHaveBeenCalled();
+    }
+  );
   it('sets the phase update baseline after its remaining manual credits are recorded', async () => {
     const f = await setup();
     const data = (await f.read())!.data;

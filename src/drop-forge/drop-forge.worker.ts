@@ -550,7 +550,7 @@ export class DropForgeWorker {
       attempted,
       walletRetry,
       attempt,
-      auditOnly: walletBlock?.report === false
+      auditOnly: !outsideWindow && walletBlock?.report === false
     });
     if (outsideWindow || walletRetry === null)
       reportPhaseCompletion(record, action, true);
