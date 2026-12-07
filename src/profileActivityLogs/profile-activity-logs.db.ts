@@ -1,10 +1,8 @@
-import {
-  competitionVoteActivityLogsSql,
-  profileActivityLogColumns
-} from '@/competitions/competition-vote-activity-history';
+import { profileActivityLogColumns } from '@/competitions/competition-vote-activity-history';
 import {
   buildProfileNicActivityQuery,
-  ProfileNicActivitySearch
+  ProfileNicActivitySearch,
+  withoutVoteLogTypes
 } from './profile-nic-activity.query';
 import {
   ConnectionWrapper,
@@ -49,6 +47,9 @@ import {
 } from '@/competitions/competition-anonymity';
 
 const mysql = require('mysql2');
+
+/** Most log entries one page returns. */
+export const PROFILE_LOGS_MAX_PAGE_SIZE = 500;
 
 const PROFILE_LATEST_LOG_RETRY_CODES = new Set([
   'ER_LOCK_DEADLOCK',
@@ -331,6 +332,9 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       ctx
     );
     const query = buildProfileNicActivityQuery(search, access);
+    if (!query) {
+      return { logs: [], nextPosition: null };
+    }
     const rows = await this.db.execute<
       ProfileActivityLog & { nic_cursor_created_at: string | null }
     >(query.sql, query.params);
@@ -350,23 +354,25 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
   }
 
   public async searchLogs(
-    params: ProfileLogSearchParams,
+    request: ProfileLogSearchParams,
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
+    const type = withoutVoteLogTypes(request.type);
+    if (request.type?.length && !type.length) {
+      return [];
+    }
+    const params: ProfileLogSearchParams = { ...request, type };
     ctx.timer?.start(`${this.constructor.name}->searchLogs`);
-    const includesVotes =
-      !params.type?.length ||
-      params.type.includes(ProfileActivityLogType.DROP_VOTE_EDIT);
+    const allTypes = !type.length;
 
-    const MAX_PAGE_SIZE = 500;
     const DEFAULT_PAGE_SIZE = 200;
 
     const page = params.pageRequest.page;
     const page_size =
       params.pageRequest.page_size < 1
         ? DEFAULT_PAGE_SIZE
-        : params.pageRequest.page_size > MAX_PAGE_SIZE
-          ? MAX_PAGE_SIZE
+        : params.pageRequest.page_size > PROFILE_LOGS_MAX_PAGE_SIZE
+          ? PROFILE_LOGS_MAX_PAGE_SIZE
           : params.pageRequest.page_size;
 
     const offsetVal = (page - 1) * page_size;
@@ -447,9 +453,9 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     const viewerGroupsCteSql = sharedViewerGroups
       ? `${sharedViewerGroups.cteSql},`
       : '';
-    if (includesVotes) {
+    if (allTypes) {
       try {
-        return await this.searchWithCompetitionVotes(params, {
+        return await this.searchAllTypes(params, {
           groupPieces,
           waveAccess,
           viewerGroupsCteSql,
@@ -656,9 +662,9 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     return result;
   }
 
-  /** Limit each source before merging so a vote lookup never materializes the
-   * whole shared log or the whole vote history. Apply visibility before limits. */
-  private async searchWithCompetitionVotes(
+  /** Without a type filter, limit each actor branch before merging. Apply
+   * visibility before limits. Stored DROP_VOTE_EDIT rows stay out. */
+  private async searchAllTypes(
     params: ProfileLogSearchParams,
     {
       groupPieces,
@@ -687,32 +693,22 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       filters.push('pa_logs.additional_data_1 = :ratingMatter');
     if (params.category) filters.push('pa_logs.additional_data_2 = :category');
     if (params.target_id) filters.push('pa_logs.target_id = :targetId');
-    if (params.type?.length) filters.push('pa_logs.type in (:types)');
     const actorColumns = ['profile_id', 'proxy_id'];
     if (params.includeProfileIdToIncoming) actorColumns.push('target_id');
     const actorFilters = params.profile_id
       ? actorColumns.map((column) => `pa_logs.${column} = :profileId`)
       : ['1 = 1'];
-    const sources = [
-      {
-        table: PROFILES_ACTIVITY_LOGS_TABLE,
-        condition: "pa_logs.type <> 'DROP_VOTE_EDIT'"
-      },
-      { table: `(${competitionVoteActivityLogsSql})`, condition: '1 = 1' }
-    ];
     const columns = profileActivityLogColumns
       .map((column) => `pa_logs.${column}`)
       .join(', ');
-    const branches = sources.flatMap(({ table, condition }) =>
-      actorFilters.map(
-        (actor) => `(
+    const branches = actorFilters.map(
+      (actor) => `(
         ${groupPieces.where}
-        select ${columns} from ${table} pa_logs ${groupPieces.join}
-        where ${[condition, actor, ...filters].join(' and ')}
+        select ${columns} from ${PROFILES_ACTIVITY_LOGS_TABLE} pa_logs ${groupPieces.join}
+        where ${["pa_logs.type <> 'DROP_VOTE_EDIT'", actor, ...filters].join(' and ')}
         order by pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
         limit :branchLimit
       )`
-      )
     );
     const rows = await this.db.execute<
       Omit<ProfileActivityLog, 'created_at'> & { created_at: string }
@@ -730,7 +726,6 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
         ratingMatter: params.rating_matter,
         category: params.category,
         targetId: params.target_id,
-        types: params.type,
         profileId: params.profile_id
       }
     );

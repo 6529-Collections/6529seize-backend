@@ -13,14 +13,21 @@ jest.mock('@/api/tdh/api.tdh.db', () => {
 });
 
 import express, { NextFunction, Request, Response } from 'express';
+import fc from 'fast-check';
 import { Server } from 'http';
 import { BadRequestException, ApiCompliantException } from '@/exceptions';
 import { resolveMetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
-import { MetricsConsolidatedTdhView } from '@/api/tdh/api.tdh.db';
+import {
+  MetricsCollector,
+  MetricsConsolidatedTdhView,
+  MetricsContent
+} from '@/api/tdh/api.tdh.db';
 import router, {
   MAX_TDH_CSV_ROWS,
   MAX_TDH_JSON_PAGE_SIZE,
   MAX_TDH_SEARCH_TERMS,
+  resolveMetricsCollector,
+  resolveMetricsContent,
   resolveMetricsTdhView
 } from '@/api/tdh/api.tdh.routes';
 
@@ -140,6 +147,49 @@ describe('api.tdh.routes', () => {
     });
   });
 
+  describe.each([
+    {
+      name: 'content',
+      resolve: resolveMetricsContent,
+      values: Object.values(MetricsContent) as string[]
+    },
+    {
+      name: 'collector',
+      resolve: resolveMetricsCollector,
+      values: Object.values(MetricsCollector) as string[]
+    }
+  ])('resolve metrics $name', ({ name, resolve, values }) => {
+    it('keeps no filter when the value is omitted', () => {
+      expect(resolve(undefined)).toBeUndefined();
+    });
+
+    it('resolves every value in any letter case', () => {
+      fc.assert(
+        fc.property(
+          fc.constantFrom(...values),
+          fc.array(fc.boolean(), { minLength: 20, maxLength: 20 }),
+          (value, upper) => {
+            const cased = value
+              .split('')
+              .map((char, index) =>
+                upper[index % upper.length]
+                  ? char.toUpperCase()
+                  : char.toLowerCase()
+              )
+              .join('');
+            expect(resolve(cased)).toBe(value);
+          }
+        )
+      );
+    });
+
+    it('fails for an unknown value', () => {
+      expect(() => resolve('Rememes')).toThrow(
+        new BadRequestException(`Unsupported ${name}: Rememes`)
+      );
+    });
+  });
+
   describe('GET /api/tdh/consolidated_metrics', () => {
     beforeEach(() => {
       mockFetchConsolidatedMetrics.mockReset();
@@ -182,6 +232,35 @@ describe('api.tdh.routes', () => {
         error: 'Unsupported tdh_view: raw'
       });
       expect(mockFetchConsolidatedMetrics).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['content', 'content=Rememes', 'Unsupported content: Rememes'],
+      ['collector', 'collector=Whales', 'Unsupported collector: Whales']
+    ])('returns 400 when %s is unknown', async (_name, query, error) => {
+      const response = await getRoute(`/api/tdh/consolidated_metrics?${query}`);
+
+      expect(response.status).toBe(400);
+      expect(JSON.parse(response.body)).toEqual({ error });
+      expect(mockFetchConsolidatedMetrics).not.toHaveBeenCalled();
+    });
+
+    it('passes known content and collector values in any letter case', async () => {
+      const response = await getRoute(
+        '/api/tdh/consolidated_metrics?content=memes&collector=meme%20szn%20set'
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockFetchConsolidatedMetrics).toHaveBeenCalledWith(
+        'level',
+        'DESC',
+        1,
+        50,
+        expect.objectContaining({
+          content: MetricsContent.MEMES,
+          collector: MetricsCollector.MEMES_SETS
+        })
+      );
     });
 
     it('returns 400 when sort is repeated', async () => {

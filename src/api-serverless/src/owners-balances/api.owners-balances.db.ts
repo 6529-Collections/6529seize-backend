@@ -13,6 +13,7 @@ import { fetchLatestTDHBlockNumber, fetchPaginated } from '../../../db-api';
 import { sqlExecutor } from '../../../sql-executor';
 import { ApiOwnerBalancePage } from '../generated/models/ApiOwnerBalancePage';
 import { ApiOwnerBalance } from '../generated/models/ApiOwnerBalance';
+import { ApiOwnerBalanceRow } from '../generated/models/ApiOwnerBalanceRow';
 import { ApiOwnerBalanceMemes } from '../generated/models/ApiOwnerBalanceMemes';
 import type { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
 import type { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
@@ -22,7 +23,7 @@ export const fetchAllOwnerBalances = async (
   pageSize: number,
   sortDir: string
 ): Promise<ApiOwnerBalancePage> => {
-  return fetchPaginated<ApiOwnerBalance>(
+  return fetchPaginated<ApiOwnerBalanceRow>(
     CONSOLIDATED_OWNERS_BALANCES_TABLE,
     {},
     `total_balance ${sortDir}`,

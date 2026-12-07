@@ -155,6 +155,15 @@ function directionSql(direction: CompetitionPageRequest['direction']): string {
   return direction === 'ASC' ? 'asc' : 'desc';
 }
 
+/**
+ * A winner keeps the place it won. Any other entry takes its live leaderboard
+ * place: the stored rank of an active entry is a frozen copy from the legacy
+ * migration that nothing refreshes.
+ */
+function entryRankSql(entryAlias: string, leaderboardAlias: string): string {
+  return `case when ${entryAlias}.status = 'WINNER' then ${entryAlias}.\`rank\` else ${leaderboardAlias}.\`rank\` end`;
+}
+
 function pageFromRows<T>(
   rows: readonly T[],
   limit: number
@@ -350,7 +359,10 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
   ): Promise<CompetitionEntry[]> {
     if (!entryIds.length) return [];
     const rows = await this.db.execute<NativeEntryRecord>(
-      `select ce.* from ${COMPETITION_ENTRIES_TABLE} ce
+      `select ce.*, ${entryRankSql('ce', 'leaderboard')} as \`rank\`
+       from ${COMPETITION_ENTRIES_TABLE} ce
+       left join ${COMPETITION_LEADERBOARD_ENTRIES_TABLE} leaderboard
+         on leaderboard.competition_id = ce.competition_id and leaderboard.entry_id = ce.id
        where ce.competition_id=:competitionId and ce.id in (:entryIds)
          and ${competitionEntryVisibleSql('ce')}`,
       { competitionId, entryIds },
@@ -421,15 +433,16 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
                leaderboard.\`rank\` is null asc, leaderboard.\`rank\` asc,
                ce.id asc`;
     } else if (request.sort === 'rank') {
-      order = `coalesce(ce.\`rank\`, leaderboard.\`rank\`) is null asc,
-               coalesce(ce.\`rank\`, leaderboard.\`rank\`) ${directionSql(request.direction)},
+      const rank = entryRankSql('ce', 'leaderboard');
+      order = `${rank} is null asc,
+               ${rank} ${directionSql(request.direction)},
                ce.id asc`;
     } else {
       order = `ce.submitted_at ${directionSql(request.direction)},
                ce.id ${directionSql(request.direction)}`;
     }
     const rows = await this.db.execute<NativeEntryRecord>(
-      `select ce.*, coalesce(ce.\`rank\`, leaderboard.\`rank\`) as \`rank\` from ${COMPETITION_ENTRIES_TABLE} ce
+      `select ce.*, ${entryRankSql('ce', 'leaderboard')} as \`rank\` from ${COMPETITION_ENTRIES_TABLE} ce
        left join ${COMPETITION_LEADERBOARD_ENTRIES_TABLE} leaderboard
          on leaderboard.competition_id = ce.competition_id
         and leaderboard.entry_id = ce.id
@@ -458,7 +471,7 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<CompetitionEntry | null> {
     const row = await this.db.oneOrNull<NativeEntryRecord>(
-      `select ce.*, coalesce(ce.\`rank\`, leaderboard.\`rank\`) as \`rank\`
+      `select ce.*, ${entryRankSql('ce', 'leaderboard')} as \`rank\`
        from ${COMPETITION_ENTRIES_TABLE} ce
        left join ${COMPETITION_LEADERBOARD_ENTRIES_TABLE} leaderboard
          on leaderboard.competition_id = ce.competition_id and leaderboard.entry_id = ce.id
