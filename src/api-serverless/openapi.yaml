@@ -12631,8 +12631,9 @@ paths:
         Everything a client needs to run the D258(b) section 3 validity
         algorithm for the profile itself: the current enrolment (or null),
         earlier enrolments, every key grant under the current enrolment in
-        server order (seq ascending) with its signature, and every stored device
-        of the profile with its announced approval key. cutoff_at is
+        server order (seq ascending) with its signature, and the devices the
+        chain needs with their announced approval keys: active devices and
+        every device a current grant names. cutoff_at is
         E2EE_PQ_CUTOFF (unix ms) or null. Requires a profile; proxies are
         rejected; 404 E2EE_DISABLED while the feature flag is off.
       operationId: e2eeGetProfilePq
@@ -40615,7 +40616,9 @@ components:
             $ref: "#/components/schemas/ApiE2eePqGrant"
         devices:
           type: array
-          description: Every stored device of the profile, revoked ones included
+          description: >-
+            Active devices (unrevoked and unexpired) and every device a grant
+            under the current enrolment names, revoked ones included
           items:
             $ref: "#/components/schemas/ApiE2eePqProfileDevice"
         cutoff_at:

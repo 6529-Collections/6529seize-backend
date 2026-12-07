@@ -392,7 +392,10 @@ server's `approved` verdict (no signature), or null. `GET /e2ee/me` adds
 `pq_enrolment_id` and `pq_cutoff_at`. `GET /e2ee/profiles/{profile_id}/pq`
 returns what a client needs to verify for itself: the current enrolment,
 earlier ones, every grant under the current enrolment with its signature,
-and every stored device of the profile with its announcement.
+and the devices the chain needs with their announcements: active devices
+(unrevoked and unexpired) and every device a current grant names, revoked or
+not. A device missing from the record is unknown to clients and never
+approved (contract v1.5 section 13).
 
 Claims and roster adds (section 6):
 

@@ -1250,9 +1250,9 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       };
       const count =
         E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE;
-      // Listed devices: one per grant at most, plus the active ones. Under
-      // the registration limit (10 seen in 30 days) at most about 70 can be
-      // unexpired at once; 128 leaves room.
+      // Listed devices: one per grant at most, plus the active ones. Active
+      // devices are not hard-capped yet (renewals can keep unseen devices
+      // unexpired); 128 models them here, and a later change caps them.
       const device = {
         device_key: word,
         created_at: Number.MAX_SAFE_INTEGER,
@@ -1285,8 +1285,9 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         devices: Array.from({ length: count + 128 }, () => device),
         cutoff_at: Number.MAX_SAFE_INTEGER
       });
-      // The whole record, under the API's 6,291,456-byte response limit.
-      expect(Buffer.byteLength(record)).toBeLessThan(6_291_456);
+      // The whole record, with room for the response wrapper, under the API's
+      // 6,291,456-byte response limit.
+      expect(Buffer.byteLength(record)).toBeLessThan(6_200_000);
     });
 
     it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {
