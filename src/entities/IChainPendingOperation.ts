@@ -6,11 +6,12 @@ import {
 
 /**
  * An identity join drafted by the gateway, posted and signed by the
- * identity's wallet (role 0), held until the joining wallet (role 4) signs,
- * then relayed to the chain. Its principal, signers and expiry are its typed
- * data's. It is held only if its role-0 wallet belongs to that identity
- * when it is posted, and a wallet may have created at most five pending
- * ones.
+ * identity's wallet (role 0), held until the joining wallet (role 4) and
+ * any other wallets of the identity it lists to also sign (role 2) sign,
+ * then relayed to the chain. Its principal, role-0 and role-4 signers and
+ * expiry are its typed data's. It is held only if its role-0 wallet
+ * belongs to that identity when it is posted, and a wallet may have
+ * created at most five pending ones.
  */
 @Entity(CHAIN_PENDING_OPERATIONS_TABLE)
 @Index('chain_pending_operations_status_expiry_idx', ['status', 'expires_at'])
@@ -82,6 +83,14 @@ export class ChainPendingOperationSignerEntity {
   @PrimaryColumn({ type: 'varchar', length: 66, nullable: false })
   readonly tx_id!: string;
 
+  /**
+   * The signer's slot, not always its chain role: the chain role for entry
+   * 0 (0) and the joining wallet (4), and 100 + j for the j-th co-signer
+   * (chain role 2), the co-signers taken in ascending order of address. In
+   * slot order the rows are in the chain's signature order. Only
+   * src/chain-relay/chain-signer-slots.ts maps between the two; no answer
+   * shows a slot.
+   */
   @PrimaryColumn({ type: 'int', nullable: false })
   readonly role!: number;
 

@@ -14,6 +14,11 @@ type Conn = ConnectionWrapper<any>;
 export type PendingStatus = 'PENDING' | 'SUBMITTED' | 'FAILED' | 'CANCELLED';
 
 export interface PendingSigner {
+  /**
+   * The signer's slot as the `role` column stores it (chain-signer-slots):
+   * the chain role for entry 0 and the joining wallet, 100 + j for
+   * co-signer j. Rows read in slot order are in the chain's order.
+   */
   readonly role: number;
   readonly key_type: number;
   readonly signer: string;
@@ -100,9 +105,10 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /** Stores the signature of the signer in `slot` (PendingSigner.role). */
   async setSignature(
     txId: string,
-    role: number,
+    slot: number,
     sig: string,
     now: number,
     conn: Conn
@@ -110,8 +116,8 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
     await this.db.execute(
       `update ${CHAIN_PENDING_OPERATION_SIGNERS_TABLE}
        set sig = :sig, signed_at = :now
-       where tx_id = :txId and role = :role`,
-      { txId, role, sig, now },
+       where tx_id = :txId and role = :slot`,
+      { txId, slot, sig, now },
       { wrappedConnection: conn }
     );
   }
