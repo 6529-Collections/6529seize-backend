@@ -72,7 +72,7 @@ function getProviderErrorMessage(error: unknown): string {
     .toLowerCase();
 }
 
-function isRetryableProviderError(error: unknown): boolean {
+export function isRetryableProviderError(error: unknown): boolean {
   const record = getNestedErrorRecord(error);
   if (record?.code === 'NETWORK_ERROR' && record.event === 'changed')
     return false;

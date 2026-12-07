@@ -380,6 +380,8 @@ export const PUSH_NOTIFICATION_CANCELLATIONS_TABLE =
   'push_notification_cancellations';
 
 export const COMPETITION_VOTE_HISTORY_TABLE = 'competition_vote_history';
+export const COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE =
+  'competition_vote_activity_migration';
 export const COMPETITION_SCORE_HISTORY_TABLE = 'competition_score_history';
 export const COMPETITION_ENTRY_RUNTIME_TABLE = 'competition_entry_runtime';
 export const COMPETITION_WINNER_VOTES_TABLE = 'competition_winner_votes';
@@ -468,3 +470,6 @@ export const IDENTITY_TDH_SYNC_SCOPE_TABLE = 'identity_tdh_sync_scope';
 export const COMPETITION_SCORE_RESETS_TABLE = 'competition_score_resets';
 export const COMPETITION_SCORE_RESET_STATE_TABLE =
   'competition_score_reset_state';
+
+export const UNVERIFIED_MINT_PRICING_ALERTS_TABLE =
+  'unverified_mint_pricing_alerts';

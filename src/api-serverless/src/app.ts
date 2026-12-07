@@ -16,8 +16,6 @@ import desktopRoutes from './desktop/routes.desktop';
 import distributionPhotosRoutes from './distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
 import bookmarkedDropsRoutes from './drops/bookmarked-drops.routes';
-import boostedDropsRoutes from './drops/boosted-drops.routes';
-import curatedProfileWaveDropsRoutes from './drops/curated-profile-wave-drops.routes';
 import dropIdsRoutes from './drops/drop-ids.routes';
 import dropsMediaRoutes from './drops/drops-media.routes';
 import dropsRoutes from './drops/drops.routes';
@@ -60,7 +58,6 @@ import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
-import publicWavesRoutes from './waves/waves-public.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 import nftLinksRoutes from './nft-links/nft-links.routes';
@@ -73,7 +70,7 @@ import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
-import { optionalQueryDigits, optionalQueryString } from '@/api/query-values';
+import { optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
 import { DropType } from '@/entities/IDrop';
@@ -971,7 +968,7 @@ function wireApp() {
   apiRouter.get(
     `/transactions_memelab`,
     cacheRequest(),
-    async function (req: any, res: any) {
+    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
       const pageSize = getPageSize(req);
       const page = getPage(req);
 
@@ -1011,11 +1008,10 @@ function wireApp() {
     `/consolidations`,
     cacheRequest(),
     async function (req: any, res: any) {
-      const block = optionalQueryDigits(req.query, 'block');
       const pageSize = getPageSize(req, DEFAULT_MAX_SIZE);
       const page = getPage(req);
 
-      await db.fetchConsolidations(pageSize, page, block).then((result) => {
+      await db.fetchConsolidations(pageSize, page).then((result) => {
         result.data.map((a: any) => {
           a.wallets = JSON.parse(a.wallets);
         });
@@ -1084,21 +1080,14 @@ function wireApp() {
   apiRouter.get(
     `/recent_tdh_history/:consolidation_key`,
     cacheRequest(),
-    async function (req: any, res: any) {
-      const consolidationKey = req.params.consolidation_key;
-      await db.fetchRecentTDHHistory(consolidationKey).then((result) => {
-        result.map((d: any) => {
-          if (d.wallets && !Array.isArray(d.wallets)) {
-            d.wallets = JSON.parse(d.wallets);
-          }
-          const date = new Date(d.date);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          d.date = `${year}-${month}-${day}`;
-        });
-        return res.json(result);
-      });
+    async function (
+      req: Request<{ consolidation_key: string }>,
+      res: Response
+    ) {
+      const history = await db.fetchRecentTDHHistory(
+        req.params.consolidation_key
+      );
+      return res.json(history);
     }
   );
 
@@ -1114,6 +1103,7 @@ function wireApp() {
     });
   });
 
+  // This health probe is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health', async (req, res) => {
     const healthData = await getCachedHealthData();
 
@@ -1124,6 +1114,7 @@ function wireApp() {
     return res.json(healthData);
   });
 
+  // This Sentry webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/dev-alerts', async (req: any, res: any) => {
     const verification = verifySentryWebhook(req);
     if (!verification.ok) {
@@ -1141,6 +1132,7 @@ function wireApp() {
     return res.status(result.status).send(result.body);
   });
 
+  // This GitHub webhook is intentionally omitted from the public OpenAPI spec.
   rootRouter.post('/gh-hooks', async (req: any, res: any) => {
     function timingSafeEqual(a: string, b: string) {
       const aBuf = Buffer.from(a);
@@ -1265,6 +1257,7 @@ function wireApp() {
 
   rootRouter.use('/ci-pipeline-alerts', ciPipelineAlertRoutes);
 
+  // The health dashboard is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/health/ui', async (req, res) => {
     const healthData = await getCachedHealthData();
     const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -1276,12 +1269,14 @@ function wireApp() {
     return res.send(html);
   });
 
+  // This UI asset is intentionally omitted from the public OpenAPI spec.
   rootRouter.get('/favicon.svg', async (req, res) => {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(LOGO_SVG);
   });
 
+  // The welcome route is intentionally omitted from the public OpenAPI spec.
   rootRouter.get(``, async function (req: any, res: any) {
     const image = await db.fetchRandomImage();
     return res.json({
@@ -1299,8 +1294,6 @@ function wireApp() {
   // freeze is on, wave, decision, entry, vote, wave REP and poll writes are
   // refused. Chat stays open.
   apiRouter.use(wavesFreezeMiddleware());
-  apiRouter.use(`/boosted-drops`, boostedDropsRoutes);
-  apiRouter.use(`/curated-profile-wave-drops`, curatedProfileWaveDropsRoutes);
   apiRouter.use(`/drop-ids`, dropIdsRoutes);
   apiRouter.use(`/drops-bookmarked`, bookmarkedDropsRoutes);
   apiRouter.use(`/feed`, feedRoutes);
@@ -1349,7 +1342,6 @@ function wireApp() {
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
   apiRouter.use(`/waves`, waveQuickVoteRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
-  apiRouter.use(`/public/waves`, publicWavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);

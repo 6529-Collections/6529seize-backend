@@ -16,15 +16,13 @@ router.get(`/`, cacheRequest(), async function (req: any, res: any) {
   const showExpired = !!(
     req.query.show_expired && req.query.show_expired == 'true'
   );
-  const block = req.query.block;
 
   await fetchDelegationsByUseCase(
     collections,
     use_cases,
     showExpired,
     pageSize,
-    page,
-    block
+    page
   ).then((result) => {
     return returnPaginatedResult(result, req, res);
   });

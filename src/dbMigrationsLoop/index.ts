@@ -2,6 +2,7 @@ import {
   CompetitionScoreResetEntity,
   CompetitionScoreResetStateEntity
 } from '@/entities/ICompetitionScoreReset';
+import { expandCompetitionVoteHistory } from './competition-vote-activity-schema';
 import {
   COMPETITION_SCORE_RESETS_SCOPE,
   runCompetitionScoreResetsScope
@@ -364,6 +365,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         // or lengths.
         await widenGlobalTdhHistoryBeforeSchemaSync();
         await widenConsolidationKeysBeforeSchemaSync();
+        await expandCompetitionVoteHistory();
         await synchronizeSchemaBounded(getDataSource(), {
           acknowledgedDestructivePlanSha256
         });

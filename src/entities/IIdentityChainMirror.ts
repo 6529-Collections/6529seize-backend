@@ -231,6 +231,12 @@ export class IdentityChainMirrorStateEntity {
   @Column({ type: 'varchar', length: 100, nullable: true, default: null })
   readonly sync_after!: string | null;
 
+  /**
+   * When the last full sync ended (ms). Null before the first one ends and
+   * while any full sync runs. A person sets it to NULL to start a full sync:
+   * nothing else does except a relaunch, a retry list over 10,000 keys and
+   * the feed losing its height.
+   */
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly last_full_sync_at!: number | null;
 

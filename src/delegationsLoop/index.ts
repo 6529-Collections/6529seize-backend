@@ -124,6 +124,11 @@ export const handler = sentryContext.wrapLambdaHandler(
             );
           }
           if (requestedWallets) {
+            // Read here, not before doInDbContext: the switch-on settings
+            // come from the secret it loads.
+            if (isIdentityOnChain()) {
+              return refuseReconsolidation(requestedWallets);
+            }
             if (scopeBackfill) {
               throw new Error(
                 'Remove the scope backfill flag before reconsolidating'
@@ -561,6 +566,27 @@ async function reconsolidateWallets(
   );
 
   await reconsolidateAffectedWallets(affectedWallets, health);
+}
+
+/**
+ * From switch-on, identities, their wallets and their primary addresses come
+ * from the 6529 chain. A requested reconsolidation would set the affected
+ * wallets' primary addresses by 6529.io's own rule, which can disagree with
+ * the chain's, so the whole action is refused: it writes nothing and says so
+ * in the log.
+ */
+function refuseReconsolidation(wallets: string[]) {
+  const result = {
+    action: 'reconsolidate',
+    status: 'refused',
+    reason: 'identities are on the chain',
+    requested_wallets: wallets
+  };
+  logger.warn(
+    `[RECONSOLIDATE REFUSED] [IDENTITIES ARE ON THE CHAIN] [${wallets.length} WALLETS NOT RECONSOLIDATED]`,
+    result
+  );
+  return result;
 }
 
 async function reconsolidateRequestedWallets(

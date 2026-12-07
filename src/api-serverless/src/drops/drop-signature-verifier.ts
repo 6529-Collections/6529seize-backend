@@ -12,34 +12,61 @@ import {
   verifyContractWalletSignatureHash,
   verifyStructuredWalletSignature
 } from '../wallet-signatures/structured-wallet-signatures';
+import {
+  recordWriteSignatureFormat,
+  WriteSignatureCheck,
+  WriteSignatureSurface
+} from '@/api/wallet-signatures/write-signature-format-metrics';
 
 type StructuredDropSignatureRequest = ApiCreateDropRequest & {
   signature_message?: string | null;
 };
 
+interface DropSignatureCheck {
+  wallets: string[];
+  drop: StructuredDropSignatureRequest;
+  termsOfService: string | null;
+  waveName?: string | null;
+  audience?: string | null;
+  /**
+   * Counts this check in the signature-format metric under this surface.
+   * Only client writes pass it; re-checks such as the chain mirror's do not,
+   * so they never inflate the series.
+   */
+  recordAs?: WriteSignatureSurface;
+}
+
 export class DropSignatureVerifier {
   constructor(private readonly dropHasher: DropHasher) {}
 
-  public async isDropSignedByAnyOfGivenWallets({
+  public async isDropSignedByAnyOfGivenWallets(
+    request: DropSignatureCheck
+  ): Promise<boolean> {
+    const check = await this.verifyDropSignature(request);
+    if (check && request.recordAs) {
+      recordWriteSignatureFormat({ surface: request.recordAs, ...check });
+    }
+    return check?.valid ?? false;
+  }
+
+  /**
+   * The verification result with the signature format of the branch taken,
+   * or null when there is nothing to verify (no wallets or no signature).
+   */
+  private async verifyDropSignature({
     wallets,
     drop,
     termsOfService,
     waveName = null,
     audience = null
-  }: {
-    wallets: string[];
-    drop: StructuredDropSignatureRequest;
-    termsOfService: string | null;
-    waveName?: string | null;
-    audience?: string | null;
-  }): Promise<boolean> {
+  }: DropSignatureCheck): Promise<WriteSignatureCheck | null> {
     if (!wallets.length) {
-      return false;
+      return null;
     }
 
     const signature = drop.signature;
     if (!signature) {
-      return false;
+      return null;
     }
     const hash = this.dropHasher.hash({
       drop,
@@ -47,7 +74,7 @@ export class DropSignatureVerifier {
     });
     const structuredMessage = drop.signature_message ?? null;
     if (structuredMessage?.trimStart().startsWith('{')) {
-      return verifyMemesSubmissionSignature({
+      const valid = await verifyMemesSubmissionSignature({
         message: structuredMessage,
         signature,
         drop,
@@ -58,33 +85,21 @@ export class DropSignatureVerifier {
         expectedWaveName: waveName,
         expectedAudience: audience
       });
+      return { format: 'memes_submission', valid };
     }
     if (structuredMessage) {
-      const expectedAddress = this.getStructuredSigningAddress(
+      const valid = await this.verifyStructuredDropSignature({
         structuredMessage,
-        drop.signer_address
-      );
-      if (!expectedAddress) {
-        return false;
-      }
-      const signingAddress = await verifyStructuredWalletSignature({
-        message: structuredMessage,
         signature,
-        expectedAddress,
-        expectedChainId: ETHEREUM_MAINNET_CHAIN_ID,
-        expectedAction: 'create_drop',
-        expectedKind: 'action',
-        expectedPayloadHash: hash
+        signerAddress: drop.signer_address,
+        hash,
+        wallets
       });
-      if (!signingAddress) {
-        return false;
-      }
-      const walletSet = new Set(wallets.map((it) => it.toLowerCase()));
-      return walletSet.has(signingAddress);
+      return { format: 'structured', valid };
     }
 
     if (isStructuredSignaturesRequired()) {
-      return false;
+      return { format: 'legacy_text', valid: false };
     }
 
     const signingAddresses = await this.getSigningAddresses({
@@ -94,9 +109,48 @@ export class DropSignatureVerifier {
       candidateWallets: wallets
     });
     const walletSet = new Set(wallets.map((it) => it.toLowerCase()));
-    return signingAddresses.some((signingAddress) =>
-      walletSet.has(signingAddress)
+    return {
+      format: 'legacy_text',
+      valid: signingAddresses.some((signingAddress) =>
+        walletSet.has(signingAddress)
+      )
+    };
+  }
+
+  private async verifyStructuredDropSignature({
+    structuredMessage,
+    signature,
+    signerAddress,
+    hash,
+    wallets
+  }: {
+    structuredMessage: string;
+    signature: string;
+    signerAddress?: string;
+    hash: string;
+    wallets: string[];
+  }): Promise<boolean> {
+    const expectedAddress = this.getStructuredSigningAddress(
+      structuredMessage,
+      signerAddress
     );
+    if (!expectedAddress) {
+      return false;
+    }
+    const signingAddress = await verifyStructuredWalletSignature({
+      message: structuredMessage,
+      signature,
+      expectedAddress,
+      expectedChainId: ETHEREUM_MAINNET_CHAIN_ID,
+      expectedAction: 'create_drop',
+      expectedKind: 'action',
+      expectedPayloadHash: hash
+    });
+    if (!signingAddress) {
+      return false;
+    }
+    const walletSet = new Set(wallets.map((it) => it.toLowerCase()));
+    return walletSet.has(signingAddress);
   }
 
   private getStructuredSigningAddress(

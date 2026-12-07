@@ -43,12 +43,9 @@ import {
   SerialNosQueryParamSchema,
   UpdateDropSchema
 } from './drop.validator';
-import { dropsService, GetDropsBoostsRequest } from './drops.api.service';
+import { dropsService } from './drops.api.service';
 import { reactionsService } from './reactions.service';
 import { dropBookmarksApiService } from './drop-bookmarks.api.service';
-import { ApiPageSortDirection } from '../generated/models/ApiPageSortDirection';
-import { DEFAULT_MAX_SIZE, DEFAULT_PAGE_SIZE } from '../page-request';
-import { ApiDropBoostsPage } from '../generated/models/ApiDropBoostsPage';
 import { curationsApiService } from '@/api/curations/curations.api.service';
 import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
 import { ApiDropCuration } from '@/api/generated/models/ApiDropCuration';
@@ -151,33 +148,6 @@ router.get(
       { timer, authenticationContext }
     );
     res.send(latestDrops);
-  }
-);
-
-// GET /drops/signed-events is served by the generated OpenAPI routes, which
-// are mounted after this router; without this, '/:drop_id' below would read
-// "signed-events" as a drop id and answer 404.
-router.get('/signed-events', (_req: Request, _res: Response, next) =>
-  next('router')
-);
-
-router.get(
-  '/:drop_id',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<{ drop_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiDrop>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const dropId = req.params.drop_id;
-    const drop = await dropsService.findDropByIdOrThrow(
-      {
-        dropId
-      },
-      { timer, authenticationContext }
-    );
-    res.send(drop);
   }
 );
 
@@ -883,36 +853,6 @@ router.post(
   }
 );
 
-router.get(
-  '/:drop_id/boosts',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { drop_id: string },
-      any,
-      any,
-      Omit<GetDropsBoostsRequest, 'drop_id'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiDropBoostsPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const dropId = req.params.drop_id;
-    const ctx = { timer, authenticationContext };
-    const searchRequest: GetDropsBoostsRequest = getValidatedByJoiOrThrow(
-      { drop_id: dropId, ...req.query },
-      GetDropBoostsRequestSchema
-    );
-    const resultingPage = await dropsService.findPageOfDropBoosts(
-      searchRequest,
-      ctx
-    );
-    res.send(resultingPage);
-  }
-);
-
 router.post(
   '/:drop_id/boosts',
   needsAuthenticatedUser(),
@@ -1054,20 +994,6 @@ const DropSubscriptionActionsSchema = Joi.object<ApiDropSubscriptionActions>({
     .required()
 });
 
-const GetDropBoostsRequestSchema = Joi.object<GetDropsBoostsRequest>({
-  drop_id: Joi.string().required(),
-  page_size: Joi.number()
-    .integer()
-    .default(DEFAULT_PAGE_SIZE)
-    .max(DEFAULT_MAX_SIZE)
-    .min(1),
-  page: Joi.number().integer().default(1).min(1),
-  sort_direction: Joi.string()
-    .valid(...Object.values(ApiPageSortDirection))
-    .default(ApiPageSortDirection.Desc),
-  sort: Joi.string().valid('boosted_at').default('boosted_at')
-});
-
 const DropCurationRequestSchema = Joi.object<ApiDropCurationRequest>({
   curation_id: Joi.string().required(),
   priority_order: Joi.number().integer().min(1).optional()
@@ -1109,7 +1035,8 @@ async function assertDropIsCorrectlySigned(
           drop: drop,
           termsOfService: waveEntity.participation_terms,
           waveName: waveEntity.name,
-          audience: getStructuredWalletSignatureAudienceForHost(apiHostHeader)
+          audience: getStructuredWalletSignatureAudienceForHost(apiHostHeader),
+          recordAs: 'drop'
         });
       if (!isDropCorrectlySigned) {
         throw new BadRequestException(`Invalid drop signature`);

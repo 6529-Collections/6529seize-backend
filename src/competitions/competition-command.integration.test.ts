@@ -1,13 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import {
   COMPETITION_COMMANDS_TABLE,
-  COMPETITION_SIGNATURE_NONCES_TABLE
+  COMPETITION_SIGNATURE_NONCES_TABLE,
+  COMPETITION_VOTE_HISTORY_TABLE
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { competitionCommandRepository as repository } from './competition-command.repository';
 
 describeWithSeed('Native command transactions', [], () => {
+  it('does not count archived vote activity as a competition vote', async () => {
+    const competitionId = randomUUID();
+    await sqlExecutor.execute(
+      `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
+        (competition_id, voter_profile_id, activity_only, legacy_activity_id)
+        values (:competitionId, 'actor', 1, 'historical-display-log')`,
+      { competitionId }
+    );
+    expect(await repository.hasVotes(competitionId, {})).toBe(false);
+    expect(await repository.hasActivity(competitionId, {})).toBe(false);
+
+    await sqlExecutor.execute(
+      `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
+        (competition_id, entry_id, voter_profile_id, value, previous_value,
+         aggregate_value, credit_delta, occurred_at)
+        values (:competitionId, 'entry', 'actor', 1, 0, 1, 1, 1)`,
+      { competitionId }
+    );
+    expect(await repository.hasVotes(competitionId, {})).toBe(true);
+    expect(await repository.hasActivity(competitionId, {})).toBe(true);
+  });
+
   it('executes concurrent identical retries once and rejects changed payloads', async () => {
     const key = randomUUID();
     const execute = jest.fn(async () => ({ result: randomUUID() }));
