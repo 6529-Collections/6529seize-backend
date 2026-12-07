@@ -361,7 +361,8 @@ the E2EE salt and no chain id):
   renewed and registers a new device key instead. The profile record lists
   only active devices (unrevoked and unexpired) and the devices a grant
   names; a device no grant names is never approved, so leaving it out makes
-  no client trust it, and the record stays under the limit as a whole.
+  no client trust it. With up to 128 active devices the whole record stays
+  under the limit, as the size test checks.
 
 Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
 the key set starts with the root key and the unbound control key, and grants

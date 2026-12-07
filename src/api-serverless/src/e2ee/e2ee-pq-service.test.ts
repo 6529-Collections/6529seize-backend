@@ -1251,8 +1251,8 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       const count =
         E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE;
       // Listed devices: one per grant at most, plus the active ones. Active
-      // devices are not hard-capped yet (renewals can keep unseen devices
-      // unexpired); 128 models them here, and a later change caps them.
+      // devices are not hard-capped (renewals can keep unseen devices
+      // unexpired); 128 models them here.
       const device = {
         device_key: word,
         created_at: Number.MAX_SAFE_INTEGER,
