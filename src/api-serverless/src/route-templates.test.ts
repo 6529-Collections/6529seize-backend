@@ -125,7 +125,10 @@ describe('route labels', () => {
                 minLength: 1,
                 maxLength: 24
               })
-              .map((chars) => chars.join('')),
+              .map((chars) => chars.join(''))
+              // The client resolves `.` and `..` segments before sending, so
+              // those never reach the router as an identity.
+              .filter((identity) => identity !== '.' && identity !== '..'),
             async (identity) => {
               const value = encodeURIComponent(identity);
               expect(await send(`/api/profiles/${value}/cic/overview`)).toEqual(
