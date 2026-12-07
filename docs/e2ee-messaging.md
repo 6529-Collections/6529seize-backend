@@ -352,9 +352,10 @@ the E2EE salt and no chain id):
   whose device is revoked is refused even if another API instance's clock
   put its `revoked_at` after the grant's `created_at`. Idempotent on the
   grant id, looked up before the expiry check, so a stored grant posted
-  again after it expired is returned. At most 16 grants per device key and
-  512 per enrolment; a grant signed by the root key is never refused for
-  either cap, so the recovery code can always approve a device.
+  again after it expired is returned. At most 16 grants per device key,
+  whoever signs them, and 512 per enrolment, with 64 more for grants signed
+  by the root key. A new device has no grants, so the recovery code can
+  always approve one, and nothing is uncapped.
 
 Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
 the key set starts with the root key and the unbound control key, and grants

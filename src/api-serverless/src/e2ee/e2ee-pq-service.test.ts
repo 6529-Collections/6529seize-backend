@@ -13,7 +13,8 @@ import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
 import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
 import {
   E2EE_PQ_MAX_GRANTS_PER_DEVICE,
-  E2EE_PQ_MAX_GRANTS_PER_ENROLMENT
+  E2EE_PQ_MAX_GRANTS_PER_ENROLMENT,
+  E2EE_PQ_ROOT_GRANT_RESERVE
 } from '@/e2ee/e2ee.constants';
 import { ApiE2eePqGrantFields } from '@/api/generated/models/ApiE2eePqGrantFields';
 import { DirectMessageAdmission } from '@/direct-messages/direct-message-admission';
@@ -1052,6 +1053,32 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect(byRoot.seq).toBe(2);
     });
 
+    it('refuses a grant signed by the key of a device revoked with a clock ahead of this instance (the signer_revoked guard)', async () => {
+      await enrolWithVectorChain([0]);
+      // Another API instance's clock ran ahead: the committed revocation's
+      // revoked_at is after this grant's created_at, so section 3 alone
+      // would still count the signer active. Only the guard refuses it.
+      db.devices.set(
+        DEVICE_1,
+        deviceRow(DEVICE_1, P, {
+          ...db.devices.get(DEVICE_1),
+          revoked_at: START + 5000
+        })
+      );
+      now = START + 1000;
+      await expectE2eeError(
+        lenient.createGrant(
+          P,
+          fakeGrantRequest(
+            { device_key: DEVICE_3, approval_key_hash: V.constants.zero32 },
+            V.keys.approval_1_public_key
+          )
+        ),
+        'E2EE_BAD_PQ_GRANT',
+        'signer_revoked'
+      );
+    });
+
     it('refuses a suite set other than the device registered', async () => {
       await enrolWithVectorChain([]);
       await expectE2eeError(
@@ -1109,7 +1136,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       }
     }
 
-    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_ENROLMENT} grants per enrolment, except root-signed ones`, async () => {
+    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_ENROLMENT} grants per enrolment, root-signed ones ${E2EE_PQ_ROOT_GRANT_RESERVE} more`, async () => {
       expect(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT).toBe(512);
       await enrolWithVectorChain([0, 2]);
       padStoredGrants(1, E2EE_PQ_MAX_GRANTS_PER_ENROLMENT);
@@ -1134,9 +1161,25 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
       expect(byRoot.device_key).toBe(DEVICE_2);
       expect(db.grants).toHaveLength(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + 1);
+      // Nothing is uncapped: the root key's reserve ends too.
+      padStoredGrants(
+        1,
+        E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE
+      );
+      await expectE2eeError(
+        lenient.createGrant(
+          P,
+          fakeGrantRequest(
+            { device_key: DEVICE_3, approval_key_hash: V.constants.zero32 },
+            V.keys.root_public_key
+          )
+        ),
+        'E2EE_BAD_PQ_GRANT',
+        'too_many_grants'
+      );
     });
 
-    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_DEVICE} grants per device key, except root-signed ones (v1.2 10.6)`, async () => {
+    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_DEVICE} grants per device key, root-signed ones included (v1.2 10.6)`, async () => {
       await enrolWithVectorChain([0]);
       padStoredGrants(0, E2EE_PQ_MAX_GRANTS_PER_DEVICE);
       const renewal = (signer: string) =>
@@ -1164,8 +1207,12 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         )
       );
       expect(other.device_key).toBe(DEVICE_3);
-      const byRoot = await renewal(V.keys.root_public_key);
-      expect(byRoot.signer_key_hash).toBe(V.keys.root_key_hash);
+      // The root key counts too; a new device (no grants) is always open to it.
+      await expectE2eeError(
+        renewal(V.keys.root_public_key),
+        'E2EE_BAD_PQ_GRANT',
+        'too_many_device_grants'
+      );
     });
 
     it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {

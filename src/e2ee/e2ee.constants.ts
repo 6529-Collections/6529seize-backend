@@ -209,15 +209,21 @@ export const E2EE_RATE_LIMITS = {
  * Key grants stored per enrolment (D258(b) v1.2 10.6). Every grant stays part
  * of the chain the validity algorithm replays, and GET /e2ee/profiles/{id}/pq
  * returns them all (10,476-character signatures), so the count is bounded:
- * 32 devices at their per-device cap. A grant signed by the root key (the
- * recovery code) is never refused for a cap, so the person can always
- * approve a device.
+ * 32 devices at their per-device cap.
  */
 export const E2EE_PQ_MAX_GRANTS_PER_ENROLMENT = 512;
 /**
- * Key grants stored per device key per enrolment, signed by approval keys
- * (renewals and re-approvals): a device renewing every ~166 days takes about
- * seven years to reach it, while a device cannot crowd out the others.
+ * Grants signed by the root key (the recovery code) beyond the per-enrolment
+ * cap, so the recovery code still approves a new device once approval keys
+ * have used the 512, while the total stays bounded (576).
+ */
+export const E2EE_PQ_ROOT_GRANT_RESERVE = 64;
+/**
+ * Key grants stored per device key per enrolment, whoever signs them
+ * (renewals and re-approvals, the root key included): a device renewing every
+ * ~166 days takes about seven years to reach it, while a device cannot crowd
+ * out the others. A new device has none, so the recovery code always
+ * approves one.
  */
 export const E2EE_PQ_MAX_GRANTS_PER_DEVICE = 16;
 /** An approved device seen within this window blocks a wallet reset. */

@@ -28,6 +28,7 @@ import {
   E2EE_MAX_DEVICE_GROUPS,
   E2EE_PQ_MAX_GRANTS_PER_DEVICE,
   E2EE_PQ_MAX_GRANTS_PER_ENROLMENT,
+  E2EE_PQ_ROOT_GRANT_RESERVE,
   E2EE_PQ_RESET_SEEN_WINDOW_MS,
   E2EE_RATE_LIMITS
 } from '@/e2ee/e2ee.constants';
@@ -410,17 +411,22 @@ export class E2eePqService {
   }
 
   /**
-   * v1.2 10.6: at most E2EE_PQ_MAX_GRANTS_PER_DEVICE grants per device key and
-   * E2EE_PQ_MAX_GRANTS_PER_ENROLMENT per enrolment; a grant signed by the
-   * root key is never refused for a cap.
+   * v1.2 10.6: at most E2EE_PQ_MAX_GRANTS_PER_DEVICE grants per device key,
+   * whoever signs them, and E2EE_PQ_MAX_GRANTS_PER_ENROLMENT per enrolment,
+   * with E2EE_PQ_ROOT_GRANT_RESERVE more for grants signed by the root key.
    */
   private checkGrantCaps(
     fields: E2eePqGrantFields,
     enrolment: E2eePqEnrolmentRow,
     stored: readonly E2eePqGrantMetaRow[]
   ): void {
-    if (fields.signer_key_hash === enrolment.root_key_hash) return;
-    if (stored.length >= E2EE_PQ_MAX_GRANTS_PER_ENROLMENT) {
+    // Nothing is uncapped: the root key has a reserve above the enrolment
+    // cap (so the recovery code still works there) and the per-device cap.
+    const byRoot = fields.signer_key_hash === enrolment.root_key_hash;
+    const enrolmentCap =
+      E2EE_PQ_MAX_GRANTS_PER_ENROLMENT +
+      (byRoot ? E2EE_PQ_ROOT_GRANT_RESERVE : 0);
+    if (stored.length >= enrolmentCap) {
       throw e2eeErrors.badPqGrant('too_many_grants');
     }
     const ofDevice = stored.filter(

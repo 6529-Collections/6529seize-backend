@@ -12229,9 +12229,10 @@ paths:
         that binds it (control_key_unbound). The suites must equal the device's
         registered suites when posted. An already expired new grant is refused
         too. Idempotent on the grant id: a stored grant posted again is
-        returned, expired or not. At most 16 grants per device key
-        (too_many_device_grants) and 512 per enrolment (too_many_grants); a
-        grant signed by the root key is never refused for a cap. Requires a
+        returned, expired or not. At most 16 grants per device key, whoever
+        signs them (too_many_device_grants), and 512 per enrolment
+        (too_many_grants), with 64 more for grants signed by the root key.
+        Requires a
         profile; proxies are rejected; 404 E2EE_DISABLED while the feature flag
         is off.
       operationId: e2eeCreatePqGrant
