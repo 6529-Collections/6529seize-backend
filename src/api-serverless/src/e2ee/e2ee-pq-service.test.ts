@@ -698,7 +698,11 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         () =>
           pq.createEnrolment(P, {
             ...vectorEnrolmentRequest(),
-            wallet_signature: V.enrolment.wallet_signature.replace(/1b$/, '1c')
+            // The other recovery id (v 27 <-> 28) recovers another address.
+            wallet_signature: V.enrolment.wallet_signature.replace(
+              /(1b|1c)$/,
+              (v) => (v === '1b' ? '1c' : '1b')
+            )
           }),
         'signer_mismatch'
       ]
