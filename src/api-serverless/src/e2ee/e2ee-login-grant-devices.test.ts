@@ -66,6 +66,10 @@ class FakeE2eeDb {
   async getProfilesSharingRosters(): Promise<string[]> {
     return [];
   }
+  // No post-quantum enrolment: device records carry pq null.
+  async getCurrentPqGrantsOfDevices(): Promise<never[]> {
+    return [];
+  }
   async getUnrevokedDeviceOfLoginGrant(grantId: string) {
     return (
       Array.from(this.devices.values()).find(

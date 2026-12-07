@@ -9,6 +9,7 @@ import {
   requireOwnActiveDevice
 } from '@/api/e2ee/e2ee-context';
 import { E2eeWelcomeEventData } from '@/api/e2ee/e2ee-events';
+import { loadE2eePqClaimFacts } from '@/api/e2ee/e2ee-pq-state';
 import { toApiE2eeGroup, toApiE2eeLogItem } from '@/api/e2ee/e2ee.mappers';
 import { ApiE2eeCreateGroupRequest } from '@/api/generated/models/ApiE2eeCreateGroupRequest';
 import { ApiE2eeDeviceGroup } from '@/api/generated/models/ApiE2eeDeviceGroup';
@@ -57,6 +58,8 @@ import {
 } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import { e2eeEntriesPerGroupPerHour } from '@/e2ee/e2ee-flag';
+import { isAfterE2eePqCutoff } from '@/e2ee/e2ee-pq';
+import { currentE2eePqCutoffMs } from '@/e2ee/e2ee-pq-policy';
 import { e2eeDeviceSuites } from '@/e2ee/e2ee-suite-policy';
 import { DirectMessageRefusalReason } from '@/direct-messages/direct-message-admission';
 import { ConnectionWrapper } from '@/sql-executor';
@@ -521,6 +524,34 @@ export class E2eeGroupsService {
     };
   }
 
+  /**
+   * D258(b) section 6: after E2EE_PQ_CUTOFF, roster_add takes only devices
+   * with a post-quantum approval in force under their profile's current
+   * enrolment (no wallet-only device). Before the cutoff nothing changes.
+   */
+  private async assertPqApprovedAdds(
+    addDevices: readonly E2eeDeviceRow[],
+    connection: Conn
+  ): Promise<void> {
+    if (!addDevices.length) return;
+    const nowMs = this.deps.now();
+    if (!isAfterE2eePqCutoff(currentE2eePqCutoffMs(), nowMs)) return;
+    const facts = await loadE2eePqClaimFacts(
+      this.db,
+      addDevices,
+      nowMs,
+      connection
+    );
+    const refused = addDevices.find(
+      (device) => !facts.get(device.device_key)?.approved
+    );
+    if (refused) {
+      throw e2eeErrors.badRequest(
+        `Device ${refused.device_key} has no post-quantum approval`
+      );
+    }
+  }
+
   private async storeWelcome(
     input: {
       readonly group: string;
@@ -595,6 +626,7 @@ export class E2eeGroupsService {
       entry.rosterRemove,
       connection
     );
+    await this.assertPqApprovedAdds(delta.addDevices, connection);
     const now = this.deps.now();
     const seq = Number(groupRow.last_seq) + 1;
     const nextEpoch = isCommit ? epoch + 1 : epoch;

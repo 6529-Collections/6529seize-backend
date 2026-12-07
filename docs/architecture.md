@@ -3497,7 +3497,7 @@ against the pinned address. Funding never grants settings or on-chain admin righ
 
 ### End-to-end encrypted messaging (D109)
 
-The API serves 35 generated `x-6529-router` routes under `/e2ee/...`
+The API serves 43 generated `x-6529-router` routes under `/e2ee/...`
 (handlers in `src/api-serverless/src/e2ee/`, database and pure helpers in
 `src/e2ee/`). They are on only when `E2EE_DMS_ENABLED` is `true`, or when it is
 unset and `NODE_ENV` is `local` or `development`; otherwise they return 404
@@ -3514,7 +3514,8 @@ New tables, created by `dbMigrationsLoop` entity sync: `e2ee_devices`,
 `e2ee_key_packages`, `e2ee_groups`, `e2ee_group_epochs`, `e2ee_group_roster`,
 `e2ee_log`, `e2ee_welcomes`, `e2ee_welcome_deliveries`, `e2ee_blobs`,
 `e2ee_blob_chunks`, `e2ee_reports`, `e2ee_report_access_log`,
-`e2ee_push_throttle`, `e2ee_rate_counters`, and for encrypted message-history
+`e2ee_push_throttle`, `e2ee_rate_counters`, `e2ee_pq_enrolments`,
+`e2ee_pq_grants`, and for encrypted message-history
 backups `e2ee_backups`, `e2ee_backup_chunks` and `e2ee_ciphertext_objects`
 (the MySQL implementation of the `E2eeCiphertextStore` object-store interface,
 which an S3 store can replace). Their SQL is a private query
@@ -3540,9 +3541,27 @@ optional `E2EE_TRUST_AND_SAFETY_GROUP_ID` group through
 DB-backed fixed windows, and retention runs opportunistically in the API
 (no new Lambda). E2EE reads use the primary pool.
 
+Post-quantum device approval (D258(b)) adds four routes
+(`POST /e2ee/devices/{device_key}/pq-key`, `POST /e2ee/pq/enrolments`,
+`POST /e2ee/pq/grants`, `GET /e2ee/profiles/{profile_id}/pq`) and the tables
+`e2ee_pq_enrolments` and `e2ee_pq_grants`, plus three nullable approval-key
+columns on `e2ee_devices`. The API verifies wallet-signed enrolments
+(EIP-712, EIP-1271 on mainnet) and SLH-DSA-SHAKE-128s key grants with
+`@noble/post-quantum` (pinned 0.7.1, ESM-only: bundled to CommonJS by
+esbuild, and rewritten for Jest by `scripts/jest-esm-to-cjs.cjs`), stores only
+grants valid under the chain, and reads the server verdict (`pq` on every
+device record) without verifying signatures. Claims leave unapproved devices
+out per the contract, and after `E2EE_PQ_CUTOFF` claims and `roster_add`
+refuse every device without an approval in force; `E2EE_PQ_WALLET_RESET`
+(default off) decides whether a wallet alone may reset an enrolment. A daily
+EMF census (`6529/E2EE` `PqEnrolledShare`) is claimed through
+`e2ee_rate_counters` on the write path. See
+[e2ee-messaging.md](./e2ee-messaging.md).
+
 After commit, the API sends best-effort WebSocket hints to primary
 connections (`E2EE_GROUP_EVENT`, `E2EE_WELCOME`, `E2EE_DEVICE_ADDED`,
-`E2EE_DEVICE_REVOKED`, `E2EE_ROSTER_CHANGED`; items inline only up to 16 KiB)
+`E2EE_DEVICE_REVOKED`, `E2EE_ROSTER_CHANGED`, `E2EE_PQ_CHANGED`; items inline
+only up to 16 KiB)
 and, throttled to one per (profile, group) per 60 s through
 `e2ee_push_throttle`, enqueues `{ "type": "e2ee_wake", "profile_ids", "reason" }`
 on the existing `firebase-push-notifications` queue. Separately, the API

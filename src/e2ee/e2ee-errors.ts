@@ -161,6 +161,32 @@ export const e2eeErrors = {
     ),
   notFound: (what: string) =>
     new E2eeApiException(404, E2EE_ERROR_CODES.NOT_FOUND, `${what} not found`),
+  /** A post-quantum enrolment that fails a rule of D258(b) 2.1; `reason` says which. */
+  badPqEnrolment: (reason: string) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_PQ_ENROLMENT,
+      `The post-quantum enrolment is invalid (${reason})`,
+      { reason }
+    ),
+  /** A key grant that is not valid under section 3; `reason` says why. */
+  badPqGrant: (reason: string) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_PQ_GRANT,
+      `The post-quantum key grant is invalid (${reason})`,
+      { reason }
+    ),
+  /**
+   * The post-quantum record conflicts with what is stored: another approval
+   * key already announced (`approval_key_announced`), an enrolment already in
+   * place while wallet resets are off (`enrolled`), or a reset blocked by an
+   * approved device seen in the last 7 days (`reset_blocked`).
+   */
+  pqConflict: (reason: string, message: string) =>
+    new E2eeApiException(409, E2EE_ERROR_CODES.PQ_CONFLICT, message, {
+      reason
+    }),
   /** Attachment storage is misconfigured or unreachable (fails closed). */
   storageUnavailable: () =>
     new E2eeApiException(

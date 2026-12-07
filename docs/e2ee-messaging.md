@@ -160,6 +160,8 @@ Other settings, read per request:
 | `E2EE_BLOB_STORE`                            | Where new attachment chunks are stored: `mysql` or `s3` (see Storage of attachments). Anything else refuses new uploads with `503 E2EE_STORAGE_UNAVAILABLE`                                                                                                                                                                                                                                             | `mysql`                                                                                 |
 | `E2EE_BLOB_S3_BUCKET`, `E2EE_BLOB_S3_PREFIX` | The private bucket and key prefix for S3 storage; required for `s3` and to read blobs already in S3. The prefix must contain the environment's stage segment (`staging` for `development`, `prod` for `production`, `local` for `local`) and must not sit inside an expiring ingest prefix                                                                                                              | Unset                                                                                   |
 | `E2EE_BLOB_S3_REGION`                        | The bucket's region                                                                                                                                                                                                                                                                                                                                                                                     | `AWS_REGION`, then `eu-west-1`                                                          |
+| `E2EE_PQ_CUTOFF`                             | When wallet-only devices stop being trusted (Post-quantum device approval, below): an ISO 8601 date-time with a zone or unix milliseconds, from 2026-12-07 on. A malformed value logs an error, emits `6529/E2EE` `PqConfigInvalid` and counts as unset                                                                                                                                                 | Unset: no cutoff                                                                        |
+| `E2EE_PQ_WALLET_RESET`                       | `on` lets a second wallet-signed post-quantum enrolment reset an enrolled profile (seven-day rule, below); `off` refuses it with 409. Anything else is reported like a malformed cutoff and counts as `off`. Pending the owner                                                                                                                                                                          | `off`                                                                                   |
 
 ## API
 
@@ -184,6 +186,7 @@ Errors use `CustomApiCompliantException` and the body
 | Welcomes         | `GET /e2ee/devices/{device_key}/welcomes`, `POST /e2ee/devices/{device_key}/welcomes/{welcome_id}/ack`                                                                                                                                                                                 |
 | Attachments      | `POST /e2ee/blobs`, `PUT /e2ee/blobs/{blob_id}/chunks/{index}`, `POST /e2ee/blobs/{blob_id}/complete`, `GET /e2ee/blobs/{blob_id}/chunks/{index}`                                                                                                                                      |
 | History backups  | `GET /e2ee/backup`, `DELETE /e2ee/backup`, `POST /e2ee/backups`, `GET /e2ee/backups/{backup_id}`, `POST /e2ee/backups/{backup_id}/activate`, `GET` and `POST /e2ee/backups/{backup_id}/chunks`, `GET /e2ee/backups/{backup_id}/chunks/{seq}`, `POST /e2ee/backups/{backup_id}/compact` |
+| Post-quantum     | `POST /e2ee/devices/{device_key}/pq-key`, `POST /e2ee/pq/enrolments`, `POST /e2ee/pq/grants`, `GET /e2ee/profiles/{profile_id}/pq` (see Post-quantum device approval)                                                                                                                  |
 | Reports          | `POST /e2ee/reports`                                                                                                                                                                                                                                                                   |
 | Trust and safety | `GET /e2ee/trust-and-safety/reports`, `GET /e2ee/trust-and-safety/reports/{report_id}`, `POST /e2ee/trust-and-safety/reports/{report_id}/hold` (not gated by `E2EE_DMS_ENABLED`, so stored reports stay reviewable)                                                                    |
 
@@ -205,6 +208,7 @@ synchronization, without foreign keys.
 | `e2ee_blobs`, `e2ee_blob_chunks`           | Encrypted attachment metadata (`storage`: `mysql` or `s3`, and for S3 the exact `storage_location`) and chunk sizes; the chunk ciphertext too for MySQL storage (empty for S3)                                                                                                                              |
 | `e2ee_reports`                             | Message bodies a recipient chose to disclose (severe-harm categories only), the sender's inner signature, `verified`, `on_hold`                                                                                                                                                                             |
 | `e2ee_push_throttle`, `e2ee_rate_counters` | Wake throttle and fixed-window rate counters                                                                                                                                                                                                                                                                |
+| `e2ee_pq_enrolments`, `e2ee_pq_grants`     | Post-quantum device approval: wallet-signed enrolments (root and control key hashes, device set, nonce, the confirmed device keys, `superseded_at`, `reset_of`) and SLH-DSA key grants with their signatures and the server order `seq`. `e2ee_devices` also holds each device's announced approval public key and its Ed25519 announcement signature |
 
 The server never receives plaintext message content, group names, the MLS
 member list, or private keys. The one exception is a report: the reporting
@@ -286,6 +290,113 @@ device itself or another active device of the same profile, with
 the device from every delivery roster at the group's current epoch, and
 deletes its KeyPackages and pending welcome deliveries. Revocation is
 idempotent.
+
+## Post-quantum device approval (D258(b))
+
+A profile can put its devices behind post-quantum keys, so that a wallet
+signature alone no longer adds a device to its chats. The normative contract
+is "PQ device approval, contract v1.1"; the frontend and this server
+implement the same records and validity algorithm. Keys are
+SLH-DSA-SHAKE-128s (FIPS 205, pure, empty context, message = the 32-byte
+digest), verified with `@noble/post-quantum` 0.7.1, pinned exactly. The pure
+code is `src/e2ee/e2ee-pq.ts`; the routes are in `e2ee-pq.service.ts`.
+
+Records (EIP-712 domain `{ name: "6529 Network", version: "1", salt }` with
+the E2EE salt and no chain id):
+
+- **Approval key** (`POST /e2ee/devices/{device_key}/pq-key`). Each device
+  makes its own SLH-DSA key and announces it once with an Ed25519 signature
+  by the device key over `H("6529.PqApprovalKey.v1", device_key,
+  keccak256(pk))`. Write-once: the same key again returns the device; a
+  different key is `409 E2EE_PQ_CONFLICT` (`approval_key_announced`).
+- **Enrolment** (`POST /e2ee/pq/enrolments`). A wallet signs `PqEnrolment`
+  (the fixed statement, wallet, profile, key type 8, `rootKeyHash` of the
+  key derived from the backup recovery code, `controlKeyHash` of the
+  enrolling device's approval key, `previousRootKeyHash` zero, `deviceSet`,
+  a random `nonce` and `issuedAt`). The server verifies it like a device
+  grant (EOA, else EIP-1271 on mainnet) and requires: the wallet maps to the
+  caller and `profile` is the caller; `issuedAt` within the last 24 hours and
+  at most 600 s ahead; both key hashes nonzero and different; a nonce never
+  used before; `device_keys` (1 to 10) active devices of the caller that hash
+  to `deviceSet` (`H("6529.PqDeviceSet.v1", keccak256(sorted keys))`) and
+  include the enrolling device, so one listed device must have announced the
+  approval key whose hash is `controlKeyHash`. The same enrolment again
+  returns the stored one. Refusals are `400 E2EE_BAD_PQ_ENROLMENT` with a
+  `reason`.
+- **Key grant** (`POST /e2ee/pq/grants`). `KeyGrant` v3 (profile, enrolment
+  id, device key, the device's approval key hash or zero, the device's
+  registered wallet-grant suites, issue and expiry times, signer key hash),
+  signed by an approval key or the root key. The profile must be the
+  caller's and the device an unrevoked device of the caller. The server runs
+  the validity algorithm with the grant appended and stores only a valid
+  grant; otherwise `400 E2EE_BAD_PQ_GRANT` with a `reason` (for example
+  `signature`, `signer_unknown`, `signer_revoked`, `approval_key_bound`,
+  `approval_key_not_announced`, `ciphersuites_mismatch`, `lifetime`,
+  `issued_in_future`, `expired`, `not_enrolled`, `too_many_grants`).
+  Idempotent on the grant id; at most 256 grants per enrolment.
+
+Validity (contract section 3, `evaluateE2eePqGrants`): the key set starts
+with the root key and the unbound control key, and grants are taken in `seq`
+order. A grant is valid when its signer key is in the set and was active at
+the grant's `created_at` (the root, an unbound key, or a key whose device was
+not revoked at or before then), the field rules hold, the SLH-DSA signature
+verifies, and a nonzero approval key hash is the device's announced key and
+not bound to another device. A valid grant binds that key to its device. The
+server never binds the root key to a device. A device is approved while its
+latest valid grant is unexpired and the device is not revoked.
+
+Reads (`src/api-serverless/src/e2ee/e2ee-pq-state.ts`) verify no signature.
+Only grants valid when posted are stored, a revocation never reaches back
+before a stored grant (`revoked_at` is the server time of the revocation,
+and posting a grant locks the profile's device rows), and announcements are
+write-once, so a stored grant stays valid; expiry, revocation and a reset are
+evaluated on every read. Each `ApiE2eeDevice` carries `approval_public_key`
+and `pq`: the latest grant under the profile's current enrolment with the
+server's `approved` verdict (no signature), or null. `GET /e2ee/me` adds
+`pq_enrolment_id` and `pq_cutoff_at`. `GET /e2ee/profiles/{profile_id}/pq`
+returns what a client needs to verify for itself: the current enrolment,
+earlier ones, every grant under the current enrolment with its signature,
+and every stored device of the profile with its announcement.
+
+Claims and roster adds (section 6):
+
+- `POST /e2ee/key-packages/claim` takes `pq_aware`. For a claimer that does
+  not send it, the server leaves out devices of enrolled profiles that are
+  not approved, every device of a profile whose current enrolment is a reset,
+  and, after the cutoff, devices of non-enrolled profiles created at or
+  after it. With `pq_aware: true` every device comes back with its `pq`
+  summary.
+- After `E2EE_PQ_CUTOFF`, for every claimer, devices without an approval in
+  force (every wallet-only device) are left out, and `roster_add` of such a
+  device is refused with `400 E2EE_BAD_REQUEST`. Before the cutoff nothing
+  changes there. Registration, group creation and roster repairs are
+  unchanged.
+
+Resets (section 4): with `E2EE_PQ_WALLET_RESET` off (the default) a second
+wallet-signed enrolment for an enrolled profile is `409 E2EE_PQ_CONFLICT`
+(`enrolled`). With it on, the new enrolment supersedes the current one
+(`superseded_at`, `reset_of`), unless a device approved under the current
+enrolment was seen in the last 7 days (`409 E2EE_PQ_CONFLICT`,
+`reset_blocked`). Grants under a superseded enrolment approve nothing.
+
+A new approval key, enrolment or grant sends `E2EE_PQ_CHANGED
+{ profile_id }` to the profile and the profiles sharing a roster with it.
+The three POSTs share one rate limit (120 per profile per hour). A revoked
+device whose approval key a grant bound is kept past the 365-day retention,
+because its revocation time decides which later grants its key could sign.
+
+Metric: at most once per UTC day across all API instances (claimed through
+`e2ee_rate_counters`, tried on the write path), an EMF line in `6529/E2EE`
+reports `PqActiveProfiles` (profiles with a device seen in the last 30
+days), `PqEnrolledProfiles` (of those, with a current enrolment) and
+`PqEnrolledShare` (percent).
+
+`@noble/post-quantum` ships ES modules only. The API bundle (esbuild) turns
+it into CommonJS like any other dependency, and Node 22.12 and later can
+also `require()` it directly. Jest runs the backend as CommonJS, so
+`jest.config.ts` sends `@noble/post-quantum` and the `@noble` 2.x packages it
+imports, and nothing else in `node_modules`, through
+`scripts/jest-esm-to-cjs.cjs` (esbuild, format `cjs`).
 
 ## Ordering rules
 
@@ -552,7 +663,8 @@ Pruned opportunistically by the API (about one write in 100, batches of at
 most 100 rows), with no new Lambda: messages after 90 days, entries after 180
 days, welcome deliveries after 30 days (and the welcome once no delivery
 remains), complete attachments after 365 days and incomplete uploads after
-24 hours (S3 objects deleted before their rows), KeyPackages at expiry, revoked devices 365 days after revocation,
+24 hours (S3 objects deleted before their rows), KeyPackages at expiry, revoked devices 365 days after revocation
+(except a device whose post-quantum approval key a key grant bound),
 rate counters after 2 days, wake throttle rows after 1 day, and reports
 after 180 days unless trust and safety placed them on hold. Group, epoch
 key and roster rows (small delivery metadata) are kept, and so is the report
@@ -606,6 +718,7 @@ primary connections of the affected profiles. Failures never fail the request.
 | `E2EE_DEVICE_ADDED`   | `{ profile_id, device_key }`                                                           | Owner and profiles sharing a roster                        |
 | `E2EE_DEVICE_REVOKED` | `{ profile_id, device_key }`                                                           | Owner and profiles sharing a roster                        |
 | `E2EE_ROSTER_CHANGED` | `{ group, epoch }`                                                                     | Roster profiles after a repair                             |
+| `E2EE_PQ_CHANGED`     | `{ profile_id }`                                                                       | Owner and profiles sharing a roster                        |
 
 Content-free wakes use the existing `firebase-push-notifications` queue with
 the message `{ "type": "e2ee_wake", "profile_ids": [...], "reason":
@@ -691,3 +804,10 @@ in the API, so no other loop is involved. To switch an environment: set
 `seizeAPI`, then `E2EE_BLOB_STORE=s3`, check an upload, then run the
 migration (dry run first). To switch back, set `E2EE_BLOB_STORE=mysql` and
 keep the S3 settings so blobs already in S3 stay readable.
+
+Post-quantum device approval adds the tables `e2ee_pq_enrolments` and
+`e2ee_pq_grants` and three nullable `e2ee_devices` columns: deploy
+`dbMigrationsLoop` before `api`. The frontend follows the API.
+`E2EE_PQ_CUTOFF` and `E2EE_PQ_WALLET_RESET` are `seizeAPI` settings; leave
+the cutoff unset until enrolment is live on 6529.io and in a 6529 Desktop
+release.

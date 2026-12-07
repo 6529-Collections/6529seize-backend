@@ -196,8 +196,26 @@ export const E2EE_RATE_LIMITS = {
     windowMs: DAY
   },
   /** Log and welcome ciphertext bytes per profile per UTC day. */
-  logBytesPerProfile: { scope: 'bytes', limit: 256 * MIB, windowMs: DAY }
+  logBytesPerProfile: { scope: 'bytes', limit: 256 * MIB, windowMs: DAY },
+  /**
+   * Post-quantum writes (approval-key announcements, enrolments and key
+   * grants) per profile. Enrolling grants every device at most once; renewals
+   * are one grant per device per ~166 days.
+   */
+  pqWritesPerProfile: { scope: 'pq', limit: 120, windowMs: HOUR }
 } satisfies Record<string, E2eeRateLimit>;
+
+/**
+ * Key grants stored per enrolment. Every grant stays part of the chain the
+ * validity algorithm replays, and GET /e2ee/profiles/{id}/pq returns them all
+ * (10,476-character signatures), so the count is bounded: ten devices that
+ * renew every ~166 days take more than a decade to reach it.
+ */
+export const E2EE_PQ_MAX_GRANTS_PER_ENROLMENT = 256;
+/** An approved device seen within this window blocks a wallet reset. */
+export const E2EE_PQ_RESET_SEEN_WINDOW_MS = 7 * DAY;
+/** The enrolled-share metric counts profiles with a device seen this recently. */
+export const E2EE_PQ_CENSUS_SEEN_WINDOW_MS = 30 * DAY;
 
 export const E2EE_ERROR_CODES = {
   DISABLED: 'E2EE_DISABLED',
@@ -221,5 +239,8 @@ export const E2EE_ERROR_CODES = {
   BACKUP_QUOTA: 'E2EE_BACKUP_QUOTA',
   BACKUP_SEQ_CONFLICT: 'E2EE_BACKUP_SEQ_CONFLICT',
   ATTACHMENTS_DISABLED: 'E2EE_ATTACHMENTS_DISABLED',
-  STORAGE_UNAVAILABLE: 'E2EE_STORAGE_UNAVAILABLE'
+  STORAGE_UNAVAILABLE: 'E2EE_STORAGE_UNAVAILABLE',
+  BAD_PQ_ENROLMENT: 'E2EE_BAD_PQ_ENROLMENT',
+  BAD_PQ_GRANT: 'E2EE_BAD_PQ_GRANT',
+  PQ_CONFLICT: 'E2EE_PQ_CONFLICT'
 } as const;

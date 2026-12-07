@@ -8,6 +8,8 @@ import {
   E2EE_GROUPS_TABLE,
   E2EE_KEY_PACKAGES_TABLE,
   E2EE_LOG_TABLE,
+  E2EE_PQ_ENROLMENTS_TABLE,
+  E2EE_PQ_GRANTS_TABLE,
   E2EE_PUSH_THROTTLE_TABLE,
   E2EE_RATE_COUNTERS_TABLE,
   E2EE_REPORT_ACCESS_LOG_TABLE,
@@ -19,6 +21,7 @@ import {
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import { E2EE_PUSH_THROTTLE_MS, E2EE_RETENTION } from '@/e2ee/e2ee.constants';
 import { E2eeStoredBlobRef } from '@/e2ee/e2ee-blob-store';
+import { E2EE_ZERO_32 } from '@/e2ee/e2ee-digests';
 import { fromMysqlBase64 } from '@/e2ee/e2ee-encoding';
 import {
   E2eeBlobEntity,
@@ -26,6 +29,8 @@ import {
   E2eeGroupEntity,
   E2eeGroupRosterEntity,
   E2eeLogEntity,
+  E2eePqEnrolmentEntity,
+  E2eePqGrantEntity,
   E2eeReportAccessEntity,
   E2eeReportEntity,
   E2eeWelcomeEntity
@@ -175,6 +180,22 @@ export interface E2eeKeyPackageInsert {
   readonly last_resort: boolean;
   readonly expires_at_seconds: number;
   readonly created_at: number;
+}
+
+export type E2eePqEnrolmentRow = E2eePqEnrolmentEntity;
+export type E2eePqGrantRow = E2eePqGrantEntity;
+/** A key grant without its 10 KB signature. */
+export type E2eePqGrantMetaRow = Omit<E2eePqGrantEntity, 'signature'>;
+
+const PQ_GRANT_META_COLUMNS = `seq, id, profile_id, enrolment_id, device_key,
+  approval_key_hash, ciphersuites, issued_at_seconds, expires_at_seconds,
+  signer_key_hash, signer_public_key, created_at`;
+
+export interface E2eePqCensusRow {
+  /** Profiles with an E2EE device seen in the window. */
+  readonly active_profiles: number;
+  /** Of those, profiles with a current post-quantum enrolment. */
+  readonly enrolled_profiles: number;
 }
 
 export interface E2eeDeviceGroupRow {
@@ -1659,6 +1680,258 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     });
   }
 
+  // ------------------------------------------- post-quantum device approval
+
+  /** Every device row of a profile, revoked ones too, in registration order. */
+  async getDevicesOfProfile(
+    profileId: string,
+    connection?: Conn,
+    lockForUpdate = false
+  ): Promise<E2eeDeviceRow[]> {
+    return this.many<E2eeDeviceRow>(
+      `select * from ${E2EE_DEVICES_TABLE}
+       where profile_id = :profileId
+       order by created_at, device_key
+       ${lockForUpdate ? 'for update' : ''}`,
+      { profileId },
+      connection
+    );
+  }
+
+  /**
+   * Stores a device's approval-key announcement once; returns false when the
+   * device already has one (or is gone or revoked).
+   */
+  async announcePqApprovalKey(
+    input: {
+      readonly deviceKey: string;
+      readonly publicKey: string;
+      readonly signature: string;
+      readonly atMs: number;
+    },
+    connection: Conn
+  ): Promise<boolean> {
+    const affected = await this.write(
+      `update ${E2EE_DEVICES_TABLE} set
+        pq_approval_public_key = :publicKey,
+        pq_approval_key_signature = :signature,
+        pq_approval_announced_at = :atMs
+       where device_key = :deviceKey and revoked_at is null
+         and pq_approval_public_key is null`,
+      { ...input },
+      connection
+    );
+    return affected === 1;
+  }
+
+  async getPqEnrolment(
+    id: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE} where id = :id`,
+      { id },
+      connection
+    );
+  }
+
+  async getPqEnrolmentByNonce(
+    nonce: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE} where nonce = :nonce`,
+      { nonce },
+      connection
+    );
+  }
+
+  /** The profile's current (not superseded) enrolment, or null. */
+  async getCurrentPqEnrolment(
+    profileId: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id = :profileId and superseded_at is null
+       order by created_at desc
+       limit 1`,
+      { profileId },
+      connection
+    );
+  }
+
+  async getCurrentPqEnrolments(
+    profileIds: readonly string[],
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow[]> {
+    if (!profileIds.length) return [];
+    return this.many<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id in (:profileIds) and superseded_at is null`,
+      { profileIds: inList(profileIds) },
+      connection
+    );
+  }
+
+  /** Superseded enrolments of a profile, oldest first. */
+  async getPreviousPqEnrolments(
+    profileId: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow[]> {
+    return this.many<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id = :profileId and superseded_at is not null
+       order by created_at, id`,
+      { profileId },
+      connection
+    );
+  }
+
+  async insertPqEnrolment(
+    row: E2eePqEnrolmentRow,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_ENROLMENTS_TABLE} (
+        id, profile_id, wallet, key_type, root_key_hash, control_key_hash,
+        previous_root_key_hash, device_set, nonce, device_keys,
+        issued_at_seconds, wallet_signature, verified_via, created_at,
+        superseded_at, reset_of
+      ) values (
+        :id, :profile_id, :wallet, :key_type, :root_key_hash,
+        :control_key_hash, :previous_root_key_hash, :device_set, :nonce,
+        :device_keys, :issued_at_seconds, :wallet_signature, :verified_via,
+        :created_at, :superseded_at, :reset_of
+      )`,
+      { ...row },
+      connection
+    );
+  }
+
+  async supersedePqEnrolment(
+    id: string,
+    atMs: number,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `update ${E2EE_PQ_ENROLMENTS_TABLE} set superseded_at = :atMs
+       where id = :id and superseded_at is null`,
+      { id, atMs },
+      connection
+    );
+  }
+
+  async getPqGrant(
+    id: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantRow | null> {
+    return this.one<E2eePqGrantRow>(
+      `select * from ${E2EE_PQ_GRANTS_TABLE} where id = :id`,
+      { id },
+      connection
+    );
+  }
+
+  /**
+   * A profile's grants under one enrolment in server order, without
+   * signatures (replaying K needs none).
+   */
+  async getPqGrantMetasOfEnrolment(
+    profileId: string,
+    enrolmentId: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantMetaRow[]> {
+    return this.many<E2eePqGrantMetaRow>(
+      `select ${PQ_GRANT_META_COLUMNS}
+       from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId and enrolment_id = :enrolmentId
+       order by seq`,
+      { profileId, enrolmentId },
+      connection
+    );
+  }
+
+  /** The same grants with their signatures, for clients to verify. */
+  async getPqGrantsOfEnrolment(
+    profileId: string,
+    enrolmentId: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantRow[]> {
+    return this.many<E2eePqGrantRow>(
+      `select * from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId and enrolment_id = :enrolmentId
+       order by seq`,
+      { profileId, enrolmentId },
+      connection
+    );
+  }
+
+  async insertPqGrant(
+    row: Omit<E2eePqGrantRow, 'seq'>,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_GRANTS_TABLE} (
+        id, profile_id, enrolment_id, device_key, approval_key_hash,
+        ciphersuites, issued_at_seconds, expires_at_seconds, signer_key_hash,
+        signer_public_key, signature, created_at
+      ) values (
+        :id, :profile_id, :enrolment_id, :device_key, :approval_key_hash,
+        :ciphersuites, :issued_at_seconds, :expires_at_seconds,
+        :signer_key_hash, :signer_public_key, :signature, :created_at
+      )`,
+      { ...row },
+      connection
+    );
+  }
+
+  /**
+   * The grants naming these devices under their profile's current
+   * enrolment, without signatures, in server order (the caller keeps each
+   * device's latest).
+   */
+  async getCurrentPqGrantsOfDevices(
+    deviceKeys: readonly string[],
+    connection?: Conn
+  ): Promise<E2eePqGrantMetaRow[]> {
+    if (!deviceKeys.length) return [];
+    const columns = PQ_GRANT_META_COLUMNS.split(',')
+      .map((column) => `g.${column.trim()}`)
+      .join(', ');
+    return this.many<E2eePqGrantMetaRow>(
+      `select ${columns}
+       from ${E2EE_PQ_GRANTS_TABLE} g
+       join ${E2EE_PQ_ENROLMENTS_TABLE} e
+         on e.id = g.enrolment_id and e.profile_id = g.profile_id
+        and e.superseded_at is null
+       where g.device_key in (:deviceKeys)
+       order by g.seq`,
+      { deviceKeys: inList(deviceKeys) },
+      connection
+    );
+  }
+
+  /**
+   * Profiles with a device seen (or, never seen, registered) since
+   * `seenSinceMs`, and how many of them have a current enrolment.
+   */
+  async getPqEnrolmentCensus(seenSinceMs: number): Promise<E2eePqCensusRow> {
+    const row = await this.one<E2eePqCensusRow>(
+      `select count(distinct d.profile_id) as active_profiles,
+              count(distinct e.profile_id) as enrolled_profiles
+       from ${E2EE_DEVICES_TABLE} d
+       left join ${E2EE_PQ_ENROLMENTS_TABLE} e
+         on e.profile_id = d.profile_id and e.superseded_at is null
+       where coalesce(d.last_seen_at, d.created_at) >= :seenSinceMs`,
+      { seenSinceMs }
+    );
+    return {
+      active_profiles: Number(row?.active_profiles ?? 0),
+      enrolled_profiles: Number(row?.enrolled_profiles ?? 0)
+    };
+  }
+
   // -------------------------------------------------------------- retention
 
   /**
@@ -1934,10 +2207,23 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
        where expires_at_seconds <= :nowSeconds limit :limit`,
       { nowSeconds, limit }
     );
+    // A revoked device whose approval key a key grant bound stays: its
+    // revocation time decides which later grants that key could sign, and
+    // clients replay the chain (D258(b) section 3).
     await this.write(
       `delete from ${E2EE_DEVICES_TABLE}
-       where revoked_at is not null and revoked_at < :cutoff limit :limit`,
-      { cutoff: nowMs - E2EE_RETENTION.revokedDevicesMs, limit }
+       where revoked_at is not null and revoked_at < :cutoff
+         and not exists (
+           select 1 from ${E2EE_PQ_GRANTS_TABLE} g
+           where g.device_key = ${E2EE_DEVICES_TABLE}.device_key
+             and g.approval_key_hash <> :zero
+         )
+       limit :limit`,
+      {
+        cutoff: nowMs - E2EE_RETENTION.revokedDevicesMs,
+        limit,
+        zero: E2EE_ZERO_32
+      }
     );
     await this.write(
       `delete from ${E2EE_RATE_COUNTERS_TABLE}

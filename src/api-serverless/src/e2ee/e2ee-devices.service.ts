@@ -10,10 +10,14 @@ import {
   requireOwnActiveDevice
 } from '@/api/e2ee/e2ee-context';
 import {
-  toApiE2eeDevice,
   toApiEligibilityReason,
   toApiEligibilityStatus
 } from '@/api/e2ee/e2ee.mappers';
+import { maybeRecordE2eePqCensus } from '@/api/e2ee/e2ee-pq-metrics';
+import {
+  loadE2eePqClaimFacts,
+  toApiE2eeDevicesWithPq
+} from '@/api/e2ee/e2ee-pq-state';
 import { ApiE2eeClaimedKeyPackage } from '@/api/generated/models/ApiE2eeClaimedKeyPackage';
 import { ApiE2eeClaimKeyPackagesRequest } from '@/api/generated/models/ApiE2eeClaimKeyPackagesRequest';
 import { ApiE2eeClaimKeyPackagesResponse } from '@/api/generated/models/ApiE2eeClaimKeyPackagesResponse';
@@ -63,6 +67,8 @@ import {
 } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import { readE2eeKeyPackageCiphersuite } from '@/e2ee/e2ee-key-package';
+import { isE2eePqClaimable } from '@/e2ee/e2ee-pq';
+import { currentE2eePqCutoffMs } from '@/e2ee/e2ee-pq-policy';
 import {
   E2eeDeviceGrant,
   E2eeGrantVerifiedVia,
@@ -200,20 +206,34 @@ export class E2eeDevicesService {
     const active = devices.filter((device) =>
       isActiveDevice(device, atSeconds)
     );
-    const statuses = await this.getKeyPackageStatuses(
-      active.map((device) => device.device_key)
-    );
+    const [statuses, apiDevices, enrolment] = await Promise.all([
+      this.getKeyPackageStatuses(active.map((device) => device.device_key)),
+      this.toApiDevices(devices),
+      this.db.getCurrentPqEnrolment(callerProfileId)
+    ]);
     const nowMs = this.deps.now();
     return {
       profile_id: callerProfileId,
-      devices: devices.map((device) => ({
-        ...toApiE2eeDevice(device),
-        counts_toward_limit: countsTowardDeviceLimit(device, nowMs)
+      devices: apiDevices.map((device, index) => ({
+        ...device,
+        counts_toward_limit: countsTowardDeviceLimit(devices[index], nowMs)
       })),
       key_packages: statuses,
       max_devices: E2EE_MAX_ACTIVE_DEVICES,
-      attachments_enabled: this.deps.attachmentsEnabled()
+      attachments_enabled: this.deps.attachmentsEnabled(),
+      pq_cutoff_at: currentE2eePqCutoffMs(),
+      pq_enrolment_id: enrolment?.id ?? null
     };
+  }
+
+  /** Device records with the post-quantum verdict (one grant query). */
+  private toApiDevices(rows: E2eeDeviceRow[]): Promise<ApiE2eeDevice[]> {
+    return toApiE2eeDevicesWithPq(this.db, rows, this.deps.now());
+  }
+
+  private async toApiDevice(row: E2eeDeviceRow): Promise<ApiE2eeDevice> {
+    const [device] = await this.toApiDevices([row]);
+    return device;
   }
 
   private async getKeyPackageStatuses(
@@ -262,23 +282,31 @@ export class E2eeDevicesService {
     deviceKey: string,
     label: string
   ): Promise<ApiE2eeDevice> {
-    return this.db.executeNativeQueriesInTransaction(async (connection) => {
-      const device = await this.db.lockDevice(deviceKey, connection);
-      if (
-        device?.profile_id !== callerProfileId ||
-        device.revoked_at !== null
-      ) {
-        throw e2eeErrors.notYourDevice();
+    const renamed = await this.db.executeNativeQueriesInTransaction(
+      async (connection) => {
+        const device = await this.db.lockDevice(deviceKey, connection);
+        if (
+          device?.profile_id !== callerProfileId ||
+          device.revoked_at !== null
+        ) {
+          throw e2eeErrors.notYourDevice();
+        }
+        await this.db.renameDevice(
+          callerProfileId,
+          deviceKey,
+          label,
+          connection
+        );
+        return { ...device, label };
       }
-      await this.db.renameDevice(callerProfileId, deviceKey, label, connection);
-      return toApiE2eeDevice({ ...device, label });
-    });
+    );
+    return this.toApiDevice(renamed);
   }
 
   async getDevice(deviceKey: string): Promise<ApiE2eeDevice> {
     const device = await this.db.getDevice(deviceKey);
     if (!device) throw e2eeErrors.notFound('Device');
-    return toApiE2eeDevice(device);
+    return this.toApiDevice(device);
   }
 
   /**
@@ -296,9 +324,9 @@ export class E2eeDevicesService {
       E2EE_DEVICE_LISTING_WINDOW_MS
     );
     const now = this.deps.now();
-    return devices
-      .filter((device) => canE2eeDeviceJoin(device, ciphersuite, now))
-      .map(toApiE2eeDevice);
+    return this.toApiDevices(
+      devices.filter((device) => canE2eeDeviceJoin(device, ciphersuite, now))
+    );
   }
 
   /**
@@ -329,7 +357,7 @@ export class E2eeDevicesService {
       seen.add(device.device_key);
       return true;
     });
-    return { devices: devices.map(toApiE2eeDevice) };
+    return { devices: await this.toApiDevices(devices) };
   }
 
   private async verifyRegistration(
@@ -574,7 +602,8 @@ export class E2eeDevicesService {
     });
     await maybePruneE2ee(this.deps);
     await maybeRecordE2eeSuiteCensus(this.deps);
-    return toApiE2eeDevice(device);
+    await maybeRecordE2eePqCensus(this.deps);
+    return this.toApiDevice(device);
   }
 
   private async requireRevoker(
@@ -607,7 +636,7 @@ export class E2eeDevicesService {
       if (target.grant_message !== null) {
         await this.revokeLoginGrantOf(target, this.deps.now());
       }
-      return toApiE2eeDevice(target);
+      return this.toApiDevice(target);
     }
     // A device revoked by its sign-in grant (no signature yet) still takes a
     // signed revocation, so members can verify it; it stays revoked.
@@ -668,7 +697,7 @@ export class E2eeDevicesService {
       await this.revokeLoginGrantOf(target, now);
     }
     await maybePruneE2ee(this.deps);
-    return toApiE2eeDevice(revoked);
+    return this.toApiDevice(revoked);
   }
 
   private async stopDelivery(
@@ -855,6 +884,7 @@ export class E2eeDevicesService {
     });
     await maybePruneE2ee(this.deps);
     await maybeRecordE2eeSuiteCensus(this.deps);
+    await maybeRecordE2eePqCensus(this.deps);
     const [status] = await this.getKeyPackageStatuses([deviceKey]);
     return status;
   }
@@ -1013,6 +1043,7 @@ export class E2eeDevicesService {
 
   private toClaimedKeyPackages(
     devices: E2eeDeviceRow[],
+    apiDevices: Map<string, ApiE2eeDevice>,
     claimed: Map<string, E2eeClaimedKeyPackageRow>
   ): ApiE2eeClaimedKeyPackage[] {
     return devices
@@ -1020,11 +1051,39 @@ export class E2eeDevicesService {
       .map((device) => {
         const row = claimed.get(device.device_key)!;
         return {
-          device: toApiE2eeDevice(device),
+          device: apiDevices.get(device.device_key)!,
           key_package: row.data_b64.replace(/\s+/g, ''),
           last_resort: !!row.last_resort
         };
       });
+  }
+
+  /**
+   * D258(b) section 6: drops the devices the claimer must not get. After the
+   * cutoff every device without an approval in force; for a claimer that is
+   * not pq_aware also unapproved devices of enrolled profiles and all devices
+   * of a profile whose current enrolment is a reset.
+   */
+  private async filterClaimDevicesByPq(
+    devicesByProfile: Map<string, E2eeDeviceRow[]>,
+    pqAware: boolean
+  ): Promise<Map<string, E2eeDeviceRow[]>> {
+    const devices = Array.from(devicesByProfile.values()).flat();
+    if (!devices.length) return devicesByProfile;
+    const nowMs = this.deps.now();
+    const facts = await loadE2eePqClaimFacts(this.db, devices, nowMs);
+    const options = { pqAware, cutoffMs: currentE2eePqCutoffMs(), nowMs };
+    const filtered = new Map<string, E2eeDeviceRow[]>();
+    devicesByProfile.forEach((list, profileId) => {
+      filtered.set(
+        profileId,
+        list.filter((device) => {
+          const fact = facts.get(device.device_key);
+          return !!fact && isE2eePqClaimable(fact, options);
+        })
+      );
+    });
+    return filtered;
   }
 
   async claimKeyPackages(
@@ -1065,14 +1124,18 @@ export class E2eeDevicesService {
         (id) => decisions.get(id)!.status === E2eeEligibilityStatus.OK
       )
     );
-    const devicesByProfile = await this.selectClaimDevices(
-      request,
-      okProfiles,
-      ciphersuite
+    const devicesByProfile = await this.filterClaimDevicesByPq(
+      await this.selectClaimDevices(request, okProfiles, ciphersuite),
+      request.pq_aware === true
     );
-    const claimed = await this.claimDevicesKeyPackages(
-      Array.from(devicesByProfile.values()).flat(),
-      ciphersuite
+    const allDevices = Array.from(devicesByProfile.values()).flat();
+    const claimed = await this.claimDevicesKeyPackages(allDevices, ciphersuite);
+    const apiDevices = new Map(
+      (
+        await this.toApiDevices(
+          allDevices.filter((device) => claimed.has(device.device_key))
+        )
+      ).map((device) => [device.device_key, device])
     );
     return {
       results: profileIds.map((profileId) => {
@@ -1085,7 +1148,7 @@ export class E2eeDevicesService {
         return {
           profile_id: profileId,
           status: toApiEligibilityStatus(status),
-          key_packages: this.toClaimedKeyPackages(devices, claimed)
+          key_packages: this.toClaimedKeyPackages(devices, apiDevices, claimed)
         };
       })
     };

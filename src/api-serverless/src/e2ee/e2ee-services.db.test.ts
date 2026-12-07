@@ -209,6 +209,7 @@ describeWithSeed('E2EE delivery service', [], () => {
         deviceAdded: record('deviceAdded'),
         deviceRevoked: record('deviceRevoked'),
         rosterChanged: record('rosterChanged'),
+        pqChanged: record('pqChanged'),
         notifyMessage: record('notifyMessage'),
         wake: record('wake')
       },
