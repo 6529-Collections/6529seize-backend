@@ -429,8 +429,9 @@ export async function planLegacyDmShells(
           )
         );
       }
-      // Every socket pointing at a DM, typing sockets included: the
-      // cleanup clears them all.
+      // Bookkeeping only: this number goes into the operator's dry-run
+      // report (shells-plan), never to a socket audience. It counts typing
+      // sockets too, because the cleanup clears every socket's DM pointer.
       add(
         LEGACY_DM_SHELL_SOCKETS_CLEARED,
         await count(
