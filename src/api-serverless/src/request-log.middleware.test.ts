@@ -246,6 +246,8 @@ describe('requestLogMiddleware on Lambda', () => {
   let server: ReturnType<ReturnType<typeof express>['listen']>;
   let stdoutWrite: jest.SpyInstance;
   let records: Record<string, unknown>[] = [];
+  // The JWT subject each /signed-in request's logger context held.
+  const contextSubjects: (string | undefined)[] = [];
   const isAuthenticated = jest.fn(
     (request: Request) => request.headers.authorization === 'Bearer valid'
   );
@@ -292,8 +294,10 @@ describe('requestLogMiddleware on Lambda', () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       res.json({ ok: true });
     });
+    // Sets the subject as route authentication does.
     api.get('/signed-in', (_req, res) => {
       loggerContext.setJwtSub(WALLET);
+      contextSubjects.push(loggerContext.get()?.jwtSub);
       res.json({ ok: true });
     });
     api.post('/boom', async () => {
@@ -478,19 +482,38 @@ describe('requestLogMiddleware on Lambda', () => {
     expect((record.Latency as number) >= 10).toBe(true);
   });
 
-  it('says whether the request carried a valid access token, and its JWT subject', async () => {
-    const anonymous = await send('/api/signed-in');
+  it('says whether the request carried a valid access token', async () => {
+    const anonymous = await send('/api/things');
     const signedIn = await send('/api/things', {
       headers: { authorization: 'Bearer valid' }
     });
     expect(anonymous.record).toEqual(
-      expect.objectContaining({ Authenticated: 'false', Wallet: WALLET })
+      expect.objectContaining({ Authenticated: 'false' })
     );
     expect(signedIn.record).toEqual(
       expect.objectContaining({ Authenticated: 'true' })
     );
-    expect(signedIn.record).not.toHaveProperty('Wallet');
     expect(isAuthenticated).toHaveBeenCalledTimes(2);
+  });
+
+  it('never writes the JWT subject, also for a signed-in request', async () => {
+    contextSubjects.length = 0;
+    const signedIn = await send('/api/signed-in', {
+      headers: { authorization: 'Bearer valid' }
+    });
+    const anonymous = await send('/api/signed-in');
+    // Both requests' logger contexts held the subject.
+    expect(contextSubjects).toEqual([WALLET, WALLET]);
+    expect(signedIn.record).toEqual(
+      expect.objectContaining({
+        Route: 'GET /api/signed-in',
+        Authenticated: 'true'
+      })
+    );
+    for (const { record } of [signedIn, anonymous]) {
+      expect(record).not.toHaveProperty('Wallet');
+      expect(JSON.stringify(record).toLowerCase()).not.toContain(WALLET);
+    }
   });
 
   it('logs private routes without their query string', async () => {

@@ -811,14 +811,14 @@ line did:
 | `Path`                                               | The URL as received; without the query string for private archive, CMS agent and telemetry (`/api/e`) requests.                 |
 | `Status`, `StatusClass`                              | The response status and its class, such as `4xx`.                                                                               |
 | `Authenticated`                                      | `"true"` when the request carries a valid access token, whatever its route requires (the rate limiter's check), else `"false"`. |
-| `Wallet`                                             | The JWT subject the text line carried as its prefix; only when there is one.                                                    |
 | `Level`                                              | `info`, or `warn` when slower than `SLOW_API_REQUEST_THRESHOLD` milliseconds (default one second).                              |
 | `SqlOps`, `SqlAcquireMs`, `SqlAcquireMaxMs`, `SqlMs` | The request's SQL totals, rounded as in the text line.                                                                          |
 | `RequestId`                                          | The Lambda request id, also returned as `X-Request-Id`.                                                                         |
 | `Timings`                                            | The request timer's step report; slow requests only.                                                                            |
 
-Provider secrets are redacted from the text fields before the record is
-serialized. The record adds no personal data beyond the text line's.
+The record carries no wallet or other user identifier. `RequestId` is how a
+request is matched to a user-sent diagnostics bundle. Provider secrets are
+redacted from the text fields before the record is serialized.
 
 `Route` is `<METHOD> <template>` for a request that ended in a route registered
 with a string path on a router made by `asyncRouter()`: the registration's

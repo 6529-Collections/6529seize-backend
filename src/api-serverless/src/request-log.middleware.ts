@@ -75,9 +75,10 @@ function getSlowRequestThreshold() {
 }
 
 /**
- * Writes the request record (see api-request-metrics). Reads the request id,
- * JWT subject and SQL totals from the request's own logger context. Never
- * throws: a failure here must not reach the response or the Lambda.
+ * Writes the request record (see api-request-metrics). Reads the request id
+ * and SQL totals from the request's own logger context, never its JWT
+ * subject: the record carries no user identifier. Never throws: a failure
+ * here must not reach the response or the Lambda.
  */
 function writeRequestRecord(
   request: Request,
@@ -111,7 +112,6 @@ function writeRequestRecord(
       path,
       status: statusCode,
       authenticated: isAuthenticated(request),
-      wallet: context.jwtSub || undefined,
       slow,
       sql: context.sql ?? emptyRequestSqlTotals(),
       requestId: context.requestId,

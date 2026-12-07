@@ -16,7 +16,11 @@ export const UNMATCHED_ROUTE_LABEL = '(unmatched)';
 
 const LINE_SEPARATORS = /[\u2028\u2029]/g;
 
-/** What the API knows about one HTTP request once its response has closed. */
+/**
+ * What the API knows about one HTTP request once its response has closed. It
+ * holds no wallet or other user identifier: `requestId` is how a request is
+ * matched to a user-sent diagnostics bundle.
+ */
 export interface ApiRequestObservation {
   /** Route label (`apiRouteLabel`). */
   readonly route: string;
@@ -28,8 +32,6 @@ export interface ApiRequestObservation {
   readonly status: number;
   /** Whether the request carried a valid access token. */
   readonly authenticated: boolean;
-  /** The log context's JWT subject, when it has one. */
-  readonly wallet: string | undefined;
   readonly slow: boolean;
   readonly sql: RequestSqlTotals;
   readonly requestId: string | undefined;
@@ -132,9 +134,6 @@ function apiRequestRecord(
     Status: status,
     StatusClass: `${Math.trunc(status / 100)}xx`,
     Authenticated: observation.authenticated ? 'true' : 'false',
-    ...(observation.wallet
-      ? { Wallet: redactProviderSecrets(observation.wallet) }
-      : {}),
     Level: observation.slow ? 'warn' : 'info',
     // Rounded as formatRequestSqlTotals rounds them in the text line.
     SqlOps: sql.operations,

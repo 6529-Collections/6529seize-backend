@@ -27,7 +27,6 @@ const CONTRACT_FIELDS = [
   'Status',
   'StatusClass',
   'Authenticated',
-  'Wallet',
   'Level',
   'SqlOps',
   'SqlAcquireMs',
@@ -36,8 +35,6 @@ const CONTRACT_FIELDS = [
   'RequestId',
   'Timings'
 ];
-
-const WALLET = '0x00000000000000000000000000000000000000aa';
 
 function observation(
   overrides: Partial<ApiRequestObservation> = {}
@@ -49,7 +46,6 @@ function observation(
     path: '/api/identities/gelato?foo=1',
     status: 200,
     authenticated: true,
-    wallet: WALLET,
     slow: false,
     sql: {
       operations: 3,
@@ -153,7 +149,6 @@ describe('apiRequestRecordLine', () => {
       Status: 200,
       StatusClass: '2xx',
       Authenticated: 'true',
-      Wallet: WALLET,
       Level: 'info',
       SqlOps: 3,
       SqlAcquireMs: 11,
@@ -169,7 +164,7 @@ describe('apiRequestRecordLine', () => {
     for (const overrides of [
       {},
       { slow: true },
-      { wallet: undefined, authenticated: false },
+      { authenticated: false },
       { requestId: undefined }
     ]) {
       const fields = Object.keys(parsedRecord(overrides));
@@ -183,12 +178,11 @@ describe('apiRequestRecordLine', () => {
     }
   });
 
-  it('writes the wallet only when the request has a JWT subject', () => {
-    expect(parsedRecord({ wallet: undefined })).not.toHaveProperty('Wallet');
-    expect(parsedRecord({ wallet: '' })).not.toHaveProperty('Wallet');
-    expect(parsedRecord({ authenticated: false })).toEqual(
-      expect.objectContaining({ Authenticated: 'false', Wallet: WALLET })
-    );
+  it('says whether the request was authenticated, never who sent it', () => {
+    expect(parsedRecord().Authenticated).toBe('true');
+    expect(parsedRecord({ authenticated: false }).Authenticated).toBe('false');
+    // Every contract field, and no wallet or other user identifier.
+    expect(Object.keys(parsedRecord({ slow: true }))).toEqual(CONTRACT_FIELDS);
   });
 
   it('marks a slow request as warn with its step timings', () => {
