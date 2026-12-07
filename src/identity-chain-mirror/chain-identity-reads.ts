@@ -810,6 +810,8 @@ const HANDLE_FREE = 'Username is available.';
 /** A valid handle's fewest and most characters, the chain's and 6529.io's. */
 const HANDLE_MIN_LENGTH = 3;
 const HANDLE_MAX_LENGTH = 15;
+/** The chain's longest short handle, held while short names are closed. */
+const SHORT_HANDLE_MAX_LENGTH = 4;
 
 const MONTHS = [
   'January',
@@ -855,7 +857,14 @@ function claimAnswer(
 ): HandleAvailability {
   switch (claim.reason) {
     case 'short':
-      return shortHandleAnswer(rules);
+      // The node read the handle at a finalized height, the rules come from
+      // the head: around the currency change the head may already have
+      // opened short names. The chain's short handles are 3 and 4 bytes
+      // all the same (handle.rs `short_name_held`).
+      return shortHandleAnswer({
+        ...rules,
+        minLength: Math.max(rules.minLength, SHORT_HANDLE_MAX_LENGTH + 1)
+      });
     case 'wait':
       return { available: false, message: waitMessage(claim, rules) };
     case 'tdh':

@@ -1817,13 +1817,24 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     });
   });
 
-  it("gives the short words for the node's own short reason", async () => {
-    const { reads } = limited(RULES, {
+  it("gives the chain's 3 or 4 for the node's own short reason, whatever the head's rules say", async () => {
+    // The head already says short names are open (minLength 3), while the
+    // node, reading a finalized height, still holds a 4 character handle.
+    const { reads } = limited(
+      { ...RULES, shortNamesOpen: true, minLength: 3 },
+      { ...ELIGIBLE, eligible: false, shortNamesOpen: false, reason: 'short' }
+    );
+    expect(await reads.handleAvailability('abcd', W(2))).toEqual({
+      available: false,
+      message: SHORT
+    });
+    // With short names closed at the head too, the reads' own check says it.
+    const closed = limited(RULES, {
       ...ELIGIBLE,
       eligible: false,
       reason: 'short'
     });
-    expect(await reads.handleAvailability('abcde', W(2))).toEqual({
+    expect(await closed.reads.handleAvailability('abcd', W(2))).toEqual({
       available: false,
       message: SHORT
     });
