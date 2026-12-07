@@ -1609,7 +1609,7 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     reason: null
   };
   const SHORT =
-    "Usernames of 3 or 4 characters can't be claimed while $fake6529 is the 6529 Network's currency.";
+    "Usernames of 3 or 4 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 5 to 15 characters.";
   const ANYONE =
     'Username is available. An identity can claim one username per 30 days, and needs 1,000 TDH from wallets that have been in it for 30 days or were imported with it.';
 
@@ -1664,12 +1664,12 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
   it('takes the short lengths from the rules', async () => {
     const four = limited({ ...RULES, minLength: 4 });
     expect((await four.reads.handleAvailability('abc')).message).toBe(
-      "Usernames of 3 characters can't be claimed while $fake6529 is the 6529 Network's currency."
+      "Usernames of 3 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 4 to 15 characters."
     );
     expect((await four.reads.handleAvailability('abcd')).available).toBe(true);
     const six = limited({ ...RULES, minLength: 6 });
     expect((await six.reads.handleAvailability('abcde')).message).toBe(
-      "Usernames of 3 to 5 characters can't be claimed while $fake6529 is the 6529 Network's currency."
+      "Usernames of 3 to 5 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 6 to 15 characters."
     );
     // Short names open: a 3 character handle is free like any other.
     const open = limited({ ...RULES, shortNamesOpen: true, minLength: 3 });
@@ -1751,7 +1751,17 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     expect(await reads.handleAvailability('newname', W(1))).toEqual({
       available: false,
       message:
-        "Your identity can't claim this username before 8 January 2027, 14:05 UTC. One claim per 30 days."
+        "Your identity can't claim a new username before 8 January 2027, 14:05 UTC. One claim per 30 days."
+    });
+    const undated = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'wait'
+    });
+    expect(await undated.reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message:
+        "Your identity can't claim a new username yet. One claim per 30 days."
     });
   });
 
@@ -1765,7 +1775,7 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     expect(await reads.handleAvailability('newname', W(2))).toEqual({
       available: false,
       message:
-        'Claiming this username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it. Your identity has 250 TDH from those wallets.'
+        'Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it. Your identity has 250 TDH from those wallets.'
     });
     const big = limited(
       { ...RULES, minTdh: '25000000', seasonDays: 45 },
@@ -1778,8 +1788,20 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
       }
     );
     expect((await big.reads.handleAvailability('newname', W(2))).message).toBe(
-      'Claiming this username needs 25,000,000 TDH from wallets that have been in your identity for 45 days or were imported with it. Your identity has 1,234,567 TDH from those wallets.'
+      'Claiming a new username needs 25,000,000 TDH from wallets that have been in your identity for 45 days or were imported with it. Your identity has 1,234,567 TDH from those wallets.'
     );
+    // Without the TDH the node read: the bar alone.
+    const unread = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      seasonedTdh: null,
+      reason: 'tdh'
+    });
+    expect(await unread.reads.handleAvailability('newname', W(2))).toEqual({
+      available: false,
+      message:
+        'Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it.'
+    });
   });
 
   it('says the TDH is checked when the claim runs when the node could not read it', async () => {
@@ -1791,8 +1813,51 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     expect(await reads.handleAvailability('newname', W(2))).toEqual({
       available: true,
       message:
-        "Username is available. The 6529 Network checks your identity's TDH when the claim runs. Claiming this username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it."
+        "Username is available. Your identity's TDH can't be checked right now, so the 6529 Network checks it when the claim runs. Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it. With less, the claim fails."
     });
+  });
+
+  it("gives the short words for the node's own short reason", async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'short'
+    });
+    expect(await reads.handleAvailability('abcde', W(2))).toEqual({
+      available: false,
+      message: SHORT
+    });
+  });
+
+  it("doesn't call a handle available on a reason it doesn't know", async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'later' as ChainHandleClaim['reason']
+    });
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: false,
+      message: "Your identity can't claim this username now."
+    });
+  });
+
+  it('tells a signed-in identity the bar and the wait when the node gives no claim', async () => {
+    const { reads, gateway } = limited();
+    // A node that ignores `for`: the handle alone.
+    gateway.getHandle.mockImplementation(async (h) => ({
+      handle: h,
+      valid: true,
+      available: true,
+      status: 'free',
+      principalId: null,
+      since: null,
+      reservedUntil: null
+    }));
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: true,
+      message: ANYONE
+    });
+    expect(gateway.getHandle).toHaveBeenCalledWith('newname', { for: P });
   });
 
   it.each([
@@ -1831,10 +1896,16 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
 
   it("answers the same 503 when the gateway can't give the rules, the identity or the handle", async () => {
     const timeout = new ChainGatewayError('slow', null, 'timeout', '/v1');
+    // Only a 404 of the rules keeps the answer from before them.
+    const unreadable = new ChainGatewayError('x', 200, 'bad_answer', '/v1');
+    const notHeld = new ChainGatewayError('x', 404, 'not_held', '/v1');
     const failures: ((ctx: ReturnType<typeof limited>) => void)[] = [
       (ctx) => ctx.gateway.getHandleRules.mockRejectedValue(timeout),
+      (ctx) => ctx.gateway.getHandleRules.mockRejectedValue(unreadable),
       (ctx) => ctx.gateway.getIdentityByWallet.mockRejectedValue(timeout),
-      (ctx) => ctx.gateway.getHandle.mockRejectedValue(timeout)
+      (ctx) => ctx.gateway.getIdentityByWallet.mockRejectedValue(notHeld),
+      (ctx) => ctx.gateway.getHandle.mockRejectedValue(timeout),
+      (ctx) => ctx.gateway.getHandle.mockRejectedValue(notHeld)
     ];
     for (const fail of failures) {
       const ctx = limited();

@@ -4483,6 +4483,25 @@ describe('ChainGatewayClient handle limits', () => {
     expect(reads(calls)).toHaveLength(2);
   });
 
+  it.each([
+    ['a number for a TDH', { seasonedTdh: 250 }],
+    ['no eligibility', { eligible: 'no' }],
+    ['a date that is not a time', { nextClaimAt: '2027-01-08' }],
+    ['a reason that is not a word', { reason: 5 }]
+  ])('refuses a claim with %s', async (_name, over) => {
+    const { client } = handleRoute({ ...CLAIM, ...over });
+    await expect(
+      client.getHandle('alice_2', { for: PA })
+    ).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it("takes a newer node's reason for the caller to read", async () => {
+    const { client } = handleRoute({ ...CLAIM, reason: 'later' });
+    expect(
+      (await client.getHandle('alice_2', { for: PA }))?.handleClaim?.reason
+    ).toBe('later');
+  });
+
   it('refuses a principal id that is not one, asking nothing', async () => {
     const { client, calls } = handleRoute(CLAIM);
     await expect(

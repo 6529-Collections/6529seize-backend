@@ -807,8 +807,9 @@ type HandleAvailability = { available: boolean; message: string };
 
 const HANDLE_FREE = 'Username is available.';
 
-/** The fewest characters of a valid handle, the chain's and 6529.io's. */
+/** A valid handle's fewest and most characters, the chain's and 6529.io's. */
 const HANDLE_MIN_LENGTH = 3;
+const HANDLE_MAX_LENGTH = 15;
 
 const MONTHS = [
   'January',
@@ -833,7 +834,7 @@ const MONTHS = [
 function shortHandleAnswer(rules: ChainHandleRules): HandleAvailability {
   return {
     available: false,
-    message: `Usernames of ${lengthsBelow(rules.minLength)} characters can't be claimed while $fake6529 is the 6529 Network's currency.`
+    message: `Usernames of ${lengthsBelow(rules.minLength)} characters can't be claimed while $fake6529 is the 6529 Network's currency. Use ${rules.minLength} to ${HANDLE_MAX_LENGTH} characters.`
   };
 }
 
@@ -862,9 +863,10 @@ function claimAnswer(
     case 'tdh_unchecked':
       return {
         available: true,
-        message: `${HANDLE_FREE} The 6529 Network checks your identity's TDH when the claim runs. ${tdhBar(claim, rules)}`
+        message: `${HANDLE_FREE} Your identity's TDH can't be checked right now, so the 6529 Network checks it when the claim runs. ${tdhBar(claim, rules)} With less, the claim fails.`
       };
     default:
+      // An unknown reason from a newer node: what it says of this handle.
       return claim.eligible === false
         ? {
             available: false,
@@ -882,13 +884,17 @@ function anyoneAnswer(rules: ChainHandleRules): HandleAvailability {
   };
 }
 
-/** Rule version 8's check b: the identity's wait since its last claim. */
+/**
+ * Rule version 8's check b: the identity's wait since its last claim. It
+ * holds for any name but a take-back of the identity's own old one, which
+ * isn't a new username.
+ */
 function waitMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
   const per = `One claim per ${rules.claimWaitDays} days.`;
   const at = claim.nextClaimAt;
   return typeof at === 'number' && Number.isSafeInteger(at)
-    ? `Your identity can't claim this username before ${utcMinute(at)}. ${per}`
-    : `Your identity can't claim this username yet. ${per}`;
+    ? `Your identity can't claim a new username before ${utcMinute(at)}. ${per}`
+    : `Your identity can't claim a new username yet. ${per}`;
 }
 
 /** Rule version 8's check c: too little TDH from seasoned wallets. */
@@ -900,14 +906,17 @@ function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
   return `${tdhBar(claim, rules)}${have}`;
 }
 
+/** Rule version 8's check c, for any name but a take-back (see waitMessage). */
 function tdhBar(claim: ChainHandleClaim, rules: ChainHandleRules): string {
   const min = grouped(claim.minTdh ?? rules.minTdh);
-  return `Claiming this username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
+  return `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
 }
 
 /**
  * A time to the minute in UTC, its seconds dropped: "8 January 2027,
- * 14:05 UTC". Dropped, not rounded, so a claim before it is refused.
+ * 14:05 UTC". Dropped, not rounded up, so "can't claim before" it stays
+ * true; the trade is that a claim within that minute, before the exact
+ * time, is still refused.
  */
 function utcMinute(ms: number): string {
   const d = new Date(ms);

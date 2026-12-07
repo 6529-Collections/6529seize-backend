@@ -9,6 +9,7 @@ import {
   ChainFeedCursor,
   ChainFeedPage,
   ChainHandle,
+  ChainHandleClaim,
   ChainHandleRules,
   ChainHead,
   ChainIdentity,
@@ -721,6 +722,27 @@ function isHandleRules(value: unknown): value is ChainHandleRules {
     /^\d+$/.test(it.minTdh) &&
     typeof it.shortNamesOpen === 'boolean' &&
     counts.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
+  );
+}
+
+const digitsOrNull = (value: unknown) =>
+  value === null || (typeof value === 'string' && /^\d+$/.test(value));
+
+/**
+ * Whether a handle's `handleClaim` is one as the node gives it. Any
+ * reason string passes: a newer node's reason is the caller's to read.
+ */
+function isHandleClaim(value: unknown): value is ChainHandleClaim {
+  const it = value as Partial<ChainHandleClaim> | null;
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.eligible === 'boolean' &&
+    typeof it.shortNamesOpen === 'boolean' &&
+    digitsOrNull(it.seasonedTdh) &&
+    digitsOrNull(it.minTdh) &&
+    (it.nextClaimAt === null || Number.isSafeInteger(it.nextClaimAt)) &&
+    (it.reason === null || typeof it.reason === 'string')
   );
 }
 
@@ -2117,7 +2139,11 @@ export class ChainGatewayClient {
     const answer = await this.askedAnswer<ChainHandle>(
       `/v1/handles/${segment(asked)}`,
       readOpts,
-      (it) => (it.handle ?? '').toLowerCase() === asked,
+      // An identity's claim, when there is one, must be readable too: its
+      // fields go into the words a person reads.
+      (it) =>
+        (it.handle ?? '').toLowerCase() === asked &&
+        (it.handleClaim === undefined || isHandleClaim(it.handleClaim)),
       query
     );
     if (!answer) return null;
