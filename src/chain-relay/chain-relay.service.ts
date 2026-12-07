@@ -1,4 +1,13 @@
-import { recoverAddress, TypedDataEncoder, TypedDataField } from 'ethers';
+import {
+  concat,
+  keccak256,
+  recoverAddress,
+  toBeHex,
+  toUtf8Bytes,
+  TypedDataEncoder,
+  TypedDataField,
+  zeroPadValue
+} from 'ethers';
 import {
   ChainGatewayClient,
   ChainGatewayError,
@@ -67,6 +76,38 @@ const IDENTITY_JOIN_CODE = 0x010f;
 const MAX_WAITING_PER_WALLET = 2;
 const MAX_WAITING_PER_IDENTITY = 32;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Codes of the checks just before sending that may clear on their own
+ * within a block or two: the join stays pending, for a retry.
+ */
+const WAIT_FOR_SENT_JOINS = 'WAIT_FOR_SENT_JOINS';
+
+const OBJECT_ID_TAG = keccak256(toUtf8Bytes('6529.ObjectId.v1'));
+
+/**
+ * `ObjectId = H("6529.ObjectId.v1", bytes32 txId, uint32 subIndex, uint16
+ * kind)` (chain-tx ids.rs `object_id`): an object a transaction creates.
+ * The tag is hashed, and each value is ABI-encoded as a 32-byte word.
+ */
+export function objectId(txId: string, subIndex: number, kind: number): string {
+  return keccak256(
+    concat([
+      OBJECT_ID_TAG,
+      zeroPadValue(txId, 32),
+      zeroPadValue(toBeHex(subIndex), 32),
+      zeroPadValue(toBeHex(kind), 32)
+    ])
+  );
+}
+
+/**
+ * The id of the pending control change a waiting join becomes (chain-exec
+ * control.rs `propose`): `ObjectId(txId, 0, IDENTITY_JOIN)`.
+ */
+export function joinChangeId(txId: string): string {
+  return objectId(txId, 0, IDENTITY_JOIN_CODE);
+}
 
 /** A directly submitted envelope's cap. */
 const MAX_UNSIGNED_BYTES = 128 * 1024;
@@ -186,17 +227,27 @@ export type HeldOperation = PendingOperation & { readonly notice?: string };
 
 /**
  * What became of a join once it is final in a block, from the identity's
- * control read after it (stored in the result as `control`): it waits as a
- * pending control change, with that change's id (POLICY_CANCEL kind 4's
- * proposalId) and due time, or the joining wallet is bound.
+ * control read after it (stored in the result as `control`, camelCase as
+ * the rest of the result): it waits as a pending control change, with that
+ * change's id (joinChangeId, POLICY_CANCEL kind 4's proposalId) and due
+ * time, or the joining wallet is bound.
  */
 export type JoinOutcome =
   | {
       readonly state: 'waiting';
-      readonly change_id: string;
-      readonly due_ms: number;
+      readonly changeId: string;
+      readonly dueMs: number;
     }
   | { readonly state: 'applied' };
+
+/**
+ * A join this relay sent for the same identity from the same wallet, whose
+ * transaction isn't final yet: the head may not show it.
+ */
+export interface SentJoin {
+  readonly txId: string;
+  readonly held: HeldJoin;
+}
 
 export interface ChainTypedData {
   readonly domain: Record<string, unknown>;
@@ -395,6 +446,131 @@ function checkCosigners(
     seen.add(wallet);
   });
   return listed;
+}
+
+/** A join's signers that have signing rules of their own (ownRulesOf). */
+interface OwnRules {
+  readonly starter: boolean;
+  readonly cosigners: readonly string[];
+}
+
+/**
+ * On the identity path (entry 0 has no rules of its own) every co-signer
+ * counts: each must be senior, and one with rules of its own is refused,
+ * since the chain would need its POLICY rule met by the join's signers and
+ * the relay can't judge that.
+ */
+function checkCosignersMayCount(
+  cosigners: readonly string[],
+  standing: ReadonlyMap<string, string>,
+  ownRules: OwnRules
+) {
+  for (const wallet of cosigners) {
+    if (standing.get(wallet) !== 'senior') {
+      refuse(
+        'WALLET_TOO_NEW',
+        `${wallet} is too new to sign a change to your identity's wallets. Only long-standing wallets can also sign.`
+      );
+    }
+    if (ownRules.cosigners.indexOf(wallet) >= 0) {
+      refuse(
+        'WALLET_HAS_OWN_RULES',
+        `${wallet} has its own signing rules, which the relay can't check for a join. Only wallets of your identity without their own signing rules can also sign.`
+      );
+    }
+  }
+}
+
+/**
+ * The limits on waiting changes (0x2117 CHANGE_LIMIT) for a join that will
+ * wait: entry 0's pending changes and the identity's, as the head shows
+ * them. Then, at send time, the joins this relay sent that will wait and
+ * the head doesn't show yet (not pending, lapsed or applied): when only
+ * they pass a limit, WAIT_FOR_SENT_JOINS, which leaves the join pending.
+ */
+function checkWaitingLimits(
+  control: ChainIdentityControl,
+  held: HeldJoin,
+  starterRules: boolean,
+  sent: readonly SentJoin[],
+  delay: string
+) {
+  const { signer } = held.join;
+  const why = starterRules
+    ? `${signer} has its own signing rules, so the 6529 Network counts its signature alone and this join would wait`
+    : `This join would wait ${delay}`;
+  const proposed = control.pending.filter(
+    (it) => lower(it.proposer) === signer
+  ).length;
+  const waiting = control.pending.length;
+  if (proposed >= MAX_WAITING_PER_WALLET) {
+    refuse(
+      'TOO_MANY_WAITING_CHANGES',
+      `${why}, and ${signer} already started ${proposed} changes that are waiting. A wallet can have at most ${MAX_WAITING_PER_WALLET} waiting. Cancel one, or start this join after one applies.`
+    );
+  }
+  if (waiting >= MAX_WAITING_PER_IDENTITY) {
+    refuse(
+      'TOO_MANY_WAITING_CHANGES',
+      `${why}, and your identity already has ${waiting} changes waiting, the most the 6529 Network holds. Cancel one, or start this join after one applies.`
+    );
+  }
+  const unseen = unseenWaitingJoins(control, starterRules, sent).length;
+  const retry =
+    'It stays pending. Retry it after one of them applies, is cancelled or fails.';
+  if (proposed + unseen >= MAX_WAITING_PER_WALLET) {
+    waitForSent(
+      `${why}, and ${signer} already started ${proposed + unseen} changes that are waiting or just sent. A wallet can have at most ${MAX_WAITING_PER_WALLET} waiting. ${retry}`
+    );
+  }
+  if (waiting + unseen >= MAX_WAITING_PER_IDENTITY) {
+    waitForSent(
+      `${why}, and your identity has ${waiting + unseen} changes waiting or just sent, the most the 6529 Network holds. ${retry}`
+    );
+  }
+}
+
+/**
+ * A limit only joins just sent pass, which the chain doesn't show yet: not
+ * a refusal, as they may still fail. The join stays pending.
+ */
+function waitForSent(message: string): never {
+  throw new CustomApiCompliantException(409, message, WAIT_FOR_SENT_JOINS);
+}
+
+/**
+ * The signers the rule counts (`decide`): entry 0 alone when it has rules
+ * of its own (the wallet path), else entry 0 and each co-signer.
+ */
+function countedSigners(
+  starterRules: boolean,
+  cosigners: readonly string[]
+): number {
+  return starterRules ? 1 : 1 + cosigners.length;
+}
+
+/**
+ * The sent joins that will wait and that the head doesn't show: not a
+ * pending or lapsed change (by their change id), their joining wallet not
+ * bound. Each from the same entry 0, so it counts alone when entry 0 has
+ * rules of its own; else it waits when its signers are too few.
+ */
+function unseenWaitingJoins(
+  control: ChainIdentityControl,
+  starterRules: boolean,
+  sent: readonly SentJoin[]
+): SentJoin[] {
+  const seen = new Set(
+    control.pending.concat(control.lapsed).map((it) => lower(it.changeId))
+  );
+  const bound = new Set(control.wallets.map((it) => lower(it.wallet)));
+  const atOnce = control.atOnceSigners ?? Number.POSITIVE_INFINITY;
+  return sent.filter(
+    (it) =>
+      !seen.has(joinChangeId(it.txId)) &&
+      !bound.has(it.held.join.joiner) &&
+      countedSigners(starterRules, it.held.cosigners) < atOnce
+  );
 }
 
 function lower(value: string): string {
@@ -1012,9 +1188,10 @@ export class ChainRelayService {
   }
 
   /**
-   * The stored signer a signature given with a new join is for: entry 0's
-   * or the joining wallet's by its role, a co-signer's (role 2) by the
-   * wallet that made it, which must be one the join lists.
+   * The stored signer a signature given with a new join is for, its
+   * signature checked: entry 0's or the joining wallet's by its role, a
+   * co-signer's (role 2) by the wallet that made it, recovered once, which
+   * must be one the join lists.
    */
   private signerOfGiven(
     txId: string,
@@ -1039,6 +1216,7 @@ export class ChainRelayService {
         ? signers.find((it) => it.role === signerSlot(signature.role))
         : undefined;
     if (!signer) badRequest(`No signer has role ${signature.role}`);
+    this.checkSignature(txId, signer, signature);
     return signer;
   }
 
@@ -1107,27 +1285,38 @@ export class ChainRelayService {
    * control.rs `decide` and `propose`), on the identity's control as the
    * chain's head reads it, so the relay never sends a join the chain would
    * refuse in a block, its fee taken. Run before a join is held and again
-   * just before it is sent.
+   * just before it is sent, then with `sent`: the joins this relay sent for
+   * the identity from the same wallet that aren't final yet.
    *
-   * - The rule decides (no policy in force): entry 0 and every co-signer
-   *   must be a senior wallet of the identity (else 0x2116 NOT_SENIOR). A
-   *   join signed by more than half of its senior wallets applies at once;
-   *   one signed by fewer waits memberChangeDelayMs as a pending change,
-   *   and is refused while entry 0 already proposed 2 pending changes or
-   *   the identity has 32 (0x2117 CHANGE_LIMIT). Under rule version 9's
-   *   wallet rules an entry 0 with a policy of its own counts as the
-   *   identity's one signer (`decide`'s wallet path), so its join waits
-   *   whoever else signs.
+   * - Each signer must be a wallet of the identity (step 9).
+   * - The rule decides (no policy in force): entry 0 must be a senior
+   *   wallet of the identity (else 0x2116 NOT_SENIOR). Under rule version
+   *   9's wallet rules an entry 0 with a policy of its own counts as the
+   *   identity's one signer (`decide`'s wallet path): its co-signers aren't
+   *   counted or checked, so its join waits unless it is the identity's
+   *   one senior wallet. Otherwise (the identity path)
+   *   every co-signer must be senior too, and one with a policy of its own
+   *   would need that POLICY rule met by the join's signers (else 0x0212
+   *   SIGNER_THRESHOLD in the block, the fee taken), which the relay can't
+   *   judge: such a co-signer is refused. A join signed by more than half
+   *   of the identity's senior wallets applies at once; one signed by fewer
+   *   waits memberChangeDelayMs as a pending change, and is refused while
+   *   entry 0 already proposed 2 pending changes or the identity has 32
+   *   (0x2117 CHANGE_LIMIT).
    * - A policy in force: step 9 checks the POLICY rule; the relay only
    *   checks each co-signer is a wallet of the identity.
-   * - No control rule: a join is signed by entry 0 and the joining wallet
-   *   alone, as before.
+   * - No control rule: the relay holds a join of entry 0 and the joining
+   *   wallet only, as before.
    *
    * Returns the words to show when the join will wait, or null. Throws a
-   * refusal (400, with its code), or 503 CHAIN_UNAVAILABLE when the chain
-   * can't be read.
+   * refusal (400, with its code; WAIT_FOR_SENT_JOINS when only joins this
+   * relay just sent would pass the limit), or 503 CHAIN_UNAVAILABLE when
+   * the chain can't be read.
    */
-  private async checkControl(held: HeldJoin): Promise<string | null> {
+  private async checkControl(
+    held: HeldJoin,
+    sent: readonly SentJoin[] = []
+  ): Promise<string | null> {
     const { join, cosigners } = held;
     const control = await this.chainRead(
       'check the join',
@@ -1140,92 +1329,68 @@ export class ChainRelayService {
       if (cosigners.length) {
         refuse(
           'COSIGNERS_NOT_TAKEN',
-          "The 6529 Network takes this join with two signatures only: your identity's wallet's and the joining wallet's"
+          "This relay doesn't take other wallets' signatures on a join yet. Draft it with your identity's wallet and the joining wallet only."
         );
       }
       return null;
     }
-    if (!control.decides) {
-      await this.checkBound(join.principal, cosigners);
-      return null;
-    }
+    // One read of the head's state: the identity's wallets, each with its
+    // standing, whether or not a policy is in force.
     const standing = new Map(
       control.wallets.map((it) => [lower(it.wallet), it.standing])
     );
-    const parties = [
-      { wallet: join.signer, starts: true },
-      ...cosigners.map((wallet) => ({ wallet, starts: false }))
-    ];
-    for (const { wallet, starts } of parties) {
-      const it = standing.get(wallet);
-      if (it === undefined) {
+    for (const wallet of [join.signer, ...cosigners]) {
+      if (!standing.has(wallet)) {
         refuse(
           'NOT_IDENTITY_WALLET',
           `${wallet} is not a wallet of your identity`
         );
       }
-      if (it !== 'senior') {
-        refuse(
-          'WALLET_TOO_NEW',
-          starts
-            ? `${wallet} is too new to start a change to your identity's wallets. Start it from a long-standing wallet.`
-            : `${wallet} is too new to sign a change to your identity's wallets. Only long-standing wallets can also sign.`
-        );
-      }
     }
-    const signers = 1 + cosigners.length;
+    if (!control.decides) return null;
+    if (standing.get(join.signer) !== 'senior') {
+      refuse(
+        'WALLET_TOO_NEW',
+        `${join.signer} is too new to start a change to your identity's wallets. Start it from a long-standing wallet.`
+      );
+    }
+    const ownRules = await this.ownRulesOf(join.signer, cosigners);
+    if (!ownRules.starter) {
+      checkCosignersMayCount(cosigners, standing, ownRules);
+    }
     // More than half of the seniors (atOnceSigners) apply it at once.
+    const signers = countedSigners(ownRules.starter, cosigners);
     const atOnce = control.atOnceSigners ?? Number.POSITIVE_INFINITY;
-    let ownRules = false;
-    if (signers >= atOnce && cosigners.length > 0) {
-      ownRules =
-        (await this.chainRead(
-          'check the join',
-          this.gateway.getWalletRules(join.signer)
-        )) !== null;
-    }
-    if (signers >= atOnce && !ownRules) return null;
+    if (signers >= atOnce) return null;
     const delay = waitWords(control.memberChangeDelayMs);
-    const why = ownRules
-      ? `${join.signer} has its own signing rules, so the 6529 Network counts its signature alone and this join would wait`
-      : `This join would wait ${delay}`;
-    const proposed = control.pending.filter(
-      (it) => lower(it.proposer) === join.signer
-    ).length;
-    if (proposed >= MAX_WAITING_PER_WALLET) {
-      refuse(
-        'TOO_MANY_WAITING_CHANGES',
-        `${why}, and ${join.signer} already started ${proposed} changes to your identity's wallets that are waiting. A wallet can have at most ${MAX_WAITING_PER_WALLET} waiting. Cancel one, or start this join after one applies.`
-      );
-    }
-    if (control.pending.length >= MAX_WAITING_PER_IDENTITY) {
-      refuse(
-        'TOO_MANY_WAITING_CHANGES',
-        `${why}, and your identity already has ${control.pending.length} changes to its wallets waiting, the most the 6529 Network holds. Cancel one, or start this join after one applies.`
-      );
-    }
-    return ownRules
-      ? `${join.signer} has its own signing rules, so the 6529 Network may hold this join for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`
+    checkWaitingLimits(control, held, ownRules.starter, sent, delay);
+    return ownRules.starter
+      ? `${join.signer} has its own signing rules, so the 6529 Network counts its signature alone and holds this join for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`
       : `This join has ${signers} of the ${control.atOnceSigners} signatures from long-standing wallets it needs to apply at once, so the 6529 Network holds it for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`;
   }
 
   /**
-   * Each co-signer must be a wallet of the identity, now (at the latest
-   * finalized height), as checkMembership reads entry 0's.
+   * Which of a join's signers have signing rules of their own (rule
+   * version 9's wallet rules), read at the head in parallel, one bounded
+   * read for all: entry 0 (`starter`) and the co-signers that have them.
+   * A join without co-signers reads none: entry 0 counts as one signer
+   * either way.
    */
-  private async checkBound(principal: string, cosigners: readonly string[]) {
-    const identities = await this.chainRead(
+  private async ownRulesOf(
+    starter: string,
+    cosigners: readonly string[]
+  ): Promise<OwnRules> {
+    if (!cosigners.length) return { starter: false, cosigners: [] };
+    const rules = await this.chainRead(
       'check the join',
-      Promise.all(cosigners.map((it) => this.gateway.getIdentityByWallet(it)))
+      Promise.all(
+        [starter, ...cosigners].map((it) => this.gateway.getWalletRules(it))
+      )
     );
-    cosigners.forEach((wallet, i) => {
-      if (lower(identities[i]?.principalId ?? '') !== principal) {
-        refuse(
-          'NOT_IDENTITY_WALLET',
-          `${wallet} is not a wallet of your identity`
-        );
-      }
-    });
+    return {
+      starter: rules[0] !== null,
+      cosigners: cosigners.filter((_, i) => rules[i + 1] !== null)
+    };
   }
 
   /**
@@ -1268,20 +1433,14 @@ export class ChainRelayService {
       );
       return null;
     }
-    const proposer = op.signers.find(
-      (it) => it.role === signerSlot(ROLE_SIGNER)
+    // The pending change this join became, by its id: exact even when
+    // another change waits to join the same wallet.
+    const id = joinChangeId(op.tx_id);
+    const change = (control?.pending ?? []).find(
+      (it) => lower(it.changeId) === id
     );
-    const joins = (control?.pending ?? []).filter(
-      (it) => it.kind === 'join' && lower(it.wallet ?? '') === joiner.signer
-    );
-    const change =
-      joins.find((it) => lower(it.proposer) === proposer?.signer) ?? joins[0];
     if (change) {
-      return {
-        state: 'waiting',
-        change_id: change.changeId,
-        due_ms: change.dueMs
-      };
+      return { state: 'waiting', changeId: id, dueMs: change.dueMs };
     }
     const bound = (control?.wallets ?? []).some(
       (it) => lower(it.wallet) === joiner.signer
@@ -1322,7 +1481,6 @@ export class ChainRelayService {
     const given = new Map<number, string>();
     for (const signature of input.signatures) {
       const signer = this.signerOfGiven(txId, signers, signature);
-      this.checkSignature(txId, signer, signature);
       given.set(signer.role, lower(signature.sig));
     }
     if (!given.has(signerSlot(ROLE_SIGNER))) {
@@ -1420,7 +1578,9 @@ export class ChainRelayService {
     }
     if (state === 'sent') return await this.get(txId, wallet);
     const op = await this.submitIfComplete(txId);
-    return notice ? { ...op, notice } : op;
+    // Not on a join the check before sending has just failed.
+    const open = op.status === 'PENDING' || op.status === 'SUBMITTED';
+    return notice && open ? { ...op, notice } : op;
   }
 
   /**
@@ -1727,23 +1887,25 @@ export class ChainRelayService {
    * again (a read settles it from the chain). Only an answer that the node
    * surely didn't take it moves it back to PENDING, for a retry.
    *
-   * `check` runs on the locked operation first, and may refuse it.
+   * Before the claim, the join is checked on the chain as it is now
+   * (checkBeforeSending), on a read without a lock, so no row stays locked
+   * while the chain is read.
+   *
+   * `check` runs on the operation first, and again on the locked one, and
+   * may refuse it.
    */
   private async submitIfComplete(
     txId: string,
     check: (op: PendingOperation) => void = () => undefined
   ): Promise<PendingOperation> {
+    if (!(await this.checkBeforeSending(txId, check))) {
+      return await this.getOrThrow(txId);
+    }
     const claimed = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
         const op = await this.lockedOrThrow(txId, conn);
         check(op);
-        if (
-          op.status !== 'PENDING' ||
-          op.expires_at <= this.now() ||
-          op.signers.some((it) => !it.sig)
-        ) {
-          return null;
-        }
+        if (!this.isComplete(op)) return null;
         const moved = await this.db.setStatus(
           txId,
           { from: 'PENDING', to: 'SUBMITTED' },
@@ -1755,16 +1917,6 @@ export class ChainRelayService {
       }
     );
     if (!claimed) return await this.getOrThrow(txId);
-    // Just before sending, the identity control rule's checks again on the
-    // chain as it is now: a change waiting, a wallet removed or a policy
-    // set since the join was held. A refusal fails it; a chain that can't
-    // be read leaves it pending, for a retry. Nothing is sent either way.
-    try {
-      await this.checkControl(heldJoinOf(claimed));
-    } catch (error) {
-      await this.recordFailure(checkFailure(error, txId));
-      return await this.getOrThrow(txId);
-    }
     let result: ChainSubmitResult;
     try {
       result = await this.gateway.submit({
@@ -1801,6 +1953,67 @@ export class ChainRelayService {
       );
     }
     return await this.getOrThrow(txId);
+  }
+
+  /** Pending, unexpired and signed by every signer: ready to send. */
+  private isComplete(op: PendingOperation): boolean {
+    return (
+      op.status === 'PENDING' &&
+      op.expires_at > this.now() &&
+      op.signers.every((it) => !!it.sig)
+    );
+  }
+
+  /**
+   * Just before sending, the identity control rule's checks again on the
+   * chain as it is now (checkControl): a change waiting, a wallet removed,
+   * a wallet's own signing rules or a policy set since the join was held.
+   * They count the joins this wallet sent for the identity that aren't
+   * final yet. Run on a read of the join without a lock, while it is still
+   * PENDING: a refusal fails it from PENDING (its code and words kept); a
+   * chain that can't be read, or sent joins the chain doesn't show yet,
+   * leave it PENDING with the reason, for a retry. Nothing is sent either
+   * way. Returns whether the join may be claimed and sent: false also when
+   * it isn't complete, which leaves it as it is.
+   */
+  private async checkBeforeSending(
+    txId: string,
+    check: (op: PendingOperation) => void
+  ): Promise<boolean> {
+    const op = await this.getOrThrow(txId);
+    check(op);
+    if (!this.isComplete(op)) return false;
+    try {
+      const sent = await this.db.sentNotFinal(
+        op.created_by,
+        op.principal ?? '',
+        txId,
+        this.now()
+      );
+      await this.checkControl(
+        heldJoinOf(op),
+        sent.map((it) => ({ txId: it.tx_id, held: heldJoinOf(it) }))
+      );
+      return true;
+    } catch (error) {
+      const failure = checkFailure(error, txId);
+      logger.warn(
+        `[RELAY ${txId} CHECK ${failure.outcome.toUpperCase()}] ${failure.message}`
+      );
+      const refused = failure.outcome === 'refused';
+      await this.db.setStatus(
+        txId,
+        { from: 'PENDING', to: refused ? 'FAILED' : 'PENDING' },
+        refused
+          ? {
+              result_json: refusedResult(txId, failure.code),
+              last_error: failure.message
+            }
+          : { last_error: failure.message },
+        this.now()
+      );
+      return false;
+    }
   }
 
   /**
@@ -1903,14 +2116,17 @@ function heldJoinOf(op: PendingOperation): HeldJoin {
 }
 
 /**
- * A check's failure just before sending, recorded as a failed send is: a
- * refusal fails the join (its code and words kept), a chain that couldn't
- * be read leaves it pending, as a send the node surely didn't take.
+ * A check's failure just before sending: a refusal fails the join (its
+ * code and words kept); a chain that couldn't be read, or sent joins the
+ * chain doesn't show yet (WAIT_FOR_SENT_JOINS), leave it pending, as a
+ * send the node surely didn't take.
  */
 function checkFailure(error: unknown, txId: string): SubmitFailure {
   const message = (error as Error)?.message ?? String(error);
   const refused =
-    error instanceof CustomApiCompliantException && error.getStatusCode() < 500;
+    error instanceof CustomApiCompliantException &&
+    error.getStatusCode() < 500 &&
+    error.code !== WAIT_FOR_SENT_JOINS;
   return {
     outcome: refused ? 'refused' : 'not_taken',
     txId,

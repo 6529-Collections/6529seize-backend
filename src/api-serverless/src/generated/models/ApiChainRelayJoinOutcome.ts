@@ -17,17 +17,17 @@ import { HttpFile } from '../http/http';
 */
 export class ApiChainRelayJoinOutcome {
     /**
-    * waiting: the network holds the join as a pending change until due_ms, and any long-standing wallet of the identity can cancel it until then. applied: the joining wallet is a wallet of the identity.
+    * waiting: the network holds the join as a pending change until dueMs, and any long-standing wallet of the identity can cancel it until then. applied: the joining wallet is a wallet of the identity.
     */
     'state': ApiChainRelayJoinOutcomeStateEnum;
     /**
     * The pending change\'s id, which a cancel names (waiting only)
     */
-    'change_id'?: string;
+    'changeId'?: string;
     /**
     * When the pending change comes due, in Unix milliseconds (waiting only). It applies then only if it is still valid.
     */
-    'due_ms'?: number;
+    'dueMs'?: number;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -41,14 +41,14 @@ export class ApiChainRelayJoinOutcome {
             "format": ""
         },
         {
-            "name": "change_id",
-            "baseName": "change_id",
+            "name": "changeId",
+            "baseName": "changeId",
             "type": "string",
             "format": ""
         },
         {
-            "name": "due_ms",
-            "baseName": "due_ms",
+            "name": "dueMs",
+            "baseName": "dueMs",
             "type": "number",
             "format": "int64"
         }    ];

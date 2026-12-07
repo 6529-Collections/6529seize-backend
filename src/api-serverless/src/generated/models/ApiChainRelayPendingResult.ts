@@ -28,7 +28,7 @@ export class ApiChainRelayPendingResult {
     'op_type'?: number;
     'node_tx_id'?: string;
     /**
-    * Refusal code or result name when available
+    * Refusal code or result name when available. A refusal by the relay\'s check just before sending carries the relay\'s own code (such as WALLET_TOO_NEW, as in the 400 answers) and no tx: nothing reached the network, and no fee was taken.
     */
     'code'?: string | null;
     /**

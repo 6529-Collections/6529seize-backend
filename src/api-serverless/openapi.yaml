@@ -3894,9 +3894,11 @@ paths:
             Invalid join, signature, membership, or validity window; or a join
             the network would refuse as it stands: WALLET_TOO_NEW (the role 0
             wallet or a role 2 wallet is not yet long-standing),
-            NOT_IDENTITY_WALLET (a role 2 wallet is not a wallet of the
-            identity), TOO_MANY_WAITING_CHANGES, or COSIGNERS_NOT_TAKEN (the
-            network's rules take no other signers)
+            NOT_IDENTITY_WALLET (the role 0 wallet or a role 2 wallet is not a
+            wallet of the identity), WALLET_HAS_OWN_RULES (a role 2 wallet has
+            its own signing rules, which the relay can't check for a join),
+            TOO_MANY_WAITING_CHANGES, or COSIGNERS_NOT_TAKEN (this relay takes
+            no role 2 signers before the network's identity control rule)
           content:
             application/json:
               schema:
@@ -29774,16 +29776,16 @@ components:
           type: string
           description: >-
             waiting: the network holds the join as a pending change until
-            due_ms, and any long-standing wallet of the identity can cancel it
+            dueMs, and any long-standing wallet of the identity can cancel it
             until then. applied: the joining wallet is a wallet of the identity.
           enum:
             - waiting
             - applied
-        change_id:
+        changeId:
           description: The pending change's id, which a cancel names (waiting only)
           type: string
           pattern: ^0x[0-9a-fA-F]{64}$
-        due_ms:
+        dueMs:
           type: integer
           format: int64
           description: >-
@@ -30102,7 +30104,11 @@ components:
         code:
           type: string
           nullable: true
-          description: Refusal code or result name when available
+          description: >-
+            Refusal code or result name when available. A refusal by the relay's
+            check just before sending carries the relay's own code (such as
+            WALLET_TOO_NEW, as in the 400 answers) and no tx: nothing reached
+            the network, and no fee was taken.
         checkedAt:
           type: integer
           format: int64
