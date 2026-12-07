@@ -411,9 +411,10 @@ export class E2eePqService {
   }
 
   /**
-   * v1.2 10.6: at most E2EE_PQ_MAX_GRANTS_PER_DEVICE grants per device key,
-   * whoever signs them, and E2EE_PQ_MAX_GRANTS_PER_ENROLMENT per enrolment,
-   * with E2EE_PQ_ROOT_GRANT_RESERVE more for grants signed by the root key.
+   * Contract v1.4 section 12: at most E2EE_PQ_MAX_GRANTS_PER_DEVICE grants
+   * per device key, whoever signs them, and E2EE_PQ_MAX_GRANTS_PER_ENROLMENT
+   * per enrolment, with E2EE_PQ_ROOT_GRANT_RESERVE more for grants signed by
+   * the root key.
    */
   private checkGrantCaps(
     fields: E2eePqGrantFields,

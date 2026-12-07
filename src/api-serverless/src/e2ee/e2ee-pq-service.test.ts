@@ -1137,7 +1137,8 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     }
 
     it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_ENROLMENT} grants per enrolment, root-signed ones ${E2EE_PQ_ROOT_GRANT_RESERVE} more`, async () => {
-      expect(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT).toBe(512);
+      expect(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT).toBe(448);
+      expect(E2EE_PQ_ROOT_GRANT_RESERVE).toBe(64);
       await enrolWithVectorChain([0, 2]);
       padStoredGrants(1, E2EE_PQ_MAX_GRANTS_PER_ENROLMENT);
       await expectE2eeError(
@@ -1151,7 +1152,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         'E2EE_BAD_PQ_GRANT',
         'too_many_grants'
       );
-      // The recovery code can always approve a device (v1.2 10.6).
+      // The recovery code still approves a device past the approval keys' cap.
       const byRoot = await lenient.createGrant(
         P,
         fakeGrantRequest(
@@ -1161,11 +1162,24 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
       expect(byRoot.device_key).toBe(DEVICE_2);
       expect(db.grants).toHaveLength(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + 1);
-      // Nothing is uncapped: the root key's reserve ends too.
-      padStoredGrants(
-        1,
-        E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE
+      // The last grant of the reserve is accepted ...
+      const total =
+        E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE;
+      padStoredGrants(1, total - 1);
+      // (The padding copies device 3's grant; device 2 has one, so its own
+      // cap is far off. A later clock gives this grant its own id.)
+      now += 60_000;
+      const last = await lenient.createGrant(
+        P,
+        fakeGrantRequest(
+          { device_key: DEVICE_2, approval_key_hash: V.constants.zero32 },
+          V.keys.root_public_key
+        )
       );
+      expect(last.device_key).toBe(DEVICE_2);
+      expect(db.grants).toHaveLength(total);
+      // ... and nothing is uncapped: the next one is refused.
+      now += 60_000;
       await expectE2eeError(
         lenient.createGrant(
           P,
@@ -1179,7 +1193,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_DEVICE} grants per device key, root-signed ones included (v1.2 10.6)`, async () => {
+    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_DEVICE} grants per device key, root-signed ones included (contract v1.4 section 12)`, async () => {
       await enrolWithVectorChain([0]);
       padStoredGrants(0, E2EE_PQ_MAX_GRANTS_PER_DEVICE);
       const renewal = (signer: string) =>
@@ -1213,6 +1227,34 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         'E2EE_BAD_PQ_GRANT',
         'too_many_device_grants'
       );
+    });
+
+    it('keeps the largest profile record under the 6 MB API response limit', () => {
+      // A stored grant as GET /e2ee/profiles/{id}/pq returns it, every field
+      // at its longest (profile_id as long as its column allows).
+      const word = `0x${'f'.repeat(64)}`;
+      const grant = {
+        id: word,
+        seq: Number.MAX_SAFE_INTEGER,
+        profile_id: 'p'.repeat(100),
+        enrolment_id: word,
+        device_key: word,
+        approval_key_hash: word,
+        ciphersuites: [65535, 65534, 65533, 65532],
+        issued_at: Number.MAX_SAFE_INTEGER,
+        expires_at: Number.MAX_SAFE_INTEGER,
+        signer_key_hash: word,
+        signer_public_key: word,
+        signature: `${'A'.repeat(10474)}==`,
+        created_at: Number.MAX_SAFE_INTEGER
+      };
+      const count =
+        E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE;
+      const record = JSON.stringify({
+        grants: Array.from({ length: count }, () => grant)
+      });
+      // Headroom for the enrolment and the device list under 6,291,456 bytes.
+      expect(Buffer.byteLength(record)).toBeLessThan(6_000_000);
     });
 
     it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {

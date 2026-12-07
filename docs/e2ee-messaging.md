@@ -353,9 +353,12 @@ the E2EE salt and no chain id):
   put its `revoked_at` after the grant's `created_at`. Idempotent on the
   grant id, looked up before the expiry check, so a stored grant posted
   again after it expired is returned. At most 16 grants per device key,
-  whoever signs them, and 512 per enrolment, with 64 more for grants signed
-  by the root key. A new device has no grants, so the recovery code can
-  always approve one, and nothing is uncapped.
+  whoever signs them, and 448 per enrolment from approval keys, with 64 more
+  for grants signed by the root key: 512 in all, which keeps the profile
+  record (about 5.7 MB at most) under the API's 6 MB response limit. A new
+  device has no grants, so the recovery code approves one while the
+  enrolment is under its total; a device at 16 grants can no longer be
+  renewed and registers a new device key instead.
 
 Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
 the key set starts with the root key and the unbound control key, and grants
