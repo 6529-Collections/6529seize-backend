@@ -183,7 +183,8 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
         media: []
       },
       total_drops_count: 34,
-      is_private: false
+      is_private: false,
+      stays_on_site: false
     }
   };
 }

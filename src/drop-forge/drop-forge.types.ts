@@ -88,6 +88,7 @@ export interface LaunchAction {
   remaining_recipients?: LaunchAction['recipients'];
   capped_recipients?: LaunchAction['recipients'];
   credited_tokens?: number;
+  delivered_tokens?: number;
   unsigned_tx?: string;
   signed_tx?: string;
   // An older signed action without this field may already have been submitted.
@@ -123,6 +124,9 @@ export interface RankedSubscription {
 
 export interface LaunchEvent {
   formatted?: boolean;
+  audit_only?: boolean;
+  phase_summary?: number;
+  phase_incomplete_summary?: number;
   attempt_id?: string;
   fee_wei?: string;
   airdrop_counts?: { wallets: number; tokens: number };
@@ -134,10 +138,18 @@ export interface LaunchEvent {
   at: number;
   drop_id?: string;
 }
+export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
+  !event.audit_only && !event.drop_id;
+
 export interface LaunchData {
   wallet_blocks?: Record<
     string,
-    { reason: WalletBlockReason; attempts: number; retry_at: number | null }
+    {
+      reason: WalletBlockReason;
+      attempts: number;
+      retry_at: number | null;
+      exhaustion_reported?: true;
+    }
   >;
   calendar?: { version: string; time_zone: string };
   post_mint_preview?: {
@@ -153,9 +165,14 @@ export interface LaunchData {
   manual_transactions?: Array<{
     hash: string;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
+    submitted_at?: number;
+    mined?: boolean;
+    reverted?: boolean;
+    verification_error?: string;
     action?: string;
     method?: string;
     phase?: number;
+    display_phase?: number;
     metadata?: string;
     block_hash?: string;
     block_number?: number;

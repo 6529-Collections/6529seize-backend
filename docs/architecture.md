@@ -711,7 +711,11 @@ flowchart TD
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
-error alarms. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
+error alarms. The mint write queues alerts for unverified pricing. The
+transaction loop retries pending wave posts independently of the scan
+checkpoint. Each priority wave post, its notifications, and the delivery marks
+for its transaction hashes commit together, so live and finalized scans can
+share deduplication receipts. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
 for alert triage and recovery.
 
 `ethPriceLoop` uses public Coinbase Exchange ticker/candle endpoints and repairs
@@ -2021,6 +2025,10 @@ Public-wave frames reach an anonymous socket only for the wave it subscribed to 
 
 Outbound WebSocket delivery uses one policy in `src/ws-delivery/`, shared by the API, background senders and the worker-specific NFT-link notifier. Final 429s retain a hashed connection identifier and bounded SDK metadata in warnings and low-cardinality EMF metrics; they do not emit per-send operational errors. Shared Redis cooldowns use exponential backoff with jitter and a short endpoint pause for broad throttling. Normal healthy sends remain concurrent. Atomic leases apply only to recovery probes. Each connection has one content-free pending refresh marker; user content and credentials are never queued. A revision prevents an in-flight recovery from acknowledging newer missed updates.
 
+Senders call the API Gateway `@connections` management API at `API_GATEWAY_WS_ENDPOINT`, the WebSocket stage's execute-api URL (`https://<api-id>.execute-api.<region>.amazonaws.com/<stage>`). Clients connect to the public `ws.` hostname, which CloudFront fronts for hybrid post-quantum TLS. CloudFront forwards the origin's Host header, so a SigV4 request signed for the public hostname would fail. The `execute-api:ManageConnections` grants name the API ID and stage, not a hostname. `deploy.yml` sets the variable per environment, but Lambdas that load the regional `prod/lambdas` secret (the API with `API_LOAD_SECRETS=true`, and loops through `doInDbContext`) use the secret's `API_GATEWAY_WS_ENDPOINT` instead, so change both together. Retry state is keyed by this value, so changing it starts a new retry scope; the old one expires on its normal TTL.
+
+Because the execute-api endpoint stays enabled, a client could open a socket there and skip the distribution's web ACL (sanctions blocks) and its post-quantum TLS. The distribution adds `X-6529-Origin-Verify` to its origin requests, from one version of the Secrets Manager secret `ws-origin-verify` in the API's region. Before authentication, `$connect` compares SHA-256 digests of that header with the `header` and `also_accept` values of the secret's current version (`src/api-serverless/src/ws/ws-origin-verification.ts`). The secret's `mode` is `off`, `report` (count and log, allow) or `enforce` (answer 403 with no database read, so no connection row and no `$disconnect`). No secret means off. Each container caches the policy for five minutes and rereads it in the background once it holds one; a failed read keeps the last policy, and a container that never read one allows handshakes and logs an error. A deleted secret is unreadable through its recovery window, so rollback is a `mode` change, not a deletion. `seizeAPI` reads the secret with its existing Secrets Manager grant. Each checked handshake adds one `OriginChecks` count to `6529/WebSocketConnections` by `Environment`, `Mode`, `Outcome` and `Path`; no header value is logged. The `@connections` calls never reach `$connect`.
+
 The scheduled `webSocketDeliveryLoop` drains due markers every minute, rechecks stored JWT expiry, and sends `RESYNC_REQUIRED`. It never replays competition outbox events, notifications or winner effects. Updated clients invalidate active HTTP queries after a staggered delay, including after reconnect and app/tab resume. Only an isolated persistently blocked listener that advertised `recovery_capability=resync_v1` may be closed, after observing healthy peers; confirmed transport closure precedes subscription deletion. Widespread failures inhibit that close policy. Existing 410 cleanup and error reporting for non-429 provider failures remain intact. Authentication and notification-identity acknowledgements have priority; legacy failures return an explicit failed outcome and never enqueue a substitute refresh marker.
 
 The scheduled worker uses a dedicated Redis Cluster client against the existing ElastiCache Serverless primary. The client follows slot redirects for recovery queue reads, health snapshots, and send bookkeeping. The worker and the API use the same Redis keys and Lua scripts, so deploy or roll back `webSocketDeliveryLoop` independently while the API continues writing recovery state. Local runs use the shared standalone client unless `WS_DELIVERY_REDIS_CLUSTER=true` is configured.
@@ -2032,6 +2040,13 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 ## API Boundary
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
+
+The profile Brain tab uses `GET /api/drops` to page through an author's public
+drops and replies. Drop details, boosters, boosted drops and curated profile
+wave drops are read through `GET /api/v2/drops/{id}`,
+`GET /api/v2/drops/{id}/boosts`, `GET /api/v2/boosted-drops` and
+`GET /api/v2/curated-profile-wave-drops`. Drop edits and boost actions continue
+to use the unversioned write operations.
 
 `GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
 callers can list waves with `GET /api/waves` and read wave details with
@@ -2305,15 +2320,15 @@ completes and verifies the copy and enables the projection. The operator-only
 `dbMigrationsLoop` scope can compare both readers in one snapshot and disable
 projected reads for rollback. See [score history rollout](competition-score-history-rollout.md).
 
-Competition vote activity is served from `competition_vote_history` after the
-reader cutover. The backfill links shared logs to exact
+Live competition vote activity is served from `competition_vote_history`.
+The backfill linked shared logs to exact
 `<competition-id>:<sequence>` identities and retains unmatched logs as historical
 activity rows. This preserves original IDs, payloads, timestamps, proxy and
-deleted-drop attribution. The historical rows do not represent accepted vote
-mutations. Original-primary vote writers populate the wave log projection and
-update the voter's latest-activity timestamp in the same transaction. The
-migration state controls the reader switch and retirement of duplicate writes
-independently. See [vote activity rollout](native-competition-runtime-runbook.md#vote-activity-rollout).
+deleted-drop attribution. Vote calculations exclude display-only archive rows.
+Original-primary vote writers populate the wave log projection and update the
+voter's latest-activity timestamp in the same transaction. The retained
+migration checkpoint lets waves exports choose the vote source for older
+snapshots. See [vote activity operations](native-competition-runtime-runbook.md#vote-activity).
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
@@ -2671,16 +2686,16 @@ the anchors or winner sequence are inconsistent. `claimsBuilder` adds future
 mappings in the same transaction as claim creation after confirming that the
 drop is a winner in the configured Main Stage wave.
 
-`claimsMediaArweaveUploader` claims a per-claim upload lease on the MySQL writer
-before publishing. The nullable `minting_claims.media_upload_lease_token` and
-`media_upload_lease_until` columns fence media checkpoints, completion, and
-cleanup to the current owner. The lease lasts 20 minutes, exceeding the worker's
-15-minute Lambda execution limit; an expired owner cannot overwrite a successor.
-Active duplicate deliveries retry, while `media_uploading=false` remains the
-completion/idle signal. Checkpointed media can be reused on retry. This prevents
-overlapping owners but does not guarantee exactly-once Arweave publication: a
-crash or ambiguous external response before a checkpoint can still require
-republication.
+`claimsMediaArweaveUploader` claims a token-fenced upload lease on the MySQL
+writer until the invocation's remaining runtime plus a 30-second safety margin.
+It checkpoints public signed transactions, source identities and acknowledged
+chunk prefixes in `minting_claims.media_upload_state`. Media bytes remain at
+their existing source URLs and are hash-checked on resume; metadata bytes are
+frozen in the checkpoint. Controlled retries shorten the current SQS message's
+visibility and return it in `batchItemFailures`, after pending writes settle and
+ownership is released. Failed invocations recover after lease expiry. Upload
+failures have a separate durable budget from ordinary continuations. See
+[Claims Arweave recovery](claims-arweave-recovery.md).
 
 Deploy the additive schema before the uploader using `dbMigrationsLoop` with
 the explicit `db_schema_scope=claims-media-upload` input. The deploy workflow
@@ -3157,7 +3172,7 @@ Important details:
 - `claims-media-arweave-upload` messages are produced by the API only after the claim row is locked with `media_uploading=true`.
 - If media upload enqueueing fails, the API tries to roll `media_uploading` back to `false`.
 - Media inspection, claim creation, and MEMES publication readiness share media-detail validation: binary media needs positive bytes within the limit and a SHA-256 digest; images/video need positive dimensions, and video also needs positive duration and non-empty codecs. Inspection and publication share the same 250 MB (250,000,000 bytes) ceiling as Main Stage submission attachment.
-- `claimsMediaArweaveUploader` consumes `{ contract, claim_id }`, re-fetches the claim, uploads media and metadata to Arweave, and checkpoints image and animation transaction ids before uploading metadata. On SQS redelivery it re-downloads each source to verify the stored SHA-256 and reuses a matching checkpoint transaction instead of uploading a duplicate. Retryable failures keep `media_uploading=true`; terminal validation failures and the final configured queue attempt clear the flag.
+- `claimsMediaArweaveUploader` consumes `{ contract, claim_id }`, re-fetches the claim and preserves existing external-link and completed-media reuse. Required uploads persist their original signed transaction and acknowledged chunk prefix before advancing. Redeliveries verify source bytes and resume the same transaction. Metadata bytes are frozen until the final receipt and `media_uploading=false` commit atomically. Controlled handoffs keep intent active and shorten message visibility; terminal errors and exhausted durable recovery budgets record failure and clear intent. The worker uses 8192 MB, SQS partial batch failures, and a 200-receive transport backstop independent of its ten-failure application budget.
 - Claim building completes image and animation inspection and validates the computed results before inserting the claim row. Invalid results fail creation even if the inspector returned successfully. Inspection failures are alerted by `claimsBuilder` and retried by SQS; they do not create a row containing placeholder details. This is a media-only gate, not final publication readiness: editable draft fields can remain incomplete, and HTML retains its format-only details.
 - GLB inspection validates the actual binary container (magic, version, declared length, aligned/bounded chunks, JSON asset version, and embedded BIN length/padding), rather than trusting the filename or MIME type. Publication repeats this check on fetched GLB bytes before animation upload or checkpoint reuse, including for older claims. This does not validate scene semantics or fetch/validate external dependencies. Spec-permitted unknown chunks and external references remain supported.
 - Roll out this media contract downstream-first: `claimsMediaArweaveUploader`, then `claimsBuilder`, then `api`, then the matching frontend. This updates the consumers' ceiling and validation before producers admit larger media. There is no schema migration or automatic repair of old invalid claims.

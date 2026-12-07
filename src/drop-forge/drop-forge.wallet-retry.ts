@@ -30,15 +30,21 @@ export function recordWalletBlock(
   config: DropForgeConfig,
   reason: WalletBlockReason,
   now: number
-): number | null {
+) {
   const group = launchGroup(action);
   const blocks = (record.data.wallet_blocks ??= {});
-  const attempts = Math.min((blocks[group]?.attempts ?? 0) + 1, 2);
+  const previous = blocks[group];
+  const repeated = previous?.reason === reason;
+  const attempts = Math.min((previous?.attempts ?? 0) + 1, 2);
   const latest = latestWalletRetry(record, action, config);
   // Leave a full minute for the operator before making a distinct final attempt.
   const retry_at = attempts === 1 && latest > now + 60 ? latest : null;
   blocks[group] = { reason, attempts, retry_at };
-  return retry_at;
+  if (retry_at === null) blocks[group].exhaustion_reported = true;
+  return {
+    retryAt: retry_at,
+    report: !repeated || (retry_at === null && !previous?.exhaustion_reported)
+  };
 }
 
 export function canRetryWalletBlock(

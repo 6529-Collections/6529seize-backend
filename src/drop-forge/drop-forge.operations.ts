@@ -22,13 +22,14 @@ import {
 } from '@/drop-forge/drop-forge.plan';
 import { standardLaunchPlan } from '@/drop-forge/drop-forge.schedule';
 import { assertCompletedProcessUnchanged } from '@/drop-forge/drop-forge.workflow';
-import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import { claimAbi, EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
 import { dropForgePreparationRepository } from '@/drop-forge/drop-forge.preparation.repository';
 import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access';
 import {
   evidenceForClaim,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
+import { tagManualConfiguration } from '@/drop-forge/drop-forge.manual';
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
@@ -249,14 +250,33 @@ export async function coordinateManual(
   const config = getDropForgeConfig();
   const chain = new EthereumLaunchChain(config);
   const id = launchId(config.chainId, config.creator, claim);
+  let calldata: string | undefined;
+  let submittedCategory: string | undefined;
+  let submittedLease = lease;
   if (operation === 'SUBMIT') {
     if (!hash) throw new LaunchSafetyError('Transaction hash is required');
-    const held = (await dropForgeRepository.find(id, ctx))?.data.manual_lease;
-    const category = held?.action ?? actionHint;
-    if (category === 'PAY_ARTIST')
+    const data = (await dropForgeRepository.find(id, ctx))?.data;
+    const held = data?.manual_lease;
+    if (held && ownsManualLease(held, wallet, lease)) {
+      submittedLease = held.id;
+      submittedCategory = held.action;
+    }
+    submittedCategory ??= actionHint;
+    if (submittedCategory === 'PAY_ARTIST')
       await chain.inspectPaymentSubmission(hash, wallet);
-    else await chain.inspectTransaction(config.creator, claim, hash, wallet);
-    await storeEvidence(config, claim, hash, category, ctx);
+    else
+      calldata = (
+        await chain.inspectTransaction(config.creator, claim, hash, wallet)
+      ).calldata;
+    // Archive a managed transaction independently of the lease. Assign its
+    // category in the same transaction that accepts the submission.
+    await storeEvidence(
+      config,
+      claim,
+      hash,
+      data ? undefined : submittedCategory,
+      ctx
+    );
   }
   let leaseId: string | null = null;
   await dropForgeRepository.wallet(
@@ -283,39 +303,25 @@ export async function coordinateManual(
             record.state = 'PAUSED';
             addLaunchEvent(
               record,
-              `Claim #${claim}: Automatic execution paused for a manual transaction.`
+              `Claim #${claim}: Automatic execution paused for a manual transaction.`,
+              false,
+              { audit_only: true }
             );
             return;
           }
-          const held = record.data.manual_lease;
-          if (
-            held &&
-            ((lease !== undefined && held.id !== lease) ||
-              held.wallet.toLowerCase() !== wallet.toLowerCase())
-          )
-            throw new LaunchSafetyError('Manual operation ownership changed');
-          if (operation === 'CANCEL' && held) {
-            const [latest, pendingNonce] = await Promise.all([
-              chain.nonce(wallet, false),
-              chain.nonce(wallet, true)
-            ]);
-            if (latest !== held.nonce || pendingNonce !== held.nonce)
-              throw new LaunchSafetyError(
-                'Manual transaction outcome is uncertain; register its hash before resuming'
-              );
-          }
-          if (operation === 'SUBMIT' && hash)
-            registerManualTransaction(record, hash, actionHint);
-          if (held) {
-            record.state =
-              held.previous_state === 'COMPLETED'
-                ? 'RUNNING'
-                : held.previous_state;
-            delete record.data.manual_lease;
-          }
-          addLaunchEvent(
+          await finishManualOperation(
             record,
-            `Claim #${claim}: ${hash ? 'Manual transaction registered: ' + hash : 'Manual operation cancelled.'}`
+            chain,
+            {
+              wallet,
+              operation,
+              lease: submittedLease,
+              hash,
+              actionHint: submittedCategory,
+              calldata
+            },
+            txCtx,
+            config
           );
         },
         txCtx,
@@ -327,26 +333,132 @@ export async function coordinateManual(
   return leaseId;
 }
 
+function ownsManualLease(
+  held: NonNullable<LaunchRecord['data']['manual_lease']>,
+  wallet: string,
+  lease: string | undefined
+): boolean {
+  return (
+    (lease === undefined || held.id === lease) &&
+    held.wallet.toLowerCase() === wallet.toLowerCase()
+  );
+}
+
+async function finishManualOperation(
+  record: LaunchRecord,
+  chain: EthereumLaunchChain,
+  submission: {
+    wallet: string;
+    operation: string;
+    lease: string | undefined;
+    hash: string | undefined;
+    actionHint: string | undefined;
+    calldata: string | undefined;
+  },
+  ctx: RequestContext,
+  config: ReturnType<typeof getDropForgeConfig>
+): Promise<void> {
+  const { wallet, operation, lease, hash, actionHint, calldata } = submission;
+  const held = record.data.manual_lease;
+  if (
+    held &&
+    (!ownsManualLease(held, wallet, lease) ||
+      (operation === 'SUBMIT' && lease === undefined))
+  )
+    throw new LaunchSafetyError('Manual operation ownership changed');
+  if (operation === 'CANCEL' && held) {
+    const [latest, pendingNonce] = await Promise.all([
+      chain.nonce(wallet, false),
+      chain.nonce(wallet, true)
+    ]);
+    if (latest !== held.nonce || pendingNonce !== held.nonce)
+      throw new LaunchSafetyError(
+        'Manual transaction outcome is uncertain; register its hash before resuming'
+      );
+  }
+  const registered =
+    operation === 'SUBMIT' && hash
+      ? await attachSubmittedProof(
+          record,
+          config,
+          hash,
+          actionHint,
+          calldata,
+          ctx
+        )
+      : false;
+  if (held) {
+    record.state =
+      held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
+    delete record.data.manual_lease;
+  }
+  if (!registered && !held) return;
+  const message = registered
+    ? 'Manual transaction evidence recorded: ' + hash
+    : 'Manual wallet hold released.';
+  addLaunchEvent(record, `Claim #${record.data.claim_id}: ${message}`, false, {
+    audit_only: true
+  });
+}
+
+function submittedProof(data: LaunchRecord['data'] | undefined, hash: string) {
+  return data?.manual_transactions?.find(
+    (proof) => proof.hash.toLowerCase() === hash.toLowerCase()
+  );
+}
+
+async function attachSubmittedProof(
+  record: LaunchRecord,
+  config: ReturnType<typeof getDropForgeConfig>,
+  hash: string,
+  actionHint: string | undefined,
+  calldata: string | undefined,
+  ctx: RequestContext
+): Promise<boolean> {
+  const existing = submittedProof(record.data, hash);
+  if (actionHint) {
+    const replaceAction =
+      existing?.state === 'PENDING' && existing.verification_error
+        ? existing.action
+        : undefined;
+    await storeEvidence(
+      config,
+      record.data.claim_id,
+      hash,
+      actionHint,
+      ctx,
+      replaceAction
+    );
+  }
+  return registerManualTransaction(record, hash, actionHint, calldata);
+}
+
 function registerManualTransaction(
   record: LaunchRecord,
   hash: string,
-  actionHint: string | undefined
-): void {
-  const held = record.data.manual_lease;
+  actionHint: string | undefined,
+  calldata: string | undefined
+): boolean {
   record.data.manual_transactions ??= [];
-  const existing = record.data.manual_transactions.find(
-    (it) => it.hash.toLowerCase() === hash.toLowerCase()
-  );
-  if (existing?.state === 'PENDING' && !existing.action && actionHint)
-    existing.action = actionHint;
-  if (
-    !record.data.manual_transactions.some(
-      (it) => it.hash.toLowerCase() === hash.toLowerCase()
-    )
-  )
-    record.data.manual_transactions.push({
-      hash,
-      state: 'PENDING',
-      action: held?.action ?? actionHint
-    });
+  const existing = submittedProof(record.data, hash);
+  if (existing) {
+    if (existing.state !== 'PENDING') return false;
+    const canAssign = !existing.action && actionHint;
+    if (!existing.verification_error && !canAssign) return false;
+    if (actionHint) existing.action = actionHint;
+    delete existing.verification_error;
+    return true;
+  }
+  const proof = {
+    hash,
+    state: 'PENDING' as const,
+    action: actionHint,
+    submitted_at: Math.floor(Date.now() / 1000)
+  };
+  if (calldata) {
+    const decoded = claimAbi.parseTransaction({ data: calldata });
+    if (decoded) tagManualConfiguration(record, proof, decoded);
+  }
+  record.data.manual_transactions.push(proof);
+  return true;
 }

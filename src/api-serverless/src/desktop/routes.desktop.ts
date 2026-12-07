@@ -6,6 +6,7 @@ const router = asyncRouter();
 
 export default router;
 
+// The desktop splash route is intentionally omitted from the public OpenAPI spec.
 router.get('/splash', async (req: Request, res: Response) => {
   const rows = await db.fetchRandomVerticalImage();
   const row = rows[0];

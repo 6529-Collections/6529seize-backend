@@ -27,6 +27,8 @@ import {
   transactionAirdropRecipients
 } from '@/drop-forge/drop-forge.types';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
+import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
+import { isTransientRpcInternalError } from '@/ethereum-rpc/transient-rpc-retry';
 import {
   artistPaymentQuote,
   assertPaymentQuote,
@@ -55,6 +57,17 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
   } finally {
     if (timeout) clearTimeout(timeout);
   }
+}
+
+function isProviderAccessDenied(error: unknown): boolean {
+  if (!isError(error, 'SERVER_ERROR')) return false;
+  const status: unknown =
+    error.response?.statusCode ?? error.info?.responseStatus;
+  return (
+    status === 401 ||
+    status === 403 ||
+    (typeof status === 'string' && /^(401|403)(?:\s|$)/.test(status))
+  );
 }
 
 const params =
@@ -971,6 +984,28 @@ export class EthereumLaunchChain implements LaunchChain {
     }
     return phaseIndex;
   }
+
+  private async readConfirmedConfiguration(
+    data: LaunchData
+  ): Promise<Result | null> {
+    try {
+      const head = await rpcWithDeadline(this.provider.getBlockNumber());
+      return await this.readClaim(
+        data,
+        Math.max(0, head - this.config.confirmations + 1)
+      );
+    } catch (error) {
+      if (isProviderAccessDenied(error)) throw error;
+      const retryable = isError(error, 'CALL_EXCEPTION')
+        ? isTransientRpcInternalError(error)
+        : isRetryableProviderError(error);
+      if (!retryable) throw error;
+      throw new LaunchRpcUnavailableError(
+        'Confirmed claim configuration is temporarily unavailable'
+      );
+    }
+  }
+
   async completed(
     data: LaunchData,
     action: LaunchAction
@@ -986,11 +1021,7 @@ export class EthereumLaunchChain implements LaunchChain {
     if (isResearchAirdrop(action)) return this.researchCompleted(data, action);
     if (!['INITIALIZE', 'UPDATE', 'METADATA'].includes(action.kind))
       return null;
-    const head = await rpcWithDeadline(this.provider.getBlockNumber());
-    const claim = await this.readClaim(
-      data,
-      Math.max(0, head - this.config.confirmations + 1)
-    );
+    const claim = await this.readConfirmedConfiguration(data);
     if (!claim) return null;
     if (Number(claim.tokenId) !== data.claim_id)
       throw new LaunchSafetyError(
