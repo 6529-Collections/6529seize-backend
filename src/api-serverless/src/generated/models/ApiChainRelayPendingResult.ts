@@ -10,6 +10,7 @@
  * Do not edit the class manually.
  */
 
+import { ApiChainRelayJoinOutcome } from '../models/ApiChainRelayJoinOutcome';
 import { ApiChainRelayTransactionStatus } from '../models/ApiChainRelayTransactionStatus';
 import { HttpFile } from '../http/http';
 
@@ -35,6 +36,7 @@ export class ApiChainRelayPendingResult {
     */
     'checked_at'?: number;
     'tx'?: ApiChainRelayTransactionStatus;
+    'control'?: ApiChainRelayJoinOutcome;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -93,6 +95,12 @@ export class ApiChainRelayPendingResult {
             "name": "tx",
             "baseName": "tx",
             "type": "ApiChainRelayTransactionStatus",
+            "format": ""
+        },
+        {
+            "name": "control",
+            "baseName": "control",
+            "type": "ApiChainRelayJoinOutcome",
             "format": ""
         }    ];
 
