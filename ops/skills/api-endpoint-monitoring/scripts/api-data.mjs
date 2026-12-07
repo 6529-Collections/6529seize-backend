@@ -3,7 +3,10 @@
 // the API's log group and the `6529/Api` `Latency` metric (see ../SKILL.md).
 // It runs the AWS CLI, GitHub CLI and git with fixed argument lists and no
 // shell, so no value is word-split or globbed, and it refuses any operation
-// that is not in READ_ONLY. Node.js only; no dependencies.
+// that is not in READ_ONLY. Option values must match VALUE_PATTERNS before
+// anything runs, so none can add an option or name a file; the one free-text
+// value, a Logs Insights query, reaches the AWS CLI in a file. Node.js only; no
+// dependencies.
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -11,7 +14,8 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync
+  rmSync,
+  writeFileSync
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -47,10 +51,28 @@ const READ_ONLY = new Set([
   'git diff',
   'git archive',
   'git rev-parse',
-  // The one write: `routes --rev` unpacks a git archive of src/ into a
-  // temporary directory that it creates and removes.
+  // Writes only into temporary directories that the helper creates and
+  // removes: `routes --rev` unpacks a git archive of src/ with tar, and
+  // `logs` writes the query for the AWS CLI to read.
   'tar -x -C'
 ]);
+// Every option value that reaches a command, an AWS request or a file path
+// matches one of these, so none starts with "-" or leaves src/.
+const VALUE_PATTERNS = Object.freeze({
+  env: /^(?:prod|staging)$/,
+  profile: /^[A-Za-z0-9][\w.@+-]{0,127}$/,
+  pr: /^[1-9]\d{0,6}$/,
+  commit: /^[0-9a-f]{7,40}$/i,
+  rev: /^(?!.*\.\.)[A-Za-z0-9][\w./@{}^~-]{0,199}$/,
+  file: /^(?!.*\.\.)src\/[\w./@-]+\.tsx?$/,
+  route:
+    /^(?:[A-Z]+ \/\S*|OPTIONS \(preflight\)|\(rate limited\)|\(unmatched\))$/,
+  stat: /^(?:SampleCount|Average|Sum|Minimum|Maximum|IQM|(?:p|tm|wm|tc|ts)\d{1,3}(?:\.\d{1,6})?|(?:TM|WM|TC|TS|PR)\([\d.%:]*\))$/,
+  period: /^[1-9]\d{0,6}$/,
+  top: /^[1-9]\d{0,4}$/,
+  'min-requests': /^\d{1,9}$/,
+  sort: /^(?:stat|requests|product)$/
+});
 const UNITS = Object.freeze({ m: 60e3, h: 3600e3, d: 86400e3 });
 const DAY = UNITS.d;
 
@@ -62,7 +84,7 @@ Times: ISO 8601 with a zone (2026-12-07T10:00:00Z), "now", or an age such as
 90m, 12h or 7d. A window is --since <age> or --start <time> [--end <time>].
 
   check                         Show the account and confirm the environment.
-  logs <window> --query "<q>" | --query-file <file>
+  logs <window> --query '<query>'
                                 Run a Logs Insights query on ${LOG_GROUP}.
   rank <window> [--stat p99] [--min-requests 1] [--sort stat|requests|product]
        [--top 50] [--route <label>]...
@@ -83,7 +105,9 @@ Times: ISO 8601 with a zone (2026-12-07T10:00:00Z), "now", or an age such as
                                 route label is registered and handled, in this
                                 checkout or at --rev; with --pr or --file, the
                                 routes whose code loads a changed file.
-Add --json for JSON instead of tab-separated rows.`;
+Add --json for JSON instead of tab-separated rows. Values must be what they
+name (a profile name, a PR number, a commit hash, a route label, a CloudWatch
+statistic, a path under src/); anything else is refused before it runs.`;
 
 class UsageError extends Error {}
 
@@ -101,6 +125,14 @@ function fail(message, code = 1) {
 
 function note(message) {
   process.stderr.write(`# ${message}\n`);
+}
+
+/** Refuses any option value that does not match its VALUE_PATTERNS entry. */
+export function validateOptions(options) {
+  for (const [name, pattern] of Object.entries(VALUE_PATTERNS))
+    for (const value of [options[name] ?? []].flat())
+      if (!pattern.test(value))
+        throw new UsageError(`Not a valid --${name}: ${JSON.stringify(value)}`);
 }
 
 // ------------------------------------------------------------ processes
@@ -139,7 +171,7 @@ export function escapeControlCharacters(text) {
   for (const character of text) {
     const code = character.codePointAt(0);
     if (inString && !escaped && code < 0x20) {
-      result += `\\u${code.toString(16).padStart(4, '0')}`;
+      result += JSON.stringify(character).slice(1, -1);
       continue;
     }
     if (escaped) escaped = false;
@@ -217,8 +249,7 @@ function checked(start, end, now) {
     note(`The window ends after now; it is cut to end at ${iso(now)}`);
     end = now;
   }
-  if (!(start < end))
-    throw new UsageError('The window must end after it starts');
+  if (start >= end) throw new UsageError('The window must end after it starts');
   return { start, end };
 }
 
@@ -291,40 +322,50 @@ function check(context) {
 // ------------------------------------------------------------------ logs
 
 async function logs(context, window, queryString) {
-  const { queryId } = aws(context, 'logs', 'start-query', [
-    '--log-group-name',
-    LOG_GROUP,
-    '--start-time',
-    String(Math.floor(window.start / 1000)),
-    '--end-time',
-    String(Math.ceil(window.end / 1000)),
-    '--query-string',
-    queryString
-  ]);
-  const deadline = Date.now() + 20 * 60e3;
-  for (;;) {
-    const result = aws(context, 'logs', 'get-query-results', [
-      '--query-id',
-      queryId
-    ]);
-    if (result.status === 'Complete') return result;
-    if (!['Scheduled', 'Running'].includes(result.status))
-      throw new Error(`Logs Insights query ${queryId} ended ${result.status}`);
-    if (Date.now() > deadline)
-      throw new Error(`Logs Insights query ${queryId} is still running`);
-    await sleep(1500);
+  // The query is free text, so the AWS CLI reads it from a file the helper
+  // writes: it is never a command argument, nor in the process list.
+  const directory = mkdtempSync(path.join(tmpdir(), 'api-data-'));
+  let queryId;
+  try {
+    const file = path.join(directory, 'query.txt');
+    writeFileSync(file, queryString, { mode: 0o600 });
+    ({ queryId } = aws(context, 'logs', 'start-query', [
+      '--log-group-name',
+      LOG_GROUP,
+      '--start-time',
+      String(Math.floor(window.start / 1000)),
+      // Logs Insights includes the end second; stop before it, as the metric
+      // does, so adjacent windows do not share a second.
+      '--end-time',
+      String(Math.ceil(window.end / 1000) - 1),
+      '--query-string',
+      `file://${file}`
+    ]));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
+  return queryResults(context, queryId, Date.now() + 20 * 60e3);
+}
+
+async function queryResults(context, queryId, deadline) {
+  const result = aws(context, 'logs', 'get-query-results', [
+    '--query-id',
+    queryId
+  ]);
+  if (result.status === 'Complete') return result;
+  if (!['Scheduled', 'Running'].includes(result.status))
+    throw new Error(`Logs Insights query ${queryId} ended ${result.status}`);
+  if (Date.now() > deadline)
+    throw new Error(`Logs Insights query ${queryId} is still running`);
+  await sleep(1500);
+  return queryResults(context, queryId, deadline);
 }
 
 async function logsCommand(context, options, now) {
   const window = windowOf(options, now);
-  const queryString = options['query-file']
-    ? readFileSync(options['query-file'], 'utf8')
-    : options.query;
-  if (!queryString?.trim())
-    throw new UsageError('Give --query "<query>" or --query-file <file>');
+  if (!options.query?.trim()) throw new UsageError("Give --query '<query>'");
   note(`window ${iso(window.start)} to ${iso(window.end)}`);
-  const result = await logs(context, window, queryString);
+  const result = await logs(context, window, options.query);
   const rows = result.results.map((fields) =>
     Object.fromEntries(
       fields
@@ -436,10 +477,7 @@ function windowTotals(context, routes, stat, window) {
 }
 
 function minRequests(options, fallback) {
-  const value = Number(options['min-requests'] ?? fallback);
-  if (!Number.isFinite(value) || value < 0)
-    throw new UsageError('--min-requests needs a number');
-  return value;
+  return Number(options['min-requests'] ?? fallback);
 }
 
 function rankCommand(context, options, now) {
@@ -451,8 +489,6 @@ function rankCommand(context, options, now) {
   );
   const floor = minRequests(options, 1);
   const sortKey = options.sort ?? 'stat';
-  if (!['stat', 'requests', 'product'].includes(sortKey))
-    throw new UsageError('--sort is stat, requests or product');
   const minutes = (window.end - window.start) / 60e3;
   const rows = [...windowTotals(context, routes, stat, window)]
     .filter(([, total]) => total.requests >= floor)
@@ -613,8 +649,9 @@ function alarmsCommand(context, options, now) {
     for (const alarm of [...MetricAlarms, ...CompositeAlarms])
       alarms.set(alarm.AlarmName, alarm);
   }
+  const scope = options.all ? '' : ` of ${prefixes.join('* and ')}*`;
   note(
-    `${iso(window.start)} to ${iso(window.end)}: ${relevant.length} state changes${options.all ? '' : ` of ${prefixes.join('* and ')}*`}`
+    `${iso(window.start)} to ${iso(window.end)}: ${relevant.length} state changes${scope}`
   );
   const rows = relevant
     .map((item) => {
@@ -804,7 +841,9 @@ export function resolveModule(fromFile, specifier, exists) {
     base = path.posix.join(path.posix.dirname(fromFile), specifier);
   else return undefined;
   base = base.replace(/\.js$/, '');
-  return [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find(exists);
+  return [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((candidate) =>
+    exists(candidate)
+  );
 }
 
 function sourceFiles(root, directory, files = []) {
@@ -860,7 +899,7 @@ function generatedHandlers(root, known) {
   }
   return (registrationLine) => {
     for (let index = registrationLine; index < lines.length; index++) {
-      if (index > registrationLine && /^router\./.test(lines[index]))
+      if (index > registrationLine && lines[index].startsWith('router.'))
         return undefined;
       const call = /await (\w+)\(/.exec(lines[index]);
       if (call) return modules.get(call[1]);
@@ -908,8 +947,8 @@ function changedFiles(options) {
 function importDistances(source, importers, stops) {
   const depth = new Map([[source, 0]]);
   const queue = [source];
-  for (let index = 0; index < queue.length; index++) {
-    const file = queue[index];
+  // The array iterator also visits the files pushed while it runs.
+  for (const file of queue) {
     if (stops.has(file)) continue;
     for (const importer of importers.get(file) ?? []) {
       if (depth.has(importer)) continue;
@@ -1067,7 +1106,6 @@ const OPTIONS = {
   start: { type: 'string' },
   end: { type: 'string' },
   query: { type: 'string' },
-  'query-file': { type: 'string' },
   stat: { type: 'string' },
   period: { type: 'string' },
   route: { type: 'string', multiple: true },
@@ -1116,12 +1154,12 @@ async function main() {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  validateOptions(options);
   if (command === 'routes') {
     await routesCommand(options);
     return;
   }
-  if (!ENVIRONMENTS[options.env])
-    throw new UsageError('Give --env prod or --env staging');
+  if (!options.env) throw new UsageError('Give --env prod or --env staging');
   if (command === 'deployed') {
     deployedCommand(options);
     return;

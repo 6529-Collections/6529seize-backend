@@ -77,8 +77,17 @@ the code can produce; labels on another branch or an older deploy can differ.
 - The metric's percentiles come from CloudWatch's aggregated data, the
   records' `pct()` from the log lines. For the same 40 minutes on staging
   they differed by a few percent (p95 90.4 against 94 ms, p99 198.5 against
-  203 ms) and the request counts by two at the window edges. Compare like
-  with like: never a metric figure against a records figure.
+  203 ms), and more with few requests (15 requests: p95 374.9 against 395
+  ms). Compare like with like: never a metric figure against a records
+  figure.
+- Exact request counts come from the metric's `SampleCount`. Logs Insights
+  results for the last few minutes can be incomplete and can differ between
+  runs: on staging, one closed 4-minute window gave 170, 183, 175 and 175
+  records in four runs while the metric said 183. Ten minutes or more after
+  a window ends, both counted the same requests (3,179 for 14:00 to 14:10 on
+  2026-12-07). `AWS/Lambda` `Invocations` of `seizeAPI` is not the request
+  count: 3,185 for those 3,179 requests, and after a burst it trailed the
+  records by up to a minute.
 
 ## Alarms
 

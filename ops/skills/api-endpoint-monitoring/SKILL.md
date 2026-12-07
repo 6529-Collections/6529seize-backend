@@ -72,17 +72,19 @@ retention, alarms. Exact commands for every step are in
 
 All with `node ops/skills/api-endpoint-monitoring/scripts/api-data.mjs`
 (`--help` lists options) plus `--env <env> --profile <profile>`; `deployed`
-needs only `--env` and `routes` neither. The helper passes arguments without a
-shell, waits for Logs Insights queries, prints tab-separated rows (`--json`
-for JSON) and writes notes such as the window, megabytes scanned and
-truncation warnings to stderr. Read those notes before you conclude.
+needs only `--env` and `routes` neither. The helper runs commands without a
+shell and refuses option values that are not what they name (a profile name,
+PR number, commit, route label, statistic or path under `src/`). It waits for
+Logs Insights queries, prints tab-separated rows (`--json` for JSON) and
+writes notes such as the window, megabytes scanned and truncation warnings to
+stderr. Read those notes before you conclude.
 
 | Block                                  | Command                                                                                                           |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Rank routes by a percentile or traffic | `rank --since 24h --stat p99 --min-requests 100 --sort stat\|requests\|product` (also prints requests per minute) |
 | One route over time                    | `series --since 24h --route "GET /api/waves/:id" --stat p95 --period 300`                                         |
 | Two windows, every route               | `compare --before <start>/<end> --after <start>/<end> --stat p95 --min-requests 100`                              |
-| Slice by a record field                | `logs --since 3h --query-file <file>` with `stats ... by Route, StatusClass`                                      |
+| Slice by a record field                | `logs --since 3h --query '<query>'` with `stats ... by Route, StatusClass`                                        |
 | Slowest requests with timings          | `logs` with `filter ... and Level = "warn" \| sort Latency desc`                                                  |
 | A request by id, or requests by path   | `logs` with `RequestId = "<X-Request-Id>"` or `Path like "/api/..."`                                              |
 | Alarm state changes and their routes   | `alarms --since 12h` (`--all` for every alarm in the account)                                                     |
@@ -179,8 +181,11 @@ any of these:
   the last two weeks; a dashboard `SEARCH` returns at most 500 routes (the
   helper does not use `SEARCH` and has no such cap). Add older routes with
   `--route`.
-- **Metric and records differ slightly** (a few percent on percentiles, a
-  few requests at window edges): compare like with like.
+- **Exact request counts come from the metric** (`SampleCount`). Logs
+  Insights results for the last few minutes can be incomplete and can differ
+  between runs: when counts matter, end a records window 5 to 10 minutes ago.
+  Percentiles from the metric and the records differ by a few percent, more
+  with few requests: compare like with like.
 - **Staging is not prod:** little traffic, synthetic checks, different data.
   Never present staging numbers as prod behaviour.
 - **Records began with the request record deploy** to each environment; there

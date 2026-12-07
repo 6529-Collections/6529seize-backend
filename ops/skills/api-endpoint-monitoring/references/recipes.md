@@ -98,12 +98,15 @@ had requests in only one window, and warns when the windows differ in length.
 
 ## Records: Logs Insights queries
 
-Put a query in a file and run it on the API log group, or pass it inline with
-`--query`. The helper waits for the result, prints rows and writes the window,
-megabytes scanned and a warning at 10,000 rows to stderr.
+Pass the query with `--query` in single quotes. It may span lines, and the
+double quotes inside need no escaping (Logs Insights takes either quote for
+strings). The helper waits for the result, prints rows and writes the window,
+megabytes scanned and a warning at 10,000 rows to stderr. The window runs
+from `--start` up to, not including, `--end`, like the metric's.
 
 ```bash
-node $H logs --env staging --profile <profile> --since 3h --query-file /tmp/query.txt
+node $H logs --env staging --profile <profile> --since 3h --query 'filter _type = "6529.api.request.v1"
+| stats count(*) as requests by StatusClass'
 node $H logs --env staging --profile <profile> --start 2026-12-07T13:00:00Z --end 2026-12-07T14:00:00Z --query '<query>'
 ```
 
@@ -398,6 +401,16 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 
 - **`start-query` returns before the query runs.** Poll `get-query-results`
   until `status` is `Complete`; an earlier read shows partial or no rows.
+- **The last few minutes.** Logs Insights results for a window that ended
+  minutes ago can be incomplete and can differ between runs; the metric's
+  `SampleCount` is exact. On staging, one closed 4-minute window gave 170,
+  183, 175 and 175 records in four runs while the metric said 183. When
+  counts matter, end the window 5 to 10 minutes ago and take counts from the
+  metric. `AWS/Lambda` `Invocations` is not the request count either.
+- **Both ends included.** `start-query` includes its end second: 14:00 to
+  14:10 also counts 14:10:00 (26 more requests on staging than the metric's
+  14:00 to 14:10). The helper ends one second earlier; in raw CLI calls, pass
+  `--end-time` minus 1.
 - **Raw control characters.** `get-query-results` output has been seen to
   carry raw control characters that strict JSON parsers (`jq`,
   `JSON.parse`) reject. The helper escapes them before parsing. It did not
@@ -414,7 +427,8 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 - **Billing.** Logs Insights charges per GB scanned. Three hours of staging
   scanned about 20 MB and seven days 1.5 GB; prod writes far more. Use the
   metric for long ranges and keep prod log windows to hours.
-- **Metric and record figures differ slightly.** For the same 40 minutes on
-  staging, the metric gave p95 90.4 ms and p99 198.5 ms where the records'
-  `pct()` gave 94 and 203, and two fewer requests at the window edges.
-  Compare like with like, and say which source a number comes from.
+- **Metric and record percentiles differ slightly.** For the same 40 minutes
+  on staging, the metric gave p95 90.4 ms and p99 198.5 ms where the records'
+  `pct()` gave 94 and 203; with 15 requests, p95 374.9 against 395 ms.
+  Request counts matched exactly once the window had settled. Compare like
+  with like, and say which source a number comes from.
