@@ -290,7 +290,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     return { schema_scope: scope };
   }
   if (scope === 'competition-entry-edit-window') {
-    // Adds the nullable votes_reset column that entry edits write.
+    // Synchronizes only the entry content version table (it adds votes_reset).
     await doInDbContext(() => Promise.resolve(), {
       logger,
       entities: [CompetitionEntryContentVersionEntity],

@@ -496,7 +496,8 @@ describe('generated deployment source guard', () => {
     'competition-lifecycle-events',
     'competition-score-resets',
     'pinned-wave-order-schema',
-    'pinned-wave-order-backfill'
+    'pinned-wave-order-backfill',
+    'competition-entry-edit-window'
   ])('forwards validated %s as one JSON invocation payload', (scope) => {
     const result = invokeMigrationScope(scope);
     expect(result.error).toBeUndefined();

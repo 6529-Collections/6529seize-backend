@@ -138,6 +138,16 @@ const scheduledEvent = {
   'detail-type': 'Scheduled Event'
 };
 
+// jest.clearAllMocks keeps queued once-values. Reset the database context
+// mock before every test in this file, so a rejection one test queued but
+// never consumed cannot reach the next test.
+beforeEach(() => {
+  jest
+    .mocked(doInDbContext)
+    .mockReset()
+    .mockImplementation(async (fn) => fn());
+});
+
 describe('dbMigrationsLoop explicit schema scope', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -602,6 +612,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-publication-lock',
     'market-depth-wallet-activity-indexes',
     'voting-credit-returns',
+    'competition-entry-edit-window',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -626,6 +637,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       const failure = new Error('Synthetic schema failure');
       jest.mocked(doInDbContext).mockRejectedValueOnce(failure);
       await expect(invoke({ schema_scope: scope })).rejects.toBe(failure);
+      expect(doInDbContext).toHaveBeenCalledTimes(1);
       expect(migrations.getInstance).not.toHaveBeenCalled();
     }
   );
