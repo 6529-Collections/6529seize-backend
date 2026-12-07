@@ -2,6 +2,8 @@ import {
   dueActions,
   reportActionFailure,
   reportActionSkip,
+  reportPhaseCompletion,
+  isPhaseAction,
   capRankedAirdrop,
   skipSoldOutAction,
   launchGroup
@@ -28,6 +30,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  isPendingLaunchReport,
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,
@@ -37,7 +40,8 @@ import {
   LaunchWalletBlockError,
   DROP_FORGE_PLAN_VERSION,
   assertPhaseScopedPlan,
-  isLaunchActionSettled
+  isLaunchActionSettled,
+  transactionAirdropRecipients
 } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
@@ -173,7 +177,7 @@ export class DropForgeWorker {
             await this.reconcileInactive(record, ctx);
             continue;
           }
-          if (record.data.events.some((event) => !event.drop_id)) continue;
+          if (record.data.events.some(isPendingLaunchReport)) continue;
           const reserved = await this.reserveCandidate(
             record,
             pending,
@@ -197,7 +201,7 @@ export class DropForgeWorker {
       return;
     }
     if (work.action.state === 'RESERVED') {
-      if (work.record.data.events.some((event) => !event.drop_id)) return;
+      if (work.record.data.events.some(isPendingLaunchReport)) return;
       await this.sign(walletId, work);
     }
     await this.reconcile(walletId, work.record.id);
@@ -264,7 +268,7 @@ export class DropForgeWorker {
   ): Promise<void> {
     if (record.data.manual_transactions?.some((it) => it.state === 'PENDING')) {
       try {
-        await reconcileManual(
+        const ready = await reconcileManual(
           record,
           this.chain,
           this.config,
@@ -276,6 +280,7 @@ export class DropForgeWorker {
             )
           ).metadata
         );
+        await this.observeVerifiedManualConfiguration(record, ready);
         await mirrorCompletion(record, ctx);
       } catch (error) {
         if (error instanceof LaunchRpcUnavailableError) throw error;
@@ -338,6 +343,7 @@ export class DropForgeWorker {
           }
         );
         action.window_reported = true;
+        reportPhaseCompletion(record, action, true);
       }
       action.state = 'PENDING';
       clearAirdropCap(action);
@@ -396,25 +402,25 @@ export class DropForgeWorker {
   ): Promise<Work | null> {
     assertPhaseScopedPlan(record.data);
     await this.assertCanonical(record);
-    if (
-      !(await reconcileManual(
-        record,
-        this.chain,
-        this.config,
-        (
-          await this.repository.source(
-            record.data.contract,
-            record.data.claim_id,
-            ctx
-          )
-        ).metadata
-      ))
-    ) {
+    const ready = await reconcileManual(
+      record,
+      this.chain,
+      this.config,
+      (
+        await this.repository.source(
+          record.data.contract,
+          record.data.claim_id,
+          ctx
+        )
+      ).metadata
+    );
+    await this.observeVerifiedManualConfiguration(record, ready);
+    await mirrorCompletion(record, ctx);
+    if (!ready) {
       await this.repository.save(record, ctx);
       return null;
     }
-    await mirrorCompletion(record, ctx);
-    if (record.data.events.some((event) => !event.drop_id)) {
+    if (record.data.events.some(isPendingLaunchReport)) {
       await this.repository.save(record, ctx);
       return null;
     }
@@ -462,7 +468,11 @@ export class DropForgeWorker {
     const attempt = new LaunchAttempt('check_existing_configuration');
     let prepared = action;
     try {
-      if ((await this.observe(record, action)) || waitingForWallet) return null;
+      if (await this.observe(record, action)) return null;
+      if (waitingForWallet) {
+        this.expireAction(record, action, now, attempt);
+        return null;
+      }
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -532,21 +542,23 @@ export class DropForgeWorker {
   ): void {
     const outsideWindow = now >= action.deadline - SUBMISSION_CUTOFF_SECONDS;
     if (outsideWindow && action.window_reported) return;
-    const walletRetry =
+    const message =
+      error instanceof LaunchSafetyError
+        ? error.message
+        : 'RPC or readiness check failed';
+    const walletBlock =
       error instanceof LaunchWalletBlockError
         ? recordWalletBlock(record, action, this.config, error.reason, now)
         : undefined;
-    reportActionFailure(
-      record,
-      action,
-      now,
-      error instanceof LaunchSafetyError
-        ? error.message
-        : 'RPC or readiness check failed',
-      error,
-      undefined,
-      { attempted, walletRetry, attempt }
-    );
+    const walletRetry = walletBlock?.retryAt;
+    reportActionFailure(record, action, now, message, error, undefined, {
+      attempted,
+      walletRetry,
+      attempt,
+      auditOnly: !outsideWindow && walletBlock?.report === false
+    });
+    if (outsideWindow || walletRetry === null)
+      reportPhaseCompletion(record, action, true);
     if (outsideWindow) action.window_reported = true;
   }
 
@@ -563,6 +575,23 @@ export class DropForgeWorker {
     if (!this.chain.remainingEditions)
       throw new LaunchSafetyError('On-chain remaining supply is unavailable');
     return this.chain.remainingEditions(record.data);
+  }
+
+  private async observeVerifiedManualConfiguration(
+    record: LaunchRecord,
+    ready: boolean
+  ): Promise<void> {
+    if (record.data.manual_lease) return;
+    for (const action of record.data.actions) {
+      if (
+        action.state === 'PENDING' &&
+        (action.kind === 'INITIALIZE' || (ready && action.kind === 'UPDATE')) &&
+        record.data.manual_transactions?.some((proof) =>
+          matchesObservedProof(record, action, proof)
+        )
+      )
+        await this.observe(record, action);
+    }
   }
 
   private async observe(
@@ -605,9 +634,38 @@ export class DropForgeWorker {
       if (action.kind === 'METADATA')
         record.data.metadata = action.target_metadata!;
       reportActionSkip(record, action);
+      reportPhaseCompletion(record, action);
       return true;
     }
     return false;
+  }
+
+  private expireAction(
+    record: LaunchRecord,
+    action: LaunchAction,
+    now: number,
+    attempt: LaunchAttempt
+  ): boolean {
+    if (
+      now < action.deadline - SUBMISSION_CUTOFF_SECONDS ||
+      action.late_delivery
+    )
+      return false;
+    if (!action.window_reported) {
+      attempt.enter('check_execution_window');
+      reportActionFailure(
+        record,
+        action,
+        now,
+        'Safe execution window closed; outstanding work requires operator reconciliation',
+        undefined,
+        undefined,
+        { attempt }
+      );
+      action.window_reported = true;
+      reportPhaseCompletion(record, action, true);
+    }
+    return true;
   }
 
   private deferAction(
@@ -616,25 +674,8 @@ export class DropForgeWorker {
     now: number,
     attempt: LaunchAttempt
   ): boolean {
+    if (this.expireAction(record, action, now, attempt)) return true;
     attempt.enter('check_execution_window');
-    if (
-      now >= action.deadline - SUBMISSION_CUTOFF_SECONDS &&
-      !action.late_delivery
-    ) {
-      if (!action.window_reported) {
-        reportActionFailure(
-          record,
-          action,
-          now,
-          'Safe execution window closed; outstanding work requires operator reconciliation',
-          undefined,
-          undefined,
-          { attempt }
-        );
-        action.window_reported = true;
-      }
-      return true;
-    }
     if (['FAILED', 'CANCELLED'].includes(action.state)) {
       if (!action.attempt_error)
         reportActionFailure(
@@ -789,7 +830,7 @@ export class DropForgeWorker {
         if (
           action.state !== 'RESERVED' ||
           !runnable(record) ||
-          record.data.events.some((event) => !event.drop_id)
+          record.data.events.some(isPendingLaunchReport)
         )
           return;
         const settings = await readForgeSettings(this.config, ctx, true);
@@ -1182,12 +1223,20 @@ export class DropForgeWorker {
     if (receipt.status === 1) {
       if (action.kind === 'METADATA')
         record.data.metadata = action.target_metadata!;
+      if (action.kind === 'AIRDROP' && isPhaseAction(action))
+        action.delivered_tokens =
+          (action.credited_tokens ?? 0) +
+          transactionAirdropRecipients(action).reduce(
+            (n, row) => n + row.amount,
+            0
+          );
       addLaunchEvent(
         record,
         `Confirmed ${action.id}: ${action.hash} (${receipt.confirmations} confirmations)`,
         false,
-        { fee_wei: receipt.fee_wei }
+        { fee_wei: receipt.fee_wei, audit_only: isPhaseAction(action) }
       );
+      reportPhaseCompletion(record, action);
       delete action.attempt_error;
       delete action.retry_at;
       if (confirmedAt >= action.deadline)

@@ -12,7 +12,10 @@ import {
   LaunchSafetyError,
   SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
-import { buildLaunchPlan } from '@/drop-forge/drop-forge.plan';
+import {
+  buildLaunchPlan,
+  SUBMISSION_CUTOFF_SECONDS
+} from '@/drop-forge/drop-forge.plan';
 import {
   testConfig,
   testPlan,
@@ -148,6 +151,72 @@ function setup(total = 287) {
   };
 }
 beforeEach(() => jest.clearAllMocks());
+it('reports a closed execution window after wallet retries are exhausted', async () => {
+  const { worker, research, record, chain, advance, start } = setup();
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  start();
+  advance(cutoff - research.due);
+  record.data.wallet_blocks = {
+    'post-mint': {
+      reason: 'INSUFFICIENT_ETH',
+      attempts: 2,
+      retry_at: null,
+      exhaustion_reported: true
+    }
+  };
+  await worker.tick();
+  expect(chain.prepare).not.toHaveBeenCalled();
+  expect(research.window_reported).toBe(true);
+  expect(record.data.events.filter((event) => event.error)).toMatchObject([
+    {
+      content: expect.stringContaining('Safe execution window closed'),
+      audit_only: undefined
+    }
+  ]);
+});
+
+it('reports new verified airdrops after a Phase 0 reservation expires', async () => {
+  const { worker, record, pending, chain, signer, confirm } = setup();
+  const airdrop = record.data.actions.find(
+    (action) => action.kind === 'AIRDROP' && action.phase === 0
+  )!;
+  const team: typeof airdrop = {
+    ...airdrop,
+    id: 'phase-0-team',
+    label: 'Airdrop - Team',
+    state: 'PENDING'
+  };
+  record.data.actions.splice(record.data.actions.indexOf(airdrop) + 1, 0, team);
+  airdrop.state = 'RESERVED';
+  pending.launch_id = record.id;
+  pending.action_id = airdrop.id;
+  chain.now.mockResolvedValue(airdrop.deadline - SUBMISSION_CUTOFF_SECONDS);
+  await worker.tick();
+  expect(signer.sign).not.toHaveBeenCalled();
+  expect(airdrop.state).toBe('PENDING');
+  const phaseProgress = () =>
+    record.data.events.filter(
+      (event) => !event.audit_only && event.phase_incomplete_summary === 0
+    );
+  expect(phaseProgress()).toHaveLength(1);
+  expect(phaseProgress()[0].content).toContain('Initialized');
+  expect(phaseProgress()[0].content).not.toContain('Team airdrops');
+
+  team.state = 'SIGNED';
+  team.hash = '0x' + '1'.repeat(64);
+  pending.launch_id = record.id;
+  pending.action_id = team.id;
+  confirm();
+  await worker.tick();
+
+  expect(team.state).toBe('CONFIRMED');
+  expect(phaseProgress()).toHaveLength(2);
+  expect(phaseProgress()[1].content).toContain(
+    `[Team airdrops](https://sepolia.etherscan.io/tx/${team.hash}) · 1 card`
+  );
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
 it('waits for Research instead of finishing at the Public update, then signs one eighteen-token intent and mirrors completion', async () => {
   const {
     worker,

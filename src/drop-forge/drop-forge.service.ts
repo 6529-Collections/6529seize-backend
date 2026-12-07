@@ -1,4 +1,10 @@
+import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
+import {
+  ApiDropForgeManualProgress,
+  ApiDropForgeManualProgressStateEnum as ManualState
+} from '@/api/generated/models/ApiDropForgeManualProgress';
+import { matchesManualAction } from '@/drop-forge/drop-forge.manual';
 import { ApiDropForgeRecovery } from '@/api/generated/models/ApiDropForgeRecovery';
 import { ApiDropForgeRecoveryAttempt } from '@/api/generated/models/ApiDropForgeRecoveryAttempt';
 import { originalRecovery } from '@/drop-forge/drop-forge.recovery';
@@ -25,6 +31,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  LaunchAction,
   LaunchRecord,
   LaunchSafetyError,
   LaunchRevisionConflict,
@@ -37,6 +44,68 @@ import { dropForgePreparationRepository } from '@/drop-forge/drop-forge.preparat
 import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
 import { canRetryWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
+
+function manualProgress(
+  record: LaunchRecord,
+  action: LaunchAction
+): ApiDropForgeManualProgress | undefined {
+  const proofs = [...(record.data.manual_transactions ?? [])].reverse();
+  const configuration =
+    action.kind === 'INITIALIZE' || action.kind === 'UPDATE';
+  const attributed = proofs.find(
+    (it) => it.hash === action.hash || action.manual_hashes?.includes(it.hash)
+  );
+  const fallback = () =>
+    proofs.find((it) => {
+      const phase = it.phase ?? it.display_phase;
+      if (action.kind === 'INITIALIZE') return it.method === 'initializeClaim';
+      if (action.kind === 'UPDATE')
+        return it.method === 'updateClaim' && phase === action.phase;
+      if (action.kind === 'PAY_ARTIST') return it.action === 'PAY_ARTIST';
+      if (
+        action.kind !== 'AIRDROP' ||
+        action.state === 'CONFIRMED' ||
+        it.state === 'CONFIRMED' ||
+        !it.action ||
+        (it.method && it.method !== 'airdrop')
+      )
+        return false;
+      if (isResearchAirdrop(action)) return it.action === 'RESEARCH_AIRDROP';
+      return matchesManualAction(
+        action.label,
+        action.phase,
+        it.action,
+        !!record.data.separate_public_airdrops
+      );
+    });
+  const pendingConfiguration =
+    configuration && !isLaunchActionSettled(action) ? fallback() : undefined;
+  const proof =
+    pendingConfiguration ??
+    attributed ??
+    (configuration ? undefined : fallback());
+  if (!proof) return undefined;
+  let state = ManualState.Submitted;
+  if (proof.reverted) state = ManualState.Reverted;
+  else if (proof.verification_error) state = ManualState.NeedsReview;
+  else if (proof.state === 'FAILED') state = ManualState.Reverted;
+  else if (proof.state === 'CONFIRMED' && proof === attributed)
+    state = ManualState.Confirmed;
+  else if (
+    proof.state === 'CONFIRMED' &&
+    configuration &&
+    proof.phase === undefined &&
+    proof.display_phase !== undefined
+  )
+    state = ManualState.NeedsReview;
+  else if (proof.mined || proof.state === 'CONFIRMED')
+    state = ManualState.Mined;
+  return {
+    hash: proof.hash,
+    state,
+    error: redactStoredText(proof.verification_error) ?? undefined
+  };
+}
 
 export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
   const policy = Object.keys(record.data.wallet_blocks ?? {}).length
@@ -144,6 +213,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           attempt_error: redactStoredText(attempt_error),
           retry_at: walletBlock ? walletBlock.retry_at : (retry_at ?? null),
           observed: observed ?? false,
+          manual_transaction: manualProgress(record, original),
           label,
           kind: kind as ApiDropForgeLaunch['actions'][number]['kind'],
           state: state as ApiDropForgeLaunch['actions'][number]['state'],

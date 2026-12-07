@@ -37945,6 +37945,24 @@ components:
           type: integer
           format: int64
           minimum: 1
+    ApiDropForgeManualProgress:
+      type: object
+      required:
+        - hash
+        - state
+      properties:
+        hash:
+          type: string
+        state:
+          type: string
+          enum:
+            - SUBMITTED
+            - MINED
+            - CONFIRMED
+            - REVERTED
+            - NEEDS_REVIEW
+        error:
+          type: string
     ApiDropForgeAction:
       type: object
       required:
@@ -37956,6 +37974,8 @@ components:
         - deadline
         - recipients
       properties:
+        manual_transaction:
+          $ref: "#/components/schemas/ApiDropForgeManualProgress"
         supply_evidence:
           $ref: "#/components/schemas/ApiDropForgeSupplyEvidence"
         payment_recipient:

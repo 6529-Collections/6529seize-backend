@@ -1217,13 +1217,15 @@ describe('scheduled groups and manual takeover', () => {
           : null
       );
     f.chain.prepare.mockResolvedValue(f.unsigned);
-    await f.worker.tick(); // confirmed manual allocation and its outbox
-    await f.acknowledge();
-    await f.worker.tick(); // observe init even though the opening window expired
+    await f.worker.tick(); // Reconcile and queue the phase report before signing.
     saved = (await f.read())!;
     expect(saved.data.actions[0].state).toBe('CONFIRMED');
     expect(saved.data.actions[1].state).toBe('CONFIRMED');
     expect(saved.data.actions[2].state).toBe('RESERVED');
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(1);
+    expect(f.signer.sign).not.toHaveBeenCalled();
     expect(
       f.chain.prepare.mock.calls[f.chain.prepare.mock.calls.length - 1][1]
     ).toMatchObject({ kind: 'UPDATE', phase: 1 });
@@ -1237,6 +1239,194 @@ describe('scheduled groups and manual takeover', () => {
       f.chain.prepare.mock.calls.filter((call) => call[1].kind === 'AIRDROP')
     ).toHaveLength(0);
   });
+
+  it('records verified manual initialization while a Phase 0 receipt is still confirming', async () => {
+    const f = await setup();
+    f.chain.prepare.mockRejectedValue(
+      new LaunchWalletBlockError('ADMIN_REQUIRED')
+    );
+    await f.worker.tick();
+    await f.acknowledge();
+    const data = (await f.read())!.data;
+    const confirmed = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'init',
+      blockNumber: 100
+    };
+    const mined = {
+      ...confirmed,
+      confirmations: 1,
+      blockHash: 'airdrop',
+      blockNumber: 101
+    };
+    f.chain.receipt.mockImplementation(async (hash) =>
+      hash === 'init' ? confirmed : mined
+    );
+    jest
+      .mocked(f.chain.inspectTransaction!)
+      .mockImplementation(async (_contract, _claim, hash) => ({
+        calldata: encodeLaunchAction(
+          data,
+          data.actions[hash === 'init' ? 0 : 1]
+        ),
+        receipt: hash === 'init' ? confirmed : mined
+      }));
+    jest
+      .mocked(f.chain.completed!)
+      .mockImplementation(async (_, action) =>
+        action.kind === 'INITIALIZE'
+          ? { total: 1, metadata: testSource.metadata }
+          : null
+      );
+    await f.repository.change(
+      f.id,
+      async (record) => {
+        record.data.manual_transactions = [
+          { hash: 'init', state: 'PENDING' },
+          { hash: 'airdrop', state: 'PENDING', action: 'PHASE0_AIRDROP' }
+        ];
+      },
+      {}
+    );
+    await f.worker.tick();
+    let saved = (await f.read())!;
+    expect(saved.data.actions[0]).toMatchObject({
+      state: 'CONFIRMED',
+      hash: 'init'
+    });
+    expect(saved.data.actions[1].state).toBe('PENDING');
+    expect(saved.data.manual_transactions?.[1]).toMatchObject({
+      mined: true,
+      state: 'PENDING'
+    });
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(0);
+    mined.confirmations = 12;
+    await f.worker.tick();
+    await f.worker.tick();
+    saved = (await f.read())!;
+    expect(saved.data.actions[1]).toMatchObject({
+      state: 'CONFIRMED',
+      hash: 'airdrop'
+    });
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(1);
+    expect(f.signer.sign).not.toHaveBeenCalled();
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  });
+  it.each(['RUNNING', 'PAUSED'] as const)(
+    'retries a temporary manual configuration read failure while %s',
+    async (state) => {
+      const f = await setup();
+      const data = (await f.read())!.data;
+      const receipt = {
+        status: 1,
+        confirmations: 12,
+        blockHash: 'initialize',
+        blockNumber: 100
+      };
+      jest.mocked(f.chain.inspectTransaction!).mockResolvedValue({
+        calldata: encodeLaunchAction(data, data.actions[0]),
+        receipt
+      });
+      f.chain.receipt.mockResolvedValue(receipt);
+      jest
+        .mocked(f.chain.completed!)
+        .mockRejectedValueOnce(
+          new LaunchRpcUnavailableError('Confirmed configuration unavailable')
+        )
+        .mockResolvedValueOnce({ total: 0, metadata: data.metadata });
+      await f.repository.change(
+        f.id,
+        async (record) => {
+          record.state = state;
+          record.data.manual_transactions = [
+            { hash: 'initialize', state: 'PENDING' }
+          ];
+        },
+        {}
+      );
+      await expect(f.worker.tick(f.id)).rejects.toBeInstanceOf(
+        LaunchRpcUnavailableError
+      );
+      const beforeRetry = (await f.read())!;
+      expect(beforeRetry.state).toBe(state);
+      expect(beforeRetry.data.manual_transactions?.[0].state).toBe('PENDING');
+
+      await f.worker.tick(f.id);
+      const afterRetry = (await f.read())!;
+      expect(afterRetry.state).toBe(state);
+      expect(afterRetry.data.actions[0]).toMatchObject({
+        state: 'CONFIRMED',
+        hash: 'initialize'
+      });
+      expect(f.signer.sign).not.toHaveBeenCalled();
+    }
+  );
+  it('sets the phase update baseline after its remaining manual credits are recorded', async () => {
+    const f = await setup();
+    const data = (await f.read())!.data;
+    const update = data.actions[2];
+    const airdrop = {
+      ...data.actions[1],
+      id: 'phase-1-airdrop',
+      phase: 1,
+      label: 'Phase 1 Subscription Airdrops'
+    };
+    const receipt = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'update',
+      blockNumber: 100
+    };
+    const pending = {
+      ...receipt,
+      confirmations: 1,
+      blockHash: 'airdrop',
+      blockNumber: 101
+    };
+    jest
+      .mocked(f.chain.inspectTransaction!)
+      .mockImplementation(async (_contract, _claim, hash) => ({
+        calldata: encodeLaunchAction(
+          data,
+          hash === 'update' ? update : airdrop
+        ),
+        receipt: hash === 'update' ? receipt : pending
+      }));
+    f.chain.receipt.mockImplementation(async (hash) =>
+      hash === 'update' ? receipt : pending
+    );
+    jest
+      .mocked(f.chain.completed!)
+      .mockImplementation(async (_, action) =>
+        action.kind === 'UPDATE' ? { total: 101 } : null
+      );
+    await f.repository.change(
+      f.id,
+      async (record) => {
+        record.data.actions.splice(3, 0, airdrop);
+        record.data.manual_transactions = [
+          { hash: 'update', state: 'PENDING' },
+          { hash: 'airdrop', state: 'PENDING', action: 'PHASE1_AIRDROP' }
+        ];
+      },
+      {}
+    );
+    await f.worker.tick(f.id);
+    expect((await f.read())!.data.actions[2].airdrop_baseline).toBeUndefined();
+    pending.confirmations = 12;
+    await f.worker.tick(f.id);
+    expect((await f.read())!.data.actions[2]).toMatchObject({
+      state: 'CONFIRMED',
+      airdrop_baseline: 100
+    });
+    expect(f.signer.sign).not.toHaveBeenCalled();
+  });
+
   it('does not let an expired uncompleted group prevent the next scheduled readiness attempt', async () => {
     const f = await setup();
     f.chain.now.mockResolvedValue(5001);
@@ -1273,7 +1463,11 @@ describe('scheduled groups and manual takeover', () => {
       saved = (await f.read())!;
       expect(f.chain.prepare).toHaveBeenCalledTimes(2);
       expect(f.signer.sign).not.toHaveBeenCalled();
-      expect(saved.data.events.filter((event) => event.error)).toHaveLength(2);
+      expect(
+        saved.data.events
+          .filter((event) => event.error && !event.audit_only)
+          .map(({ next_wallet_retry }) => next_wallet_retry)
+      ).toEqual([final, null]);
       expect(saved.data.wallet_blocks?.['phase-0']?.retry_at).toBeNull();
     }
   );
