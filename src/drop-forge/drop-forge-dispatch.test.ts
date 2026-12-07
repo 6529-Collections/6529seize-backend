@@ -89,6 +89,24 @@ it('honors the signed action evidence backoff instead of an unrelated due action
     .find((entry) => entry instanceof SendMessageCommand) as SendMessageCommand;
   expect(command.input.DelaySeconds).toBe(900);
 });
+
+it('checks a manual receipt after 15 seconds while the wallet waits to retry', async () => {
+  const launch = record();
+  launch.data.events = [];
+  launch.data.wallet_blocks = {
+    'phase-0': { reason: 'ADMIN_REQUIRED', attempts: 1, retry_at: 3000 }
+  };
+  launch.data.manual_transactions = [{ hash: 'manual', state: 'PENDING' }];
+  await continueLaunch(launch, 1000, true);
+  const commands = jest.mocked(SQSClient.prototype.send).mock.calls;
+  expect(commands.map(([command]) => command)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    ])
+  );
+});
 it('keeps immutable schedules when duplicate delivery races, but surfaces other scheduling failures', async () => {
   send.mockRejectedValueOnce(
     Object.assign(new Error('exists'), { name: 'ConflictException' })

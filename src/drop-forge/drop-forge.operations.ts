@@ -22,13 +22,14 @@ import {
 } from '@/drop-forge/drop-forge.plan';
 import { standardLaunchPlan } from '@/drop-forge/drop-forge.schedule';
 import { assertCompletedProcessUnchanged } from '@/drop-forge/drop-forge.workflow';
-import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import { claimAbi, EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
 import { dropForgePreparationRepository } from '@/drop-forge/drop-forge.preparation.repository';
 import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access';
 import {
   evidenceForClaim,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
+import { tagManualConfiguration } from '@/drop-forge/drop-forge.manual';
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
@@ -249,13 +250,17 @@ export async function coordinateManual(
   const config = getDropForgeConfig();
   const chain = new EthereumLaunchChain(config);
   const id = launchId(config.chainId, config.creator, claim);
+  let calldata: string | undefined;
   if (operation === 'SUBMIT') {
     if (!hash) throw new LaunchSafetyError('Transaction hash is required');
     const held = (await dropForgeRepository.find(id, ctx))?.data.manual_lease;
     const category = held?.action ?? actionHint;
     if (category === 'PAY_ARTIST')
       await chain.inspectPaymentSubmission(hash, wallet);
-    else await chain.inspectTransaction(config.creator, claim, hash, wallet);
+    else
+      calldata = (
+        await chain.inspectTransaction(config.creator, claim, hash, wallet)
+      ).calldata;
     await storeEvidence(config, claim, hash, category, ctx);
   }
   let leaseId: string | null = null;
@@ -283,7 +288,9 @@ export async function coordinateManual(
             record.state = 'PAUSED';
             addLaunchEvent(
               record,
-              `Claim #${claim}: Automatic execution paused for a manual transaction.`
+              `Claim #${claim}: Automatic execution paused for a manual transaction.`,
+              false,
+              { audit_only: true }
             );
             return;
           }
@@ -304,8 +311,10 @@ export async function coordinateManual(
                 'Manual transaction outcome is uncertain; register its hash before resuming'
               );
           }
-          if (operation === 'SUBMIT' && hash)
-            registerManualTransaction(record, hash, actionHint);
+          const registered =
+            operation === 'SUBMIT' &&
+            hash &&
+            registerManualTransaction(record, hash, actionHint, calldata);
           if (held) {
             record.state =
               held.previous_state === 'COMPLETED'
@@ -313,10 +322,13 @@ export async function coordinateManual(
                 : held.previous_state;
             delete record.data.manual_lease;
           }
-          addLaunchEvent(
-            record,
-            `Claim #${claim}: ${hash ? 'Manual transaction registered: ' + hash : 'Manual operation cancelled.'}`
-          );
+          if (registered || (held && operation === 'CANCEL'))
+            addLaunchEvent(
+              record,
+              `Claim #${claim}: ${hash ? 'Manual transaction registered: ' + hash : 'Manual operation cancelled.'}`,
+              false,
+              { audit_only: true }
+            );
         },
         txCtx,
         true
@@ -330,8 +342,9 @@ export async function coordinateManual(
 function registerManualTransaction(
   record: LaunchRecord,
   hash: string,
-  actionHint: string | undefined
-): void {
+  actionHint: string | undefined,
+  calldata: string | undefined
+): boolean {
   const held = record.data.manual_lease;
   record.data.manual_transactions ??= [];
   const existing = record.data.manual_transactions.find(
@@ -339,14 +352,16 @@ function registerManualTransaction(
   );
   if (existing?.state === 'PENDING' && !existing.action && actionHint)
     existing.action = actionHint;
-  if (
-    !record.data.manual_transactions.some(
-      (it) => it.hash.toLowerCase() === hash.toLowerCase()
-    )
-  )
-    record.data.manual_transactions.push({
-      hash,
-      state: 'PENDING',
-      action: held?.action ?? actionHint
-    });
+  if (existing) return false;
+  const proof = {
+    hash,
+    state: 'PENDING' as const,
+    action: held?.action ?? actionHint
+  };
+  if (calldata) {
+    const decoded = claimAbi.parseTransaction({ data: calldata });
+    if (decoded) tagManualConfiguration(record, proof, decoded);
+  }
+  record.data.manual_transactions.push(proof);
+  return true;
 }

@@ -1,4 +1,5 @@
 import { reportLaunchEvents } from '@/drop-forge/drop-forge.notifier';
+import { reportActionSkip } from '@/drop-forge/drop-forge.groups';
 import {
   DropForgeRepository,
   addLaunchEvent
@@ -64,6 +65,42 @@ beforeEach(() => {
   });
 });
 afterEach(() => jest.restoreAllMocks());
+it('posts a single named summary with actual cards after all Phase 0 work settles', async () => {
+  const claim = records[0];
+  claim.data.events = [];
+  const [setup, subscription] = claim.data.actions;
+  const artist = { ...subscription, id: 'artist', label: 'Airdrop - Artist' };
+  const team = { ...subscription, id: 'team', label: 'Airdrop - Team' };
+  claim.data.actions.splice(1, 0, artist, team);
+  const hashes = ['1', '2', '3', '4'].map((digit) => '0x' + digit.repeat(64));
+  const actions = [setup, artist, team, subscription];
+  actions.forEach((action, index) => {
+    action.state = 'CONFIRMED';
+    action.observed = true;
+    action.hash = hashes[index];
+    action.credited_tokens = [0, 20, 59, 73][index];
+    action.remaining_recipients = [];
+    reportActionSkip(claim, action);
+  });
+  reportActionSkip(claim, subscription);
+  jest.mocked(createOrUpdateDrop.execute).mockResolvedValue({
+    drop_id: 'summary',
+    dm_unread_recipient_ids: [],
+    pending_push_notification_ids: []
+  });
+  expect(await reportLaunchEvents(testConfig, repository, claim.id)).toBe(true);
+  expect(await reportLaunchEvents(testConfig, repository, claim.id)).toBe(true);
+  expect(createOrUpdateDrop.execute).toHaveBeenCalledTimes(1);
+  const report = jest.mocked(createOrUpdateDrop.execute).mock.calls[0][0]
+    .parts[0].content;
+  expect(report).toContain('Phase 0 setup complete');
+  expect(report).toContain(
+    `[Artist airdrops](https://sepolia.etherscan.io/tx/${hashes[1]}) · 20 cards`
+  );
+  expect(report).toContain('59 cards');
+  expect(report).toContain('73 cards');
+  expect(report).not.toContain('Skipped');
+});
 it('posts new preview output only in the operations wave and tags only failures', async () => {
   const previous = process.env.DEPLOYER_ANNOUNCEMENTS_WAVE_IDS;
   process.env.DEPLOYER_ANNOUNCEMENTS_WAVE_IDS = 'unrelated-announcement-wave';

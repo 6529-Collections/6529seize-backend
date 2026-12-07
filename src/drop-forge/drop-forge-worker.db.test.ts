@@ -1237,6 +1237,84 @@ describe('scheduled groups and manual takeover', () => {
       f.chain.prepare.mock.calls.filter((call) => call[1].kind === 'AIRDROP')
     ).toHaveLength(0);
   });
+
+  it('records verified manual initialization while a Phase 0 receipt is still confirming', async () => {
+    const f = await setup();
+    f.chain.prepare.mockRejectedValue(
+      new LaunchWalletBlockError('ADMIN_REQUIRED')
+    );
+    await f.worker.tick();
+    await f.acknowledge();
+    const data = (await f.read())!.data;
+    const confirmed = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'init',
+      blockNumber: 100
+    };
+    const mined = {
+      ...confirmed,
+      confirmations: 1,
+      blockHash: 'airdrop',
+      blockNumber: 101
+    };
+    f.chain.receipt.mockImplementation(async (hash) =>
+      hash === 'init' ? confirmed : mined
+    );
+    jest
+      .mocked(f.chain.inspectTransaction!)
+      .mockImplementation(async (_contract, _claim, hash) => ({
+        calldata: encodeLaunchAction(
+          data,
+          data.actions[hash === 'init' ? 0 : 1]
+        ),
+        receipt: hash === 'init' ? confirmed : mined
+      }));
+    jest
+      .mocked(f.chain.completed!)
+      .mockImplementation(async (_, action) =>
+        action.kind === 'INITIALIZE'
+          ? { total: 1, metadata: testSource.metadata }
+          : null
+      );
+    await f.repository.change(
+      f.id,
+      async (record) => {
+        record.data.manual_transactions = [
+          { hash: 'init', state: 'PENDING' },
+          { hash: 'airdrop', state: 'PENDING', action: 'PHASE0_AIRDROP' }
+        ];
+      },
+      {}
+    );
+    await f.worker.tick();
+    let saved = (await f.read())!;
+    expect(saved.data.actions[0]).toMatchObject({
+      state: 'CONFIRMED',
+      hash: 'init'
+    });
+    expect(saved.data.actions[1].state).toBe('PENDING');
+    expect(saved.data.manual_transactions?.[1]).toMatchObject({
+      mined: true,
+      state: 'PENDING'
+    });
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(0);
+    mined.confirmations = 12;
+    await f.worker.tick();
+    await f.worker.tick();
+    saved = (await f.read())!;
+    expect(saved.data.actions[1]).toMatchObject({
+      state: 'CONFIRMED',
+      hash: 'airdrop'
+    });
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(1);
+    expect(f.signer.sign).not.toHaveBeenCalled();
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  });
   it('does not let an expired uncompleted group prevent the next scheduled readiness attempt', async () => {
     const f = await setup();
     f.chain.now.mockResolvedValue(5001);

@@ -1,3 +1,4 @@
+import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   CreateScheduleCommand,
@@ -135,7 +136,7 @@ export function launchNeedsContinuation(
   now: number,
   scheduled: boolean
 ): boolean {
-  if (record.data.events.some((event) => !event.drop_id)) return true;
+  if (record.data.events.some(isPendingLaunchReport)) return true;
   if (
     record.data.manual_transactions?.some((proof) => proof.state === 'PENDING')
   )
@@ -192,7 +193,11 @@ export async function continueLaunch(
     await wakeDropForge(
       { id: record.id, revision: record.revision },
       false,
-      continuationDelay(actions, now)
+      record.data.manual_transactions?.some(
+        (proof) => proof.state === 'PENDING'
+      )
+        ? RECEIPT_POLL_SECONDS
+        : continuationDelay(actions, now)
     );
 }
 

@@ -1,3 +1,4 @@
+import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { normalizeDistributionAllocations } from '@/api/distributions/api.distributions.service';
 import type { AllowlistNormalizedEntry } from '@/entities/IDistribution';
 import {
@@ -128,7 +129,7 @@ export class DropForgeRepository {
         {
           ...record,
           data: JSON.stringify(record.data),
-          report_pending: record.data.events.some((event) => !event.drop_id)
+          report_pending: record.data.events.some(isPendingLaunchReport)
         },
         { wrappedConnection: ctx.connection }
       );
@@ -418,6 +419,9 @@ export function addLaunchEvent(
   error = false,
   details?: Pick<
     LaunchEvent,
+    | 'audit_only'
+    | 'formatted'
+    | 'phase_summary'
     | 'fee_wei'
     | 'airdrop_counts'
     | 'planned_airdrop'
@@ -448,5 +452,7 @@ export function setLaunchState(
   }
   record.state = state;
   record.error = state === 'BLOCKED' ? message : null;
-  addLaunchEvent(record, message, state === 'BLOCKED');
+  const last = record.data.events.at(-1);
+  if (last?.content !== message || !last.error)
+    addLaunchEvent(record, message, state === 'BLOCKED');
 }

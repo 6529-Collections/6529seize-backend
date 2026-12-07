@@ -1,3 +1,4 @@
+import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { Transaction } from 'ethers';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
@@ -360,7 +361,7 @@ export class DropForgeRecovery {
             .reverse()
             .find((it) => !it.signed_tx);
           if (attempt) {
-            if (record.data.events.some((it) => !it.drop_id)) return null;
+            if (record.data.events.some(isPendingLaunchReport)) return null;
             if (attempt.operation === 'ORIGINAL' || !this.chain.prepareRecovery)
               throw new LaunchSafetyError('Recovery signing is unavailable');
             const cap =

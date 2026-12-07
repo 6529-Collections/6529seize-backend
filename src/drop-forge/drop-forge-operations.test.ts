@@ -2,7 +2,11 @@ import { JsonRpcProvider } from 'ethers';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import * as wake from '@/drop-forge/drop-forge.wake';
-import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import {
+  encodeLaunchAction,
+  EthereumLaunchChain
+} from '@/drop-forge/drop-forge.chain';
+import { mapLaunch } from '@/drop-forge/drop-forge.service';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as evidence from '@/drop-forge/drop-forge.evidence';
 import {
@@ -146,5 +150,54 @@ it('routes a manual artist payment hash to native-transfer validation and keeps 
   expect(proof).toHaveBeenCalledWith(testConfig, 1, hash, 'PAY_ARTIST', {});
   expect(record.data.manual_transactions).toEqual([
     expect.objectContaining({ hash, action: 'PAY_ARTIST', state: 'PENDING' })
+  ]);
+});
+
+it('registers manual initialization under its own row and audits a repeated hash only once', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  const wallet = '0x' + '12'.repeat(20);
+  record.state = 'ARMED';
+  record.data.actions[0].state = 'PENDING';
+  jest.spyOn(EthereumLaunchChain.prototype, 'nonce').mockResolvedValue(0);
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: encodeLaunchAction(record.data, record.data.actions[0]),
+      receipt: null
+    });
+  jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_id, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  const lease = await coordinateManual(
+    1,
+    wallet,
+    'BEGIN',
+    undefined,
+    undefined,
+    undefined,
+    {}
+  );
+  await coordinateManual(
+    1,
+    wallet,
+    'SUBMIT',
+    lease ?? undefined,
+    hash,
+    undefined,
+    {}
+  );
+  await coordinateManual(1, wallet, 'SUBMIT', undefined, hash, undefined, {});
+  expect(record.state).toBe('ARMED');
+  expect(mapLaunch(record).actions[0].manual_transaction).toMatchObject({
+    hash,
+    state: 'SUBMITTED'
+  });
+  expect(mapLaunch(record).actions[1].manual_transaction).toBeUndefined();
+  expect(record.data.events.map(({ audit_only }) => audit_only)).toEqual([
+    true,
+    true
   ]);
 });
