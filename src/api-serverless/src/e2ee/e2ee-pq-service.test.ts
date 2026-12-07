@@ -1250,11 +1250,43 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       };
       const count =
         E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + E2EE_PQ_ROOT_GRANT_RESERVE;
+      // Listed devices: one per grant at most, plus the active ones. Under
+      // the registration limit (10 seen in 30 days) at most about 70 can be
+      // unexpired at once; 128 leaves room.
+      const device = {
+        device_key: word,
+        created_at: Number.MAX_SAFE_INTEGER,
+        revoked_at: Number.MAX_SAFE_INTEGER,
+        approval_public_key: word,
+        approval_key_signature: `0x${'f'.repeat(128)}`
+      };
+      const enrolment = {
+        id: word,
+        profile_id: 'p'.repeat(100),
+        wallet: `0x${'f'.repeat(40)}`,
+        key_type: 8,
+        root_key_hash: word,
+        control_key_hash: word,
+        previous_root_key_hash: word,
+        device_set: word,
+        nonce: word,
+        device_keys: Array.from({ length: 10 }, () => word),
+        issued_at: Number.MAX_SAFE_INTEGER,
+        wallet_signature: `0x${'f'.repeat(20000)}`,
+        verified_via: 'eip1271',
+        created_at: Number.MAX_SAFE_INTEGER,
+        reset_of: word
+      };
       const record = JSON.stringify({
-        grants: Array.from({ length: count }, () => grant)
+        profile_id: 'p'.repeat(100),
+        enrolment,
+        previous_enrolments: [],
+        grants: Array.from({ length: count }, () => grant),
+        devices: Array.from({ length: count + 128 }, () => device),
+        cutoff_at: Number.MAX_SAFE_INTEGER
       });
-      // Headroom for the enrolment and the device list under 6,291,456 bytes.
-      expect(Buffer.byteLength(record)).toBeLessThan(6_000_000);
+      // The whole record, under the API's 6,291,456-byte response limit.
+      expect(Buffer.byteLength(record)).toBeLessThan(6_291_456);
     });
 
     it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {
@@ -1434,6 +1466,37 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
   });
 
   describe('reads', () => {
+    it('lists only active devices and devices a grant names', async () => {
+      await enrolWithVectorChain([0]);
+      // Revoked and never granted, expired and never granted: left out.
+      db.devices.set(
+        DEVICE_2,
+        deviceRow(DEVICE_2, P, {
+          ...db.devices.get(DEVICE_2),
+          revoked_at: START - 1000
+        })
+      );
+      db.devices.set(
+        DEVICE_3,
+        deviceRow(DEVICE_3, P, {
+          expires_at_seconds: Math.floor((START - 1000) / 1000)
+        })
+      );
+      // Revoked but named by a grant: kept (its revocation time counts).
+      db.devices.set(
+        DEVICE_1,
+        deviceRow(DEVICE_1, P, {
+          ...db.devices.get(DEVICE_1),
+          revoked_at: START + 500
+        })
+      );
+      now = START + 1000;
+      const listed = (await pq.getProfilePq(P)).devices.map(
+        (device) => device.device_key
+      );
+      expect(listed).toEqual([DEVICE_1]);
+    });
+
     it('serves the profile record clients verify from', async () => {
       process.env.E2EE_PQ_CUTOFF = '2027-01-15T00:00:00Z';
       await enrolWithVectorChain();

@@ -602,12 +602,24 @@ export class E2eePqService {
     const grants = enrolment
       ? await this.db.getPqGrantsOfEnrolment(profileId, enrolment.id)
       : [];
+    // Only the devices the chain needs (contract v1.5 section 13): active
+    // ones (unrevoked and unexpired: pending approvals, announcements) and
+    // those a grant names (their revocation times decide which signatures
+    // count). A device no grant names is never approved, so leaving it out
+    // can make no client trust it, and the list stays bounded by the
+    // active-device limit plus the grant caps.
+    const atSeconds = nowSeconds(this.deps);
+    const granted = new Set(grants.map((grant) => grant.device_key));
+    const listed = devices.filter(
+      (device) =>
+        isActiveDevice(device, atSeconds) || granted.has(device.device_key)
+    );
     return {
       profile_id: profileId,
       enrolment: enrolment ? toApiE2eePqEnrolment(enrolment) : null,
       previous_enrolments: previous.map(toApiE2eePqPreviousEnrolment),
       grants: grants.map(toApiE2eePqGrant),
-      devices: devices.map(toApiE2eePqProfileDevice),
+      devices: listed.map(toApiE2eePqProfileDevice),
       cutoff_at: currentE2eePqCutoffMs()
     };
   }

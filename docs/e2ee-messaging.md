@@ -358,7 +358,10 @@ the E2EE salt and no chain id):
   record (about 5.7 MB at most) under the API's 6 MB response limit. A new
   device has no grants, so the recovery code approves one while the
   enrolment is under its total; a device at 16 grants can no longer be
-  renewed and registers a new device key instead.
+  renewed and registers a new device key instead. The profile record lists
+  only active devices (unrevoked and unexpired) and the devices a grant
+  names; a device no grant names is never approved, so leaving it out makes
+  no client trust it, and the record stays under the limit as a whole.
 
 Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
 the key set starts with the root key and the unbound control key, and grants
