@@ -213,6 +213,59 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
     expect(await count(A, 6_000)).toBe(0);
   });
 
+  it("lists a wallet's sent joins to one identity whose result the chain has yet to make final, with their signers", async () => {
+    const sent = (txId: string, result: Record<string, unknown>) => ({
+      ...join(txId),
+      status: 'SUBMITTED' as const,
+      result_json: JSON.stringify({ txId, ...result })
+    });
+    const tx = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+    await sqlExecutor.executeNativeQueriesInTransaction(async (conn) => {
+      // Listed: its outcome unknown, or accepted and in the pool or a
+      // block that isn't final.
+      await db.insert(sent(tx(1), { outcome: 'unknown' }), conn);
+      await db.insert(
+        sent(tx(2), { outcome: 'accepted', tx: { status: 'in_block' } }),
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(3), { outcome: 'accepted' }), created_at: 2_000 },
+        conn
+      );
+      // Not listed: final, failed, pending, the one asking, another
+      // wallet's, another identity's, or expired.
+      await db.insert(
+        sent(tx(4), { outcome: 'accepted', tx: { status: 'final' } }),
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(5), { outcome: 'refused' }), status: 'FAILED' },
+        conn
+      );
+      await db.insert(join(tx(6)), conn);
+      await db.insert(sent(tx(7), { outcome: 'unknown' }), conn);
+      await db.insert(
+        { ...sent(tx(8), { outcome: 'unknown' }), created_by: B },
+        conn
+      );
+      await db.insert(
+        {
+          ...sent(tx(9), { outcome: 'unknown' }),
+          principal: '0x' + 'ac'.repeat(32)
+        },
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(10), { outcome: 'unknown' }), expires_at: 2_500 },
+        conn
+      );
+    });
+    const listed = await db.sentNotFinal(A, join().principal!, tx(7), 3_000);
+    // Newest first.
+    expect(listed.map((it) => it.tx_id)).toEqual([tx(3), tx(1), tx(2)]);
+    expect(listed[0].signers).toEqual(join().signers);
+  });
+
   it("moves a status only while the result's checkedAt is the one given, as MySQL compares it", async () => {
     const result = (checkedAt?: number | null) =>
       JSON.stringify({

@@ -221,6 +221,33 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
+   * The joins this wallet created for the identity that were sent and that
+   * the chain hasn't made final yet, unexpired, other than `exceptTxId`:
+   * newest first, at most 50, each with its signers. Read from the
+   * primary, so a join just sent is seen at once.
+   */
+  async sentNotFinal(
+    createdBy: string,
+    principal: string,
+    exceptTxId: string,
+    now: number
+  ): Promise<PendingOperation[]> {
+    const rows = await this.db.execute<{ tx_id: string }>(
+      `select tx_id from ${CHAIN_PENDING_OPERATIONS_TABLE}
+       where created_by = :createdBy and principal = :principal
+         and tx_id <> :exceptTxId and status = 'SUBMITTED'
+         and expires_at > :now
+         and coalesce(json_unquote(json_extract(result_json, '$.tx.status')), '') <> 'final'
+       order by created_at desc, tx_id
+       limit 50`,
+      { createdBy, principal, exceptTxId, now },
+      { forcePool: DbPoolName.WRITE }
+    );
+    const ops = await Promise.all(rows.map((it) => this.find(it.tx_id)));
+    return ops.filter((it): it is PendingOperation => it !== null);
+  }
+
+  /**
    * Pending operations that still need this wallet's signature, newest
    * first, at most 50, in one query: each with its signers.
    */
