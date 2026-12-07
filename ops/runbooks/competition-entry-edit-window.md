@@ -18,9 +18,9 @@ change, so merge it to `1a-staging` (staging) or `main` (production) first.
 Before the production run, confirm that `SCHEMA_SYNC_DESTRUCTIVE_GUARD` is
 `block` in the production `prod/lambdas` secret, which `src/env.ts` loads into
 the function's environment. Do not start the production run until it is. If
-it is still `report` or unset, ask the owner: changing the setting is the
-owner's decision, and the Config / Env section of `pr-reports/2522.md`
-describes it.
+it is still `report` or unset, stop and get approval for the change first:
+changing the setting is a separate production configuration decision, and the
+Config / Env section of `pr-reports/2522.md` describes it.
 
 With `block`, a whole plan is refused when it drops a column, a table, a unique
 key or the primary key, renames a table, or has a statement the guard does not
