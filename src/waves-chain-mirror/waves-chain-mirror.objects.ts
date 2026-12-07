@@ -59,6 +59,7 @@ import {
   DESCRIPTION_DEFERRED,
   DESCRIPTION_REFUSED,
   EMPTY_DESCRIPTION,
+  isChainChangedImport,
   isChainOwnedWave,
   metadataChangesOf,
   parseWaveDocument,
@@ -1711,7 +1712,7 @@ export class WavesChainObjectsMirror {
     // unless a rebuild writes its row.
     const document =
       wave.origin === 'native' ||
-      wave.policyVersion > 1 ||
+      isChainChangedImport(wave) ||
       (!existing && this.store.mode === 'rebuild')
         ? await this.document(wave, input.documents)
         : ({ kind: 'none' } as const);
@@ -2530,10 +2531,10 @@ export class WavesChainObjectsMirror {
     const { counter, write } = input;
     const waveId = existing.id;
     // An imported wave takes its document only once the chain replaced its
-    // policy; one only closed keeps 6529.io's own fields.
+    // policy or its document; one only closed keeps 6529.io's own fields.
     const doc =
       document.kind === 'read' &&
-      (wave.origin === 'native' || wave.policyVersion > 1)
+      (wave.origin === 'native' || isChainChangedImport(wave))
         ? document.doc
         : null;
     if (document.kind === 'refused') counter.wait(document.reason);

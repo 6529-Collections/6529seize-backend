@@ -2589,6 +2589,58 @@ describe('WavesChainObjectsMirror: waves', () => {
     expect((await run()).report.waves.unchanged).toBe(1);
   });
 
+  it('copies a new document alone to an imported wave: its managers changed admin post deletion', async () => {
+    const { store, documents, run } = world();
+    store.waves.set(
+      LEGACY_WAVE,
+      aWaveRow(LEGACY_WAVE, {
+        name: 'Made on the chain',
+        picture: aWaveDoc().picture,
+        created_by: 'profile-1',
+        chat_replies_open: true,
+        admin_drop_deletion_enabled: false
+      })
+    );
+    store.drops.set(`description-of-${LEGACY_WAVE}`, {
+      authorId: 'profile-1',
+      parts: [{ content: 'What this wave is about', media: [] }]
+    });
+    store.metadata.set(
+      LEGACY_WAVE,
+      new Map([['wave_display.rules.custom', 'Be kind']])
+    );
+    // Before: the import's wave, version 1. 6529.io's row stays as it is.
+    store.chainWaves = [
+      aChainWaveRow(chainWord('0c'), {
+        origin: 'legacy',
+        legacyId: LEGACY_WAVE,
+        controller: P1
+      })
+    ];
+    expect((await run()).report.waves.mirrored).toBe(0);
+    expect(store.waveEdits).toEqual([]);
+    // A WAVE_POLICY_REPLACE with the same groups and a new document raises
+    // the version and leaves policyVersion at 1.
+    documents.put(CID2, aWaveDoc());
+    store.chainWaves = [
+      aChainWaveRow(chainWord('0c'), {
+        origin: 'legacy',
+        legacyId: LEGACY_WAVE,
+        version: 2,
+        controller: P1,
+        metadataCid: CID2
+      })
+    ];
+    const { report } = await run();
+    expect(report.waves.mirrored).toBe(1);
+    expect(store.waveEdits).toEqual([
+      expect.objectContaining({
+        waveId: LEGACY_WAVE,
+        patch: { admin_drop_deletion_enabled: true }
+      })
+    ]);
+  });
+
   it("needs a wave's post group only while its chat is on", async () => {
     const { store, run } = world();
     store.importedGroups.set(LEGACY_GROUP, IMPORTED_GROUP_ID);

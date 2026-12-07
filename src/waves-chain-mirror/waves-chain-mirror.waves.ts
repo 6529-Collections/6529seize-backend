@@ -49,6 +49,11 @@ export interface ChainWave {
   readonly origin: string;
   readonly status: string;
   readonly controller: string | null;
+  /**
+   * The wave's version: raised by every WAVE_POLICY_REPLACE at its scope
+   * (a new document alone raises it, not policyVersion) and by WAVE_CLOSE.
+   */
+  readonly version: number;
   readonly policyVersion: number;
   readonly metadataCid: string | null;
   readonly readGroupId: string | null;
@@ -79,6 +84,7 @@ export function chainWaveOf(row: ChainWaveRow): ChainWave {
     origin: row.origin,
     status: row.status,
     controller: chainIdOf(data.controller),
+    version: Number(data.version ?? 1) || 1,
     policyVersion: Number(data.policyVersion ?? 1) || 1,
     metadataCid: cid,
     readGroupId: chainIdOf(row.read_group_id),
@@ -97,14 +103,26 @@ export function waveIdOf(wave: Pick<ChainWave, 'waveId' | 'legacyId'>): string {
 
 /**
  * Whether the mirror writes this wave: one made on the chain, or an
- * imported one whose policy the chain replaced or that it closed.
+ * imported one the chain changed (its groups, or only its document, as a
+ * settings change by its managers does) or closed.
  */
 export function isChainOwnedWave(wave: ChainWave): boolean {
   return (
     wave.origin === 'native' ||
-    wave.policyVersion > 1 ||
+    isChainChangedImport(wave) ||
     wave.status === 'closed'
   );
+}
+
+/**
+ * Whether the chain replaced an imported wave's policy: its groups
+ * (policyVersion) or only its document (version, which a document change
+ * raises without policyVersion). Its document is then the chain's.
+ */
+export function isChainChangedImport(
+  wave: Pick<ChainWave, 'version' | 'policyVersion'>
+): boolean {
+  return wave.policyVersion > 1 || wave.version > 1;
 }
 
 /**

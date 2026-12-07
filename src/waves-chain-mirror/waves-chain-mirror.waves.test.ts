@@ -55,6 +55,8 @@ describe('waves chain mirror waves', () => {
     const imported = { ...wave, origin: 'legacy', legacyId: 'u-1' };
     expect(isChainOwnedWave(imported)).toBe(false);
     expect(isChainOwnedWave({ ...imported, policyVersion: 2 })).toBe(true);
+    // A new document alone raises the wave's version, not policyVersion.
+    expect(isChainOwnedWave({ ...imported, version: 2 })).toBe(true);
     expect(isChainOwnedWave({ ...imported, status: 'closed' })).toBe(true);
     expect(waveIdOf(imported)).toBe('u-1');
     expect(waveWrittenKey({ ...wave, readGroupId: G })).not.toBe(

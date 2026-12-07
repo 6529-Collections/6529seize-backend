@@ -248,8 +248,8 @@ export class WavesChainObjectsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * Waves made on the chain, and imported ones whose policy it replaced or
-   * that it closed; in a rebuild, every imported wave too.
+   * Waves made on the chain, and imported ones whose policy or document it
+   * replaced or that it closed; in a rebuild, every imported wave too.
    */
   async chainWavesToMirror(): Promise<ChainWaveRow[]> {
     return this.db.execute<ChainWaveRow>(
@@ -258,6 +258,8 @@ export class WavesChainObjectsDb extends LazyDbAccessCompatibleService {
          from ${CHAIN_WAVES_TABLE}
         where origin = 'native' or status = 'closed'
            or cast(json_unquote(json_extract(data, '$.policyVersion'))
+                   as unsigned) > 1
+           or cast(json_unquote(json_extract(data, '$.version'))
                    as unsigned) > 1
            or :rebuild
         order by wave_id`,
