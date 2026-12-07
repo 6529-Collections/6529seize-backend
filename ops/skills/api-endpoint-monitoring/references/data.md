@@ -100,7 +100,7 @@ the code can produce; labels on another branch or an older deploy can differ.
 - Whole-API alarms from the monitoring source stack:
   `seize-monitoring-<env>-seizeAPI-Errors` and `-Throttles` (Lambda errors and
   throttles of `seizeAPI`). They carry no route.
-- CloudWatch keeps alarm history (`describe-alarm-history`) for two weeks;
+- CloudWatch keeps alarm history (`describe-alarm-history`) for 30 days;
   older state changes are gone. An endpoint alarm's ALARM and the OK after it
   also go to the alarm email topic and, through the monitoring account, to
   Discord as `PLATFORM_ALARM` and `PLATFORM_RECOVERY`.

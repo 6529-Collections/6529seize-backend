@@ -4,9 +4,9 @@
 // It runs the AWS CLI, GitHub CLI and git with fixed argument lists and no
 // shell, so no value is word-split or globbed, and it refuses any operation
 // that is not in READ_ONLY. Option values must match VALUE_PATTERNS before
-// anything runs, so none can add an option or name a file; the one free-text
-// value, a Logs Insights query, reaches the AWS CLI in a file. Node.js only; no
-// dependencies.
+// anything runs, so none can add an option or name a file. The AWS CLI reads
+// the free-text Logs Insights query, metric queries and alarm names from
+// temporary files. Node.js only; no dependencies.
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -53,7 +53,7 @@ const READ_ONLY = new Set([
   'git rev-parse',
   // Writes only into temporary directories that the helper creates and
   // removes: `routes --rev` unpacks a git archive of src/ with tar, and
-  // `logs` writes the query for the AWS CLI to read.
+  // withAwsInputFile writes values for the AWS CLI to read.
   'tar -x -C'
 ]);
 // Every option value that reaches a command, an AWS request or a file path
@@ -150,10 +150,10 @@ function run(tool, args, { allowFailure = false, input, binary = false } = {}) {
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
   };
   try {
-    // Every value in args is a constant, command output, or an option value
-    // that validateOptions matched against VALUE_PATTERNS (none starts with
-    // "-"); the free-text query reaches the AWS CLI in a file, and no shell
-    // runs. Sonar's taint analysis does not see validateOptions.
+    // Every value in args is a constant, command output, a temporary file's
+    // URI, or an option value that validateOptions matched against
+    // VALUE_PATTERNS (none starts with "-"), and no shell runs. Sonar's taint
+    // analysis does not see validateOptions.
     return execFileSync(tool, args, spawnOptions); // NOSONAR(S8705)
   } catch (error) {
     if (allowFailure) return null;
@@ -213,6 +213,22 @@ function aws(context, service, operation, args) {
         3
       );
     throw new AwsError(`aws ${service} ${operation}`, stderr);
+  }
+}
+
+/**
+ * Runs `use` with the file:// URI of a temporary file that holds `text`, for
+ * AWS CLI values that are free text, come from AWS, or are too long for one
+ * argument. The file is private to the user and removed afterwards.
+ */
+function withAwsInputFile(text, use) {
+  const directory = mkdtempSync(path.join(tmpdir(), 'api-data-'));
+  try {
+    const file = path.join(directory, 'input');
+    writeFileSync(file, text, { mode: 0o600 });
+    return use(`file://${file}`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -353,14 +369,9 @@ function check(context) {
 // ------------------------------------------------------------------ logs
 
 async function logs(context, window, queryString) {
-  // The query is free text, so the AWS CLI reads it from a file the helper
-  // writes: it is never a command argument, nor in the process list.
-  const directory = mkdtempSync(path.join(tmpdir(), 'api-data-'));
-  let queryId;
-  try {
-    const file = path.join(directory, 'query.txt');
-    writeFileSync(file, queryString, { mode: 0o600 });
-    ({ queryId } = aws(context, 'logs', 'start-query', [
+  // The query is free text, so it is never a command argument.
+  const { queryId } = withAwsInputFile(queryString, (queryFile) =>
+    aws(context, 'logs', 'start-query', [
       '--log-group-name',
       LOG_GROUP,
       '--start-time',
@@ -370,11 +381,9 @@ async function logs(context, window, queryString) {
       '--end-time',
       String(Math.ceil(window.end / 1000) - 1),
       '--query-string',
-      `file://${file}`
-    ]));
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+      queryFile
+    ])
+  );
   return queryResults(context, queryId, Date.now() + 20 * 60e3);
 }
 
@@ -462,16 +471,22 @@ function metricValues(context, routes, stats, window, period) {
   );
   const values = new Map(routes.map((route) => [route, new Map()]));
   for (let offset = 0; offset < queries.length; offset += SEARCH_CAP) {
-    const page = aws(context, 'cloudwatch', 'get-metric-data', [
-      '--metric-data-queries',
+    // A page of 500 queries is about 130 KB of JSON, over Linux's 128 KiB
+    // limit for one argument, so it goes in a file.
+    const page = withAwsInputFile(
       JSON.stringify(queries.slice(offset, offset + SEARCH_CAP)),
-      '--start-time',
-      iso(window.start),
-      '--end-time',
-      iso(window.end),
-      '--scan-by',
-      'TimestampAscending'
-    ]);
+      (queriesFile) =>
+        aws(context, 'cloudwatch', 'get-metric-data', [
+          '--metric-data-queries',
+          queriesFile,
+          '--start-time',
+          iso(window.start),
+          '--end-time',
+          iso(window.end),
+          '--scan-by',
+          'TimestampAscending'
+        ])
+    );
     for (const message of page.Messages ?? [])
       note(`CloudWatch: ${message.Value}`);
     for (const result of page.MetricDataResults ?? []) {
@@ -659,17 +674,19 @@ function alarmsCommand(context, options, now) {
   const names = [...new Set(relevant.map(({ AlarmName }) => AlarmName))];
   const alarms = new Map();
   for (let offset = 0; offset < names.length; offset += 100) {
-    const { MetricAlarms = [], CompositeAlarms = [] } = aws(
-      context,
-      'cloudwatch',
-      'describe-alarms',
-      [
-        '--alarm-types',
-        'MetricAlarm',
-        'CompositeAlarm',
-        '--alarm-names',
-        ...names.slice(offset, offset + 100)
-      ]
+    // Alarm names come from AWS and could start with "-", so they go in a
+    // file rather than in arguments.
+    const input = JSON.stringify({
+      AlarmNames: names.slice(offset, offset + 100),
+      AlarmTypes: ['MetricAlarm', 'CompositeAlarm']
+    });
+    const { MetricAlarms = [], CompositeAlarms = [] } = withAwsInputFile(
+      input,
+      (inputFile) =>
+        aws(context, 'cloudwatch', 'describe-alarms', [
+          '--cli-input-json',
+          inputFile
+        ])
     );
     for (const alarm of [...MetricAlarms, ...CompositeAlarms])
       alarms.set(alarm.AlarmName, alarm);

@@ -2,11 +2,19 @@
 // (ops/skills/api-endpoint-monitoring/scripts/api-data.mjs) reads this
 // package's route scan and the generated API router. These tests fail when
 // either changes in a way the helper no longer reads, and pin the helper's
-// refusal of option values that could add a command option or name a file.
+// refusal of option values that could add a command option or name a file,
+// and how it hands values to the AWS CLI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FALLBACK_LABELS, scanApiRoutes } from './api-routes.mjs';
@@ -36,6 +44,126 @@ function routes(...args) {
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
+
+// A stand-in for the AWS CLI. It records each call's arguments and the
+// content of every file:// value, and answers just enough for the helper.
+const FAKE_AWS = String.raw`
+const { appendFileSync, readFileSync } = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const files = Object.fromEntries(
+  args
+    .filter((arg) => arg.startsWith('file://'))
+    .map((arg) => [arg, readFileSync(arg.slice('file://'.length), 'utf8')])
+);
+appendFileSync(
+  path.join(__dirname, 'calls.jsonl'),
+  JSON.stringify({ args, files }) + '\n'
+);
+const input = (option) => files[args[args.indexOf(option) + 1]];
+const route = (index) => 'GET /api/fixture/' + index + '/:id/with/a/long/route/template';
+const alarmNames = ['seize-monitoring-staging-api-fixture', '-starts-with-a-dash'];
+const answers = {
+  'sts get-caller-identity': () => ({ Account: '000000000000' }),
+  'cloudformation describe-stacks': () => 'seize-monitoring-staging-source',
+  'cloudwatch list-metrics': () => ({
+    Metrics: Array.from({ length: 700 }, (_, index) => ({
+      Dimensions: [
+        { Name: 'Environment', Value: 'staging' },
+        { Name: 'Route', Value: route(index) }
+      ]
+    }))
+  }),
+  'cloudwatch get-metric-data': () => ({ MetricDataResults: [] }),
+  'cloudwatch describe-alarm-history': () => ({
+    AlarmHistoryItems: alarmNames.map((AlarmName) => ({
+      AlarmName,
+      Timestamp: '2026-12-07T10:00:00.000Z',
+      HistoryData: JSON.stringify({
+        oldState: { stateValue: 'OK' },
+        newState: { stateValue: 'ALARM', stateReason: 'fixture' }
+      })
+    }))
+  }),
+  'cloudwatch describe-alarms': () => ({
+    MetricAlarms: JSON.parse(input('--cli-input-json')).AlarmNames.map(
+      (AlarmName) => ({
+        AlarmName,
+        Dimensions: [{ Name: 'Route', Value: route(0) }]
+      })
+    )
+  }),
+  'logs start-query': () => ({ queryId: 'fixture' }),
+  'logs get-query-results': () => ({
+    status: 'Complete',
+    results: [],
+    statistics: {}
+  })
+};
+process.stdout.write(JSON.stringify(answers[args.slice(0, 2).join(' ')]()));
+`;
+
+test('long, free-text and AWS-supplied values reach the AWS CLI in files', (t) => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'fake-aws-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(path.join(bin, 'aws'), `#!${process.execPath}\n${FAKE_AWS}`, {
+    mode: 0o755
+  });
+  const env = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`
+  };
+  const query =
+    'filter Route = "GET /api/waves/:id" | stats count(*) as requests';
+  const outputs = [
+    ['rank', '--since', '1h', '--stat', 'TM(10%:90%)'],
+    ['logs', '--since', '1h', '--query', query],
+    ['alarms', '--since', '1h', '--all']
+  ].map((args) => {
+    const result = spawnSync(
+      process.execPath,
+      [helper, ...args, '--env', 'staging', '--profile', 'fixture', '--json'],
+      { encoding: 'utf8', env }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  });
+  const calls = readFileSync(path.join(bin, 'calls.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const named = (operation) =>
+    calls.filter(({ args }) => args[1] === operation);
+  // Linux refuses a single argument over 128 KiB (E2BIG).
+  const longest = Math.max(
+    ...calls.flatMap(({ args }) => args.map((arg) => Buffer.byteLength(arg)))
+  );
+  assert.ok(longest < 1024, `an argument of ${longest} bytes`);
+  assert.deepEqual(
+    named('get-metric-data').map(
+      ({ files }) => JSON.parse(Object.values(files)[0]).length
+    ),
+    [500, 500, 400]
+  );
+  const [start] = named('start-query');
+  assert.deepEqual(Object.values(start.files), [query]);
+  assert.ok(!start.args.some((arg) => arg.includes('stats count')));
+  const [describe] = named('describe-alarms');
+  assert.ok(!describe.args.some((arg) => arg.startsWith('-starts')));
+  assert.deepEqual(
+    outputs[2].map(({ alarm, route }) => [alarm, route]),
+    [
+      [
+        'seize-monitoring-staging-api-fixture',
+        'GET /api/fixture/0/:id/with/a/long/route/template'
+      ],
+      [
+        '-starts-with-a-dash',
+        'GET /api/fixture/0/:id/with/a/long/route/template'
+      ]
+    ]
+  );
+});
 
 test('the helper lists the scanned routes and a handler module for each generated one', () => {
   const rows = routes();

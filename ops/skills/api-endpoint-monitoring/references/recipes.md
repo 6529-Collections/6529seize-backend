@@ -280,7 +280,7 @@ time	alarm	from	to	route	reason
 Without `--all` it keeps the API's alarms: endpoint alarms
 `seize-monitoring-<env>-api-*` (their route comes from the alarm's
 dimensions) and `seize-monitoring-<env>-seizeAPI-*` (`(whole API)`).
-CloudWatch keeps alarm history for two weeks. A route shows
+CloudWatch keeps alarm history for 30 days. A route shows
 `(alarm no longer exists)` when the alarm was deleted since.
 
 Validated on staging with the `seizeAPI-Errors` alarm's history. No endpoint
