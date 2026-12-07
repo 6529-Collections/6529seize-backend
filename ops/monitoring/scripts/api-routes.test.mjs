@@ -184,6 +184,7 @@ test('functions before a router are middleware, and routers passed to functions 
       import { requireAuth } from './auth';
       import registerSpecRoutes from './spec-routes';
       import { registerHealth } from './health';
+      import { wire } from './wiring';
       const app = express();
       const rootRouter = asyncRouter();
       const secure = asyncRouter();
@@ -200,6 +201,7 @@ test('functions before a router are middleware, and routers passed to functions 
       }, audited);
       registerSpecRoutes(rootRouter, 'spec');
       registerHealth(rootRouter);
+      wire(rootRouter);
       app.use('/', rootRouter);
       function handler() {}
     `,
@@ -221,6 +223,15 @@ test('functions before a router are middleware, and routers passed to functions 
       export const registerHealth = (router: {
         get(path: string, handler: () => void): unknown;
       }) => router.get('/health', () => undefined);
+    `,
+    // The helper mounts a router of its own on the router it is given.
+    'wiring.ts': `
+      import { asyncRouter } from './async.router';
+      const leaves = asyncRouter();
+      leaves.get('/leaf', () => undefined);
+      export function wire(router: { use(path: string, sub: unknown): unknown }) {
+        router.use('/wired', leaves);
+      }
     `
   });
 
@@ -233,7 +244,8 @@ test('functions before a router are middleware, and routers passed to functions 
     'GET /slow',
     'GET /spec.json',
     'GET /spec.txt',
-    'GET /spec.yaml'
+    'GET /spec.yaml',
+    'GET /wired/leaf'
   ]);
   assert.deepEqual(scan.unresolved, []);
   assert.deepEqual(scan.excluded, []);

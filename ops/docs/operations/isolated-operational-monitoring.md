@@ -183,7 +183,8 @@ to `main`.
    The source stack also owns the NFT refresh and API endpoint dashboards, the
    API endpoint saved Logs Insights queries and the alarms listed in
    `api-endpoint-alarms.json`, so the deploying identity (or the optional
-   CloudFormation role) needs `cloudwatch:PutDashboard`/`DeleteDashboards` and
+   CloudFormation role) needs `cloudwatch:PutDashboard`/`GetDashboard`/
+   `DeleteDashboards` and
    `logs:PutQueryDefinition`/`DescribeQueryDefinitions`/`DeleteQueryDefinition`
    besides its alarm permissions.
    The region is

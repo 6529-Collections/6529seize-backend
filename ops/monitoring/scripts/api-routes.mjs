@@ -297,6 +297,8 @@ class RouteScan {
     this.candidates = new Map(); // file -> names that may refer to routers
     this.mounts = new Map(); // router -> [{ parent, path, error, file, line }]
     this.following = new Set(); // functions being read for a router argument
+    this.mountArguments = new Set(); // router arguments of recorded use() calls
+    this.loose = []; // router references checked once every mount is known
     this.registrations = [];
     this.unresolved = [];
     this.excluded = [];
@@ -583,12 +585,7 @@ class RouteScan {
     }
     if (target === APP) return;
     if (ts.isExportAssignment(parent) || ts.isExportSpecifier(parent)) return;
-    if (this.isMountArgument(id) || this.follow(id, target)) return;
-    this.report(
-      this.unresolved,
-      id,
-      `router ${target.name} (${target.file}:${target.line}) is passed or assigned where the scan cannot follow it`
-    );
+    if (!this.follow(id, target)) this.loose.push({ id, target });
   }
 
   // f(router) where the scan can read f: what f registers on that parameter
@@ -623,29 +620,16 @@ class RouteScan {
     return true;
   }
 
-  isMountArgument(id) {
-    const call = id.parent;
-    if (!ts.isCallExpression(call) || !call.arguments.includes(id))
-      return false;
-    const callee = call.expression;
-    return (
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'use' &&
-      this.receiver(callee.expression) !== undefined
-    );
-  }
-
-  // The router or app a method call's receiver is, including chained calls.
-  receiver(expression) {
-    if (ts.isIdentifier(expression)) return this.valueOf(expression);
-    if (
-      ts.isCallExpression(expression) &&
-      ts.isPropertyAccessExpression(expression.expression) &&
-      (LABELLED_METHODS.has(expression.expression.name.text) ||
-        expression.expression.name.text === 'use')
-    )
-      return this.receiver(expression.expression.expression);
-    return undefined;
+  // A router passed or assigned anywhere else is reported, unless a use()
+  // call the scan recorded mounts it; that call may be in a followed function.
+  reportLoose() {
+    for (const { id, target } of this.loose)
+      if (!this.mountArguments.has(id))
+        this.report(
+          this.unresolved,
+          id,
+          `router ${target.name} (${target.file}:${target.line}) is passed or assigned where the scan cannot follow it`
+        );
   }
 
   methodCall(target, call, method) {
@@ -788,7 +772,8 @@ class RouteScan {
     const children = args.filter(({ router }) => router && router !== APP);
     if (!children.length) return;
     const { path: mountPath, error } = this.mountPath(args[0]);
-    for (const { router } of children) {
+    for (const { arg, router } of children) {
+      this.mountArguments.add(arg);
       const list = this.mounts.get(router) ?? [];
       list.push({ parent, path: mountPath, error, ...this.at(call) });
       this.mounts.set(router, list);
@@ -865,6 +850,7 @@ class RouteScan {
     for (const file of files) this.collectBindings(file);
     for (const file of files) this.collectCandidates(file);
     for (const file of files) this.collectReferences(file);
+    this.reportLoose();
     const routes = [];
     for (const registration of this.registrations) {
       const label = this.label(registration);
