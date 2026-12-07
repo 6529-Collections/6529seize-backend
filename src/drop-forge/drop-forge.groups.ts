@@ -92,7 +92,6 @@ export function reportActionSkip(
     false,
     { audit_only: isPhaseAction(action) }
   );
-  reportPhaseCompletion(record, action);
 }
 
 export function isPhaseAction(action: LaunchAction): boolean {
@@ -110,26 +109,41 @@ export function reportPhaseCompletion(
     (action) => isPhaseAction(action) && action.phase === phase
   );
   const setup = actions.find((action) => action.kind !== 'AIRDROP');
-  const verified = actions.filter(
-    (action) => action.state === 'CONFIRMED' || action.credited_tokens
-  );
-  if (incomplete ? !verified.length : !phaseVerified(setup, actions)) return;
-  const summaryKey = incomplete ? 'phase_incomplete_summary' : 'phase_summary';
-  if (record.data.events.some((event) => event[summaryKey] === phase)) return;
+  const events = record.data.events;
+  if (events.some((event) => event.phase_summary === phase)) return;
 
-  const lines = phaseSummaryLines(
-    record,
-    setup,
-    incomplete ? verified : actions,
-    incomplete
-  );
-  const heading = incomplete ? 'verified work so far' : 'setup complete';
-  addLaunchEvent(
-    record,
-    `${incomplete ? 'ℹ️' : '✅'} **${record.data.phases[phase].name} ${heading}**\n${lines.join('\n')}`,
-    false,
-    { formatted: true, [summaryKey]: phase }
-  );
+  const complete = phaseVerified(setup, actions);
+  if (
+    !complete &&
+    !incomplete &&
+    !actions.some((action) => action.window_reported) &&
+    !events.some((event) => event.phase_incomplete_summary === phase)
+  )
+    return;
+
+  const reportedActions = complete
+    ? actions
+    : actions.filter(
+        (action) => action.state === 'CONFIRMED' || action.credited_tokens
+      );
+  if (!reportedActions.length) return;
+  const lines = phaseSummaryLines(record, setup, reportedActions, !complete);
+  const heading = complete ? 'setup complete' : 'verified work so far';
+  const content = `${complete ? '✅' : 'ℹ️'} **${record.data.phases[phase].name} ${heading}**\n${lines.join('\n')}`;
+  // Later receipts can add verified transfers to a phase that remains incomplete.
+  if (
+    events.some(
+      (event) =>
+        event.phase_incomplete_summary === phase && event.content === content
+    )
+  )
+    return;
+
+  const summaryKey = complete ? 'phase_summary' : 'phase_incomplete_summary';
+  addLaunchEvent(record, content, false, {
+    formatted: true,
+    [summaryKey]: phase
+  });
 }
 
 function phaseSummaryLines(

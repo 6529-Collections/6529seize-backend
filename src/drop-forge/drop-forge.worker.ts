@@ -634,6 +634,7 @@ export class DropForgeWorker {
       if (action.kind === 'METADATA')
         record.data.metadata = action.target_metadata!;
       reportActionSkip(record, action);
+      reportPhaseCompletion(record, action);
       return true;
     }
     return false;

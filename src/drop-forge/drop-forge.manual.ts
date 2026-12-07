@@ -10,7 +10,11 @@ import {
   LaunchAction,
   clearAirdropCap
 } from '@/drop-forge/drop-forge.types';
-import { reportActionSkip } from '@/drop-forge/drop-forge.groups';
+import {
+  isPhaseAction,
+  reportActionSkip,
+  reportPhaseCompletion
+} from '@/drop-forge/drop-forge.groups';
 import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import {
@@ -161,7 +165,7 @@ function creditAction(
   allocations: Map<string, number>,
   proof: ManualProof,
   receipt: ChainReceipt
-): void {
+): boolean {
   const creditedBefore = action.credited_tokens ?? 0;
   const remaining = (action.remaining_recipients ?? action.recipients)
     .map((row) => {
@@ -174,10 +178,9 @@ function creditAction(
     })
     .filter((row) => row.amount > 0);
   action.remaining_recipients = remaining;
-  if ((action.credited_tokens ?? 0) > creditedBefore)
-    action.manual_hashes = [...(action.manual_hashes ?? []), proof.hash];
-  if (remaining.length || (action.credited_tokens ?? 0) <= creditedBefore)
-    return;
+  if ((action.credited_tokens ?? 0) <= creditedBefore) return false;
+  action.manual_hashes = [...(action.manual_hashes ?? []), proof.hash];
+  if (remaining.length) return true;
   if (action.recovery?.outcome) {
     action.recovery_history = [
       ...(action.recovery_history ?? []),
@@ -193,6 +196,7 @@ function creditAction(
   action.block_hash = receipt.blockHash;
   action.observed = true;
   reportActionSkip(record, action);
+  return true;
 }
 
 function creditPlannedAirdrops(
@@ -216,12 +220,19 @@ function creditPlannedAirdrops(
     )
   );
   assertAvailableAllocations(selected, allocations);
-  for (const action of selected)
-    creditAction(record, action, allocations, proof, receipt);
+  const creditedPhases = new Map<number, LaunchAction>();
+  for (const action of selected) {
+    if (
+      creditAction(record, action, allocations, proof, receipt) &&
+      isPhaseAction(action)
+    )
+      creditedPhases.set(action.phase, action);
+  }
   if (Array.from(allocations.values()).some((it) => it !== 0))
     throw new LaunchSafetyError(
       'Manual airdrop exceeds remaining planned allocations; review before resuming'
     );
+  creditedPhases.forEach((action) => reportPhaseCompletion(record, action));
 }
 
 function applyManualTransaction(

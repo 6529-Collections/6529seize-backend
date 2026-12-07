@@ -1,5 +1,6 @@
 import { claimAbi, LaunchChain } from '@/drop-forge/drop-forge.chain';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
+import { reportPhaseCompletion } from '@/drop-forge/drop-forge.groups';
 import { mapLaunch } from '@/drop-forge/drop-forge.service';
 import {
   testConfig,
@@ -51,6 +52,23 @@ it('credits only the sent portion and retains the remaining allocation across du
   await reconcileManual(record, chain, testConfig);
   expect(chain.inspectTransaction).toHaveBeenCalledTimes(1);
   expect(record.data.actions[1].credited_tokens).toBe(1);
+});
+it('reports a new partial manual airdrop after an incomplete phase summary', async () => {
+  const { record, chain } = setup();
+  const [initialize, airdrop] = record.data.actions;
+  initialize.state = 'CONFIRMED';
+  reportPhaseCompletion(record, airdrop, true);
+  await reconcileManual(record, chain, testConfig);
+  await reconcileManual(record, chain, testConfig);
+
+  const summaries = record.data.events.filter(
+    (event) => !event.audit_only && event.phase_incomplete_summary === 0
+  );
+  expect(summaries).toHaveLength(2);
+  expect(summaries[1].content).toContain(
+    '[Phase 0 Subscription Airdrops](https://sepolia.etherscan.io/tx/manual-hash) · 1 card'
+  );
+  expect(airdrop.state).toBe('PENDING');
 });
 it('completes a fully credited batch with its canonical transaction evidence', async () => {
   const { record, chain } = setup(1);

@@ -84,8 +84,9 @@ it('posts a single named summary with actual cards after all Phase 0 work settle
     action.credited_tokens = [0, 20, 59, 73][index];
     action.remaining_recipients = [];
     reportActionSkip(claim, action);
+    reportPhaseCompletion(claim, action);
   });
-  reportActionSkip(claim, subscription);
+  reportPhaseCompletion(claim, subscription);
   jest.mocked(createOrUpdateDrop.execute).mockResolvedValue({
     drop_id: 'summary',
     dm_unread_recipient_ids: [],
@@ -117,6 +118,12 @@ it('links only verified transfers in an incomplete phase summary', () => {
     credited_tokens: 3
   });
   reportPhaseCompletion(claim, airdrop, true);
+  reportPhaseCompletion(claim, airdrop);
+  expect(
+    claim.data.events.filter(
+      (event) => event.phase_incomplete_summary === airdrop.phase
+    )
+  ).toHaveLength(1);
   const report = claim.data.events.find(
     (event) => event.phase_incomplete_summary === airdrop.phase
   )?.content;
