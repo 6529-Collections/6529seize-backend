@@ -135,6 +135,31 @@ describe('waves chain mirror waves', () => {
     });
   });
 
+  it('reads slow mode only as a whole number of milliseconds or none', () => {
+    const withSlowMode = (value: unknown) =>
+      parseWaveDocument(
+        bytes(
+          aWaveDoc({
+            chat: { ...aWaveDoc().chat, slow_mode_cooldown_ms: value }
+          })
+        )
+      );
+    for (const value of ['5000', 1500.5, '86400000', [86_400_000]]) {
+      expect(withSlowMode(value)).toEqual({
+        ok: false,
+        reason: 'wave_document_invalid'
+      });
+    }
+    const read = (value: unknown) => {
+      const result = withSlowMode(value);
+      if (!result.ok) throw new Error(result.reason);
+      return result.doc.chat.slowModeCooldownMs;
+    };
+    expect(read(5000)).toBe(5000);
+    expect(read(null)).toBeNull();
+    expect(read(undefined)).toBeNull();
+  });
+
   it("checks a document with 6529.io's create-wave schema", () => {
     const checked = checkedWaveRequest({
       doc: docOf(),
