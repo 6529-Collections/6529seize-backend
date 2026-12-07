@@ -236,3 +236,14 @@ managed-policies-per-role quota is 20). Install it through the administrative
 identity after Access Analyzer validation and positive/negative simulation. The
 existing managed policies, trust policy and runtime role remain unchanged.
 Deploy through the ordinary GitHub workflow afterward.
+
+## Claims media recovery alarm
+
+`BackendProductionDeployment10.json` includes the exact
+`claimsMediaArweaveUploader-prod-claimsMediaArweaveUploader-Failures` alarm ARN.
+This permits the production claims worker stack to create, tag, update and remove
+its Lambda Errors alarm. The existing regional condition and alarm-management
+actions are retained; runtime permissions and other resource scopes are unchanged.
+Refresh the customer-managed policy through the administrative identity after
+Access Analyzer validation and allow/deny simulation, then deploy the worker
+through the ordinary GitHub workflow.
