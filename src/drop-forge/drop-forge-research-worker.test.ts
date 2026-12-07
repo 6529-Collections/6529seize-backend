@@ -10,7 +10,6 @@ import {
 import {
   LaunchRecord,
   LaunchSafetyError,
-  LaunchWalletBlockError,
   SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
 import {
@@ -152,28 +151,47 @@ function setup(total = 287) {
   };
 }
 beforeEach(() => jest.clearAllMocks());
-it('reports the first out-of-window wallet failure after retry exhaustion', async () => {
+it('reports a closed execution window after wallet retries are exhausted', async () => {
   const { worker, research, record, chain, advance, start } = setup();
   const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
   start();
   advance(cutoff - research.due);
-  research.late_delivery = true;
   record.data.wallet_blocks = {
     'post-mint': {
       reason: 'INSUFFICIENT_ETH',
       attempts: 2,
-      retry_at: cutoff,
+      retry_at: null,
       exhaustion_reported: true
     }
   };
-  chain.prepare.mockRejectedValue(
-    new LaunchWalletBlockError('INSUFFICIENT_ETH')
-  );
   await worker.tick();
+  expect(chain.prepare).not.toHaveBeenCalled();
   expect(research.window_reported).toBe(true);
   expect(record.data.events.filter((event) => event.error)).toMatchObject([
-    { audit_only: false, next_wallet_retry: null }
+    {
+      content: expect.stringContaining('Safe execution window closed'),
+      audit_only: undefined
+    }
   ]);
+});
+
+it('reports verified phase work when an unsigned airdrop reservation expires', async () => {
+  const { worker, record, pending, chain, signer } = setup();
+  const airdrop = record.data.actions.find(
+    (action) => action.kind === 'AIRDROP' && action.phase === 0
+  )!;
+  airdrop.state = 'RESERVED';
+  pending.launch_id = record.id;
+  pending.action_id = airdrop.id;
+  chain.now.mockResolvedValue(airdrop.deadline - SUBMISSION_CUTOFF_SECONDS);
+  await worker.tick();
+  expect(signer.sign).not.toHaveBeenCalled();
+  expect(airdrop.state).toBe('PENDING');
+  expect(record.data.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ phase_incomplete_summary: 0 })
+    ])
+  );
 });
 
 it('waits for Research instead of finishing at the Public update, then signs one eighteen-token intent and mirrors completion', async () => {

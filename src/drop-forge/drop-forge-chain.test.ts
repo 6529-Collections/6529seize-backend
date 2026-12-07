@@ -220,6 +220,22 @@ describe('Drop Forge transaction boundary', () => {
     provider.call.mockRejectedValueOnce(revert);
     await expect(chain.completed(data, data.actions[0])).rejects.toBe(revert);
   });
+  it.each([
+    { response: { statusCode: 401 } },
+    { info: { responseStatus: '403 Forbidden' } }
+  ])(
+    'preserves a denied confirmed-configuration request: %j',
+    async (details) => {
+      const { chain, provider } = setup();
+      const data = testLaunchData();
+      const denied = Object.assign(new Error('Provider rejected credentials'), {
+        code: 'SERVER_ERROR',
+        ...details
+      });
+      provider.call.mockRejectedValueOnce(denied);
+      await expect(chain.completed(data, data.actions[0])).rejects.toBe(denied);
+    }
+  );
   it('rejects a receipt from a block removed by a reorg', async () => {
     const { chain, provider } = setup();
     const confirmations = jest.fn().mockResolvedValue(12);

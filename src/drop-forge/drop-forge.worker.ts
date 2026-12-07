@@ -343,6 +343,7 @@ export class DropForgeWorker {
           }
         );
         action.window_reported = true;
+        reportPhaseCompletion(record, action, true);
       }
       action.state = 'PENDING';
       clearAirdropCap(action);
@@ -467,7 +468,11 @@ export class DropForgeWorker {
     const attempt = new LaunchAttempt('check_existing_configuration');
     let prepared = action;
     try {
-      if ((await this.observe(record, action)) || waitingForWallet) return null;
+      if (await this.observe(record, action)) return null;
+      if (waitingForWallet) {
+        this.expireAction(record, action, now, attempt);
+        return null;
+      }
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -634,32 +639,42 @@ export class DropForgeWorker {
     return false;
   }
 
+  private expireAction(
+    record: LaunchRecord,
+    action: LaunchAction,
+    now: number,
+    attempt: LaunchAttempt
+  ): boolean {
+    if (
+      now < action.deadline - SUBMISSION_CUTOFF_SECONDS ||
+      action.late_delivery
+    )
+      return false;
+    if (!action.window_reported) {
+      attempt.enter('check_execution_window');
+      reportActionFailure(
+        record,
+        action,
+        now,
+        'Safe execution window closed; outstanding work requires operator reconciliation',
+        undefined,
+        undefined,
+        { attempt }
+      );
+      action.window_reported = true;
+      reportPhaseCompletion(record, action, true);
+    }
+    return true;
+  }
+
   private deferAction(
     record: LaunchRecord,
     action: LaunchAction,
     now: number,
     attempt: LaunchAttempt
   ): boolean {
+    if (this.expireAction(record, action, now, attempt)) return true;
     attempt.enter('check_execution_window');
-    if (
-      now >= action.deadline - SUBMISSION_CUTOFF_SECONDS &&
-      !action.late_delivery
-    ) {
-      if (!action.window_reported) {
-        reportActionFailure(
-          record,
-          action,
-          now,
-          'Safe execution window closed; outstanding work requires operator reconciliation',
-          undefined,
-          undefined,
-          { attempt }
-        );
-        action.window_reported = true;
-        reportPhaseCompletion(record, action, true);
-      }
-      return true;
-    }
     if (['FAILED', 'CANCELLED'].includes(action.state)) {
       if (!action.attempt_error)
         reportActionFailure(

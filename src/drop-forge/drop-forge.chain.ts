@@ -59,6 +59,17 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
   }
 }
 
+function isProviderAccessDenied(error: unknown): boolean {
+  if (!isError(error, 'SERVER_ERROR')) return false;
+  const status: unknown =
+    error.response?.statusCode ?? error.info?.responseStatus;
+  return (
+    status === 401 ||
+    status === 403 ||
+    (typeof status === 'string' && /^(401|403)(?:\s|$)/.test(status))
+  );
+}
+
 const params =
   '(uint32 totalMax,uint32 walletMax,uint48 startDate,uint48 endDate,uint8 storageProtocol,bytes32 merkleRoot,string location,uint256 cost,address paymentReceiver,address erc20,address signingAddress)';
 export const claimAbi = new Interface([
@@ -984,6 +995,7 @@ export class EthereumLaunchChain implements LaunchChain {
         Math.max(0, head - this.config.confirmations + 1)
       );
     } catch (error) {
+      if (isProviderAccessDenied(error)) throw error;
       const retryable = isError(error, 'CALL_EXCEPTION')
         ? isTransientRpcInternalError(error)
         : isRetryableProviderError(error);
