@@ -20,7 +20,9 @@ before starting the next.
    `[SCHEMA_SYNC_DESTRUCTIVE_PLAN]` warning. If the plan lists anything else,
    stop and investigate before the next step. A rerun plans no statements.
 2. `pushNotificationsHandler`.
-3. The website, with 6529seize-frontend #5162.
+3. The website, with 6529seize-frontend #5162. Unlike the usual backend-first
+   order, it is safe before the api: it only displays a reason
+   (`AUTHOR_EDITED`) that the api starts writing with #2706.
 4. `api`.
 
 Steps 2 to 4 pass their deployment's build, artifact, version and health
