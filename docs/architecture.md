@@ -68,8 +68,7 @@ a withdrawn membership tombstone so historical author activity stays private.
 
 The existing API, push notifications, Help Bot reply worker and media sanitizer
 share the identity presentation policy, including nested quote/reply and
-WebSocket fallback payloads. Newsletter source queries omit unrevealed entries
-before exposing their author attribution to the publishing pipeline. New drop
+WebSocket fallback payloads. New drop
 uploads use random public object paths and keep ownership in existing private
 upload records. Legacy owner-bearing upload paths remain compatible for public
 submissions; anonymous entries require a fresh upload instead. Privacy decisions read the writer database to
@@ -381,6 +380,10 @@ The legacy wallet TDH listing `GET /api/tdh/gradients` is retired.
 `GET /api/nfts/gradients` serves the collection and token detail pages with
 per-token TDH and supports sorting by TDH. Deploy `api` to roll out the removal.
 
+The legacy standalone wallet lookup `GET /api/tdh/wallet/{wallet}` is retired.
+`GET /api/tdh/consolidation/{identity}` serves TDH details for both standalone
+wallets and consolidated groups.
+
 Authenticated `POST /collect/tdh-daily-plans` solves a desired acquisition base
 TDH/day rate or an ETH purchase budget against the same signed listing capture.
 It uses integer rates and costs, exact available quantity steps and fees, with
@@ -669,21 +672,6 @@ flowchart TD
 
 ### Scheduled Lambdas (EventBridge)
 
-`newsletterLoop` is production-only and runs directly from EventBridge at 00:00 UTC.
-It reads the previous UTC day of anonymous public wave activity from MySQL,
-including public reply/quote context, Main Stage winners, and indexed Meme and Meme Lab mints.
-Bedrock (`global.openai.gpt-6-astra` by default) composes a short newsletter;
-the configured wallet signs into the existing API to publish one formatted drop.
-Shared `prod/lambdas` secrets configure the destination, wallet, and signing key;
-any missing value makes the run a successful no-op. Scheduled retries recognize
-publication metadata on the primary DB, while manual `{}` invocations always
-produce a fresh rolling-24-hour edition. Reserved concurrency is one. Deploy only
-`newsletterLoop`, then refresh production operational monitoring to add its
-allowlist, log subscription, and platform alarms; there is no schema, API, or
-frontend dependency. Code passes
-through `1a-staging` without deploying this service there. See
-[public-wave newsletter operations](public-wave-newsletter.md).
-
 | Lambda                                   | Purpose                                                                                                                                                             |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `nftsLoop`                               | Discover, refresh, and audit NFTs.                                                                                                                                  |
@@ -723,7 +711,11 @@ through `1a-staging` without deploying this service there. See
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
-error alarms. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
+error alarms. The mint write queues alerts for unverified pricing. The
+transaction loop retries pending wave posts independently of the scan
+checkpoint. Each priority wave post, its notifications, and the delivery marks
+for its transaction hashes commit together, so live and finalized scans can
+share deduplication receipts. See the [transactions ingestion runbook](transactions-loop-ingestion-runbook.md)
 for alert triage and recovery.
 
 `ethPriceLoop` uses public Coinbase Exchange ticker/candle endpoints and repairs
@@ -995,7 +987,7 @@ the re-keying (as many wallets as the time left allows, at 50 ms each, and
 half the last batch when that one didn't finish, the marks counting the last
 batch only; a failure there is logged,
 and a mirror error stays the run's), then the
-profile site followers (once a first full sync has ended). A gateway node
+profile site followers (once a full sync has ended, and while none runs). A gateway node
 that says it isn't ready is logged and still read (its finalized state); a
 feed page of another chain ends the run without moving on. Another network id
 than the mirror's is a misconfiguration in production: the run stops with an
@@ -1007,11 +999,20 @@ The mirror keeps `profiles`, `identities`, `address_consolidation_keys`,
 `consolidations` (confirmed pairs), `delegations`, REP and CIC `ratings`,
 `cic_statements` and the `rep`/`cic`/`level_raw` aggregates equal to the
 chain, so the SQL readers keep working. It follows the gateway's change feed;
-a full sync (the first time, every six hours, and when the feed no longer
-holds its height) walks every identity, delegation and pair over several runs,
-and the feed goes first in each of those runs with its share of the time, so
-a full sync never holds the site's changes back (it never moves the feed's
-place back either). Delegations are walked one use case at a time, only the
+a full sync (the first time, after a relaunch, when more than 10,000 keys wait
+to be retried or the feed no longer holds its height, and when a person sets
+`last_full_sync_at` to NULL in `identity_chain_mirror_state`, row `identity`;
+never on a timer, so a restart or a deploy doesn't start one) walks every
+identity, delegation and pair over several runs, and the feed goes first in
+each of those runs with its share of the time, so a full sync never holds the
+site's changes back (it never moves the feed's place back either). Every full
+sync clears `last_full_sync_at` while it runs, as the first one does, so the
+profile site followers and the levels off the chain wait for it to end; a full
+sync under way while `last_full_sync_at` is set (one an earlier version
+started: its six-hourly timer, the retry overflow or a lost feed height)
+stops at the next run, and the feed goes on from its place. A NULL
+`last_full_sync_at` is set again only by the end of a full sync, so a run
+already going doesn't undo a person's NULL. Delegations are walked one use case at a time, only the
 use cases the chain's records take (1 to 17, 997, 998), the wallets of each in
 order, with the use case and the last wallet written saved (a new full sync
 starts from the first); rows of other use cases go at the end. Every chain
@@ -1030,7 +1031,8 @@ ids an identity waiting to be retried could have are left out. A feed page
 writes the identities, rating targets and wallets it touches (a rating touches
 its target, not its rater, and a rater's own records touch nothing; a
 delegation of use case 997 touches its holder identity too, whose `primary`
-it sets; a 997 record that only expires is caught by the next full sync)
+it sets; a 997 record that only expires, with no new record, shows at the
+identity's next change or the next full sync)
 until the run's deadline, for at most 2,000 keys and while its pin is under
 eight minutes old; the keys it doesn't reach go to the retry list, and its
 place moves on. Each key's reads are its own: one that fails is tried again
@@ -1118,18 +1120,19 @@ too, without reading the import's document list as the profile site
 follower does, and gets the SAFETY checks only. While the gateway gives
 no done height (or one that isn't a whole number), no profile document is
 applied: the profile columns and statements stay as they are, and the run
-logs an error and notes it once in `docProblems`. A document held back is
-applied by the identity's next change on the feed or by the next full
-sync, every six hours; a full sync that runs while documents are held
-back still counts as one, so that can take about twelve hours. 6529.io's
-API keeps its stored values as they are; the import's documents are those
+logs an error and notes it once in `docProblems`. A document held back, or
+one not in the gateway's store, is applied by the identity's next change on
+the feed or by the next full sync a person starts; a document whose read
+fails keeps its identity on the retry list, so a later run applies it.
+6529.io's API keeps its stored values as they are; the import's documents are those
 values, so only what SAFETY refuses is left out of them. A document a
 person writes after the import gets the statements' FORMAT checks whole,
 statements they didn't change included, so until values unchanged from
 the import's own document are exempt (#2669), the profile pages the API
 serves may hide an imported profile's legacy statements that fail them. Nothing is lost on the
 chain: the site writes each new document from the current one, every
-field kept, and the first full sync after that change restores them. The
+field kept, and a full sync a person starts after that change restores
+them. The
 media host comes from `FILE_SERVER_URL`, which the API and the delegations
 loop read from the same secret; the rebuild check's steps don't get it
 (the prod CDN), and the import's heights and each Profile record are chain
@@ -1430,7 +1433,10 @@ failure goes through as before. A login context with a profile is kept in
 memory for a minute on the instance, so a login answered from the mirror's
 tables can be reused for that minute without the header. Each fallback or
 503 logs a WARN, at most one a minute per instance for each lookup kind and
-outcome, with the count since the last.
+outcome, with the count since the last. A profile document a lookup reads
+gets the mirror's SAFETY checks of the avatar and banners (one refused is
+answered as none); its statements, which a lookup doesn't give, aren't read
+or checked.
 The mirror's state row is read only with the flag on or on the fallback
 path, at most once per head time (`CHAIN_GATEWAY_HEAD_TTL_MS`) on each
 instance. With the flag off, the lookups make no gateway call and no
@@ -2019,6 +2025,10 @@ Public-wave frames reach an anonymous socket only for the wave it subscribed to 
 
 Outbound WebSocket delivery uses one policy in `src/ws-delivery/`, shared by the API, background senders and the worker-specific NFT-link notifier. Final 429s retain a hashed connection identifier and bounded SDK metadata in warnings and low-cardinality EMF metrics; they do not emit per-send operational errors. Shared Redis cooldowns use exponential backoff with jitter and a short endpoint pause for broad throttling. Normal healthy sends remain concurrent. Atomic leases apply only to recovery probes. Each connection has one content-free pending refresh marker; user content and credentials are never queued. A revision prevents an in-flight recovery from acknowledging newer missed updates.
 
+Senders call the API Gateway `@connections` management API at `API_GATEWAY_WS_ENDPOINT`, the WebSocket stage's execute-api URL (`https://<api-id>.execute-api.<region>.amazonaws.com/<stage>`). Clients connect to the public `ws.` hostname, which CloudFront fronts for hybrid post-quantum TLS. CloudFront forwards the origin's Host header, so a SigV4 request signed for the public hostname would fail. The `execute-api:ManageConnections` grants name the API ID and stage, not a hostname. `deploy.yml` sets the variable per environment, but Lambdas that load the regional `prod/lambdas` secret (the API with `API_LOAD_SECRETS=true`, and loops through `doInDbContext`) use the secret's `API_GATEWAY_WS_ENDPOINT` instead, so change both together. Retry state is keyed by this value, so changing it starts a new retry scope; the old one expires on its normal TTL.
+
+Because the execute-api endpoint stays enabled, a client could open a socket there and skip the distribution's web ACL (sanctions blocks) and its post-quantum TLS. The distribution adds `X-6529-Origin-Verify` to its origin requests, from one version of the Secrets Manager secret `ws-origin-verify` in the API's region. Before authentication, `$connect` compares SHA-256 digests of that header with the `header` and `also_accept` values of the secret's current version (`src/api-serverless/src/ws/ws-origin-verification.ts`). The secret's `mode` is `off`, `report` (count and log, allow) or `enforce` (answer 403 with no database read, so no connection row and no `$disconnect`). No secret means off. Each container caches the policy for five minutes and rereads it in the background once it holds one; a failed read keeps the last policy, and a container that never read one allows handshakes and logs an error. A deleted secret is unreadable through its recovery window, so rollback is a `mode` change, not a deletion. `seizeAPI` reads the secret with its existing Secrets Manager grant. Each checked handshake adds one `OriginChecks` count to `6529/WebSocketConnections` by `Environment`, `Mode`, `Outcome` and `Path`; no header value is logged. The `@connections` calls never reach `$connect`.
+
 The scheduled `webSocketDeliveryLoop` drains due markers every minute, rechecks stored JWT expiry, and sends `RESYNC_REQUIRED`. It never replays competition outbox events, notifications or winner effects. Updated clients invalidate active HTTP queries after a staggered delay, including after reconnect and app/tab resume. Only an isolated persistently blocked listener that advertised `recovery_capability=resync_v1` may be closed, after observing healthy peers; confirmed transport closure precedes subscription deletion. Widespread failures inhibit that close policy. Existing 410 cleanup and error reporting for non-429 provider failures remain intact. Authentication and notification-identity acknowledgements have priority; legacy failures return an explicit failed outcome and never enqueue a substitute refresh marker.
 
 The scheduled worker uses a dedicated Redis Cluster client against the existing ElastiCache Serverless primary. The client follows slot redirects for recovery queue reads, health snapshots, and send bookkeeping. The worker and the API use the same Redis keys and Lua scripts, so deploy or roll back `webSocketDeliveryLoop` independently while the API continues writing recovery state. Local runs use the shared standalone client unless `WS_DELIVERY_REDIS_CLUSTER=true` is configured.
@@ -2030,6 +2040,17 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 ## API Boundary
 
 The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
+
+The profile Brain tab uses `GET /api/drops` to page through an author's public
+drops and replies. Drop details, boosters, boosted drops and curated profile
+wave drops are read through `GET /api/v2/drops/{id}`,
+`GET /api/v2/drops/{id}/boosts`, `GET /api/v2/boosted-drops` and
+`GET /api/v2/curated-profile-wave-drops`. Drop edits and boost actions continue
+to use the unversioned write operations.
+
+`GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
+callers can list waves with `GET /api/waves` and read wave details with
+`GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
 
 The approved Phase 0 compatibility exception retires
 `GET /api/groups_im_eligible_for`. Wave and competition access evaluates group
@@ -2047,6 +2068,10 @@ Profile REP category details use the paginated
 `GET /api/profiles/{identity}/rep/categories/{category}/contributors`.
 The existing profile NIC-by-rater, Collected, and received REP routes keep
 their manual wiring and are documented in OpenAPI.
+
+`GET /api/ratings/snapshots` is retired. The `overRatesRevocationLoop` publishes
+ratings snapshots to Arweave when enabled. Deploy `api` to roll out the route
+removal.
 
 NextGen minting uses `GET /api/nextgen/allowlist_phases/:collection_id` for
 collection phases and `GET /api/nextgen/proofs/:merkle_root/:address` for
@@ -2295,10 +2320,15 @@ completes and verifies the copy and enables the projection. The operator-only
 `dbMigrationsLoop` scope can compare both readers in one snapshot and disable
 projected reads for rollback. See [score history rollout](competition-score-history-rollout.md).
 
-Vote Activity combines competition-scoped shared profile logs and native vote
-history. Exact `<competition-id>:<sequence>` identities deduplicate before
-pagination; equal values/timestamps never imply a duplicate. IDs, timestamps,
-proxy attribution, reason JSON and independent shared profile history survive.
+Live competition vote activity is served from `competition_vote_history`.
+The backfill linked shared logs to exact
+`<competition-id>:<sequence>` identities and retains unmatched logs as historical
+activity rows. This preserves original IDs, payloads, timestamps, proxy and
+deleted-drop attribution. Vote calculations exclude display-only archive rows.
+Original-primary vote writers populate the wave log projection and update the
+voter's latest-activity timestamp in the same transaction. The retained
+migration checkpoint lets waves exports choose the vote source for older
+snapshots. See [vote activity operations](native-competition-runtime-runbook.md#vote-activity).
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
@@ -2309,7 +2339,7 @@ lifecycle, locks, command idempotency receipts, signature nonces, outbox leases,
 per-effect receipts and delivery receipts remain authoritative. Draft/DISABLED
 competitions cannot vote or execute. MAIN_STAGE/CURATION/QUORUM capabilities,
 claim mapping, curation transfers, nomination cleanup, REP/TDH revocation,
-profile consolidation, winner notifications and newsletter readers use native
+profile consolidation and winner notifications use native
 configuration/entries/snapshots. Capability restrictions remain independent of
 storage history or sharing a special wave. Mixed chat handlers retain chat
 posting/reactions/visibility/notifications.
@@ -2394,6 +2424,34 @@ Important API responsibilities:
   intact. The additive schema must be synchronized by `dbMigrationsLoop`
   before deploying `api`. See the device signing grants section of that
   document.
+- 6529.io's in-process bots (help6529, subs6529, 6529Deployer) sign their
+  drop writes through the same signed path with Ed25519 device keys held in
+  AWS KMS in a separate bots AWS account
+  (`src/api-serverless/src/device-signing/bot-device-kms-keys.ts`, loaded
+  only when configured). When a bot listed in `WAVES_BOT_SIGNER_PROFILE_IDS`
+  writes, the Lambda assumes `WAVES_BOT_SIGNER_ROLE_ARN` there (STS,
+  15-minute sessions named after the function), reads one public signer
+  record per listed bot from SSM Parameter Store under
+  `WAVES_BOT_SIGNER_PARAMETER_PATH` (re-read every 10 minutes, so renewed
+  grants need no deploy), checks each record's wallet-signed grant and that
+  its KMS key (`GetPublicKey`) is the grant's device key, and signs event ids
+  with KMS `Sign` (`ED25519_SHA_512`, `RAW`), verifying each signature
+  locally. Other profiles never call AWS. A write waits at most 3 s for the
+  first read and 3 s for each signing attempt (a write re-signs past a taken
+  sequence number, at most 8 attempts), and a failure is remembered for a
+  minute; a failed refresh keeps the keys read before, which still sign,
+  and any STS, SSM or KMS failure that leaves a write without a usable key
+  or signature happens before the write, which then runs unsigned with a
+  warning. Without the two settings the legacy
+  `WAVES_BOT_DEVICE_KEYS` seeds are used (local development). Operators make
+  grants with `6529 run waves:bot-device-grant -- --profile-id <id>
+  --kms-device-key <key ARN> --wallet <0x bot wallet> --write-parameter
+  <path ARN>/<id>`: the device's public key comes from KMS, the bot's
+  existing wallet signs the grant in its own wallet app, and the record goes
+  to SSM in the device key's account.
+  Records must hold a bot grant the relays take: v2, scopes `post,react`,
+  origin `6529.io`, no encrypted-messages key. Its log tags, and which of them alarm, are in
+  [Bot signer log tags](bot-signer-log-tags.md).
 - Public read APIs for NFTs, TDH, waves, drops, profiles, community metrics,
   subscriptions, and notifications. Wallet distribution allocation reads
   combine Phase 0–2 distribution rows with Public subscription airdrops, while
@@ -2628,16 +2686,16 @@ the anchors or winner sequence are inconsistent. `claimsBuilder` adds future
 mappings in the same transaction as claim creation after confirming that the
 drop is a winner in the configured Main Stage wave.
 
-`claimsMediaArweaveUploader` claims a per-claim upload lease on the MySQL writer
-before publishing. The nullable `minting_claims.media_upload_lease_token` and
-`media_upload_lease_until` columns fence media checkpoints, completion, and
-cleanup to the current owner. The lease lasts 20 minutes, exceeding the worker's
-15-minute Lambda execution limit; an expired owner cannot overwrite a successor.
-Active duplicate deliveries retry, while `media_uploading=false` remains the
-completion/idle signal. Checkpointed media can be reused on retry. This prevents
-overlapping owners but does not guarantee exactly-once Arweave publication: a
-crash or ambiguous external response before a checkpoint can still require
-republication.
+`claimsMediaArweaveUploader` claims a token-fenced upload lease on the MySQL
+writer until the invocation's remaining runtime plus a 30-second safety margin.
+It checkpoints public signed transactions, source identities and acknowledged
+chunk prefixes in `minting_claims.media_upload_state`. Media bytes remain at
+their existing source URLs and are hash-checked on resume; metadata bytes are
+frozen in the checkpoint. Controlled retries shorten the current SQS message's
+visibility and return it in `batchItemFailures`, after pending writes settle and
+ownership is released. Failed invocations recover after lease expiry. Upload
+failures have a separate durable budget from ordinary continuations. See
+[Claims Arweave recovery](claims-arweave-recovery.md).
 
 Deploy the additive schema before the uploader using `dbMigrationsLoop` with
 the explicit `db_schema_scope=claims-media-upload` input. The deploy workflow
@@ -2954,7 +3012,11 @@ requested seeds through old persisted and current confirmed groups, runs the
 same partial reconsolidation pipeline as chain-event handling, then updates
 affected primary addresses. It does not scan chain events or advance the
 delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. See
+no persistent action flag or new public API. From identity switch-on the action
+is refused, whatever the identity mirror's flag says: it writes nothing and
+returns `status=refused` with a `reason`, because primary addresses then come
+from the 6529 chain. After switch-on there is no manual way to rebuild a
+wallet's consolidated TDH, owners or balances. See
 [on-demand reconsolidation](delegations-reconsolidation.md) for validation,
 completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime
@@ -3110,7 +3172,7 @@ Important details:
 - `claims-media-arweave-upload` messages are produced by the API only after the claim row is locked with `media_uploading=true`.
 - If media upload enqueueing fails, the API tries to roll `media_uploading` back to `false`.
 - Media inspection, claim creation, and MEMES publication readiness share media-detail validation: binary media needs positive bytes within the limit and a SHA-256 digest; images/video need positive dimensions, and video also needs positive duration and non-empty codecs. Inspection and publication share the same 250 MB (250,000,000 bytes) ceiling as Main Stage submission attachment.
-- `claimsMediaArweaveUploader` consumes `{ contract, claim_id }`, re-fetches the claim, uploads media and metadata to Arweave, and checkpoints image and animation transaction ids before uploading metadata. On SQS redelivery it re-downloads each source to verify the stored SHA-256 and reuses a matching checkpoint transaction instead of uploading a duplicate. Retryable failures keep `media_uploading=true`; terminal validation failures and the final configured queue attempt clear the flag.
+- `claimsMediaArweaveUploader` consumes `{ contract, claim_id }`, re-fetches the claim and preserves existing external-link and completed-media reuse. Required uploads persist their original signed transaction and acknowledged chunk prefix before advancing. Redeliveries verify source bytes and resume the same transaction. Metadata bytes are frozen until the final receipt and `media_uploading=false` commit atomically. Controlled handoffs keep intent active and shorten message visibility; terminal errors and exhausted durable recovery budgets record failure and clear intent. The worker uses 8192 MB, SQS partial batch failures, and a 200-receive transport backstop independent of its ten-failure application budget.
 - Claim building completes image and animation inspection and validates the computed results before inserting the claim row. Invalid results fail creation even if the inspector returned successfully. Inspection failures are alerted by `claimsBuilder` and retried by SQS; they do not create a row containing placeholder details. This is a media-only gate, not final publication readiness: editable draft fields can remain incomplete, and HTML retains its format-only details.
 - GLB inspection validates the actual binary container (magic, version, declared length, aligned/bounded chunks, JSON asset version, and embedded BIN length/padding), rather than trusting the filename or MIME type. Publication repeats this check on fetched GLB bytes before animation upload or checkpoint reuse, including for older claims. This does not validate scene semantics or fetch/validate external dependencies. Spec-permitted unknown chunks and external references remain supported.
 - Roll out this media contract downstream-first: `claimsMediaArweaveUploader`, then `claimsBuilder`, then `api`, then the matching frontend. This updates the consumers' ceiling and validation before producers admit larger media. There is no schema migration or automatic repair of old invalid claims.

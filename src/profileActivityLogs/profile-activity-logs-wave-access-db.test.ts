@@ -1,10 +1,14 @@
 import 'reflect-metadata';
-import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
+import {
+  COMPETITION_VOTE_HISTORY_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE
+} from '@/constants';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { RateMatter } from '@/entities/IRating';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import {
   ProfileActivityLogsDb,
@@ -118,12 +122,19 @@ describeWithSeed(
   'ProfileActivityLogsDb wave read access',
   [
     withWaves([publicWave, memberWave, memberSubwave, otherWave]),
+    {
+      table: COMPETITION_VOTE_HISTORY_TABLE,
+      rows: logs
+        .filter((log) => log.type === ProfileActivityLogType.DROP_VOTE_EDIT)
+        .map(archivedVoteActivity)
+    },
     { table: PROFILES_ACTIVITY_LOGS_TABLE, rows: logs }
   ],
   () => {
-    const repo = new ProfileActivityLogsDb(() => sqlExecutor, {} as any);
-    // The repository keeps the executor it first saw, while each test installs
-    // a new one; spy on the repository's own.
+    let repo: ProfileActivityLogsDb;
+    beforeEach(() => {
+      repo = new ProfileActivityLogsDb(() => sqlExecutor, {} as any);
+    });
     const repoDb = () =>
       (repo as unknown as { readonly db: typeof sqlExecutor }).db;
     const ctx: RequestContext = { timer: undefined };
@@ -165,6 +176,36 @@ describeWithSeed(
         'profile-rep',
         'member-subwave-reaction',
         'member-drop',
+        'public-drop'
+      ]);
+    });
+
+    it('combines profile and archived vote activity with wave visibility and stable ordering', async () => {
+      const byVoter = { profile_id: 'profile-1' };
+      const withGroup = {
+        ...byVoter,
+        viewer_eligible_group_ids: ['other-group']
+      };
+      await expect(searchIds(withGroup)).resolves.toEqual([
+        'handle',
+        'profile-rep',
+        'other-vote',
+        'public-drop'
+      ]);
+      const nic = await repo.searchNicLogs(
+        {
+          profileId: 'profile-1',
+          direction: 'all',
+          types: [],
+          size: 50,
+          after: null
+        },
+        ['other-group'],
+        ctx
+      );
+      expect(nic.logs.map((log) => log.id)).toEqual([
+        'handle',
+        'other-vote',
         'public-drop'
       ]);
     });

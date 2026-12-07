@@ -58,6 +58,9 @@ jest.mock('./wave-score-input-index-schema', () => ({
 }));
 import { getDataSource } from '@/db';
 import { CompetitionLifecycleEventEntity } from '@/entities/ICompetition';
+jest.mock('./competition-vote-activity-schema', () => ({
+  expandCompetitionVoteHistory: jest.fn().mockResolvedValue(undefined)
+}));
 import { moderationRetentionSchemaDb } from './moderation-retention-schema.db';
 import { applyClaimsMediaUploadSchema } from './claims-media-schema';
 import { NftLinkEntity } from '@/entities/INftLink';
@@ -146,6 +149,11 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'competition-history-preparation',
     'competition-runtime-schema',
     'competition-runtime-retirement',
+    'competition-vote-activity-schema',
+    'competition-vote-activity-backfill',
+    'competition-vote-activity-enable-reads',
+    'competition-vote-activity-retire-writes',
+    'competition-vote-activity-resume-writes',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',

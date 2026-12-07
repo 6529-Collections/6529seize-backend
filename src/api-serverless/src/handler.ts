@@ -27,6 +27,7 @@ import { ids } from '../../ids';
 import { wsListenersNotifier } from './ws/ws-listeners-notifier';
 import { wsFrameBudget } from '@/api/ws/ws-frame-budget';
 import { wsTypingCoalescer } from '@/api/ws/ws-typing-coalescer';
+import { wsOriginVerifier } from '@/api/ws/ws-origin-verification';
 import {
   isExpectedClientError,
   operationalResponse
@@ -319,6 +320,14 @@ async function wsHandler(
 ): Promise<APIGatewayProxyResult> {
   const wsHandlerLogger = Logger.get('wsHandler');
   const { routeKey, connectionId } = event.requestContext;
+  // Before authentication: a handshake that did not come through the
+  // WebSocket distribution is refused without a database read.
+  if (
+    routeKey === '$connect' &&
+    (await wsOriginVerifier.check(event)) === 'refuse'
+  ) {
+    return { statusCode: 403, body: 'Forbidden' };
+  }
   let frameType: string | null = null;
   if (routeKey === '$default') {
     // Answered before authentication: no database read or write.

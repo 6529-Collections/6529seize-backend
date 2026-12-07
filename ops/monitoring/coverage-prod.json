@@ -260,18 +260,6 @@
       ]
     },
     {
-      "service": "newsletterLoop",
-      "region": "us-east-1",
-      "functions": [
-        "newsletterLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "nextgenContractLoop",
       "region": "us-east-1",
       "functions": [

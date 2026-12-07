@@ -1,6 +1,10 @@
 import { inSequence } from '@/db/in-sequence';
 import { collapsedDropReplyExistsSql } from '@/drops/collapsed-drop-reply.sql';
 import {
+  competitionVoteActivityLogsSql,
+  profileActivityWithVoteHistorySql
+} from '@/competitions/competition-vote-activity-history';
+import {
   publicCompetitionDropSql,
   competitionAnonymityViewerId
 } from '@/competitions/competition-anonymity';
@@ -3229,12 +3233,8 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * A drop's logs are read through the (target_id, type, created_at) index,
-   * so only that drop's rows are touched; left alone, the optimizer can walk
-   * the whole table's created_at index instead. A whole wave's logs have no
-   * matching index (the wave id is in additional_data_2), so that statement
-   * is capped at WAVE_LOG_QUERY_BUDGET_MS and fails with ER_QUERY_TIMEOUT
-   * rather than holding a connection for minutes.
+   * Shared logs scoped to a drop use the (target_id, type, created_at) index.
+   * Whole-wave queries retain a time budget across both activity sources.
    */
   async findDropLogEntities(
     param: DropLogsQueryParams,
@@ -3242,12 +3242,23 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->findDropLogs`);
     try {
+      const includesVotes = param.log_types.includes(
+        ProfileActivityLogType.DROP_VOTE_EDIT
+      );
+      const source = includesVotes
+        ? param.log_types.length === 1
+          ? `(${competitionVoteActivityLogsSql}) activity`
+          : `${profileActivityWithVoteHistorySql} activity`
+        : PROFILES_ACTIVITY_LOGS_TABLE;
+      const dropSource = includesVotes
+        ? source
+        : `${source} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`;
       return await this.db.execute<ProfileActivityLog>(
         param.drop_id
-          ? `select * from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+          ? `select * from ${dropSource}
              where target_id = :drop_id and additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`
-          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${PROFILES_ACTIVITY_LOGS_TABLE}
+          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${source}
              where additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`,
         param,
@@ -3264,23 +3275,29 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       drop_id,
       offset,
       limit,
-      sort_direction
+      sort_direction,
+      voteActivitySource = 'history'
     }: {
       wave_id: string;
       drop_id: string;
       offset: number;
       limit: number;
       sort_direction: PageSortDirection;
+      voteActivitySource?: 'history' | 'legacy-snapshot';
     },
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
     const timerKey = `${this.constructor.name}->findDropVoteEditLogEntities`;
     ctx.timer?.start(timerKey);
     try {
+      const source =
+        voteActivitySource === 'legacy-snapshot'
+          ? `${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`
+          : `(${competitionVoteActivityLogsSql}) activity`;
       return await this.db.execute<ProfileActivityLog>(
         `
         select *
-        from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+        from ${source}
         where target_id = :drop_id
           and type = :log_type
           and additional_data_2 = :wave_id
@@ -4106,40 +4123,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  async getDropBoosts(
-    {
-      drop_id,
-      order_by,
-      order,
-      limit,
-      offset
-    }: {
-      drop_id: string;
-      order_by: 'boosted_at';
-      order: 'ASC' | 'DESC';
-      limit: number;
-      offset: number;
-    },
-    ctx: RequestContext
-  ): Promise<DropBoostEntity[]> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->getDropBoosts`);
-      return await this.db.execute<DropBoostEntity>(
-        `select * from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id order by ${order_by} ${order} limit :limit offset :offset`,
-        {
-          drop_id,
-          order_by,
-          order,
-          limit,
-          offset
-        },
-        { wrappedConnection: ctx.connection }
-      );
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->getDropBoosts`);
-    }
-  }
-
   async findDropBoostsByDropId(
     dropId: string,
     ctx: RequestContext
@@ -4159,29 +4142,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(timerKey);
-    }
-  }
-
-  async countDropBoosts(
-    {
-      drop_id
-    }: {
-      drop_id: string;
-    },
-    ctx: RequestContext
-  ): Promise<number> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->countDropBoosts`);
-      const res = await this.db.oneOrNull<{ cnt: number }>(
-        `select count(*) as cnt from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id`,
-        {
-          drop_id
-        },
-        { wrappedConnection: ctx.connection }
-      );
-      return res?.cnt ?? 0;
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->countDropBoosts`);
     }
   }
 

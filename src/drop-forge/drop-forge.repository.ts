@@ -11,6 +11,7 @@ import {
 import { fetchRankedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import { DbPoolName } from '@/db-query.options';
 import {
+  isPendingLaunchReport,
   LaunchRecord,
   LaunchEvent,
   LaunchData,
@@ -128,7 +129,7 @@ export class DropForgeRepository {
         {
           ...record,
           data: JSON.stringify(record.data),
-          report_pending: record.data.events.some((event) => !event.drop_id)
+          report_pending: record.data.events.some(isPendingLaunchReport)
         },
         { wrappedConnection: ctx.connection }
       );
@@ -285,18 +286,31 @@ export class DropForgeRepository {
       const normalized = await sqlExecutor.execute<{
         wallet: string;
         airdrops: number;
+        minted: number;
         allowlist: string | AllowlistNormalizedEntry[] | null;
       }>(
-        `SELECT wallet, airdrops, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
+        `SELECT wallet, airdrops, minted, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
         parameters,
         { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
       );
       const expected = normalizeDistributionAllocations(rows);
+      const allocated = normalized.filter(
+        ({ wallet, airdrops, minted, allowlist }) =>
+          expected.has(wallet.toLowerCase()) ||
+          Number(airdrops) !== 0 ||
+          !Number(minted) ||
+          !(
+            allowlist === '[]' ||
+            (Array.isArray(allowlist) && !allowlist.length)
+          )
+      );
       if (
-        !normalized.length ||
-        normalized.length !== expected.size ||
-        normalized.some(({ wallet, airdrops, allowlist }) => {
-          const allocation = expected.get(wallet.toLowerCase());
+        !allocated.length ||
+        allocated.length !== expected.size ||
+        allocated.some(({ wallet, airdrops, allowlist }) => {
+          const key = wallet.toLowerCase();
+          const allocation = expected.get(key);
+          expected.delete(key);
           const entries =
             typeof allowlist === 'string'
               ? (JSON.parse(allowlist) as AllowlistNormalizedEntry[] | null)
@@ -405,6 +419,10 @@ export function addLaunchEvent(
   error = false,
   details?: Pick<
     LaunchEvent,
+    | 'audit_only'
+    | 'formatted'
+    | 'phase_summary'
+    | 'phase_incomplete_summary'
     | 'fee_wei'
     | 'airdrop_counts'
     | 'planned_airdrop'
@@ -435,5 +453,7 @@ export function setLaunchState(
   }
   record.state = state;
   record.error = state === 'BLOCKED' ? message : null;
-  addLaunchEvent(record, message, state === 'BLOCKED');
+  const last = record.data.events.at(-1);
+  if (last?.content !== message || !last.error)
+    addLaunchEvent(record, message, state === 'BLOCKED');
 }

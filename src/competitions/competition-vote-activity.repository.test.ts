@@ -7,7 +7,10 @@ import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { CompetitionVoteActivityRepository } from './competition-vote-activity.repository';
+import { DropsDb } from '@/drops/drops.db';
+import { PageSortDirection } from '@/api/page-request';
 
 const transferredAt = Date.UTC(2026, 9, 9, 7);
 const competitionId = 'competition';
@@ -64,6 +67,27 @@ function legacy(
   };
 }
 
+const historicalLogs = [
+  legacy('legacy-a', transferredAt - 1000),
+  legacy('legacy-z', transferredAt - 1000),
+  legacy('legacy-old', transferredAt - 3000),
+  legacy('at-transfer', transferredAt),
+  legacy('wrong-wave', transferredAt - 1000, 'another-wave'),
+  legacy('after-transfer', transferredAt + 1000)
+];
+
+async function insertArchivedLogs(
+  logs: Parameters<typeof archivedVoteActivity>[0][]
+) {
+  const rows = logs.map(archivedVoteActivity);
+  await sqlExecutor.bulkInsert(
+    COMPETITION_VOTE_HISTORY_TABLE,
+    rows,
+    Object.keys(rows[0]),
+    {}
+  );
+}
+
 describeWithSeed(
   'transferred competition vote activity',
   [
@@ -78,29 +102,16 @@ describeWithSeed(
         native(2, transferredAt + 1000),
         native(3, transferredAt + 1000),
         native(4, transferredAt + 2000, 'hidden'),
-        native(5, transferredAt - 1000)
-      ]
-    },
-    {
-      table: PROFILES_ACTIVITY_LOGS_TABLE,
-      rows: [
-        legacy('legacy-a', transferredAt - 1000),
-        legacy('legacy-z', transferredAt - 1000),
-        legacy('legacy-old', transferredAt - 3000),
-        legacy('at-transfer', transferredAt),
-        legacy('wrong-wave', transferredAt - 1000, 'another-wave'),
-        legacy('after-transfer', transferredAt + 1000),
-        legacy(
-          'reaction',
-          transferredAt - 1000,
-          waveId,
-          ProfileActivityLogType.DROP_REACTED
-        )
+        native(5, transferredAt - 1000),
+        ...historicalLogs.map(archivedVoteActivity)
       ]
     }
   ],
   () => {
-    const repository = new CompetitionVoteActivityRepository(() => sqlExecutor);
+    let repository: CompetitionVoteActivityRepository;
+    beforeEach(() => {
+      repository = new CompetitionVoteActivityRepository(() => sqlExecutor);
+    });
     const list = (offset: number, limit: number) =>
       repository.list(competitionId, offset, limit, {});
 
@@ -126,24 +137,9 @@ describeWithSeed(
       await sqlExecutor.execute(
         `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
       );
-      await sqlExecutor.execute(`DELETE FROM ${PROFILES_ACTIVITY_LOGS_TABLE}`);
+      const time = '2025-08-09 12:14:22';
+      const sharedTime = new Date('2025-08-09T12:14:22').getTime();
       const logs = ['legacy-a', 'legacy-z', `${competitionId}:33`];
-      for (const id of logs) {
-        await sqlExecutor.execute(
-          `INSERT INTO ${PROFILES_ACTIVITY_LOGS_TABLE}
-           (id,competition_id,profile_id,target_id,additional_data_1,additional_data_2,proxy_id,type,created_at,contents)
-           VALUES (:id,:competitionId,'voter','drop-entry','submitter',:waveId,'proxy','DROP_VOTE_EDIT',
-             '2025-08-09 12:14:22',:contents)`,
-          { id, competitionId, waveId, contents: JSON.stringify(contents) }
-        );
-      }
-      const [source] = await sqlExecutor.execute<{ created_at: string }>(
-        `SELECT created_at FROM ${PROFILES_ACTIVITY_LOGS_TABLE} WHERE id='legacy-a'`
-      );
-      // This is the unchanged wave-log reader's actual DATETIME acquisition,
-      // not an inferred pairing to a native event or a SQL session timezone.
-      const sharedTime = new Date(source.created_at).getTime();
-      expect(sharedTime).toBe(new Date('2025-08-09T12:14:22').getTime());
       const nativeRows = [
         native(31, sharedTime + 1000),
         native(32, sharedTime - 1000),
@@ -155,6 +151,18 @@ describeWithSeed(
         Object.keys(nativeRows[0]),
         {}
       );
+      await insertArchivedLogs(
+        logs.map((id) => ({
+          ...legacy(id, transferredAt),
+          target_id: 'drop-entry',
+          created_at: time
+        }))
+      );
+      const [source] = await sqlExecutor.execute<{ created_at: string }>(
+        `SELECT activity_created_at AS created_at FROM ${COMPETITION_VOTE_HISTORY_TABLE}
+         WHERE legacy_activity_id='legacy-a'`
+      );
+      expect(new Date(source.created_at).getTime()).toBe(sharedTime);
       const page = (offset: number, limit: number) =>
         repository.list(competitionId, offset, limit, {});
       const actual = [];
@@ -180,12 +188,7 @@ describeWithSeed(
         ...legacy('unknown-time', transferredAt),
         created_at: null
       };
-      await sqlExecutor.bulkInsert(
-        PROFILES_ACTIVITY_LOGS_TABLE,
-        [{ ...log, contents: JSON.stringify(log.contents) }],
-        Object.keys(log),
-        {}
-      );
+      await insertArchivedLogs([log]);
       const rows = await repository.list(competitionId, 0, 50, {});
       expect(rows[rows.length - 1]).toMatchObject({
         legacy_id: 'unknown-time',
@@ -207,6 +210,45 @@ describeWithSeed(
       expect(JSON.parse(rows[0].legacy_contents!)).toEqual(contents);
     });
 
+    it('uses the preserved identity and payload instead of the old profile log', async () => {
+      const row = {
+        ...legacy('retained-wave-log', transferredAt),
+        target_id: 'drop-entry',
+        created_at: null
+      };
+      await insertArchivedLogs([row]);
+      await sqlExecutor.bulkInsert(
+        PROFILES_ACTIVITY_LOGS_TABLE,
+        [{ ...row, contents: JSON.stringify({ oldVote: 0, newVote: 1 }) }],
+        Object.keys(row),
+        {}
+      );
+
+      const drops = new DropsDb(() => sqlExecutor);
+      const waveLogs = await drops.findDropLogEntities(
+        {
+          wave_id: waveId,
+          drop_id: 'drop-entry',
+          log_types: [ProfileActivityLogType.DROP_VOTE_EDIT],
+          offset: 0,
+          limit: 20,
+          sort_direction: PageSortDirection.DESC
+        },
+        {}
+      );
+      expect(waveLogs).toHaveLength(1);
+      expect(waveLogs[0]).toMatchObject({
+        id: row.id,
+        created_at: null,
+        proxy_id: row.proxy_id
+      });
+      expect(JSON.parse(waveLogs[0].contents)).toEqual(row.contents);
+      expect((await list(0, 25)).at(-1)).toMatchObject({
+        legacy_id: row.id,
+        occurred_at: null
+      });
+    });
+
     it('keeps separate competition activity isolated from shared primary logs and hidden entries', async () => {
       const rows = await repository.list('another-competition', 0, 10, {});
       expect(rows).toEqual([]);
@@ -216,25 +258,20 @@ describeWithSeed(
     });
 
     it('paginates deep mixed histories when both sources exceed the page candidate count', async () => {
-      const sequences = Array.from({ length: 40 }, (_, index) => index + 10);
+      const sequences = Array.from({ length: 40 }, (_, index) => index + 20);
       const nativeRows = sequences.map((sequence) =>
-        native(sequence, transferredAt - sequence * 1000)
+        native(sequence, transferredAt - (sequence - 10) * 1000)
       );
-      const legacyRows = sequences.map((sequence) => ({
-        ...legacy(`deep-${sequence}`, transferredAt - sequence * 1000),
-        contents: JSON.stringify(contents)
-      }));
       await sqlExecutor.bulkInsert(
         COMPETITION_VOTE_HISTORY_TABLE,
         nativeRows,
         Object.keys(nativeRows[0]),
         {}
       );
-      await sqlExecutor.bulkInsert(
-        PROFILES_ACTIVITY_LOGS_TABLE,
-        legacyRows,
-        Object.keys(legacyRows[0]),
-        {}
+      await insertArchivedLogs(
+        sequences.map((sequence) =>
+          legacy(`deep-${sequence}`, transferredAt - (sequence - 10) * 1000)
+        )
       );
       const expected = [
         3,
@@ -297,17 +334,17 @@ describeWithSeed(
           target_id: 'drop-hidden'
         }
       ];
-      for (const row of logs)
-        await sqlExecutor.execute(
-          `INSERT INTO ${PROFILES_ACTIVITY_LOGS_TABLE}
-         (id,profile_id,target_id,additional_data_1,additional_data_2,proxy_id,type,created_at,contents)
-         VALUES (:id,:profile_id,:target_id,:additional_data_1,:additional_data_2,:proxy_id,:type,:created_at,:contents)`,
-          { ...row, contents: JSON.stringify(contents) }
-        );
+      // Attach the archived display fields to the existing native mutation.
+      const linked = archivedVoteActivity(logs[0]);
       await sqlExecutor.execute(
-        `UPDATE ${COMPETITION_VOTE_HISTORY_TABLE} SET occurred_at=:time WHERE sequence=2`,
-        { time: transferredAt + 1234 }
+        `UPDATE ${COMPETITION_VOTE_HISTORY_TABLE}
+         SET occurred_at=:time, legacy_activity_id=:legacy_activity_id,
+           legacy_activity=:legacy_activity, activity_wave_id=:activity_wave_id,
+           activity_target_id=:activity_target_id, activity_proxy_id=:activity_proxy_id
+         WHERE sequence=2`,
+        { ...linked, time: transferredAt + 1234 }
       );
+      await insertArchivedLogs([{ ...logs[1], competition_id: competitionId }]);
       const rows = await list(0, 30);
       expect(rows.filter((row) => Number(row.sequence) === 2)).toHaveLength(1);
       expect(rows.find((row) => Number(row.sequence) === 2)).toMatchObject({
@@ -329,12 +366,7 @@ describeWithSeed(
         ...legacy('retained-overlap', transferredAt + 1000),
         competition_id: competitionId
       };
-      await sqlExecutor.bulkInsert(
-        PROFILES_ACTIVITY_LOGS_TABLE,
-        [{ ...log, contents: JSON.stringify(log.contents) }],
-        Object.keys(log),
-        {}
-      );
+      await insertArchivedLogs([log]);
       const actual = await list(0, 30);
       expect(actual).toHaveLength(expected.length + 1);
       expect(
@@ -351,20 +383,6 @@ describeWithSeed(
       const row = (await list(0, 1))[0];
       expect(row.proxy_id).toBe('native-proxy');
       expect(JSON.parse(row.legacy_contents!)).toEqual(contents);
-    });
-
-    it('rejects malformed or null legacy JSON at the storage boundary', async () => {
-      await expect(
-        sqlExecutor.execute(
-          `UPDATE ${PROFILES_ACTIVITY_LOGS_TABLE} SET contents = :contents WHERE id = 'legacy-a'`,
-          { contents: 'not-json' }
-        )
-      ).rejects.toThrow('Invalid JSON text');
-      await expect(
-        sqlExecutor.execute(
-          `UPDATE ${PROFILES_ACTIVITY_LOGS_TABLE} SET contents = NULL WHERE id = 'legacy-a'`
-        )
-      ).rejects.toThrow('cannot be null');
     });
   }
 );

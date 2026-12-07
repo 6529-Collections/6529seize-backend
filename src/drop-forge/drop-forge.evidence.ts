@@ -33,20 +33,22 @@ export async function storeEvidence(
   claim: number,
   hash: string,
   action: string | undefined,
-  ctx: RequestContext
+  ctx: RequestContext,
+  replaceAction?: string
 ): Promise<void> {
   const timer = 'DropForgeEvidence->store';
   ctx.timer?.start(timer);
   try {
     await sqlExecutor.execute(
-      `INSERT IGNORE INTO ${DROP_FORGE_EVIDENCE_TABLE} (id,contract,claim_id,chain_id,hash,action) VALUES (:id,:contract,:claim,:chain,:hash,:action) ON DUPLICATE KEY UPDATE action = IF(contract = VALUES(contract) AND claim_id = VALUES(claim_id), COALESCE(action, VALUES(action)), action)`,
+      `INSERT IGNORE INTO ${DROP_FORGE_EVIDENCE_TABLE} (id,contract,claim_id,chain_id,hash,action) VALUES (:id,:contract,:claim,:chain,:hash,:action) ON DUPLICATE KEY UPDATE action = IF(contract = VALUES(contract) AND claim_id = VALUES(claim_id), IF(action = :replaceAction, VALUES(action), COALESCE(action, VALUES(action))), action)`,
       {
         id: `${config.chainId}:${hash.toLowerCase()}`,
         contract: config.creator.toLowerCase(),
         claim,
         chain: config.chainId,
         hash,
-        action: action ?? null
+        action: action ?? null,
+        replaceAction: replaceAction ?? null
       },
       { wrappedConnection: ctx.connection }
     );
