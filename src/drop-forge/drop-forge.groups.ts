@@ -40,6 +40,7 @@ export function reportActionFailure(
     attempted?: LaunchAction;
     walletRetry?: number | null;
     attempt?: LaunchAttempt;
+    auditOnly?: boolean;
   }
 ): void {
   action.attempt_count = (action.attempt_count ?? 0) + 1;
@@ -64,6 +65,7 @@ export function reportActionFailure(
     true,
     {
       fee_wei: feeWei,
+      audit_only: options?.auditOnly,
       next_wallet_retry: options?.walletRetry,
       attempt_id: options?.attempt?.logFailure(record, action, message, error),
       planned_airdrop:
@@ -86,7 +88,143 @@ export function reportActionSkip(
   delete action.retry_at;
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Skipped ${actionDescription(record, action)} (${action.id}); already completed, verified on-chain.${action.hash ? ' ' + action.hash : ''}`
+    `Claim #${record.data.claim_id}: Skipped ${actionDescription(record, action)} (${action.id}); already completed, verified on-chain.${action.hash ? ' ' + action.hash : ''}`,
+    false,
+    { audit_only: isPhaseAction(action) }
+  );
+}
+
+export function isPhaseAction(action: LaunchAction): boolean {
+  return launchGroup(action).startsWith('phase-');
+}
+
+export function reportPhaseCompletion(
+  record: LaunchRecord,
+  settled: LaunchAction,
+  incomplete = false
+): void {
+  if (!isPhaseAction(settled)) return;
+  const phase = settled.phase;
+  const actions = record.data.actions.filter(
+    (action) => isPhaseAction(action) && action.phase === phase
+  );
+  const setup = actions.find((action) => action.kind !== 'AIRDROP');
+  const events = record.data.events;
+  if (events.some((event) => event.phase_summary === phase)) return;
+
+  const complete = phaseVerified(setup, actions);
+  if (
+    !complete &&
+    !incomplete &&
+    !actions.some((action) => action.window_reported) &&
+    !events.some((event) => event.phase_incomplete_summary === phase)
+  )
+    return;
+
+  const reportedActions = complete
+    ? actions
+    : actions.filter(
+        (action) => action.state === 'CONFIRMED' || action.credited_tokens
+      );
+  if (!reportedActions.length) return;
+  const lines = phaseSummaryLines(record, setup, reportedActions, !complete);
+  const heading = complete ? 'setup complete' : 'verified work so far';
+  const content = `${complete ? '✅' : 'ℹ️'} **${record.data.phases[phase].name} ${heading}**\n${lines.join('\n')}`;
+  // Later receipts can add verified transfers to a phase that remains incomplete.
+  if (
+    events.some(
+      (event) =>
+        event.phase_incomplete_summary === phase && event.content === content
+    )
+  )
+    return;
+
+  const summaryKey = complete ? 'phase_summary' : 'phase_incomplete_summary';
+  addLaunchEvent(record, content, false, {
+    formatted: true,
+    [summaryKey]: phase
+  });
+}
+
+function phaseSummaryLines(
+  record: LaunchRecord,
+  setup: LaunchAction | undefined,
+  actions: LaunchAction[],
+  incomplete: boolean
+): string[] {
+  const explorer =
+    record.data.chain_id === 1
+      ? 'https://etherscan.io'
+      : 'https://sepolia.etherscan.io';
+  function link(label: string, hashes: string[]) {
+    return hashes.length === 0
+      ? label
+      : hashes
+          .map((hash, index) => {
+            const name = hashes.length > 1 ? `${label} ${index + 1}` : label;
+            return `[${name}](${explorer}/tx/${hash})`;
+          })
+          .join(', ');
+  }
+
+  const lines: string[] = [];
+  if (setup?.state === 'CONFIRMED') {
+    const label =
+      setup.kind === 'INITIALIZE' ? 'Initialized' : 'Configuration updated';
+    lines.push(
+      link(
+        setup.observed ? `${label} manually` : label,
+        setup.hash ? [setup.hash] : []
+      )
+    );
+  }
+  const airdrops = new Map<string, LaunchAction[]>();
+  for (const action of actions) {
+    if (action.kind !== 'AIRDROP') continue;
+    const label = actionDescription(record, action);
+    const group = airdrops.get(label) ?? [];
+    group.push(action);
+    airdrops.set(label, group);
+  }
+  for (const [label, group] of Array.from(airdrops.entries())) {
+    const hashes = Array.from(
+      new Set(
+        group.flatMap((action) => [
+          ...(action.manual_hashes ?? []),
+          ...(action.hash && (!incomplete || action.state === 'CONFIRMED')
+            ? [action.hash]
+            : [])
+        ])
+      )
+    );
+    const tokens = group.reduce(
+      (total, action) => total + settledAirdropTokens(action),
+      0
+    );
+    lines.push(
+      `${link(label, hashes)} · ${tokens} ${tokens === 1 ? 'card' : 'cards'}`
+    );
+  }
+  return lines;
+}
+
+function phaseVerified(
+  setup: LaunchAction | undefined,
+  actions: LaunchAction[]
+): boolean {
+  return setup?.state === 'CONFIRMED' && actions.every(isLaunchActionSettled);
+}
+
+function settledAirdropTokens(action: LaunchAction): number {
+  const manual = action.credited_tokens ?? 0;
+  if (action.delivered_tokens !== undefined) return action.delivered_tokens;
+  if (action.state !== 'CONFIRMED' || action.observed) return manual;
+  return (
+    manual +
+    transactionAirdropRecipients(action).reduce(
+      (sum, row) => sum + row.amount,
+      0
+    )
   );
 }
 
@@ -131,6 +269,7 @@ export function skipSoldOutAction(
     record,
     `Claim #${record.data.claim_id}: Skipped ${actionDescription(record, action)} (${action.id}): Sold out.${shortage}`
   );
+  reportPhaseCompletion(record, action);
 }
 
 // Array order is the order within each phase group. Expired or unsuccessful

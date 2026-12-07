@@ -195,6 +195,47 @@ describe('Drop Forge transaction boundary', () => {
     rejected.data = '0xdeadbeef';
     await expect(chain.verify(data, data.actions[0])).rejects.toBe(rejected);
   });
+  it.each(['getBlockNumber', 'call'] as const)(
+    'classifies a temporary confirmed-configuration failure from %s for retry',
+    async (method) => {
+      const { chain, provider } = setup();
+      const data = testLaunchData();
+      provider[method].mockRejectedValueOnce(
+        Object.assign(new Error('Network request timed out'), {
+          code: 'ETIMEDOUT'
+        })
+      );
+      await expect(
+        chain.completed(data, data.actions[0])
+      ).rejects.toBeInstanceOf(LaunchRpcUnavailableError);
+    }
+  );
+  it('preserves a confirmed-configuration contract revert', async () => {
+    const { chain, provider } = setup();
+    const data = testLaunchData();
+    const revert = Object.assign(new Error('Contract rejected the claim'), {
+      code: 'CALL_EXCEPTION',
+      data: '0xdeadbeef'
+    });
+    provider.call.mockRejectedValueOnce(revert);
+    await expect(chain.completed(data, data.actions[0])).rejects.toBe(revert);
+  });
+  it.each([
+    { response: { statusCode: 401 } },
+    { info: { responseStatus: '403 Forbidden' } }
+  ])(
+    'preserves a denied confirmed-configuration request: %j',
+    async (details) => {
+      const { chain, provider } = setup();
+      const data = testLaunchData();
+      const denied = Object.assign(new Error('Provider rejected credentials'), {
+        code: 'SERVER_ERROR',
+        ...details
+      });
+      provider.call.mockRejectedValueOnce(denied);
+      await expect(chain.completed(data, data.actions[0])).rejects.toBe(denied);
+    }
+  );
   it('rejects a receipt from a block removed by a reorg', async () => {
     const { chain, provider } = setup();
     const confirmations = jest.fn().mockResolvedValue(12);
