@@ -35,15 +35,20 @@ Use this workflow for API contract, route, handler, and generated-model changes.
    ```bash
    cp <backend_worktree>/src/api-serverless/openapi.yaml openapi.yaml
    6529 run generate
+   6529 run api-docs:check
    ```
    If that backend worktree is unavailable, commit and push the final spec, then
    run `bash scripts/refresh-api.sh <backend_feature_branch>` from the frontend
    worktree before `6529 run generate`. Pass the exact backend feature branch
    containing the OpenAPI change, never the frontend branch. Never omit the
    argument for unmerged feature work: omission defaults to backend `main`.
-   Commit frontend `openapi.yaml` and `generated/` changes. Do not report the
-   backend task complete while this sync is missing; report inability to
-   complete it as an explicit blocker.
+   Commit frontend `openapi.yaml` and `generated/` changes.
+   `6529 run api-docs:check` checks the frontend's API docs site
+   (`standalone/api-docs/`), which is built from that copy of the contract.
+   Fix every problem it prints and review each guide it lists, following the
+   frontend's `ops/skills/api-docs/SKILL.md`, and commit those docs changes
+   with the contract. Do not report the backend task complete while this sync
+   is missing; report inability to complete it as an explicit blocker.
 6. Treat `src/api-serverless/src/generated` as generated-only; never edit it
    manually.
 7. Implement handler/service logic after generated types exist, then verify the
@@ -58,7 +63,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/app.ts`.
 6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise use a manual route and call out why.
 
-Generated routes currently support:
+`src/api-serverless/generate-openapi-routes.ts` is the source of truth for generated-route constraints. Before relying on a detailed constraint below, verify it against that generator if the route shape or middleware behavior is unusual. Generated routes currently support:
 
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
@@ -134,6 +139,9 @@ x-6529-router:
 - [ ] Copied the final backend OpenAPI contract to frontend `openapi.yaml`.
 - [ ] Ran frontend `6529 run generate` and committed frontend `generated/`
       changes.
+- [ ] Ran frontend `6529 run api-docs:check`, fixed every problem it printed,
+      reviewed each guide it listed (frontend `ops/skills/api-docs/SKILL.md`)
+      and committed the docs changes with the contract.
 - [ ] Used generated operation types and generated models.
 - [ ] Added Joi validation.
 - [ ] Set auth correctly.
