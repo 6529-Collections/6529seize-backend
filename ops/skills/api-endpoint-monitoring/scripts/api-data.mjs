@@ -67,7 +67,8 @@ const VALUE_PATTERNS = Object.freeze({
   file: /^(?!.*\.\.)src\/[\w./@-]+\.tsx?$/,
   route:
     /^(?:[A-Z]+ \/\S*|OPTIONS \(preflight\)|\(rate limited\)|\(unmatched\))$/,
-  stat: /^(?:SampleCount|Average|Sum|Minimum|Maximum|IQM|(?:p|tm|wm|tc|ts)\d{1,3}(?:\.\d{1,6})?|(?:TM|WM|TC|TS|PR)\([\d.%:]*\))$/,
+  // A name (Average, p99, p99.9, tm90) or a range (TM(10%:90%), PR(:500)).
+  stat: /^(?:[A-Za-z]{1,11}(?:\d{1,3}(?:\.\d{1,6})?)?|[A-Z]{2}\([\d.%:]*\))$/,
   period: /^[1-9]\d{0,6}$/,
   top: /^[1-9]\d{0,4}$/,
   'min-requests': /^\d{1,9}$/,
@@ -141,14 +142,19 @@ function run(tool, args, { allowFailure = false, input, binary = false } = {}) {
   const operation = [tool, ...args.slice(0, tool === 'git' ? 1 : 2)].join(' ');
   if (!READ_ONLY.has(operation))
     throw new Error(`Refusing ${operation}: not a read-only operation`);
+  const spawnOptions = {
+    encoding: binary ? 'buffer' : 'utf8',
+    env: { ...process.env, AWS_PAGER: '' },
+    input,
+    maxBuffer: 512 * 1024 * 1024,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
+  };
   try {
-    return execFileSync(tool, args, {
-      encoding: binary ? 'buffer' : 'utf8',
-      env: { ...process.env, AWS_PAGER: '' },
-      input,
-      maxBuffer: 512 * 1024 * 1024,
-      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
-    });
+    // Every value in args is a constant, command output, or an option value
+    // that validateOptions matched against VALUE_PATTERNS (none starts with
+    // "-"); the free-text query reaches the AWS CLI in a file, and no shell
+    // runs. Sonar's taint analysis does not see validateOptions.
+    return execFileSync(tool, args, spawnOptions); // NOSONAR(S8705)
   } catch (error) {
     if (allowFailure) return null;
     throw error;
@@ -274,6 +280,31 @@ export function metricWindow({ start, end }, now) {
   if (aligned.end <= aligned.start)
     throw new UsageError(`The window is shorter than ${step / 60e3} minute(s)`);
   return aligned;
+}
+
+/**
+ * The window of a series. Periods of 1, 5, 10 and 30 s read the 1-second
+ * data, kept for three hours, so their window starts on a whole period inside
+ * those hours. Any other period must be a multiple of the oldest data's.
+ */
+export function seriesWindow(requested, period, now) {
+  if ([1, 5, 10, 30].includes(period) && now - requested.start <= 3 * UNITS.h) {
+    const step = period * 1000;
+    const window = {
+      start: Math.ceil(requested.start / step) * step,
+      end: Math.floor(requested.end / step) * step
+    };
+    if (window.end <= window.start)
+      throw new UsageError(`The window is shorter than ${period} seconds`);
+    return window;
+  }
+  const window = metricWindow(requested, now);
+  const step = granularity(window.start, now);
+  if (period % step !== 0)
+    throw new UsageError(
+      `--period must be a multiple of ${step} seconds for this window (1, 5, 10 or 30 only within the last three hours)`
+    );
+  return window;
 }
 
 const iso = (time) => new Date(time).toISOString().replace('.000Z', 'Z');
@@ -513,14 +544,8 @@ function seriesCommand(context, options, now) {
   if (!route || options.route.length > 1)
     throw new UsageError('series needs exactly one --route');
   const stat = options.stat ?? 'p95';
-  const window = metricWindow(windowOf(options, now), now);
   const period = Number(options.period ?? 300);
-  const highResolution =
-    [1, 5, 10, 30].includes(period) && now - window.start <= 3 * UNITS.h;
-  if (!highResolution && period % granularity(window.start, now) !== 0)
-    throw new UsageError(
-      `--period must be a multiple of ${granularity(window.start, now)} seconds for this window (1, 5, 10 or 30 only within the last three hours)`
-    );
+  const window = seriesWindow(windowOf(options, now), period, now);
   note(
     `${route}: ${iso(window.start)} to ${iso(window.end)}, ${period} s periods`
   );
@@ -965,30 +990,38 @@ function importDistances(source, importers, stops) {
  * file loads it through n imports. A router file ends the walk, because what
  * imports a router only mounts it; a generated route counts through its
  * handler module only, because the generated router imports every handler.
- * `entry` lists the changed files that the API entry point loads without a
- * router: they can affect every request.
+ * `routes` must be every scanned route, so that every router ends the walk;
+ * `wanted` labels, if any, filter only the returned rows. `entry` lists the
+ * changed files that the API entry point loads without a router: they can
+ * affect every request. `reaching` lists the changed files that reach any
+ * route, and `total` counts the routes reached.
  */
-export function reachedRoutes(routes, changed, importers) {
+export function reachedRoutes(routes, changed, importers, wanted = []) {
   const routers = new Set(routes.map(({ file }) => file));
   const reached = new Map();
   const entry = [];
+  const reaching = [];
   for (const source of changed) {
     const depth = importDistances(source, importers, routers);
     if (ENTRY_POINTS.some((file) => depth.has(file))) entry.push(source);
-    for (const route of routes) {
+    const hits = routes.filter((route) =>
+      depth.has(route.handler ?? route.file)
+    );
+    if (hits.length) reaching.push(source);
+    for (const route of hits) {
       const distance = depth.get(route.handler ?? route.file);
-      const best = reached.get(route);
-      if (distance !== undefined && (!best || distance < best.depth))
+      if (distance < (reached.get(route)?.depth ?? Infinity))
         reached.set(route, { depth: distance, via: source });
     }
   }
   const rows = [...reached]
+    .filter(([route]) => !wanted.length || wanted.includes(route.label))
     .map(([route, { depth, via }]) => ({ ...route, depth, via }))
     .sort(
       (left, right) =>
         left.depth - right.depth || compareText(left.label, right.label)
     );
-  return { rows, entry };
+  return { rows, entry, reaching, total: reached.size };
 }
 
 function compareText(left, right) {
@@ -1065,22 +1098,26 @@ async function routesCommand(options) {
       (file) => !file.startsWith('src/') || /\.test\.tsx?$/.test(file)
     );
     const changed = listed.filter((file) => !other.includes(file));
-    const { rows, entry } = reachedRoutes(
-      selected,
+    const { rows, entry, reaching, total } = reachedRoutes(
+      routes,
       changed,
-      importersOf(root, files, typescript)
+      importersOf(root, files, typescript),
+      wanted
     );
-    const reaching = new Set(rows.map(({ via }) => via));
     const missing = changed.filter(
       (file) => !existsSync(path.join(root, file))
     );
     const quiet = changed.filter(
       (file) =>
-        !reaching.has(file) && !entry.includes(file) && !missing.includes(file)
+        !reaching.includes(file) &&
+        !entry.includes(file) &&
+        !missing.includes(file)
     );
     note(
-      `${label}: ${changed.length} changed source files reach ${rows.length} routes`
+      `${label}: ${changed.length} changed source files reach ${total} routes`
     );
+    if (wanted.length)
+      note(`${rows.length} of those routes have a given --route label`);
     if (entry.length)
       note(
         `The API entry point loads these without a router, so they can affect every request: ${entry.join(', ')}`

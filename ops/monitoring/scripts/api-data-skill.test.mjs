@@ -13,6 +13,7 @@ import { FALLBACK_LABELS, scanApiRoutes } from './api-routes.mjs';
 import {
   reachedRoutes,
   resolveModule,
+  seriesWindow,
   validateOptions
 } from '../../skills/api-endpoint-monitoring/scripts/api-data.mjs';
 
@@ -61,6 +62,23 @@ test('a changed handler module reaches its generated route at depth 0', () => {
   );
 });
 
+test('a --route filter does not let the walk climb through other routers', () => {
+  const entryPoints = [
+    'src/api-serverless/src/app.ts',
+    'src/api-serverless/src/handler.ts'
+  ];
+  const all = routes();
+  const { file: router } = all.find(
+    ({ file }) => file !== GENERATED && !entryPoints.includes(file)
+  );
+  const { label: elsewhere } = all.find(({ file }) => file !== router);
+  for (const filter of [[], ['--route', elsewhere]]) {
+    const result = runHelper('routes', '--json', '--file', router, ...filter);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /entry point loads/, filter.join(' '));
+  }
+});
+
 test('resolveModule follows the API path aliases and relative imports', () => {
   const files = new Set([
     'src/api-serverless/src/waves/waves.routes.ts',
@@ -103,7 +121,7 @@ test('reachedRoutes stops at router files and reports what the entry point loads
     [GENERATED, new Set([app])],
     ['src/startup.ts', new Set([app])]
   ]);
-  const { rows, entry } = reachedRoutes(
+  const { rows, entry, reaching, total } = reachedRoutes(
     routeList,
     ['src/shared.ts', 'src/startup.ts'],
     importers
@@ -116,12 +134,61 @@ test('reachedRoutes stops at router files and reports what the entry point loads
     ]
   );
   assert.deepEqual(entry, ['src/startup.ts']);
+  assert.deepEqual(reaching, ['src/shared.ts']);
+  assert.equal(total, 2);
+});
+
+test('a --route filter narrows the rows but every router still ends the walk', () => {
+  const app = 'src/api-serverless/src/app.ts';
+  const routerA = 'src/api-serverless/src/a.routes.ts';
+  const routerB = 'src/api-serverless/src/b.routes.ts';
+  const routeList = [
+    { label: 'GET /api/a', file: routerA, line: 1 },
+    { label: 'GET /api/b', file: routerB, line: 1 }
+  ];
+  // helper.ts is loaded by router B only; util.ts reaches B through it.
+  const importers = new Map([
+    ['src/util.ts', new Set(['src/helper.ts'])],
+    ['src/helper.ts', new Set([routerB])],
+    [routerA, new Set([app])],
+    [routerB, new Set([app])]
+  ]);
+  const changed = ['src/helper.ts', 'src/util.ts'];
+  const all = reachedRoutes(routeList, changed, importers);
+  assert.deepEqual(
+    all.rows.map(({ label, depth, via }) => [label, depth, via]),
+    [['GET /api/b', 1, 'src/helper.ts']]
+  );
+  const filtered = reachedRoutes(routeList, changed, importers, ['GET /api/a']);
+  assert.deepEqual(filtered.rows, []);
+  for (const result of [all, filtered]) {
+    assert.deepEqual(result.entry, []);
+    assert.deepEqual(result.reaching, changed);
+    assert.equal(result.total, 1);
+  }
+});
+
+test('series windows: 1 to 30 s periods inside three hours, whole minutes beyond', () => {
+  const now = Date.parse('2026-12-07T14:48:20Z');
+  const since = (hours) => ({ start: now - hours * 3600e3, end: now });
+  const recent = seriesWindow(since(3), 30, now);
+  assert.ok(recent.start >= now - 3 * 3600e3, 'starts inside three hours');
+  assert.equal(recent.start % 30e3, 0);
+  assert.equal(recent.end, Date.parse('2026-12-07T14:48:00Z'));
+  assert.throws(() => seriesWindow(since(4), 30, now), /multiple of 60/);
+  assert.deepEqual(seriesWindow(since(4), 300, now), {
+    start: Date.parse('2026-12-07T10:48:00Z'),
+    end: Date.parse('2026-12-07T14:48:00Z')
+  });
+  assert.throws(() => seriesWindow(since(24 * 20), 60, now), /multiple of 300/);
 });
 
 test('every route label passes the helper value check', () => {
-  validateOptions({
-    route: [...scanApiRoutes().labels, ...FALLBACK_LABELS]
-  });
+  assert.doesNotThrow(() =>
+    validateOptions({
+      route: [...scanApiRoutes().labels, ...FALLBACK_LABELS]
+    })
+  );
 });
 
 test('the helper refuses values that could add an option or name a file', () => {
@@ -147,20 +214,24 @@ test('the helper refuses values that could add an option or name a file', () => 
       /Not a valid/,
       `--${name} ${value}`
     );
-  validateOptions({
-    env: 'prod',
-    profile: 'staging-sso',
-    pr: '2786',
-    commit: '88e6cf6cf',
-    rev: 'origin/1a-staging',
-    file: ['src/api-serverless/src/app.ts'],
-    route: ['GET /api/waves/:id', '(unmatched)'],
-    stat: 'TM(10%:90%)',
-    period: '300',
-    top: '20',
-    'min-requests': '0',
-    sort: 'product'
-  });
+  for (const stat of ['p99', 'p99.9', 'SampleCount', 'tm90', 'PR(:500)'])
+    assert.doesNotThrow(() => validateOptions({ stat }), stat);
+  assert.doesNotThrow(() =>
+    validateOptions({
+      env: 'prod',
+      profile: 'staging-sso',
+      pr: '2786',
+      commit: '88e6cf6cf',
+      rev: 'origin/1a-staging',
+      file: ['src/api-serverless/src/app.ts'],
+      route: ['GET /api/waves/:id', '(unmatched)'],
+      stat: 'TM(10%:90%)',
+      period: '300',
+      top: '20',
+      'min-requests': '0',
+      sort: 'product'
+    })
+  );
   const result = runHelper('deployed', '--env', 'prod', '--pr', '1 --web');
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Not a valid --pr/);
