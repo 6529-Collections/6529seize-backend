@@ -91,7 +91,9 @@ const OUT_OF_SCOPE: Readonly<Record<string, string>> = {
   [tables.DROP_FORGE_JOBS_TABLE]:
     'Mint distribution checkpoints (public drops); no DM wave, group or member',
   [tables.DROP_FORGE_READINESS_TABLE]:
-    'Mint readiness checkpoints (public drops); no DM wave, group or member'
+    'Mint readiness checkpoints (public drops); no DM wave, group or member',
+  [tables.UNVERIFIED_MINT_PRICING_ALERTS_TABLE]:
+    'On-chain mint pricing alert receipts (public drops); no DM wave, group or member'
 };
 
 function entityFiles(dir: string): string[] {
