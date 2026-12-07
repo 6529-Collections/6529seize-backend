@@ -78,7 +78,7 @@ describe('GET /drops/signed-events', () => {
     findForDrops.mockResolvedValue(batch);
   });
 
-  it('reaches the batch handler, not the drop-by-id route', async () => {
+  it('routes signed-events to the batch handler', async () => {
     const response = await get('/drops/signed-events?drop_ids=a,b,a');
 
     expect(response).toEqual({ status: 200, body: batch });
