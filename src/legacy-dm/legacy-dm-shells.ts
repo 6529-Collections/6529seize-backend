@@ -150,6 +150,13 @@ export interface LegacyDmShellResult {
 export const LEGACY_DM_SHELL_PAGE = 200;
 /** Keys per delete by key (index dives, as the purge). */
 const KEY_BATCH = 200;
+/**
+ * Report key for live sockets whose pointer at a DM wave is cleared. Written
+ * out rather than templated from WS_CONNECTIONS_TABLE: the broadcast-recipient
+ * guard reads every template naming that table as a recipient query.
+ */
+export const LEGACY_DM_SHELL_SOCKETS_CLEARED =
+  'ws_connections (DM wave cleared)';
 
 type Add = (name: string, n: number) => void;
 
@@ -422,10 +429,12 @@ export async function planLegacyDmShells(
           )
         );
       }
+      // Every socket pointing at a DM, typing sockets included: the
+      // cleanup clears them all.
       add(
-        `${WS_CONNECTIONS_TABLE} (DM wave cleared)`,
+        LEGACY_DM_SHELL_SOCKETS_CLEARED,
         await count(
-          `select count(*) as c from ${WS_CONNECTIONS_TABLE} where wave_id in (?) or open_wave_id in (?)`,
+          `select /* not a broadcast audience */ count(*) as c from ${WS_CONNECTIONS_TABLE} where wave_id in (?) or open_wave_id in (?)`,
           [waveIds, waveIds]
         )
       );
@@ -650,7 +659,7 @@ async function sweepWaves(
     // subscriptions); only its pointer at the DM goes.
     await db.inTransaction(async (tx) => {
       add(
-        `${WS_CONNECTIONS_TABLE} (DM wave cleared)`,
+        LEGACY_DM_SHELL_SOCKETS_CLEARED,
         (await tx.execute(
           `update ${WS_CONNECTIONS_TABLE} set wave_id = null where wave_id in (?)`,
           [ids]

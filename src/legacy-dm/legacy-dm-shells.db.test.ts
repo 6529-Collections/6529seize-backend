@@ -32,6 +32,7 @@ import type {
 } from './legacy-dm-purge';
 import {
   executeLegacyDmShells,
+  LEGACY_DM_SHELL_SOCKETS_CLEARED,
   planLegacyDmShells,
   type LegacyDmShellJournal,
   type LegacyDmShellJournalEntry
@@ -388,7 +389,7 @@ describeWithSeed('Legacy DM shell deletion', seed(), () => {
     expect(Object.values(plan.blockers).every((n) => n === 0)).toBe(true);
     expect(plan.rows[PROFILES_ACTIVITY_LOGS_TABLE]).toBe(2);
     expect(plan.rows[WAVE_READER_METRICS_TABLE]).toBe(1);
-    expect(plan.rows[`${WS_CONNECTIONS_TABLE} (DM wave cleared)`]).toBe(1);
+    expect(plan.rows[LEGACY_DM_SHELL_SOCKETS_CLEARED]).toBe(1);
     expect(plan.rows[VIEWER_GROUP_SET_MEMBERS_TABLE]).toBe(4);
     expect(plan.kept[WAVE_RELAY_SUBSCRIPTIONS_TABLE]).toBe(1);
     expect(plan.orphanUploads).toEqual({
