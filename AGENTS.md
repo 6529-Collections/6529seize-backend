@@ -37,6 +37,12 @@
   PR/service grouping metadata and final publication signal; use the release-note opt-out
   only when the user explicitly requests suppressing release notes.
 
+## API monitoring data
+
+- To answer questions about API latency, traffic, alarms, or whether a PR or
+  deploy slowed the API down, follow
+  `ops/skills/api-endpoint-monitoring/SKILL.md`. It reads CloudWatch only.
+
 # Commiting to Git
 
 Use DCO signoff commits. Before committing, verify `git config user.name` and `git config user.email`; for GitHub commits, `user.email` should be the matching `accountcode+username@users.noreply.github.com` address unless the user explicitly wants another verified email. Commit with `git commit -s -m "<message>"` so Git appends `Signed-off-by: <user.name> <user.email>`.
