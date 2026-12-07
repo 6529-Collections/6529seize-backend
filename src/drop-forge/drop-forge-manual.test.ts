@@ -150,6 +150,18 @@ it('blocks ambiguous undeclared categories before allocating any credits', async
     'ambiguous'
   );
   expect(first.credited_tokens).toBeUndefined();
+  const proof = record.data.manual_transactions![0];
+  expect(proof.state).toBe('PENDING');
+  expect(proof.verification_error).toContain('ambiguous');
+  expect(await reconcileManual(record, chain, testConfig)).toBe(false);
+  expect(first.credited_tokens).toBeUndefined();
+  proof.action = 'ARTIST_AIRDROP';
+  delete proof.verification_error;
+  expect(await reconcileManual(record, chain, testConfig)).toBe(true);
+  expect(first.credited_tokens).toBe(1);
+  expect(
+    record.data.actions.find((action) => action.id === 'team')?.credited_tokens
+  ).toBeUndefined();
 });
 
 it('records confirmed manual research without crediting phase allocations or repeating the proof', async () => {

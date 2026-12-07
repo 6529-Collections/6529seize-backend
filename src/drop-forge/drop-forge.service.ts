@@ -51,7 +51,8 @@ function manualProgress(
   const proof = [...(record.data.manual_transactions ?? [])]
     .reverse()
     .find((it) => {
-      if (it.hash === action.hash) return true;
+      if (it.hash === action.hash || action.manual_hashes?.includes(it.hash))
+        return true;
       if (action.kind === 'INITIALIZE') return it.method === 'initializeClaim';
       if (action.kind === 'UPDATE')
         return (
@@ -61,6 +62,7 @@ function manualProgress(
       if (action.kind === 'PAY_ARTIST') return it.action === 'PAY_ARTIST';
       if (
         action.kind !== 'AIRDROP' ||
+        it.state === 'CONFIRMED' ||
         !it.action ||
         (it.method && it.method !== 'airdrop')
       )
@@ -77,7 +79,10 @@ function manualProgress(
   if (proof.reverted) state = ManualState.Reverted;
   else if (proof.verification_error) state = ManualState.NeedsReview;
   else if (proof.state === 'FAILED') state = ManualState.Reverted;
-  else if (proof.state === 'CONFIRMED' && action.hash === proof.hash)
+  else if (
+    proof.state === 'CONFIRMED' &&
+    (action.hash === proof.hash || action.manual_hashes?.includes(proof.hash))
+  )
     state = ManualState.Confirmed;
   else if (proof.mined || proof.state === 'CONFIRMED')
     state = ManualState.Mined;

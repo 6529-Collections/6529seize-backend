@@ -1,4 +1,3 @@
-import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { normalizeDistributionAllocations } from '@/api/distributions/api.distributions.service';
 import type { AllowlistNormalizedEntry } from '@/entities/IDistribution';
 import {
@@ -12,6 +11,7 @@ import {
 import { fetchRankedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import { DbPoolName } from '@/db-query.options';
 import {
+  isPendingLaunchReport,
   LaunchRecord,
   LaunchEvent,
   LaunchData,
@@ -422,6 +422,7 @@ export function addLaunchEvent(
     | 'audit_only'
     | 'formatted'
     | 'phase_summary'
+    | 'phase_incomplete_summary'
     | 'fee_wei'
     | 'airdrop_counts'
     | 'planned_airdrop'

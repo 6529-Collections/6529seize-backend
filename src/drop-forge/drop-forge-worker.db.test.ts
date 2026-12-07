@@ -1217,13 +1217,15 @@ describe('scheduled groups and manual takeover', () => {
           : null
       );
     f.chain.prepare.mockResolvedValue(f.unsigned);
-    await f.worker.tick(); // confirmed manual allocation and its outbox
-    await f.acknowledge();
-    await f.worker.tick(); // observe init even though the opening window expired
+    await f.worker.tick(); // Reconcile and queue the phase report before signing.
     saved = (await f.read())!;
     expect(saved.data.actions[0].state).toBe('CONFIRMED');
     expect(saved.data.actions[1].state).toBe('CONFIRMED');
     expect(saved.data.actions[2].state).toBe('RESERVED');
+    expect(
+      saved.data.events.filter((event) => event.phase_summary === 0)
+    ).toHaveLength(1);
+    expect(f.signer.sign).not.toHaveBeenCalled();
     expect(
       f.chain.prepare.mock.calls[f.chain.prepare.mock.calls.length - 1][1]
     ).toMatchObject({ kind: 'UPDATE', phase: 1 });

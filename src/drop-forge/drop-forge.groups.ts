@@ -101,7 +101,8 @@ export function isPhaseAction(action: LaunchAction): boolean {
 
 export function reportPhaseCompletion(
   record: LaunchRecord,
-  settled: LaunchAction
+  settled: LaunchAction,
+  incomplete = false
 ): void {
   if (!isPhaseAction(settled)) return;
   const phase = settled.phase;
@@ -109,14 +110,32 @@ export function reportPhaseCompletion(
     (action) => isPhaseAction(action) && action.phase === phase
   );
   const setup = actions.find((action) => action.kind !== 'AIRDROP');
-  if (
-    !setup ||
-    setup.state !== 'CONFIRMED' ||
-    !actions.every(isLaunchActionSettled) ||
-    record.data.events.some((event) => event.phase_summary === phase)
-  )
-    return;
+  const verified = actions.filter(
+    (action) => action.state === 'CONFIRMED' || action.credited_tokens
+  );
+  if (incomplete ? !verified.length : !phaseVerified(setup, actions)) return;
+  const summaryKey = incomplete ? 'phase_incomplete_summary' : 'phase_summary';
+  if (record.data.events.some((event) => event[summaryKey] === phase)) return;
 
+  const lines = phaseSummaryLines(
+    record,
+    setup,
+    incomplete ? verified : actions
+  );
+  const heading = incomplete ? 'verified work so far' : 'setup complete';
+  addLaunchEvent(
+    record,
+    `${incomplete ? 'ℹ️' : '✅'} **${record.data.phases[phase].name} ${heading}**\n${lines.join('\n')}`,
+    false,
+    { formatted: true, [summaryKey]: phase }
+  );
+}
+
+function phaseSummaryLines(
+  record: LaunchRecord,
+  setup: LaunchAction | undefined,
+  actions: LaunchAction[]
+): string[] {
   const explorer =
     record.data.chain_id === 1
       ? 'https://etherscan.io'
@@ -132,14 +151,17 @@ export function reportPhaseCompletion(
           .join(', ');
   }
 
-  const setupLabel =
-    setup.kind === 'INITIALIZE' ? 'Initialized' : 'Configuration updated';
-  const lines = [
-    link(
-      setup.observed ? `${setupLabel} manually` : setupLabel,
-      setup.hash ? [setup.hash] : []
-    )
-  ];
+  const lines: string[] = [];
+  if (setup?.state === 'CONFIRMED') {
+    const label =
+      setup.kind === 'INITIALIZE' ? 'Initialized' : 'Configuration updated';
+    lines.push(
+      link(
+        setup.observed ? `${label} manually` : label,
+        setup.hash ? [setup.hash] : []
+      )
+    );
+  }
   const airdrops = new Map<string, LaunchAction[]>();
   for (const action of actions) {
     if (action.kind !== 'AIRDROP') continue;
@@ -165,12 +187,14 @@ export function reportPhaseCompletion(
       `${link(label, hashes)} · ${tokens} ${tokens === 1 ? 'card' : 'cards'}`
     );
   }
-  addLaunchEvent(
-    record,
-    `✅ **${record.data.phases[phase].name} setup complete**\n${lines.join('\n')}`,
-    false,
-    { formatted: true, phase_summary: phase }
-  );
+  return lines;
+}
+
+function phaseVerified(
+  setup: LaunchAction | undefined,
+  actions: LaunchAction[]
+): boolean {
+  return setup?.state === 'CONFIRMED' && actions.every(isLaunchActionSettled);
 }
 
 function settledAirdropTokens(action: LaunchAction): number {

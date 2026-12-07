@@ -1,4 +1,3 @@
-import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import {
   dueActions,
   reportActionFailure,
@@ -31,6 +30,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  isPendingLaunchReport,
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,
@@ -544,7 +544,7 @@ export class DropForgeWorker {
       error instanceof LaunchSafetyError
         ? error.message
         : 'RPC or readiness check failed';
-    const auditOnly = repeatWalletBlock || action.attempt_error === message;
+    const auditOnly = !outsideWindow && repeatWalletBlock;
     const walletRetry =
       error instanceof LaunchWalletBlockError
         ? recordWalletBlock(record, action, this.config, error.reason, now)
@@ -555,6 +555,8 @@ export class DropForgeWorker {
       attempt,
       auditOnly
     });
+    if (outsideWindow || walletRetry === null)
+      reportPhaseCompletion(record, action, true);
     if (outsideWindow) action.window_reported = true;
   }
 
@@ -656,6 +658,7 @@ export class DropForgeWorker {
           { attempt }
         );
         action.window_reported = true;
+        reportPhaseCompletion(record, action, true);
       }
       return true;
     }

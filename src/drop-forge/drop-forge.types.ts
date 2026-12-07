@@ -126,6 +126,7 @@ export interface LaunchEvent {
   formatted?: boolean;
   audit_only?: boolean;
   phase_summary?: number;
+  phase_incomplete_summary?: number;
   attempt_id?: string;
   fee_wei?: string;
   airdrop_counts?: { wallets: number; tokens: number };
@@ -159,6 +160,7 @@ export interface LaunchData {
   manual_transactions?: Array<{
     hash: string;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
+    submitted_at?: number;
     mined?: boolean;
     reverted?: boolean;
     verification_error?: string;

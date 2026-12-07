@@ -1,4 +1,3 @@
-import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   CreateScheduleCommand,
@@ -12,6 +11,7 @@ import {
   wakeDropForge
 } from '@/drop-forge/drop-forge.wake';
 import {
+  isPendingLaunchReport,
   LaunchRecord,
   LaunchSafetyError,
   isLaunchActionSettled
@@ -137,16 +137,19 @@ export function launchNeedsContinuation(
   scheduled: boolean
 ): boolean {
   if (record.data.events.some(isPendingLaunchReport)) return true;
-  if (
-    record.data.manual_transactions?.some((proof) => proof.state === 'PENDING')
-  )
-    return true;
+  if (pendingReceiptDelay(record, now) !== undefined) return true;
   if (
     record.data.actions.some((action) =>
       ['SIGNED', 'RESERVED'].includes(action.state)
     )
   )
     return true;
+  if (
+    record.data.manual_transactions?.some(
+      (proof) => proof.state === 'PENDING' && proof.verification_error
+    )
+  )
+    return false;
   return (
     scheduled &&
     ['ARMED', 'RUNNING'].includes(record.state) &&
@@ -193,12 +196,25 @@ export async function continueLaunch(
     await wakeDropForge(
       { id: record.id, revision: record.revision },
       false,
-      record.data.manual_transactions?.some(
-        (proof) => proof.state === 'PENDING'
-      )
-        ? RECEIPT_POLL_SECONDS
-        : continuationDelay(actions, now)
+      pendingReceiptDelay(record, now) ?? continuationDelay(actions, now)
     );
+}
+
+function pendingReceiptDelay(
+  record: LaunchRecord,
+  now: number
+): number | undefined {
+  if (record.data.manual_lease) return undefined;
+  const proofs = (record.data.manual_transactions ?? []).filter(
+    (proof) => proof.state === 'PENDING'
+  );
+  if (proofs.length === 0 || proofs.some((proof) => proof.verification_error))
+    return undefined;
+  return proofs.some(
+    (proof) => proof.mined || now - (proof.submitted_at ?? now) < 900
+  )
+    ? RECEIPT_POLL_SECONDS
+    : 120;
 }
 
 function continuationDelay(

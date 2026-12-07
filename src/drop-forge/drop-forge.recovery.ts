@@ -1,4 +1,3 @@
-import { isPendingLaunchReport } from '@/drop-forge/drop-forge.types';
 import { Transaction } from 'ethers';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
@@ -9,6 +8,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  isPendingLaunchReport,
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,

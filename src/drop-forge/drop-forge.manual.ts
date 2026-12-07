@@ -60,9 +60,8 @@ async function assertRecoveryCanonical(
     if (!action.recovery?.outcome) continue;
     const winner = await chain.receipt(action.recovery.winner_hash!);
     if (
-      !winner ||
-      winner.blockHash !== action.recovery.block_hash ||
-      winner.confirmations < config.confirmations
+      (winner?.confirmations ?? 0) < config.confirmations ||
+      winner?.blockHash !== action.recovery.block_hash
     )
       throw new LaunchSafetyError(
         'Recovery nonce settlement is no longer canonical; manual credits are prohibited'
@@ -80,10 +79,7 @@ async function assertLatestManualCanonical(
     .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
   if (!latest) return;
   const receipt = await chain.receipt(latest.hash);
-  const expectedStatus =
-    latest.reverted || (latest.state === 'FAILED' && !latest.verification_error)
-      ? 0
-      : 1;
+  const expectedStatus = latest.state === 'FAILED' ? 0 : 1;
   if (
     receipt?.status !== expectedStatus ||
     receipt.blockHash !== latest.block_hash ||
@@ -378,6 +374,63 @@ async function reconcileArtistPayment(
   return true;
 }
 
+async function reconcileContractProof(
+  record: LaunchRecord,
+  proof: ManualProof,
+  chain: LaunchChain,
+  config: DropForgeConfig,
+  publishedMetadata: string,
+  waiting: Set<string>
+): Promise<void> {
+  if (!chain.inspectTransaction)
+    throw new LaunchSafetyError(
+      'Manual transaction verification is unavailable'
+    );
+  const { calldata, receipt } = await chain.inspectTransaction(
+    record.data.contract,
+    record.data.claim_id,
+    proof.hash
+  );
+  proof.mined = receipt !== null;
+  const decoded = claimAbi.parseTransaction({ data: calldata })!;
+  tagManualConfiguration(record, proof, decoded);
+  const scope =
+    decoded.name === 'airdrop'
+      ? (proof.action ?? 'unclassified-airdrop')
+      : 'configuration';
+  if (
+    !receipt ||
+    receipt.confirmations < config.confirmations ||
+    waitsForEarlierProof(decoded.name, scope, waiting)
+  ) {
+    waiting.add(scope);
+    return;
+  }
+  if (receipt.status !== 1)
+    recordManualRevert(record, proof, receipt, decoded.name);
+  try {
+    applyManualTransaction(record, decoded, proof, receipt, publishedMetadata);
+  } catch (error) {
+    if (!(error instanceof LaunchSafetyError)) throw error;
+    const operation = proof.action ?? decoded.name;
+    proof.verification_error = `Manual ${operation} needs review: ${proof.hash}. ${error.message}`;
+    throw new LaunchSafetyError(proof.verification_error);
+  }
+}
+
+function waitsForEarlierProof(
+  method: string,
+  scope: string,
+  waiting: Set<string>
+): boolean {
+  // Unclassified airdrops can overlap any declared airdrop allocation.
+  return (
+    waiting.has(scope) ||
+    (method === 'airdrop' && waiting.has('unclassified-airdrop')) ||
+    (scope === 'unclassified-airdrop' && waiting.size > 0)
+  );
+}
+
 export async function reconcileManual(
   record: LaunchRecord,
   chain: LaunchChain,
@@ -387,67 +440,30 @@ export async function reconcileManual(
   if (record.data.manual_lease) return false;
   await assertRecoveryCanonical(record, chain, config);
   await assertLatestManualCanonical(record, chain, config);
+  const pending = (record.data.manual_transactions ?? []).filter(
+    (proof) => proof.state === 'PENDING'
+  );
+  if (pending.some((proof) => proof.verification_error)) return false;
   const waiting = new Set<string>();
-  for (const proof of record.data.manual_transactions ?? []) {
-    if (proof.state !== 'PENDING') continue;
+  // Credit proofs in order so a second receipt sees the remaining allocations.
+  for (const proof of pending) {
+    proof.submitted_at ??= Math.floor(Date.now() / 1000);
     if (proof.action === 'PAY_ARTIST') {
-      const scope = proof.action;
       if (
-        waiting.has(scope) ||
-        !(await reconcileArtistPayment(record, proof, chain, config))
+        !waiting.has(proof.action) &&
+        (await reconcileArtistPayment(record, proof, chain, config))
       )
-        waiting.add(scope);
-      continue;
-    }
-    if (!chain.inspectTransaction)
-      throw new LaunchSafetyError(
-        'Manual transaction verification is unavailable'
-      );
-    const evidence = await chain.inspectTransaction(
-      record.data.contract,
-      record.data.claim_id,
-      proof.hash
-    );
-    const receipt = evidence.receipt;
-    proof.mined = receipt !== null;
-    proof.reverted = receipt?.status === 0;
-    const decoded = claimAbi.parseTransaction({ data: evidence.calldata })!;
-    tagManualConfiguration(record, proof, decoded);
-    // Keep an ambiguous airdrop in order with all other airdrop evidence.
-    const ambiguous = decoded.name === 'airdrop' && !proof.action;
-    const scope =
-      decoded.name === 'airdrop'
-        ? (proof.action ?? 'unclassified-airdrop')
-        : 'configuration';
-    if (
-      !receipt ||
-      receipt.confirmations < config.confirmations ||
-      waiting.has(scope) ||
-      (decoded.name === 'airdrop' && waiting.has('unclassified-airdrop')) ||
-      (ambiguous && waiting.size > 0)
-    ) {
-      waiting.add(scope);
-      if (ambiguous) waiting.add('unclassified-airdrop');
-      continue;
-    }
-    if (receipt.status !== 1)
-      recordManualRevert(record, proof, receipt, decoded.name);
-    try {
-      applyManualTransaction(
+        continue;
+      waiting.add(proof.action);
+    } else {
+      await reconcileContractProof(
         record,
-        decoded,
         proof,
-        receipt,
-        publishedMetadata
+        chain,
+        config,
+        publishedMetadata,
+        waiting
       );
-    } catch (error) {
-      if (!(error instanceof LaunchSafetyError)) throw error;
-      proof.state = 'FAILED';
-      proof.block_number = receipt.blockNumber;
-      proof.block_hash = receipt.blockHash;
-      const operation = proof.action ?? decoded.name;
-      proof.verification_error = `Manual ${operation} needs review: ${proof.hash}. ${error.message}`;
-      throw new LaunchSafetyError(proof.verification_error);
     }
   }
   return waiting.size === 0;

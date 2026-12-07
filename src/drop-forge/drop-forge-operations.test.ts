@@ -201,3 +201,50 @@ it('registers manual initialization under its own row and audits a repeated hash
     true
   ]);
 });
+
+it('allows an operator to assign an airdrop category to the same unresolved hash', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  record.state = 'BLOCKED';
+  record.data.manual_transactions = [
+    {
+      hash,
+      state: 'PENDING',
+      method: 'airdrop',
+      action: 'TEAM_AIRDROP',
+      verification_error: 'Manual airdrop category is ambiguous'
+    }
+  ];
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: encodeLaunchAction(record.data, record.data.actions[1]),
+      receipt: null
+    });
+  const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_id, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  await coordinateManual(
+    1,
+    testConfig.signer,
+    'SUBMIT',
+    undefined,
+    hash,
+    'PHASE0_AIRDROP',
+    {}
+  );
+  expect(record.data.manual_transactions).toEqual([
+    { hash, state: 'PENDING', method: 'airdrop', action: 'PHASE0_AIRDROP' }
+  ]);
+  expect(archive).toHaveBeenCalledWith(
+    testConfig,
+    1,
+    hash,
+    'PHASE0_AIRDROP',
+    {},
+    'TEAM_AIRDROP'
+  );
+  expect(record.state).toBe('BLOCKED');
+});
