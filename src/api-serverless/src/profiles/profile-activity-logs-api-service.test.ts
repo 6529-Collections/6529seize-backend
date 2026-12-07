@@ -144,3 +144,56 @@ describe('ProfileActivityLogsApiService wave read context', () => {
     );
   });
 });
+
+describe('ProfileActivityLogsApiService paging', () => {
+  beforeEach(() => {
+    jest.spyOn(identitiesDb, 'getProfileHandlesByIds').mockResolvedValue({});
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  function logs(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `log-${index}`,
+      profile_id: 'profile-1',
+      target_id: null,
+      proxy_id: null,
+      type: ProfileActivityLogType.DROP_CREATED,
+      contents: JSON.stringify({}),
+      additional_data_1: null,
+      additional_data_2: null,
+      created_at: new Date(1000 - index)
+    }));
+  }
+
+  it.each([
+    // The search finds one entry past the page when another page exists.
+    { requested: 2000, found: 501, expectedSize: 500, expectedNext: true },
+    { requested: 600, found: 300, expectedSize: 300, expectedNext: false },
+    { requested: 300, found: 301, expectedSize: 300, expectedNext: true },
+    { requested: 300, found: 120, expectedSize: 120, expectedNext: false }
+  ])(
+    'returns $expectedSize entries and next $expectedNext for page_size $requested',
+    async ({ requested, found, expectedSize, expectedNext }) => {
+      const { service, profileActivityLogsDb } = createService();
+      profileActivityLogsDb.searchLogs.mockResolvedValue(logs(found) as never);
+
+      const result = await service.getProfileActivityLogsFiltered(
+        {
+          profileId: 'profile-1',
+          includeProfileIdToIncoming: false,
+          pageRequest: { page: 1, page_size: requested },
+          order: 'desc',
+          group_id: null
+        },
+        { authenticationContext: AuthenticationContext.notAuthenticated() }
+      );
+
+      expect(result.data).toHaveLength(expectedSize);
+      expect(result.next).toBe(expectedNext);
+      expect(
+        profileActivityLogsDb.searchLogs.mock.calls[0][0].pageRequest
+      ).toEqual({ page: 1, page_size: Math.min(requested, 500) });
+    }
+  );
+});

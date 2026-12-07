@@ -48,6 +48,9 @@ import {
 
 const mysql = require('mysql');
 
+/** Most log entries one page returns. */
+export const PROFILE_LOGS_MAX_PAGE_SIZE = 500;
+
 const PROFILE_LATEST_LOG_RETRY_CODES = new Set([
   'ER_LOCK_DEADLOCK',
   'ER_LOCK_WAIT_TIMEOUT'
@@ -362,15 +365,14 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     ctx.timer?.start(`${this.constructor.name}->searchLogs`);
     const allTypes = !type.length;
 
-    const MAX_PAGE_SIZE = 500;
     const DEFAULT_PAGE_SIZE = 200;
 
     const page = params.pageRequest.page;
     const page_size =
       params.pageRequest.page_size < 1
         ? DEFAULT_PAGE_SIZE
-        : params.pageRequest.page_size > MAX_PAGE_SIZE
-          ? MAX_PAGE_SIZE
+        : params.pageRequest.page_size > PROFILE_LOGS_MAX_PAGE_SIZE
+          ? PROFILE_LOGS_MAX_PAGE_SIZE
           : params.pageRequest.page_size;
 
     const offsetVal = (page - 1) * page_size;

@@ -5160,13 +5160,13 @@ paths:
       parameters:
         - name: page_size
           in: query
-          description: Members per page, 50 by default.
+          description: Members per page, 50 by default and 2000 at most.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
+            maximum: 2000
         - name: page
           in: query
           description: The page to return, starting at 1.
@@ -10071,7 +10071,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateDropRequest"
       responses:
-        "201":
+        "200":
           description: >-
             The created drop. A retry carrying an already used client_drop_id
             returns the drop created the first time.
@@ -10092,6 +10092,10 @@ paths:
             waves that stay on 6529.io (stays_on_site true) never require a
             signature. A proxy cannot sign for the profile it acts for. The body
             is {"error": "...", "code": "..."}.
+        "404":
+          description: >-
+            A wave in mentioned_waves does not exist, or the author cannot read
+            it.
         "409":
           description: >-
             client_drop_id was already used by this author for a different wave
@@ -10896,9 +10900,12 @@ paths:
         - Drops
       summary: Create S3 URL for drop media upload
       description: >-
-        Requires authentication; content_type must be one of the defined MIME
-        types. Optional `purpose` (default `chat`) is recorded with the upload;
-        chat uploads get a neutral public file name.
+        Requires authentication. Returns a URL that takes a video, audio or GLB
+        file in one PUT, with a `Content-Type` header equal to the returned
+        `content_type`, for 15 minutes. Image types return 400: upload images
+        with POST /drop-media/multipart-upload. content_type must be one of the
+        defined MIME types. Optional `purpose` (default `chat`) is recorded with
+        the upload; chat uploads get a neutral public file name.
       operationId: createDropMediaUrl
       requestBody:
         required: true
@@ -10907,7 +10914,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11012,11 +11019,16 @@ paths:
         - Drops
       summary: Get upload ID and key for multipart upload
       description: >-
-        Requires authentication; content_type must be one of the defined MIME
-        types. Optional `purpose` (default `chat`): chat images are published
-        with identifying metadata removed and every chat upload gets a neutral
-        public file name; `decision_entry` uploads keep the original bytes and
-        file name and can only be attached to a decision entry.
+        Requires authentication. Starts an upload in parts, the way to upload
+        any drop media and the only way for images: get a URL for each part from
+        POST /drop-media/multipart-upload/part, then finish with POST
+        /drop-media/multipart-upload/completion. An image's response also has
+        media_upload_id. Each upload counts against the profile's rolling daily
+        upload budget. content_type must be one of the defined MIME types.
+        Optional `purpose` (default `chat`): chat images are published with
+        identifying metadata removed and every chat upload gets a neutral public
+        file name; `decision_entry` uploads keep the original bytes and file
+        name and can only be attached to a decision entry.
       operationId: createMultipartDropMediaUrl
       requestBody:
         required: true
@@ -11025,7 +11037,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11033,12 +11045,21 @@ paths:
                 $ref: "#/components/schemas/ApiStartMultipartMediaUploadResponse"
         "400":
           description: Invalid request
+        "429":
+          description: >-
+            The profile's upload budget is used up, with code
+            MEDIA_UPLOAD_BUDGET_EXCEEDED.
   /drop-media/multipart-upload/part:
     post:
       tags:
         - Drops
       summary: Upload a part of multipart upload
-      description: Requires the user to be authenticated
+      description: >-
+        Requires authentication, and only the profile that started the upload
+        may use it. Returns a URL that takes one part of the file in a PUT for
+        one hour. Parts are numbered from 1, and every part but the last must be
+        at least 5 MiB. Keep the ETag header of each PUT response for the
+        completion.
       operationId: uploadPartOfDropMultipartUpload
       requestBody:
         required: true
@@ -11047,7 +11068,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11060,7 +11081,12 @@ paths:
       tags:
         - Drops
       summary: Complete the multipart upload
-      description: Requires the user to be authenticated
+      description: >-
+        Requires authentication. parts lists each part_no with the ETag its PUT
+        returned. Video, audio and GLB media is at media_url at once, with
+        media_status ready. An image is published at media_url only after the
+        API removes its identifying metadata: media_status is processing until
+        GET /drop-media/uploads/{media_upload_id} reports ready or failed.
       operationId: completeDropMultipartUpload
       requestBody:
         required: true
@@ -11069,7 +11095,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCompleteMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11077,12 +11103,20 @@ paths:
                 $ref: "#/components/schemas/ApiCompleteMultipartUploadResponse"
         "400":
           description: Invalid request
+        "413":
+          description: >-
+            A video, audio or GLB file is larger than 500 MiB, with code
+            MEDIA_TOO_LARGE. The upload is discarded.
   /drop-media/uploads/{media_upload_id}:
     get:
       tags:
         - Drops
       summary: Get drop or wave media upload status
-      description: Returns the final media URL and async sanitizer status.
+      description: >-
+        Requires authentication, and only the uploader may read it. Returns the
+        media URL and its status. An image is processing until the API has
+        removed its identifying metadata and published it at media_url, then
+        ready; failed comes with media_error.
       operationId: getDropMediaUploadStatus
       parameters:
         - name: media_upload_id
@@ -17250,17 +17284,24 @@ paths:
       tags:
         - NFT Owners
       summary: Get NFT owners
+      description: >-
+        Returns how many of each NFT every consolidation holds, a page at a
+        time. Rows are ordered by contract address, then token ID, both in
+        `sort_direction`, and not by balance. The order of one token's owners is
+        not defined.
       operationId: getNftOwners
       parameters:
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Rows per page. Missing or non-integer values use 50. There is no
+            upper limit.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
+            default: 50
         - name: page
           in: query
           description: Default is 1
@@ -17271,7 +17312,7 @@ paths:
             minimum: 1
         - name: sort_direction
           in: query
-          description: Default is DESC
+          description: Orders the contracts and token IDs. Default is DESC.
           required: false
           schema:
             type: string
@@ -17280,13 +17321,15 @@ paths:
               - DESC
         - name: contract
           in: query
-          description: Filter by contract address
+          description: Keeps the rows of one contract address.
           required: false
           schema:
             type: string
         - name: token_id
           in: query
-          description: Filter by token ID
+          description: >-
+            Keeps these token IDs: one ID or a comma-separated list, in a single
+            query value.
           required: false
           schema:
             type: string
@@ -17296,8 +17339,9 @@ paths:
           content:
             application/json:
               schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
+                $ref: "#/components/schemas/ApiNftOwnerPage"
+        "400":
+          description: The contract or token_id parameter is repeated.
   /nft-owners/consolidation/{consolidation_key}:
     get:
       tags:
@@ -17312,13 +17356,15 @@ paths:
             type: string
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Rows per page. Missing or non-integer values use 50. There is no
+            upper limit.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
+            default: 50
         - name: page
           in: query
           description: Default is 1
@@ -17354,8 +17400,7 @@ paths:
           content:
             application/json:
               schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftOwnerPage"
+                $ref: "#/components/schemas/ApiNftOwnerPage"
   /nft_history/{contract}/{nft_id}:
     get:
       tags:
@@ -17426,17 +17471,23 @@ paths:
       tags:
         - NFTs
       summary: Get NFTs
+      description: >-
+        Returns NFTs a page at a time, ordered by contract address from last to
+        first, then by token ID in `sort_direction`.
       operationId: getNfts
       parameters:
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Number of NFTs per page. Missing or non-integer values use 101.
+            Integers are clamped to the range 1 to 101.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
             maximum: 101
+            default: 101
         - name: page
           in: query
           description: Default is 1
@@ -17447,7 +17498,7 @@ paths:
             minimum: 1
         - name: sort_direction
           in: query
-          description: Default is DESC
+          description: Orders the token IDs within each contract. Default is DESC.
           required: false
           schema:
             type: string
@@ -17456,13 +17507,17 @@ paths:
               - DESC
         - name: id
           in: query
-          description: Filter by NFT ID
+          description: >-
+            Keeps these token IDs: one ID or a comma-separated list, in a single
+            query value.
           required: false
           schema:
             type: string
         - name: contract
           in: query
-          description: Filter by NFT ID
+          description: >-
+            Keeps the NFTs of these contracts: one address or a comma-separated
+            list, in a single query value.
           required: false
           schema:
             type: string
@@ -17472,9 +17527,9 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiNftsPage"
+                $ref: "#/components/schemas/ApiNftsPage"
+        "400":
+          description: The id or contract parameter is repeated.
   /nfts/gradients:
     get:
       tags:
@@ -18123,17 +18178,23 @@ paths:
       tags:
         - Owners Balances
       summary: Get owner balances
+      description: >-
+        Returns each consolidation's NFT balances a page at a time, ordered by
+        `total_balance`. The rows carry no TDH or ranks; read those from
+        `/owners-balances/consolidation/{consolidation_key}`.
       operationId: getOwnerBalances
       parameters:
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Rows per page. Missing or non-integer values use 50. There is no
+            upper limit.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
+            default: 50
         - name: page
           in: query
           description: Default is 1
@@ -18144,7 +18205,7 @@ paths:
             minimum: 1
         - name: sort_direction
           in: query
-          description: Default is DESC
+          description: Orders the rows by `total_balance`. Default is DESC.
           required: false
           schema:
             type: string
@@ -18157,9 +18218,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiOwnerBalancePage"
+                $ref: "#/components/schemas/ApiOwnerBalancePage"
   /owners-balances/consolidation/{consolidation_key}:
     get:
       tags:
@@ -20647,8 +20706,8 @@ paths:
           in: query
           required: false
           description: >-
-            Entries per page, at most 500. NIC mode defaults to 50 and accepts 1
-            to 500.
+            Entries per page, 500 by default. A larger value gets pages of 500
+            entries. NIC mode defaults to 50 and accepts 1 to 500.
           schema:
             type: integer
       responses:
@@ -22806,7 +22865,7 @@ paths:
           description: >-
             The collection that `balance` and the TDH fields count. Without it,
             `balance` counts the tokens of all four collections. Meme Lab cards
-            earn no TDH.
+            earn no TDH. Any letter case works; an unknown value returns 400.
           required: false
           schema:
             $ref: "#/components/schemas/ApiConsolidatedTdhMetricsContent"
@@ -22816,7 +22875,8 @@ paths:
             Keeps the collectors who hold a collection. `Meme SZN Set` keeps
             those with a full set of every Meme Card, or of one `season`'s
             cards. `Genesis Set` keeps those with cards 1 to 3. `All`, like no
-            value, keeps every collector.
+            value, keeps every collector. Any letter case works; an unknown
+            value returns 400.
           required: false
           schema:
             $ref: "#/components/schemas/ApiConsolidatedTdhMetricsCollector"
@@ -22855,7 +22915,7 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: Unsupported sort field or TDH view
+          description: Unsupported sort field, TDH view, content or collector
   /tdh_global_history:
     get:
       tags:
@@ -23255,46 +23315,61 @@ paths:
       tags:
         - Transactions
       summary: Get transactions
+      description: >-
+        Returns NFT transactions, newest block first. Meme Lab transactions are
+        in `/transactions_memelab`.
       operationId: getTransactions
       parameters:
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Invalid values use the default. Integers outside the range are
+            clamped to 1 through 50.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
+            maximum: 50
+            default: 50
         - name: page
           in: query
-          description: Default is 1
+          description: >-
+            The page number starts at 1. Invalid or non-positive values use the
+            default, and values above 10000 are capped at 10000.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-        - name: wallets
+            maximum: 10000
+            default: 1
+        - name: wallet
           in: query
-          description: Filter by wallet address
+          description: >-
+            Filter by comma-separated wallet addresses or ENS names in a single
+            query value. Sales and burns match the sender, purchases match the
+            recipient, and other queries match either address.
           required: false
           schema:
             type: string
         - name: contract
           in: query
-          description: Filter by contract address
+          description: >-
+            Filter by comma-separated contract addresses in a single query
+            value.
           required: false
           schema:
             type: string
-        - name: nfts
+        - name: id
           in: query
-          description: Filter by NFT ID
+          description: Filter by comma-separated token IDs in a single query value.
           required: false
           schema:
             type: string
         - name: filter
           in: query
-          description: Filter by transaction type
+          description: Filter by transaction type. Unrecognized values are ignored.
           required: false
           schema:
             type: string
@@ -23303,16 +23378,19 @@ paths:
               - purchases
               - transfers
               - airdrops
+              - mints
               - burns
       responses:
         "200":
-          description: successful operation
+          description: Page of matching transactions.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiTransactionPage"
+                $ref: "#/components/schemas/ApiTransactionPage"
+        "400":
+          description: >-
+            Each wallet, contract or id parameter must be a single query value.
+            Use commas to pass several.
   /transactions_memelab:
     get:
       tags:
@@ -25193,7 +25271,8 @@ paths:
           description: >-
             Waves per page. `SEARCH`: 20 by default, 50 at most. `OVERVIEW`: 10
             by default, 20 at most. `HOT`: 25 by default and at most.
-            `FAVOURITES`: 50 by default, 100 at most.
+            `FAVOURITES`: 50 by default, 100 at most. A value over the view's
+            maximum returns 400.
           required: false
           schema:
             type: integer
@@ -36148,13 +36227,20 @@ components:
         url:
           type: string
           maxLength: 2000
+          description: The media_url of a completed upload.
         mime_type:
           type: string
           maxLength: 100
+          description: >-
+            The mime_type the upload completion returned, or the uploaded
+            content_type when it returned none.
         media_upload_id:
           type: string
           maxLength: 100
           nullable: true
+          description: >-
+            The upload's media_upload_id, which images have. It links the drop
+            to the upload's processing status.
     ApiCreateDropPart:
       type: object
       required:
@@ -36216,7 +36302,6 @@ components:
       type: object
       required:
         - wave_id
-        - type
       allOf:
         - $ref: "#/components/schemas/ApiCreateWaveDropRequest"
       properties:
@@ -36359,12 +36444,14 @@ components:
       required:
         - content_type
         - file_name
-        - file_size
       properties:
         content_type:
           $ref: "#/components/schemas/ApiMediaUploadMimeType"
         file_name:
           type: string
+          description: >-
+            Must end in an extension that matches content_type, such as .png for
+            image/png or .jpg for image/jpeg.
           example: image.png
         purpose:
           $ref: "#/components/schemas/ApiMediaUploadPurpose"
@@ -36393,10 +36480,14 @@ components:
           type: string
           maxLength: 250
           minLength: 1
+          description: The wave's name as the content writes it, in `#[name]`.
         wave_id:
           type: string
           maxLength: 100
           minLength: 1
+          description: >-
+            The linked wave. It must exist and be one the author can read, or
+            the drop returns 404.
     ApiCreateNewProfileProxy:
       type: object
       required:
@@ -38660,13 +38751,21 @@ components:
         mentioned_profile_id:
           type: string
           format: uuid
+          description: The mentioned identity's profile ID.
         handle_in_content:
           type: string
           maxLength: 100
+          description: >-
+            The handle as the content writes it, in `@[handle]`. The API finds
+            the identity by this handle in any letter case and stores it as the
+            identity spells it; a handle that matches no identity is dropped.
         current_handle:
           type: string
           maxLength: 100
           nullable: true
+          description: >-
+            The identity's handle now. Reads return it; a create or edit that
+            sends it returns 400.
     ApiDropMetadata:
       type: object
       required:
@@ -48211,7 +48310,71 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/ApiOwnerBalance"
+            $ref: "#/components/schemas/ApiOwnerBalanceRow"
+    ApiOwnerBalanceRow:
+      type: object
+      description: One consolidation's NFT balances, without TDH or ranks.
+      required:
+        - consolidation_key
+        - created_at
+        - updated_at
+        - total_balance
+        - gradients_balance
+        - nextgen_balance
+        - memelab_balance
+        - unique_memelab
+        - memes_balance
+        - unique_memes
+        - genesis
+        - nakamoto
+        - memes_cards_sets
+        - memes_cards_sets_minus1
+        - memes_cards_sets_minus2
+      properties:
+        consolidation_key:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        total_balance:
+          type: integer
+          format: int64
+        gradients_balance:
+          type: integer
+          format: int64
+        nextgen_balance:
+          type: integer
+          format: int64
+        memelab_balance:
+          type: integer
+          format: int64
+        unique_memelab:
+          type: integer
+          format: int64
+        memes_balance:
+          type: integer
+          format: int64
+        unique_memes:
+          type: integer
+          format: int64
+        genesis:
+          type: integer
+          format: int64
+        nakamoto:
+          type: integer
+          format: int64
+        memes_cards_sets:
+          type: integer
+          format: int64
+        memes_cards_sets_minus1:
+          type: integer
+          format: int64
+        memes_cards_sets_minus2:
+          type: integer
+          format: int64
     ApiPageBase:
       type: object
       required:
