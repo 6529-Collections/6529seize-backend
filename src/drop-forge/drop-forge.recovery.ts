@@ -8,6 +8,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  isPendingLaunchReport,
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,
@@ -360,7 +361,7 @@ export class DropForgeRecovery {
             .reverse()
             .find((it) => !it.signed_tx);
           if (attempt) {
-            if (record.data.events.some((it) => !it.drop_id)) return null;
+            if (record.data.events.some(isPendingLaunchReport)) return null;
             if (attempt.operation === 'ORIGINAL' || !this.chain.prepareRecovery)
               throw new LaunchSafetyError('Recovery signing is unavailable');
             const cap =
