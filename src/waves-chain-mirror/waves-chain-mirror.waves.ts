@@ -117,12 +117,16 @@ export function isChainOwnedWave(wave: ChainWave): boolean {
 /**
  * Whether the chain replaced an imported wave's policy: its groups
  * (policyVersion) or only its document (version, which a document change
- * raises without policyVersion). Its document is then the chain's.
+ * raises without policyVersion). Its document is then the chain's. Closing
+ * a wave raises its version by one too (WAVE_CLOSE), so a closed wave
+ * counts only past version 2: one only closed keeps 6529.io's own fields.
  */
 export function isChainChangedImport(
-  wave: Pick<ChainWave, 'version' | 'policyVersion'>
+  wave: Pick<ChainWave, 'version' | 'policyVersion' | 'status'>
 ): boolean {
-  return wave.policyVersion > 1 || wave.version > 1;
+  return (
+    wave.policyVersion > 1 || wave.version > (wave.status === 'closed' ? 2 : 1)
+  );
 }
 
 /**
@@ -237,6 +241,19 @@ export function parseWaveDocument(bytes: Uint8Array): WaveDocumentRead {
   }
   const chat = isObject(doc.chat) ? doc.chat : {};
   const replies = isObject(chat.replies) ? chat.replies : {};
+  // Slow mode is a whole number of milliseconds or absent, as the frontend
+  // writes it: a document that carries it as anything else (a string, a
+  // list) is not taken, rather than read one way here and another there.
+  if (
+    chat.slow_mode_cooldown_ms !== undefined &&
+    chat.slow_mode_cooldown_ms !== null &&
+    !(
+      typeof chat.slow_mode_cooldown_ms === 'number' &&
+      Number.isSafeInteger(chat.slow_mode_cooldown_ms)
+    )
+  ) {
+    return invalid('wave_document_invalid');
+  }
   const slowMode = Number(chat.slow_mode_cooldown_ms);
   let metadata: Record<string, string> | null = null;
   if (doc.metadata !== undefined && doc.metadata !== null) {

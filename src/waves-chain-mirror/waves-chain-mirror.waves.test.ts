@@ -4,6 +4,7 @@ import {
   chainWaveOf,
   checkedWaveRequest,
   EMPTY_DESCRIPTION,
+  isChainChangedImport,
   isChainOwnedWave,
   metadataChangesOf,
   parseWaveDocument,
@@ -58,6 +59,13 @@ describe('waves chain mirror waves', () => {
     // A new document alone raises the wave's version, not policyVersion.
     expect(isChainOwnedWave({ ...imported, version: 2 })).toBe(true);
     expect(isChainOwnedWave({ ...imported, status: 'closed' })).toBe(true);
+    // Closing raises the version by one: a wave only closed is at 2 and
+    // keeps 6529.io's own fields; one whose document changed too is past it.
+    const closed = { ...imported, status: 'closed', version: 2 };
+    expect(isChainChangedImport(closed)).toBe(false);
+    expect(isChainChangedImport({ ...closed, version: 3 })).toBe(true);
+    expect(isChainChangedImport({ ...imported, version: 2 })).toBe(true);
+    expect(isChainChangedImport(imported)).toBe(false);
     expect(waveIdOf(imported)).toBe('u-1');
     expect(waveWrittenKey({ ...wave, readGroupId: G })).not.toBe(
       waveWrittenKey(wave)

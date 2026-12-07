@@ -2601,9 +2601,11 @@ describe('WavesChainObjectsMirror: waves', () => {
         admin_drop_deletion_enabled: false
       })
     );
+    // The author edited the description on 6529.io after the move: it is
+    // newer than the one in the chain's document.
     store.drops.set(`description-of-${LEGACY_WAVE}`, {
       authorId: 'profile-1',
-      parts: [{ content: 'What this wave is about', media: [] }]
+      parts: [{ content: 'Edited on 6529.io after the move', media: [] }]
     });
     store.metadata.set(
       LEGACY_WAVE,
@@ -2638,6 +2640,11 @@ describe('WavesChainObjectsMirror: waves', () => {
         waveId: LEGACY_WAVE,
         patch: { admin_drop_deletion_enabled: true }
       })
+    ]);
+    // A change to the document alone leaves 6529.io's newer description.
+    expect(store.descriptions).toEqual([]);
+    expect(store.drops.get(`description-of-${LEGACY_WAVE}`)?.parts).toEqual([
+      { content: 'Edited on 6529.io after the move', media: [] }
     ]);
   });
 
@@ -2685,11 +2692,13 @@ describe('WavesChainObjectsMirror: waves', () => {
   it('closes an imported wave the chain closed, leaving its other fields', async () => {
     const { store, run } = world();
     store.waves.set(LEGACY_WAVE, aWaveRow(LEGACY_WAVE, { name: 'Imported' }));
+    // WAVE_CLOSE raises the version by one, from the import's 1 to 2.
     store.chainWaves = [
       aChainWaveRow(chainWord('0c'), {
         origin: 'legacy',
         legacyId: LEGACY_WAVE,
         status: 'closed',
+        version: 2,
         controller: chainWord('77')
       })
     ];
@@ -2700,6 +2709,47 @@ describe('WavesChainObjectsMirror: waves', () => {
         patch: { chat: { enabled: false } },
         createdBy: null
       }
+    ]);
+  });
+
+  it('takes the document of an imported wave closed after a document change', async () => {
+    const { store, documents, run } = world();
+    store.waves.set(
+      LEGACY_WAVE,
+      aWaveRow(LEGACY_WAVE, {
+        name: 'Made on the chain',
+        picture: aWaveDoc().picture,
+        created_by: 'profile-1',
+        chat_replies_open: true,
+        admin_drop_deletion_enabled: false
+      })
+    );
+    store.drops.set(`description-of-${LEGACY_WAVE}`, {
+      authorId: 'profile-1',
+      parts: [{ content: 'What this wave is about', media: [] }]
+    });
+    store.metadata.set(
+      LEGACY_WAVE,
+      new Map([['wave_display.rules.custom', 'Be kind']])
+    );
+    documents.put(CID2, aWaveDoc());
+    // Version 1 (import), 2 (a document change), 3 (closed).
+    store.chainWaves = [
+      aChainWaveRow(chainWord('0c'), {
+        origin: 'legacy',
+        legacyId: LEGACY_WAVE,
+        status: 'closed',
+        version: 3,
+        controller: P1,
+        metadataCid: CID2
+      })
+    ];
+    await run();
+    expect(store.waveEdits).toEqual([
+      expect.objectContaining({
+        waveId: LEGACY_WAVE,
+        patch: expect.objectContaining({ admin_drop_deletion_enabled: true })
+      })
     ]);
   });
 

@@ -260,7 +260,7 @@ export class WavesChainObjectsDb extends LazyDbAccessCompatibleService {
            or cast(json_unquote(json_extract(data, '$.policyVersion'))
                    as unsigned) > 1
            or cast(json_unquote(json_extract(data, '$.version'))
-                   as unsigned) > 1
+                   as unsigned) > 1 + (status = 'closed')
            or :rebuild
         order by wave_id`,
       { rebuild: this.mode === 'rebuild' }
