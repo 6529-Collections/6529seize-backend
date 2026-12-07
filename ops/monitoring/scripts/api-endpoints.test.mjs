@@ -396,6 +396,25 @@ test('dashboard variables replace every placeholder and the widgets fit the grid
   }
 });
 
+test('the requests ranking orders routes by their requests in the range', () => {
+  const body = dashboardBody({
+    apiFunction: 'seizeAPI',
+    logGroup: '/aws/lambda/seizeAPI'
+  });
+  const queries = body.widgets
+    .flatMap((widget) => widget.properties.metrics ?? [])
+    .flat()
+    .map((entry) => entry?.expression ?? '')
+    .filter((expression) => expression.startsWith('SELECT '));
+  assert.equal(queries.length, 1);
+  // In ORDER BY, SUM() adds the per-period request counts; COUNT() would
+  // count the periods with any request, so a burst would rank below a trickle.
+  assert.match(
+    queries[0],
+    new RegExp(`ORDER BY SUM\\(\\) ${PLACEHOLDERS.order} LIMIT ${PLACEHOLDERS.top}$`)
+  );
+});
+
 test('the dashboard and saved queries default to an endpoint the API has today', () => {
   assert.ok(scanApiRoutes().labels.includes(DEFAULT_ENDPOINT));
   const examples = SAVED_QUERIES.flatMap(
