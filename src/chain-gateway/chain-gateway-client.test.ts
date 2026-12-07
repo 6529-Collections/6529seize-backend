@@ -4341,3 +4341,156 @@ describe('LruCache', () => {
     expect(cache.size).toBe(2);
   });
 });
+
+describe("an identity's control and a wallet's own rules", () => {
+  const P = '0x' + 'ab'.repeat(32);
+  const W = '0x' + '01'.repeat(20);
+  const control = (over: Record<string, unknown> = {}) => ({
+    principalId: P,
+    controlRule: true,
+    decides: true,
+    policyInForce: false,
+    tdhDay: 20_794,
+    wallets: [
+      { wallet: W, standing: 'senior' },
+      { wallet: '0x' + '02'.repeat(20), standing: 'probation' }
+    ],
+    seniors: 1,
+    atOnceSigners: 1,
+    memberChangeDelayMs: 604_800_000,
+    pending: [
+      {
+        changeId: '0x' + '07'.repeat(32),
+        kind: 'join',
+        proposer: W,
+        wallet: '0x' + '03'.repeat(20),
+        policyMembers: null,
+        dueMs: 1_764_604_800_000
+      },
+      {
+        changeId: '0x' + '08'.repeat(32),
+        kind: 'firstPolicy',
+        proposer: W,
+        policyMembers: 2,
+        dueMs: 1_764_604_800_000
+      }
+    ],
+    lapsed: [],
+    ...over
+  });
+  const notFound = (code: string) => ({
+    status: 404,
+    json: { read: stamp(50, 'head'), error: { code, message: 'none' } }
+  });
+
+  it("reads an identity's control at the head, and null when no identity has that id", async () => {
+    const { client, calls } = setup(
+      withStatus(
+        (call) =>
+          path(call) === `/v1/identities/${P}/control`
+            ? {
+                status: 200,
+                json: { read: stamp(50, 'head'), data: control(), next: null }
+              }
+            : notFound('not_found'),
+        50
+      )
+    );
+    expect(
+      await client.getIdentityControl(P.toUpperCase().replace('0X', '0x'))
+    ).toEqual(control());
+    const asked = calls.find((it) => path(it).endsWith('/control'))!;
+    expect(param(asked, 'at')).toBe('head');
+    expect(param(asked, 'height')).toBeNull();
+    expect(await client.getIdentityControl('0x' + 'cd'.repeat(32))).toBeNull();
+  });
+
+  it.each([
+    ["another identity's", { principalId: '0x' + 'cd'.repeat(32) }],
+    ['no control flag', { controlRule: undefined }],
+    [
+      'a standing it does not know',
+      {
+        wallets: [{ wallet: W, standing: 'elder' }]
+      }
+    ],
+    ['a count that is not one', { seniors: -1 }],
+    ['pending changes that are not a list', { pending: {} }],
+    [
+      'a pending change without its due time',
+      {
+        pending: [{ changeId: '0x01', kind: 'join', proposer: W, wallet: W }]
+      }
+    ]
+  ])('refuses a control answer with %s', async (_name, over) => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(50, 'head'), data: control(over), next: null }
+        }),
+        50
+      )
+    );
+    await expect(client.getIdentityControl(P)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  it("reads a wallet's own rules at the head, and null when it has none", async () => {
+    const rules = { wallet: W, policy: { threshold: 2 }, seq: 3 };
+    const { client, calls } = setup(
+      withStatus(
+        (call) =>
+          path(call) === `/v1/wallets/${W}`
+            ? {
+                status: 200,
+                json: { read: stamp(50, 'head'), data: rules, next: null }
+              }
+            : notFound('no_rules'),
+        50
+      )
+    );
+    expect(
+      await client.getWalletRules(W.toUpperCase().replace('0X', '0x'))
+    ).toEqual(rules);
+    expect(
+      param(calls.find((it) => path(it) === `/v1/wallets/${W}`)!, 'at')
+    ).toBe('head');
+    expect(await client.getWalletRules('0x' + '02'.repeat(20))).toBeNull();
+  });
+
+  it("refuses a wallet's rules of another wallet, and a 404 that does not say it has none", async () => {
+    const other = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: {
+            read: stamp(50, 'head'),
+            data: { wallet: '0x' + '02'.repeat(20), policy: {} },
+            next: null
+          }
+        }),
+        50
+      )
+    );
+    await expect(other.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+    // A 404 of the node that isn't no_rules: not taken as "none".
+    const missing = setup(
+      withStatus(() => ({ status: 404, json: { message: 'no route' } }), 50)
+    );
+    await expect(missing.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer',
+      status: 404
+    });
+    const unstamped = setup(
+      withStatus(() => ({ status: 404, json: { error: 'no_rules' } }), 50)
+    );
+    await expect(unstamped.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer',
+      status: 404
+    });
+  });
+});
