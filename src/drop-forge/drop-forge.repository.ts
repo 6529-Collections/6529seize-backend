@@ -11,6 +11,7 @@ import {
 import { fetchRankedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import { DbPoolName } from '@/db-query.options';
 import {
+  isPendingLaunchReport,
   LaunchRecord,
   LaunchEvent,
   LaunchData,
@@ -128,7 +129,7 @@ export class DropForgeRepository {
         {
           ...record,
           data: JSON.stringify(record.data),
-          report_pending: record.data.events.some((event) => !event.drop_id)
+          report_pending: record.data.events.some(isPendingLaunchReport)
         },
         { wrappedConnection: ctx.connection }
       );
@@ -418,6 +419,10 @@ export function addLaunchEvent(
   error = false,
   details?: Pick<
     LaunchEvent,
+    | 'audit_only'
+    | 'formatted'
+    | 'phase_summary'
+    | 'phase_incomplete_summary'
     | 'fee_wei'
     | 'airdrop_counts'
     | 'planned_airdrop'
@@ -448,5 +453,7 @@ export function setLaunchState(
   }
   record.state = state;
   record.error = state === 'BLOCKED' ? message : null;
-  addLaunchEvent(record, message, state === 'BLOCKED');
+  const last = record.data.events.at(-1);
+  if (last?.content !== message || !last.error)
+    addLaunchEvent(record, message, state === 'BLOCKED');
 }

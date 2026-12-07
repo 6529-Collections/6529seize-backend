@@ -2,7 +2,11 @@ import { JsonRpcProvider } from 'ethers';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import * as wake from '@/drop-forge/drop-forge.wake';
-import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import {
+  encodeLaunchAction,
+  EthereumLaunchChain
+} from '@/drop-forge/drop-forge.chain';
+import { mapLaunch } from '@/drop-forge/drop-forge.service';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as evidence from '@/drop-forge/drop-forge.evidence';
 import {
@@ -143,8 +147,190 @@ it('routes a manual artist payment hash to native-transfer validation and keeps 
   );
   expect(payment).toHaveBeenCalledWith(hash, testConfig.signer);
   expect(contract).not.toHaveBeenCalled();
-  expect(proof).toHaveBeenCalledWith(testConfig, 1, hash, 'PAY_ARTIST', {});
+  expect(proof).toHaveBeenNthCalledWith(1, testConfig, 1, hash, undefined, {});
+  expect(proof).toHaveBeenNthCalledWith(
+    2,
+    testConfig,
+    1,
+    hash,
+    'PAY_ARTIST',
+    {},
+    undefined
+  );
   expect(record.data.manual_transactions).toEqual([
     expect.objectContaining({ hash, action: 'PAY_ARTIST', state: 'PENDING' })
   ]);
 });
+
+it('registers manual initialization under its own row and audits a repeated hash only once', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  const wallet = '0x' + '12'.repeat(20);
+  record.state = 'ARMED';
+  record.data.actions[0].state = 'PENDING';
+  jest.spyOn(EthereumLaunchChain.prototype, 'nonce').mockResolvedValue(0);
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: encodeLaunchAction(record.data, record.data.actions[0]),
+      receipt: null
+    });
+  jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_id, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  const lease = await coordinateManual(
+    1,
+    wallet,
+    'BEGIN',
+    undefined,
+    undefined,
+    undefined,
+    {}
+  );
+  await coordinateManual(
+    1,
+    wallet,
+    'SUBMIT',
+    lease ?? undefined,
+    hash,
+    undefined,
+    {}
+  );
+  await coordinateManual(1, wallet, 'SUBMIT', undefined, hash, undefined, {});
+  expect(record.state).toBe('ARMED');
+  expect(mapLaunch(record).actions[0].manual_transaction).toMatchObject({
+    hash,
+    state: 'SUBMITTED'
+  });
+  expect(mapLaunch(record).actions[1].manual_transaction).toBeUndefined();
+  expect(record.data.events.map(({ audit_only }) => audit_only)).toEqual([
+    true,
+    true
+  ]);
+});
+
+it('allows an operator to assign an airdrop category to the same unresolved hash', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  record.state = 'BLOCKED';
+  record.data.manual_transactions = [
+    {
+      hash,
+      state: 'PENDING',
+      method: 'airdrop',
+      action: 'TEAM_AIRDROP',
+      verification_error: 'Manual airdrop category is ambiguous'
+    }
+  ];
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: encodeLaunchAction(record.data, record.data.actions[1]),
+      receipt: null
+    });
+  const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_id, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  await coordinateManual(
+    1,
+    testConfig.signer,
+    'SUBMIT',
+    undefined,
+    hash,
+    'PHASE0_AIRDROP',
+    {}
+  );
+  expect(record.data.manual_transactions).toEqual([
+    { hash, state: 'PENDING', method: 'airdrop', action: 'PHASE0_AIRDROP' }
+  ]);
+  expect(archive).toHaveBeenCalledWith(
+    testConfig,
+    1,
+    hash,
+    'PHASE0_AIRDROP',
+    {},
+    'TEAM_AIRDROP'
+  );
+  expect(record.state).toBe('BLOCKED');
+});
+
+it.each([
+  {
+    scenario: 'was already stale',
+    submittedLease: 'stale-lease',
+    replaceDuringValidation: false
+  },
+  {
+    scenario: 'changed during validation',
+    submittedLease: undefined,
+    replaceDuringValidation: true
+  }
+])(
+  'archives evidence without a category when the manual lease $scenario',
+  async ({ submittedLease, replaceDuringValidation }) => {
+    const hash = '0x' + 'ab'.repeat(32);
+    record.data.manual_lease = {
+      id: 'current-lease',
+      wallet: testConfig.signer,
+      action: 'TEAM_AIRDROP',
+      previous_state: 'ARMED',
+      nonce: 0
+    };
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: encodeLaunchAction(record.data, record.data.actions[1]),
+        receipt: null
+      });
+    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+    const lock = jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) => {
+        if (replaceDuringValidation && record.data.manual_lease)
+          record.data.manual_lease.id = 'replacement-lease';
+        return fn({ launch_id: null, action_id: null }, {});
+      });
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'SUBMIT',
+        submittedLease,
+        hash,
+        'PHASE0_AIRDROP',
+        {}
+      )
+    ).rejects.toThrow('ownership changed');
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(archive).toHaveBeenCalledWith(testConfig, 1, hash, undefined, {});
+    expect(archive.mock.invocationCallOrder[0]).toBeLessThan(
+      lock.mock.invocationCallOrder[0]
+    );
+    expect(record.data.manual_transactions).toBeUndefined();
+    delete record.data.manual_lease;
+    await coordinateManual(
+      1,
+      testConfig.signer,
+      'SUBMIT',
+      undefined,
+      hash,
+      'PHASE0_AIRDROP',
+      {}
+    );
+    expect(archive).toHaveBeenLastCalledWith(
+      testConfig,
+      1,
+      hash,
+      'PHASE0_AIRDROP',
+      {},
+      undefined
+    );
+    expect(record.data.manual_transactions).toMatchObject([
+      { hash, state: 'PENDING', action: 'PHASE0_AIRDROP' }
+    ]);
+  }
+);
