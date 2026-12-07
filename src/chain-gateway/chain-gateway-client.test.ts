@@ -4341,3 +4341,153 @@ describe('LruCache', () => {
     expect(cache.size).toBe(2);
   });
 });
+
+describe('ChainGatewayClient handle limits', () => {
+  const RULES = {
+    claimWaitDays: 30,
+    minLength: 5,
+    minTdh: '1000',
+    seasonDays: 30,
+    shortNamesOpen: false
+  };
+
+  /** The rules route answering `reply` (a head read). */
+  function rulesRoute(reply: () => Reply) {
+    return setup(
+      withStatus((call) =>
+        path(call) === '/v1/handle-rules'
+          ? reply()
+          : { status: 500, json: { error: 'unexpected' } }
+      )
+    );
+  }
+
+  it('reads the handle rules at the head and keeps them a minute', async () => {
+    const { client, calls, advance } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: RULES, next: null }
+    }));
+    expect(await client.getHandleRules()).toEqual(RULES);
+    advance(59_999);
+    expect(await client.getHandleRules()).toEqual(RULES);
+    expect(reads(calls)).toHaveLength(1);
+    expect(param(reads(calls)[0], 'at')).toBe('head');
+    expect(param(reads(calls)[0], 'height')).toBeNull();
+    advance(1);
+    await client.getHandleRules();
+    expect(reads(calls)).toHaveLength(2);
+    client.clearCache();
+    await client.getHandleRules();
+    expect(reads(calls)).toHaveLength(3);
+  });
+
+  it('reads no rules before rule version 8 as null', async () => {
+    const { client } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: null, next: null }
+    }));
+    expect(await client.getHandleRules()).toBeNull();
+  });
+
+  it("throws not_held for an older node's missing route, kept for no one", async () => {
+    const { client, calls } = rulesRoute(() => ({
+      status: 404,
+      json: {
+        read: stamp(5),
+        error: { code: 'not_found', message: 'no such route' }
+      }
+    }));
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'not_held',
+      status: 404
+    });
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'not_held'
+    });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('refuses rules it cannot read', async () => {
+    const { client } = rulesRoute(() => ({
+      status: 200,
+      json: {
+        read: stamp(5, 'head'),
+        data: { ...RULES, minTdh: 1000 },
+        next: null
+      }
+    }));
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  /** A free handle; read `for` an identity, with `claim`. */
+  function handleRoute(claim: Record<string, unknown>) {
+    return setup(
+      withStatus(
+        (call) => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: {
+              handle: 'alice_2',
+              valid: true,
+              available: true,
+              status: 'free',
+              ...(param(call, 'for')
+                ? { claimable: claim.eligible, handleClaim: claim }
+                : {})
+            },
+            next: null
+          }
+        }),
+        10
+      )
+    );
+  }
+
+  const CLAIM = {
+    eligible: false,
+    seasonedTdh: '250',
+    minTdh: '1000',
+    nextClaimAt: null,
+    shortNamesOpen: false,
+    reason: 'tdh'
+  };
+
+  it('reads a handle for an identity', async () => {
+    const { client, calls } = handleRoute(CLAIM);
+    expect(
+      await client.getHandle('alice_2', { for: PA.toUpperCase() })
+    ).toMatchObject({ claimable: false, handleClaim: CLAIM });
+    expect(param(reads(calls)[0], 'for')).toBe(PA);
+    expect(path(reads(calls)[0])).toBe('/v1/handles/alice_2');
+    // Without `for`, the handle alone, read apart from the identity's.
+    const plain = await client.getHandle('alice_2');
+    expect(plain?.handleClaim).toBeUndefined();
+    expect(param(reads(calls)[1], 'for')).toBeNull();
+    // A pinned answer for the identity is kept.
+    await client.getHandle('alice_2', { for: PA });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('asks again when the node could not read the TDH', async () => {
+    const { client, calls } = handleRoute({
+      ...CLAIM,
+      eligible: true,
+      seasonedTdh: null,
+      reason: 'tdh_unchecked'
+    });
+    await client.getHandle('alice_2', { for: PA });
+    await client.getHandle('alice_2', { for: PA });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('refuses a principal id that is not one, asking nothing', async () => {
+    const { client, calls } = handleRoute(CLAIM);
+    await expect(
+      client.getHandle('alice_2', { for: '0x1234' })
+    ).rejects.toMatchObject({ code: 'bad_request' });
+    expect(calls).toHaveLength(0);
+  });
+});

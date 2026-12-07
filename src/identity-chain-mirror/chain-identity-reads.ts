@@ -4,7 +4,11 @@ import {
   chainGatewayHeadTtlMs,
   identityReadsGatewayClient
 } from '@/chain-gateway/chain-gateway.client';
-import { ChainIdentity } from '@/chain-gateway/chain-gateway.types';
+import {
+  ChainHandleClaim,
+  ChainHandleRules,
+  ChainIdentity
+} from '@/chain-gateway/chain-gateway.types';
 import { appFeatures } from '@/app-features';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
@@ -58,6 +62,7 @@ type Gateway = Pick<
   | 'getIdentityByLegacyProfileId'
   | 'getProfileDoc'
   | 'getHandle'
+  | 'getHandleRules'
   | 'getMembership'
   | 'getHead'
   | 'getImportedIdentity'
@@ -706,16 +711,29 @@ export class ChainIdentityReads {
   }
 
   /**
-   * The chain's answer on a handle: free to claim now, or why not. Never
-   * from the mirror: while the gateway can't answer (isGatewayUnavailable),
-   * a 503.
+   * The chain's answer on a handle for the caller (`wallet`, when signed
+   * in): free to claim now, or why not. Never from the mirror: while the
+   * gateway can't answer (isGatewayUnavailable), a 503.
+   *
+   * From rule version 8, HANDLE_CLAIM refuses, after a handle taken or
+   * reserved, in this order: a 3 or 4 byte handle while the currency is
+   * $fake6529 (0x2130); a claim within handleClaimWaitMs of the identity's
+   * last (0x2131); an identity whose seasoned wallets hold less than
+   * handleMinTdh TDH (0x2132). A wallet is seasoned after handleSeasonDays
+   * TDH days in the identity; an imported binding always is. So a free
+   * short handle is not available to anyone. For a signed-in wallet in a
+   * live identity the handle is read for that identity (`for`), and its
+   * wait or too little TDH makes the handle not available yet. Anyone else
+   * is told the TDH a claim needs and the wait. With no rules (before rule
+   * version 8) or none to read (a node older than the route answers 404),
+   * the handle's status alone answers, as before.
    */
   async handleAvailability(
-    handle: string
-  ): Promise<{ available: boolean; message: string }> {
-    let answer: Awaited<ReturnType<Gateway['getHandle']>>;
+    handle: string,
+    wallet: string | null = null
+  ): Promise<HandleAvailability> {
     try {
-      answer = await this.gateway.getHandle(handle);
+      return await this.chainHandleAvailability(handle, wallet);
     } catch (error) {
       if (!isGatewayUnavailable(error)) throw error;
       this.shadow.mirror503();
@@ -724,19 +742,188 @@ export class ChainIdentityReads {
         "Handles can't be checked right now. Try again in a minute."
       );
     }
+  }
+
+  private async chainHandleAvailability(
+    handle: string,
+    wallet: string | null
+  ): Promise<HandleAvailability> {
+    const rules = await this.handleRules();
+    const short =
+      rules !== null &&
+      !rules.shortNamesOpen &&
+      handle.trim().length < rules.minLength;
+    // A short handle is refused before the identity's own limits: no need
+    // to read the identity for it.
+    const principalId =
+      rules === null || short || !wallet
+        ? null
+        : await this.principalOfWallet(wallet);
+    const answer = await this.gateway.getHandle(
+      handle,
+      principalId === null ? undefined : { for: principalId }
+    );
     if (!answer || !answer.valid) {
       return {
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       };
     }
-    return answer.available
-      ? { available: true, message: 'Username is available.' }
-      : {
-          available: false,
-          message: `This username is not available. Please choose a different one.`
-        };
+    if (!answer.available) {
+      return {
+        available: false,
+        message: `This username is not available. Please choose a different one.`
+      };
+    }
+    if (rules === null) return { available: true, message: HANDLE_FREE };
+    if (short) return shortHandleAnswer(rules);
+    const claim = principalId === null ? undefined : answer.handleClaim;
+    return claim ? claimAnswer(claim, rules) : anyoneAnswer(rules);
   }
+
+  /**
+   * The chain's handle limits: null before rule version 8, or from a node
+   * older than the route (its 404, which the client throws as not_held).
+   */
+  private async handleRules(): Promise<ChainHandleRules | null> {
+    try {
+      return await this.gateway.getHandleRules();
+    } catch (error) {
+      if (error instanceof ChainGatewayError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** The principal id of the wallet's live identity on the chain, else null. */
+  private async principalOfWallet(wallet: string): Promise<string | null> {
+    const identity = await this.gateway.getIdentityByWallet(wallet);
+    return this.isLive(identity) ? identity.principalId : null;
+  }
+}
+
+type HandleAvailability = { available: boolean; message: string };
+
+const HANDLE_FREE = 'Username is available.';
+
+/** The fewest characters of a valid handle, the chain's and 6529.io's. */
+const HANDLE_MIN_LENGTH = 3;
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December'
+];
+
+/**
+ * A free handle shorter than the rules' minLength while short names are
+ * closed: HANDLE_CLAIM refuses 3 and 4 byte handles while the currency is
+ * $fake6529 (0x2130).
+ */
+function shortHandleAnswer(rules: ChainHandleRules): HandleAvailability {
+  return {
+    available: false,
+    message: `Usernames of ${lengthsBelow(rules.minLength)} characters can't be claimed while $fake6529 is the 6529 Network's currency.`
+  };
+}
+
+/** The valid handle lengths below `minLength`, in words: "3 or 4". */
+function lengthsBelow(minLength: number): string {
+  const last = minLength - 1;
+  if (last <= HANDLE_MIN_LENGTH) return String(HANDLE_MIN_LENGTH);
+  if (last === HANDLE_MIN_LENGTH + 1) {
+    return `${HANDLE_MIN_LENGTH} or ${last}`;
+  }
+  return `${HANDLE_MIN_LENGTH} to ${last}`;
+}
+
+/** A free handle, for a signed-in identity, by the node's `handleClaim`. */
+function claimAnswer(
+  claim: ChainHandleClaim,
+  rules: ChainHandleRules
+): HandleAvailability {
+  switch (claim.reason) {
+    case 'short':
+      return shortHandleAnswer(rules);
+    case 'wait':
+      return { available: false, message: waitMessage(claim, rules) };
+    case 'tdh':
+      return { available: false, message: tdhLowMessage(claim, rules) };
+    case 'tdh_unchecked':
+      return {
+        available: true,
+        message: `${HANDLE_FREE} The 6529 Network checks your identity's TDH when the claim runs. ${tdhBar(claim, rules)}`
+      };
+    default:
+      return claim.eligible === false
+        ? {
+            available: false,
+            message: "Your identity can't claim this username now."
+          }
+        : { available: true, message: HANDLE_FREE };
+  }
+}
+
+/** A free handle for anyone not signed in with a wallet in an identity. */
+function anyoneAnswer(rules: ChainHandleRules): HandleAvailability {
+  return {
+    available: true,
+    message: `${HANDLE_FREE} An identity can claim one username per ${rules.claimWaitDays} days, and needs ${grouped(rules.minTdh)} TDH from wallets that have been in it for ${rules.seasonDays} days or were imported with it.`
+  };
+}
+
+/** Rule version 8's check b: the identity's wait since its last claim. */
+function waitMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
+  const per = `One claim per ${rules.claimWaitDays} days.`;
+  const at = claim.nextClaimAt;
+  return typeof at === 'number' && Number.isSafeInteger(at)
+    ? `Your identity can't claim this username before ${utcMinute(at)}. ${per}`
+    : `Your identity can't claim this username yet. ${per}`;
+}
+
+/** Rule version 8's check c: too little TDH from seasoned wallets. */
+function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
+  const have =
+    claim.seasonedTdh === null
+      ? ''
+      : ` Your identity has ${grouped(claim.seasonedTdh)} TDH from those wallets.`;
+  return `${tdhBar(claim, rules)}${have}`;
+}
+
+function tdhBar(claim: ChainHandleClaim, rules: ChainHandleRules): string {
+  const min = grouped(claim.minTdh ?? rules.minTdh);
+  return `Claiming this username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
+}
+
+/**
+ * A time to the minute in UTC, its seconds dropped: "8 January 2027,
+ * 14:05 UTC". Dropped, not rounded, so a claim before it is refused.
+ */
+function utcMinute(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+}
+
+/** A decimal string with thousands separators: "1,000". */
+function grouped(decimal: string): string {
+  if (!/^\d+$/.test(decimal)) return decimal;
+  const groups: string[] = [];
+  for (let end = decimal.length; end > 0; end -= 3) {
+    groups.unshift(decimal.slice(Math.max(0, end - 3), end));
+  }
+  return groups.join(',');
 }
 
 export const chainIdentityReads = new ChainIdentityReads();

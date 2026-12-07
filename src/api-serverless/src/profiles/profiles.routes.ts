@@ -106,10 +106,16 @@ router.get(
     }
     identityReadsShadow.note('availability', proposedHandle);
     if (identityReadsFromChain()) {
-      // Handles are claimed on the 6529 chain: its rule decides.
+      // Handles are claimed on the 6529 chain: its rule decides, for the
+      // signed-in wallet's identity when there is one.
       return res
         .status(200)
-        .send(await chainIdentityReads.handleAvailability(proposedHandle));
+        .send(
+          await chainIdentityReads.handleAvailability(
+            proposedHandle,
+            maybeAuthenticatedWallet
+          )
+        );
     }
     const authenticatedHandle = maybeAuthenticatedWallet
       ? (
