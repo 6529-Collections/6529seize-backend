@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -56,7 +56,7 @@ test('labels join every mount path as written from the root router down', (t) =>
       apiRouter.use('/identities', identities);
       apiRouter.use(\`/delegations\`, delegationsRouter);
       rootRouter.use('/oracle', oracle);
-      app.use(BASE_PATH, apiRouter);
+      rootRouter.use(BASE_PATH, apiRouter);
       app.use(rootRouter);
 
       function scoped(apiRouter: { get(path: string): void }) {
@@ -136,6 +136,7 @@ test('non-string paths, app routes and routers mounted twice get no template lab
       import { asyncRouter } from './async.router';
       import shared from './shared.routes';
       const app = express();
+      const rootRouter = asyncRouter();
       const apiRouter = asyncRouter();
       app.all('/api*', requireLogin);
       apiRouter.get(['/notifications', '/v2/notifications'], handler);
@@ -143,7 +144,8 @@ test('non-string paths, app routes and routers mounted twice get no template lab
       apiRouter.get('/kept', handler);
       apiRouter.use('/a', shared);
       apiRouter.use('/b', shared);
-      app.use('/api', apiRouter);
+      rootRouter.use('/api', apiRouter);
+      app.use(rootRouter);
       function requireLogin() {}
       function handler() {}
     `,
@@ -174,6 +176,77 @@ test('non-string paths, app routes and routers mounted twice get no template lab
   );
 });
 
+test('functions before a router are middleware, and routers passed to functions the scan can read keep their routes', (t) => {
+  const root = fixture(t, {
+    'app.ts': `
+      import express from 'express';
+      import { asyncRouter } from './async.router';
+      import { requireAuth } from './auth';
+      import registerSpecRoutes from './spec-routes';
+      import { registerHealth } from './health';
+      const app = express();
+      const rootRouter = asyncRouter();
+      const secure = asyncRouter();
+      const limited = asyncRouter();
+      const audited = asyncRouter();
+      const limit = (req: unknown, res: unknown, next: () => void) => next();
+      secure.get('/me', handler);
+      limited.get('/slow', handler);
+      audited.get('/log', handler);
+      rootRouter.use(requireAuth, secure);
+      rootRouter.use(limit, limited);
+      rootRouter.use(function audit(req: unknown, res: unknown, next: () => void) {
+        next();
+      }, audited);
+      registerSpecRoutes(rootRouter, 'spec');
+      registerHealth(rootRouter);
+      app.use('/', rootRouter);
+      function handler() {}
+    `,
+    'auth.ts': `
+      export function requireAuth(req: unknown, res: unknown, next: () => void) {
+        next();
+      }
+    `,
+    'spec-routes.ts': `
+      export default function registerSpecRoutes(
+        router: { get(path: string, handler: () => unknown): typeof router },
+        spec: string
+      ) {
+        router.get('/spec.yaml', () => spec);
+        router.get('/spec.json', () => spec).get('/spec.txt', () => spec);
+      }
+    `,
+    'health.ts': `
+      export const registerHealth = (router: {
+        get(path: string, handler: () => void): unknown;
+      }) => router.get('/health', () => undefined);
+    `
+  });
+
+  const scan = scanApiRoutes({ root });
+
+  assert.deepEqual(scan.labels, [
+    'GET /health',
+    'GET /log',
+    'GET /me',
+    'GET /slow',
+    'GET /spec.json',
+    'GET /spec.txt',
+    'GET /spec.yaml'
+  ]);
+  assert.deepEqual(scan.unresolved, []);
+  assert.deepEqual(scan.excluded, []);
+  assert.deepEqual(
+    scan.routes.find((route) => route.label === 'GET /spec.yaml'),
+    {
+      label: 'GET /spec.yaml',
+      file: `${API_SOURCE}/spec-routes.ts`,
+      line: 6
+    }
+  );
+});
+
 test('registrations the scan cannot resolve exactly are reported, never guessed', (t) => {
   const root = fixture(t, {
     'app.ts': `
@@ -181,9 +254,14 @@ test('registrations the scan cannot resolve exactly are reported, never guessed'
       import { asyncRouter } from './async.router';
       import * as things from './things.routes';
       import lonely from './lonely.routes';
+      import { wire } from 'router-wiring';
       const app = express();
+      const rootRouter = asyncRouter();
       const apiRouter = asyncRouter();
-      app.use('/api', apiRouter);
+      const mounted = asyncRouter();
+      app.use(rootRouter);
+      app.use('/mounted', mounted);
+      rootRouter.use('/api', apiRouter);
       apiRouter.use('/things', things.default);
       function register(path: string) {
         apiRouter.get(path, handler);
@@ -193,11 +271,16 @@ test('registrations the scan cannot resolve exactly are reported, never guessed'
       apiRouter.all('/everything', handler);
       apiRouter.route('/chain');
       apiRouter.use(prefix(), lonely);
-      configure(apiRouter);
+      wire(apiRouter);
+      keep(apiRouter);
+      nest(apiRouter);
       apiRouter.get('relative', handler);
+      mounted.get('/under-app', handler);
       export const made = [asyncRouter()];
+      let saved: unknown;
       function prefix() { return '/lonely'; }
-      function configure(router: unknown) {}
+      function keep(router: unknown) { saved = router; }
+      function nest(router: unknown) { nest(router); }
       function handler() {}
     `,
     'things.routes.ts': `
@@ -224,16 +307,25 @@ test('registrations the scan cannot resolve exactly are reported, never guessed'
   assert.deepEqual(scan.labels, []);
   assert.deepEqual(scan.excluded, []);
   const found = scan.unresolved.map(formatFinding);
+  const passed = (line) =>
+    new RegExp(
+      `^src/api-serverless/src/app\\.ts:${line}: router apiRouter \\(src/api-serverless/src/app\\.ts:9\\) is passed or assigned where the scan cannot follow it$`
+    );
   const expected = [
-    /^src\/api-serverless\/src\/app\.ts:9: namespace import of router module src\/api-serverless\/src\/things\.routes\.ts$/,
-    /^src\/api-serverless\/src\/app\.ts:11: route path is not a string constant the scan can resolve$/,
-    /^src\/api-serverless\/src\/app\.ts:14: route path is not a string constant the scan can resolve$/,
-    /^src\/api-serverless\/src\/app\.ts:15: all\(\) registration: the label contract covers only GET, POST, PUT, PATCH and DELETE$/,
-    /^src\/api-serverless\/src\/app\.ts:16: route\(\) registration: the label contract covers only GET, POST, PUT, PATCH and DELETE$/,
-    /^src\/api-serverless\/src\/app\.ts:18: router apiRouter \(src\/api-serverless\/src\/app\.ts:7\) is passed or assigned where the scan cannot follow it$/,
-    /^src\/api-serverless\/src\/app\.ts:19: path segment "relative" has no leading slash, so joining it is ambiguous$/,
-    /^src\/api-serverless\/src\/app\.ts:20: asyncRouter\(\) result is not bound to a const name$/,
-    /^src\/api-serverless\/src\/lonely\.routes\.ts:4: mount path is not a string constant the scan can resolve \(src\/api-serverless\/src\/app\.ts:17\)$/,
+    /^src\/api-serverless\/src\/app\.ts:14: namespace import of router module src\/api-serverless\/src\/things\.routes\.ts$/,
+    /^src\/api-serverless\/src\/app\.ts:16: route path is not a string constant the scan can resolve$/,
+    /^src\/api-serverless\/src\/app\.ts:19: route path is not a string constant the scan can resolve$/,
+    /^src\/api-serverless\/src\/app\.ts:20: all\(\) registration: the label contract covers only GET, POST, PUT, PATCH and DELETE$/,
+    /^src\/api-serverless\/src\/app\.ts:21: route\(\) registration: the label contract covers only GET, POST, PUT, PATCH and DELETE$/,
+    // wire() is a package function the scan cannot read.
+    passed(23),
+    /^src\/api-serverless\/src\/app\.ts:26: path segment "relative" has no leading slash, so joining it is ambiguous$/,
+    /^src\/api-serverless\/src\/app\.ts:27: router mounted \(src\/api-serverless\/src\/app\.ts:10\) is mounted on the Express app under "\/mounted" \(src\/api-serverless\/src\/app\.ts:12\); labels start at the root router, so the template is ambiguous$/,
+    /^src\/api-serverless\/src\/app\.ts:28: asyncRouter\(\) result is not bound to a const name$/,
+    // keep() stores the router; nest() passes it on to itself.
+    passed(31),
+    passed(32),
+    /^src\/api-serverless\/src\/lonely\.routes\.ts:4: first argument of use\(\) is neither a string constant nor a function the scan can identify \(src\/api-serverless\/src\/app\.ts:22\)$/,
     /^src\/api-serverless\/src\/orphan\.routes\.ts:4: router orphan \(src\/api-serverless\/src\/orphan\.routes\.ts:3\) is not mounted anywhere the scan can see$/,
     /^src\/api-serverless\/src\/things\.routes\.ts:4: router things \(src\/api-serverless\/src\/things\.routes\.ts:3\) is not mounted anywhere the scan can see$/
   ];
@@ -259,16 +351,20 @@ test('the API tree yields a well-formed, sorted inventory', () => {
     assert.ok(!scan.labels.includes(label), label);
 });
 
-test('--list prints every label sorted, one per line', () => {
-  const output = execFileSync(process.execPath, [script, '--list'], {
+test('--list prints every label sorted, one per line, and the rest on stderr', () => {
+  const list = spawnSync(process.execPath, [script, '--list'], {
     encoding: 'utf8'
   });
+  const scan = scanApiRoutes();
 
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout, scan.labels.map((label) => `${label}\n`).join(''));
   assert.equal(
-    output,
-    scanApiRoutes()
-      .labels.map((label) => `${label}\n`)
-      .join('')
+    list.stderr,
+    [
+      ...scan.unresolved.map((f) => `unresolved: ${formatFinding(f)}\n`),
+      ...scan.excluded.map((f) => `excluded: ${formatFinding(f)}\n`)
+    ].join('')
   );
   const usage = spawnSync(process.execPath, [script], { encoding: 'utf8' });
   assert.notEqual(usage.status, 0);

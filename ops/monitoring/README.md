@@ -496,9 +496,14 @@ place.
 
 `node scripts/api-routes.mjs --list` prints the template labels of today's API,
 sorted, one per line. It parses `src/api-serverless/src` with the TypeScript
-compiler and never guesses: a registration it cannot resolve exactly is left
-out and printed on stderr with its file, line and reason. The PR check of this
-package runs when API sources change.
+compiler and never guesses. Like Express, it takes a function before a router
+in `use()` as middleware, and it follows a router into a function it can read
+that registers routes on it. Each registration without a label is printed on
+stderr with its file, line and reason: `unresolved:` when the scan cannot
+resolve it exactly, `excluded:` when the contract gives it no template label
+(its requests are `(unmatched)`). A router mounted on the Express app under a
+path other than `/` is unresolved, because labels start at the root router.
+The PR check of this package runs when API sources change.
 
 ### Dashboard
 

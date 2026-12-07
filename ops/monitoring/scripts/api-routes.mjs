@@ -10,6 +10,10 @@
 // - Routes with a non-string path, routes registered on the Express app and
 //   routes of a router mounted in more than one place get no template label.
 //
+// Like Express, the scan takes a function as the first argument of use() for
+// middleware (mount path '/'), and a router passed to a function it can read
+// gets the routes that function registers on that parameter.
+//
 // The scan never guesses. A registration it cannot resolve exactly is left
 // out of the inventory and reported with its file, line and reason.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -251,6 +255,32 @@ function isReference(id) {
   return true;
 }
 
+function hasModifier(node, kind) {
+  return Boolean(node.modifiers?.some((modifier) => modifier.kind === kind));
+}
+
+// The declaration an `export` statement gives `name`. Overload signatures are
+// skipped for the implementation.
+function exportedDeclaration(statement, name) {
+  if (ts.isVariableStatement(statement))
+    return statement.declarationList.declarations.find(
+      (d) => ts.isIdentifier(d.name) && d.name.text === name
+    );
+  if (!ts.isFunctionDeclaration(statement) || !statement.body) return undefined;
+  const exported = hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+    ? 'default'
+    : statement.name?.text;
+  return exported === name ? statement : undefined;
+}
+
+function functionNode(node) {
+  return ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node)
+    ? node
+    : undefined;
+}
+
 function importDeclarationOf(node) {
   let current = node.parent;
   while (current && !ts.isImportDeclaration(current)) current = current.parent;
@@ -266,6 +296,7 @@ class RouteScan {
     this.apps = new Set(); // declarations of express() apps
     this.candidates = new Map(); // file -> names that may refer to routers
     this.mounts = new Map(); // router -> [{ parent, path, error, file, line }]
+    this.following = new Set(); // functions being read for a router argument
     this.registrations = [];
     this.unresolved = [];
     this.excluded = [];
@@ -403,7 +434,22 @@ class RouteScan {
     else this.apps.add(declaration);
   }
 
-  exportedBinding(module, name, seen = new Set()) {
+  /** The declaration an identifier refers to, through imports and re-exports. */
+  resolve(identifier, seen = new Set()) {
+    const declaration = declarationOf(identifier);
+    if (
+      declaration &&
+      (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration))
+    ) {
+      const target = this.importTarget(declaration);
+      return this.exported(target?.module, target?.name, seen);
+    }
+    return declaration;
+  }
+
+  // What a module exports under a name: a declaration, or the expression of
+  // an `export default`.
+  exported(module, name, seen = new Set()) {
     const key = `${module}#${name}`;
     if (!module || seen.has(key) || !this.known.has(module)) return undefined;
     seen.add(key);
@@ -415,21 +461,15 @@ class RouteScan {
   }
 
   exportFromStatement(statement, name, seen) {
-    if (
-      name === 'default' &&
-      ts.isExportAssignment(statement) &&
-      !statement.isExportEquals
-    )
-      return this.valueOf(statement.expression, seen);
-    if (
-      ts.isVariableStatement(statement) &&
-      statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-    ) {
-      const declaration = statement.declarationList.declarations.find(
-        (d) => ts.isIdentifier(d.name) && d.name.text === name
-      );
-      return declaration ? this.bindingOf(declaration, seen) : undefined;
+    if (ts.isExportAssignment(statement)) {
+      if (name !== 'default' || statement.isExportEquals) return undefined;
+      const { expression } = statement;
+      return ts.isIdentifier(expression)
+        ? this.resolve(expression, seen)
+        : expression;
     }
+    if (hasModifier(statement, ts.SyntaxKind.ExportKeyword))
+      return exportedDeclaration(statement, name);
     if (!ts.isExportDeclaration(statement)) return undefined;
     const from =
       statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
@@ -439,9 +479,7 @@ class RouteScan {
           )
         : undefined;
     if (!statement.exportClause)
-      return name === 'default'
-        ? undefined
-        : this.exportedBinding(from, name, seen);
+      return name === 'default' ? undefined : this.exported(from, name, seen);
     if (!ts.isNamedExports(statement.exportClause)) return undefined;
     const element = statement.exportClause.elements.find(
       (e) => e.name.text === name
@@ -449,25 +487,33 @@ class RouteScan {
     if (!element) return undefined;
     const local = element.propertyName ?? element.name;
     return statement.moduleSpecifier
-      ? this.exportedBinding(from, local.text, seen)
-      : this.valueOf(local, seen);
+      ? this.exported(from, local.text, seen)
+      : this.resolve(local, seen);
   }
 
-  bindingOf(declaration, seen) {
+  /** The router or app a resolved declaration is, if any. */
+  bindingOf(declaration) {
     if (this.routers.has(declaration)) return this.routers.get(declaration);
-    if (this.apps.has(declaration)) return APP;
-    if (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration)) {
-      const target = this.importTarget(declaration);
-      return this.exportedBinding(target?.module, target?.name, seen);
-    }
-    return undefined;
+    return this.apps.has(declaration) ? APP : undefined;
   }
 
   /** The router or app an identifier refers to, through imports. */
-  valueOf(expression, seen = new Set()) {
+  valueOf(expression) {
     if (!ts.isIdentifier(expression)) return undefined;
-    const declaration = declarationOf(expression);
-    return declaration ? this.bindingOf(declaration, seen) : undefined;
+    return this.bindingOf(this.resolve(expression));
+  }
+
+  /** The function an expression is or names, when the scan can read it. */
+  functionOf(expression) {
+    const node = ts.isIdentifier(expression)
+      ? this.resolve(expression)
+      : expression;
+    if (!node) return undefined;
+    if (ts.isVariableDeclaration(node))
+      return isConst(node) && node.initializer
+        ? functionNode(node.initializer)
+        : undefined;
+    return functionNode(node);
   }
 
   // Names in a file that can refer to a router or an app: their own
@@ -487,7 +533,7 @@ class RouteScan {
       if (!target?.module) continue;
       if (ts.isNamespaceImport(declaration)) {
         if (this.definesRouter(target.module)) names.add(name);
-      } else if (this.exportedBinding(target.module, target.name))
+      } else if (this.bindingOf(this.exported(target.module, target.name)))
         names.add(name);
     }
     this.candidates.set(file.fileName, names);
@@ -537,12 +583,44 @@ class RouteScan {
     }
     if (target === APP) return;
     if (ts.isExportAssignment(parent) || ts.isExportSpecifier(parent)) return;
-    if (this.isMountArgument(id)) return;
+    if (this.isMountArgument(id) || this.follow(id, target)) return;
     this.report(
       this.unresolved,
       id,
       `router ${target.name} (${target.file}:${target.line}) is passed or assigned where the scan cannot follow it`
     );
+  }
+
+  // f(router) where the scan can read f: what f registers on that parameter
+  // is registered on the router.
+  follow(id, router) {
+    const call = id.parent;
+    const index = ts.isCallExpression(call) ? call.arguments.indexOf(id) : -1;
+    const fn = index < 0 ? undefined : this.functionOf(call.expression);
+    const parameter = fn?.body
+      ? fn.parameters.filter((p) => p.name.getText() !== 'this')[index]
+      : undefined;
+    if (
+      !parameter ||
+      parameter.dotDotDotToken ||
+      !ts.isIdentifier(parameter.name) ||
+      this.following.has(fn)
+    )
+      return false;
+    this.following.add(fn);
+    const visit = (node) => {
+      if (
+        ts.isIdentifier(node) &&
+        node.text === parameter.name.text &&
+        isReference(node) &&
+        declarationOf(node) === parameter
+      )
+        this.classify(node, router);
+      ts.forEachChild(node, visit);
+    };
+    visit(fn.body);
+    this.following.delete(fn);
+    return true;
   }
 
   isMountArgument(id) {
@@ -686,11 +764,11 @@ class RouteScan {
       });
   }
 
-  // Express treats a leading function argument as middleware at path '/'.
+  // Express mounts at '/' when the first argument is a function (middleware
+  // or a router) and takes any other first argument as the mount path. A
+  // call result could be either, so it is reported.
   mountPath(first) {
-    if (first.router) return { path: '' };
-    if (ts.isArrowFunction(first.arg) || ts.isFunctionExpression(first.arg))
-      return { path: '' };
+    if (first.router || this.functionOf(first.arg)) return { path: '' };
     const kind = this.pathKind(first.arg);
     if (kind.kind === 'string') return { path: kind.value };
     return {
@@ -698,7 +776,7 @@ class RouteScan {
       error:
         kind.kind === 'non-string'
           ? 'mount path is not a string'
-          : 'mount path is not a string constant the scan can resolve'
+          : 'first argument of use() is neither a string constant nor a function the scan can identify'
     };
   }
 
@@ -728,7 +806,14 @@ class RouteScan {
     const [mount] = mounts;
     if (mount.error)
       return { error: `${mount.error} (${mount.file}:${mount.line})` };
-    if (mount.parent === APP) return { segments: [mount.path] };
+    // The API labels from its root router down; mounts on the app are not
+    // part of the label, so a path there would make the template ambiguous.
+    if (mount.parent === APP)
+      return /^\/*$/.test(mount.path)
+        ? { segments: [] }
+        : {
+            error: `router ${router.name} (${router.file}:${router.line}) is mounted on the Express app under "${mount.path}" (${mount.file}:${mount.line}); labels start at the root router, so the template is ambiguous`
+          };
     if (stack.has(mount.parent))
       return {
         error: `router mounts form a cycle (${mount.file}:${mount.line})`
@@ -824,4 +909,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.stdout.write(scan.labels.map((label) => `${label}\n`).join(''));
   for (const finding of scan.unresolved)
     process.stderr.write(`unresolved: ${formatFinding(finding)}\n`);
+  for (const finding of scan.excluded)
+    process.stderr.write(`excluded: ${formatFinding(finding)}\n`);
 }
