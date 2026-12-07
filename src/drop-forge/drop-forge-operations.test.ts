@@ -147,7 +147,16 @@ it('routes a manual artist payment hash to native-transfer validation and keeps 
   );
   expect(payment).toHaveBeenCalledWith(hash, testConfig.signer);
   expect(contract).not.toHaveBeenCalled();
-  expect(proof).toHaveBeenCalledWith(testConfig, 1, hash, 'PAY_ARTIST', {});
+  expect(proof).toHaveBeenNthCalledWith(1, testConfig, 1, hash, undefined, {});
+  expect(proof).toHaveBeenNthCalledWith(
+    2,
+    testConfig,
+    1,
+    hash,
+    'PAY_ARTIST',
+    {},
+    undefined
+  );
   expect(record.data.manual_transactions).toEqual([
     expect.objectContaining({ hash, action: 'PAY_ARTIST', state: 'PENDING' })
   ]);
@@ -249,46 +258,79 @@ it('allows an operator to assign an airdrop category to the same unresolved hash
   expect(record.state).toBe('BLOCKED');
 });
 
-it('archives verified evidence before rejecting a stale manual lease', async () => {
-  const hash = '0x' + 'ab'.repeat(32);
-  record.data.manual_lease = {
-    id: 'current-lease',
-    wallet: testConfig.signer,
-    previous_state: 'ARMED',
-    nonce: 0
-  };
-  jest
-    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
-    .mockResolvedValue({
-      calldata: encodeLaunchAction(record.data, record.data.actions[1]),
-      receipt: null
-    });
-  const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
-  const lock = jest
-    .spyOn(dropForgeRepository, 'wallet')
-    .mockImplementation(async (_id, fn) =>
-      fn({ launch_id: null, action_id: null }, {})
+it.each([
+  {
+    scenario: 'was already stale',
+    submittedLease: 'stale-lease',
+    replaceDuringValidation: false
+  },
+  {
+    scenario: 'changed during validation',
+    submittedLease: undefined,
+    replaceDuringValidation: true
+  }
+])(
+  'archives evidence without a category when the manual lease $scenario',
+  async ({ submittedLease, replaceDuringValidation }) => {
+    const hash = '0x' + 'ab'.repeat(32);
+    record.data.manual_lease = {
+      id: 'current-lease',
+      wallet: testConfig.signer,
+      action: 'TEAM_AIRDROP',
+      previous_state: 'ARMED',
+      nonce: 0
+    };
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: encodeLaunchAction(record.data, record.data.actions[1]),
+        receipt: null
+      });
+    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+    const lock = jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) => {
+        if (replaceDuringValidation && record.data.manual_lease)
+          record.data.manual_lease.id = 'replacement-lease';
+        return fn({ launch_id: null, action_id: null }, {});
+      });
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'SUBMIT',
+        submittedLease,
+        hash,
+        'PHASE0_AIRDROP',
+        {}
+      )
+    ).rejects.toThrow('ownership changed');
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(archive).toHaveBeenCalledWith(testConfig, 1, hash, undefined, {});
+    expect(archive.mock.invocationCallOrder[0]).toBeLessThan(
+      lock.mock.invocationCallOrder[0]
     );
-  await expect(
-    coordinateManual(
+    expect(record.data.manual_transactions).toBeUndefined();
+    delete record.data.manual_lease;
+    await coordinateManual(
       1,
       testConfig.signer,
       'SUBMIT',
-      'stale-lease',
+      undefined,
       hash,
       'PHASE0_AIRDROP',
       {}
-    )
-  ).rejects.toThrow('ownership changed');
-  expect(archive).toHaveBeenCalledWith(
-    testConfig,
-    1,
-    hash,
-    'PHASE0_AIRDROP',
-    {}
-  );
-  expect(archive.mock.invocationCallOrder[0]).toBeLessThan(
-    lock.mock.invocationCallOrder[0]
-  );
-  expect(record.data.manual_transactions).toBeUndefined();
-});
+    );
+    expect(archive).toHaveBeenLastCalledWith(
+      testConfig,
+      1,
+      hash,
+      'PHASE0_AIRDROP',
+      {},
+      undefined
+    );
+    expect(record.data.manual_transactions).toMatchObject([
+      { hash, state: 'PENDING', action: 'PHASE0_AIRDROP' }
+    ]);
+  }
+);

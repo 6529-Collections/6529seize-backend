@@ -537,23 +537,20 @@ export class DropForgeWorker {
   ): void {
     const outsideWindow = now >= action.deadline - SUBMISSION_CUTOFF_SECONDS;
     if (outsideWindow && action.window_reported) return;
-    const repeatWalletBlock =
-      error instanceof LaunchWalletBlockError &&
-      record.data.wallet_blocks?.[launchGroup(action)]?.reason === error.reason;
     const message =
       error instanceof LaunchSafetyError
         ? error.message
         : 'RPC or readiness check failed';
-    const auditOnly = !outsideWindow && repeatWalletBlock;
-    const walletRetry =
+    const walletBlock =
       error instanceof LaunchWalletBlockError
         ? recordWalletBlock(record, action, this.config, error.reason, now)
         : undefined;
+    const walletRetry = walletBlock?.retryAt;
     reportActionFailure(record, action, now, message, error, undefined, {
       attempted,
       walletRetry,
       attempt,
-      auditOnly
+      auditOnly: walletBlock?.report === false
     });
     if (outsideWindow || walletRetry === null)
       reportPhaseCompletion(record, action, true);

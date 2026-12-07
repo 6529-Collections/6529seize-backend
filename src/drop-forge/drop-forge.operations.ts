@@ -252,22 +252,31 @@ export async function coordinateManual(
   const id = launchId(config.chainId, config.creator, claim);
   let calldata: string | undefined;
   let submittedCategory: string | undefined;
+  let submittedLease = lease;
   if (operation === 'SUBMIT') {
     if (!hash) throw new LaunchSafetyError('Transaction hash is required');
     const data = (await dropForgeRepository.find(id, ctx))?.data;
-    submittedCategory = data?.manual_lease?.action ?? actionHint;
+    const held = data?.manual_lease;
+    if (held && ownsManualLease(held, wallet, lease)) {
+      submittedLease = held.id;
+      submittedCategory = held.action;
+    }
+    submittedCategory ??= actionHint;
     if (submittedCategory === 'PAY_ARTIST')
       await chain.inspectPaymentSubmission(hash, wallet);
     else
       calldata = (
         await chain.inspectTransaction(config.creator, claim, hash, wallet)
       ).calldata;
-    const existing = submittedProof(data, hash);
-    const archivedCategory = existing?.verification_error
-      ? existing.action
-      : submittedCategory;
-    // Keep verified evidence even if the Launch mutation fails or its lease changes.
-    await storeEvidence(config, claim, hash, archivedCategory, ctx);
+    // Archive a managed transaction independently of the lease. Assign its
+    // category in the same transaction that accepts the submission.
+    await storeEvidence(
+      config,
+      claim,
+      hash,
+      data ? undefined : submittedCategory,
+      ctx
+    );
   }
   let leaseId: string | null = null;
   await dropForgeRepository.wallet(
@@ -306,7 +315,7 @@ export async function coordinateManual(
             {
               wallet,
               operation,
-              lease,
+              lease: submittedLease,
               hash,
               actionHint: submittedCategory,
               calldata
@@ -322,6 +331,17 @@ export async function coordinateManual(
     ctx
   );
   return leaseId;
+}
+
+function ownsManualLease(
+  held: NonNullable<LaunchRecord['data']['manual_lease']>,
+  wallet: string,
+  lease: string | undefined
+): boolean {
+  return (
+    (lease === undefined || held.id === lease) &&
+    held.wallet.toLowerCase() === wallet.toLowerCase()
+  );
 }
 
 async function finishManualOperation(
@@ -342,8 +362,8 @@ async function finishManualOperation(
   const held = record.data.manual_lease;
   if (
     held &&
-    ((lease !== undefined && held.id !== lease) ||
-      held.wallet.toLowerCase() !== wallet.toLowerCase())
+    (!ownsManualLease(held, wallet, lease) ||
+      (operation === 'SUBMIT' && lease === undefined))
   )
     throw new LaunchSafetyError('Manual operation ownership changed');
   if (operation === 'CANCEL' && held) {
@@ -396,19 +416,18 @@ async function attachSubmittedProof(
   ctx: RequestContext
 ): Promise<boolean> {
   const existing = submittedProof(record.data, hash);
-  if (
-    existing?.state === 'PENDING' &&
-    existing.verification_error &&
-    actionHint &&
-    existing.action !== actionHint
-  ) {
+  if (actionHint) {
+    const replaceAction =
+      existing?.state === 'PENDING' && existing.verification_error
+        ? existing.action
+        : undefined;
     await storeEvidence(
       config,
       record.data.claim_id,
       hash,
       actionHint,
       ctx,
-      existing.action
+      replaceAction
     );
   }
   return registerManualTransaction(record, hash, actionHint, calldata);

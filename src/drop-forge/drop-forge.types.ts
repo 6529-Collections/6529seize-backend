@@ -144,7 +144,12 @@ export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
 export interface LaunchData {
   wallet_blocks?: Record<
     string,
-    { reason: WalletBlockReason; attempts: number; retry_at: number | null }
+    {
+      reason: WalletBlockReason;
+      attempts: number;
+      retry_at: number | null;
+      exhaustion_reported?: true;
+    }
   >;
   calendar?: { version: string; time_zone: string };
   post_mint_preview?: {

@@ -1414,7 +1414,11 @@ describe('scheduled groups and manual takeover', () => {
       saved = (await f.read())!;
       expect(f.chain.prepare).toHaveBeenCalledTimes(2);
       expect(f.signer.sign).not.toHaveBeenCalled();
-      expect(saved.data.events.filter((event) => event.error)).toHaveLength(2);
+      expect(
+        saved.data.events
+          .filter((event) => event.error && !event.audit_only)
+          .map(({ next_wallet_retry }) => next_wallet_retry)
+      ).toEqual([final, null]);
       expect(saved.data.wallet_blocks?.['phase-0']?.retry_at).toBeNull();
     }
   );
