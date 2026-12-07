@@ -625,7 +625,7 @@ export const SAVED_QUERIES = Object.freeze([
     [
       '# Requests whose path (with query string) contains the text in quotes; replaces searching for [API_REQUEST] lines.',
       `filter ${RECORDS} and Path like "/api/identities/"`,
-      '| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, Wallet, RequestId',
+      '| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, RequestId',
       '| sort @timestamp desc',
       '| limit 200'
     ]

@@ -481,8 +481,8 @@ request to its log group, as an EMF line. CloudWatch extracts one metric from
 it: `6529/Api` `Latency` in milliseconds (high resolution), with only the
 `Environment` (`prod` or `staging`) and `Route` dimensions. Its sample count is
 the request count. Every other field (`Method`, `Path`, `Status`,
-`StatusClass`, `Authenticated`, `Wallet`, `Level`, the `Sql*` totals,
-`RequestId`, and `Timings` on slow requests) exists only in the log record.
+`StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`, and
+`Timings` on slow requests) exists only in the log record.
 
 `Route` is the route label. A route registered with a string path on an
 `asyncRouter()` router is `<METHOD> <template>`: the mount paths from the root
@@ -521,8 +521,8 @@ Metric widgets follow the dashboard period (Auto or a period picked in the
 console). Limits:
 
 - Only `Environment` and `Route` are dimensions. Slicing by `Status`,
-  `StatusClass`, `Authenticated`, `Method`, `Path` or `Wallet` uses Logs
-  Insights: the log widgets and the saved queries.
+  `StatusClass`, `Authenticated`, `Method` or `Path` uses Logs Insights: the
+  log widgets and the saved queries.
 - Metrics Insights has no percentiles. The requests ranking uses it and ranks
   every route. The latency ranking uses `SORT(SEARCH(...))`: SEARCH returns at
   most 500 series and finds only routes with data in the last two weeks, and the

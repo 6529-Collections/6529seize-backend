@@ -7393,7 +7393,7 @@
         "LogGroupNames": [
           "/aws/lambda/seizeAPI"
         ],
-        "QueryString": "# Requests whose path (with query string) contains the text in quotes; replaces searching for [API_REQUEST] lines.\nfilter _type = \"6529.api.request.v1\" and Path like \"/api/identities/\"\n| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, Wallet, RequestId\n| sort @timestamp desc\n| limit 200"
+        "QueryString": "# Requests whose path (with query string) contains the text in quotes; replaces searching for [API_REQUEST] lines.\nfilter _type = \"6529.api.request.v1\" and Path like \"/api/identities/\"\n| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, RequestId\n| sort @timestamp desc\n| limit 200"
       }
     }
   },
