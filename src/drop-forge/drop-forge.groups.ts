@@ -120,7 +120,8 @@ export function reportPhaseCompletion(
   const lines = phaseSummaryLines(
     record,
     setup,
-    incomplete ? verified : actions
+    incomplete ? verified : actions,
+    incomplete
   );
   const heading = incomplete ? 'verified work so far' : 'setup complete';
   addLaunchEvent(
@@ -134,7 +135,8 @@ export function reportPhaseCompletion(
 function phaseSummaryLines(
   record: LaunchRecord,
   setup: LaunchAction | undefined,
-  actions: LaunchAction[]
+  actions: LaunchAction[],
+  incomplete: boolean
 ): string[] {
   const explorer =
     record.data.chain_id === 1
@@ -175,7 +177,9 @@ function phaseSummaryLines(
       new Set(
         group.flatMap((action) => [
           ...(action.manual_hashes ?? []),
-          ...(action.hash ? [action.hash] : [])
+          ...(action.hash && (!incomplete || action.state === 'CONFIRMED')
+            ? [action.hash]
+            : [])
         ])
       )
     );

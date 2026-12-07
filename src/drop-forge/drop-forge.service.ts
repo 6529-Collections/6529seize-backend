@@ -58,13 +58,7 @@ function manualProgress(
   const fallback = () =>
     proofs.find((it) => {
       const phase = it.phase ?? it.display_phase;
-      if (action.kind === 'INITIALIZE')
-        return (
-          it.method === 'initializeClaim' ||
-          (action.state === 'CONFIRMED' &&
-            it.method === 'updateClaim' &&
-            phase === action.phase)
-        );
+      if (action.kind === 'INITIALIZE') return it.method === 'initializeClaim';
       if (action.kind === 'UPDATE')
         return it.method === 'updateClaim' && phase === action.phase;
       if (action.kind === 'PAY_ARTIST') return it.action === 'PAY_ARTIST';
@@ -84,19 +78,26 @@ function manualProgress(
         !!record.data.separate_public_airdrops
       );
     });
-  const proof = configuration
-    ? (fallback() ?? attributed)
-    : (attributed ?? fallback());
+  const pendingConfiguration =
+    configuration && !isLaunchActionSettled(action) ? fallback() : undefined;
+  const proof =
+    pendingConfiguration ??
+    attributed ??
+    (configuration ? undefined : fallback());
   if (!proof) return undefined;
   let state = ManualState.Submitted;
   if (proof.reverted) state = ManualState.Reverted;
   else if (proof.verification_error) state = ManualState.NeedsReview;
   else if (proof.state === 'FAILED') state = ManualState.Reverted;
+  else if (proof.state === 'CONFIRMED' && proof === attributed)
+    state = ManualState.Confirmed;
   else if (
     proof.state === 'CONFIRMED' &&
-    (proof === attributed || (configuration && action.state === 'CONFIRMED'))
+    configuration &&
+    proof.phase === undefined &&
+    proof.display_phase !== undefined
   )
-    state = ManualState.Confirmed;
+    state = ManualState.NeedsReview;
   else if (proof.mined || proof.state === 'CONFIRMED')
     state = ManualState.Mined;
   return {

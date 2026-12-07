@@ -1,5 +1,8 @@
 import { reportLaunchEvents } from '@/drop-forge/drop-forge.notifier';
-import { reportActionSkip } from '@/drop-forge/drop-forge.groups';
+import {
+  reportActionSkip,
+  reportPhaseCompletion
+} from '@/drop-forge/drop-forge.groups';
 import {
   DropForgeRepository,
   addLaunchEvent
@@ -100,6 +103,27 @@ it('posts a single named summary with actual cards after all Phase 0 work settle
   expect(report).toContain('59 cards');
   expect(report).toContain('73 cards');
   expect(report).not.toContain('Skipped');
+});
+it('links only verified transfers in an incomplete phase summary', () => {
+  const claim = records[0];
+  const [setup, airdrop] = claim.data.actions;
+  setup.state = 'CONFIRMED';
+  const failedHash = '0x' + '1'.repeat(64);
+  const manualHash = '0x' + '2'.repeat(64);
+  Object.assign(airdrop, {
+    state: 'FAILED',
+    hash: failedHash,
+    manual_hashes: [manualHash],
+    credited_tokens: 3
+  });
+  reportPhaseCompletion(claim, airdrop, true);
+  const report = claim.data.events.find(
+    (event) => event.phase_incomplete_summary === airdrop.phase
+  )?.content;
+  expect(report).toContain('verified work so far');
+  expect(report).toContain(`https://sepolia.etherscan.io/tx/${manualHash}`);
+  expect(report).toContain('3 cards');
+  expect(report).not.toContain(failedHash);
 });
 it('posts new preview output only in the operations wave and tags only failures', async () => {
   const previous = process.env.DEPLOYER_ANNOUNCEMENTS_WAVE_IDS;

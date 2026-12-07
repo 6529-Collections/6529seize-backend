@@ -230,6 +230,53 @@ it('keeps a completed batch linked to its own proof when the next batch is submi
   });
 });
 
+it.each(['CONFIRMED', 'FAILED', 'PENDING'] as const)(
+  'keeps the verified setup hash when a later update proof is %s',
+  (state) => {
+    const { record } = setup(1);
+    const action = record.data.actions[0];
+    for (const kind of ['INITIALIZE', 'UPDATE'] as const) {
+      Object.assign(action, { kind, state: 'CONFIRMED', hash: 'verified' });
+      record.data.manual_transactions = [
+        {
+          hash: 'verified',
+          state: 'CONFIRMED',
+          method: kind === 'INITIALIZE' ? 'initializeClaim' : 'updateClaim',
+          phase: action.phase
+        },
+        {
+          hash: 'newer',
+          state,
+          method: 'updateClaim',
+          display_phase: action.phase
+        }
+      ];
+      expect(mapLaunch(record).actions[0].manual_transaction).toMatchObject({
+        hash: 'verified',
+        state: 'CONFIRMED'
+      });
+    }
+  }
+);
+
+it('marks a mined update with mismatched phase settings as needing review', () => {
+  const { record } = setup(1);
+  const action = record.data.actions[0];
+  action.kind = 'UPDATE';
+  record.data.manual_transactions = [
+    {
+      hash: 'mismatched',
+      state: 'CONFIRMED',
+      method: 'updateClaim',
+      display_phase: action.phase
+    }
+  ];
+  expect(mapLaunch(record).actions[0].manual_transaction).toMatchObject({
+    hash: 'mismatched',
+    state: 'NEEDS_REVIEW'
+  });
+});
+
 it('rejects a manual research declaration that sends tokens to another wallet', async () => {
   const { record, chain } = setup();
   record.data.manual_transactions![0].action = 'RESEARCH_AIRDROP';

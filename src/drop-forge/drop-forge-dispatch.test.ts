@@ -107,6 +107,23 @@ it('checks a manual receipt after 15 seconds while the wallet waits to retry', a
     ])
   );
 });
+it.each(['SIGNED', 'RESERVED'] as const)(
+  'checks a %s action before the backoff for an old manual receipt',
+  async (state) => {
+    const launch = record();
+    launch.data.events = [];
+    launch.data.manual_transactions = [
+      { hash: 'manual', state: 'PENDING', submitted_at: 1 }
+    ];
+    launch.data.actions[0].state = state;
+    await continueLaunch(launch, 1000, true);
+    expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    );
+  }
+);
 it('keeps immutable schedules when duplicate delivery races, but surfaces other scheduling failures', async () => {
   send.mockRejectedValueOnce(
     Object.assign(new Error('exists'), { name: 'ConflictException' })

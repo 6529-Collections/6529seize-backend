@@ -192,12 +192,20 @@ export async function continueLaunch(
       now,
       scheduled && canContinue && actions.length > 0
     )
-  )
+  ) {
+    const manualDelay = pendingReceiptDelay(record, now);
+    const actionDelay = continuationDelay(actions, now);
+    const delay =
+      manualDelay !== undefined &&
+      actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
+        ? Math.min(manualDelay, actionDelay)
+        : (manualDelay ?? actionDelay);
     await wakeDropForge(
       { id: record.id, revision: record.revision },
       false,
-      pendingReceiptDelay(record, now) ?? continuationDelay(actions, now)
+      delay
     );
+  }
 }
 
 function pendingReceiptDelay(
