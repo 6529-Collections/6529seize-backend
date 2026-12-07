@@ -251,21 +251,23 @@ describe('waves chain mirror decisions', () => {
     });
   });
 
-  describe("an author's entries: the chain's cap, no limit only at the uint8 maximum with none in the document", () => {
+  describe("an author's entries: the chain's cap; no limit at the uint8 maximum with none in the document, or at 0", () => {
     const ENTRIES = 'participation.no_of_applications_allowed_per_participant';
+    /** `docEntries` undefined: the document leaves the field out. */
     const draftOf = (
       maxEntriesPerAuthor: number,
-      docEntries: number | null
+      docEntries?: number | null
     ) => {
+      const participation: Record<string, unknown> = {
+        ...aDecisionDoc().participation
+      };
+      if (docEntries === undefined) {
+        delete participation.no_of_applications_allowed_per_participant;
+      } else {
+        participation.no_of_applications_allowed_per_participant = docEntries;
+      }
       const read = decisionDraftOf({
-        doc: docOf(
-          aDecisionDoc({
-            participation: {
-              ...aDecisionDoc().participation,
-              no_of_applications_allowed_per_participant: docEntries
-            }
-          })
-        ),
+        doc: docOf(aDecisionDoc({ participation })),
         config: configOf({ maxEntriesPerAuthor }),
         submitGroupId: null,
         voteGroupId: null,
@@ -293,8 +295,14 @@ describe('waves chain mirror decisions', () => {
       expect(draftOf(64, 64)).toEqual({ entries: 64, differences: [] });
     });
 
+    it('shows the caps at either end, 1 and 254, as themselves', () => {
+      expect(draftOf(1, null).entries).toBe(1);
+      expect(draftOf(254, null).entries).toBe(254);
+    });
+
     it('shows no limit at 255 when the document sets none', () => {
       expect(draftOf(255, null)).toEqual({ entries: null, differences: [] });
+      expect(draftOf(255)).toEqual({ entries: null, differences: [] });
     });
 
     it('takes the chain cap where the document sets a value, 255 too', () => {

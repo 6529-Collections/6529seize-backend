@@ -30,8 +30,9 @@ const ZERO_WORD = `0x${'00'.repeat(32)}`;
  * The uint8 maximum, the most a decision's maxEntriesPerAuthor can hold.
  * Since rule version 7 the chain's maxEntriesPerAuthor param (0x0662)
  * holds it: the highest cap a decision may set, and the one an imported
- * competition takes where 6529.io set no limit. Every value under it is a
- * cap: the chain refuses an author's entry once they have that many.
+ * competition takes where 6529.io set no limit. Every value is a cap on
+ * the chain, this one too: it refuses an author's entry while they have
+ * that many active entries.
  */
 const UINT8_MAX = 255;
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -321,11 +322,11 @@ function msOrNull(value: bigint): number | null {
 }
 
 /**
- * The entries an author may make, as 6529.io's draft holds it (null: no
- * limit): the config's cap, except 0, and the uint8 maximum where the
- * document sets no value, as an imported competition with no limit has
- * it. Where the document names a value, the chain's cap stands, the
- * maximum too.
+ * The entries an author may make, as 6529.io's draft holds it: null (no
+ * limit) for the uint8 maximum where the document sets no value, as an
+ * imported competition with no limit has it, and for 0, which the chain
+ * never holds (a decision's cap is 1 to the param). Any other value is the
+ * chain's cap, and so is the maximum where the document names a value.
  */
 function entriesPerAuthorOf(
   maxEntriesPerAuthor: number,
