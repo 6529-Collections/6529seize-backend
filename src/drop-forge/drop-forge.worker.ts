@@ -268,7 +268,7 @@ export class DropForgeWorker {
   ): Promise<void> {
     if (record.data.manual_transactions?.some((it) => it.state === 'PENDING')) {
       try {
-        await reconcileManual(
+        const ready = await reconcileManual(
           record,
           this.chain,
           this.config,
@@ -280,7 +280,7 @@ export class DropForgeWorker {
             )
           ).metadata
         );
-        await this.observeVerifiedManualConfiguration(record);
+        await this.observeVerifiedManualConfiguration(record, ready);
         await mirrorCompletion(record, ctx);
       } catch (error) {
         if (error instanceof LaunchRpcUnavailableError) throw error;
@@ -413,7 +413,7 @@ export class DropForgeWorker {
         )
       ).metadata
     );
-    await this.observeVerifiedManualConfiguration(record);
+    await this.observeVerifiedManualConfiguration(record, ready);
     await mirrorCompletion(record, ctx);
     if (!ready) {
       await this.repository.save(record, ctx);
@@ -576,13 +576,14 @@ export class DropForgeWorker {
   }
 
   private async observeVerifiedManualConfiguration(
-    record: LaunchRecord
+    record: LaunchRecord,
+    ready: boolean
   ): Promise<void> {
     if (record.data.manual_lease) return;
     for (const action of record.data.actions) {
       if (
         action.state === 'PENDING' &&
-        (action.kind === 'INITIALIZE' || action.kind === 'UPDATE') &&
+        (action.kind === 'INITIALIZE' || (ready && action.kind === 'UPDATE')) &&
         record.data.manual_transactions?.some((proof) =>
           matchesObservedProof(record, action, proof)
         )

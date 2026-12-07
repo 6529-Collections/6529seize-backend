@@ -254,25 +254,27 @@ export async function coordinateManual(
   let submittedCategory: string | undefined;
   if (operation === 'SUBMIT') {
     if (!hash) throw new LaunchSafetyError('Transaction hash is required');
-    const held = (await dropForgeRepository.find(id, ctx))?.data.manual_lease;
-    submittedCategory = held?.action ?? actionHint;
+    const data = (await dropForgeRepository.find(id, ctx))?.data;
+    submittedCategory = data?.manual_lease?.action ?? actionHint;
     if (submittedCategory === 'PAY_ARTIST')
       await chain.inspectPaymentSubmission(hash, wallet);
     else
       calldata = (
         await chain.inspectTransaction(config.creator, claim, hash, wallet)
       ).calldata;
+    const existing = submittedProof(data, hash);
+    const archivedCategory = existing?.verification_error
+      ? existing.action
+      : submittedCategory;
+    // Keep verified evidence even if the Launch mutation fails or its lease changes.
+    await storeEvidence(config, claim, hash, archivedCategory, ctx);
   }
   let leaseId: string | null = null;
   await dropForgeRepository.wallet(
     `${config.chainId}:${config.signer.toLowerCase()}`,
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
-      if (!found) {
-        if (operation === 'SUBMIT' && hash)
-          await storeEvidence(config, claim, hash, submittedCategory, txCtx);
-        return;
-      }
+      if (!found) return;
       await dropForgeRepository.change(
         id,
         async (record) => {
@@ -354,28 +356,17 @@ async function finishManualOperation(
         'Manual transaction outcome is uncertain; register its hash before resuming'
       );
   }
-  let registered = false;
-  if (operation === 'SUBMIT' && hash) {
-    const existing = record.data.manual_transactions?.find(
-      (proof) => proof.hash.toLowerCase() === hash.toLowerCase()
-    );
-    const replaceAction =
-      existing?.state === 'PENDING' && existing.verification_error
-        ? existing.action
-        : undefined;
-    if (replaceAction && actionHint && replaceAction !== actionHint)
-      await storeEvidence(
-        config,
-        record.data.claim_id,
-        hash,
-        actionHint,
-        ctx,
-        replaceAction
-      );
-    else
-      await storeEvidence(config, record.data.claim_id, hash, actionHint, ctx);
-    registered = registerManualTransaction(record, hash, actionHint, calldata);
-  }
+  const registered =
+    operation === 'SUBMIT' && hash
+      ? await attachSubmittedProof(
+          record,
+          config,
+          hash,
+          actionHint,
+          calldata,
+          ctx
+        )
+      : false;
   if (held) {
     record.state =
       held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
@@ -390,6 +381,39 @@ async function finishManualOperation(
   });
 }
 
+function submittedProof(data: LaunchRecord['data'] | undefined, hash: string) {
+  return data?.manual_transactions?.find(
+    (proof) => proof.hash.toLowerCase() === hash.toLowerCase()
+  );
+}
+
+async function attachSubmittedProof(
+  record: LaunchRecord,
+  config: ReturnType<typeof getDropForgeConfig>,
+  hash: string,
+  actionHint: string | undefined,
+  calldata: string | undefined,
+  ctx: RequestContext
+): Promise<boolean> {
+  const existing = submittedProof(record.data, hash);
+  if (
+    existing?.state === 'PENDING' &&
+    existing.verification_error &&
+    actionHint &&
+    existing.action !== actionHint
+  ) {
+    await storeEvidence(
+      config,
+      record.data.claim_id,
+      hash,
+      actionHint,
+      ctx,
+      existing.action
+    );
+  }
+  return registerManualTransaction(record, hash, actionHint, calldata);
+}
+
 function registerManualTransaction(
   record: LaunchRecord,
   hash: string,
@@ -397,9 +421,7 @@ function registerManualTransaction(
   calldata: string | undefined
 ): boolean {
   record.data.manual_transactions ??= [];
-  const existing = record.data.manual_transactions.find(
-    (it) => it.hash.toLowerCase() === hash.toLowerCase()
-  );
+  const existing = submittedProof(record.data, hash);
   if (existing) {
     if (existing.state !== 'PENDING') return false;
     const canAssign = !existing.action && actionHint;

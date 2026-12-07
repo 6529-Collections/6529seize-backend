@@ -168,6 +168,13 @@ it('records confirmed manual research without crediting phase allocations or rep
   const { record, chain, inspectTransaction, receipt } = setup();
   record.data.edition_size = 305;
   record.data.manual_transactions![0].action = 'RESEARCH_AIRDROP';
+  const researchProgress = () =>
+    mapLaunch(record).actions.find((action) => action.id === 'research-airdrop')
+      ?.manual_transaction;
+  expect(researchProgress()).toMatchObject({
+    hash: 'manual-hash',
+    state: 'SUBMITTED'
+  });
   inspectTransaction.mockResolvedValue({
     receipt,
     calldata: claimAbi.encodeFunctionData('airdrop', [
@@ -181,6 +188,10 @@ it('records confirmed manual research without crediting phase allocations or rep
   const research = record.data.actions.find(isResearchAirdrop)!;
   expect(research.credited_tokens).toBe(18);
   expect(research.manual_hashes).toEqual(['manual-hash']);
+  expect(researchProgress()).toMatchObject({
+    hash: 'manual-hash',
+    state: 'CONFIRMED'
+  });
   expect(research.state).toBe('PENDING');
   expect(record.data.actions[1].credited_tokens).toBeUndefined();
   await reconcileManual(record, chain, testConfig);
@@ -190,6 +201,33 @@ it('records confirmed manual research without crediting phase allocations or rep
   await expect(reconcileManual(record, chain, testConfig)).rejects.toThrow(
     'canonical'
   );
+});
+
+it('keeps a completed batch linked to its own proof when the next batch is submitted', () => {
+  const { record } = setup(1);
+  const first = record.data.actions[1];
+  const second = { ...first, id: 'second-team-batch', label: 'Airdrop - Team' };
+  Object.assign(first, {
+    state: 'CONFIRMED',
+    hash: 'first',
+    label: 'Airdrop - Team'
+  });
+  record.data.actions.push(second);
+  record.data.manual_transactions = [
+    { hash: 'first', action: 'TEAM_AIRDROP', state: 'CONFIRMED' },
+    { hash: 'second', action: 'TEAM_AIRDROP', state: 'PENDING' }
+  ];
+  const mapped = mapLaunch(record).actions;
+  expect(mapped[1].manual_transaction).toMatchObject({
+    hash: 'first',
+    state: 'CONFIRMED'
+  });
+  expect(
+    mapped.find((action) => action.id === second.id)?.manual_transaction
+  ).toMatchObject({
+    hash: 'second',
+    state: 'SUBMITTED'
+  });
 });
 
 it('rejects a manual research declaration that sends tokens to another wallet', async () => {

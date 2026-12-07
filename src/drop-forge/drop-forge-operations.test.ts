@@ -248,3 +248,47 @@ it('allows an operator to assign an airdrop category to the same unresolved hash
   );
   expect(record.state).toBe('BLOCKED');
 });
+
+it('archives verified evidence before rejecting a stale manual lease', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  record.data.manual_lease = {
+    id: 'current-lease',
+    wallet: testConfig.signer,
+    previous_state: 'ARMED',
+    nonce: 0
+  };
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: encodeLaunchAction(record.data, record.data.actions[1]),
+      receipt: null
+    });
+  const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  const lock = jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_id, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  await expect(
+    coordinateManual(
+      1,
+      testConfig.signer,
+      'SUBMIT',
+      'stale-lease',
+      hash,
+      'PHASE0_AIRDROP',
+      {}
+    )
+  ).rejects.toThrow('ownership changed');
+  expect(archive).toHaveBeenCalledWith(
+    testConfig,
+    1,
+    hash,
+    'PHASE0_AIRDROP',
+    {}
+  );
+  expect(archive.mock.invocationCallOrder[0]).toBeLessThan(
+    lock.mock.invocationCallOrder[0]
+  );
+  expect(record.data.manual_transactions).toBeUndefined();
+});

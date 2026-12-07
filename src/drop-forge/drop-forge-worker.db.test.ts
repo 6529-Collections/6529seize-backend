@@ -1317,6 +1317,67 @@ describe('scheduled groups and manual takeover', () => {
     expect(f.signer.sign).not.toHaveBeenCalled();
     expect(f.chain.broadcast).not.toHaveBeenCalled();
   });
+  it('sets the phase update baseline after its remaining manual credits are recorded', async () => {
+    const f = await setup();
+    const data = (await f.read())!.data;
+    const update = data.actions[2];
+    const airdrop = {
+      ...data.actions[1],
+      id: 'phase-1-airdrop',
+      phase: 1,
+      label: 'Phase 1 Subscription Airdrops'
+    };
+    const receipt = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'update',
+      blockNumber: 100
+    };
+    const pending = {
+      ...receipt,
+      confirmations: 1,
+      blockHash: 'airdrop',
+      blockNumber: 101
+    };
+    jest
+      .mocked(f.chain.inspectTransaction!)
+      .mockImplementation(async (_contract, _claim, hash) => ({
+        calldata: encodeLaunchAction(
+          data,
+          hash === 'update' ? update : airdrop
+        ),
+        receipt: hash === 'update' ? receipt : pending
+      }));
+    f.chain.receipt.mockImplementation(async (hash) =>
+      hash === 'update' ? receipt : pending
+    );
+    jest
+      .mocked(f.chain.completed!)
+      .mockImplementation(async (_, action) =>
+        action.kind === 'UPDATE' ? { total: 101 } : null
+      );
+    await f.repository.change(
+      f.id,
+      async (record) => {
+        record.data.actions.splice(3, 0, airdrop);
+        record.data.manual_transactions = [
+          { hash: 'update', state: 'PENDING' },
+          { hash: 'airdrop', state: 'PENDING', action: 'PHASE1_AIRDROP' }
+        ];
+      },
+      {}
+    );
+    await f.worker.tick(f.id);
+    expect((await f.read())!.data.actions[2].airdrop_baseline).toBeUndefined();
+    pending.confirmations = 12;
+    await f.worker.tick(f.id);
+    expect((await f.read())!.data.actions[2]).toMatchObject({
+      state: 'CONFIRMED',
+      airdrop_baseline: 100
+    });
+    expect(f.signer.sign).not.toHaveBeenCalled();
+  });
+
   it('does not let an expired uncompleted group prevent the next scheduled readiness attempt', async () => {
     const f = await setup();
     f.chain.now.mockResolvedValue(5001);

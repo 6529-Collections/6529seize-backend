@@ -1,3 +1,4 @@
+import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import {
   ApiDropForgeManualProgress,
@@ -48,25 +49,34 @@ function manualProgress(
   record: LaunchRecord,
   action: LaunchAction
 ): ApiDropForgeManualProgress | undefined {
-  const proof = [...(record.data.manual_transactions ?? [])]
-    .reverse()
-    .find((it) => {
-      if (it.hash === action.hash || action.manual_hashes?.includes(it.hash))
-        return true;
-      if (action.kind === 'INITIALIZE') return it.method === 'initializeClaim';
-      if (action.kind === 'UPDATE')
+  const proofs = [...(record.data.manual_transactions ?? [])].reverse();
+  const configuration =
+    action.kind === 'INITIALIZE' || action.kind === 'UPDATE';
+  const attributed = proofs.find(
+    (it) => it.hash === action.hash || action.manual_hashes?.includes(it.hash)
+  );
+  const fallback = () =>
+    proofs.find((it) => {
+      const phase = it.phase ?? it.display_phase;
+      if (action.kind === 'INITIALIZE')
         return (
-          it.method === 'updateClaim' &&
-          (it.phase ?? it.display_phase) === action.phase
+          it.method === 'initializeClaim' ||
+          (action.state === 'CONFIRMED' &&
+            it.method === 'updateClaim' &&
+            phase === action.phase)
         );
+      if (action.kind === 'UPDATE')
+        return it.method === 'updateClaim' && phase === action.phase;
       if (action.kind === 'PAY_ARTIST') return it.action === 'PAY_ARTIST';
       if (
         action.kind !== 'AIRDROP' ||
+        action.state === 'CONFIRMED' ||
         it.state === 'CONFIRMED' ||
         !it.action ||
         (it.method && it.method !== 'airdrop')
       )
         return false;
+      if (isResearchAirdrop(action)) return it.action === 'RESEARCH_AIRDROP';
       return matchesManualAction(
         action.label,
         action.phase,
@@ -74,6 +84,9 @@ function manualProgress(
         !!record.data.separate_public_airdrops
       );
     });
+  const proof = configuration
+    ? (fallback() ?? attributed)
+    : (attributed ?? fallback());
   if (!proof) return undefined;
   let state = ManualState.Submitted;
   if (proof.reverted) state = ManualState.Reverted;
@@ -81,7 +94,7 @@ function manualProgress(
   else if (proof.state === 'FAILED') state = ManualState.Reverted;
   else if (
     proof.state === 'CONFIRMED' &&
-    (action.hash === proof.hash || action.manual_hashes?.includes(proof.hash))
+    (proof === attributed || (configuration && action.state === 'CONFIRMED'))
   )
     state = ManualState.Confirmed;
   else if (proof.mined || proof.state === 'CONFIRMED')
