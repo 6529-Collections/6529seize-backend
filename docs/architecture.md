@@ -804,7 +804,7 @@ line did:
 
 | Field                                                | Value                                                                                                                           |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `Environment`                                        | `prod` or `staging`, as for the other API metrics (`metricEnvironment()`).                                                      |
+| `Environment`                                        | `prod` or `staging`, and `unknown` on any other deployment, as for the other API metrics (`metricEnvironment()`).               |
 | `Route`                                              | The route label, below.                                                                                                         |
 | `Latency`                                            | Milliseconds from the request log middleware to the response closing.                                                           |
 | `Method`                                             | As received; a HEAD request stays `HEAD`.                                                                                       |
