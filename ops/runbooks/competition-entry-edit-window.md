@@ -1,5 +1,8 @@
 # Competition entry edit window rollout
 
+This change ships together with #2706 (the voter notice): merge #2703, then
+#2706, and deploy them as one backend change.
+
 An author's edit inside an entry's first 15 minutes writes one new column,
 `competition_entry_content_versions.votes_reset` (nullable `int`). The table
 already exists. The `competition-entry-edit-window` schema scope adds that
