@@ -26,8 +26,14 @@ import { chainIdOf } from './waves-chain-mirror.ids';
  */
 
 const ZERO_WORD = `0x${'00'.repeat(32)}`;
-/** The chain's "no limit" on entries an author makes, as the site writes it. */
-const MAX_ENTRIES_PER_AUTHOR = 64;
+/**
+ * The uint8 maximum, the most a decision's maxEntriesPerAuthor can hold.
+ * Since rule version 7 the chain's maxEntriesPerAuthor param (0x0662)
+ * holds it: the highest cap a decision may set, and the one an imported
+ * competition takes where 6529.io set no limit. Every value under it is a
+ * cap: the chain refuses an author's entry once they have that many.
+ */
+const UINT8_MAX = 255;
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const ZERO = BigInt(0);
 const UINT32_MAX = BigInt(0xffffffff);
@@ -314,6 +320,24 @@ function msOrNull(value: bigint): number | null {
   return value > ZERO && value <= MAX_SAFE ? Number(value) : null;
 }
 
+/**
+ * The entries an author may make, as 6529.io's draft holds it (null: no
+ * limit): the config's cap, except 0, and the uint8 maximum where the
+ * document sets no value, as an imported competition with no limit has
+ * it. Where the document names a value, the chain's cap stands, the
+ * maximum too.
+ */
+function entriesPerAuthorOf(
+  maxEntriesPerAuthor: number,
+  docEntries: unknown
+): number | null {
+  if (maxEntriesPerAuthor <= 0) return null;
+  const docUnset = docEntries === null || docEntries === undefined;
+  return maxEntriesPerAuthor === UINT8_MAX && docUnset
+    ? null
+    : maxEntriesPerAuthor;
+}
+
 const FORBIDDEN_RULES = [
   'admin_group',
   'admin_drop_deletion_enabled',
@@ -353,14 +377,10 @@ export function decisionDraftOf(input: {
     category = named.trim();
   }
   const approve = type === 'APPROVE';
-  const docEntries =
-    doc.participation.no_of_applications_allowed_per_participant;
-  const entries =
-    config.maxEntriesPerAuthor <= 0 ||
-    (config.maxEntriesPerAuthor >= MAX_ENTRIES_PER_AUTHOR &&
-      (docEntries === null || docEntries === undefined))
-      ? null
-      : config.maxEntriesPerAuthor;
+  const entries = entriesPerAuthorOf(
+    config.maxEntriesPerAuthor,
+    doc.participation.no_of_applications_allowed_per_participant
+  );
   const firstResult = msOrNull(config.firstResult);
   const rules = Object.fromEntries(
     Object.entries(doc.rules).filter(([key]) => !FORBIDDEN_RULES.includes(key))
