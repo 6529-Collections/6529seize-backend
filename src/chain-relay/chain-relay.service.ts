@@ -458,7 +458,7 @@ interface OwnRules {
  * On the identity path (entry 0 has no rules of its own) every co-signer
  * counts: each must be senior, and one with rules of its own is refused,
  * since the chain would need its POLICY rule met by the join's signers and
- * the relay can't judge that.
+ * the relay can't check that.
  */
 function checkCosignersMayCount(
   cosigners: readonly string[],
@@ -1298,7 +1298,7 @@ export class ChainRelayService {
    *   every co-signer must be senior too, and one with a policy of its own
    *   would need that POLICY rule met by the join's signers (else 0x0212
    *   SIGNER_THRESHOLD in the block, the fee taken), which the relay can't
-   *   judge: such a co-signer is refused. A join signed by more than half
+   *   check: such a co-signer is refused. A join signed by more than half
    *   of the identity's senior wallets applies at once; one signed by fewer
    *   waits memberChangeDelayMs as a pending change, and is refused while
    *   entry 0 already proposed 2 pending changes or the identity has 32
