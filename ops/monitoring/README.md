@@ -524,10 +524,12 @@ console). Limits:
   `StatusClass`, `Authenticated`, `Method` or `Path` uses Logs Insights: the
   log widgets and the saved queries.
 - Metrics Insights has no percentiles. The requests ranking uses it and ranks
-  every route. The latency ranking uses `SORT(SEARCH(...))`: SEARCH returns at
-  most 500 series and finds only routes with data in the last two weeks, and the
-  ranking orders routes by the average of the per-period percentile, not by the
-  percentile of the whole range. The Endpoint list has the same two-week horizon.
+  every route by its requests in the range (`ORDER BY SUM()`; `COUNT()` there
+  would count the periods with requests). The latency ranking uses
+  `SORT(SEARCH(...))`: SEARCH returns at most 500 series and finds only routes
+  with data in the last two weeks, and the ranking orders routes by the average
+  of the per-period percentile, not by the percentile of the whole range. The
+  Endpoint list has the same two-week horizon.
 - A route without requests in the range has no data, so least-used rankings
   and the table list only routes that were called.
 - Log widgets compute exact percentiles from the records but run a Logs Insights

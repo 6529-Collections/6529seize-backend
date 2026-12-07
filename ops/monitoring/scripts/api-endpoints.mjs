@@ -423,14 +423,16 @@ function rankingWidgets(apiFunction) {
       'ms'
     ),
     // Metrics Insights ranks every route (no 500-route SEARCH cap) but has no
-    // percentiles. PERIOD() needs a single series, hence the Lambda metric.
+    // percentiles. ORDER BY reduces each series to one value: SUM() is the
+    // route's requests in the range, while COUNT() would count the periods
+    // that had any. PERIOD() needs a single series, hence the Lambda metric.
     metricWidget(
       [12, 3, 12, 8],
       `Endpoints by requests per minute, top ${P.top}`,
       [
         [
           {
-            expression: `SELECT COUNT(${API_METRIC}) FROM SCHEMA("${API_NAMESPACE}", Environment, Route) WHERE Environment = '\${Environment}' GROUP BY Route ORDER BY COUNT() ${P.order} LIMIT ${P.top}`,
+            expression: `SELECT COUNT(${API_METRIC}) FROM SCHEMA("${API_NAMESPACE}", Environment, Route) WHERE Environment = '\${Environment}' GROUP BY Route ORDER BY SUM() ${P.order} LIMIT ${P.top}`,
             id: 'requests',
             visible: false
           }
