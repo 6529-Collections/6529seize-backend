@@ -14,7 +14,8 @@ import {
 import { maybeRecordE2eePqCensus } from '@/api/e2ee/e2ee-pq-metrics';
 import {
   loadE2eePqDeviceStates,
-  toApiE2eeDevicesWithPq
+  toApiE2eeDevicesWithPq,
+  wasE2eePqApprovedWhenRevoked
 } from '@/api/e2ee/e2ee-pq-state';
 import { ApiE2eeDevice } from '@/api/generated/models/ApiE2eeDevice';
 import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
@@ -25,6 +26,7 @@ import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequ
 import { ApiE2eePqProfile } from '@/api/generated/models/ApiE2eePqProfile';
 import {
   E2EE_MAX_DEVICE_GROUPS,
+  E2EE_PQ_MAX_GRANTS_PER_DEVICE,
   E2EE_PQ_MAX_GRANTS_PER_ENROLMENT,
   E2EE_PQ_RESET_SEEN_WINDOW_MS,
   E2EE_RATE_LIMITS
@@ -36,6 +38,7 @@ import {
   E2eePqGrantRow
 } from '@/e2ee/e2ee.db';
 import { verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
+import { isDuplicateKeyError } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import {
   computeE2eePqGrantId,
@@ -64,8 +67,8 @@ import {
 } from '@/e2ee/e2ee-suite-policy';
 import { ConnectionWrapper } from '@/sql-executor';
 
-// Post-quantum device approval (D258(b), contract v1.1 sections 2-4 and 7):
-// approval-key announcements, wallet-signed enrolments and SLH-DSA key
+// Post-quantum device approval (D258(b), contract v1.2 sections 2-4, 7 and
+// 10): approval-key announcements, wallet-signed enrolments and SLH-DSA key
 // grants. The server verifies and stores; clients decide whom to trust.
 
 type Conn = ConnectionWrapper<unknown>;
@@ -230,7 +233,9 @@ export class E2eePqService {
   /**
    * Section 4: a second enrolment is refused while E2EE_PQ_WALLET_RESET is
    * off; when on, it is a reset, refused while a device approved under the
-   * current enrolment was seen in the last 7 days.
+   * current enrolment was seen in the last 7 days, or (v1.2 10.5) a device
+   * that was approved when it was revoked was revoked in the last 7 days, so
+   * revoking the approved devices does not open the way to a wallet reset.
    */
   private async requireResetAllowed(
     callerProfileId: string,
@@ -254,15 +259,21 @@ export class E2eePqService {
       connection
     );
     const since = now - E2EE_PQ_RESET_SEEN_WINDOW_MS;
-    const seenApproved = devices.some(
-      (device) =>
-        states.get(device.device_key)?.approved &&
-        Number(device.last_seen_at ?? device.created_at) >= since
-    );
-    if (seenApproved) {
+    const blocks = (device: E2eeDeviceRow): boolean => {
+      const state = states.get(device.device_key);
+      if (state?.approved) {
+        return Number(device.last_seen_at ?? device.created_at) >= since;
+      }
+      return (
+        device.revoked_at !== null &&
+        Number(device.revoked_at) >= since &&
+        wasE2eePqApprovedWhenRevoked(state, device)
+      );
+    };
+    if (devices.some(blocks)) {
       throw e2eeErrors.pqConflict(
         'reset_blocked',
-        'A device approved under the current enrolment was used in the last 7 days; approve new devices from it or with the recovery code'
+        'A device approved under the current enrolment was used or revoked in the last 7 days; approve new devices from an approved device or with the recovery code'
       );
     }
   }
@@ -354,7 +365,17 @@ export class E2eePqService {
           superseded_at: null,
           reset_of: current?.id ?? null
         };
-        await this.db.insertPqEnrolment(inserted, connection);
+        try {
+          await this.db.insertPqEnrolment(inserted, connection);
+        } catch (error) {
+          // The same id is the same profile, serialized by its lock, so a
+          // unique-key collision here is another profile's enrolment that
+          // took the nonce meanwhile (e2ee_pq_enrolments_nonce_uq).
+          if (isDuplicateKeyError(error)) {
+            throw e2eeErrors.badPqEnrolment('nonce_reused');
+          }
+          throw error;
+        }
         return { row: inserted, created: true };
       }
     );
@@ -367,7 +388,11 @@ export class E2eePqService {
 
   // --------------------------------------------------------------- grants
 
-  /** Format, time and signature checks that need no stored state. */
+  /**
+   * Format and time checks that need no stored state. Expiry is checked by
+   * the caller after looking the grant up, so a stored grant posted again
+   * after it expired is returned rather than refused.
+   */
   private checkGrantRequest(
     callerProfileId: string,
     request: ApiE2eePqGrantRequest
@@ -379,11 +404,31 @@ export class E2eePqService {
     if (fields.profile !== callerProfileId) {
       throw e2eeErrors.badPqGrant('profile');
     }
-    const atSeconds = nowSeconds(this.deps);
-    const problem = findE2eePqGrantFieldProblem(fields, atSeconds);
+    const problem = findE2eePqGrantFieldProblem(fields, nowSeconds(this.deps));
     if (problem) throw e2eeErrors.badPqGrant(problem);
-    if (fields.expires_at <= atSeconds) throw e2eeErrors.badPqGrant('expired');
     return { fields, grantId: computeE2eePqGrantId(fields) };
+  }
+
+  /**
+   * v1.2 10.6: at most E2EE_PQ_MAX_GRANTS_PER_DEVICE grants per device key and
+   * E2EE_PQ_MAX_GRANTS_PER_ENROLMENT per enrolment; a grant signed by the
+   * root key is never refused for a cap.
+   */
+  private checkGrantCaps(
+    fields: E2eePqGrantFields,
+    enrolment: E2eePqEnrolmentRow,
+    stored: readonly E2eePqGrantMetaRow[]
+  ): void {
+    if (fields.signer_key_hash === enrolment.root_key_hash) return;
+    if (stored.length >= E2EE_PQ_MAX_GRANTS_PER_ENROLMENT) {
+      throw e2eeErrors.badPqGrant('too_many_grants');
+    }
+    const ofDevice = stored.filter(
+      (grant) => grant.device_key === fields.device_key
+    ).length;
+    if (ofDevice >= E2EE_PQ_MAX_GRANTS_PER_DEVICE) {
+      throw e2eeErrors.badPqGrant('too_many_device_grants');
+    }
   }
 
   /** Section 3 with the new grant appended, against the stored chain. */
@@ -422,26 +467,23 @@ export class E2eePqService {
       enrolment.id,
       connection
     );
-    if (stored.length >= E2EE_PQ_MAX_GRANTS_PER_ENROLMENT) {
-      throw e2eeErrors.badPqGrant('too_many_grants');
-    }
+    this.checkGrantCaps(fields, enrolment, stored);
     const evaluation = evaluateE2eePqGrants({
       profileId: callerProfileId,
       enrolment,
       nowMs: input.createdAt,
-      devices: devices.map((row) =>
-        row.device_key === fields.device_key
-          ? { ...toDeviceFacts(row), ciphersuites: registeredSuites(row) }
-          : toDeviceFacts(row)
-      ),
+      devices: devices.map(toDeviceFacts),
       grants: [
+        // Stored grants are replayed without their suites compared (10.2).
         ...stored.map(toStoredGrantInput),
         {
           seq: Number.MAX_SAFE_INTEGER,
           fields,
           signer_public_key: request.signer_public_key,
           signature: request.signature,
-          created_at: input.createdAt
+          created_at: input.createdAt,
+          // The grant being posted names its device's registered suites.
+          registered_suites: registeredSuites(device)
         }
       ],
       // Only the new grant is unverified; its signature was checked before
@@ -454,6 +496,16 @@ export class E2eePqService {
     const verdict = evaluation.grants[evaluation.grants.length - 1];
     if (!verdict.valid) {
       throw e2eeErrors.badPqGrant(verdict.reason ?? 'invalid');
+    }
+    // A revocation committed before this grant (both hold the profile lock)
+    // retires the signer even if another API instance's clock put its
+    // revoked_at after this grant's created_at.
+    const signerDevice = evaluation.keys.get(fields.signer_key_hash);
+    if (signerDevice) {
+      const signerRow = devices.find((row) => row.device_key === signerDevice);
+      if (!signerRow || signerRow.revoked_at !== null) {
+        throw e2eeErrors.badPqGrant('signer_revoked');
+      }
     }
   }
 
@@ -471,8 +523,12 @@ export class E2eePqService {
       callerProfileId,
       request
     );
+    // Before the expiry check: a stored grant posted again is returned.
     const existing = await this.db.getPqGrant(grantId);
     if (existing) return toApiE2eePqGrant(existing);
+    if (fields.expires_at <= nowSeconds(this.deps)) {
+      throw e2eeErrors.badPqGrant('expired');
+    }
     if (e2eePqKeyHash(request.signer_public_key) !== fields.signer_key_hash) {
       throw e2eeErrors.badPqGrant('signer_key_hash');
     }

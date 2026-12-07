@@ -115,7 +115,7 @@ function evaluate(
   });
 }
 
-describe('post-quantum device approval (D258(b) v1.1)', () => {
+describe('post-quantum device approval (D258(b) v1.2)', () => {
   describe('shared vectors', () => {
     it('uses the E2EE salt and the 6529 Network domain', () => {
       expect(E2EE_GRANT_SALT).toBe(V.constants.salt);
@@ -286,6 +286,55 @@ describe('post-quantum device approval (D258(b) v1.1)', () => {
         'signature'
       ]);
       expect(result.approvals.has(DEVICE_2)).toBe(false);
+    });
+
+    it('refuses vector grant 2 while the control key is unbound, and takes it once grant 1 binds it (v1.2 10.1)', () => {
+      const [bind, introduce, byRoot] = vectorGrantInputs();
+      const result = evaluate(
+        [
+          { ...introduce, seq: 1 },
+          { ...bind, seq: 2 },
+          { ...byRoot, seq: 3 },
+          { ...introduce, seq: 4 }
+        ],
+        vectorDevices(),
+        (NOW_S + 1000) * 1000,
+        verifyE2eePqSignature
+      );
+      expect(result.grants.map((grant) => [grant.seq, grant.reason])).toEqual([
+        [1, 'control_key_unbound'],
+        [2, null],
+        [3, null],
+        [4, null]
+      ]);
+      expect(result.keys.get(V.keys.approval_1_key_hash)).toBe(DEVICE_1);
+      expect(result.keys.get(V.keys.approval_2_key_hash)).toBe(DEVICE_2);
+      expect(result.approvals.get(DEVICE_2)!.grant.seq).toBe(4);
+    });
+
+    it('leaves approval key 2 out of K when only the out-of-order vector grant names it', () => {
+      const [bind, introduce, byRoot] = vectorGrantInputs();
+      const result = evaluate(
+        [
+          { ...byRoot, seq: 1 },
+          { ...introduce, seq: 2 },
+          { ...bind, seq: 3 }
+        ],
+        vectorDevices(),
+        (NOW_S + 1000) * 1000,
+        verifyE2eePqSignature
+      );
+      // The root key approves before the control key is bound.
+      expect(result.grants.map((grant) => grant.reason)).toEqual([
+        null,
+        'control_key_unbound',
+        null
+      ]);
+      expect(result.keys.has(V.keys.approval_2_key_hash)).toBe(false);
+      expect(result.approvals.has(DEVICE_2)).toBe(false);
+      expect(
+        Array.from(result.approvals.keys()).sort((a, b) => a.localeCompare(b))
+      ).toEqual([DEVICE_1, DEVICE_3].sort((a, b) => a.localeCompare(b)));
     });
   });
 
@@ -568,9 +617,96 @@ describe('post-quantum device approval (D258(b) v1.1)', () => {
       expect(result.grants[0].reason).toBe('signer_key_hash');
     });
 
-    it('lets the control key sign while unbound, and binds it with the first grant naming it', () => {
+    it('lets the unbound control key sign the grant that binds it, then anything', () => {
       const result = evaluate([
         bindDevice1(),
+        grantInput(
+          2,
+          { device_key: DEVICE_3, approval_key_hash: E2EE_ZERO_32 },
+          approval1
+        )
+      ]);
+      expect(result.grants.map((grant) => grant.valid)).toEqual([true, true]);
+      expect(result.keys.get(V.keys.approval_1_key_hash)).toBe(DEVICE_1);
+    });
+
+    it.each([
+      [
+        'a device with no approval key',
+        { device_key: DEVICE_3, approval_key_hash: E2EE_ZERO_32 }
+      ],
+      [
+        'another device with its own approval key',
+        {
+          device_key: DEVICE_2,
+          approval_key_hash: V.keys.approval_2_key_hash
+        }
+      ],
+      [
+        'the enrolling device without naming the control key',
+        { device_key: DEVICE_1, approval_key_hash: E2EE_ZERO_32 }
+      ]
+    ])(
+      'refuses a grant for %s signed by the control key while it is unbound (v1.2 10.1)',
+      (_name, changes) => {
+        const result = evaluate([grantInput(1, changes, approval1)]);
+        expect(result.grants[0].reason).toBe('control_key_unbound');
+        expect(result.approvals.size).toBe(0);
+        // Still unbound: nothing was bound by the refused grant.
+        expect(result.keys.get(V.keys.approval_1_key_hash)).toBeNull();
+        expect(result.keys.has(V.keys.approval_2_key_hash)).toBe(false);
+      }
+    );
+
+    it('binds the unbound control key only to a device that announced it', () => {
+      const result = evaluate([
+        grantInput(
+          1,
+          {
+            device_key: DEVICE_3,
+            approval_key_hash: V.keys.approval_1_key_hash
+          },
+          approval1
+        ),
+        { ...bindDevice1(), seq: 2 }
+      ]);
+      expect(result.grants.map((grant) => grant.reason)).toEqual([
+        'approval_key_not_announced',
+        null
+      ]);
+      expect(result.keys.get(V.keys.approval_1_key_hash)).toBe(DEVICE_1);
+    });
+
+    it('takes the binding grant after refused ones, and the control key signs from then on', () => {
+      const forDevice3 = (seq: number) =>
+        grantInput(
+          seq,
+          { device_key: DEVICE_3, approval_key_hash: E2EE_ZERO_32 },
+          approval1
+        );
+      const result = evaluate([
+        forDevice3(1),
+        { ...bindDevice1(), seq: 2 },
+        forDevice3(3)
+      ]);
+      expect(result.grants.map((grant) => grant.reason)).toEqual([
+        'control_key_unbound',
+        null,
+        null
+      ]);
+      expect(result.approvals.get(DEVICE_3)!.grant.seq).toBe(3);
+    });
+
+    it('lets the root key bind the control key to the device that announced it', () => {
+      const result = evaluate([
+        grantInput(
+          1,
+          {
+            device_key: DEVICE_1,
+            approval_key_hash: V.keys.approval_1_key_hash
+          },
+          root
+        ),
         grantInput(
           2,
           { device_key: DEVICE_3, approval_key_hash: E2EE_ZERO_32 },
@@ -632,7 +768,7 @@ describe('post-quantum device approval (D258(b) v1.1)', () => {
             device_key: DEVICE_3,
             approval_key_hash: V.keys.approval_2_key_hash
           },
-          approval1
+          root
         )
       ]);
       expect(result.grants[0].reason).toBe('approval_key_not_announced');
@@ -644,15 +780,16 @@ describe('post-quantum device approval (D258(b) v1.1)', () => {
       });
       const result = evaluate(
         [
+          bindDevice1(),
           grantInput(
-            1,
+            2,
             { device_key: DEVICE_3, approval_key_hash: V.keys.root_key_hash },
             approval1
           )
         ],
         devices
       );
-      expect(result.grants[0].reason).toBe('approval_key_is_root');
+      expect(result.grants[1].reason).toBe('approval_key_is_root');
     });
 
     it('keeps a revoked signer valid before its revocation and refuses it at and after', () => {
@@ -735,17 +872,25 @@ describe('post-quantum device approval (D258(b) v1.1)', () => {
       expect(revoked.approvals.get(DEVICE_2)!.approved).toBe(true);
     });
 
-    it('checks the suite rule only for a grant being written', () => {
-      const devices = vectorDevices({ [DEVICE_1]: { ciphersuites: [79] } });
-      expect(evaluate([bindDevice1()], devices).grants[0].reason).toBe(
-        'ciphersuites_mismatch'
-      );
+    it('checks the suite rule only for a grant being posted (v1.2 10.2)', () => {
+      // Posted: the grant's suites must equal its device's registration.
       expect(
-        evaluate([{ ...bindDevice1(), verified: true }], devices).grants[0]
+        evaluate([{ ...bindDevice1(), registered_suites: [79] }]).grants[0]
+          .reason
+      ).toBe('ciphersuites_mismatch');
+      expect(
+        evaluate([{ ...bindDevice1(), registered_suites: [78] }]).grants[0]
           .valid
       ).toBe(true);
+      // Replayed, signatures checked or not: the suites are never compared
+      // with the device's registration, which may have changed since.
+      expect(evaluate([bindDevice1()]).grants[0].valid).toBe(true);
+      expect(
+        evaluate([
+          { ...bindDevice1(), verified: true, registered_suites: [79] }
+        ]).grants[0].valid
+      ).toBe(true);
     });
-
     it('does not verify signatures of grants verified when stored', () => {
       const verify = jest.fn(() => false);
       const result = evaluate(

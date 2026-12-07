@@ -3550,9 +3550,11 @@ columns on `e2ee_devices`. The API verifies wallet-signed enrolments
 `@noble/post-quantum` (pinned 0.7.1, ESM-only: bundled to CommonJS by
 esbuild, and rewritten for Jest by `scripts/jest-esm-to-cjs.cjs`), stores only
 grants valid under the chain, and reads the server verdict (`pq` on every
-device record) without verifying signatures. Claims leave unapproved devices
-out per the contract, and after `E2EE_PQ_CUTOFF` claims and `roster_add`
-refuse every device without an approval in force; `E2EE_PQ_WALLET_RESET`
+device record) without verifying signatures; revocations take the profile
+lock first and land after the profile's latest grant, so stored grants stay
+valid. Claims leave unapproved devices out per the contract, and after
+`E2EE_PQ_CUTOFF` claims, `roster_add` and roster repairs (for other people's
+devices) refuse every device without an approval in force; `E2EE_PQ_WALLET_RESET`
 (default off) decides whether a wallet alone may reset an enrolment. A daily
 EMF census (`6529/E2EE` `PqEnrolledShare`) is claimed through
 `e2ee_rate_counters` on the write path. See

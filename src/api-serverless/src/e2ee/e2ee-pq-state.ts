@@ -11,11 +11,18 @@ import { E2eePqClaimFacts, isE2eePqApprovedNow } from '@/e2ee/e2ee-pq';
 import { ConnectionWrapper } from '@/sql-executor';
 
 // The server's post-quantum verdict on devices (D258(b) section 3), read
-// without verifying any SLH-DSA signature: only grants that were valid when
-// posted are stored, a revocation never reaches back before a stored grant
-// (revoked_at is the server time of the revocation), and announcements are
-// write-once. What changes over time is expiry, revocation and a reset that
-// supersedes the enrolment, and those are evaluated on every read.
+// without verifying any SLH-DSA signature. A stored grant stays valid:
+// - only grants that were valid when posted are stored, and a grant is
+//   validated and stored under its profile's lock with the device rows
+//   locked;
+// - a revocation takes the same profile lock first, reads the time after it,
+//   and writes revoked_at no earlier than the profile's latest grant
+//   created_at + 1 ms (contract v1.2 10.3), so it never reaches back to or
+//   before a stored grant whatever the API instances' clocks say;
+// - announcements are write-once, and a stored grant's suites are not
+//   compared with the device's later registrations (10.2).
+// What changes over time is expiry, revocation and a reset that supersedes
+// the enrolment, and those are evaluated on every read.
 
 type Conn = ConnectionWrapper<unknown>;
 
@@ -71,6 +78,23 @@ export async function loadE2eePqDeviceStates(
     );
   }
   return states;
+}
+
+/**
+ * A revoked device whose latest grant under the current enrolment was
+ * unexpired when it was revoked (no grant is stored after a revocation, so
+ * that grant was its approval at that time).
+ */
+export function wasE2eePqApprovedWhenRevoked(
+  state: E2eePqDeviceState | undefined,
+  device: Pick<E2eeDeviceRow, 'revoked_at'>
+): boolean {
+  if (!state?.grant || device.revoked_at === null) return false;
+  return isE2eePqApprovedNow(
+    { expires_at: Number(state.grant.expires_at_seconds) },
+    { revoked_at: null },
+    Number(device.revoked_at)
+  );
 }
 
 export function toApiE2eePqDeviceSummary(

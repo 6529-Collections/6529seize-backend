@@ -16,6 +16,7 @@ import {
 import { maybeRecordE2eePqCensus } from '@/api/e2ee/e2ee-pq-metrics';
 import {
   loadE2eePqClaimFacts,
+  loadE2eePqDeviceStates,
   toApiE2eeDevicesWithPq
 } from '@/api/e2ee/e2ee-pq-state';
 import { ApiE2eeClaimedKeyPackage } from '@/api/generated/models/ApiE2eeClaimedKeyPackage';
@@ -530,13 +531,16 @@ export class E2eeDevicesService {
     };
     const device = await this.db.executeNativeQueriesInTransaction(
       async (connection) => {
-        await this.db.lockProfile(callerProfileId, connection);
+        // Lock order: the sign-in grant row, the profile, then device rows.
+        // A wallet session's revocation of that grant holds the grant row
+        // when it locks the profile and the device (revokeDeviceOfLoginGrant).
         if (
           verified.grantMessage !== null &&
           !(await this.db.lockUnrevokedLoginGrant(verified.grantId, connection))
         ) {
           throw e2eeErrors.badGrant('login_grant_revoked');
         }
+        await this.db.lockProfile(callerProfileId, connection);
         const existing = await this.db.lockDevice(grant.device_key, connection);
         if (
           existing &&
@@ -621,6 +625,61 @@ export class E2eeDevicesService {
     }
   }
 
+  /**
+   * D258(b) v1.2 10.4, under the profile lock: while the profile has a
+   * current post-quantum enrolment, a target approved under it is revoked
+   * only by itself or by another active device approved under it. A wallet
+   * session's sign-in grant revocation (revokeDeviceOfLoginGrant) is not
+   * affected.
+   */
+  private async requirePqRevoker(
+    target: E2eeDeviceRow,
+    revokerDeviceKey: string,
+    nowMs: number,
+    connection: ConnectionWrapper<unknown>
+  ): Promise<void> {
+    if (revokerDeviceKey === target.device_key) return;
+    const enrolment = await this.db.getCurrentPqEnrolment(
+      target.profile_id,
+      connection
+    );
+    if (!enrolment) return;
+    const revoker = await this.db.getDevice(revokerDeviceKey, connection);
+    const states = await loadE2eePqDeviceStates(
+      this.db,
+      revoker ? [target, revoker] : [target],
+      nowMs,
+      connection
+    );
+    if (!states.get(target.device_key)?.approved) return;
+    if (
+      revoker?.profile_id === target.profile_id &&
+      isActiveDevice(revoker, Math.floor(nowMs / 1000)) &&
+      states.get(revoker.device_key)?.approved
+    ) {
+      return;
+    }
+    throw e2eeErrors.revokerNotApproved();
+  }
+
+  /**
+   * D258(b) v1.2 10.3: a revocation's revoked_at, under the profile lock:
+   * the time read after the lock, but never at or before the profile's latest
+   * post-quantum grant (another API instance's clock may be ahead), so no
+   * stored grant is ever signed by a key revoked before it.
+   */
+  private async revocationTime(
+    profileId: string,
+    nowMs: number,
+    connection: ConnectionWrapper<unknown>
+  ): Promise<number> {
+    const latest = await this.db.getLatestPqGrantCreatedAt(
+      profileId,
+      connection
+    );
+    return latest === null ? nowMs : Math.max(nowMs, latest + 1);
+  }
+
   async revokeDevice(
     callerProfileId: string,
     deviceKey: string,
@@ -667,15 +726,31 @@ export class E2eeDevicesService {
       { deviceKey },
       E2EE_MAX_DEVICE_GROUPS
     );
-    const now = this.deps.now();
-    const revoked = await this.db.executeNativeQueriesInTransaction(
+    const { revoked, now } = await this.db.executeNativeQueriesInTransaction(
       async (connection) => {
+        // The lock order of post-quantum grants: the profile, then device
+        // rows, so a grant and a revocation of the profile never interleave.
+        await this.db.lockProfile(callerProfileId, connection);
         const locked = await this.db.lockDevice(deviceKey, connection);
+        const lockedAt = this.deps.now();
         if (locked?.revocation_signature === null) {
+          await this.requirePqRevoker(
+            locked,
+            request.revoker_device_key,
+            lockedAt,
+            connection
+          );
+          // The signature covers the device-chosen request.revoked_at
+          // (seconds), stored as revocation_signed_at_seconds; revoked_at
+          // is the server's time and may move past the latest grant.
           await this.db.markDeviceRevoked(
             {
               deviceKey,
-              revokedAtMs: now,
+              revokedAtMs: await this.revocationTime(
+                callerProfileId,
+                lockedAt,
+                connection
+              ),
               revokerDeviceKey: request.revoker_device_key,
               signedAtSeconds: request.revoked_at,
               signature: request.signature
@@ -683,10 +758,13 @@ export class E2eeDevicesService {
             connection
           );
           if (locked.revoked_at === null) {
-            await this.stopDelivery(deviceKey, now, connection);
+            await this.stopDelivery(deviceKey, lockedAt, connection);
           }
         }
-        return (await this.db.getDevice(deviceKey, connection))!;
+        return {
+          revoked: (await this.db.getDevice(deviceKey, connection))!,
+          now: lockedAt
+        };
       }
     );
     await this.deps.events.deviceRevoked([callerProfileId, ...recipients], {
@@ -750,6 +828,9 @@ export class E2eeDevicesService {
     );
     if (!device) return;
     const deviceKey = device.device_key;
+    // The caller holds the sign-in grant row; then the profile and the
+    // device, as registrations and post-quantum grants lock them.
+    await this.db.lockProfile(device.profile_id, connection);
     const locked = await this.db.lockDevice(deviceKey, connection);
     if (
       locked?.revoked_at !== null ||
@@ -765,7 +846,14 @@ export class E2eeDevicesService {
     );
     const now = this.deps.now();
     await this.db.markDeviceRevokedByGrant(
-      { deviceKey, revokedAtMs: now },
+      {
+        deviceKey,
+        revokedAtMs: await this.revocationTime(
+          locked.profile_id,
+          now,
+          connection
+        )
+      },
       connection
     );
     await this.stopDelivery(deviceKey, now, connection);

@@ -15,13 +15,14 @@ import {
 } from '@/e2ee/e2ee-grant';
 import { isCanonicalE2eeSuiteSet } from '@/e2ee/e2ee-suite-policy';
 
-// Post-quantum device approval (D258(b), contract v1.1). A wallet signs a
+// Post-quantum device approval (D258(b), contract v1.2). A wallet signs a
 // PqEnrolment naming a root key (derived from the backup recovery code) and
 // the enrolling device's approval key; from then on a device joins the
 // profile's chats only with a KeyGrant signed by an approval key of an
 // approved device or by the root key, both SLH-DSA-SHAKE-128s. This module is
-// pure: digests, field checks and the section 3 validity algorithm. The
-// server only verifies and stores what clients signed.
+// pure: digests, field checks and the section 3 validity algorithm (with the
+// v1.2 rules of section 10). The server only verifies and stores what clients
+// signed.
 
 export const E2EE_PQ_DOMAIN = {
   name: '6529 Network',
@@ -446,7 +447,8 @@ function findGrantFormatProblem(fields: E2eePqGrantFields): string | null {
  * created_at): version 3, well-formed hashes, a canonical suite set,
  * `expiresAt` minute-aligned and after `issuedAt`, a lifetime of at most
  * 181 days, and `issuedAt` at most 600 s ahead. Equality of the suites with
- * the device's registration is a device fact (see `evaluateE2eePqGrants`).
+ * the device's registration is checked only for a grant being posted
+ * (`E2eePqGrantInput.registered_suites`, v1.2 10.2).
  */
 export function findE2eePqGrantFieldProblem(
   fields: E2eePqGrantFields,
@@ -481,11 +483,6 @@ export interface E2eePqDeviceFacts {
   readonly revoked_at: number | null;
   /** The announced approval public key, or null. */
   readonly approval_public_key: string | null;
-  /**
-   * The device's registered wallet-grant suites, for the suite rule of a
-   * grant being written. Omitted (or null) to leave that rule out.
-   */
-  readonly ciphersuites?: readonly number[] | null;
 }
 
 /** One stored or new KeyGrant, in server order. */
@@ -502,6 +499,13 @@ export interface E2eePqGrantInput {
    * stored: they are not repeated (no SLH-DSA verification on reads).
    */
   readonly verified?: boolean;
+  /**
+   * Only for a grant being posted: the suites its device's wallet grant
+   * registered, which the grant's suites must equal (section 2.2). Replays
+   * leave it out, so a stored grant's suites are never compared with the
+   * device's current registration (v1.2 10.2).
+   */
+  readonly registered_suites?: readonly number[] | null;
 }
 
 export interface E2eePqGrantVerdict {
@@ -571,7 +575,7 @@ function findUnverifiedGrantProblem(
     Math.floor(grant.created_at / 1000)
   );
   if (fieldProblem) return fieldProblem;
-  const suites = context.devices.get(fields.device_key)?.ciphersuites;
+  const suites = grant.registered_suites;
   if (suites && !sameSuites(suites, fields.ciphersuites)) {
     return 'ciphersuites_mismatch';
   }
@@ -604,6 +608,16 @@ function findGrantProblem(
   if (!signer) return 'signer_unknown';
   if (!isKeyActive(signer, context.devices, grant.created_at)) {
     return 'signer_revoked';
+  }
+  // v1.2 10.1: while the control key is unbound it signs only the grant that
+  // binds it (approvalKeyHash == controlKeyHash; the announcement is checked
+  // below), so it cannot approve anything before a device holds it.
+  if (
+    !signer.root &&
+    signer.device === null &&
+    fields.approval_key_hash !== context.enrolment.control_key_hash
+  ) {
+    return 'control_key_unbound';
   }
   if (!grant.verified) {
     const problem = findUnverifiedGrantProblem(context, grant, grantId);
@@ -643,7 +657,8 @@ export function isE2eePqApprovedNow(
  * validity, each device's latest valid grant with the approval verdict at
  * `nowMs`, and the key set K. Grants marked `verified` skip the signature
  * and write-time field checks; everything that depends on K or on device
- * facts is always evaluated.
+ * facts is always evaluated. The suite rule applies only to a grant that
+ * carries `registered_suites` (one being posted).
  */
 export function evaluateE2eePqGrants(input: {
   readonly profileId: string;

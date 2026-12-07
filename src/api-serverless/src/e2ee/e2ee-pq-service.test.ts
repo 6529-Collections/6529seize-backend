@@ -11,7 +11,10 @@ import {
 } from '@/api/e2ee/e2ee-pq-metrics';
 import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
 import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
-import { E2EE_PQ_MAX_GRANTS_PER_ENROLMENT } from '@/e2ee/e2ee.constants';
+import {
+  E2EE_PQ_MAX_GRANTS_PER_DEVICE,
+  E2EE_PQ_MAX_GRANTS_PER_ENROLMENT
+} from '@/e2ee/e2ee.constants';
 import { ApiE2eePqGrantFields } from '@/api/generated/models/ApiE2eePqGrantFields';
 import { DirectMessageAdmission } from '@/direct-messages/direct-message-admission';
 import {
@@ -21,14 +24,17 @@ import {
   E2eePqEnrolmentRow,
   E2eePqGrantRow
 } from '@/e2ee/e2ee.db';
+import { e2eeRevokeDigest, verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
 import { E2eeApiException } from '@/e2ee/e2ee-errors';
 import {
   buildE2eePqEnrolmentTypedData,
   E2EE_PQ_ENROLMENT_TYPES,
+  E2EE_PQ_GRANT_VERSION,
   e2eePqAnnouncementDigest,
   e2eePqDeviceSetDigest,
   E2eePqEnrolmentFields,
-  e2eePqKeyHash
+  e2eePqKeyHash,
+  evaluateE2eePqGrants
 } from '@/e2ee/e2ee-pq';
 import { e2eeKeyFromSeed } from '@/tests/fixtures/e2ee.fixture';
 import {
@@ -92,6 +98,10 @@ class FakePqDb {
   readonly grants: E2eePqGrantRow[] = [];
   readonly counters = new Map<string, { windowStart: number; hits: number }>();
   census = { active_profiles: 0, enrolled_profiles: 0 };
+  /** Row locks in the order they were taken. */
+  readonly lockLog: string[] = [];
+  /** Runs while a profile lock is taken (another holder releasing it). */
+  onLockProfile: () => void = () => undefined;
   private seq = 0;
 
   async executeNativeQueriesInTransaction<T>(
@@ -99,7 +109,10 @@ class FakePqDb {
   ): Promise<T> {
     return fn({});
   }
-  async lockProfile(): Promise<void> {}
+  async lockProfile(profileId: string): Promise<void> {
+    this.lockLog.push(`profile:${profileId}`);
+    this.onLockProfile();
+  }
   async touchDevice(): Promise<void> {}
   async getProfilesSharingRosters(): Promise<string[]> {
     return [CLAIMER];
@@ -109,6 +122,7 @@ class FakePqDb {
     return row ? { ...row } : null;
   }
   async lockDevice(key: string) {
+    this.lockLog.push(`device:${key}`);
     return this.getDevice(key);
   }
   async getDevices(keys: readonly string[]) {
@@ -117,7 +131,12 @@ class FakePqDb {
       .filter((row): row is E2eeDeviceRow => !!row)
       .map((row) => ({ ...row }));
   }
-  async getDevicesOfProfile(profileId: string) {
+  async getDevicesOfProfile(
+    profileId: string,
+    _connection?: unknown,
+    lockForUpdate = false
+  ) {
+    if (lockForUpdate) this.lockLog.push(`devices:${profileId}`);
     return Array.from(this.devices.values())
       .filter((row) => row.profile_id === profileId)
       .sort((a, b) => a.created_at - b.created_at)
@@ -177,7 +196,11 @@ class FakePqDb {
   }
   async insertPqEnrolment(row: E2eePqEnrolmentRow) {
     if (this.enrolments.some((other) => other.nonce === row.nonce)) {
-      throw new Error('duplicate nonce');
+      // As MySQL reports e2ee_pq_enrolments_nonce_uq.
+      throw Object.assign(new Error('Duplicate entry for key nonce_uq'), {
+        code: 'ER_DUP_ENTRY',
+        errno: 1062
+      });
     }
     this.enrolments.push({ ...row });
   }
@@ -199,6 +222,54 @@ class FakePqDb {
   async insertPqGrant(row: Omit<E2eePqGrantRow, 'seq'>) {
     this.grants.push({ ...row, seq: ++this.seq });
   }
+  async getLatestPqGrantCreatedAt(profileId: string) {
+    const times = this.grants
+      .filter((grant) => grant.profile_id === profileId)
+      .map((grant) => Number(grant.created_at));
+    return times.length ? Math.max(...times) : null;
+  }
+  // Revocations.
+  async markDeviceRevoked(input: {
+    deviceKey: string;
+    revokedAtMs: number;
+    revokerDeviceKey: string;
+    signedAtSeconds: number;
+    signature: string;
+  }) {
+    const row = this.devices.get(input.deviceKey)!;
+    if (row.revocation_signature !== null) return;
+    this.devices.set(input.deviceKey, {
+      ...row,
+      revoked_at: row.revoked_at ?? input.revokedAtMs,
+      revoker_device_key: input.revokerDeviceKey,
+      revocation_signed_at_seconds: input.signedAtSeconds,
+      revocation_signature: input.signature
+    });
+  }
+  async getUnrevokedDeviceOfLoginGrant(grantId: string) {
+    return (
+      Array.from(this.devices.values()).find(
+        (row) =>
+          row.grant_id === grantId &&
+          row.grant_message !== null &&
+          row.revoked_at === null
+      ) ?? null
+    );
+  }
+  async markDeviceRevokedByGrant(input: {
+    deviceKey: string;
+    revokedAtMs: number;
+  }) {
+    const row = this.devices.get(input.deviceKey)!;
+    if (row.revoked_at !== null) return;
+    this.devices.set(input.deviceKey, {
+      ...row,
+      revoked_at: input.revokedAtMs
+    });
+  }
+  async removeDeviceFromAllRosters(): Promise<void> {}
+  async deleteKeyPackagesOfDevice(): Promise<void> {}
+  async deleteWelcomeDeliveriesOfDevice(): Promise<void> {}
   async getCurrentPqGrantsOfDevices(keys: readonly string[]) {
     return this.grants.filter(
       (grant) =>
@@ -311,7 +382,8 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       events: {
         pqChanged: async (...args: unknown[]) => {
           pqEvents.push(args);
-        }
+        },
+        deviceRevoked: async () => undefined
       } as unknown as E2eeServiceDeps['events'],
       contractWalletVerifier: {
         hasCode: async () => false,
@@ -419,6 +491,68 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     for (const index of grantIndexes) {
       await pq.createGrant(P, vectorGrantRequest(index));
     }
+  }
+
+  /** Vector device `target` revoked, signed by vector device `revoker`. */
+  function revocationRequest(target: number, revoker: number) {
+    const revokedAt = Math.floor(now / 1000);
+    const revokerKey = deviceKeys[revoker];
+    return {
+      revoker_device_key: revokerKey.publicKey,
+      revoked_at: revokedAt,
+      signature: revokerKey.sign(
+        e2eeRevokeDigest({
+          targetDeviceKey: V.keys.devices[target].device_key,
+          revokerDeviceKey: revokerKey.publicKey,
+          revokedAtSeconds: revokedAt
+        })
+      )
+    };
+  }
+
+  const revoke = (target: number, revoker: number) =>
+    devices.revokeDevice(
+      P,
+      V.keys.devices[target].device_key,
+      revocationRequest(target, revoker)
+    );
+
+  /** A client's section 3 replay of GET /e2ee/profiles/{id}/pq (SLH-DSA). */
+  async function replayAsClient() {
+    const profile = await pq.getProfilePq(P);
+    const enrolment = profile.enrolment!;
+    return evaluateE2eePqGrants({
+      profileId: P,
+      enrolment: {
+        id: enrolment.id,
+        profile_id: enrolment.profile_id,
+        root_key_hash: enrolment.root_key_hash,
+        control_key_hash: enrolment.control_key_hash
+      },
+      grants: profile.grants.map((grant) => ({
+        seq: grant.seq,
+        fields: {
+          version: E2EE_PQ_GRANT_VERSION,
+          profile: grant.profile_id,
+          enrolment: grant.enrolment_id,
+          device_key: grant.device_key,
+          approval_key_hash: grant.approval_key_hash,
+          ciphersuites: grant.ciphersuites,
+          issued_at: grant.issued_at,
+          expires_at: grant.expires_at,
+          signer_key_hash: grant.signer_key_hash
+        },
+        signer_public_key: grant.signer_public_key,
+        signature: grant.signature,
+        created_at: grant.created_at
+      })),
+      devices: profile.devices.map((device) => ({
+        device_key: device.device_key,
+        revoked_at: device.revoked_at,
+        approval_public_key: device.approval_public_key
+      })),
+      nowMs: now
+    });
   }
 
   describe('approval-key announcements (2.3)', () => {
@@ -607,6 +741,37 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
+    it('reports a nonce another profile took meanwhile (unique key) as nonce_reused', async () => {
+      await announce(0);
+      // Another profile's enrolment with the same nonce committed between
+      // the lookup and the insert.
+      db.enrolments.push({
+        id: `0x${'ee'.repeat(32)}`,
+        profile_id: CLAIMER,
+        wallet: `0x${'11'.repeat(20)}`,
+        key_type: 8,
+        root_key_hash: `0x${'21'.repeat(32)}`,
+        control_key_hash: `0x${'22'.repeat(32)}`,
+        previous_root_key_hash: V.constants.zero32,
+        device_set: `0x${'23'.repeat(32)}`,
+        nonce: V.enrolment.fields.nonce,
+        device_keys: CLAIMER_DEVICE,
+        issued_at_seconds: V.enrolment.fields.issued_at,
+        wallet_signature: '0x',
+        verified_via: 'eoa',
+        created_at: START,
+        superseded_at: null,
+        reset_of: null
+      });
+      jest.spyOn(db, 'getPqEnrolmentByNonce').mockResolvedValueOnce(null);
+      await expectE2eeError(
+        pq.createEnrolment(P, vectorEnrolmentRequest()),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'nonce_reused'
+      );
+      expect(await db.getCurrentPqEnrolment(P)).toBeNull();
+    });
+
     it('refuses a second wallet enrolment while E2EE_PQ_WALLET_RESET is off (409)', async () => {
       await announce(0);
       await pq.createEnrolment(P, vectorEnrolmentRequest());
@@ -678,6 +843,59 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect(profile.grants).toEqual([]);
       const lookup = await devices.lookupDevices({ device_keys: [DEVICE_1] });
       expect(lookup.devices[0].pq).toBeNull();
+    });
+
+    describe('with resets on, a device approved when it was revoked (v1.2 10.5)', () => {
+      /** A reset from device 2, with device 1 (the old control key) gone. */
+      const resetRequest = () =>
+        signedEnrolmentRequest(
+          { control_key_hash: V.keys.approval_2_key_hash },
+          [DEVICE_2, DEVICE_3]
+        );
+
+      beforeEach(async () => {
+        await enrolWithVectorChain([0]);
+        process.env.E2EE_PQ_WALLET_RESET = 'on';
+      });
+
+      it('blocks a reset for 7 days after its revocation', async () => {
+        db.devices.set(
+          DEVICE_1,
+          deviceRow(DEVICE_1, P, {
+            ...db.devices.get(DEVICE_1),
+            last_seen_at: START,
+            revoked_at: START + DAY_MS
+          })
+        );
+        now = START + 8 * DAY_MS - 1000;
+        await expectE2eeError(
+          pq.createEnrolment(P, await resetRequest()),
+          'E2EE_PQ_CONFLICT',
+          'reset_blocked'
+        );
+        now = START + 8 * DAY_MS + 1000;
+        const reset = await pq.createEnrolment(P, await resetRequest());
+        expect(reset.reset_of).toBe(V.enrolment.id);
+      });
+
+      it('does not count a device whose approval had expired when it was revoked', async () => {
+        const [grant] = db.grants;
+        db.grants[0] = {
+          ...grant,
+          expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+        };
+        db.devices.set(
+          DEVICE_1,
+          deviceRow(DEVICE_1, P, {
+            ...db.devices.get(DEVICE_1),
+            last_seen_at: START,
+            revoked_at: START + 2 * DAY_MS
+          })
+        );
+        now = START + 3 * DAY_MS;
+        const reset = await pq.createEnrolment(P, await resetRequest());
+        expect(reset.reset_of).toBe(V.enrolment.id);
+      });
     });
   });
 
@@ -876,30 +1094,249 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_ENROLMENT} grants per enrolment`, async () => {
-      await enrolWithVectorChain([2]);
-      const [root] = db.grants;
-      for (
-        let i = db.grants.length;
-        i < E2EE_PQ_MAX_GRANTS_PER_ENROLMENT;
-        i++
-      ) {
+    /** Copies of the stored grant at `index` until `count` grants are stored. */
+    function padStoredGrants(index: number, count: number) {
+      const template = db.grants[index];
+      for (let i = db.grants.length; i < count; i++) {
         db.grants.push({
-          ...root,
-          id: `0x${i.toString(16).padStart(64, '0')}`
+          ...template,
+          id: `0x${(i + 1).toString(16).padStart(64, '0')}`
         });
       }
+    }
+
+    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_ENROLMENT} grants per enrolment, except root-signed ones`, async () => {
+      expect(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT).toBe(512);
+      await enrolWithVectorChain([0, 2]);
+      padStoredGrants(1, E2EE_PQ_MAX_GRANTS_PER_ENROLMENT);
       await expectE2eeError(
         lenient.createGrant(
           P,
           fakeGrantRequest(
             { device_key: DEVICE_2, approval_key_hash: V.constants.zero32 },
-            V.keys.root_public_key
+            V.keys.approval_1_public_key
           )
         ),
         'E2EE_BAD_PQ_GRANT',
         'too_many_grants'
       );
+      // The recovery code can always approve a device (v1.2 10.6).
+      const byRoot = await lenient.createGrant(
+        P,
+        fakeGrantRequest(
+          { device_key: DEVICE_2, approval_key_hash: V.constants.zero32 },
+          V.keys.root_public_key
+        )
+      );
+      expect(byRoot.device_key).toBe(DEVICE_2);
+      expect(db.grants).toHaveLength(E2EE_PQ_MAX_GRANTS_PER_ENROLMENT + 1);
+    });
+
+    it(`stores at most ${E2EE_PQ_MAX_GRANTS_PER_DEVICE} grants per device key, except root-signed ones (v1.2 10.6)`, async () => {
+      await enrolWithVectorChain([0]);
+      padStoredGrants(0, E2EE_PQ_MAX_GRANTS_PER_DEVICE);
+      const renewal = (signer: string) =>
+        lenient.createGrant(
+          P,
+          fakeGrantRequest(
+            {
+              device_key: DEVICE_1,
+              approval_key_hash: V.keys.approval_1_key_hash
+            },
+            signer
+          )
+        );
+      await expectE2eeError(
+        renewal(V.keys.approval_1_public_key),
+        'E2EE_BAD_PQ_GRANT',
+        'too_many_device_grants'
+      );
+      // Another device is not held back by device 1's grants.
+      const other = await lenient.createGrant(
+        P,
+        fakeGrantRequest(
+          { device_key: DEVICE_3, approval_key_hash: V.constants.zero32 },
+          V.keys.approval_1_public_key
+        )
+      );
+      expect(other.device_key).toBe(DEVICE_3);
+      const byRoot = await renewal(V.keys.root_public_key);
+      expect(byRoot.signer_key_hash).toBe(V.keys.root_key_hash);
+    });
+
+    it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {
+      await announce(0);
+      await announce(1);
+      await pq.createEnrolment(P, vectorEnrolmentRequest());
+      // Vector grant 2 (approval key 1 introducing approval key 2) before
+      // grant 1 bound approval key 1 to device 1.
+      await expectE2eeError(
+        pq.createGrant(P, vectorGrantRequest(1)),
+        'E2EE_BAD_PQ_GRANT',
+        'control_key_unbound'
+      );
+      await expectE2eeError(
+        lenient.createGrant(
+          P,
+          fakeGrantRequest(
+            { device_key: DEVICE_3, approval_key_hash: V.constants.zero32 },
+            V.keys.approval_1_public_key
+          )
+        ),
+        'E2EE_BAD_PQ_GRANT',
+        'control_key_unbound'
+      );
+      expect(db.grants).toHaveLength(0);
+      // The enrolling device's self-grant first, then the rest.
+      expect((await pq.createGrant(P, vectorGrantRequest(0))).seq).toBe(1);
+      expect((await pq.createGrant(P, vectorGrantRequest(1))).seq).toBe(2);
+    });
+
+    it('checks suites against the registration only when a grant is posted (v1.2 10.2)', async () => {
+      await enrolWithVectorChain([0]);
+      // Device 1 renews its wallet grant for two suites after its grant.
+      db.devices.set(
+        DEVICE_1,
+        deviceRow(DEVICE_1, P, {
+          ...db.devices.get(DEVICE_1),
+          ciphersuites: '78.79'
+        })
+      );
+      // The stored [78] grant still approves it and still binds its key.
+      expect((await devices.getDevice(DEVICE_1)).pq).toMatchObject({
+        grant_id: V.grants[0].id,
+        approved: true
+      });
+      expect((await pq.createGrant(P, vectorGrantRequest(1))).seq).toBe(2);
+      // A grant posted now names the registered suites.
+      const renewal = (ciphersuites: number[]) =>
+        lenient.createGrant(
+          P,
+          fakeGrantRequest(
+            {
+              device_key: DEVICE_1,
+              approval_key_hash: V.keys.approval_1_key_hash,
+              ciphersuites
+            },
+            V.keys.approval_1_public_key
+          )
+        );
+      await expectE2eeError(
+        renewal([78]),
+        'E2EE_BAD_PQ_GRANT',
+        'ciphersuites_mismatch'
+      );
+      expect((await renewal([78, 79])).ciphersuites).toEqual([78, 79]);
+    });
+
+    it('returns a stored grant posted again after it expired', async () => {
+      await enrolWithVectorChain([0]);
+      const [stored] = db.grants;
+      now = (V.grants[0].fields.expires_at + 60) * 1000;
+      const again = await pq.createGrant(P, vectorGrantRequest(0));
+      expect(again.id).toBe(stored.id);
+      expect(again.seq).toBe(stored.seq);
+      expect(db.grants).toHaveLength(1);
+    });
+  });
+
+  describe('revocations (v1.2 10.3, 10.4)', () => {
+    it('locks the profile first and reads the time after the lock', async () => {
+      await enrolWithVectorChain([0]);
+      // A grant takes the profile, then the device rows.
+      db.lockLog.length = 0;
+      await pq.createGrant(P, vectorGrantRequest(2));
+      expect(db.lockLog).toEqual([`profile:${P}`, `devices:${P}`]);
+      now = START + 1000;
+      // Waiting for the profile lock takes half a second.
+      db.onLockProfile = () => {
+        now += 500;
+      };
+      db.lockLog.length = 0;
+      const revoked = await revoke(2, 2);
+      expect(db.lockLog).toEqual([`profile:${P}`, `device:${DEVICE_3}`]);
+      expect(revoked.revoked_at).toBe(START + 1500);
+    });
+
+    it('writes revoked_at after the latest grant whatever the clocks, keeping the signed time', async () => {
+      await enrolWithVectorChain([0, 1]);
+      // Grant 2 (signed by approval key 1) was stored by an API instance
+      // whose clock runs a minute ahead.
+      db.grants[1] = { ...db.grants[1], created_at: START + 60_000 };
+      now = START + 1000;
+      const request = revocationRequest(0, 0);
+      const revoked = await devices.revokeDevice(P, DEVICE_1, request);
+      expect(revoked.revoked_at).toBe(START + 60_001);
+      // The Ed25519 signature covers the device's revoked_at, kept as signed.
+      expect(revoked.revocation).toEqual({
+        revoker_device_key: DEVICE_1,
+        revoked_at: request.revoked_at,
+        signature: request.signature
+      });
+      const { revocation } = revoked;
+      expect(
+        verifyE2eeEd25519(
+          DEVICE_1,
+          e2eeRevokeDigest({
+            targetDeviceKey: DEVICE_1,
+            revokerDeviceKey: revocation!.revoker_device_key,
+            revokedAtSeconds: revocation!.revoked_at
+          }),
+          revocation!.signature
+        )
+      ).toBe(true);
+      // Every stored grant stays valid for a client replaying the chain.
+      const replay = await replayAsClient();
+      expect(replay.grants.map((grant) => grant.reason)).toEqual([null, null]);
+      expect(replay.approvals.get(DEVICE_1)!.approved).toBe(false);
+      expect(replay.approvals.get(DEVICE_2)!.approved).toBe(true);
+    });
+
+    it('does the same for a revocation by the sign-in grant, which needs no approved device', async () => {
+      const grantId = `0x${'9a'.repeat(32)}`;
+      db.devices.set(
+        DEVICE_3,
+        deviceRow(DEVICE_3, P, {
+          grant_id: grantId,
+          grant_message: 'sign-in grant'
+        })
+      );
+      await enrolWithVectorChain([0, 2]);
+      db.grants[1] = { ...db.grants[1], created_at: START + 60_000 };
+      now = START + 1000;
+      db.lockLog.length = 0;
+      await devices.revokeDeviceOfLoginGrant(grantId);
+      expect(db.lockLog).toEqual([`profile:${P}`, `device:${DEVICE_3}`]);
+      expect(db.devices.get(DEVICE_3)!.revoked_at).toBe(START + 60_001);
+      expect(db.devices.get(DEVICE_3)!.revocation_signature).toBeNull();
+    });
+
+    it('keeps an approved device from being revoked by a device that is not approved', async () => {
+      await enrolWithVectorChain([0]);
+      await expectE2eeError(
+        revoke(0, 1),
+        'E2EE_NOT_YOUR_DEVICE',
+        'revoker_not_approved'
+      );
+      expect(db.devices.get(DEVICE_1)!.revoked_at).toBeNull();
+    });
+
+    it('lets an approved device revoke another approved device, and any device revoke itself', async () => {
+      await enrolWithVectorChain([0, 2]);
+      // In the same millisecond as the grants: one past the latest.
+      expect((await revoke(0, 2)).revoked_at).toBe(START + 1);
+      now += 1000;
+      expect((await revoke(2, 2)).revoked_at).toBe(START + 1000);
+    });
+
+    it('lets any active own device revoke a device that is not approved', async () => {
+      await enrolWithVectorChain([0]);
+      now += 1000;
+      expect((await revoke(1, 2)).revoked_at).toBe(START + 1000);
+    });
+
+    it('leaves revocations as they were before the profile enrols', async () => {
+      expect((await revoke(0, 1)).revoked_at).toBe(START);
     });
   });
 

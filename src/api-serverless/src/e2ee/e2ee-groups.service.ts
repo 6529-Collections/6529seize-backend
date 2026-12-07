@@ -527,7 +527,8 @@ export class E2eeGroupsService {
   /**
    * D258(b) section 6: after E2EE_PQ_CUTOFF, roster_add takes only devices
    * with a post-quantum approval in force under their profile's current
-   * enrolment (no wallet-only device). Before the cutoff nothing changes.
+   * enrolment (no wallet-only device), and so do roster repairs for other
+   * people's devices (v1.2 10.7). Before the cutoff nothing changes.
    */
   private async assertPqApprovedAdds(
     addDevices: readonly E2eeDeviceRow[],
@@ -1047,6 +1048,14 @@ export class E2eeGroupsService {
           group,
           roster,
           delta.addDevices,
+          connection
+        );
+        // D258(b) v1.2 10.7: after the cutoff a repair adds other people's
+        // devices only with a post-quantum approval in force, as roster_add.
+        await this.assertPqApprovedAdds(
+          delta.addDevices.filter(
+            (device) => device.profile_id !== callerProfileId
+          ),
           connection
         );
         await this.db.removeFromRoster(

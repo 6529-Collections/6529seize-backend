@@ -12037,10 +12037,15 @@ paths:
       summary: Revoke an encrypted-messaging device
       description: >-
         Signed by the device itself or by another active device of the same
-        profile. Idempotent. Removes the device from every delivery roster and
-        deletes its unclaimed KeyPackages and pending welcomes. Requires a
-        profile; proxies are rejected; 404 E2EE_DISABLED while the feature flag
-        is off.
+        profile. While the profile has a post-quantum enrolment, a device
+        approved under it is revoked only by itself or another approved device
+        (403 E2EE_NOT_YOUR_DEVICE, reason revoker_not_approved; D258(b) v1.2
+        10.4). Idempotent. Removes the device from every delivery roster and
+        deletes its unclaimed KeyPackages and pending welcomes. revoked_at is
+        the server time after the profile lock, never at or before the
+        profile's latest post-quantum grant; revocation.revoked_at keeps the
+        signed seconds. Requires a profile; proxies are rejected; 404
+        E2EE_DISABLED while the feature flag is off.
       operationId: e2eeRevokeDevice
       security:
         - bearerAuth: []
@@ -12168,8 +12173,10 @@ paths:
         the enrolment id. A second enrolment for an enrolled profile is 409
         E2EE_PQ_CONFLICT (enrolled) unless E2EE_PQ_WALLET_RESET is on; then it
         is a reset, refused (409 reset_blocked) while a device approved under
-        the current enrolment was seen in the last 7 days. Requires a profile;
-        proxies are rejected; 404 E2EE_DISABLED while the feature flag is off.
+        the current enrolment was seen in the last 7 days, or a device that was
+        approved when revoked was revoked in the last 7 days. Requires a
+        profile; proxies are rejected; 404 E2EE_DISABLED while the feature flag
+        is off.
       operationId: e2eeCreatePqEnrolment
       security:
         - bearerAuth: []
@@ -12218,9 +12225,15 @@ paths:
         grant's profile must be the caller's and its device an unrevoked device
         of the caller; the server runs the section 3 validity algorithm with the
         grant appended and refuses an invalid grant with 400 E2EE_BAD_PQ_GRANT
-        and a reason. An already expired grant is refused too. Idempotent on the
-        grant id. At most 256 grants per enrolment. Requires a profile; proxies
-        are rejected; 404 E2EE_DISABLED while the feature flag is off.
+        and a reason; until the control key is bound it signs only the grant
+        that binds it (control_key_unbound). The suites must equal the device's
+        registered suites when posted. An already expired new grant is refused
+        too. Idempotent on the grant id: a stored grant posted again is
+        returned, expired or not. At most 16 grants per device key
+        (too_many_device_grants) and 512 per enrolment (too_many_grants); a
+        grant signed by the root key is never refused for a cap. Requires a
+        profile; proxies are rejected; 404 E2EE_DISABLED while the feature flag
+        is off.
       operationId: e2eeCreatePqGrant
       security:
         - bearerAuth: []

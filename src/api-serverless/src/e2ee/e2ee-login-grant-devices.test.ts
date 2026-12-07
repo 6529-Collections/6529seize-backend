@@ -66,9 +66,16 @@ class FakeE2eeDb {
   async getProfilesSharingRosters(): Promise<string[]> {
     return [];
   }
-  // No post-quantum enrolment: device records carry pq null.
+  // No post-quantum enrolment: device records carry pq null, and
+  // revocations need no approved revoker nor wait for a grant.
   async getCurrentPqGrantsOfDevices(): Promise<never[]> {
     return [];
+  }
+  async getCurrentPqEnrolment(): Promise<null> {
+    return null;
+  }
+  async getLatestPqGrantCreatedAt(): Promise<null> {
+    return null;
   }
   async getUnrevokedDeviceOfLoginGrant(grantId: string) {
     return (

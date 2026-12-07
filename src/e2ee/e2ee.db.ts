@@ -1867,6 +1867,28 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     );
   }
 
+  /**
+   * The latest created_at of any key grant of the profile, or null. A
+   * locking read (the latest committed rows, not the transaction's
+   * snapshot): revocations call it under the profile lock to keep revoked_at
+   * after every stored grant.
+   */
+  async getLatestPqGrantCreatedAt(
+    profileId: string,
+    connection: Conn
+  ): Promise<number | null> {
+    const row = await this.one<{ latest: number | string | null }>(
+      `select max(created_at) as latest from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId
+       for share`,
+      { profileId },
+      connection
+    );
+    return row?.latest === null || row?.latest === undefined
+      ? null
+      : Number(row.latest);
+  }
+
   async insertPqGrant(
     row: Omit<E2eePqGrantRow, 'seq'>,
     connection: Conn

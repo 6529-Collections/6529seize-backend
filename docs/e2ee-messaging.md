@@ -286,16 +286,29 @@ replaced.
 A revocation is an Ed25519 signature over
 `H("6529.MlsDeviceRevoke.v1", target, revoker, uint64 revoked_at)` by the
 device itself or another active device of the same profile, with
-`revoked_at` within 10 minutes of server time. The server stores it, removes
-the device from every delivery roster at the group's current epoch, and
-deletes its KeyPackages and pending welcome deliveries. Revocation is
-idempotent.
+`revoked_at` within 10 minutes of server time. For a profile with a
+post-quantum enrolment, a device approved under it is revoked only by itself
+or by another device approved under it (`403 E2EE_NOT_YOUR_DEVICE`, reason
+`revoker_not_approved`); the wallet session's sign-in grant revocation above
+is not affected. The server stores the signed seconds as signed (the record's
+`revocation.revoked_at`), removes the device from every delivery roster at
+the group's current epoch, and deletes its KeyPackages and pending welcome
+deliveries. Revocation is idempotent.
+
+Every revocation, signed or by a sign-in grant, locks the profile row first
+and then the device row (the order registrations and post-quantum grants
+use; a sign-in grant revocation and a registration through that grant take
+the grant row before the profile), reads the time after the lock, and writes
+the device's `revoked_at` (ms) as that time, but never at or before the
+profile's latest post-quantum grant: at least its `created_at` + 1 ms. That
+server time is what the validity algorithm compares; the signed seconds are
+only what the device signed.
 
 ## Post-quantum device approval (D258(b))
 
 A profile can put its devices behind post-quantum keys, so that a wallet
 signature alone no longer adds a device to its chats. The normative contract
-is "PQ device approval, contract v1.1"; the frontend and this server
+is "PQ device approval, contract v1.2"; the frontend and this server
 implement the same records and validity algorithm. Keys are
 SLH-DSA-SHAKE-128s (FIPS 205, pure, empty context, message = the 32-byte
 digest), verified with `@noble/post-quantum` 0.7.1, pinned exactly. The pure
@@ -327,30 +340,46 @@ the E2EE salt and no chain id):
   id, device key, the device's approval key hash or zero, the device's
   registered wallet-grant suites, issue and expiry times, signer key hash),
   signed by an approval key or the root key. The profile must be the
-  caller's and the device an unrevoked device of the caller. The server runs
-  the validity algorithm with the grant appended and stores only a valid
-  grant; otherwise `400 E2EE_BAD_PQ_GRANT` with a `reason` (for example
-  `signature`, `signer_unknown`, `signer_revoked`, `approval_key_bound`,
-  `approval_key_not_announced`, `ciphersuites_mismatch`, `lifetime`,
-  `issued_in_future`, `expired`, `not_enrolled`, `too_many_grants`).
-  Idempotent on the grant id; at most 256 grants per enrolment.
+  caller's and the device an unrevoked device of the caller. The suites must
+  equal the device's registered wallet-grant suites when the grant is
+  posted; a stored grant is never compared with later registrations. The
+  server runs the validity algorithm with the grant appended and stores only
+  a valid grant; otherwise `400 E2EE_BAD_PQ_GRANT` with a `reason` (for
+  example `signature`, `signer_unknown`, `signer_revoked`,
+  `control_key_unbound`, `approval_key_bound`, `approval_key_not_announced`,
+  `ciphersuites_mismatch`, `lifetime`, `issued_in_future`, `expired`,
+  `not_enrolled`, `too_many_grants`, `too_many_device_grants`). A signer
+  whose device is revoked is refused even if another API instance's clock
+  put its `revoked_at` after the grant's `created_at`. Idempotent on the
+  grant id, looked up before the expiry check, so a stored grant posted
+  again after it expired is returned. At most 16 grants per device key and
+  512 per enrolment; a grant signed by the root key is never refused for
+  either cap, so the recovery code can always approve a device.
 
-Validity (contract section 3, `evaluateE2eePqGrants`): the key set starts
-with the root key and the unbound control key, and grants are taken in `seq`
-order. A grant is valid when its signer key is in the set and was active at
-the grant's `created_at` (the root, an unbound key, or a key whose device was
-not revoked at or before then), the field rules hold, the SLH-DSA signature
-verifies, and a nonzero approval key hash is the device's announced key and
-not bound to another device. A valid grant binds that key to its device. The
-server never binds the root key to a device. A device is approved while its
-latest valid grant is unexpired and the device is not revoked.
+Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
+the key set starts with the root key and the unbound control key, and grants
+are taken in `seq` order. A grant is valid when its signer key is in the set
+and was active at the grant's `created_at` (the root, an unbound key, or a
+key whose device was not revoked at or before then), the field rules hold,
+the SLH-DSA signature verifies, and a nonzero approval key hash is the
+device's announced key and not bound to another device. While the control
+key is unbound it signs only the grant that binds it (approval key hash equal
+to the control key hash, for a device that announced that key); any other
+grant it signs is invalid (`control_key_unbound`), so clients post the
+enrolling device's self-grant first. A valid grant binds its approval key to
+its device. The server never binds the root key to a device. The suite rule
+applies only to a grant being posted: a replay (the server's verdict or a
+client's) never compares a stored grant's suites with the device's current
+registration. A device is approved while its latest valid grant is unexpired
+and the device is not revoked.
 
 Reads (`src/api-serverless/src/e2ee/e2ee-pq-state.ts`) verify no signature.
-Only grants valid when posted are stored, a revocation never reaches back
-before a stored grant (`revoked_at` is the server time of the revocation,
-and posting a grant locks the profile's device rows), and announcements are
-write-once, so a stored grant stays valid; expiry, revocation and a reset are
-evaluated on every read. Each `ApiE2eeDevice` carries `approval_public_key`
+A stored grant stays valid: only grants valid when posted are stored, each
+validated and stored under the profile's lock with the device rows locked; a
+revocation takes the same lock and writes `revoked_at` after the profile's
+latest grant (see revocations above), so it never reaches back to or before
+a stored grant; and announcements are write-once. Expiry, revocation and a
+reset are evaluated on every read. Each `ApiE2eeDevice` carries `approval_public_key`
 and `pq`: the latest grant under the profile's current enrolment with the
 server's `approved` verdict (no signature), or null. `GET /e2ee/me` adds
 `pq_enrolment_id` and `pq_cutoff_at`. `GET /e2ee/profiles/{profile_id}/pq`
@@ -368,16 +397,21 @@ Claims and roster adds (section 6):
   summary.
 - After `E2EE_PQ_CUTOFF`, for every claimer, devices without an approval in
   force (every wallet-only device) are left out, and `roster_add` of such a
-  device is refused with `400 E2EE_BAD_REQUEST`. Before the cutoff nothing
-  changes there. Registration, group creation and roster repairs are
-  unchanged.
+  device is refused with `400 E2EE_BAD_REQUEST`. A roster repair refuses
+  other people's such devices the same way; the requester's own devices are
+  not checked. Before the cutoff nothing changes there. Registration and
+  group creation are unchanged.
 
 Resets (section 4): with `E2EE_PQ_WALLET_RESET` off (the default) a second
 wallet-signed enrolment for an enrolled profile is `409 E2EE_PQ_CONFLICT`
 (`enrolled`). With it on, the new enrolment supersedes the current one
 (`superseded_at`, `reset_of`), unless a device approved under the current
-enrolment was seen in the last 7 days (`409 E2EE_PQ_CONFLICT`,
-`reset_blocked`). Grants under a superseded enrolment approve nothing.
+enrolment was seen in the last 7 days, or a device that was approved when it
+was revoked was revoked in the last 7 days (`409 E2EE_PQ_CONFLICT`,
+`reset_blocked`), so revoking the approved devices does not open the way to
+a wallet reset. A unique-key collision on the nonce (another profile's
+enrolment took it meanwhile) is `nonce_reused`, like a nonce found before the
+insert. Grants under a superseded enrolment approve nothing.
 
 A new approval key, enrolment or grant sends `E2EE_PQ_CHANGED
 { profile_id }` to the profile and the profiles sharing a roster with it.

@@ -7,13 +7,19 @@ import { E2eeEventPublisher } from '@/api/e2ee/e2ee-events';
 import { createE2eeServices } from '@/api/e2ee/e2ee.handlers';
 import {
   E2EE_DEVICES_TABLE,
+  E2EE_PQ_GRANTS_TABLE,
   IDENTITIES_TABLE,
   PROFILES_TABLE
 } from '@/constants/db-tables';
 import { E2EE_RETENTION } from '@/e2ee/e2ee.constants';
 import { E2eeDb } from '@/e2ee/e2ee.db';
 import { createE2eeBlobStores } from '@/e2ee/e2ee-blob-stores';
-import { E2eeEntryKind, e2eeEntryDigest } from '@/e2ee/e2ee-digests';
+import {
+  E2eeEntryKind,
+  e2eeEntryDigest,
+  e2eeRevokeDigest,
+  e2eeRosterDigest
+} from '@/e2ee/e2ee-digests';
 import { E2eeApiException } from '@/e2ee/e2ee-errors';
 import { buildE2eeGrantTypedData, E2eeDeviceGrant } from '@/e2ee/e2ee-grant';
 import {
@@ -439,6 +445,108 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     expect(claims.get(walletOnly.profile.id)).toEqual([]);
     const item = await commitAdding(DEVICE_1);
     expect(item.roster_add).toEqual([DEVICE_1]);
+  });
+
+  it("after the cutoff refuses repairs that add other people's unapproved devices (v1.2 10.7)", async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await postGrant(0);
+    const creator = await newProfileWithDevice();
+    const walletOnly = await newProfileWithDevice();
+    now = Date.UTC(2026, 11, 20);
+    process.env.E2EE_PQ_CUTOFF = '2026-12-10T00:00:00Z';
+    const group = randomE2eeGroupHandle();
+    const commitKey = randomE2eeKey();
+    await services.groups.createGroup(creator.profile.id, {
+      group,
+      commit_key: commitKey.publicKey,
+      creator_device_key: creator.device.publicKey
+    });
+    const repair = (deviceKeys: string[]) =>
+      services.groups.repairRoster(creator.profile.id, group, {
+        epoch: 0,
+        device_keys: deviceKeys,
+        requester_device_key: creator.device.publicKey,
+        signature: commitKey.sign(
+          e2eeRosterDigest({ group, epoch: 0, deviceKeys })
+        )
+      });
+    const refused = await expectE2eeError(
+      repair([creator.device.publicKey, walletOnly.device.publicKey]),
+      'E2EE_BAD_REQUEST'
+    );
+    expect(refused.message).toContain('post-quantum approval');
+    await expectE2eeError(
+      repair([creator.device.publicKey, DEVICE_2]),
+      'E2EE_BAD_REQUEST'
+    );
+    // The requester's own devices, approved or not, and approved devices of
+    // other people.
+    const ownSecond = randomE2eeKey();
+    await registerDevice(creator.profile, ownSecond.publicKey);
+    const wanted = [creator.device.publicKey, ownSecond.publicKey, DEVICE_1];
+    const repaired = await repair(wanted);
+    expect(sortedKeys(repaired.roster.map((row) => row.device_key))).toEqual(
+      sortedKeys(wanted)
+    );
+  });
+
+  it('revokes after the latest grant, and an approved device only from an approved one (v1.2 10.3, 10.4)', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await postGrant(0);
+    await postGrant(2);
+    // Grant 3 (the root key's, for device 3) was stored by an API instance
+    // whose clock runs a minute ahead.
+    await sqlExecutor.execute(
+      `update ${E2EE_PQ_GRANTS_TABLE} set created_at = :createdAt where id = :id`,
+      { createdAt: START + 60_000, id: V.grants[2].id }
+    );
+    now = START + 1000;
+    const revocation = (target: string, revokerIndex: number) => {
+      const revoker = e2eeKeyFromSeed(
+        V.keys.devices[revokerIndex].ed25519_seed
+      );
+      const revokedAt = nowSeconds();
+      return {
+        revoker_device_key: revoker.publicKey,
+        revoked_at: revokedAt,
+        signature: revoker.sign(
+          e2eeRevokeDigest({
+            targetDeviceKey: target,
+            revokerDeviceKey: revoker.publicKey,
+            revokedAtSeconds: revokedAt
+          })
+        )
+      };
+    };
+    // Device 2 has no grant: it cannot revoke approved device 1.
+    await expectE2eeError(
+      services.devices.revokeDevice(P, DEVICE_1, revocation(DEVICE_1, 1)),
+      'E2EE_NOT_YOUR_DEVICE',
+      'revoker_not_approved'
+    );
+    expect((await db.getDevice(DEVICE_1))!.revoked_at).toBeNull();
+    // Device 3 is approved (by the root key).
+    const request = revocation(DEVICE_1, 2);
+    const revoked = await services.devices.revokeDevice(P, DEVICE_1, request);
+    expect(revoked.revoked_at).toBe(START + 60_001);
+    expect(revoked.revocation).toEqual({
+      revoker_device_key: DEVICE_3,
+      revoked_at: request.revoked_at,
+      signature: request.signature
+    });
+    // A later revocation still lands after the fast-clock grant.
+    now += 1000;
+    expect(
+      (
+        await services.devices.revokeDevice(
+          P,
+          DEVICE_2,
+          revocation(DEVICE_2, 2)
+        )
+      ).revoked_at
+    ).toBe(START + 60_001);
   });
 
   it('keeps a revoked device whose approval key a grant bound when pruning', async () => {
