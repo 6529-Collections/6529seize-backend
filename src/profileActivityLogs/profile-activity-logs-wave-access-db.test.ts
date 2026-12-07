@@ -84,6 +84,14 @@ const logs = [
     additional_data_2: otherWave.id
   }),
   aLog({
+    id: 'other-reaction',
+    type: ProfileActivityLogType.DROP_REACTED,
+    minute: 4,
+    target_id: 'drop-7',
+    additional_data_1: 'author-1',
+    additional_data_2: otherWave.id
+  }),
+  aLog({
     id: 'unknown-wave-clap',
     type: ProfileActivityLogType.DROP_CLAPPED,
     minute: 5,
@@ -180,34 +188,49 @@ describeWithSeed(
       ]);
     });
 
-    it('combines profile and archived vote activity with wave visibility and stable ordering', async () => {
-      const byVoter = { profile_id: 'profile-1' };
+    it('leaves out votes, stored or in the vote history', async () => {
       const withGroup = {
-        ...byVoter,
+        profile_id: 'profile-1',
         viewer_eligible_group_ids: ['other-group']
       };
       await expect(searchIds(withGroup)).resolves.toEqual([
         'handle',
         'profile-rep',
-        'other-vote',
+        'other-reaction',
         'public-drop'
       ]);
+      await expect(
+        searchIds({
+          ...withGroup,
+          type: [ProfileActivityLogType.DROP_VOTE_EDIT]
+        })
+      ).resolves.toEqual([]);
+      await expect(
+        searchIds({ type: [ProfileActivityLogType.DROP_VOTE_EDIT] })
+      ).resolves.toEqual([]);
+      const nicSearch = {
+        profileId: 'profile-1',
+        direction: 'all' as const,
+        size: 50,
+        after: null
+      };
       const nic = await repo.searchNicLogs(
-        {
-          profileId: 'profile-1',
-          direction: 'all',
-          types: [],
-          size: 50,
-          after: null
-        },
+        { ...nicSearch, types: [] },
         ['other-group'],
         ctx
       );
       expect(nic.logs.map((log) => log.id)).toEqual([
         'handle',
-        'other-vote',
+        'other-reaction',
         'public-drop'
       ]);
+      await expect(
+        repo.searchNicLogs(
+          { ...nicSearch, types: [ProfileActivityLogType.DROP_VOTE_EDIT] },
+          ['other-group'],
+          ctx
+        )
+      ).resolves.toEqual({ logs: [], nextPosition: null });
     });
 
     it('preserves read access in the NIC cursor query with cleared type filters', async () => {
@@ -403,7 +426,7 @@ describeWithSeed(
           'handle',
           'profile-rep',
           // The viewer is in other-group, so its wave's rows stay visible.
-          'other-vote',
+          'other-reaction',
           'public-drop'
         ]);
       });
