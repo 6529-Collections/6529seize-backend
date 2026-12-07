@@ -1,5 +1,10 @@
 import { NextFunction, Request, Response } from 'express';
 import { IDENTITY_SOURCE_HEADER } from '@/api/api-constants';
+import {
+  apiRouteLabel,
+  recordApiRequest,
+  writesApiRequestRecords
+} from '@/api/api-request-metrics';
 import { isCmsAgentRequest } from '@/api/profile-cms/profile-cms-agent.http';
 import { ids } from '@/ids';
 import { Logger } from '@/logging';
@@ -14,6 +19,15 @@ import { Time, Timer } from '@/time';
 const requestLogger = Logger.get('API_REQUEST');
 
 export const REQUEST_ID_HEADER = 'X-Request-Id';
+
+export interface RequestLogOptions {
+  /**
+   * Whether the request carries a valid access token, whether or not its
+   * route requires one. Asked once per request, after the response has
+   * closed, and only where the request record is written.
+   */
+  readonly isAuthenticated: (request: Request) => boolean;
+}
 
 type ApiGatewayRequest = Request & {
   readonly apiGateway?: {
@@ -61,12 +75,64 @@ function getSlowRequestThreshold() {
 }
 
 /**
+ * Writes the request record (see api-request-metrics). Reads the request id,
+ * JWT subject and SQL totals from the request's own logger context. Never
+ * throws: a failure here must not reach the response or the Lambda.
+ */
+function writeRequestRecord(
+  request: Request,
+  response: Response,
+  {
+    method,
+    path,
+    timer,
+    context,
+    isAuthenticated
+  }: {
+    readonly method: string;
+    readonly path: string;
+    readonly timer: Timer;
+    readonly context: LoggerContextValue;
+    readonly isAuthenticated: RequestLogOptions['isAuthenticated'];
+  }
+) {
+  try {
+    const took = timer.getTotalTimePassed();
+    const slow = took.gt(getSlowRequestThreshold());
+    const { statusCode } = response;
+    recordApiRequest({
+      route: apiRouteLabel({
+        route: request.route,
+        method,
+        status: statusCode
+      }),
+      latencyMs: took.toMillis(),
+      method,
+      path,
+      status: statusCode,
+      authenticated: isAuthenticated(request),
+      wallet: context.jwtSub || undefined,
+      slow,
+      sql: context.sql ?? emptyRequestSqlTotals(),
+      requestId: context.requestId,
+      timings: slow ? timer.getReport() : undefined
+    });
+  } catch {
+    // The record never changes or delays the response.
+  }
+}
+
+/**
  * Gives every request an id, returns it as `X-Request-Id` on every response
  * and runs the request inside a logger context, so every server log line for
  * the request carries the same id. A user-sent diagnostics bundle can then be
  * matched to server logs without adding any user identifier to the logs.
+ *
+ * When the response closes, the request is logged: on Lambda as one
+ * structured request record (api-request-metrics), elsewhere as the
+ * `API_REQUEST` text line.
  */
-export function requestLogMiddleware() {
+export function requestLogMiddleware({ isAuthenticated }: RequestLogOptions) {
   return (request: Request, response: Response, next: NextFunction) => {
     const requestId = resolveRequestId(request);
     response.setHeader(REQUEST_ID_HEADER, requestId);
@@ -88,6 +154,16 @@ export function requestLogMiddleware() {
       const timer = new Timer(uqKey);
       (request as any).timer = timer;
       response.on('close', () => {
+        if (writesApiRequestRecords()) {
+          writeRequestRecord(request, response, {
+            method,
+            path: url,
+            timer,
+            context,
+            isAuthenticated
+          });
+          return;
+        }
         const { statusCode } = response;
         const tookMs = timer.getTotalTimePassed().toMillis();
         // Pool wait vs. execution of this request's SQL. Statements on a
