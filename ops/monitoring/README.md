@@ -474,6 +474,141 @@ periods; select 15 minutes when reconciling a `NewUnavailableSurge` alarm. No AP
 Rollback the worker first to restore individual reporting; retained counters and
 additive source alarms can remain while investigation continues.
 
+## API endpoint monitoring
+
+The API writes one request record (`_type` `6529.api.request.v1`) per HTTP
+request to its log group, as an EMF line. CloudWatch extracts one metric from
+it: `6529/Api` `Latency` in milliseconds (high resolution), with only the
+`Environment` (`prod` or `staging`) and `Route` dimensions. Its sample count is
+the request count. Every other field (`Method`, `Path`, `Status`,
+`StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`, and
+`Timings` on slow requests) exists only in the log record.
+
+`Route` is the route label. A route registered with a string path on an
+`asyncRouter()` router is `<METHOD> <template>`: the mount paths from the root
+router down plus the route's own path, joined as written (parameters and
+modifiers kept), repeated slashes collapsed, a trailing slash dropped, empty
+written as `/`. `HEAD` requests carry the `GET` label. Requests without a
+template label get `OPTIONS (preflight)`, `(rate limited)` (status 429) or
+`(unmatched)`; that includes routes with an array or RegExp path, routes
+registered on the Express app and routes of a router mounted in more than one
+place.
+
+`node scripts/api-routes.mjs --list` prints the template labels of today's API,
+sorted, one per line. It parses `src/api-serverless/src` with the TypeScript
+compiler and never guesses. Like Express, it takes a function before a router
+in `use()` as middleware, and it follows a router into a function it can read
+that registers routes on it. Each registration without a label is printed on
+stderr with its file, line and reason: `unresolved:` when the scan cannot
+resolve it exactly, `excluded:` when the contract gives it no template label
+(its requests are `(unmatched)`). A router mounted on the Express app under a
+path other than `/` is unresolved, because labels start at the root router.
+The PR check of this package runs when API sources change.
+
+### Dashboard
+
+`seize-monitoring-{environment}-api-endpoints` is in the source account and
+region and opens on the last three hours. Its variables:
+
+| Variable                        | Drives                                                                                                                                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Endpoint                        | The lower half for one route label: latency percentiles, requests per minute, requests per status class, authenticated and unauthenticated requests and latency, and its slowest requests with their timings. |
+| Ranking percentile, Order, Top  | The latency ranking (slowest or fastest first) and the requests-per-minute ranking (busiest or least used).                                                                                                    |
+| Table sort, Order               | The table of all endpoints: requests, p50, p90, p95, p99 and max latency.                                                                                                                                       |
+| Log chart bucket                | The bin of the log charts.                                                                                                                                                                                      |
+
+Metric widgets follow the dashboard period (Auto or a period picked in the
+console). Limits:
+
+- Only `Environment` and `Route` are dimensions. Slicing by `Status`,
+  `StatusClass`, `Authenticated`, `Method` or `Path` uses Logs Insights: the
+  log widgets and the saved queries.
+- Metrics Insights has no percentiles. The requests ranking uses it and ranks
+  every route. The latency ranking uses `SORT(SEARCH(...))`: SEARCH returns at
+  most 500 series and finds only routes with data in the last two weeks, and the
+  ranking orders routes by the average of the per-period percentile, not by the
+  percentile of the whole range. The Endpoint list has the same two-week horizon.
+- A route without requests in the range has no data, so least-used rankings
+  and the table list only routes that were called.
+- Log widgets compute exact percentiles from the records but run a Logs Insights
+  query, billed per GB scanned, on every load and refresh. Keep prod ranges short.
+- Variables work only in the CloudWatch console, which applies their defaults
+  on load. The dashboard source holds placeholders such as `__ENDPOINT__` that
+  the variables replace. Viewers of a shared dashboard cannot change variables.
+- Through the monitoring account's metric broker (`access-source.json`) only
+  metric widgets render; log widgets need Logs read access in the source account.
+
+### Saved queries
+
+Logs Insights, Saved queries, folder `seize-monitoring-{environment}/api-endpoints`,
+on the API log group. Comment lines at the top of each query say what to edit.
+
+- **All endpoints - requests and latency**: requests and p50/p90/p95/p99/max
+  per route; change the `sort` line to rank by another column or direction.
+- **One endpoint - latency over time**: one route label per `bin()`.
+- **One endpoint - authenticated vs unauthenticated**: requests and latency
+  split by a valid access token.
+- **All endpoints - status classes**: requests per status class and route.
+- **Slow requests with timings**: requests over `SLOW_API_REQUEST_THRESHOLD`
+  (`Level` `warn`), slowest first, with `Timings`.
+- **Find requests by path**: replaces searching for `[API_REQUEST]` lines.
+
+### Add an API endpoint alarm
+
+`api-endpoint-alarms.json` ships without alarms. Each entry creates the alarm
+`seize-monitoring-{environment}-api-{name}` in the source stack of every
+environment it lists; removing an entry deletes the alarm on the next deploy.
+
+1. Pick the route label from the dashboard's Endpoint list or from
+   `node scripts/api-routes.mjs --list`. Start with a few busy routes in `prod`.
+   Read their normal percentiles on the dashboard over at least a week and set
+   the threshold clearly above them.
+2. Add an entry to `alarms`:
+
+   ```json
+   {
+     "name": "identity-get-p95",
+     "environments": ["prod"],
+     "route": "GET /api/identities/:identity_key",
+     "statistic": "p95",
+     "threshold_ms": 2000,
+     "period_seconds": 60,
+     "evaluation_periods": 10,
+     "datapoints_to_alarm": 10,
+     "min_samples": 50
+   }
+   ```
+
+3. From this directory run `../../bin/6529 run generate` and
+   `../../bin/6529 run check`, then open a PR with the catalog and the
+   regenerated `source-{env}.json` files.
+4. After merge, deploy the source stack of each listed environment through the
+   `deploy:source` path of the
+   [operational runbook](../docs/operations/isolated-operational-monitoring.md).
+   Nothing else is deployed.
+
+| Field                 | Meaning                                                                                                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | Required, unique. 1-100 letters, digits, `_`, `.`, `/` or `-`, starting with a letter or digit. Alerts show the alarm name, not the route, so name the route in it.                                                                                                |
+| `environments`        | Required. `["prod"]`, `["staging"]` or both.                                                                                                                                                                                                                         |
+| `route`               | Required. A route label exactly as the API writes it: a template label from the inventory, `OPTIONS (preflight)`, `(rate limited)` or `(unmatched)`. Generation fails for any other value and lists the registrations the inventory could not resolve.              |
+| `statistic`           | Required. The `Latency` percentile to watch, `p1` to `p99.99`, for example `p95`.                                                                                                                                                                                     |
+| `threshold_ms`        | Required. A period breaches when the percentile is at or above this many milliseconds (whole number, 1 to 900000).                                                                                                                                                   |
+| `period_seconds`      | Required. The length of one evaluated period: a multiple of 60, at most 86400.                                                                                                                                                                                        |
+| `evaluation_periods`  | Required. How many recent periods are evaluated; `period_seconds` x `evaluation_periods` is at most one day.                                                                                                                                                         |
+| `datapoints_to_alarm` | Optional, defaults to `evaluation_periods`. How many of those periods must breach (M out of N).                                                                                                                                                                      |
+| `min_samples`         | Optional. Periods with fewer requests are ignored instead of evaluated, through the metric math `IF(requests >= min_samples, latency)`. Without it the alarm watches the percentile directly. Use it so a few slow requests on a quiet route cannot alarm.       |
+
+Validation is strict: unknown keys, duplicate names, unknown environments and
+out-of-range values fail generation. Periods without requests, or with fewer
+than `min_samples`, keep the alarm's current state (`TreatMissingData` is
+`ignore`), so recovery needs a period with enough requests below the threshold.
+ALARM and the OK after it go to the source alarm email topic when the stack has
+`ExistingAlarmTopicArn`, and through the source alarm forwarding rule to the
+monitoring account's critical lane, which posts them to Discord as
+`PLATFORM_ALARM` and `PLATFORM_RECOVERY` for service `platform`. Each alarm is
+a standard-resolution CloudWatch alarm with its own monthly charge.
+
 ## Background processing health
 
 `scripts/loop-policies.mjs` derives the worker inventory from the deploy catalog
