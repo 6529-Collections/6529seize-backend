@@ -28,8 +28,31 @@ Use this workflow for API contract, route, handler, and generated-model changes.
    `6529 run generate:openapi` runs `restructure-openapi` and then `generate`.
    The `generate` stage refreshes models plus generated routes and operation
    types under `src/api-serverless/src/generated`.
-5. Treat `src/api-serverless/src/generated` as generated-only; never edit it manually.
-6. Implement handler/service logic after generated types exist, then verify the contract matches OpenAPI.
+5. Propagate every `src/api-serverless/openapi.yaml` change to
+   `6529seize-frontend` in the same task, even when no frontend call site
+   changes. Direct copy is valid only from the task's backend worktree on the
+   backend feature branch containing the final spec:
+   ```bash
+   cp <backend_worktree>/src/api-serverless/openapi.yaml openapi.yaml
+   6529 run generate
+   6529 run api-docs:check
+   ```
+   If that backend worktree is unavailable, commit and push the final spec, then
+   run `bash scripts/refresh-api.sh <backend_feature_branch>` from the frontend
+   worktree before `6529 run generate`. Pass the exact backend feature branch
+   containing the OpenAPI change, never the frontend branch. Never omit the
+   argument for unmerged feature work: omission defaults to backend `main`.
+   Commit frontend `openapi.yaml` and `generated/` changes.
+   `6529 run api-docs:check` checks the frontend's API docs site
+   (`standalone/api-docs/`), which is built from that copy of the contract.
+   Fix every problem it prints and review each guide it lists, following the
+   frontend's `ops/skills/api-docs/SKILL.md`, and commit those docs changes
+   with the contract. Do not report the backend task complete while this sync
+   is missing; report inability to complete it as an explicit blocker.
+6. Treat `src/api-serverless/src/generated` as generated-only; never edit it
+   manually.
+7. Implement handler/service logic after generated types exist, then verify the
+   contract matches OpenAPI.
 
 ## Generated Routes
 
@@ -63,10 +86,19 @@ x-6529-router:
     name: handleGetSomething
 ```
 
-- `cache: true` emits request caching.
-- `cache.ttlSeconds` configures the cache TTL.
-- `cache.authDependent: true` configures auth-aware cache behavior.
+- `cache: true` emits `cacheRequest()`.
+- `cache.ttlSeconds` emits `cacheRequest({ ttl: Time.seconds(value) })`.
+- `cache.authDependent: true` includes the authenticated/anonymous identity in the cache key.
+- Auth-dependent keys use the verified `req.user` wallet and proxy role, not
+  the Authorization header. Run authentication before caching so rejected or
+  expired credentials use the anonymous entry; token refreshes for the same
+  wallet and role share an entry.
 - Use `cache.methods` when a generated route should cache non-GET methods.
+- `cacheRequest()` answers from Redis before the handler runs. Never leave an
+  authorization check (admin, ownership, proxy) inside a cached handler: run it
+  as middleware before `cacheRequest()` (for example
+  `requireSubscriptionsAdmin()` after `needsAuthenticatedUser()`), and set
+  `authDependent: true` whenever the response varies by viewer.
 
 ## Handler Rules
 
@@ -104,6 +136,12 @@ x-6529-router:
 - [ ] Declared the final handler import/name in `x-6529-router.handler`.
 - [ ] Ran `cd src/api-serverless && 6529 run generate:openapi`.
 - [ ] Did not manually edit `src/api-serverless/src/generated/*`.
+- [ ] Copied the final backend OpenAPI contract to frontend `openapi.yaml`.
+- [ ] Ran frontend `6529 run generate` and committed frontend `generated/`
+      changes.
+- [ ] Ran frontend `6529 run api-docs:check`, fixed every problem it printed,
+      reviewed each guide it listed (frontend `ops/skills/api-docs/SKILL.md`)
+      and committed the docs changes with the contract.
 - [ ] Used generated operation types and generated models.
 - [ ] Added Joi validation.
 - [ ] Set auth correctly.

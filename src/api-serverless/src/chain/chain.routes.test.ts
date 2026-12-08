@@ -401,4 +401,131 @@ describe('/chain routes', () => {
       await finalOf({ ...op('PENDING'), expires_at: Date.now() - 1 })
     ).toBe(true);
   });
+
+  describe('joins other wallets of the identity also sign', () => {
+    const wallets = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0')
+      );
+    const sigs = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        role: i < 2 ? i * 4 : 2,
+        key_type: 1,
+        sig: '0x' + (i + 1).toString(16).padStart(2, '0').repeat(65)
+      }));
+    const pendingWith = (others: number) => ({
+      tx_id: TX,
+      op_type: 'IDENTITY_JOIN',
+      principal: null,
+      unsigned: '0x0102',
+      typed_data: {
+        domain: {},
+        primaryType: 'IdentityJoin',
+        types: {},
+        message: {}
+      },
+      expires_at: 2_000_000,
+      required: [
+        { role: 0, key_type: 1, signer: ANCHOR },
+        { role: 4, key_type: 1, signer: JOINER },
+        ...wallets(others).map((signer) => ({ role: 2, key_type: 1, signer }))
+      ],
+      signatures: [{ role: 0, key_type: 1, sig: SIG_A }]
+    });
+    /** A held join with two other wallets, as the relay stores them. */
+    const cosigned = (): PendingOperation => {
+      const held = op('PENDING');
+      const [first, second] = wallets(2);
+      return {
+        ...held,
+        signers: [
+          ...held.signers,
+          { role: 100, key_type: 1, signer: first, sig: null, signed_at: null },
+          {
+            role: 101,
+            key_type: 1,
+            signer: second,
+            sig: SIG_A,
+            signed_at: 3_000
+          }
+        ]
+      };
+    };
+
+    it('holds a join listing 16 signers, entry 0, the joining wallet and 14 others, and refuses 17', async () => {
+      mockService.createPending.mockResolvedValue(op('PENDING'));
+      expect(
+        (await call('POST', '/pending', ANCHOR, pendingWith(14))).status
+      ).toBe(201);
+      const input = mockService.createPending.mock.calls[0][0];
+      expect(input.required).toHaveLength(16);
+      expect(input.required[15]).toEqual({
+        role: 2,
+        keyType: 1,
+        signer: wallets(14)[13]
+      });
+      const refused = await call('POST', '/pending', ANCHOR, pendingWith(15));
+      expect(refused.status).toBe(400);
+      expect(mockService.createPending).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends 16 signatures as given, and refuses 17 before sending', async () => {
+      const sent = await call('POST', '/submit', ANCHOR, {
+        tx_id: TX,
+        unsigned: '0x0102',
+        signatures: sigs(16)
+      });
+      expect(sent.status).toBe(200);
+      expect(mockGateway.submit).toHaveBeenCalledWith({
+        unsigned: '0x0102',
+        signatures: sigs(16).map((it) => ({
+          role: it.role,
+          keyType: it.key_type,
+          sig: it.sig
+        })),
+        txId: TX
+      });
+      const refused = await call('POST', '/submit', ANCHOR, {
+        tx_id: TX,
+        unsigned: '0x0102',
+        signatures: sigs(17)
+      });
+      expect(refused.status).toBe(400);
+      expect(mockGateway.submit).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows each other wallet in role 2, in its order, and never how the relay stores it', async () => {
+      mockService.get.mockResolvedValueOnce(cosigned());
+      const answer = await call('GET', `/pending/${TX}`, JOINER);
+      const [first, second] = wallets(2);
+      expect(answer.body.signers).toEqual([
+        { role: 0, key_type: 1, signer: ANCHOR, signed: true, sig: null },
+        { role: 4, key_type: 1, signer: JOINER, signed: true, sig: null },
+        { role: 2, key_type: 1, signer: first, signed: false, sig: null },
+        { role: 2, key_type: 1, signer: second, signed: true, sig: null }
+      ]);
+      expect(JSON.stringify(answer.body)).not.toMatch(/"role":1\d\d/);
+      mockService.awaiting.mockResolvedValueOnce([cosigned()]);
+      const listed = (await call('GET', '/pending', first)).body.data[0];
+      expect(listed.signers.map((it: { role: number }) => it.role)).toEqual([
+        0, 4, 2, 2
+      ]);
+    });
+
+    it('passes on what the relay says about a join that will wait, and nothing when it says nothing', async () => {
+      const notice =
+        'This join has 1 of the 2 signatures from long-standing wallets it needs to apply at once, so the 6529 Network holds it for 7 days after it takes it. Any long-standing wallet of your identity can cancel it until then.';
+      mockService.createPending.mockResolvedValueOnce({
+        ...op('PENDING'),
+        notice
+      });
+      const held = await call('POST', '/pending', ANCHOR, pendingWith(0));
+      expect(held.status).toBe(201);
+      expect(held.body.notice).toBe(notice);
+      mockService.createPending.mockResolvedValueOnce(op('PENDING'));
+      const plain = await call('POST', '/pending', ANCHOR, pendingWith(0));
+      expect(plain.body).not.toHaveProperty('notice');
+    });
+  });
 });

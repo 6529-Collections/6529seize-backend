@@ -6,16 +6,18 @@ import { getValidatedByJoiOrThrow } from '../validation';
 import { getIp } from '../policies/policies';
 import {
   chainRelayService,
+  HeldOperation,
   RelaySubmitRequest
 } from '@/chain-relay/chain-relay.service';
-import { PendingOperation } from '@/chain-relay/chain-pending-operations.db';
+import { chainRoleOf } from '@/chain-relay/chain-signer-slots';
 import { redactStoredText } from '@/provider-secret-redaction';
 import { assertRelayedPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
 
 /**
  * Operations people sign with their wallets for the 6529 chain: relayed to
- * the chain, or, for an identity join, held until both its wallets (the
- * identity's and the joining one) have signed. Drafts come from the chain
+ * the chain, or, for an identity join, held until its wallets (the
+ * identity's, the joining one, and any other wallets of the identity it
+ * lists to also sign) have signed. Drafts come from the chain
  * gateway (POST /v1/draft); the wallet signs its typed data; the signatures
  * come here. POST /submit also takes what a session key may sign (profile
  * edits, votes, poll ballots, ratings) for the signed-in wallet's identity.
@@ -58,6 +60,9 @@ const SubmitSignatureSchema = Joi.object<SignatureBody>({
 /** Hex characters of the largest operation taken: 144 KiB as bytes. */
 const MAX_OPERATION_HEX = 2 + 2 * 144 * 1024;
 
+/** The most entries a transaction's signature list holds. */
+const MAX_SIGNATURES = 16;
+
 /**
  * Either the whole signed operation, or its unsigned bytes and signatures,
  * with its draft's txId (what every signer signed) in both forms.
@@ -72,7 +77,12 @@ const SubmitSchema = Joi.object<SubmitBody>({
   unsigned: Joi.string()
     .max(MAX_OPERATION_HEX)
     .pattern(/^0x[0-9a-fA-F]+$/),
-  signatures: Joi.array().items(SubmitSignatureSchema).min(1).max(8)
+  // A signature list holds at most 16 entries (a join: entry 0, the joining
+  // wallet and up to 14 co-signers).
+  signatures: Joi.array()
+    .items(SubmitSignatureSchema)
+    .min(1)
+    .max(MAX_SIGNATURES)
 })
   .xor('signed', 'unsigned')
   .with('unsigned', 'signatures')
@@ -136,9 +146,13 @@ const PendingSchema = Joi.object<PendingBody>({
       })
     )
     .min(1)
-    .max(4)
+    .max(MAX_SIGNATURES)
     .required(),
-  signatures: Joi.array().items(SignatureSchema).min(1).max(4).required()
+  signatures: Joi.array()
+    .items(SignatureSchema)
+    .min(1)
+    .max(MAX_SIGNATURES)
+    .required()
 });
 
 const toSignature = (it: SignatureBody) => ({
@@ -154,10 +168,14 @@ const toSignature = (it: SignatureBody) => ({
  * EXPIRED. Poll GET /chain/pending/:tx_id until it is. No signature is
  * ever shown, to anyone: the relay submits, so no wallet needs another's,
  * and a signature handed out could finish a join its signer had withdrawn.
- * `signed` says who has signed.
+ * `signed` says who has signed. Each signer shows its chain role (0, 4, or
+ * 2 for each other wallet that also signs), never how it is stored. Once
+ * the join is final, `result.control` says whether it waits or applied.
+ * `notice`, only on the answer that holds a join, says in words when the
+ * join will wait.
  */
 export function toApiPendingOperation(
-  op: PendingOperation,
+  op: HeldOperation,
   now: number = Date.now()
 ) {
   const status =
@@ -181,14 +199,17 @@ export function toApiPendingOperation(
     last_error: redactStoredText(op.last_error),
     created_at: op.created_at,
     updated_at: op.updated_at,
-    signers: op.signers.map((it) => ({
-      role: it.role,
-      key_type: it.key_type,
-      signer: it.signer,
-      // A withdrawn operation keeps when each signer signed, not the sig.
-      signed: !!it.sig || it.signed_at !== null,
-      sig: null
-    }))
+    signers: [...op.signers]
+      .sort((a, b) => a.role - b.role)
+      .map((it) => ({
+        role: chainRoleOf(it.role),
+        key_type: it.key_type,
+        signer: it.signer,
+        // A withdrawn operation keeps when each signer signed, not the sig.
+        signed: !!it.sig || it.signed_at !== null,
+        sig: null
+      })),
+    ...(op.notice ? { notice: op.notice } : {})
   };
 }
 

@@ -171,17 +171,14 @@ describe('ProfileActivityLogsDb.searchLogs wave access', () => {
     expect(params.wave_access_group_ids).toEqual(['group-1']);
   });
 
-  it('applies wave access before limiting either source in a scan without a profile', async () => {
+  it('applies wave access before the limit in a scan without a profile', async () => {
     const { sql, params } = await search({});
 
-    const branches = sql.split(' union all ');
-    expect(branches).toHaveLength(2);
-    for (const branch of branches) {
-      expect(branch.match(/\(case/g)).toHaveLength(1);
-      expect(branch.indexOf('(case')).toBeLessThan(
-        branch.indexOf('limit :branchLimit')
-      );
-    }
+    expect(sql).not.toContain(' union all ');
+    expect(sql.match(/\(case/g)).toHaveLength(1);
+    expect(sql.indexOf('(case')).toBeLessThan(
+      sql.indexOf('limit :branchLimit')
+    );
     expect(params.wave_access_rating_edit_type).toBe(
       ProfileActivityLogType.RATING_EDIT
     );

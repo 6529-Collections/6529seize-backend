@@ -14,6 +14,11 @@ type Conn = ConnectionWrapper<any>;
 export type PendingStatus = 'PENDING' | 'SUBMITTED' | 'FAILED' | 'CANCELLED';
 
 export interface PendingSigner {
+  /**
+   * The signer's slot as the `role` column stores it (chain-signer-slots):
+   * the chain role for entry 0 and the joining wallet, 100 + j for
+   * co-signer j. Rows read in slot order are in the chain's order.
+   */
   readonly role: number;
   readonly key_type: number;
   readonly signer: string;
@@ -100,9 +105,10 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /** Stores the signature of the signer in `slot` (PendingSigner.role). */
   async setSignature(
     txId: string,
-    role: number,
+    slot: number,
     sig: string,
     now: number,
     conn: Conn
@@ -110,8 +116,8 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
     await this.db.execute(
       `update ${CHAIN_PENDING_OPERATION_SIGNERS_TABLE}
        set sig = :sig, signed_at = :now
-       where tx_id = :txId and role = :role`,
-      { txId, role, sig, now },
+       where tx_id = :txId and role = :slot`,
+      { txId, slot, sig, now },
       { wrappedConnection: conn }
     );
   }
@@ -212,6 +218,33 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
       { wrappedConnection: conn }
     );
     return toNumber(row?.n);
+  }
+
+  /**
+   * The joins this wallet created for the identity that were sent and that
+   * the chain hasn't made final yet, unexpired, other than `exceptTxId`:
+   * newest first, at most 50, each with its signers. Read from the
+   * primary, so a join just sent is seen at once.
+   */
+  async sentNotFinal(
+    createdBy: string,
+    principal: string,
+    exceptTxId: string,
+    now: number
+  ): Promise<PendingOperation[]> {
+    const rows = await this.db.execute<{ tx_id: string }>(
+      `select tx_id from ${CHAIN_PENDING_OPERATIONS_TABLE}
+       where created_by = :createdBy and principal = :principal
+         and tx_id <> :exceptTxId and status = 'SUBMITTED'
+         and expires_at > :now
+         and coalesce(json_unquote(json_extract(result_json, '$.tx.status')), '') <> 'final'
+       order by created_at desc, tx_id
+       limit 50`,
+      { createdBy, principal, exceptTxId, now },
+      { forcePool: DbPoolName.WRITE }
+    );
+    const ops = await Promise.all(rows.map((it) => this.find(it.tx_id)));
+    return ops.filter((it): it is PendingOperation => it !== null);
   }
 
   /**
