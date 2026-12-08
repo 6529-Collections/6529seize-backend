@@ -13,6 +13,7 @@ import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import {
   fetchDailySubscriptionEligibilityBasis,
+  fetchSubscriptionEligibilityForecast,
   fetchSubscriptionEligibilityForKeys
 } from './subscription-eligibility.db';
 
@@ -105,6 +106,52 @@ describeWithSeed(
     }
   ],
   () => {
+    it('updates the projected current-season count with purchases and newly indexed cards', async () => {
+      await sqlExecutor.bulkInsert(
+        MEMES_SEASONS_TABLE,
+        [season(17, 101, 101)],
+        Object.keys(season(17, 101, 101))
+      );
+      const forecast = () => fetchSubscriptionEligibilityForecast('regular');
+      await expect(forecast()).resolves.toMatchObject({
+        nextEligibility: 12,
+        rollover: { currentSeasonEligibility: null }
+      });
+
+      const openingMint = mint(101, 100, 'wallet-1');
+      await sqlExecutor.bulkInsert(
+        TRANSACTIONS_TABLE,
+        [openingMint],
+        Object.keys(openingMint)
+      );
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_CONSOLIDATION_TABLE} SET balance = 5
+         WHERE consolidation_key = 'regular' AND token_id = 101`
+      );
+      await expect(forecast()).resolves.toMatchObject({
+        nextEligibility: 12,
+        rollover: { nextCardPosition: 2, currentSeasonEligibility: 5 }
+      });
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_CONSOLIDATION_TABLE} SET balance = 7
+         WHERE consolidation_key = 'regular' AND token_id = 101`
+      );
+      await expect(forecast()).resolves.toMatchObject({
+        rollover: { nextCardPosition: 2, currentSeasonEligibility: 7 }
+      });
+      await sqlExecutor.execute(
+        `UPDATE ${MEMES_SEASONS_TABLE} SET end_index = 102, \`count\` = 2 WHERE id = 17`
+      );
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_CONSOLIDATION_TABLE} SET balance = 4
+         WHERE consolidation_key = 'regular' AND token_id = 102`
+      );
+      await expect(forecast()).resolves.toMatchObject({
+        nextEligibility: 12,
+        rollover: { nextCardPosition: 3, currentSeasonEligibility: 4 }
+      });
+    });
+
     it('uses 12 throughout the opening and only counts a complete new set for card 4', async () => {
       const eligibilityFor = async (target: number) => {
         const basis = await fetchDailySubscriptionEligibilityBasis(target);

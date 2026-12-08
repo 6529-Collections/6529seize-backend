@@ -1,10 +1,14 @@
 import { DbPoolName, DbQueryOptions } from '../db-query.options';
+import { getMintNumberForMintDate } from '../memes-calendar/calendar';
 import { setSqlExecutor, SqlExecutor } from '../sql-executor';
 import {
   fetchSubscriptionEligibility,
   fetchSubscriptionEligibilityForKeys
 } from './db.subscriptions';
-import { fetchDailySubscriptionEligibilityBasis } from './subscription-eligibility.db';
+import {
+  fetchDailySubscriptionEligibilityBasis,
+  fetchSubscriptionEligibilityForecast
+} from './subscription-eligibility.db';
 import {
   resolveFinalSubscriptionCount,
   resolveRequestedSubscriptionCount
@@ -24,6 +28,7 @@ class MockSqlExecutor extends SqlExecutor {
     private readonly setsByKey: Record<string, number>,
     private readonly opening?: {
       count: number;
+      start?: number;
       ownerBlock?: number;
       indexedCards?: number;
       pendingMintOwner?: boolean;
@@ -43,11 +48,12 @@ class MockSqlExecutor extends SqlExecutor {
     if (sql.includes('FROM memes_seasons')) {
       if (!this.maxSeasonId) return [];
       const count = this.opening?.count ?? 30;
+      const start = this.opening?.start ?? 101;
       return [
         {
           id: this.maxSeasonId,
-          start_index: 101,
-          end_index: 100 + count,
+          start_index: start,
+          end_index: start + count - 1,
           count
         },
         { id: this.maxSeasonId - 1, start_index: 71, end_index: 100, count: 30 }
@@ -58,7 +64,9 @@ class MockSqlExecutor extends SqlExecutor {
         {
           mint_block: 50,
           owner_block: this.opening?.ownerBlock,
-          indexed_cards: this.opening?.indexedCards ?? 3,
+          indexed_cards:
+            this.opening?.indexedCards ??
+            Number(params?.last) - Number(params?.first) + 1,
           pending_mint_owner: this.opening?.pendingMintOwner ?? false
         }
       ] as T[];
@@ -166,6 +174,95 @@ describe('fetchSubscriptionEligibility (single key, unchanged behavior)', () => 
 });
 
 describe('season rollover eligibility', () => {
+  it('identifies the first scheduled January drop before the season index has an opening row', async () => {
+    const first = getMintNumberForMintDate(new Date('2027-01-01T00:00:00Z'));
+    setSqlExecutor(
+      new MockSqlExecutor(
+        17,
+        { '0xrollover': 10 },
+        {
+          count: 39,
+          start: first - 39,
+          previousSets: 8
+        }
+      )
+    );
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({
+      nextEligibility: 10,
+      rollover: {
+        firstTokenId: first,
+        nextCardPosition: 1,
+        previousSeasonEligibility: 10,
+        currentSeasonEligibility: null
+      }
+    });
+  });
+
+  it.each([
+    [1, 5, 10],
+    [1, 7, 10],
+    [2, 4, 10],
+    [3, 4, 4]
+  ])(
+    'forecasts %i indexed opening cards with %i complete sets',
+    async (count, sets, next) => {
+      const executor = new MockSqlExecutor(
+        18,
+        { '0xrollover': 99 },
+        {
+          count,
+          openingSets: sets,
+          ownerBlock: 50,
+          previousSets: 10
+        }
+      );
+      setSqlExecutor(executor);
+      await expect(
+        fetchSubscriptionEligibilityForecast('0xRollover')
+      ).resolves.toMatchObject({
+        nextEligibility: next,
+        rollover: {
+          nextCardPosition: count + 1,
+          previousSeasonEligibility: 10,
+          currentSeasonEligibility: sets
+        }
+      });
+      expect(executor.queries).toContainEqual(
+        expect.objectContaining({
+          params: expect.objectContaining({
+            first: 101,
+            last: 100 + count,
+            openingCount: count
+          })
+        })
+      );
+    }
+  );
+
+  it('keeps the previous complete projection when the second mint is still being indexed', async () => {
+    setSqlExecutor(
+      new MockSqlExecutor(
+        18,
+        {},
+        {
+          count: 2,
+          indexedCards: 1,
+          openingSets: 5,
+          ownerBlock: 50,
+          previousSets: 10
+        }
+      )
+    );
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({
+      nextEligibility: 10,
+      rollover: { nextCardPosition: 3, currentSeasonEligibility: 5 }
+    });
+  });
+
   it.each([
     [30, 11, 12],
     [1, 11, 12],

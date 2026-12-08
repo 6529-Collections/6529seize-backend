@@ -57,7 +57,11 @@ required.
 The first three cards of a season use the preceding season's complete set
 count. Card 4 onward uses complete sets of the current season's released cards.
 An account without a qualifying set has a minimum eligibility of one. The
-profile's eligibility and funding forecast use the next drop as their estimate.
+funding forecast uses the next drop as its estimate. During rollover, the
+profile shows previous-season eligibility for the opening three cards and a
+separate estimate for card 4 onward. The estimate uses complete sets of the
+opening cards whose mints and ownership are indexed so far. Until card 1 is
+indexed, there is no current-season estimate.
 Finalization applies eligibility and available balance to the saved request.
 A lower estimate or allocation leaves a manually saved quantity intact.
 
