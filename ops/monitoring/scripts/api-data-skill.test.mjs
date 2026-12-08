@@ -265,9 +265,11 @@ test('compare stops on a window without requests, and a ranking by requests give
       { encoding: 'utf8', env: fakeAws(t, extraEnv).env }
     );
   const ago = (minutes) => new Date(Date.now() - minutes * 60e3).toISOString();
-  for (const [name, empty] of [
-    ['before', `${ago(240)}/${ago(90)}`],
-    ['after', `${ago(70)}/${ago(-5)}`]
+  // --route adds a route to the ones the metric lists; it does not filter them.
+  const older = ['--route', 'GET /api/older/:id'];
+  for (const [name, empty, extra] of [
+    ['before', `${ago(240)}/${ago(90)}`, []],
+    ['after', `${ago(70)}/${ago(-5)}`, older]
   ]) {
     const compare = run(
       { FAKE_METRIC_EMPTY: empty },
@@ -275,13 +277,16 @@ test('compare stops on a window without requests, and a ranking by requests give
       '--before',
       '3h/2h',
       '--after',
-      '1h/now'
+      '1h/now',
+      ...extra
     );
     assert.equal(compare.status, 1, `${name}: ${compare.stderr}`);
     assert.equal(compare.stdout, '', name);
     assert.match(
       compare.stderr,
-      new RegExp(`No requests in the ${name} window \\(\\S+Z to \\S+Z\\)`)
+      new RegExp(
+        `No requests in the ${name} window \\(\\S+Z to \\S+Z\\), so there is nothing to compare\\.`
+      )
     );
   }
   assert.deepEqual(BUCKET_LABELS, FALLBACK_LABELS);
@@ -304,6 +309,22 @@ test('compare stops on a window without requests, and a ranking by requests give
     /# buckets, not endpoints: OPTIONS \(preflight\) 25\.0%, \(rate limited\) 25\.0%, \(unmatched\) 25\.0% of 20 requests\n/
   );
   assert.equal(JSON.parse(byRequests.stdout).length, 4);
+  // With an older route added, the buckets still rank among the endpoints.
+  const withOlder = run(
+    { FAKE_ROUTES: routes },
+    'rank',
+    '--since',
+    '1h',
+    '--sort',
+    'requests',
+    ...older
+  );
+  assert.equal(withOlder.status, 0, withOlder.stderr);
+  assert.match(
+    withOlder.stderr,
+    /# buckets, not endpoints: OPTIONS \(preflight\) 20\.0%, \(rate limited\) 20\.0%, \(unmatched\) 20\.0% of 25 requests\n/
+  );
+  assert.equal(JSON.parse(withOlder.stdout).length, 5);
   const byLatency = run({ FAKE_ROUTES: routes }, 'rank', '--since', '1h');
   assert.equal(byLatency.status, 0, byLatency.stderr);
   assert.doesNotMatch(byLatency.stderr, /buckets/);

@@ -575,10 +575,10 @@ function noteBuckets(totals) {
 }
 
 /** An empty window would print an empty table, which reads as "no change". */
-function requireRequests(name, window, totals, routeFilter) {
+function requireRequests(name, window, totals) {
   if (totals.size > 0) return;
   throw new Error(
-    `No requests in the ${name} window (${iso(window.start)} to ${iso(window.end)})${routeFilter ? ' for the given routes' : ''}, so there is nothing to compare. The metric starts with each environment's first request record (ops/skills/api-endpoint-monitoring/references/data.md, "Where it is").`
+    `No requests in the ${name} window (${iso(window.start)} to ${iso(window.end)}), so there is nothing to compare. The metric starts with each environment's first request record (ops/skills/api-endpoint-monitoring/references/data.md, "Where it is").`
   );
 }
 
@@ -598,7 +598,7 @@ function rankCommand(context, options, now) {
   const sortKey = options.sort ?? 'stat';
   const minutes = (window.end - window.start) / 60e3;
   const totals = windowTotals(context, routes, stat, window);
-  if (sortKey === 'requests' && !options.route?.length) noteBuckets(totals);
+  if (sortKey === 'requests') noteBuckets(totals);
   const rows = [...totals]
     .filter(([, total]) => total.requests >= floor)
     .map(([route, { requests, value }]) => ({
@@ -661,9 +661,8 @@ function compareCommand(context, options, now) {
   const floor = minRequests(options, 100);
   const first = windowTotals(context, routes, stat, before);
   const second = windowTotals(context, routes, stat, after);
-  const routeFilter = Boolean(options.route?.length);
-  requireRequests('before', before, first, routeFilter);
-  requireRequests('after', after, second, routeFilter);
+  requireRequests('before', before, first);
+  requireRequests('after', after, second);
   const rows = routes
     .filter((route) => first.has(route) && second.has(route))
     .map((route) => ({ route, a: first.get(route), b: second.get(route) }))

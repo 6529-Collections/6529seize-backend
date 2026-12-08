@@ -63,8 +63,8 @@ GET /api/identities/:identity_key	831	0.6	155.3	129.1
 GET /health	253	0.2	385.3	97.5
 ```
 
-With `--sort requests` and no `--route`, one more note line gives the share
-of the three buckets, which rank among the endpoints by traffic, for example
+With `--sort requests`, one more note line gives the share of the three
+buckets, which rank among the endpoints by traffic, for example
 `# buckets, not endpoints: OPTIONS (preflight) 22.0%, (rate limited) 2.2%, (unmatched) 0.6% of 128627 requests`
 (prod, 30 minutes on 2026-12-08).
 
