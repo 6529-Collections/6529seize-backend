@@ -775,9 +775,10 @@ describe('auth consistency', () => {
   });
 
   it('ignores operations that are not generated', () => {
-    const document = documentWith([{ path: '/x', auth: 'optional' }], [
-      { bearerAuth: [] }
-    ]);
+    const document = documentWith(
+      [{ path: '/x', auth: 'optional' }],
+      [{ bearerAuth: [] }]
+    );
     document.paths!['/x']!.get!['x-6529-router']!.enabled = false;
     expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
   });

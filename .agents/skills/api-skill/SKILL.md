@@ -60,8 +60,8 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 2. It is OK if the handler file does not exist yet. `6529 run generate` writes the configured handler import/name into generated code; TypeScript fails until the handler is implemented.
 3. Implement the handler at the exact `x-6529-router.handler.import` path and export the exact configured `name`.
 4. Import generated operation request/query/path/body/response types from `@/api/generated/routes/operations` and generated models from `@/api/generated/models/...`.
-5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/app.ts`.
-6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise use a manual route and call out why.
+5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/api-routes.ts`.
+6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise stop and ask: the route coverage test (`src/api-serverless/src/api-routes.test.ts`) fails on any new hand-wired route.
 
 `src/api-serverless/generate-openapi-routes.ts` is the source of truth for generated-route constraints. Before relying on a detailed constraint below, verify it against that generator if the route shape or middleware behavior is unusual. Generated routes currently support:
 
