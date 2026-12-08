@@ -805,7 +805,7 @@ The record is a CloudWatch Embedded Metric Format document with
 `_type: "6529.api.request.v1"`. CloudWatch turns it into the metric `Latency`
 (milliseconds, one-second resolution) in namespace `6529/Api`, with the
 dimensions `Environment` and `Route` only. Its fields carry everything the text
-line did:
+line did, and the caller's network data:
 
 | Field                                                | Value                                                                                                                           |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -819,11 +819,27 @@ line did:
 | `Level`                                              | `info`, or `warn` when slower than `SLOW_API_REQUEST_THRESHOLD` milliseconds (default one second).                              |
 | `SqlOps`, `SqlAcquireMs`, `SqlAcquireMaxMs`, `SqlMs` | The request's SQL totals, rounded as in the text line.                                                                          |
 | `RequestId`                                          | The Lambda request id, also returned as `X-Request-Id`.                                                                         |
+| `Ip`                                                 | The address API Gateway received the request from: `getIp` in `policies/policies.ts`, as the rate limiter reads it.             |
+| `UserAgent`, `Origin`                                | The `User-Agent` and `Origin` headers as sent.                                                                                  |
+| `Referer`                                            | The `Referer` header's origin and path, without query string or fragment; only for a URL with a host.                           |
+| `Country`                                            | The two-letter country that WAF sets in `x-amzn-waf-country` (`getWafCountry`); requests through API Gateway only.              |
 | `Timings`                                            | The request timer's step report; slow requests only.                                                                            |
 
-The record carries no wallet or other user identifier. `RequestId` is how a
-request is matched to a user-sent diagnostics bundle. Provider secrets are
-redacted from the text fields before the record is serialized.
+The record carries no wallet or other account identifier, but it does carry
+the caller's network data: `Ip`, `UserAgent`, `Origin`, `Referer` and
+`Country`. They are log fields only, never metric dimensions, and each is
+left out when the request has no value for it. `Ip` is API Gateway's source
+address (`requestContext.identity.sourceIp`), never `X-Forwarded-For`, so a
+client cannot choose it. It is the last hop API Gateway saw, such as a
+proxy, a VPN or the web server that renders a page. A client can
+send any `User-Agent`, `Origin` or `Referer`. `Country` is only as reliable
+as the WAF set-up in [`docs/country-check.md`](country-check.md), which
+overwrites the header on every request WAF allows. `RequestId` is how a
+request is matched to a user-sent diagnostics bundle. Control characters
+and line separators are removed from the caller fields. Provider secrets are
+redacted from the text fields before the record is serialized. The caller
+fields are then cut to 45 (`Ip`), 256 (`UserAgent`), 200 (`Origin`) and 300
+(`Referer`) characters.
 
 `Route` is `<METHOD> <template>` for a request that ended in a route registered
 with a string path on a router made by `asyncRouter()`: the registration's

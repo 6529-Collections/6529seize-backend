@@ -2,10 +2,14 @@ import * as fc from 'fast-check';
 import {
   API_REQUEST_METRICS_NAMESPACE,
   API_REQUEST_RECORD_TYPE,
+  ApiRequestCaller,
   ApiRequestObservation,
   apiRequestRecordLine,
   apiRouteLabel,
+  CALLER_FIELD_MAX_LENGTHS,
   recordApiRequest,
+  recordedCallerText,
+  refererOriginAndPath,
   writesApiRequestRecords
 } from '@/api/api-request-metrics';
 import { asyncRouter } from '@/api/async.router';
@@ -33,8 +37,33 @@ const CONTRACT_FIELDS = [
   'SqlAcquireMaxMs',
   'SqlMs',
   'RequestId',
+  'Ip',
+  'UserAgent',
+  'Origin',
+  'Referer',
+  'Country',
   'Timings'
 ];
+const CALLER_FIELDS = ['Ip', 'UserAgent', 'Origin', 'Referer', 'Country'];
+
+const EMF_DIRECTIVE = {
+  Timestamp: 1765100000000,
+  CloudWatchMetrics: [
+    {
+      Namespace: '6529/Api',
+      Dimensions: [['Environment', 'Route']],
+      Metrics: [{ Name: 'Latency', Unit: 'Milliseconds', StorageResolution: 1 }]
+    }
+  ]
+};
+
+const CALLER: ApiRequestCaller = {
+  ip: '192.0.2.10',
+  userAgent: 'ExampleAgent/1.0 (+https://example.com/agent)',
+  origin: 'https://6529.io',
+  referer: 'https://6529.io/waves/123?code=private-probe#token=private-probe',
+  country: 'EE'
+};
 
 function observation(
   overrides: Partial<ApiRequestObservation> = {}
@@ -165,7 +194,9 @@ describe('apiRequestRecordLine', () => {
       {},
       { slow: true },
       { authenticated: false },
-      { requestId: undefined }
+      { requestId: undefined },
+      { caller: CALLER },
+      { caller: {} }
     ]) {
       const fields = Object.keys(parsedRecord(overrides));
       expect(fields).not.toContain('message');
@@ -178,11 +209,14 @@ describe('apiRequestRecordLine', () => {
     }
   });
 
-  it('says whether the request was authenticated, never who sent it', () => {
+  it('says whether the request was authenticated, never which account sent it', () => {
     expect(parsedRecord().Authenticated).toBe('true');
     expect(parsedRecord({ authenticated: false }).Authenticated).toBe('false');
-    // Every contract field, and no wallet or other user identifier.
-    expect(Object.keys(parsedRecord({ slow: true }))).toEqual(CONTRACT_FIELDS);
+    // Every contract field: the caller's network data, and no wallet or
+    // other account identifier.
+    expect(Object.keys(parsedRecord({ slow: true, caller: CALLER }))).toEqual(
+      CONTRACT_FIELDS
+    );
   });
 
   it('marks a slow request as warn with its step timings', () => {
@@ -276,6 +310,201 @@ describe('apiRequestRecordLine', () => {
     });
     withEnv({ SENTRY_ENVIRONMENT: undefined, AWS_REGION: 'us-east-1' }, () => {
       expect(parsedRecord().Environment).toBe('prod');
+    });
+  });
+});
+
+describe('caller fields', () => {
+  const PROVIDER_KEY = 'probe-alchemy-key-0123456789';
+  const anyText = () =>
+    fc.oneof(fc.string({ unit: 'binary' }), fc.string({ maxLength: 600 }));
+  const callers = fc.record(
+    {
+      ip: anyText(),
+      userAgent: anyText(),
+      origin: anyText(),
+      referer: fc.oneof(
+        fc.webUrl({ withQueryParameters: true, withFragments: true }),
+        anyText()
+      ),
+      country: fc.oneof(fc.constantFrom('EE', 'US', 'ee', 'EST'), anyText())
+    },
+    { requiredKeys: [] }
+  );
+
+  it('writes the caller network data beside the request fields', () => {
+    const line = apiRequestRecordLine(
+      observation({ caller: CALLER }),
+      1765100000000
+    );
+    expect(JSON.parse(line)).toEqual(
+      expect.objectContaining({
+        Ip: '192.0.2.10',
+        UserAgent: 'ExampleAgent/1.0 (+https://example.com/agent)',
+        Origin: 'https://6529.io',
+        Referer: 'https://6529.io/waves/123',
+        Country: 'EE'
+      })
+    );
+    expect(line).not.toContain('private-probe');
+  });
+
+  it('keeps the metric dimensions to Environment and Route, whatever the caller sends', () => {
+    fc.assert(
+      fc.property(callers, (caller) => {
+        expect(parsedRecord({ caller })._aws).toEqual(EMF_DIRECTIVE);
+      })
+    );
+    // A caller field as a dimension would make one metric series per caller.
+    const directive = JSON.stringify(parsedRecord({ caller: CALLER })._aws);
+    for (const field of CALLER_FIELDS) {
+      expect(directive).not.toContain(field);
+    }
+  });
+
+  it('leaves out a caller field that has no value', () => {
+    for (const record of [
+      parsedRecord(),
+      parsedRecord({ caller: {} }),
+      parsedRecord({
+        caller: {
+          ip: '',
+          userAgent: ' \t ',
+          origin: '\u0000\r\n\u2028\u2029\u0085',
+          referer: '/waves/123?code=private-probe',
+          country: ''
+        }
+      })
+    ]) {
+      for (const field of CALLER_FIELDS) {
+        expect(record).not.toHaveProperty(field);
+      }
+    }
+  });
+
+  it.each([
+    ['https://6529.io/waves/123?code=abc#token', 'https://6529.io/waves/123'],
+    ['https://6529.io', 'https://6529.io/'],
+    ['https://user:secret@6529.io:8443/a/b/', 'https://6529.io:8443/a/b/'],
+    ['HTTPS://6529.IO/Waves', 'https://6529.io/Waves'],
+    ['capacitor://localhost/waves?x=1', 'capacitor://localhost/waves'],
+    [' https://6529.io/a b?c=d ', 'https://6529.io/a%20b']
+  ])('reduces the Referer %p to %p', (referer, recorded) => {
+    expect(refererOriginAndPath(referer)).toBe(recorded);
+    expect(parsedRecord({ caller: { referer } }).Referer).toBe(recorded);
+  });
+
+  it.each([
+    undefined,
+    '',
+    '/waves/123?code=abc',
+    'about:blank',
+    'data:text/html,<p>private-probe</p>',
+    'file:///Users/someone/page.html',
+    'blob:https://6529.io/0f0f0f0f',
+    'javascript:alert(1)',
+    'https://',
+    'not a url'
+  ])('leaves out the Referer %p, which has no host', (referer) => {
+    expect(refererOriginAndPath(referer)).toBeUndefined();
+    expect(parsedRecord({ caller: { referer } })).not.toHaveProperty('Referer');
+  });
+
+  it('keeps a country only as two capital letters', () => {
+    expect(parsedRecord({ caller: { country: 'EE' } }).Country).toBe('EE');
+    for (const country of ['ee', 'EST', 'E1', ' EE', 'E\u0000E', '']) {
+      expect(parsedRecord({ caller: { country } })).not.toHaveProperty(
+        'Country'
+      );
+    }
+  });
+
+  it('removes control characters and line separators, then trims', () => {
+    const record = parsedRecord({
+      caller: {
+        userAgent: ' Agent\u0000/1.0\r\nX-Injected: yes\u2028\u0085\u007f ',
+        origin: 'https://6529.io\n',
+        referer: 'https://6529.io/a\tb\u2029?c=d'
+      }
+    });
+    expect(record.UserAgent).toBe('Agent/1.0X-Injected: yes');
+    expect(record.Origin).toBe('https://6529.io');
+    expect(record.Referer).toBe('https://6529.io/ab%E2%80%A9');
+  });
+
+  it('caps each field, never inside a surrogate pair', () => {
+    expect(CALLER_FIELD_MAX_LENGTHS).toEqual({
+      Ip: 45,
+      UserAgent: 256,
+      Origin: 200,
+      Referer: 300
+    });
+    const record = parsedRecord({
+      caller: {
+        userAgent: `${'a'.repeat(255)}\u{1F600}tail`,
+        origin: `https://${'o'.repeat(500)}.example`,
+        referer: `https://6529.io/${'r'.repeat(500)}`
+      }
+    });
+    expect(record.UserAgent).toBe('a'.repeat(255));
+    expect(record.Origin).toBe(`https://${'o'.repeat(192)}`);
+    expect(record.Referer).toBe(`https://6529.io/${'r'.repeat(284)}`);
+    expect(recordedCallerText('1'.repeat(60), 45)).toBe('1'.repeat(45));
+  });
+
+  it('stays one valid JSON line with clean, capped caller fields, whatever the caller sends', () => {
+    fc.assert(
+      fc.property(callers, (caller) => {
+        const line = apiRequestRecordLine(observation({ caller }), 1);
+        expect(line).not.toMatch(/[\n\r\u2028\u2029]/);
+        const record = JSON.parse(line);
+        for (const [field, maxLength] of Object.entries({
+          ...CALLER_FIELD_MAX_LENGTHS,
+          Country: 2
+        })) {
+          const value = record[field];
+          if (value === undefined) continue;
+          expect(typeof value).toBe('string');
+          expect(value.length).toBeGreaterThan(0);
+          expect(value.length).toBeLessThanOrEqual(maxLength);
+          expect(value).toBe(value.trim());
+          for (let index = 0; index < value.length; index++) {
+            const code = value.charCodeAt(index);
+            expect(
+              code < 0x20 ||
+                (code >= 0x7f && code <= 0x9f) ||
+                code === 0x2028 ||
+                code === 0x2029
+            ).toBe(false);
+          }
+        }
+        if (record.Referer !== undefined) {
+          expect(record.Referer).not.toMatch(/[?#]/);
+        }
+      })
+    );
+  });
+
+  it('redacts provider secrets before the cut, also when a control character splits one', () => {
+    withEnv({ ALCHEMY_API_KEY: PROVIDER_KEY }, () => {
+      const line = apiRequestRecordLine(
+        observation({
+          caller: {
+            userAgent: `${'x'.repeat(250)}${PROVIDER_KEY}`,
+            origin: `probe-alchemy\u0000-key-0123456789`,
+            referer: `https://eth-mainnet.g.alchemy.com/v2/${PROVIDER_KEY}/page?apikey=${PROVIDER_KEY}`
+          }
+        })
+      );
+      const record = JSON.parse(line);
+      expect(line).not.toContain('probe-al');
+      expect(record.UserAgent).toBe(
+        `${'x'.repeat(250)}[redacted]`.slice(0, 256)
+      );
+      expect(record.Origin).toBe('[redacted]');
+      expect(record.Referer).toBe(
+        'https://eth-mainnet.g.alchemy.com/v2/[redacted]/page'
+      );
     });
   });
 });
