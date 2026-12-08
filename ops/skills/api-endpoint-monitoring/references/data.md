@@ -62,9 +62,10 @@ the code can produce; labels on another branch or an older deploy can differ.
 - `6529/Api` `Latency`, unit milliseconds, published at 1-second (high)
   resolution from the records, dimensions `Environment` and `Route` only.
   There is no per-environment total: sum the routes or use Logs Insights.
-- `SampleCount` is the number of requests. Any percentile (`p50`, `p99.9`),
-  trimmed mean (`TM(10%:90%)`), and percentile rank (`PR(:500)` = percentage
-  of requests at or under 500 ms) works at any period.
+- `SampleCount` is the number of requests, at times slightly too high
+  (below). Any percentile (`p50`, `p99.9`), trimmed mean (`TM(10%:90%)`),
+  and percentile rank (`PR(:500)` = percentage of requests at or under 500
+  ms) works at any period.
 - Retention: 1-second data for 3 hours, 1-minute for 15 days, 5-minute for 63
   days, hourly for 15 months (455 days). A query's period must be a multiple
   of the oldest data it reads; the helper aligns windows to that.
@@ -80,13 +81,22 @@ the code can produce; labels on another branch or an older deploy can differ.
   203 ms), and more with few requests (15 requests: p95 374.9 against 395
   ms). Compare like with like: never a metric figure against a records
   figure.
-- Exact request counts come from the metric's `SampleCount`. Logs Insights
-  results for the last few minutes can be incomplete and can differ between
-  runs: on staging, one closed 4-minute window gave 170, 183, 175 and 175
-  records in four runs while the metric said 183. Ten minutes or more after
-  a window ends, both counted the same requests (3,179 for 14:00 to 14:10 on
-  2026-12-07). `AWS/Lambda` `Invocations` of `seizeAPI` is not the request
-  count: 3,185 for those 3,179 requests, and after a burst it trailed the
+- Exact request counts come from the records, once the window ended more
+  than about five minutes ago. Logs Insights results for the last few
+  minutes can be incomplete and can differ between runs: on staging, one
+  closed 4-minute window gave 170, 183, 175 and 175 records in four runs
+  while the metric said 183.
+- The metric's `SampleCount` is there at once and is normally the record
+  count (3,179 for both, 14:00 to 14:10 on 2026-12-07), but it can run
+  slightly high, because CloudWatch can count a short batch of records
+  twice. On staging from 2026-12-07 13:38 to 2026-12-08 07:03 UTC, the
+  records and API Gateway's `Count` both gave 79,216 requests and the metric
+  87 more (0.1%), all in four minutes; at 18:27 it counted 1,024 against 968
+  records (6%). The extra samples repeat the latencies of records that are
+  in the log once, so percentiles barely move. Use the record count when the
+  exact number matters, for example when comparing with API Gateway.
+- `AWS/Lambda` `Invocations` of `seizeAPI` is not the request count: 3,185
+  for the 3,179 requests of 14:00 to 14:10, and after a burst it trailed the
   records by up to a minute.
 
 ## Alarms

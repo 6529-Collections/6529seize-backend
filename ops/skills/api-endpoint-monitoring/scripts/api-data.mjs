@@ -34,6 +34,9 @@ const METRIC = 'Latency';
 const REPOSITORY = '6529-Collections/6529seize-backend';
 const ROWS_CAP = 10000;
 const SEARCH_CAP = 500;
+// CloudWatch can count a short batch of request records twice in the metric.
+const REQUESTS_NOTE =
+  "requests are the metric's sample count, which can run slightly high; count records with logs for an exact number";
 const READ_ONLY = new Set([
   'aws sts get-caller-identity',
   'aws cloudformation describe-stacks',
@@ -533,6 +536,7 @@ function rankCommand(context, options, now) {
   note(
     `window ${iso(window.start)} to ${iso(window.end)}; ${routes.length} routes with data in the last two weeks`
   );
+  note(REQUESTS_NOTE);
   const floor = minRequests(options, 1);
   const sortKey = options.sort ?? 'stat';
   const minutes = (window.end - window.start) / 60e3;
@@ -564,6 +568,7 @@ function seriesCommand(context, options, now) {
   note(
     `${route}: ${iso(window.start)} to ${iso(window.end)}, ${period} s periods`
   );
+  note(REQUESTS_NOTE);
   const byStat = metricValues(
     context,
     [route],
@@ -593,6 +598,7 @@ function compareCommand(context, options, now) {
   note(
     `before ${iso(before.start)} to ${iso(before.end)}; after ${iso(after.start)} to ${iso(after.end)}; ${stat}`
   );
+  note(REQUESTS_NOTE);
   const floor = minRequests(options, 100);
   const first = windowTotals(context, routes, stat, before);
   const second = windowTotals(context, routes, stat, after);
