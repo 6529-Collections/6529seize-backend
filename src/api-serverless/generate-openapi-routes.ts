@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
+import { generateOpenApiValidationFiles } from './generate-openapi-validators';
 
 type HttpMethod =
   | 'get'
@@ -72,6 +73,7 @@ type OpenApiOperation = {
 export type OpenApiDocument = {
   paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
   security?: SecurityRequirement[];
+  components?: { schemas?: Record<string, unknown> };
 };
 
 export type GeneratedOpenApiRouteFile = {
@@ -99,6 +101,8 @@ type GeneratedOperation = {
   typeImportGroup?: string;
   pathParams: OpenApiParameter[];
   queryParams: OpenApiParameter[];
+  openApiPath: string;
+  operation: OpenApiOperation;
 };
 
 type JsonResponseType = {
@@ -332,7 +336,9 @@ function toGeneratedOperation({
     responseTypeName: `${typePrefix}Response`,
     typeImportGroup: config.typeImportGroup,
     pathParams: parameters.filter((param) => param.in === 'path'),
-    queryParams: parameters.filter((param) => param.in === 'query')
+    queryParams: parameters.filter((param) => param.in === 'query'),
+    openApiPath,
+    operation
   };
 }
 
@@ -639,6 +645,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
       ? "import { cacheRequest } from '@/api/request-cache';"
       : '',
     importsTime ? "import { Time } from '@/time';" : '',
+    renderValidationImport(operations),
     "import { Response } from 'express';",
     ...groupedTypeImportLines,
     ...handlerImports,
@@ -673,18 +680,35 @@ function renderHandlerImports(operations: GeneratedOperation[]): string[] {
     });
 }
 
+function renderValidationImport(operations: GeneratedOperation[]): string {
+  if (!operations.length) {
+    return '';
+  }
+  const names = ['openApiOperation'];
+  if (operations.some((operation) => operation.responseMode === 'json')) {
+    names.push('runOpenApiOperation');
+  }
+  if (operations.some((operation) => operation.responseMode === 'raw')) {
+    names.push('runOpenApiRawOperation');
+  }
+  return `import { ${names.join(
+    ', '
+  )} } from '@/api/openapi-validation/openapi-route-validation';`;
+}
+
 function renderRouteBlock(operation: GeneratedOperation): string {
+  // The contract-check middleware comes first, before auth and cache, so a
+  // 401 from auth is still checked against the documented status codes.
   const middleware = [
+    `openApiOperation('${operation.operationId}')`,
     renderAuthMiddleware(operation),
     renderCacheMiddleware(operation.cache)
   ].filter((value): value is string => !!value);
-  const middlewareLines = middleware.length
-    ? `\n  ${middleware.join(',\n  ')},`
-    : '';
+  const middlewareLines = `\n  ${middleware.join(',\n  ')},`;
   if (operation.responseMode === 'raw') {
-    return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await ${operation.handlerName}(req, res);\n  }\n);`;
+    return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await runOpenApiRawOperation(req, res, () =>\n      ${operation.handlerName}(req, res)\n    );\n  }\n);`;
   }
-  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    res.send(await ${operation.handlerName}(req));\n  }\n);`;
+  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req));\n  }\n);`;
 }
 
 function renderAuthMiddleware(
@@ -763,7 +787,10 @@ export function generateOpenApiRoutes({
 } = {}): void {
   const fileContents = fs.readFileSync(inputPath, 'utf8');
   const document = yaml.load(fileContents) as OpenApiDocument;
-  const files = generateOpenApiRouteFiles(document);
+  const files = [
+    ...generateOpenApiRouteFiles(document),
+    ...generateOpenApiValidationFiles(document, getOptedInOperations(document))
+  ];
 
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(outputDir, { recursive: true });
