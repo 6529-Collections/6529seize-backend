@@ -2778,6 +2778,33 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     }
   });
 
+  it('keeps the join pending when the second read of the head is older than the first, which showed a change the second misses', async () => {
+    const { service, gateway, first, tick } = await heldForASentJoin();
+    tick(10_000);
+    // Since, the sent join is final at height 55, waiting as a change.
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return { txId, status: 'final', height: 55, block: '0xb' };
+    });
+    gateway.getTx.mockClear();
+    // The first read, at height 50, shows the change the anchor started
+    // before. Once the chain is asked about the sent join, every read comes
+    // from a node further behind, at height 45, from before that change.
+    const older = controlOf([ANCHOR, CO_1, CO_2], { readHeight: 45 });
+    gateway.getIdentityControl.mockClear();
+    gateway.getIdentityControl.mockImplementation(async () =>
+      gateway.getTx.mock.calls.length ? older : readAt(50)
+    );
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('PENDING');
+    expect(retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    // The first read, the outcome the final join records, the second read.
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(3);
+  });
+
   it("checks again after asking about a sent join with one more read of the control, and the signers' own rules as first read", async () => {
     const { service, gateway, db, tick } = setup();
     gateway.submit.mockImplementation(async (request: unknown) => ({

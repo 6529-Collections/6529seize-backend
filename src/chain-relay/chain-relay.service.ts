@@ -798,6 +798,7 @@ function blockHeightOf(tx: { height?: unknown } | null): number | null {
  * Whether a read of the identity's control shows what a settled sent join
  * did (settledFloor): always when nothing landed, else once the read's
  * height reaches its block's. A read without a height shows no block.
+ * Also whether a read is no older than an earlier read at that height.
  */
 function readShows(control: ChainIdentityControl, floor: number): boolean {
   if (floor === 0) return true;
@@ -2152,7 +2153,9 @@ export class ChainRelayService {
    * keep the join pending, each of them still open is asked of the chain
    * first, as a read of it does (settle, bounded). Then the check runs once
    * more, on a second read of the head, where a change one of them left
-   * waiting shows, with every floor known by then. That second pass takes
+   * waiting shows, with every floor known by then. A second read older
+   * than the first, from a node further behind, could miss a change the
+   * first read showed: then the join stays pending. That second pass takes
    * the signers' own rules as the first pass read them: they don't depend
    * on the sent joins.
    */
@@ -2169,6 +2172,7 @@ export class ChainRelayService {
       const floors = await this.settledSent(error.counted);
       if (!floors.size) throw error;
       const again = await this.controlOf(held.join.principal);
+      if (!readShows(again, control.readHeight ?? 0)) throw error;
       const known = new Map([...Array.from(listed), ...Array.from(floors)]);
       await this.checkOnControl(
         again,
