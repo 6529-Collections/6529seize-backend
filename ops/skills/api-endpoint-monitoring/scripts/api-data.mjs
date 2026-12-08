@@ -638,8 +638,9 @@ async function callersCommand(context, options, now) {
     top,
     period
   });
+  const grouping = by === 'time' ? `${period} s bins` : key;
   note(
-    `window ${iso(window.start)} to ${iso(window.end)}; requests by ${by === 'time' ? `${period} s bins` : key}`
+    `window ${iso(window.start)} to ${iso(window.end)}; requests by ${grouping}`
   );
   const result = await logs(context, window, query);
   const total = Number(result.statistics?.recordsMatched ?? 0);
