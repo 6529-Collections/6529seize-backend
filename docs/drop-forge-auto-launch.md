@@ -157,10 +157,11 @@ per transaction, at most 20,000 phase-recipient entries per plan):
   Receipt reconciliation continues after the automatic execution window closes.
   The supply comparison must include the last verified manual Research
   transaction. While indexing or finality catches up, the action reports
-  that it is waiting for finalized supply. If verification keeps failing,
-  retry after 1, 5, and then 15 minutes, with up to five retries. Notify Ops
-  when verification still fails after the last retry, or when a verified
-  comparison shows a shortfall after the execution window closes.
+  that it is waiting for finalized supply. Research waits for earlier
+  airdrops to settle before checking supply. If verification fails, retry
+  after 1, 5, and then 15 minutes. If verification still fails on the fifth
+  retry, alert Ops once and continue checking every 15 minutes. A verified
+  shortfall after the execution window closes requires manual delivery.
   Completion mirrors `RESEARCH_AIRDROP` into Launch and posts wave activity with
   transaction links; failures use the existing `@dropforgeops` alert path.
   Optional Pay Artist is a separate action in the same post-mint group; an ordinary Research failure does not cancel its eligibility.
@@ -374,6 +375,9 @@ Subsequent phase groups contain their claim update and subscriber batches; Publi
 and Research retain the existing schedule. Group identity is returned with each
 action, along with attempt count, readiness error, retry eligibility and observed
 completion. Each group may span worker invocations while transactions confirm.
+The Launch API's `retry_at` is the scheduled time for outstanding work. The
+time can pass while the worker is picking up the retry. The UI shows
+`Next attempt` only for times in the future.
 
 New plans use the same subscription rank as manual Launch. Entries for the
 same wallet are combined at its earliest rank. The worker fills each ranked

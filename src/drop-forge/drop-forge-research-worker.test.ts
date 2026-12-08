@@ -452,7 +452,7 @@ it('waits for the Research due time after an early manual receipt', async () => 
   expect(research.state).toBe('CONFIRMED');
 });
 
-it('backs off transient Research verification failures and alerts Ops once after the retry budget', async () => {
+it('alerts once during a verification outage and later settles the same Research receipt', async () => {
   const { worker, research, record, chain, acknowledge, advance, signer } =
     expiredManualResearch(305);
   record.state = 'PAUSED';
@@ -470,8 +470,8 @@ it('backs off transient Research verification failures and alerts Ops once after
     advance(delay);
   }
   await worker.tick();
-  expect(research.research_review_block).toBe(100);
-  expect(research.research_recheck).toBeUndefined();
+  expect(research.research_review_block).toBeUndefined();
+  expect(research.research_recheck?.failures).toBe(6);
   expect(record.data.events).toEqual([
     expect.objectContaining({
       error: true,
@@ -479,9 +479,35 @@ it('backs off transient Research verification failures and alerts Ops once after
     })
   ]);
   acknowledge();
+  advance(900);
   await worker.tick();
-  expect(chain.completed).toHaveBeenCalledTimes(6);
+  expect(record.data.events).toHaveLength(1);
+  expect(research.research_recheck?.failures).toBe(6);
+
+  advance(900);
+  chain.completed.mockResolvedValueOnce({ total: 305 });
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+  expect(research.research_recheck).toBeUndefined();
+  expect(chain.completed).toHaveBeenCalledTimes(8);
   expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('waits for other airdrops without spending the Research verification retry budget', async () => {
+  const { worker, research, record, chain } = expiredManualResearch(305);
+  record.state = 'PAUSED';
+  const prerequisite = record.data.actions.find(
+    (action) => action.kind === 'AIRDROP' && !isResearchAirdrop(action)
+  )!;
+  prerequisite.state = 'PENDING';
+  await worker.tick();
+  expect(chain.completed).not.toHaveBeenCalled();
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+
+  prerequisite.state = 'CONFIRMED';
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
 });
 
 it('rechecks a paused launch at the cutoff after initially verifying a shortfall', async () => {

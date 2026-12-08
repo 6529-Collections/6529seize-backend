@@ -3,7 +3,8 @@ import {
   LaunchAction,
   LaunchData,
   LaunchRecord,
-  LaunchSafetyError
+  LaunchSafetyError,
+  isLaunchActionSettled
 } from '@/drop-forge/drop-forge.types';
 
 export const RESEARCH_AIRDROP_ADDRESS = getAddress(
@@ -13,6 +14,15 @@ export const RESEARCH_TARGET_TOTAL = 310;
 export const RESEARCH_DELAY_SECONDS = 60 * 60;
 export const isResearchAirdrop = (action: LaunchAction): boolean =>
   action.kind === 'AIRDROP' && action.id === 'research-airdrop';
+
+export function hasOutstandingResearchPrerequisites(data: LaunchData): boolean {
+  return data.actions.some(
+    (action) =>
+      action.kind === 'AIRDROP' &&
+      !isResearchAirdrop(action) &&
+      !isLaunchActionSettled(action)
+  );
+}
 
 export function manualResearchReceiptBlock(
   data: LaunchData,
@@ -56,7 +66,15 @@ function outstandingManualResearchBlock(
 export function manualResearchCheck(
   record: LaunchRecord,
   submissionCutoff: number
-): { action: LaunchAction; block: number; at: number } | undefined {
+):
+  | {
+      action: LaunchAction;
+      block: number;
+      at: number;
+      waitingForAirdrops: boolean;
+      waitingForSupply: boolean;
+    }
+  | undefined {
   if (
     !['ARMED', 'RUNNING', 'PAUSED', 'BLOCKED'].includes(record.state) ||
     record.data.manual_lease ||
@@ -70,14 +88,19 @@ export function manualResearchCheck(
   const block = outstandingManualResearchBlock(record.data, action);
   if (!block) return undefined;
   const retry = action.research_recheck;
+  const waitingForSupply = awaitsManualResearchSupply(record.data, action);
   const at = Math.max(
     action.due,
     retry?.block === block ? retry.retry_at : 0,
-    awaitsManualResearchSupply(record.data, action)
-      ? 0
-      : action.deadline - submissionCutoff
+    waitingForSupply ? 0 : action.deadline - submissionCutoff
   );
-  return { action, block, at };
+  return {
+    action,
+    block,
+    at,
+    waitingForAirdrops: hasOutstandingResearchPrerequisites(record.data),
+    waitingForSupply
+  };
 }
 
 export function researchAirdropAmount(total: number, edition: number): number {

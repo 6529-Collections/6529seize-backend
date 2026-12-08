@@ -58,6 +58,8 @@ import {
 } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
 
+const MANUAL_RESEARCH_RETRY_DELAYS = [60, 300, 900, 900, 900];
+
 type Work = { record: LaunchRecord; action: LaunchAction };
 type PendingSigner = { launch_id: string | null; action_id: string | null };
 const runnable = (record: LaunchRecord) =>
@@ -597,7 +599,7 @@ export class DropForgeWorker {
     record: LaunchRecord
   ): Promise<void> {
     const check = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
-    if (!check) return;
+    if (!check || check.waitingForAirdrops) return;
     const started = await this.chain.now();
     if (check.at > started) return;
     const { action, block } = check;
@@ -612,7 +614,10 @@ export class DropForgeWorker {
       this.deferManualResearchCheck(record, action, block, started, error);
       return;
     }
+    const recheck = action.research_recheck;
     delete action.research_recheck;
+    if (recheck && recheck.failures > MANUAL_RESEARCH_RETRY_DELAYS.length)
+      delete action.attempt_error;
     const now = await this.chain.now();
     const total = action.supply_evidence?.rpc_total;
     if (total === undefined || awaitsManualResearchSupply(record.data, action))
@@ -636,19 +641,20 @@ export class DropForgeWorker {
     error: LaunchSafetyError
   ): void {
     const previous = action.research_recheck;
-    const failures = previous?.block === block ? previous.failures + 1 : 1;
-    const delays = [60, 300, 900, 900, 900];
-    const delay = delays[failures - 1];
-    if (delay === undefined) {
-      this.flagManualResearchReview(
+    const previousFailures = previous?.block === block ? previous.failures : 0;
+    const delays = MANUAL_RESEARCH_RETRY_DELAYS;
+    const failures = Math.min(previousFailures + 1, delays.length + 1);
+    if (failures > delays.length && previousFailures === delays.length)
+      reportActionFailure(
         record,
         action,
-        block,
         now,
-        `Unable to verify finalized supply after the manual Research airdrop: ${error.message}`
+        `Unable to verify finalized supply after the manual Research airdrop: ${error.message}`,
+        undefined,
+        undefined,
+        { walletRetry: null }
       );
-      return;
-    }
+    const delay = delays[Math.min(failures, delays.length) - 1];
     action.research_recheck = { block, failures, retry_at: now + delay };
   }
 

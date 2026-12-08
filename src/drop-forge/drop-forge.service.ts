@@ -183,6 +183,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
             ? record.data.wallet_blocks?.[group]
             : undefined;
         const proposedRetry = walletBlock ? walletBlock.retry_at : retry_at;
+        // A due retry can still be outstanding until the worker handles it.
         const outstandingRetry =
           ['PENDING', 'SIGNED'].includes(state) &&
           !disabled_reason &&

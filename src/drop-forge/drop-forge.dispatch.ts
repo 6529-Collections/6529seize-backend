@@ -185,7 +185,13 @@ export async function continueLaunch(
   const research = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
   const actions = record.data.actions.flatMap((action) => {
     if (['SIGNED', 'RESERVED'].includes(action.state)) return [action];
-    if (action === research?.action) return [];
+    if (
+      action === research?.action &&
+      (research.waitingForSupply ||
+        research.waitingForAirdrops ||
+        now >= action.deadline - SUBMISSION_CUTOFF_SECONDS)
+    )
+      return [];
     if (settings && disabledActionReason(settings, action)) return [];
     const block = record.data.wallet_blocks?.[launchGroup(action)];
     if (!block || isLaunchActionSettled(action)) return [action];
@@ -210,11 +216,15 @@ export async function continueLaunch(
     now,
     scheduled && canContinue && actions.length > 0 && !reviewProofPending
   );
+  let researchDelay = Infinity;
+  if (research) {
+    const nextCheck = research.at - now;
+    researchDelay = nextCheck > 0 ? Math.min(900, nextCheck) : 60;
+    if (research.waitingForAirdrops) researchDelay = 900;
+  }
   const delay = Math.min(
     pendingReceiptDelay(record, now) ?? Infinity,
-    research
-      ? Math.min(900, research.at > now ? research.at - now : 60)
-      : Infinity,
+    researchDelay,
     actionDue ||
       actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
       ? continuationDelay(actions, now)

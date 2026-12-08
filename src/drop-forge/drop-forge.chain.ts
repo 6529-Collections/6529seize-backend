@@ -36,6 +36,7 @@ import {
 } from '@/drop-forge/drop-forge.payment';
 import {
   assertResearchTiming,
+  hasOutstandingResearchPrerequisites,
   isResearchAirdrop,
   manualResearchReceiptBlock,
   researchAirdropAmount,
@@ -926,14 +927,7 @@ export class EthereumLaunchChain implements LaunchChain {
     action: LaunchAction
   ): Promise<{ total: number } | null> {
     assertResearchTiming(data, action, await this.now());
-    if (
-      data.actions.some(
-        (it) =>
-          it.kind === 'AIRDROP' &&
-          !isResearchAirdrop(it) &&
-          !isLaunchActionSettled(it)
-      )
-    )
+    if (hasOutstandingResearchPrerequisites(data))
       throw new LaunchSafetyError(
         'Reconcile outstanding subscriber, artist and team deliveries before Research top-up'
       );
