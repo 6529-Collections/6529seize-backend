@@ -7377,12 +7377,14 @@ describe('IdentityChainMirror duplicate profile rows', () => {
       const { mirror, db, gateway, bob, profileId } =
         await strayRowWorldWithDoc();
       gateway.getProfileDoc.mockRejectedValue(new Error('timeout'));
+      const apply = jest.spyOn(db, 'applyIdentityPlan');
       const report = await mirror.run({ budgetMs: 60_000 });
       expect(report.failed).toEqual([]);
       expect(report.parked).toHaveLength(1);
       expect(report.docProblems).toEqual([expect.stringContaining('timeout')]);
       // The duplicate check throws before anything is written, so the
       // failed read doesn't keep Bob on the retry list: he is parked only.
+      expect(apply).not.toHaveBeenCalled();
       expect(db.profiles.get(profileId)?.handle).toBe('bob');
       expect(db.state?.retry).toEqual({
         ...NOTHING_TO_RETRY,

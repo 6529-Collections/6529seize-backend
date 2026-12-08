@@ -1788,12 +1788,21 @@ export class IdentityChainMirror {
 
   /**
    * Runs one key's work. A failure is logged and reported, not thrown, and
-   * the key is kept to try again; a success takes it off, but for the kinds
-   * the work says are left (written in part), and an identity written whole
-   * leaves the parked list. A parked identity written in part (its rows
-   * written, its profile document's read failed) stays parked and is kept to
-   * try again until a run writes it whole. A pinned read the gateway refuses
-   * (height gone, another chain) is thrown: the whole page is read again.
+   * the key is kept to try again (an identity whose profile id has more than
+   * one profiles row is parked instead: see failedKinds); a success takes it
+   * off, but for the kinds the work says are left (written in part).
+   *
+   * A success that leaves no identity work takes the identity off the parked
+   * list: one written whole, and one with nothing to write (it reads as no
+   * identity, is inactive with no survivor to write, or has too many wallets
+   * for a key). A parked identity written in part (its rows written, the
+   * read of its own or its survivor's profile document failed) stays parked
+   * and is kept to try again until a try writes it whole; if its profile id
+   * has more than one profiles row again before that, the try parks it again
+   * and takes it off the retry list.
+   *
+   * A pinned read the gateway refuses (height gone, another chain) is thrown:
+   * the whole page is read again.
    */
   private async isolated(
     kinds: RetryKind[],
