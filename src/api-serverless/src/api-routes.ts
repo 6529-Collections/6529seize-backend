@@ -25,7 +25,6 @@ import nextgenRoutes from './nextgen/nextgen.routes';
 import nftOwnersRoutes from './nft-owners/api.nft-owners.routes';
 import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
-import ownersBalancesRoutes from './owners-balances/api.owners-balances.routes';
 import policiesRoutes from './policies/policies.routes';
 import profileActivityLogsRoutes from './profiles/profile-activity-logs.routes';
 import profilesRoutes from './profiles/profiles.routes';
@@ -588,7 +587,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/collected-stats`, collectedStatsRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
   apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
-  apiRouter.use(`/owners-balances`, ownersBalancesRoutes);
   apiRouter.use(`/ratings`, ratingsRoutes);
   apiRouter.use(`/bulk-rep`, bulkRepRoutes);
   apiRouter.use(`/proxies`, proxiesRoutes);
