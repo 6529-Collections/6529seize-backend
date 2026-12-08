@@ -130,6 +130,15 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /community-members/top.parameters.query:page_size.schema.maximum',
     2000
   ],
+  // The uploads date filter has always taken YYYYMMDD; a date-time is a 400.
+  [
+    'GET /uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
+  [
+    'GET /consolidated_uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],

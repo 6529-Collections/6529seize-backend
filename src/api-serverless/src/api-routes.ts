@@ -50,20 +50,11 @@ import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 import nftLinksRoutes from './nft-links/nft-links.routes';
 
-import { Request, Response, Router } from 'express';
-import * as Joi from 'joi';
+import { Response, Router } from 'express';
 import { optionalQueryString } from '@/api/query-values';
 import { NFT } from '@/entities/INFT';
-import { TDHBlock } from '@/entities/ITDH';
-import { Upload } from '@/entities/IUpload';
-import {
-  DEFAULT_PAGE_SIZE,
-  DISTRIBUTION_PAGE_SIZE,
-  NFTS_PAGE_SIZE,
-  SORT_DIRECTIONS
-} from './api-constants';
-import { seizeSettings } from '@/api/seize-settings';
-import { MEMES_EXTENDED_SORT, TRANSACTION_FILTERS } from './api-filters';
+import { NFTS_PAGE_SIZE, SORT_DIRECTIONS } from './api-constants';
+import { MEMES_EXTENDED_SORT } from './api-filters';
 import {
   getPage,
   getPageSize,
@@ -72,19 +63,11 @@ import {
 } from './api-helpers';
 import { ApiResponse } from './api-response';
 import { ApiArtistNameItem } from './generated/models/ApiArtistNameItem';
-import { ApiBlockItem } from './generated/models/ApiBlockItem';
-import { ApiBlocksPage } from './generated/models/ApiBlocksPage';
 import { ApiNft } from './generated/models/ApiNft';
 import { ApiNftsPage } from './generated/models/ApiNftsPage';
-import { ApiSeizeSettings } from './generated/models/ApiSeizeSettings';
-import { ApiTransactionPage } from './generated/models/ApiTransactionPage';
-import { ApiUploadItem } from './generated/models/ApiUploadItem';
-import { ApiUploadsPage } from './generated/models/ApiUploadsPage';
-import { DEFAULT_MAX_SIZE } from './page-request';
 import { setNoStoreHeaders } from '@/api/response-headers';
 import { cacheRequest } from './request-cache';
 import subscriptionsRoutes from './subscriptions/api.subscriptions.routes';
-import { getValidatedByJoiOrThrow } from './validation';
 
 /**
  * Registers every route under `/api`, in order, on the API router. `wireApp()`
@@ -96,102 +79,6 @@ import { getValidatedByJoiOrThrow } from './validation';
  * starts the API's initialization (database, Redis, secrets).
  */
 export function registerApiRoutes(apiRouter: Router): void {
-  apiRouter.get(
-    `/blocks`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiBlocksPage>>) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-      await db.fetchBlocks(pageSize, page).then((result) => {
-        return returnPaginatedResult(
-          transformPaginatedResponse(
-            (orig: TDHBlock): ApiBlockItem => ({
-              block_number: orig.block_number,
-              timestamp: orig.timestamp,
-              created_at: orig.created_at!
-            }),
-            result
-          ),
-          req,
-          res
-        );
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/settings`,
-    async function (req: any, res: Response<ApiResponse<ApiSeizeSettings>>) {
-      return res.json(seizeSettings());
-    }
-  );
-
-  const UploadsQuerySchema = Joi.object({
-    page_size: Joi.number()
-      .integer()
-      .min(1)
-      .max(DEFAULT_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
-    page: Joi.number().integer().min(1).default(1),
-    block: Joi.number().integer().min(0).default(0),
-    date: Joi.string()
-      .optional()
-      .pattern(/\d\d\d\d\d\d\d\d/)
-  });
-
-  apiRouter.get(
-    `/uploads`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiUploadsPage>>) {
-      const params = getValidatedByJoiOrThrow(req.query, UploadsQuerySchema);
-      await db
-        .fetchUploads(params.page_size, params.page, params.block, params.date)
-        .then((result) => {
-          return returnPaginatedResult(
-            transformPaginatedResponse(
-              (orig: Upload): ApiUploadItem => ({
-                date: orig.date,
-                block: orig.block,
-                url: orig.tdh
-              }),
-              result
-            ),
-            req,
-            res
-          );
-        });
-    }
-  );
-
-  apiRouter.get(
-    `/consolidated_uploads`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiUploadsPage>>) {
-      const params = getValidatedByJoiOrThrow(req.query, UploadsQuerySchema);
-      await db
-        .fetchConsolidatedUploads(
-          params.page_size,
-          params.page,
-          params.block,
-          params.date
-        )
-        .then((result) => {
-          return returnPaginatedResult(
-            transformPaginatedResponse(
-              (orig: Upload): ApiUploadItem => ({
-                date: orig.date,
-                block: orig.block,
-                url: orig.tdh
-              }),
-              result
-            ),
-            req,
-            res
-          );
-        });
-    }
-  );
-
   apiRouter.get(
     `/memes/artists_names`,
     cacheRequest(),
@@ -390,84 +277,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   );
 
   apiRouter.get(
-    `/transactions`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const wallets = optionalQueryString(req.query, 'wallet');
-      const contracts = optionalQueryString(req.query, 'contract');
-      const nfts = optionalQueryString(req.query, 'id');
-
-      const filter =
-        req.query.filter && TRANSACTION_FILTERS.includes(req.query.filter)
-          ? req.query.filter
-          : null;
-      await db
-        .fetchTransactions(pageSize, page, wallets, contracts, nfts, filter)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
-    `/transactions_memelab`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiTransactionPage>>) {
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      const wallets = optionalQueryString(req.query, 'wallet');
-      const nfts = optionalQueryString(req.query, 'id');
-
-      const filter =
-        req.query.filter && TRANSACTION_FILTERS.includes(req.query.filter)
-          ? req.query.filter
-          : null;
-
-      await db
-        .fetchLabTransactions(pageSize, page, wallets, nfts, filter)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
-    `/consolidations/:wallet`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const wallet = req.params.wallet;
-      const showIncomplete = !!(
-        req.query.show_incomplete && req.query.show_incomplete == 'true'
-      );
-      await db
-        .fetchConsolidationsForWallet(wallet, showIncomplete)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
-    `/consolidations`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req, DEFAULT_MAX_SIZE);
-      const page = getPage(req);
-
-      await db.fetchConsolidations(pageSize, page).then((result) => {
-        result.data.map((a: any) => {
-          a.wallets = JSON.parse(a.wallets);
-        });
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
     `/nft_history/:contract/:nft_id`,
     cacheRequest(),
     async function (req: any, res: any) {
@@ -485,56 +294,6 @@ export function registerApiRoutes(apiRouter: Router): void {
           });
           return returnPaginatedResult(result, req, res);
         });
-    }
-  );
-
-  apiRouter.get(
-    `/rememes_uploads`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req, DISTRIBUTION_PAGE_SIZE);
-      const page = getPage(req);
-
-      await db.fetchRememesUploads(pageSize, page).then((result) => {
-        result.data.forEach((e: any) => {
-          e.date = e.created_at;
-          delete e.created_at;
-        });
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/tdh_global_history`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req, DISTRIBUTION_PAGE_SIZE);
-      const page = getPage(req);
-      await db.fetchTDHGlobalHistory(pageSize, page).then((result) => {
-        result.data.map((d: any) => {
-          const date = new Date(d.date);
-          const year = date.getUTCFullYear();
-          const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-          const day = String(date.getUTCDate()).padStart(2, '0');
-          d.date = `${year}-${month}-${day}`;
-        });
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/recent_tdh_history/:consolidation_key`,
-    cacheRequest(),
-    async function (
-      req: Request<{ consolidation_key: string }>,
-      res: Response
-    ) {
-      const history = await db.fetchRecentTDHHistory(
-        req.params.consolidation_key
-      );
-      return res.json(history);
     }
   );
 
