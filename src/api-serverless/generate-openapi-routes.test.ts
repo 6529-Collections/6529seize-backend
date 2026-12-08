@@ -1,10 +1,40 @@
+import * as fc from 'fast-check';
 import {
   generateOpenApiRouteFiles,
-  OpenApiDocument
+  OpenApiDocument,
+  routerAuthOfSecurity
 } from './generate-openapi-routes';
 
+const SECURITY_OF_AUTH = {
+  required: [{ bearerAuth: [] }],
+  optional: [{ bearerAuth: [] }, {}],
+  none: []
+};
+
+/** Gives each opted-in operation without `security` the one its auth needs. */
+function withDocumentedAuth(document: OpenApiDocument): OpenApiDocument {
+  const paths = Object.fromEntries(
+    Object.entries(document.paths ?? {}).map(([path, item]) => [
+      path,
+      Object.fromEntries(
+        Object.entries(item).map(([method, operation]) => [
+          method,
+          operation?.security || !operation?.['x-6529-router']
+            ? operation
+            : {
+                ...operation,
+                security:
+                  SECURITY_OF_AUTH[operation['x-6529-router'].auth ?? 'none']
+              }
+        ])
+      )
+    ])
+  );
+  return { ...document, paths };
+}
+
 function getFile(document: OpenApiDocument, relativePath: string): string {
-  const file = generateOpenApiRouteFiles(document).find(
+  const file = generateOpenApiRouteFiles(withDocumentedAuth(document)).find(
     (candidate) => candidate.relativePath === relativePath
   );
   if (!file) {
@@ -625,5 +655,130 @@ describe('generateOpenApiRouteFiles', () => {
     expect(() => generateOpenApiRouteFiles(document)).toThrow(
       'Duplicate generated route GET /v2/drops/:id'
     );
+  });
+});
+
+describe('auth consistency', () => {
+  function documentWith(
+    operations: {
+      path: string;
+      auth: 'required' | 'optional' | 'none';
+      security?: Record<string, string[]>[];
+    }[],
+    globalSecurity?: Record<string, string[]>[]
+  ): OpenApiDocument {
+    return {
+      security: globalSecurity,
+      paths: Object.fromEntries(
+        operations.map(({ path, auth, security }, index) => [
+          path,
+          {
+            get: {
+              operationId: `operation${index}`,
+              security,
+              'x-6529-router': {
+                enabled: true,
+                auth,
+                handler: { import: '@/api/handlers', name: `handle${index}` }
+              },
+              responses: {
+                '200': {
+                  content: {
+                    'application/json': {
+                      schema: { $ref: '#/components/schemas/ApiThing' }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ])
+      )
+    };
+  }
+
+  it('maps security to the router auth it documents', () => {
+    expect(routerAuthOfSecurity([{ bearerAuth: [] }])).toBe('required');
+    expect(routerAuthOfSecurity([{ bearerAuth: [] }, {}])).toBe('optional');
+    expect(routerAuthOfSecurity([{}, { bearerAuth: [] }])).toBe('optional');
+    expect(routerAuthOfSecurity([])).toBe('none');
+    expect(routerAuthOfSecurity([{}])).toBe('none');
+    // Handlers check other schemes themselves; the router does not.
+    expect(routerAuthOfSecurity([{ cmsAgentGrant: [] }])).toBe('none');
+    expect(
+      routerAuthOfSecurity([{ bearerAuth: [] }, { cmsAgentGrant: [] }])
+    ).toBeNull();
+    expect(
+      routerAuthOfSecurity([{ bearerAuth: [] }, {}, { cmsAgentGrant: [] }])
+    ).toBeNull();
+  });
+
+  it('does not depend on the order of the alternatives', () => {
+    const alternative = fc.constantFrom<Record<string, string[]>>(
+      { bearerAuth: [] },
+      {},
+      { cmsAgentGrant: [] },
+      { bearerAuth: [], cmsAgentGrant: [] }
+    );
+    fc.assert(
+      fc.property(fc.array(alternative, { maxLength: 5 }), (security) => {
+        expect(routerAuthOfSecurity([...security].reverse())).toBe(
+          routerAuthOfSecurity(security)
+        );
+      })
+    );
+  });
+
+  it('uses the global security when an operation has none of its own', () => {
+    const document = documentWith(
+      [
+        { path: '/inherits', auth: 'required' },
+        { path: '/public', auth: 'none', security: [] }
+      ],
+      [{ bearerAuth: [] }]
+    );
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
+  });
+
+  it('lists every operation whose security disagrees with its auth', () => {
+    const document = documentWith(
+      [
+        { path: '/optional-inherits', auth: 'optional' },
+        {
+          path: '/required-allows-anonymous',
+          auth: 'required',
+          security: [{ bearerAuth: [] }, {}]
+        },
+        { path: '/none-inherits', auth: 'none' },
+        {
+          path: '/optional-or-grant',
+          auth: 'optional',
+          security: [{ bearerAuth: [] }, { cmsAgentGrant: [] }]
+        },
+        { path: '/fine', auth: 'optional', security: [{ bearerAuth: [] }, {}] }
+      ],
+      [{ bearerAuth: [] }]
+    );
+    expect(() => generateOpenApiRouteFiles(document)).toThrow(
+      [
+        'x-6529-router.auth and security disagree for 4 operation(s).',
+        'The router enforces auth; security documents it. Make security match:',
+        '  required: [{ bearerAuth: [] }] (or the global security)',
+        '  optional: [{ bearerAuth: [] }, {}]',
+        '  none: no bearerAuth requirement, for example security: []',
+        '- GET /optional-inherits (operation0): x-6529-router.auth is optional, security says required',
+        '- GET /required-allows-anonymous (operation1): x-6529-router.auth is required, security says optional',
+        '- GET /none-inherits (operation2): x-6529-router.auth is none, security says required',
+        '- GET /optional-or-grant (operation3): x-6529-router.auth is optional, security [{"bearerAuth":[]},{"cmsAgentGrant":[]}] is none of them'
+      ].join('\n')
+    );
+  });
+
+  it('ignores operations that are not generated', () => {
+    const document = documentWith([{ path: '/x', auth: 'optional' }], [
+      { bearerAuth: [] }
+    ]);
+    document.paths!['/x']!.get!['x-6529-router']!.enabled = false;
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
   });
 });
