@@ -751,11 +751,6 @@
   },
   {
     "method": "GET",
-    "path": "/nfts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/nfts/:contract/media",
     "reason": "legacy, migrate"
   },
