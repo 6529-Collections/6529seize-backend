@@ -110,7 +110,28 @@ export interface WavesChainMirrorState {
    * they failed, or while they caught up.
    */
   readonly replayFrom: Readonly<Record<string, string | null>>;
+  /**
+   * Decisions whose last plan left votes waiting for their block's time
+   * (waves-chain-mirror.vote-times.ts), in the order they were recorded.
+   */
+  readonly voteTimeWaits: Readonly<Record<string, VoteTimeWait>>;
   readonly lastError: string | null;
+}
+
+/** A decision's votes waiting for their block's time. */
+export interface VoteTimeWait {
+  /**
+   * Plans made with every vote's time looked up (from height 0) that left
+   * the same count waiting; VOTE_TIME_RETRIES at most.
+   */
+  readonly retries: number;
+  /** Votes its last plan left waiting for their block's time. */
+  readonly waiting: number;
+  /**
+   * The count it is stuck at (retries reached VOTE_TIME_RETRIES): no more
+   * than this waiting keeps it stuck. Absent before it was ever stuck.
+   */
+  readonly stuckAt?: number;
 }
 
 export const EMPTY_MIRROR_STATE: WavesChainMirrorState = {
@@ -123,6 +144,7 @@ export const EMPTY_MIRROR_STATE: WavesChainMirrorState = {
   lastFullAt: null,
   retryIds: [],
   replayFrom: {},
+  voteTimeWaits: {},
   lastError: null
 };
 
@@ -147,6 +169,15 @@ export interface LogPlace {
 
 /** Failed decisions kept for the next run, at most. */
 const MAX_RETRY_IDS = 200;
+/** Decisions waiting for vote times kept for the next run, at most. */
+export const MAX_VOTE_TIME_WAITS = MAX_RETRY_IDS;
+/** The most plans at full height a vote time wait counts (and keeps). */
+export const VOTE_TIME_RETRIES = 3;
+/**
+ * The key of the one object retry_ids may end with: the decisions waiting
+ * for vote times. A reader that keeps only its string elements ignores it.
+ */
+const VOTE_TIME_WAITS_KEY = 'voteTimeWaits';
 
 const STATE_NAME = 'waves';
 /** The state row a report-only pass keeps its place in. */
@@ -181,7 +212,8 @@ function json(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function retryIdsOf(value: unknown): string[] {
+/** The decision ids of retry_ids: its string elements only. */
+export function retryIdsOf(value: unknown): string[] {
   try {
     return jsonArray(value ?? '[]').filter(
       (id): id is string => typeof id === 'string'
@@ -189,6 +221,72 @@ function retryIdsOf(value: unknown): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * The vote time waits of retry_ids: its object element's, in order; none
+ * when it has none (a column written before they were kept). A malformed
+ * one is left out; retries above VOTE_TIME_RETRIES read as
+ * VOTE_TIME_RETRIES. A stuck one is stuck at no less than it waits; one
+ * not stuck keeps only a stuck count below what it waits.
+ */
+export function voteTimeWaitsOf(value: unknown): Record<string, VoteTimeWait> {
+  const out: Record<string, VoteTimeWait> = {};
+  let elements: unknown[];
+  try {
+    elements = jsonArray(value ?? '[]');
+  } catch {
+    return out;
+  }
+  const holder = elements.find(
+    (e) => !!e && typeof e === 'object' && !Array.isArray(e)
+  ) as Record<string, unknown> | undefined;
+  const waits = holder?.[VOTE_TIME_WAITS_KEY];
+  if (!waits || typeof waits !== 'object' || Array.isArray(waits)) return out;
+  const count = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+  for (const [id, wait] of Object.entries(waits)) {
+    if (!wait || typeof wait !== 'object') continue;
+    const { retries, waiting, stuckAt } = wait as Record<string, unknown>;
+    if (!(retries === 0 || count(retries)) || !count(waiting)) continue;
+    const r = Math.min(retries, VOTE_TIME_RETRIES);
+    const at = count(stuckAt) ? stuckAt : undefined;
+    if (r >= VOTE_TIME_RETRIES) {
+      out[id] = { retries: r, waiting, stuckAt: Math.max(at ?? 0, waiting) };
+    } else if (at !== undefined && at < waiting) {
+      out[id] = { retries: r, waiting, stuckAt: at };
+    } else {
+      out[id] = { retries: r, waiting };
+    }
+  }
+  return out;
+}
+
+/**
+ * retry_ids as saved: the decision ids, then, when any decision waits for
+ * vote times, one object of those waits, each list at most its limit.
+ */
+export function retryIdsJson(
+  state: Pick<WavesChainMirrorState, 'retryIds' | 'voteTimeWaits'>
+): string {
+  const elements: unknown[] = state.retryIds.slice(0, MAX_RETRY_IDS);
+  const waits = Object.entries(state.voteTimeWaits).slice(
+    0,
+    MAX_VOTE_TIME_WAITS
+  );
+  if (waits.length) {
+    elements.push({
+      [VOTE_TIME_WAITS_KEY]: Object.fromEntries(
+        waits.map(([id, w]) => [
+          id,
+          w.stuckAt === undefined
+            ? { retries: w.retries, waiting: w.waiting }
+            : { retries: w.retries, waiting: w.waiting, stuckAt: w.stuckAt }
+        ])
+      )
+    });
+  }
+  return JSON.stringify(elements);
 }
 
 function replayFromOf(value: unknown): Record<string, string | null> {
@@ -260,6 +358,7 @@ export class WavesChainMirrorDb
       lastFullAt: numOrNull(row.last_full_at),
       retryIds: retryIdsOf(row.retry_ids),
       replayFrom: replayFromOf(row.replay_from),
+      voteTimeWaits: voteTimeWaitsOf(row.retry_ids),
       lastError: textOrNull(row.last_error)
     };
   }
@@ -379,9 +478,15 @@ export class WavesChainMirrorDb
          updated_at = :now`,
       {
         name: STATE_NAME,
-        ...state,
+        // Each column's own value: nothing else goes in as a parameter.
+        network: state.network,
+        eventsCursor: state.eventsCursor,
+        indexGeneration: state.indexGeneration,
+        indexHeight: state.indexHeight,
         fullRunning: state.fullRunning ? 1 : 0,
-        retryIds: JSON.stringify(state.retryIds.slice(0, MAX_RETRY_IDS)),
+        fullAfter: state.fullAfter,
+        lastFullAt: state.lastFullAt,
+        retryIds: retryIdsJson(state),
         replayFrom: JSON.stringify(
           Object.fromEntries(
             Object.entries(state.replayFrom).slice(0, MAX_RETRY_IDS)
