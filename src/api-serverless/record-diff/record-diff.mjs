@@ -41,6 +41,14 @@ const VOLATILE_HEADERS = new Set([
 const MAX_DIFFS_PER_REQUEST = 20;
 const REQUEST_TIMEOUT_MS = 60_000;
 const REDIS_IMAGE = 'redis:7.4.5-alpine';
+// Where docker is usually installed; it is not looked up through PATH.
+const DOCKER_PATHS = [
+  '/usr/local/bin/docker',
+  '/opt/homebrew/bin/docker',
+  '/usr/bin/docker',
+  '/snap/bin/docker',
+  '/Applications/Docker.app/Contents/Resources/bin/docker'
+];
 // The staging and team gate: the API reads it from x-6529-auth.
 const ACCESS_CODE_ENV = 'RECORD_DIFF_ACCESS_CODE';
 
@@ -638,7 +646,13 @@ function buildApiEnv(fileEnv, redis) {
 // ---------- Redis ----------
 
 function docker(args) {
-  const result = spawnSync('docker', args, { encoding: 'utf8' });
+  const command = DOCKER_PATHS.find((file) => fs.existsSync(file));
+  if (!command) {
+    throw new UsageError(
+      `--redis on needs docker, which is not in ${DOCKER_PATHS.join(', ')}; pass --redis off to run without Redis`
+    );
+  }
+  const result = spawnSync(command, args, { encoding: 'utf8' });
   if (result.error) {
     throw new UsageError(
       `--redis on needs docker (${result.error.message}); pass --redis off to run without Redis`

@@ -33,7 +33,9 @@ a request set against two local API builds, `base` (usually `main`) and
 
 Both worktrees need `6529 ci` at the root and in `src/api-serverless`, and
 nothing may be listening on port 3000. `docker` must be running, unless you
-pass `--redis off`. `compare` builds each worktree's API the
+pass `--redis off`. The tool doesn't look it up through `PATH`: it uses the
+first of `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `/snap/bin` and
+Docker Desktop's app bundle that has it. `compare` builds each worktree's API the
 way it ships (`6529 run build` in `src/api-serverless`), runs `dist/index.js`,
 records, stops it, then does the same for the other worktree. A run takes
 about a minute and a half.
