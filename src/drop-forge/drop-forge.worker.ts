@@ -34,6 +34,7 @@ import {
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,
+  LaunchRpcReadError,
   LaunchRpcUnavailableError,
   SupplyEvidenceError,
   LaunchSafetyError,
@@ -46,6 +47,7 @@ import {
 import { RequestContext } from '@/request.context';
 import {
   awaitsManualResearchSupply,
+  blocksResearchDelivery,
   isResearchAirdrop,
   manualResearchCheck,
   researchAirdropAmount
@@ -474,9 +476,7 @@ export class DropForgeWorker {
     settings: DropForgeSettingsEntity
   ): Promise<Work | null> {
     if (
-      action.research_review_block ||
-      action.research_recheck ||
-      awaitsManualResearchSupply(record.data, action) ||
+      blocksResearchDelivery(record.data, action) ||
       recordDisabledAction(record, action, settings)
     )
       return null;
@@ -600,25 +600,39 @@ export class DropForgeWorker {
   ): Promise<void> {
     const check = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
     if (!check || check.waitingForAirdrops) return;
-    const started = await this.chain.now();
-    if (check.at > started) return;
     const { action, block } = check;
-    delete action.research_review_block;
+    let now = Math.floor(Date.now() / 1000);
     try {
+      now = await this.chain.now();
+      if (check.at > now) return;
+      delete action.research_review_block;
       if (await this.observe(record, action)) {
         delete action.research_recheck;
         return;
       }
+      now = await this.chain.now();
     } catch (error) {
       if (!(error instanceof LaunchSafetyError)) throw error;
-      this.deferManualResearchCheck(record, action, block, started, error);
+      if (
+        error instanceof SupplyEvidenceError ||
+        error instanceof LaunchRpcUnavailableError ||
+        error instanceof LaunchRpcReadError
+      )
+        this.deferManualResearchCheck(record, action, block, now, error);
+      else
+        this.flagManualResearchReview(
+          record,
+          action,
+          block,
+          now,
+          error.message
+        );
       return;
     }
     const recheck = action.research_recheck;
     delete action.research_recheck;
     if (recheck && recheck.failures > MANUAL_RESEARCH_RETRY_DELAYS.length)
       delete action.attempt_error;
-    const now = await this.chain.now();
     const total = action.supply_evidence?.rpc_total;
     if (total === undefined || awaitsManualResearchSupply(record.data, action))
       return;

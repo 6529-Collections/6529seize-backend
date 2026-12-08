@@ -16,6 +16,7 @@ import type { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
 import {
   LaunchAction,
   LaunchData,
+  LaunchRpcReadError,
   LaunchRpcUnavailableError,
   LaunchSafetyError,
   LaunchWalletBlockError,
@@ -51,7 +52,7 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
       request,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
-          () => reject(new LaunchSafetyError('RPC verification timed out')),
+          () => reject(new LaunchRpcReadError('RPC verification timed out')),
           10000
         );
       })
@@ -307,7 +308,7 @@ export class EthereumLaunchChain implements LaunchChain {
   async now(): Promise<number> {
     const block = await rpcWithDeadline(this.provider.getBlock('latest'));
     if (!block || Math.abs(Date.now() / 1000 - block.timestamp) > 120)
-      throw new LaunchSafetyError('RPC latest block is stale');
+      throw new LaunchRpcReadError('RPC latest block is stale');
     return block.timestamp;
   }
   async remainingEditions(data: LaunchData): Promise<number> {

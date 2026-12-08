@@ -25,6 +25,7 @@ import {
   validateRecoveryTransaction
 } from '@/drop-forge/drop-forge.recovery-chain';
 import { RequestContext } from '@/request.context';
+import { blocksResearchDelivery } from '@/drop-forge/drop-forge.research';
 import {
   artistPaymentLimit,
   disabledActionReason,
@@ -291,7 +292,7 @@ export class DropForgeRecovery {
     pending: Reservation,
     operation: string
   ): Promise<void> {
-    if (action.research_review_block)
+    if (blocksResearchDelivery(record.data, action))
       throw new LaunchSafetyError(
         'Research needs manual reconciliation before further delivery'
       );

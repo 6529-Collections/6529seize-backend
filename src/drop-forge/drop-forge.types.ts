@@ -238,6 +238,8 @@ export class LaunchWalletBlockError extends LaunchSafetyError {
 
 export class LaunchRpcUnavailableError extends LaunchSafetyError {}
 
+export class LaunchRpcReadError extends LaunchSafetyError {}
+
 export interface SupplyEvidence {
   status: 'VERIFIED' | 'WAITING';
   checked_at: number;

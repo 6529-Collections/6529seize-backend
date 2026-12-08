@@ -45,7 +45,23 @@ export function awaitsManualResearchSupply(
   action: LaunchAction
 ): boolean {
   const block = outstandingManualResearchBlock(data, action);
-  if (!block) return false;
+  return block !== 0 && lacksManualResearchSupply(action, block);
+}
+
+export function blocksResearchDelivery(
+  data: LaunchData,
+  action: LaunchAction
+): boolean {
+  if (!isResearchAirdrop(action)) return false;
+  if (action.research_review_block || action.research_recheck) return true;
+  const block = manualResearchReceiptBlock(data, action);
+  return block !== 0 && lacksManualResearchSupply(action, block);
+}
+
+function lacksManualResearchSupply(
+  action: LaunchAction,
+  block: number
+): boolean {
   const evidence = action.supply_evidence;
   return (
     action.research_recheck?.block === block ||

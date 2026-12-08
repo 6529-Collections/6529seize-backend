@@ -7,6 +7,7 @@ import {
   EthereumLaunchChain
 } from '@/drop-forge/drop-forge.chain';
 import { mapLaunch } from '@/drop-forge/drop-forge.service';
+import { canRetryWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as evidence from '@/drop-forge/drop-forge.evidence';
 import {
@@ -368,4 +369,20 @@ it('maps confirmation counts and distinguishes due, signed, and completed retrie
     retry_at: null,
     attempt_error: null
   });
+});
+
+it('does not offer a wallet retry for Research while supply still needs verification', () => {
+  const research = record.data.actions.find(
+    (action) => action.id === 'research-airdrop'
+  )!;
+  record.state = 'RUNNING';
+  research.state = 'PENDING';
+  research.due = 1000;
+  research.deadline = 4000;
+  record.data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  expect(canRetryWalletBlock(record, research, testConfig, 1100)).toBe(true);
+  research.research_recheck = { block: 100, failures: 1, retry_at: 1160 };
+  expect(canRetryWalletBlock(record, research, testConfig, 1100)).toBe(false);
 });

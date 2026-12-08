@@ -160,8 +160,11 @@ per transaction, at most 20,000 phase-recipient entries per plan):
   that it is waiting for finalized supply. Research waits for earlier
   airdrops to settle before checking supply. If verification fails, retry
   after 1, 5, and then 15 minutes. If verification still fails on the fifth
-  retry, alert Ops once and continue checking every 15 minutes. A verified
-  shortfall after the execution window closes requires manual delivery.
+  retry, alert Ops once and continue checking every 15 minutes. Report a
+  confirmed configuration mismatch immediately for operator review. Research
+  cannot begin another delivery while verification or operator review is
+  pending. A verified shortfall after the execution window closes requires
+  manual delivery.
   Completion mirrors `RESEARCH_AIRDROP` into Launch and posts wave activity with
   transaction links; failures use the existing `@dropforgeops` alert path.
   Optional Pay Artist is a separate action in the same post-mint group; an ordinary Research failure does not cancel its eligibility.

@@ -1,6 +1,7 @@
 import type { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import { launchPreparationSeconds } from '@/drop-forge/drop-forge.plan';
+import { blocksResearchDelivery } from '@/drop-forge/drop-forge.research';
 import {
   LaunchAction,
   LaunchRecord,
@@ -71,6 +72,7 @@ export function canRetryWalletBlock(
   return (
     ['ARMED', 'RUNNING'].includes(record.state) &&
     ['PENDING', 'SIGNED'].includes(action.state) &&
+    !blocksResearchDelivery(record.data, action) &&
     action.due <= now &&
     !!record.data.wallet_blocks?.[launchGroup(action)] &&
     latestWalletRetry(record, action, config) + 60 > now

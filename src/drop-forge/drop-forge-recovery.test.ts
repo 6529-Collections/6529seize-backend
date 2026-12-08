@@ -36,9 +36,11 @@ jest.mock('@/api/minting-claims/minting-claim-actions.db', () => ({
     upsertAction: jest.fn().mockResolvedValue(undefined)
   }
 }));
-function setup() {
+function setup(actionId?: string) {
   const data = testLaunchData();
-  const action = data.actions[1];
+  const action = actionId
+    ? data.actions.find((entry) => entry.id === actionId)!
+    : data.actions[1];
   const record: LaunchRecord = {
     id: 'launch',
     revision: 1,
@@ -371,15 +373,56 @@ it('retains entitlement and explicitly schedules late delivery only after all mi
   expect(f.action.recipients[0].amount).toBe(1);
   expect(f.action.state).toBe('PENDING');
 });
-it('requires manual reconciliation before recording another Research delivery', async () => {
-  const f = setup();
-  await f.start();
-  f.action.research_review_block = 100;
-  await expect(f.request('DELIVER_REMAINING', 'late')).rejects.toThrow(
-    'Research needs manual reconciliation'
-  );
-  expect(f.action.late_delivery).toBeUndefined();
-});
+it.each([
+  { name: 'review block', state: { research_review_block: 100 } },
+  {
+    name: 'verification retry',
+    state: { research_recheck: { block: 100, failures: 6, retry_at: 3000 } }
+  },
+  { name: 'unverified receipt', state: { manual_hashes: ['manual-research'] } }
+])(
+  'rejects fresh Research delivery during a $name without altering the recovery',
+  async ({ state }) => {
+    const f = setup('research-airdrop');
+    await f.start();
+    f.action.recovery = {
+      ...originalRecovery(f.action),
+      outcome: 'CANCELLED',
+      winner_hash: f.action.hash,
+      block_hash: 'canonical'
+    };
+    f.action.state = 'CANCELLED';
+    f.pending.launch_id = null;
+    f.pending.action_id = null;
+    f.chain.now.mockResolvedValue(9000);
+    f.mined(f.action.hash!);
+    f.data.manual_transactions = [
+      {
+        hash: 'manual-research',
+        action: 'RESEARCH_AIRDROP',
+        state: 'CONFIRMED',
+        block_number: 100
+      }
+    ];
+    Object.assign(f.action, state);
+    const deadline = f.action.deadline;
+    await expect(f.request('DELIVER_REMAINING', 'late')).rejects.toThrow(
+      'Research needs manual reconciliation'
+    );
+    expect(f.action.late_delivery).toBeUndefined();
+    expect(f.action.deadline).toBe(deadline);
+
+    delete f.action.research_review_block;
+    delete f.action.research_recheck;
+    f.action.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1
+    };
+    await f.request('DELIVER_REMAINING', 'late');
+    expect(f.action.late_delivery).toBe(true);
+  }
+);
 
 it('constructs an original recovery ledger only from persisted signed evidence', () => {
   expect(() => originalRecovery(testLaunchData().actions[1])).toThrow(

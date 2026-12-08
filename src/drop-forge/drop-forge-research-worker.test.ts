@@ -9,6 +9,7 @@ import {
 } from '@/drop-forge/drop-forge.chain';
 import {
   LaunchRecord,
+  LaunchRpcReadError,
   LaunchSafetyError,
   SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
@@ -490,6 +491,40 @@ it('alerts once during a verification outage and later settles the same Research
   expect(research.state).toBe('CONFIRMED');
   expect(research.research_recheck).toBeUndefined();
   expect(chain.completed).toHaveBeenCalledTimes(8);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('backs off a temporary RPC read failure without blocking other launch work', async () => {
+  const { worker, research, record, chain, advance } =
+    expiredManualResearch(305);
+  chain.completed.mockRejectedValueOnce(
+    new LaunchRpcReadError('RPC verification timed out')
+  );
+  await worker.tick();
+  expect(record.state).toBe('RUNNING');
+  expect(research.research_review_block).toBeUndefined();
+  expect(research.research_recheck?.failures).toBe(1);
+  expect(record.data.events).toEqual([]);
+
+  advance(60);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('flags a confirmed configuration mismatch immediately without scheduling another delivery', async () => {
+  const { worker, research, record, chain, signer } =
+    expiredManualResearch(305);
+  const reason = 'Claim configuration changed before research reconciliation';
+  chain.completed.mockRejectedValue(new LaunchSafetyError(reason));
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining(reason)
+    })
+  ]);
   expect(signer.sign).not.toHaveBeenCalled();
 });
 
