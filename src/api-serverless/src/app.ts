@@ -153,6 +153,7 @@ import {
   rateLimitingMiddleware
 } from './rate-limiting/rate-limiting.middleware';
 import { createAccessTokenStrategy } from '@/api/auth/access-token-strategy';
+import { getVerifiedAccessTokenWalletOrNull } from '@/api/auth/access-token-wallet';
 import { startStringFormTransition } from '@/api/auth/legacy-text-challenge';
 import { setNoStoreHeaders } from '@/api/response-headers';
 import {
@@ -548,7 +549,16 @@ async function initializeApp() {
 // Registers middleware and routes; runs once, after initializeApp succeeds.
 function wireApp() {
   app.use(cmsAgentPrivateHeadersMiddleware);
-  app.use(requestLogMiddleware());
+  app.use(
+    requestLogMiddleware({
+      // The rate limiter's check: a valid access token, whatever the route.
+      isAuthenticated: (req) =>
+        getVerifiedAccessTokenWalletOrNull(
+          req.headers.authorization,
+          getJwtSecret
+        ) !== null
+    })
+  );
   app.use(identitySourceHeaderMiddleware());
   app.use(compression());
   app.use(
@@ -1379,7 +1389,9 @@ function wireApp() {
   // agents and tooling can fetch the contract directly instead of scraping the
   // Swagger UI. llms.txt on 6529.io points here.
   const openApiYamlRaw = fs.readFileSync('openapi.yaml', 'utf8');
-  registerOpenApiSpecRoutes(app, openApiYamlRaw, swaggerDocument);
+  // Last in rootRouter, so they match exactly where they did on the app, and
+  // their requests get a route label like every other route.
+  registerOpenApiSpecRoutes(rootRouter, openApiYamlRaw, swaggerDocument);
   app.use(
     '/docs',
     SwaggerUI.serve,

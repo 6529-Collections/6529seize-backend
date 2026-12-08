@@ -1,16 +1,21 @@
-import type { Express, Request, Response } from 'express';
+import type { Request, Response } from 'express';
+
+/** An Express app or router: anything that registers GET routes. */
+interface GetRouteRegistrar {
+  get(path: string, handler: (req: Request, res: Response) => void): unknown;
+}
 
 export function registerOpenApiSpecRoutes(
-  app: Pick<Express, 'get'>,
+  router: GetRouteRegistrar,
   openApiYamlRaw: string,
   swaggerDocument: unknown
 ) {
   // The spec download itself is intentionally omitted from the OpenAPI paths.
-  app.get('/openapi.yaml', (_req: Request, res: Response) => {
+  router.get('/openapi.yaml', (_req: Request, res: Response) => {
     res.type('application/yaml').send(openApiYamlRaw);
   });
   // The spec download itself is intentionally omitted from the OpenAPI paths.
-  app.get('/openapi.json', (_req: Request, res: Response) => {
+  router.get('/openapi.json', (_req: Request, res: Response) => {
     res.json(swaggerDocument);
   });
 }
