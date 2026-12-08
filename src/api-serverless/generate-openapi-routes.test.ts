@@ -1,4 +1,7 @@
 import * as fc from 'fast-check';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import * as yaml from 'js-yaml';
 import {
   generateOpenApiRouteFiles,
   OpenApiDocument,
@@ -772,6 +775,13 @@ describe('auth consistency', () => {
         '- GET /optional-or-grant (operation3): x-6529-router.auth is optional, security [{"bearerAuth":[]},{"cmsAgentGrant":[]}] is none of them'
       ].join('\n')
     );
+  });
+
+  it('passes for openapi.yaml', () => {
+    const document = yaml.load(
+      readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
+    ) as OpenApiDocument;
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
   });
 
   it('ignores operations that are not generated', () => {

@@ -456,9 +456,10 @@ The API (`src/api-serverless/src/`) is an Express application with:
   the contract. Do not report the backend OpenAPI work complete while this
   frontend synchronization is missing; if it cannot be completed, report it as
   an explicit blocker.
-- Prefer `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
-  files are legacy/escape-hatch wiring for route shapes the generator does not
-  support.
+- Use `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
+  files are legacy: CI fails on a new hand-wired `/api` route (see the route
+  coverage test below). If the generator cannot support a route shape, extend
+  it.
 - Generated API models and operation types must be used by generated handlers.
 - `/api` routes are registered in `registerApiRoutes`
   (`src/api-serverless/src/api-routes.ts`), not in `app.ts`. That file and

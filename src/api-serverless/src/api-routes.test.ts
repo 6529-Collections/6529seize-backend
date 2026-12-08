@@ -14,6 +14,10 @@ import type { Router } from 'express';
  * - Every spec operation must have a route, or be listed in
  *   `SPEC_ONLY_OPERATIONS`.
  * - No route registered before a generated route may catch its requests.
+ *
+ * It reads Express 4 router internals (`layer.regexp`, `layer.keys`,
+ * `layer.match`, `route._handles_method`). An Express upgrade that changes
+ * them breaks this test, not the API.
  */
 
 // Under ts-jest, `import * as passport` drops the instance's methods.

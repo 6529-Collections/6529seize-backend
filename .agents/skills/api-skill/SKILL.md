@@ -11,7 +11,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 
 1. Update `src/api-serverless/openapi.yaml` first for every public request or response shape change.
 2. Name new API schemas with an `Api` prefix and use generated models from `@/api/generated/models/...`.
-3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation unless the generator cannot support the route shape or the user explicitly asks for manual routing:
+3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation. If the generator cannot support the route shape, extend the generator or stop and ask: the route coverage test fails on any new hand-wired `/api` route:
    ```yaml
    x-6529-router:
      enabled: true
@@ -117,7 +117,7 @@ x-6529-router:
 3. Validate route input with Joi using `getValidatedByJoiOrThrow` or `getValidatedByJoi`.
 4. Keep handlers thin: validate input, prepare request context, call services, and return generated response shapes.
 5. Never mark routes as cached unless explicitly instructed or an existing equivalent route is already cached for the same semantics.
-6. Manual `.routes.ts` files are legacy/escape-hatch only.
+6. Manual `.routes.ts` files are legacy only; do not add routes to them.
 
 ## Auth And Context
 
