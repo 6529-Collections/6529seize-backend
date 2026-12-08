@@ -29,7 +29,6 @@ jest.mock('@/sql-executor', () => ({
   }
 }));
 jest.mock('@/subscriptionsDaily/db.subscriptions', () => ({
-  fetchSubscriptionEligibility: jest.fn().mockResolvedValue(3),
   fetchSubscriptionEligibilityForKeys: jest.fn().mockResolvedValue(new Map())
 }));
 jest.mock('@/subscriptionsDaily/subscription-eligibility.db', () => ({
@@ -64,7 +63,6 @@ beforeEach(() => {
     mint_timestamp: Date.parse('2026-09-11T15:40:00Z') / 1000
   });
   const eligibility = jest.requireMock('@/subscriptionsDaily/db.subscriptions');
-  eligibility.fetchSubscriptionEligibility.mockResolvedValue(3);
   eligibility.fetchSubscriptionEligibilityForKeys.mockResolvedValue(new Map());
   jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
     nextEligibility: 3
@@ -171,6 +169,34 @@ it('returns card-specific rollover estimates without replacing a saved request',
     }
   });
 });
+
+it.each([
+  [10, 5, 10],
+  [2, 5, 5]
+])(
+  'uses the card estimate for opt-in and accepts a request up to the higher of %i and %i',
+  async (previous, forecast, limit) => {
+    jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+      nextEligibility: previous,
+      rollover: {
+        firstTokenId: 547,
+        lastTokenId: 586,
+        nextCardPosition: 2,
+        previousSeasonEligibility: previous,
+        currentSeasonEligibility: forecast
+      }
+    });
+    await expect(
+      updateSubscription(profileKey, MEMES_CONTRACT, 550, true)
+    ).resolves.toMatchObject({ subscribed_count: forecast });
+    await expect(
+      updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, limit)
+    ).resolves.toMatchObject({ count: limit });
+    await expect(
+      updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, limit + 1)
+    ).rejects.toThrow(`Eligibility count for Meme #550 is ${limit}`);
+  }
+);
 
 it.each([
   '2026-09-14T00:00:00Z',

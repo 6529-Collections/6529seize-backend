@@ -9,7 +9,10 @@ import {
   CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
   MEMES_CONTRACT,
   MEMES_SEASONS_TABLE,
+  NFT_OWNERS_CONSOLIDATION_TABLE,
+  NFT_OWNERS_SYNC_STATE_TABLE,
   NFTS_TABLE,
+  NULL_ADDRESS,
   SUBSCRIPTIONS_BALANCES_TABLE,
   SUBSCRIPTIONS_ID_BALANCES_TABLE,
   SUBSCRIPTIONS_ID_LOGS_TABLE,
@@ -17,7 +20,8 @@ import {
   SUBSCRIPTIONS_ID_NFTS_TABLE,
   SUBSCRIPTIONS_LOGS_TABLE,
   SUBSCRIPTIONS_MODE_TABLE,
-  SUBSCRIPTIONS_NFTS_TABLE
+  SUBSCRIPTIONS_NFTS_TABLE,
+  TRANSACTIONS_TABLE
 } from '@/constants';
 import { connect, disconnect } from '@/db';
 import * as Entities from '@/entities/entities';
@@ -410,6 +414,64 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
     const identity = await outcome(identityChange(change));
     expect(identity).toEqual(legacy);
     expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+  });
+
+  it('uses the same card-4 opt-in default and request limit as the legacy writer', async () => {
+    await seedBoth({
+      balance: 1,
+      mode: { automatic: true, all: true },
+      cards: [],
+      eligibility: 2
+    });
+    await insertFilled(MEMES_SEASONS_TABLE, {
+      id: 2,
+      start_index: 100,
+      end_index: 100,
+      count: 1
+    });
+    await insertFilled(NFT_OWNERS_CONSOLIDATION_TABLE, {
+      consolidation_key: W,
+      contract: MEMES_CONTRACT,
+      token_id: 100,
+      balance: 5
+    });
+    await insertFilled(TRANSACTIONS_TABLE, {
+      transaction: 'opening-mint',
+      from_address: NULL_ADDRESS,
+      to_address: W,
+      contract: MEMES_CONTRACT,
+      token_id: 100,
+      token_count: 5,
+      block: 1
+    });
+    await insertFilled(NFT_OWNERS_SYNC_STATE_TABLE, {
+      id: 1,
+      block_reference: 1
+    });
+
+    const card = {
+      type: 'subs.card',
+      contract: MEMES_CONTRACT,
+      tokenId: 103,
+      subscribed: true
+    } as const;
+    await legacyChange(card);
+    await identityChange(card);
+    expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+    expect((await stateOf('identity')).cards[0]?.[2]).toBe(5);
+
+    const count = {
+      type: 'subs.count',
+      contract: MEMES_CONTRACT,
+      tokenId: 103,
+      count: 5
+    } as const;
+    await legacyChange(count);
+    await identityChange(count);
+    expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+    await expect(identityChange({ ...count, count: 6 })).rejects.toThrow(
+      'Eligibility count for Meme #103 is 5'
+    );
   });
 
   it('turns automatic mode on for a first top-up as the legacy mode change does, all editions on', async () => {

@@ -184,6 +184,19 @@ describeWithSeed(
       await sqlExecutor.execute(
         `UPDATE ${MEMES_SEASONS_TABLE} SET end_index = 103, \`count\` = 3 WHERE id = 17`
       );
+      const initialization = {
+        ...mint(101, 305, 'wallet-1'),
+        transaction: 'initialize-card-101',
+        token_count: 0
+      };
+      await sqlExecutor.bulkInsert(
+        TRANSACTIONS_TABLE,
+        [initialization],
+        Object.keys(initialization)
+      );
+      await sqlExecutor.execute(
+        `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 305 WHERE id = 1`
+      );
       await expect(eligibilityFor(104)).rejects.toThrow(
         'indexed opening cards 2/3'
       );

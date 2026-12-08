@@ -75,8 +75,11 @@ the consolidated per-card holdings.
 
 If the season or owner index is behind, the job fails before publishing and
 the existing daily subscription priority alert reports which index is behind
-when alerts are configured. After indexing catches up, retry the daily job
-and verify the generated list before distribution.
+when alerts are configured. After indexing catches up, compare the token ID in
+the failure with the current retry target. Retry the daily job only if the
+target is still the failed card, then verify the list before distribution. If
+the target has advanced, escalate recovery for the original card. A successful
+run for the later card leaves the original card's missing list unresolved.
 
 Roll out `ownersBalancesLoop`, `subscriptionsTopUpLoop`, `api`, and then the
 `subscriptionsDaily` stack (including coverage reconciliation) before the

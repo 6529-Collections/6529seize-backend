@@ -13,6 +13,10 @@ import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
 import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
+import {
+  fetchSubscriptionEligibilityForecast,
+  getSubscriptionCardCounts
+} from '@/subscriptionsDaily/subscription-eligibility.db';
 import { flag, Flag } from '../opening/legacy-tables';
 import type { SubscriptionChange } from '../records/subscription-records';
 import { insertIdentityLog } from '../timeline/journal';
@@ -315,7 +319,13 @@ async function cardEffects(
     await assertOpen(scope, tokenId);
   }
   const mode = await modeOf(scope);
-  const eligibility = await eligibilityOf(scope);
+  const { defaultCount: eligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(
+      scope.consolidationKey,
+      scope.options
+    )
+  );
   const count = mode?.subscribeAllEditions ? eligibility : 1;
   return effects(scope, {
     mode: null,
@@ -347,7 +357,13 @@ async function countEffects(
   change: Extract<SubscriptionChange, { type: 'subs.count' }>
 ): Promise<ChoiceEffects> {
   const { tokenId, count } = change;
-  const eligibility = await eligibilityOf(scope);
+  const { requestLimit: eligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(
+      scope.consolidationKey,
+      scope.options
+    )
+  );
   if (scope.rules) {
     await assertOpen(scope, tokenId);
     const [row] = await q<{ subscribed: Flag }>(

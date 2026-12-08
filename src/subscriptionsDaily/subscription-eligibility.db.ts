@@ -76,6 +76,20 @@ export function getRolloverCardEligibility(
   return undefined;
 }
 
+export function getSubscriptionCardCounts(
+  tokenId: number,
+  { nextEligibility, rollover }: SubscriptionEligibilityForecast
+) {
+  const defaultCount =
+    getRolloverCardEligibility(tokenId, rollover)?.count ?? nextEligibility;
+  return {
+    defaultCount,
+    // A projection can grow before cutoff. Keep the existing request range
+    // and also allow a request for editions the target card already projects.
+    requestLimit: Math.max(nextEligibility, defaultCount)
+  };
+}
+
 async function loadSeasons(db: SqlExecutor, options?: DbQueryOptions) {
   return db.execute<IndexedSeason>(
     `SELECT id, start_index, end_index, \`count\` FROM ${MEMES_SEASONS_TABLE}
@@ -123,7 +137,12 @@ export async function fetchDailySubscriptionEligibilityBasis(
 ): Promise<SubscriptionEligibilityBasis> {
   const [latest, previous] = await loadSeasons(sqlExecutor, PRIMARY);
   if (!latest && tokenId === 1) return { seasonId: null };
-  if (!latest || Number(latest.end_index) + 1 !== tokenId) {
+  if (
+    !latest ||
+    Number(latest.end_index) + 1 !== tokenId ||
+    (Number(latest.count) <= SUBSCRIPTION_OPENING_CARDS &&
+      tokenId - Number(latest.start_index) !== Number(latest.count))
+  ) {
     throw new Error(
       `Meme season index is not ready for subscription list #${tokenId}`
     );
@@ -163,7 +182,7 @@ async function loadOpeningOwnership(
        LEFT JOIN ${TRANSFER_RECONCILIATIONS_TABLE} pending
          ON pending.consumer = 'owners' AND pending.wallet = mint.to_address
       WHERE mint.contract = :contract AND mint.token_id BETWEEN :first AND :last
-        AND mint.from_address = :zeroAddress`,
+        AND mint.from_address = :zeroAddress AND mint.token_count > 0`,
     { first, last, contract: MEMES_CONTRACT, zeroAddress: NULL_ADDRESS },
     options
   );
@@ -200,9 +219,15 @@ export async function fetchSubscriptionEligibility(
 
 async function readProfileEligibility(
   key: string,
-  basis: SubscriptionEligibilityBasis | null
+  basis: SubscriptionEligibilityBasis | null,
+  options?: DbQueryOptions
 ): Promise<number> {
-  const eligibility = await fetchSubscriptionSets(sqlExecutor, [key], basis);
+  const eligibility = await fetchSubscriptionSets(
+    sqlExecutor,
+    [key],
+    basis,
+    options
+  );
   return eligibility.get(key) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY;
 }
 
@@ -222,33 +247,36 @@ function lastScheduledTokenInSeason(firstTokenId: number): number {
 
 async function projectOpeningEligibility(
   key: string,
-  latest: IndexedSeason,
-  firstTokenId: number
+  seasonId: number,
+  openingCards: OpeningCards,
+  options?: DbQueryOptions
 ): Promise<number | null> {
+  if (openingCards.count === 0) return null;
+
   // Keep the last complete projection if the season index advances before
   // the mint transactions or consolidated ownership for the newest card.
-  for (let count = Number(latest.count); count > 0; count--) {
-    const openingCards = {
-      first: firstTokenId,
-      last: firstTokenId + count - 1,
-      count
-    };
-    const { ready } = await loadOpeningOwnership(openingCards);
-    if (ready) {
-      return readProfileEligibility(key, {
-        seasonId: Number(latest.id),
-        openingCards
-      });
-    }
+  const { ready } = await loadOpeningOwnership(openingCards, options);
+  if (ready) {
+    return readProfileEligibility(key, { seasonId, openingCards }, options);
   }
-  return null;
+  return projectOpeningEligibility(
+    key,
+    seasonId,
+    {
+      first: openingCards.first,
+      last: openingCards.last - 1,
+      count: openingCards.count - 1
+    },
+    options
+  );
 }
 
 export async function fetchSubscriptionEligibilityForecast(
-  consolidationKey: string
+  consolidationKey: string,
+  options?: DbQueryOptions
 ): Promise<SubscriptionEligibilityForecast> {
   const key = consolidationKey.toLowerCase();
-  const [latest, previous] = await loadSeasons(sqlExecutor);
+  const [latest, previous] = await loadSeasons(sqlExecutor, options);
   if (!latest) return { nextEligibility: MINIMUM_SUBSCRIPTION_ELIGIBILITY };
 
   const basis = selectBasis(latest, previous);
@@ -258,7 +286,7 @@ export async function fetchSubscriptionEligibilityForecast(
     indexedCount > SUBSCRIPTION_OPENING_CARDS &&
     startsScheduledSeason(nextTokenId)
   ) {
-    const nextEligibility = await readProfileEligibility(key, basis);
+    const nextEligibility = await readProfileEligibility(key, basis, options);
     return {
       nextEligibility,
       rollover: {
@@ -271,24 +299,31 @@ export async function fetchSubscriptionEligibilityForecast(
     };
   }
   if (indexedCount < 1 || indexedCount > SUBSCRIPTION_OPENING_CARDS) {
-    return { nextEligibility: await readProfileEligibility(key, basis) };
+    return {
+      nextEligibility: await readProfileEligibility(key, basis, options)
+    };
   }
 
   const firstTokenId = Number(latest.start_index);
-  const isOpening = indexedCount < SUBSCRIPTION_OPENING_CARDS;
   const [previousSeasonEligibility, currentSeasonEligibility] =
     await Promise.all([
-      readProfileEligibility(key, {
-        seasonId: previous ? Number(previous.id) : null
-      }),
-      isOpening
-        ? projectOpeningEligibility(key, latest, firstTokenId)
-        : readProfileEligibility(key, basis)
+      readProfileEligibility(key, { seasonId: previous?.id ?? null }, options),
+      projectOpeningEligibility(
+        key,
+        Number(latest.id),
+        {
+          first: firstTokenId,
+          last: firstTokenId + indexedCount - 1,
+          count: indexedCount
+        },
+        options
+      )
     ]);
   return {
-    nextEligibility: isOpening
-      ? previousSeasonEligibility
-      : (currentSeasonEligibility ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY),
+    nextEligibility:
+      indexedCount < SUBSCRIPTION_OPENING_CARDS
+        ? previousSeasonEligibility
+        : (currentSeasonEligibility ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY),
     rollover: {
       firstTokenId,
       lastTokenId: lastScheduledTokenInSeason(firstTokenId),

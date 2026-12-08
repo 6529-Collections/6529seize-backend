@@ -29,6 +29,7 @@ class MockSqlExecutor extends SqlExecutor {
     private readonly opening?: {
       count: number;
       start?: number;
+      end?: number;
       ownerBlock?: number;
       indexedCards?: number;
       pendingMintOwner?: boolean;
@@ -53,7 +54,7 @@ class MockSqlExecutor extends SqlExecutor {
         {
           id: this.maxSeasonId,
           start_index: start,
-          end_index: start + count - 1,
+          end_index: this.opening?.end ?? start + count - 1,
           count
         },
         { id: this.maxSeasonId - 1, start_index: 71, end_index: 100, count: 30 }
@@ -265,6 +266,65 @@ describe('season rollover eligibility', () => {
     ).resolves.toMatchObject({
       nextEligibility: 10,
       rollover: { nextCardPosition: 3, currentSeasonEligibility: 5 }
+    });
+  });
+
+  it('uses the last verified projection until the third card ownership catches up', async () => {
+    const opening = {
+      count: 3,
+      indexedCards: 2,
+      openingSets: 5,
+      ownerBlock: 50,
+      previousSets: 10
+    };
+    const executor = new MockSqlExecutor(18, {}, opening);
+    setSqlExecutor(executor);
+
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({
+      nextEligibility: 5,
+      rollover: { nextCardPosition: 4, currentSeasonEligibility: 5 }
+    });
+    expect(
+      executor.queries.filter(({ sql }) => sql.includes('MAX(mint.block)'))
+    ).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({ last: 103 })
+      }),
+      expect.objectContaining({
+        params: expect.objectContaining({ last: 102 })
+      })
+    ]);
+    await expect(fetchDailySubscriptionEligibilityBasis(104)).rejects.toThrow(
+      'indexed opening cards 2/3'
+    );
+
+    opening.indexedCards = 3;
+    opening.openingSets = 4;
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({ nextEligibility: 4 });
+    await expect(
+      fetchDailySubscriptionEligibilityBasis(104)
+    ).resolves.toMatchObject({
+      openingCards: { first: 101, last: 103, count: 3 }
+    });
+  });
+
+  it('rejects gaps in the indexed season opening before choosing a daily basis', async () => {
+    const opening = { count: 2, end: 103, previousSets: 10 };
+    const executor = new MockSqlExecutor(18, {}, opening);
+    setSqlExecutor(executor);
+
+    await expect(fetchDailySubscriptionEligibilityBasis(104)).rejects.toThrow(
+      'season index is not ready for subscription list #104'
+    );
+    expect(executor.queries).toHaveLength(1);
+
+    opening.end = 102;
+    await expect(fetchDailySubscriptionEligibilityBasis(103)).resolves.toEqual({
+      seasonId: 17
     });
   });
 

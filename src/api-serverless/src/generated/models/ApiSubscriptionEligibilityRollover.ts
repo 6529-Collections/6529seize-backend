@@ -21,7 +21,7 @@ export class ApiSubscriptionEligibilityRollover {
     */
     'next_card_position': number;
     /**
-    * Estimated eligibility for card 4 onward. Null means no current-season cards are indexed yet.
+    * Estimated eligibility for card 4 onward. Null means no opening card has complete mint and ownership data yet.
     */
     'current_season_eligibility': number | null;
 

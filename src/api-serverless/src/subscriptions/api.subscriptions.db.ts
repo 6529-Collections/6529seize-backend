@@ -37,14 +37,12 @@ import { BadRequestException } from '@/exceptions';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
 import { equalIgnoreCase } from '@/strings';
-import {
-  fetchSubscriptionEligibility,
-  fetchSubscriptionEligibilityForKeys
-} from '@/subscriptionsDaily/db.subscriptions';
+import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
 import {
   fetchSubscriptionEligibilityForecast,
   getRolloverCardEligibility,
+  getSubscriptionCardCounts,
   SUBSCRIPTION_OPENING_CARDS
 } from '@/subscriptionsDaily/subscription-eligibility.db';
 import {
@@ -441,15 +439,16 @@ export async function fetchUpcomingMemeSubscriptions(
   );
 
   const subscriptions: NFTSubscription[] = [];
-  const { nextEligibility, rollover } =
-    await fetchSubscriptionEligibilityForecast(scope.consolidationKey);
+  const forecast = await fetchSubscriptionEligibilityForecast(
+    scope.consolidationKey
+  );
   const subscribeAllEditions = mode?.subscribe_all_editions ?? false;
   for (let i = 1; i <= cardCount; i++) {
     const id = maxMemeId + i;
     const sub = results.find((r) => Number(r.token_id) === id);
-    const eligibility = getRolloverCardEligibility(id, rollover);
+    const eligibility = getRolloverCardEligibility(id, forecast.rollover);
     const defaultCount = subscribeAllEditions
-      ? (eligibility?.count ?? nextEligibility)
+      ? getSubscriptionCardCounts(id, forecast).defaultCount
       : 1;
 
     subscriptions.push({
@@ -484,25 +483,25 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   }
 
   const scope = await subscriptionReadScope(consolidationKey);
-  const [{ nextEligibility, rollover }, mode, subscription] = await Promise.all(
-    [
-      fetchSubscriptionEligibilityForecast(scope.consolidationKey),
-      getForConsolidationKey(
-        scope.key,
-        scope.tables.mode,
-        undefined,
-        scope.tables.key
-      ) as Promise<SubscriptionMode | null>,
-      fetchSubscriptionForConsolidationKey(
-        scope.key,
-        MEMES_CONTRACT,
-        memeId,
-        scope.tables
-      )
-    ]
+  const [forecast, mode, subscription] = await Promise.all([
+    fetchSubscriptionEligibilityForecast(scope.consolidationKey),
+    getForConsolidationKey(
+      scope.key,
+      scope.tables.mode,
+      undefined,
+      scope.tables.key
+    ) as Promise<SubscriptionMode | null>,
+    fetchSubscriptionForConsolidationKey(
+      scope.key,
+      MEMES_CONTRACT,
+      memeId,
+      scope.tables
+    )
+  ]);
+  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
+    memeId,
+    forecast
   );
-  const subscriptionEligibility =
-    getRolloverCardEligibility(memeId, rollover)?.count ?? nextEligibility;
   if (subscription && !subscription.subscribed) {
     return {
       subscribed: false,
@@ -557,8 +556,10 @@ export async function updateSubscription(
 
   const mode = await fetchSubscriptionModeForConsolidationKey(consolidationKey);
   let subscribedCount = 1;
-  const subscriptionEligibility =
-    await fetchSubscriptionEligibility(consolidationKey);
+  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(consolidationKey)
+  );
   if (mode?.subscribe_all_editions) {
     subscribedCount = subscriptionEligibility;
   }
@@ -632,8 +633,10 @@ export async function updateSubscriptionCount(
     );
   }
 
-  const subscriptionEligibility =
-    await fetchSubscriptionEligibility(consolidationKey);
+  const { requestLimit: subscriptionEligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(consolidationKey)
+  );
 
   if (count > subscriptionEligibility) {
     throw new BadRequestException(
