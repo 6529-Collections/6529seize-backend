@@ -2078,56 +2078,61 @@ router.get(
 
 router.get(
   '/owners-balances',
+  openApiOperation('getOwnerBalances'),
   cacheRequest(),
   async (
     req: GetOwnerBalancesRequest,
     res: Response<ApiResponse<GetOwnerBalancesResponse>>
   ) => {
-    res.send(await handleGetOwnerBalances(req));
+    await runOpenApiOperation(req, res, () => handleGetOwnerBalances(req));
   }
 );
 
 router.get(
   '/owners-balances/consolidation/:consolidation_key',
+  openApiOperation('getOwnerBalanceByConsolidationKey'),
   cacheRequest(),
   async (
     req: GetOwnerBalanceByConsolidationKeyRequest,
     res: Response<ApiResponse<GetOwnerBalanceByConsolidationKeyResponse>>
   ) => {
-    res.send(await handleGetOwnerBalanceByConsolidationKey(req));
+    await runOpenApiOperation(req, res, () => handleGetOwnerBalanceByConsolidationKey(req));
   }
 );
 
 router.get(
   '/owners-balances/consolidation/:consolidation_key/memes',
+  openApiOperation('getMemesOwnerBalanceByConsolidationKey'),
   cacheRequest(),
   async (
     req: GetMemesOwnerBalanceByConsolidationKeyRequest,
     res: Response<ApiResponse<GetMemesOwnerBalanceByConsolidationKeyResponse>>
   ) => {
-    res.send(await handleGetMemesOwnerBalanceByConsolidationKey(req));
+    await runOpenApiOperation(req, res, () => handleGetMemesOwnerBalanceByConsolidationKey(req));
   }
 );
 
 router.get(
   '/owners-balances/wallet/:wallet',
+  openApiOperation('getOwnerBalanceByWallet'),
   cacheRequest(),
   async (
     req: GetOwnerBalanceByWalletRequest,
     res: Response<ApiResponse<GetOwnerBalanceByWalletResponse>>
   ) => {
-    res.send(await handleGetOwnerBalanceByWallet(req));
+    await runOpenApiOperation(req, res, () => handleGetOwnerBalanceByWallet(req));
   }
 );
 
 router.get(
   '/owners-balances/wallet/:wallet/memes',
+  openApiOperation('getMemesOwnerBalanceByWallet'),
   cacheRequest(),
   async (
     req: GetMemesOwnerBalanceByWalletRequest,
     res: Response<ApiResponse<GetMemesOwnerBalanceByWalletResponse>>
   ) => {
-    res.send(await handleGetMemesOwnerBalanceByWallet(req));
+    await runOpenApiOperation(req, res, () => handleGetMemesOwnerBalanceByWallet(req));
   }
 );
 
