@@ -10,6 +10,7 @@
  * Do not edit the class manually.
  */
 
+import { ApiChainRelayJoinOutcome } from '../models/ApiChainRelayJoinOutcome';
 import { ApiChainRelayTransactionStatus } from '../models/ApiChainRelayTransactionStatus';
 import { HttpFile } from '../http/http';
 
@@ -27,7 +28,7 @@ export class ApiChainRelayPendingResult {
     'op_type'?: number;
     'node_tx_id'?: string;
     /**
-    * Refusal code or result name when available
+    * Refusal code or result name when available. A refusal by the relay\'s check just before sending carries the relay\'s own code (such as WALLET_TOO_NEW, as in the 400 answers) and no tx: nothing reached the network, and no fee was taken.
     */
     'code'?: string | null;
     /**
@@ -35,6 +36,7 @@ export class ApiChainRelayPendingResult {
     */
     'checked_at'?: number;
     'tx'?: ApiChainRelayTransactionStatus;
+    'control'?: ApiChainRelayJoinOutcome;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -93,6 +95,12 @@ export class ApiChainRelayPendingResult {
             "name": "tx",
             "baseName": "tx",
             "type": "ApiChainRelayTransactionStatus",
+            "format": ""
+        },
+        {
+            "name": "control",
+            "baseName": "control",
+            "type": "ApiChainRelayJoinOutcome",
             "format": ""
         }    ];
 
