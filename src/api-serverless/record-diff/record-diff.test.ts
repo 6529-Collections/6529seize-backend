@@ -91,7 +91,9 @@ describe('record-diff', () => {
       headers: {
         ...response().headers,
         date: 'Wed, 09 Dec 2026 10:00:00 GMT',
-        etag: 'W/"2"'
+        etag: 'W/"2"',
+        'x-amzn-requestid': 'another-request',
+        'x-ratelimit-remaining': '41'
       }
     });
     const result = run(['diff', recording([response()]), recording([head])]);

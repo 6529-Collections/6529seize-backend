@@ -21,7 +21,8 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const API_PORT = 3000;
 const LOCAL_API_URL = `http://127.0.0.1:${API_PORT}`;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
-// Headers that change on every response, or follow from the body alone.
+// Headers that change on every response, or follow from the body alone,
+// including those API Gateway and the rate limiter add on a deployed API.
 const VOLATILE_HEADERS = new Set([
   'connection',
   'content-length',
@@ -29,6 +30,12 @@ const VOLATILE_HEADERS = new Set([
   'etag',
   'keep-alive',
   'transfer-encoding',
+  'x-amz-apigw-id',
+  'x-amzn-remapped-content-length',
+  'x-amzn-requestid',
+  'x-amzn-trace-id',
+  'x-ratelimit-remaining',
+  'x-ratelimit-reset',
   'x-request-id'
 ]);
 const MAX_DIFFS_PER_REQUEST = 20;

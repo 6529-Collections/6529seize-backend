@@ -19,8 +19,9 @@ a request set against two local API builds, `base` (usually `main`) and
   either way, so a burst limit can't make a run depend on timing.
 - **Only GET**: request sets can't contain anything else.
 - Headers that change on every response or follow from the body (`Date`,
-  `ETag`, `Content-Length`, `X-Request-Id`, connection headers) are not
-  compared. Everything else is, including `Content-Type`, `Cache-Control`,
+  `ETag`, `Content-Length`, `X-Request-Id`, connection headers, and on a
+  deployed API the API Gateway ids and the rate limiter's remaining count and
+  reset time) are not compared. Everything else is, including `Content-Type`, `Cache-Control`,
   `Retry-After`, `Vary` and `X-Cache`. Both builds get the same requests in
   the same order against an empty cache, so `X-Cache` only differs when a
   route's caching changed.
