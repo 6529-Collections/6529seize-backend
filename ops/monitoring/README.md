@@ -480,7 +480,10 @@ The API writes one request record (`_type` `6529.api.request.v1`) per HTTP
 request to its log group, as an EMF line. CloudWatch extracts one metric from
 it: `6529/Api` `Latency` in milliseconds (high resolution), with only the
 `Environment` (`prod` or `staging`) and `Route` dimensions. Its sample count is
-the request count. Every other field (`Method`, `Path`, `Status`,
+the request count, but it can run slightly high: CloudWatch can count a short
+batch of records twice (seen on staging: 0.1% over 17 hours, 6% within one
+minute). For an exact count, count the records with Logs Insights once the
+window is about five minutes old. Every other field (`Method`, `Path`, `Status`,
 `StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`, and
 `Timings` on slow requests) exists only in the log record.
 

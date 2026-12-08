@@ -12,7 +12,8 @@ The API writes one record per HTTP request. CloudWatch keeps it in two forms:
   for the log group's retention.
 - **The metric** `6529/Api` `Latency` (ms) with the dimensions `Environment`
   and `Route` only: cheap, kept 15 months, percentiles at any period; its
-  sample count is the number of requests.
+  sample count is the number of requests, at times slightly too high (see
+  Limits).
 
 Read [references/data.md](../../../ops/skills/api-endpoint-monitoring/references/data.md)
 before your first query: fields, route labels, metric resolution and
@@ -58,6 +59,7 @@ retention, alarms. Exact commands for every step are in
    | ---------------------------------------------------------- | ------------------------------------------ |
    | Per-route requests and percentiles, any range in 15 months | Metric: `rank`, `series`, `compare`        |
    | Any field (status, authenticated, path, timings, SQL)      | Records: `logs` (within log retention)     |
+   | Exact request counts (window over five minutes old)        | Records: `logs` with `stats count(*)`      |
    | One request, or requests for a path                        | Records: `logs` with `RequestId` or `Path` |
    | Alarms in a window and their routes                        | `alarms`                                   |
    | When a PR or commit reached an environment                 | `deployed`                                 |
@@ -181,11 +183,16 @@ any of these:
   the last two weeks; a dashboard `SEARCH` returns at most 500 routes (the
   helper does not use `SEARCH` and has no such cap). Add older routes with
   `--route`.
-- **Exact request counts come from the metric** (`SampleCount`). Logs
-  Insights results for the last few minutes can be incomplete and can differ
-  between runs: when counts matter, end a records window 5 to 10 minutes ago.
-  Percentiles from the metric and the records differ by a few percent, more
-  with few requests: compare like with like.
+- **Exact request counts come from the records** (Logs Insights), once the
+  window ended more than about five minutes ago; results for the last few
+  minutes can be incomplete and can differ between runs. The metric's
+  `SampleCount` is there at once and is normally the same number, but it can
+  run slightly high, because CloudWatch can count a short batch of records
+  twice (seen on staging: 0.1% over 17 hours, 6% within one minute). Use the
+  record count when the exact number matters, for example when comparing
+  with API Gateway. The double count barely moves percentiles, but metric
+  and record percentiles differ by a few percent anyway, more with few
+  requests: compare like with like.
 - **Staging is not prod:** little traffic, synthetic checks, different data.
   Never present staging numbers as prod behaviour.
 - **Records began with the request record deploy** to each environment; there

@@ -56,6 +56,7 @@ node $H rank --env staging --profile <profile> --since 24h --stat p99 --min-requ
 
 ```text
 # window 2026-12-06T14:29:00Z to 2026-12-07T14:29:00Z; 134 routes with data in the last two weeks
+# requests are the metric's sample count, which can run slightly high; count records with logs for an exact number
 route	requests	per_min	p99	product
 GET /api/profiles/:identity/cic/statements	654	0.5	217.3	142.1
 GET /api/identities/:identity_key	831	0.6	155.3	129.1
@@ -66,8 +67,8 @@ GET /health	253	0.2	385.3	97.5
 CloudWatch statistic: `p50`, `p99.9`, `Average`, `Maximum`, `TM(10%:90%)`,
 or `PR(:500)` (the percentage of requests at or under 500 ms).
 
-One route over time; `requests` is the count per period, so `--period 60`
-gives requests per minute:
+One route over time; `requests` is the metric's count per period, so
+`--period 60` gives requests per minute:
 
 ```bash
 node $H series --env staging --profile <profile> --since 24h --route "GET /api/waves/:id" --stat p95 --period 300
@@ -402,11 +403,17 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 - **`start-query` returns before the query runs.** Poll `get-query-results`
   until `status` is `Complete`; an earlier read shows partial or no rows.
 - **The last few minutes.** Logs Insights results for a window that ended
-  minutes ago can be incomplete and can differ between runs; the metric's
-  `SampleCount` is exact. On staging, one closed 4-minute window gave 170,
-  183, 175 and 175 records in four runs while the metric said 183. When
-  counts matter, end the window 5 to 10 minutes ago and take counts from the
-  metric. `AWS/Lambda` `Invocations` is not the request count either.
+  minutes ago can be incomplete and can differ between runs: on staging, one
+  closed 4-minute window gave 170, 183, 175 and 175 records in four runs
+  while the metric said 183. Once the window ended more than about five
+  minutes ago, the record count is exact.
+- **The metric can count a batch twice.** `SampleCount` is there at once
+  and is normally the record count, but CloudWatch can count a short batch
+  of records twice: on staging, 87 samples too many in 17 hours (0.1%), 56
+  of them in the minute of 2026-12-07T18:27Z (1,024 against 968 records,
+  6%). When the exact number matters, for example when comparing with API
+  Gateway's `Count`, count the records. Percentiles barely move.
+  `AWS/Lambda` `Invocations` is not the request count either.
 - **Both ends included.** `start-query` includes its end second: 14:00 to
   14:10 also counts 14:10:00 (26 more requests on staging than the metric's
   14:00 to 14:10). The helper ends one second earlier; in raw CLI calls, pass
@@ -422,6 +429,21 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 - **10,000 rows at most.** A query that returns exactly 10,000 rows is cut.
   Aggregate with `stats`, narrow the window, or split it; "every route per
   minute for a day" is too many rows.
+- **`get-metric-data` can stop short without an error.** Check the
+  `StatusCode` of every result: anything but `Complete` is incomplete. One
+  call returns at most 100,800 datapoints, and the series a `SEARCH` matches
+  count toward that, not only the expression's result. An expression gets
+  no `NextToken`, so the CLI cannot fetch the rest. On staging,
+  `SUM(SEARCH(..., 'SampleCount', 60))` over every route plus API Gateway's
+  `Count`, for 17.4 hours in one call, came back `PartialData`: 71,320 and
+  71,271 requests instead of 79,303 and 79,216. With `--max-datapoints
+  1650`, a 2-hour `SUM(SEARCH(...))` returned 49 minutes scattered over the
+  window, with values far too low (564 requests instead of 18,084). Use a
+  larger period (300 s over those 17.4 hours was `Complete`) or split the
+  window (2-hour parts were `Complete`). For plain metric queries the CLI
+  fetches the remaining pages itself and returns one result per query and
+  page: join them by `Id`. The helper does, and stops with an error rather
+  than print anything short of `Complete`.
 - **zsh does not split words.** `aws ... $OPTIONS` passes one argument. Use
   an array (`P=(--profile x --region y)`, then `"${P[@]}"`) or the helper.
 - **Billing.** Logs Insights charges per GB scanned. Three hours of staging
@@ -430,5 +452,4 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 - **Metric and record percentiles differ slightly.** For the same 40 minutes
   on staging, the metric gave p95 90.4 ms and p99 198.5 ms where the records'
   `pct()` gave 94 and 203; with 15 requests, p95 374.9 against 395 ms.
-  Request counts matched exactly once the window had settled. Compare like
-  with like, and say which source a number comes from.
+  Compare like with like, and say which source a number comes from.
