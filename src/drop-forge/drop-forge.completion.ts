@@ -1,8 +1,91 @@
 import { clearSettledLaunchRetries } from '@/drop-forge/drop-forge.wallet-retry';
-import { LaunchRecord } from '@/drop-forge/drop-forge.types';
+import {
+  reportActionSkip,
+  reportPhaseCompletion
+} from '@/drop-forge/drop-forge.groups';
+import { setLaunchState } from '@/drop-forge/drop-forge.repository';
+import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
+import {
+  clearAirdropCap,
+  isLaunchActionSettled,
+  LaunchAction,
+  LaunchRecord
+} from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { mintingClaimActionsDb } from '@/api/minting-claims/minting-claim-actions.db';
 import { isSupportedMintingClaimActionType } from '@/minting-claims/minting-claim-actions';
+
+export function matchesObservedProof(
+  record: LaunchRecord,
+  action: LaunchAction,
+  proof: NonNullable<LaunchRecord['data']['manual_transactions']>[number]
+): boolean {
+  if (proof.state !== 'CONFIRMED') return false;
+  if (isResearchAirdrop(action))
+    return proof.action === 'RESEARCH_AIRDROP' && proof.method === 'airdrop';
+  const method =
+    action.kind === 'INITIALIZE' ? 'initializeClaim' : 'updateClaim';
+  return (
+    proof.phase === action.phase &&
+    proof.method === method &&
+    proof.metadata === (action.target_metadata ?? record.data.metadata)
+  );
+}
+
+export function recordObservedCompletion(
+  record: LaunchRecord,
+  action: LaunchAction,
+  completed: { total: number; metadata?: string }
+): void {
+  if (action.recovery?.outcome) {
+    action.recovery_history = [
+      ...(action.recovery_history ?? []),
+      action.recovery
+    ];
+    delete action.recovery;
+    delete action.signed_tx;
+    delete action.unsigned_tx;
+    delete action.window_reported;
+    clearAirdropCap(action);
+    delete action.hash;
+    delete action.block_hash;
+    delete action.block_number;
+  }
+  action.state = 'CONFIRMED';
+  action.observed = true;
+  if (action.kind === 'INITIALIZE' && completed.metadata !== undefined)
+    record.data.metadata = completed.metadata;
+  const proof = [...(record.data.manual_transactions ?? [])]
+    .reverse()
+    .find((it) => matchesObservedProof(record, action, it));
+  if (proof) {
+    action.hash = proof.hash;
+    action.block_hash = proof.block_hash;
+    action.block_number = proof.block_number;
+  }
+  if (action.kind === 'UPDATE') {
+    action.expected_supply = completed.total;
+    action.airdrop_baseline =
+      completed.total -
+      record.data.actions
+        .filter((it) => it.phase === action.phase)
+        .reduce((n, it) => n + (it.credited_tokens ?? 0), 0);
+  }
+  if (action.kind === 'METADATA')
+    record.data.metadata = action.target_metadata!;
+  if (!isResearchAirdrop(action) || !proof) reportActionSkip(record, action);
+  reportPhaseCompletion(record, action);
+}
+
+export function completeLaunchIfSettled(record: LaunchRecord): boolean {
+  if (!record.data.actions.every(isLaunchActionSettled)) return false;
+  setLaunchState(
+    record,
+    'COMPLETED',
+    'All launch work completed, including post-mint Research reconciliation.'
+  );
+  return true;
+}
 
 function flagsForLabel(label: string, separatePublic: boolean): string[] {
   switch (label) {

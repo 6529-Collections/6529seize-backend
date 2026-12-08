@@ -601,6 +601,35 @@ it('preserves verified Research supply when the scheduling clock fails', async (
   expect(signer.sign).not.toHaveBeenCalled();
 });
 
+it('reports a verified shortfall when the supply check crosses the cutoff', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(304);
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  advance(cutoff - (await chain.now()) - 1);
+  chain.completed.mockImplementationOnce(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    advance(1);
+    return null;
+  });
+
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining('target is still short by 1')
+    })
+  ]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
 it('flags a confirmed configuration mismatch immediately without scheduling another delivery', async () => {
   const { worker, research, record, chain, signer } =
     expiredManualResearch(305);

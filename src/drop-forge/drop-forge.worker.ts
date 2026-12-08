@@ -1,7 +1,6 @@
 import {
   dueActions,
   reportActionFailure,
-  reportActionSkip,
   reportPhaseCompletion,
   isPhaseAction,
   capRankedAirdrop,
@@ -17,7 +16,12 @@ import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { LaunchChain, ChainReceipt } from '@/drop-forge/drop-forge.chain';
 import { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
-import { mirrorCompletion } from '@/drop-forge/drop-forge.completion';
+import {
+  completeLaunchIfSettled,
+  matchesObservedProof,
+  mirrorCompletion,
+  recordObservedCompletion
+} from '@/drop-forge/drop-forge.completion';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import {
@@ -115,23 +119,6 @@ export function waitingForPhaseAirdrops(
             earlier.label !== action.label &&
             earlier.label?.endsWith(' Subscription Airdrops')))
     )
-  );
-}
-
-function matchesObservedProof(
-  record: LaunchRecord,
-  action: LaunchAction,
-  proof: NonNullable<LaunchRecord['data']['manual_transactions']>[number]
-): boolean {
-  if (proof.state !== 'CONFIRMED') return false;
-  if (isResearchAirdrop(action))
-    return proof.action === 'RESEARCH_AIRDROP' && proof.method === 'airdrop';
-  const method =
-    action.kind === 'INITIALIZE' ? 'initializeClaim' : 'updateClaim';
-  return (
-    proof.phase === action.phase &&
-    proof.method === method &&
-    proof.metadata === (action.target_metadata ?? record.data.metadata)
   );
 }
 
@@ -449,12 +436,7 @@ export class DropForgeWorker {
       await this.repository.save(record, ctx);
       return null;
     }
-    if (record.data.actions.every(isLaunchActionSettled)) {
-      setLaunchState(
-        record,
-        'COMPLETED',
-        'All launch work completed, including post-mint Research reconciliation.'
-      );
+    if (completeLaunchIfSettled(record)) {
       await this.repository.save(record, ctx);
       return null;
     }
@@ -645,15 +627,15 @@ export class DropForgeWorker {
       else this.flagManualResearchReview(record, action, block, now, message);
       return;
     }
-    this.finishManualResearchCheck(record, action, block, now);
+    await this.finishManualResearchCheck(record, action, block, now);
   }
 
-  private finishManualResearchCheck(
+  private async finishManualResearchCheck(
     record: LaunchRecord,
     action: LaunchAction,
     block: number,
-    now: number
-  ): void {
+    verifiedAt: number
+  ): Promise<void> {
     const recheck = action.research_recheck;
     delete action.research_recheck;
     if (recheck && recheck.failures > MANUAL_RESEARCH_RETRY_DELAYS.length)
@@ -661,7 +643,17 @@ export class DropForgeWorker {
     const total = action.supply_evidence?.rpc_total;
     if (total === undefined || awaitsManualResearchSupply(record.data, action))
       return;
-    if (now < action.deadline - SUBMISSION_CUTOFF_SECONDS) return;
+    const cutoff = action.deadline - SUBMISSION_CUTOFF_SECONDS;
+    // Verification can cross the cutoff. If the clock is unavailable, the
+    // scheduled follow-up checks again without spending a supply retry.
+    const now =
+      verifiedAt < cutoff
+        ? await this.chain.now().catch((error: unknown) => {
+            if (!isTemporaryLaunchRead(error)) throw error;
+            return verifiedAt;
+          })
+        : verifiedAt;
+    if (now < cutoff) return;
     const missing = researchAirdropAmount(total, record.data.edition_size);
     this.flagManualResearchReview(
       record,
@@ -734,46 +726,9 @@ export class DropForgeWorker {
     action: LaunchAction
   ): Promise<boolean> {
     const completed = await this.chain.completed?.(record.data, action);
-    if (completed) {
-      if (action.recovery?.outcome) {
-        action.recovery_history = [
-          ...(action.recovery_history ?? []),
-          action.recovery
-        ];
-        delete action.recovery;
-        delete action.signed_tx;
-        delete action.hash;
-        delete action.block_hash;
-        delete action.block_number;
-      }
-      action.state = 'CONFIRMED';
-      action.observed = true;
-      if (action.kind === 'INITIALIZE' && completed.metadata !== undefined)
-        record.data.metadata = completed.metadata;
-      const proof = [...(record.data.manual_transactions ?? [])]
-        .reverse()
-        .find((it) => matchesObservedProof(record, action, it));
-      if (proof) {
-        action.hash = proof.hash;
-        action.block_hash = proof.block_hash;
-        action.block_number = proof.block_number;
-      }
-      if (action.kind === 'UPDATE') {
-        action.expected_supply = completed.total;
-        action.airdrop_baseline =
-          completed.total -
-          record.data.actions
-            .filter((it) => it.phase === action.phase)
-            .reduce((n, it) => n + (it.credited_tokens ?? 0), 0);
-      }
-      if (action.kind === 'METADATA')
-        record.data.metadata = action.target_metadata!;
-      if (!isResearchAirdrop(action) || !proof)
-        reportActionSkip(record, action);
-      reportPhaseCompletion(record, action);
-      return true;
-    }
-    return false;
+    if (!completed) return false;
+    recordObservedCompletion(record, action, completed);
+    return true;
   }
 
   private expireAction(

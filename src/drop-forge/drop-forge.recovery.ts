@@ -19,14 +19,23 @@ import {
   RecoveryAttempt,
   RecoveryLedger
 } from '@/drop-forge/drop-forge.types';
-import { mirrorCompletion } from '@/drop-forge/drop-forge.completion';
+import {
+  completeLaunchIfSettled,
+  mirrorCompletion,
+  recordObservedCompletion
+} from '@/drop-forge/drop-forge.completion';
+import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { sourceMatchesLaunch } from '@/drop-forge/drop-forge.plan';
 import {
   RecoveryEvidence,
   validateRecoveryTransaction
 } from '@/drop-forge/drop-forge.recovery-chain';
 import { RequestContext } from '@/request.context';
-import { blocksResearchDelivery } from '@/drop-forge/drop-forge.research';
+import {
+  blocksResearchDelivery,
+  isResearchAirdrop,
+  manualResearchReceiptBlock
+} from '@/drop-forge/drop-forge.research';
 import {
   artistPaymentLimit,
   disabledActionReason,
@@ -126,7 +135,7 @@ export class DropForgeRecovery {
             throw new LaunchSafetyError(
               'Enable Automatic launch before authorizing fresh-nonce delivery'
             );
-          await this.retry(record, action, pending, request.operation);
+          await this.retry(record, action, pending, request.operation, txCtx);
         } else {
           await this.queueReplacement(
             record,
@@ -291,7 +300,8 @@ export class DropForgeRecovery {
     record: LaunchRecord,
     action: LaunchAction,
     pending: Reservation,
-    operation: string
+    operation: string,
+    ctx: RequestContext
   ): Promise<void> {
     const recovery = action.recovery;
     if (
@@ -318,11 +328,19 @@ export class DropForgeRecovery {
       throw new LaunchSafetyError(
         'Recovery winner is no longer finalized and canonical; retry is prohibited'
       );
-    const now = await this.chain.now();
     if (record.state === 'CANCELLED' || record.state === 'COMPLETED')
       throw new LaunchSafetyError(
         'Terminal launch requires manual delivery; automatic restart is prohibited'
       );
+    const completed = await this.verifyResearchRetry(record, action);
+    if (completed) {
+      await reconcileManual(record, this.chain, this.config);
+      recordObservedCompletion(record, action, completed);
+      await mirrorCompletion(record, ctx);
+      completeLaunchIfSettled(record);
+      return;
+    }
+    const now = await this.chain.now();
     const lateDelivery = operation === 'DELIVER_REMAINING';
     if (lateDelivery) {
       if (action.kind !== 'AIRDROP' || now < record.data.phases.at(-1)!.end)
@@ -331,7 +349,6 @@ export class DropForgeRecovery {
         );
     } else if (now >= action.deadline - 120)
       throw new LaunchSafetyError('Original execution window has closed');
-    await this.verifyResearchRetry(record, action);
     if (lateDelivery) {
       action.late_delivery = true;
       action.deadline = now + 86400;
@@ -354,19 +371,22 @@ export class DropForgeRecovery {
   private async verifyResearchRetry(
     record: LaunchRecord,
     action: LaunchAction
-  ): Promise<void> {
-    if (!blocksResearchDelivery(record.data, action)) return;
+  ): Promise<{ total: number } | null | undefined> {
+    if (!isResearchAirdrop(action)) return null;
 
     const checkedAction = { ...action };
-    if (!action.research_review_block && !action.research_recheck) {
-      const completed = await this.refreshResearchSupply(record, checkedAction);
-      if (completed) throw new LaunchSafetyError('Research target already met');
-    }
+    const completed =
+      !action.research_review_block &&
+      !action.research_recheck &&
+      manualResearchReceiptBlock(record.data, action) > 0
+        ? await this.refreshResearchSupply(record, checkedAction)
+        : null;
     if (blocksResearchDelivery(record.data, checkedAction))
       throw new LaunchSafetyError(
         'Research needs manual reconciliation before further delivery'
       );
     action.supply_evidence = checkedAction.supply_evidence;
+    return completed;
   }
   private async refreshResearchSupply(
     record: LaunchRecord,

@@ -1,5 +1,7 @@
 import { DropForgeWorker } from '@/drop-forge/drop-forge.worker';
 import { Transaction } from 'ethers';
+import { MEMES_CONTRACT } from '@/constants';
+import { mintingClaimActionsDb } from '@/api/minting-claims/minting-claim-actions.db';
 import {
   DropForgeRecovery,
   originalRecovery
@@ -38,8 +40,8 @@ jest.mock('@/api/minting-claims/minting-claim-actions.db', () => ({
     upsertAction: jest.fn().mockResolvedValue(undefined)
   }
 }));
-function setup(actionId?: string) {
-  const data = testLaunchData();
+function setup(actionId?: string, config = testConfig) {
+  const data = { ...testLaunchData(), contract: config.creator };
   const action = actionId
     ? data.actions.find((entry) => entry.id === actionId)!
     : data.actions[1];
@@ -72,6 +74,7 @@ function setup(actionId?: string) {
     now: jest.fn().mockResolvedValue(2000),
     verify: jest.fn().mockResolvedValue(undefined),
     completed: jest.fn().mockResolvedValue(null),
+    receipt: jest.fn(),
     broadcast: jest.fn().mockResolvedValue(undefined),
     prepareRecovery: jest.fn(
       async (_: unknown, __: unknown, operation: string) =>
@@ -110,7 +113,7 @@ function setup(actionId?: string) {
     )
   };
   const recovery = new DropForgeRecovery(
-    testConfig,
+    config,
     repository,
     chain as unknown as LaunchChain,
     signer
@@ -474,14 +477,6 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
         Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
       )
       .mockImplementationOnce(async (_data, action: LaunchAction) => {
-        action.supply_evidence = {
-          status: 'VERIFIED',
-          block_number: 100,
-          checked_at: 3
-        };
-        return { total: f.data.edition_size };
-      })
-      .mockImplementationOnce(async (_data, action: LaunchAction) => {
         expect(action.state).toBe('CANCELLED');
         action.supply_evidence = {
           status: 'VERIFIED',
@@ -503,10 +498,6 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
       'Research supply verification is temporarily unavailable'
     );
     expect(f.record).toEqual(before);
-    await expect(f.request(operation, 'retry-research')).rejects.toThrow(
-      'Research target already met'
-    );
-    expect(f.record).toEqual(before);
 
     f.signer.sign.mockClear();
     f.chain.broadcast.mockClear();
@@ -521,6 +512,81 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
     expect(f.chain.broadcast).not.toHaveBeenCalled();
   }
 );
+
+it('settles a cancelled Research top-up when fresh finalized supply meets the target', async () => {
+  const f = setup('research-airdrop', {
+    ...testConfig,
+    creator: MEMES_CONTRACT
+  });
+  await f.start();
+  await f.request('CANCEL');
+  f.ack();
+  await f.recovery.tick('launch');
+  const cancellation = f.action.recovery!.attempts[1].hash!;
+  f.mined(cancellation);
+  await f.recovery.tick('launch');
+  expect(f.action.state).toBe('CANCELLED');
+
+  for (const action of f.data.actions) {
+    if (action !== f.action) action.state = 'CONFIRMED';
+  }
+  const manualHash = 'manual-research';
+  f.action.manual_hashes = [manualHash];
+  f.action.supply_evidence = { status: 'WAITING', checked_at: 1 };
+  f.data.manual_transactions = [
+    {
+      hash: manualHash,
+      action: 'RESEARCH_AIRDROP',
+      method: 'airdrop',
+      state: 'CONFIRMED',
+      block_number: 99,
+      block_hash: 'manual-block'
+    }
+  ];
+  f.chain.receipt.mockImplementation(async (hash: string) => {
+    if (hash === cancellation) return f.evidence.get(hash)?.receipt;
+    return {
+      status: 1,
+      blockNumber: 99,
+      blockHash: 'manual-block',
+      confirmations: 12
+    };
+  });
+  const deadline = f.action.deadline;
+  f.chain.now.mockResolvedValue(deadline + 1);
+  f.chain.completed.mockImplementationOnce(
+    async (_data, action: LaunchAction) => {
+      action.supply_evidence = {
+        status: 'VERIFIED',
+        block_number: 100,
+        checked_at: 3
+      };
+      return { total: f.data.edition_size };
+    }
+  );
+  f.signer.sign.mockClear();
+  f.chain.broadcast.mockClear();
+
+  await f.request('DELIVER_REMAINING', 'settle-research');
+
+  expect(f.record.state).toBe('COMPLETED');
+  expect(f.action).toMatchObject({
+    state: 'CONFIRMED',
+    observed: true,
+    hash: manualHash,
+    deadline,
+    supply_evidence: { status: 'VERIFIED', block_number: 100 }
+  });
+  expect(f.action.late_delivery).toBeUndefined();
+  expect(f.action.recovery_history?.at(-1)?.winner_hash).toBe(cancellation);
+  expect(f.data.completion_flags).toContain('RESEARCH_AIRDROP');
+  expect(mintingClaimActionsDb.upsertAction).toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'RESEARCH_AIRDROP', completed: true }),
+    {}
+  );
+  expect(f.signer.sign).not.toHaveBeenCalled();
+  expect(f.chain.broadcast).not.toHaveBeenCalled();
+});
 
 it('constructs an original recovery ledger only from persisted signed evidence', () => {
   expect(() => originalRecovery(testLaunchData().actions[1])).toThrow(
