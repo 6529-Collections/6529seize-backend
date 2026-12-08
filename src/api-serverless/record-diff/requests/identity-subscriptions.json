@@ -1,0 +1,133 @@
+{
+  "description": "GET /api/identity-subscriptions: subscribers of an identity, wave or drop (optional sign-in) and the signed-in identity's own subscriptions, with invalid values.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: top member",
+      "path": "/api/community-members/top?page_size=1",
+      "capture": {
+        "handle": "/data/0/display",
+        "wallet": "/data/0/detail_view_key"
+      }
+    },
+    {
+      "name": "my identity subscriptions",
+      "path": "/api/identity-subscriptions/outgoing/IDENTITY",
+      "auth": true,
+      "capture": {
+        "followed": "/data/0/target/handle"
+      }
+    },
+    {
+      "name": "my wave subscriptions",
+      "path": "/api/identity-subscriptions/outgoing/WAVE?page_size=3",
+      "auth": true
+    },
+    {
+      "name": "my drop subscriptions",
+      "path": "/api/identity-subscriptions/outgoing/DROP?page_size=3",
+      "auth": true,
+      "capture": {
+        "drop": "/data/0/target/id"
+      }
+    },
+    {
+      "name": "my subscriptions trailing slash",
+      "path": "/api/identity-subscriptions/outgoing/IDENTITY/?page_size=2",
+      "auth": true
+    },
+    {
+      "name": "my subscriptions page 2",
+      "path": "/api/identity-subscriptions/outgoing/IDENTITY?page=2&page_size=1",
+      "auth": true
+    },
+    {
+      "name": "my subscriptions page size zero",
+      "path": "/api/identity-subscriptions/outgoing/IDENTITY?page_size=0",
+      "auth": true
+    },
+    {
+      "name": "my subscriptions unknown target type",
+      "path": "/api/identity-subscriptions/outgoing/NOPE",
+      "auth": true
+    },
+    {
+      "name": "my subscriptions signed out",
+      "path": "/api/identity-subscriptions/outgoing/IDENTITY"
+    },
+    {
+      "name": "subscribers of a followed identity",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{followed}"
+    },
+    {
+      "name": "subscribers of a followed identity signed in",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{followed}?page_size=2",
+      "auth": true
+    },
+    {
+      "name": "subscribers of a followed drop",
+      "path": "/api/identity-subscriptions/incoming/DROP/{drop}"
+    },
+    {
+      "name": "subscribers of an identity",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}"
+    },
+    {
+      "name": "subscribers of an identity signed in",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}",
+      "auth": true
+    },
+    {
+      "name": "subscribers of an identity by wallet",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{wallet}?page_size=3"
+    },
+    {
+      "name": "subscribers page 2",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page=2&page_size=2"
+    },
+    {
+      "name": "subscribers trailing slash",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}/?page_size=2"
+    },
+    {
+      "name": "subscribers page size zero",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page_size=0"
+    },
+    {
+      "name": "subscribers page size over 100",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page_size=101"
+    },
+    {
+      "name": "subscribers page size not a number",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page_size=abc"
+    },
+    {
+      "name": "subscribers page not whole",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page=1.5"
+    },
+    {
+      "name": "subscribers repeated page",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/{handle}?page=1&page=2"
+    },
+    {
+      "name": "subscribers of an unknown identity",
+      "path": "/api/identity-subscriptions/incoming/IDENTITY/no-such-handle-zz"
+    },
+    {
+      "name": "subscribers target type in lower case",
+      "path": "/api/identity-subscriptions/incoming/identity/{handle}"
+    },
+    {
+      "name": "subscribers unknown target type",
+      "path": "/api/identity-subscriptions/incoming/NOPE/{handle}"
+    },
+    {
+      "name": "subscribers of an unknown wave",
+      "path": "/api/identity-subscriptions/incoming/WAVE/00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "subscribers of an unknown drop",
+      "path": "/api/identity-subscriptions/incoming/DROP/00000000-0000-0000-0000-000000000000?page_size=2"
+    }
+  ]
+}

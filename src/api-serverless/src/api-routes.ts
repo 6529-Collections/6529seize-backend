@@ -16,7 +16,6 @@ import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes'
 import { competitionChainIdPaths } from './competitions/competition-chain-id.middleware';
 import identitiesRoutes from './identities/identities.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
-import identitySubscriptionsRoutes from './identity-subscriptions/identity-subscriptions.routes';
 import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
 import nextgenRoutes from './nextgen/nextgen.routes';
 import notificationsRoutes from './notifications/notifications.routes';
@@ -558,7 +557,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   });
   apiRouter.use(`/notifications`, notificationsRoutes);
   apiRouter.use(`/mention-aliases`, mentionAliasesRoutes);
-  apiRouter.use(`/identity-subscriptions`, identitySubscriptionsRoutes);
   apiRouter.use(`/waves-overview`, wavesOverviewRoutes);
   apiRouter.use(`/identities`, identitiesRoutes);
   apiRouter.use(`/content-moderation`, contentModerationRoutes);
