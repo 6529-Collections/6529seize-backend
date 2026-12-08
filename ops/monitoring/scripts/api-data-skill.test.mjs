@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FALLBACK_LABELS, scanApiRoutes } from './api-routes.mjs';
 import {
+  BUCKET_LABELS,
   reachedRoutes,
   resolveModule,
   seriesWindow,
@@ -66,11 +67,15 @@ const alarmNames = ['seize-monitoring-staging-api-fixture', '-starts-with-a-dash
 const answers = {
   'sts get-caller-identity': () => ({ Account: '000000000000' }),
   'cloudformation describe-stacks': () => 'seize-monitoring-staging-source',
+  // 700 routes, or the labels in FAKE_ROUTES (a JSON array).
   'cloudwatch list-metrics': () => ({
-    Metrics: Array.from({ length: 700 }, (_, index) => ({
+    Metrics: (process.env.FAKE_ROUTES
+      ? JSON.parse(process.env.FAKE_ROUTES)
+      : Array.from({ length: 700 }, (_, index) => route(index))
+    ).map((Value) => ({
       Dimensions: [
         { Name: 'Environment', Value: 'staging' },
-        { Name: 'Route', Value: route(index) }
+        { Name: 'Route', Value }
       ]
     }))
   }),
@@ -78,16 +83,21 @@ const answers = {
   // statistic 100 plus the period's index. FAKE_METRIC_MODE "pages" answers
   // like the CLI after fetching two pages (each query in two results),
   // "partial" marks the first query PartialData, "missing" leaves out the
-  // last query's result.
+  // last query's result. A request inside FAKE_METRIC_EMPTY ("<start>/<end>")
+  // gets no points.
   'cloudwatch get-metric-data': () => {
     const mode = process.env.FAKE_METRIC_MODE;
     const queries = JSON.parse(input('--metric-data-queries'));
     const start = Date.parse(args[args.indexOf('--start-time') + 1]);
     const end = Date.parse(args[args.indexOf('--end-time') + 1]);
+    const [emptyFrom, emptyTo] = (process.env.FAKE_METRIC_EMPTY ?? '/')
+      .split('/')
+      .map(Date.parse);
+    const empty = start >= emptyFrom && end <= emptyTo;
     const pages = [[], []];
     queries.forEach(({ Id, MetricStat: { Period, Stat } }, index) => {
       const points = [];
-      for (let time = start; time < end; time += Period * 1000)
+      for (let time = start; !empty && time < end; time += Period * 1000)
         points.push([
           new Date(time).toISOString(),
           Stat === 'SampleCount' ? 5 : 100 + points.length
@@ -245,6 +255,79 @@ test('metric pages are joined, and a result short of Complete prints nothing', (
     assert.match(rank.stderr, reason);
     assert.match(rank.stderr, /nothing is printed/);
   }
+});
+
+test('compare stops on a window without requests, and a ranking by requests gives the buckets their share', (t) => {
+  const run = (extraEnv, ...args) =>
+    spawnSync(
+      process.execPath,
+      [helper, ...args, '--env', 'staging', '--profile', 'fixture', '--json'],
+      { encoding: 'utf8', env: fakeAws(t, extraEnv).env }
+    );
+  const ago = (minutes) => new Date(Date.now() - minutes * 60e3).toISOString();
+  // --route adds a route to the ones the metric lists; it does not filter them.
+  const older = ['--route', 'GET /api/older/:id'];
+  for (const [name, empty, extra] of [
+    ['before', `${ago(240)}/${ago(90)}`, []],
+    ['after', `${ago(70)}/${ago(-5)}`, older]
+  ]) {
+    const compare = run(
+      { FAKE_METRIC_EMPTY: empty },
+      'compare',
+      '--before',
+      '3h/2h',
+      '--after',
+      '1h/now',
+      ...extra
+    );
+    assert.equal(compare.status, 1, `${name}: ${compare.stderr}`);
+    assert.equal(compare.stdout, '', name);
+    assert.match(
+      compare.stderr,
+      new RegExp(
+        `No requests in the ${name} window \\(\\S+Z to \\S+Z\\), so there is nothing to compare\\.`
+      )
+    );
+  }
+  assert.deepEqual(BUCKET_LABELS, FALLBACK_LABELS);
+  const routes = JSON.stringify([
+    'GET /api/fixture/0/:id/with/a/long/route/template',
+    ...BUCKET_LABELS
+  ]);
+  // Every route answers 5 requests, so each label has a quarter.
+  const byRequests = run(
+    { FAKE_ROUTES: routes },
+    'rank',
+    '--since',
+    '1h',
+    '--sort',
+    'requests'
+  );
+  assert.equal(byRequests.status, 0, byRequests.stderr);
+  assert.match(
+    byRequests.stderr,
+    /# buckets, not endpoints: OPTIONS \(preflight\) 25\.0%, \(rate limited\) 25\.0%, \(unmatched\) 25\.0% of 20 requests\n/
+  );
+  assert.equal(JSON.parse(byRequests.stdout).length, 4);
+  // With an older route added, the buckets still rank among the endpoints.
+  const withOlder = run(
+    { FAKE_ROUTES: routes },
+    'rank',
+    '--since',
+    '1h',
+    '--sort',
+    'requests',
+    ...older
+  );
+  assert.equal(withOlder.status, 0, withOlder.stderr);
+  assert.match(
+    withOlder.stderr,
+    /# buckets, not endpoints: OPTIONS \(preflight\) 20\.0%, \(rate limited\) 20\.0%, \(unmatched\) 20\.0% of 25 requests\n/
+  );
+  assert.equal(JSON.parse(withOlder.stdout).length, 5);
+  const byLatency = run({ FAKE_ROUTES: routes }, 'rank', '--since', '1h');
+  assert.equal(byLatency.status, 0, byLatency.stderr);
+  assert.doesNotMatch(byLatency.stderr, /buckets/);
 });
 
 test('the helper lists the scanned routes and a handler module for each generated one', () => {

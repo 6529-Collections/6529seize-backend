@@ -1,4 +1,11 @@
-import { Wallet } from 'ethers';
+import {
+  concat,
+  keccak256,
+  toBeHex,
+  toUtf8Bytes,
+  Wallet,
+  zeroPadValue
+} from 'ethers';
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import {
   BadRequestException,
@@ -171,6 +178,26 @@ class FakeDb {
         op.expires_at > now
     ).length;
   }
+  /** As the query: sent, unexpired, the chain's answer not yet final. */
+  async sentNotFinal(
+    createdBy: string,
+    principal: string,
+    exceptTxId: string,
+    now: number
+  ) {
+    this.calls.push(`sent ${createdBy}`);
+    return Array.from(this.ops.values())
+      .filter(
+        (op) =>
+          op.created_by === createdBy &&
+          op.principal === principal &&
+          op.tx_id !== exceptTxId &&
+          op.status === 'SUBMITTED' &&
+          op.expires_at > now &&
+          JSON.parse(op.result_json ?? 'null')?.tx?.status !== 'final'
+      )
+      .map((op) => ({ ...op, signers: op.signers.map((it) => ({ ...it })) }));
+  }
   async awaiting(wallet: string, now: number) {
     return Array.from(this.ops.values())
       .filter(
@@ -189,6 +216,51 @@ class FakeDb {
 /** The anchor's identity, as the chain gives a wallet's. */
 const IDENTITY = { principalId: JOIN_PRINCIPAL };
 
+type Standing = 'senior' | 'probation' | 'junior';
+
+/**
+ * An identity's control as GET /v1/identities/{p}/control gives it, under
+ * the identity control rule with no policy in force: its wallets with
+ * their standing (senior unless given), and its pending changes.
+ */
+function controlOf(
+  wallets: (Wallet | [Wallet, Standing])[],
+  more: Record<string, unknown> = {}
+) {
+  const listed = wallets.map((it) =>
+    Array.isArray(it)
+      ? { wallet: addr(it[0]), standing: it[1] }
+      : { wallet: addr(it), standing: 'senior' as Standing }
+  );
+  const seniors = listed.filter((it) => it.standing === 'senior').length;
+  return {
+    principalId: JOIN_PRINCIPAL,
+    controlRule: true,
+    decides: true,
+    policyInForce: false,
+    tdhDay: 20_794,
+    wallets: listed,
+    seniors,
+    atOnceSigners: seniors > 0 ? Math.floor(seniors / 2) + 1 : null,
+    memberChangeDelayMs: 7 * 86_400_000,
+    pending: [] as unknown[],
+    lapsed: [] as unknown[],
+    ...more
+  };
+}
+
+/** A pending control change the given wallet proposed. */
+function pendingChange(proposer: Wallet, n: number, wallet?: string) {
+  return {
+    changeId: '0x' + n.toString(16).padStart(64, '0'),
+    kind: 'join',
+    proposer: addr(proposer),
+    wallet: wallet ?? '0x' + n.toString(16).padStart(40, '0'),
+    policyMembers: null,
+    dueMs: START + 7 * 86_400_000
+  };
+}
+
 function setup() {
   const db = new FakeDb();
   const gateway = {
@@ -205,7 +277,14 @@ function setup() {
     getIdentityByWallet: jest.fn(
       async (wallet: string): Promise<unknown> =>
         wallet === addr(ANCHOR) ? IDENTITY : null
-    )
+    ),
+    // By default the anchor is the identity's one long-standing wallet: a
+    // join it signs alone applies at once, as every join did before.
+    getIdentityControl: jest.fn(
+      async (principal: string): Promise<unknown> =>
+        principal === JOIN_PRINCIPAL ? controlOf([ANCHOR]) : null
+    ),
+    getWalletRules: jest.fn(async (_wallet: string): Promise<unknown> => null)
   };
   let now = START;
   const service = new ChainRelayService(
@@ -303,6 +382,23 @@ function otherJoin(n: number) {
 }
 
 const resultOf = (op: PendingOperation) => JSON.parse(op.result_json!);
+
+/**
+ * The id the chain gives the control change a join of this txId proposes:
+ * ObjectId(txId, 0, IDENTITY_JOIN), worked out here from the spec, not by
+ * the relay's code.
+ */
+function changeIdOf(txId: string): string {
+  const word = (n: number) => zeroPadValue(toBeHex(n), 32);
+  return keccak256(
+    concat([
+      keccak256(toUtf8Bytes('6529.ObjectId.v1')),
+      zeroPadValue(txId, 32),
+      word(0),
+      word(0x010f)
+    ])
+  );
+}
 
 describe('typedDataDigest', () => {
   it('is the EIP-712 digest a wallet signs', () => {
@@ -1529,5 +1625,1036 @@ describe('ChainRelayService.submit', () => {
     await expect(
       service.submit({ signed: 'nothex', txId: TX })
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ChainRelayService co-signed joins under the identity control rule', () => {
+  // Other wallets of the anchor's identity, in ascending order of address.
+  const [CO_1, CO_2, CO_3] = [
+    new Wallet('0x' + '44'.repeat(32)),
+    new Wallet('0x' + '55'.repeat(32)),
+    new Wallet('0x' + '66'.repeat(32))
+  ].sort((a, b) => (addr(a) < addr(b) ? -1 : 1));
+  const signedBy = (wallet: Wallet, role: number) => ({
+    role,
+    keyType: 1,
+    sig: sign(wallet)
+  });
+
+  /** The join, with these other wallets listed to also sign (role 2). */
+  function cosigned(
+    cosigners: (Wallet | string)[],
+    signatures = [signedBy(ANCHOR, 0)]
+  ): PendingOperationInput {
+    return {
+      ...joinInput(signatures),
+      required: [
+        ...joinInput().required,
+        ...cosigners.map((it) => ({
+          role: 2,
+          keyType: 1,
+          signer: typeof it === 'string' ? it : it.address
+        }))
+      ]
+    };
+  }
+
+  /** A refusal's status, code and words, or what the call gave. */
+  const refusalOf = async (pending: Promise<unknown>) => {
+    const error = await pending.then(
+      () => null,
+      (e: unknown) => e
+    );
+    if (!(error instanceof Error)) return error;
+    let status: number | null = null;
+    if (error instanceof CustomApiCompliantException) {
+      status = error.getStatusCode();
+    } else if (error instanceof BadRequestException) {
+      status = 400;
+    } else if (error instanceof ForbiddenException) {
+      status = 403;
+    }
+    return {
+      status,
+      code: (error as { code?: string }).code ?? null,
+      message: error.message
+    };
+  };
+
+  const sentSignatures = (gateway: ReturnType<typeof setup>['gateway']) =>
+    (
+      gateway.submit.mock.calls.at(-1)?.[0] as {
+        signatures: { role: number; sig: string }[];
+      }
+    ).signatures;
+
+  it("holds a join one long-standing wallet also signs, and sends it signed in the chain's order: entry 0, the joining wallet, the other wallet", async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2])
+    );
+    const held = await service.createPending(cosigned([CO_1]), ANCHOR.address);
+    expect(held.status).toBe('PENDING');
+    expect(held.signers.map((it) => [it.signer, !!it.sig])).toEqual([
+      [addr(ANCHOR), true],
+      [addr(JOINER), false],
+      [addr(CO_1), false]
+    ]);
+    // Two of three long-standing wallets sign: it applies at once, so the
+    // answer carries no wait.
+    expect((held as { notice?: string }).notice).toBeUndefined();
+    expect(
+      (await service.awaiting(CO_1.address)).map((it) => it.tx_id)
+    ).toEqual([TX]);
+    // The other wallet signs first; the join waits for the joining wallet.
+    const coSigned = await service.addSignature(
+      TX,
+      signedBy(CO_1, 2),
+      CO_1.address
+    );
+    expect(coSigned.status).toBe('PENDING');
+    expect(gateway.submit).not.toHaveBeenCalled();
+    const done = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(done.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    expect(gateway.submit).toHaveBeenCalledWith({
+      unsigned: '0x0102',
+      signatures: [
+        { role: 0, keyType: 1, sig: sign(ANCHOR) },
+        { role: 4, keyType: 1, sig: sign(JOINER) },
+        { role: 2, keyType: 1, sig: sign(CO_1) }
+      ],
+      txId: TX
+    });
+    expect(db.ops.get(TX)?.status).toBe('SUBMITTED');
+  });
+
+  it('refuses before holding a join started from a wallet too new to start one, and sends nothing', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([[ANCHOR, 'probation'], CO_1])
+    );
+    const refused = await refusalOf(
+      service.createPending(bothSigned(), ANCHOR.address)
+    );
+    expect(refused).toEqual({
+      status: 400,
+      code: 'WALLET_TOO_NEW',
+      message: `${addr(ANCHOR)} is too new to start a change to your identity's wallets. Start it from a long-standing wallet.`
+    });
+    // A junior wallet (joined by a majority, or merged in, days ago) too.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([[ANCHOR, 'junior'], CO_1])
+    );
+    expect(
+      await refusalOf(service.createPending(joinInput(), ANCHOR.address))
+    ).toMatchObject({ status: 400, code: 'WALLET_TOO_NEW' });
+    expect(db.ops.size).toBe(0);
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a join that would wait while its wallet already started 2 waiting changes', async () => {
+    const { service, gateway, db } = setup();
+    // Three long-standing wallets: the anchor alone is not more than half.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [pendingChange(ANCHOR, 1), pendingChange(ANCHOR, 2)]
+      })
+    );
+    const refused = await refusalOf(
+      service.createPending(bothSigned(), ANCHOR.address)
+    );
+    expect(refused).toEqual({
+      status: 400,
+      code: 'TOO_MANY_WAITING_CHANGES',
+      message: `This join would wait 7 days, and ${addr(ANCHOR)} already started 2 changes that are waiting. A wallet can have at most 2 waiting. Cancel one, or start this join after one applies.`
+    });
+    expect(db.ops.size).toBe(0);
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it('holds a join that will wait, saying so, while its wallet has fewer than 2 waiting and the identity fewer than 32', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [pendingChange(ANCHOR, 1), pendingChange(CO_1, 2)]
+      })
+    );
+    const held = await service.createPending(joinInput(), ANCHOR.address);
+    expect(held.status).toBe('PENDING');
+    expect((held as { notice?: string }).notice).toBe(
+      'This join has 1 of the 2 signatures from long-standing wallets it needs to apply at once, so the 6529 Network holds it for 7 days after it takes it. Any long-standing wallet of your identity can cancel it until then.'
+    );
+    expect(db.ops.size).toBe(1);
+    // 32 waiting changes of the identity, none the anchor's: refused.
+    const full = setup();
+    full.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: Array.from({ length: 32 }, (_, i) => pendingChange(CO_1, i))
+      })
+    );
+    const refused = await refusalOf(
+      full.service.createPending(joinInput(), ANCHOR.address)
+    );
+    expect(refused).toMatchObject({ code: 'TOO_MANY_WAITING_CHANGES' });
+    expect((refused as { message: string }).message).toContain(
+      'your identity already has 32 changes waiting, the most the 6529 Network holds'
+    );
+    expect(full.db.ops.size).toBe(0);
+    // Changes that lapsed don't count: the chain deletes them first.
+    const lapsed = setup();
+    lapsed.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [pendingChange(ANCHOR, 1)],
+        lapsed: Array.from({ length: 31 }, (_, i) => ({
+          ...pendingChange(ANCHOR, 100 + i),
+          lapsedMs: START,
+          reason: 'wallet bound',
+          reasonCode: 4
+        }))
+      })
+    );
+    expect(
+      (await lapsed.service.createPending(joinInput(), ANCHOR.address)).status
+    ).toBe('PENDING');
+  });
+
+  it('refuses a listed wallet that is not a wallet of the identity, or not yet long-standing', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, [CO_2, 'probation']])
+    );
+    expect(
+      await refusalOf(
+        service.createPending(cosigned([STRANGER]), ANCHOR.address)
+      )
+    ).toEqual({
+      status: 400,
+      code: 'NOT_IDENTITY_WALLET',
+      message: `${addr(STRANGER)} is not a wallet of your identity`
+    });
+    expect(
+      await refusalOf(service.createPending(cosigned([CO_2]), ANCHOR.address))
+    ).toEqual({
+      status: 400,
+      code: 'WALLET_TOO_NEW',
+      message: `${addr(CO_2)} is too new to sign a change to your identity's wallets. Only long-standing wallets can also sign.`
+    });
+    expect(db.ops.size).toBe(0);
+  });
+
+  it('refuses a list of other wallets with one twice, out of order, naming entry 0 or the joining wallet, or past 14, before reading the chain', async () => {
+    const { service, gateway, db } = setup();
+    const refused = async (input: PendingOperationInput, words: string) => {
+      const refusal = await refusalOf(
+        service.createPending(input, ANCHOR.address)
+      );
+      expect(refusal).toMatchObject({ status: 400 });
+      expect((refusal as { message: string }).message).toContain(words);
+    };
+    await refused(cosigned([CO_1, CO_1]), 'is listed twice');
+    await refused(
+      cosigned([CO_1.address.toUpperCase().replace('0X', '0x'), CO_1]),
+      'is listed twice'
+    );
+    await refused(cosigned([CO_2, CO_1]), 'in ascending order of address');
+    await refused(cosigned([JOINER]), 'is the wallet joining');
+    await refused(cosigned([ANCHOR]), 'starts this join');
+    const fifteen = Array.from(
+      { length: 15 },
+      (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0')
+    );
+    await refused(cosigned(fifteen), 'At most 14 other wallets');
+    // A co-signer that isn't a wallet's (keyType 1).
+    await refused(
+      {
+        ...cosigned([]),
+        required: [
+          ...joinInput().required,
+          { role: 2, keyType: 2, signer: CO_1.address }
+        ]
+      },
+      'required must name'
+    );
+    expect(gateway.getIdentityControl).not.toHaveBeenCalled();
+    expect(db.ops.size).toBe(0);
+  });
+
+  it('holds 14 other wallets, the most a join carries', async () => {
+    const { service, gateway } = setup();
+    const others = Array.from(
+      { length: 14 },
+      (_, i) => new Wallet('0x' + (i + 101).toString(16).padStart(64, '0'))
+    ).sort((a, b) => (addr(a) < addr(b) ? -1 : 1));
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, ...others])
+    );
+    const held = await service.createPending(cosigned(others), ANCHOR.address);
+    expect(held.signers).toHaveLength(16);
+    expect(held.signers.slice(2).map((it) => it.signer)).toEqual(
+      others.map(addr)
+    );
+  });
+
+  it('sends a join only once its last listed wallet has signed, in ascending order whatever order they signed in', async () => {
+    const { service, gateway } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    await service.createPending(cosigned([CO_1, CO_2]), ANCHOR.address);
+    await service.addSignature(TX, joinerSignature(), JOINER.address);
+    expect(
+      (await service.addSignature(TX, signedBy(CO_2, 2), CO_2.address)).status
+    ).toBe('PENDING');
+    expect(gateway.submit).not.toHaveBeenCalled();
+    expect(
+      (await service.awaiting(CO_1.address)).map((it) => it.tx_id)
+    ).toEqual([TX]);
+    expect(await service.awaiting(CO_2.address)).toEqual([]);
+    const done = await service.addSignature(
+      TX,
+      signedBy(CO_1, 2),
+      CO_1.address
+    );
+    expect(done.status).toBe('SUBMITTED');
+    expect(sentSignatures(gateway)).toEqual([
+      { role: 0, keyType: 1, sig: sign(ANCHOR) },
+      { role: 4, keyType: 1, sig: sign(JOINER) },
+      { role: 2, keyType: 1, sig: sign(CO_1) },
+      { role: 2, keyType: 1, sig: sign(CO_2) }
+    ]);
+  });
+
+  it("lets a listed wallet sign only its own place: not another listed wallet's, not the joining wallet's", async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    await service.createPending(cosigned([CO_1, CO_2]), ANCHOR.address);
+    // The joining wallet's place.
+    expect(
+      await refusalOf(service.addSignature(TX, signedBy(CO_1, 4), CO_1.address))
+    ).toMatchObject({ status: 403 });
+    // Another listed wallet's signature, sent by CO_1: its own place, and
+    // not its signature.
+    expect(
+      await refusalOf(service.addSignature(TX, signedBy(CO_2, 2), CO_1.address))
+    ).toMatchObject({ status: 400 });
+    // A wallet the join doesn't list.
+    expect(
+      await refusalOf(service.addSignature(TX, signedBy(CO_3, 2), CO_3.address))
+    ).toMatchObject({
+      status: 403,
+      message: `${addr(CO_3)} is not one of the wallets this join asks to also sign`
+    });
+    // No place is reached by how it is stored.
+    for (const role of [1, 3, 100, 101]) {
+      expect(
+        await refusalOf(
+          service.addSignature(TX, signedBy(CO_1, role), CO_1.address)
+        )
+      ).toEqual({
+        status: 400,
+        code: null,
+        message: `No signer has role ${role}`
+      });
+    }
+    expect(db.ops.get(TX)!.signers.map((it) => [it.signer, !!it.sig])).toEqual([
+      [addr(ANCHOR), true],
+      [addr(JOINER), false],
+      [addr(CO_1), false],
+      [addr(CO_2), false]
+    ]);
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it("takes the other wallets' signatures with the post, each placed by the wallet that made it", async () => {
+    const { service, gateway } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    const op = await service.createPending(
+      cosigned(
+        [CO_1, CO_2],
+        [signedBy(ANCHOR, 0), signedBy(CO_2, 2), signedBy(JOINER, 4)]
+      ),
+      ANCHOR.address
+    );
+    expect(op.signers.map((it) => [it.signer, !!it.sig])).toEqual([
+      [addr(ANCHOR), true],
+      [addr(JOINER), true],
+      [addr(CO_1), false],
+      [addr(CO_2), true]
+    ]);
+    // A signature by a wallet the join doesn't list.
+    const fresh = setup();
+    fresh.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    expect(
+      await refusalOf(
+        fresh.service.createPending(
+          cosigned([CO_1], [signedBy(ANCHOR, 0), signedBy(CO_3, 2)]),
+          ANCHOR.address
+        )
+      )
+    ).toMatchObject({ status: 400 });
+    expect(fresh.db.ops.size).toBe(0);
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a post of a held join that lists other wallets than it holds', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    await service.createPending(cosigned([CO_1]), ANCHOR.address);
+    expect(
+      await refusalOf(
+        service.createPending(
+          cosigned([CO_2], [signedBy(ANCHOR, 0), signedBy(CO_2, 2)]),
+          ANCHOR.address
+        )
+      )
+    ).toMatchObject({ status: 400 });
+    expect(
+      await refusalOf(service.createPending(joinInput(), ANCHOR.address))
+    ).toMatchObject({ status: 400 });
+    expect(db.ops.get(TX)!.signers.map((it) => [it.signer, !!it.sig])).toEqual([
+      [addr(ANCHOR), true],
+      [addr(JOINER), false],
+      [addr(CO_1), false]
+    ]);
+  });
+
+  it("checks only that each listed wallet is a wallet of the identity while a policy is in force, by the identity's wallets in its one control read", async () => {
+    const { service, gateway } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, [CO_1, 'probation']], {
+        decides: false,
+        policyInForce: true
+      })
+    );
+    const held = await service.createPending(cosigned([CO_1]), ANCHOR.address);
+    expect(held.status).toBe('PENDING');
+    // No other wallet's identity is read: one state, at one height.
+    expect(gateway.getIdentityByWallet).not.toHaveBeenCalledWith(addr(CO_1));
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(1);
+    // A wallet the control read doesn't list is refused, whatever a read
+    // of that wallet would say.
+    const fresh = setup();
+    fresh.gateway.getIdentityByWallet.mockImplementation(
+      async (wallet: string) =>
+        [addr(ANCHOR), addr(CO_1)].includes(wallet) ? IDENTITY : null
+    );
+    fresh.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR], { decides: false, policyInForce: true })
+    );
+    expect(
+      await refusalOf(
+        fresh.service.createPending(cosigned([CO_1]), ANCHOR.address)
+      )
+    ).toEqual({
+      status: 400,
+      code: 'NOT_IDENTITY_WALLET',
+      message: `${addr(CO_1)} is not a wallet of your identity`
+    });
+    expect(fresh.db.ops.size).toBe(0);
+  });
+
+  it('holds two-signer joins as before, and no others, where the chain runs no control rule', async () => {
+    const { service, gateway } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([[ANCHOR, 'probation']], { controlRule: false, decides: false })
+    );
+    expect(
+      (await service.createPending(bothSigned(), ANCHOR.address)).status
+    ).toBe('SUBMITTED');
+    const fresh = setup();
+    fresh.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR], { controlRule: false, decides: false })
+    );
+    expect(
+      await refusalOf(
+        fresh.service.createPending(cosigned([CO_1]), ANCHOR.address)
+      )
+    ).toEqual({
+      status: 400,
+      code: 'COSIGNERS_NOT_TAKEN',
+      message:
+        "This relay doesn't take other wallets' signatures on a join yet. Draft it with your identity's wallet and the joining wallet only."
+    });
+  });
+
+  it("answers 503 and holds nothing when the identity's control cannot be read", async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockRejectedValueOnce(
+      new ChainGatewayError('down', null, 'network', '/v1/identities')
+    );
+    expect(
+      await refusalOf(service.createPending(joinInput(), ANCHOR.address))
+    ).toMatchObject({ status: 503, code: 'CHAIN_UNAVAILABLE' });
+    gateway.getIdentityControl.mockImplementationOnce(
+      () => new Promise<never>(() => undefined)
+    );
+    expect(
+      await refusalOf(service.createPending(joinInput(), ANCHOR.address))
+    ).toMatchObject({ status: 503, code: 'CHAIN_UNAVAILABLE' });
+    gateway.getIdentityControl.mockResolvedValueOnce(null);
+    expect(
+      await refusalOf(service.createPending(joinInput(), ANCHOR.address))
+    ).toMatchObject({ status: 503, code: 'CHAIN_UNAVAILABLE' });
+    expect(db.ops.size).toBe(0);
+  });
+
+  it('counts only its own signature for a wallet with its own signing rules, and neither counts nor checks the other wallets', async () => {
+    const { service, gateway } = setup();
+    // Two of three long-standing wallets sign, but the anchor has a policy
+    // of its own: the chain counts it as the identity's one signer, and
+    // checks no other wallet's standing or rules. One too new, and one
+    // with rules of its own, may sign.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, [CO_2, 'probation'], CO_3])
+    );
+    gateway.getWalletRules.mockImplementation(async (wallet: string) =>
+      [addr(ANCHOR), addr(CO_1)].includes(wallet)
+        ? { wallet, policy: {} }
+        : null
+    );
+    const held = await service.createPending(
+      cosigned([CO_1, CO_2, CO_3]),
+      ANCHOR.address
+    );
+    expect(held.status).toBe('PENDING');
+    expect(gateway.getWalletRules).toHaveBeenCalledWith(addr(ANCHOR));
+    expect((held as { notice?: string }).notice).toBe(
+      `${addr(ANCHOR)} has its own signing rules, so the 6529 Network counts its signature alone and holds this join for 7 days after it takes it. Any long-standing wallet of your identity can cancel it until then.`
+    );
+    // The identity's one long-standing wallet: its signature alone is more
+    // than half, so the join applies at once.
+    const alone = setup();
+    alone.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, [CO_1, 'probation']])
+    );
+    alone.gateway.getWalletRules.mockImplementation(async (wallet: string) =>
+      wallet === addr(ANCHOR) ? { wallet, policy: {} } : null
+    );
+    const atOnce = await alone.service.createPending(
+      cosigned([CO_1]),
+      ANCHOR.address
+    );
+    expect(atOnce.status).toBe('PENDING');
+    expect((atOnce as { notice?: string }).notice).toBeUndefined();
+    // With 2 of its changes already waiting, refused up front.
+    const busy = setup();
+    busy.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [pendingChange(ANCHOR, 1), pendingChange(ANCHOR, 2)]
+      })
+    );
+    busy.gateway.getWalletRules.mockResolvedValue({
+      wallet: addr(ANCHOR),
+      policy: {}
+    });
+    const refused = await refusalOf(
+      busy.service.createPending(cosigned([CO_1]), ANCHOR.address)
+    );
+    expect(refused).toMatchObject({
+      status: 400,
+      code: 'TOO_MANY_WAITING_CHANGES'
+    });
+    expect((refused as { message: string }).message).toContain(
+      `${addr(ANCHOR)} has its own signing rules, so the 6529 Network counts its signature alone and this join would wait`
+    );
+    expect(busy.db.ops.size).toBe(0);
+    // Its rules unreadable: nothing held unchecked.
+    const down = setup();
+    down.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2])
+    );
+    down.gateway.getWalletRules.mockRejectedValue(
+      new ChainGatewayError('down', null, 'network', '/v1/wallets')
+    );
+    expect(
+      await refusalOf(
+        down.service.createPending(cosigned([CO_1]), ANCHOR.address)
+      )
+    ).toMatchObject({ status: 503, code: 'CHAIN_UNAVAILABLE' });
+    expect(down.db.ops.size).toBe(0);
+  });
+
+  it('refuses another wallet with its own signing rules, which the relay cannot check, before holding and again just before sending', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2])
+    );
+    // The anchor has no rules of its own, so the chain counts each other
+    // wallet, and one with rules of its own needs them met by the join.
+    gateway.getWalletRules.mockImplementation(async (wallet: string) =>
+      wallet === addr(CO_2) ? { wallet, policy: {} } : null
+    );
+    expect(
+      await refusalOf(
+        service.createPending(cosigned([CO_1, CO_2]), ANCHOR.address)
+      )
+    ).toEqual({
+      status: 400,
+      code: 'WALLET_HAS_OWN_RULES',
+      message: `${addr(CO_2)} has its own signing rules, which the relay can't check for a join. Only wallets of your identity without their own signing rules can also sign.`
+    });
+    expect(db.ops.size).toBe(0);
+    // Held while it had none; it set rules of its own before the join was
+    // complete: the join fails just before sending, and nothing is sent.
+    gateway.getWalletRules.mockResolvedValue(null);
+    await service.createPending(cosigned([CO_1]), ANCHOR.address);
+    gateway.getWalletRules.mockImplementation(async (wallet: string) =>
+      wallet === addr(CO_1) ? { wallet, policy: {} } : null
+    );
+    await service.addSignature(TX, signedBy(CO_1, 2), CO_1.address);
+    const op = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(op.status).toBe('FAILED');
+    expect(resultOf(op)).toEqual({
+      txId: TX,
+      outcome: 'refused',
+      code: 'WALLET_HAS_OWN_RULES'
+    });
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it("asks every signer's own rules at once, and waits for them only so long", async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2])
+    );
+    const asked: string[] = [];
+    gateway.getWalletRules.mockImplementation((wallet: string) => {
+      asked.push(wallet);
+      return new Promise<never>(() => undefined);
+    });
+    expect(
+      await refusalOf(
+        service.createPending(cosigned([CO_1, CO_2]), ANCHOR.address)
+      )
+    ).toMatchObject({ status: 503, code: 'CHAIN_UNAVAILABLE' });
+    // All asked, though none answered.
+    expect(asked).toEqual([addr(ANCHOR), addr(CO_1), addr(CO_2)]);
+    expect(db.ops.size).toBe(0);
+  });
+
+  it("recovers another wallet's signature given with the post once", async () => {
+    const { service, gateway } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3])
+    );
+    const checked = jest.spyOn(
+      service as unknown as {
+        checkSignature: (...args: unknown[]) => void;
+      },
+      'checkSignature'
+    );
+    const op = await service.createPending(
+      cosigned(
+        [CO_1, CO_2],
+        [signedBy(ANCHOR, 0), signedBy(CO_2, 2), signedBy(JOINER, 4)]
+      ),
+      ANCHOR.address
+    );
+    expect(op.signers.map((it) => !!it.sig)).toEqual([true, true, false, true]);
+    // Entry 0's and the joining wallet's are checked against their place;
+    // the other wallet's is placed by the wallet it recovers to, and not
+    // recovered again.
+    expect(
+      checked.mock.calls.map(
+        ([, signer]) => (signer as { signer: string }).signer
+      )
+    ).toEqual([addr(ANCHOR), addr(JOINER)]);
+  });
+
+  it('checks a complete join on the chain while it is still pending, then claims it and sends it', async () => {
+    const { service, gateway, db } = setup();
+    await service.createPending(joinInput(), ANCHOR.address);
+    const seen: string[] = [];
+    gateway.getIdentityControl.mockImplementation(async () => {
+      seen.push(`read ${db.ops.get(TX)!.status}`);
+      return controlOf([ANCHOR]);
+    });
+    gateway.submit.mockImplementation(async () => {
+      seen.push(`send ${db.ops.get(TX)!.status}`);
+      return { txId: TX, accepted: true };
+    });
+    const done = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(done.status).toBe('SUBMITTED');
+    // A process that stops while the chain is read leaves it pending, for
+    // a retry, never as one that may have been sent.
+    expect(seen).toEqual(['read PENDING', 'send SUBMITTED']);
+  });
+
+  it('counts the joins it sent that the chain does not show yet against the 2 a wallet can have waiting, and keeps the next one pending', async () => {
+    const { service, gateway } = setup();
+    gateway.submit.mockImplementation(async (request: unknown) => ({
+      txId: (request as { txId: string }).txId,
+      accepted: true
+    }));
+    // Three long-standing wallets: a join the anchor signs alone waits.
+    // One change it started already waits.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], { pending: [pendingChange(ANCHOR, 1)] })
+    );
+    // Another join it started, sent: in the pool, not yet in a block.
+    const joiner = new Wallet('0x' + '29'.repeat(32));
+    const first = join({
+      signer: ANCHOR.address,
+      joiner: joiner.address,
+      expiresAt: EXPIRES
+    });
+    const sent = await service.createPending(
+      {
+        ...joinInput([
+          { role: 0, keyType: 1, sig: first.sign(ANCHOR) },
+          { role: 4, keyType: 1, sig: first.sign(joiner) }
+        ]),
+        txId: first.txId,
+        typedData: first.typedData,
+        required: [
+          { role: 0, keyType: 1, signer: ANCHOR.address },
+          { role: 4, keyType: 1, signer: joiner.address }
+        ]
+      },
+      ANCHOR.address
+    );
+    expect(sent.status).toBe('SUBMITTED');
+    // This join, complete, would be its third: kept pending, not sent.
+    await service.createPending(joinInput(), ANCHOR.address);
+    const op = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(op.status).toBe('PENDING');
+    expect(op.last_error).toBe(
+      `This join would wait 7 days, and ${addr(ANCHOR)} already started 2 changes that are waiting or just sent. A wallet can have at most 2 waiting. It stays pending. Retry it after one of them applies, is cancelled or fails.`
+    );
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    // The first change applied, and the sent join now waits, found by its
+    // change id: this join is the second, and is sent.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [
+          {
+            ...pendingChange(ANCHOR, 2, addr(joiner)),
+            changeId: changeIdOf(first.txId)
+          }
+        ]
+      })
+    );
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * One change the anchor started waits, and another join it started was
+   * sent and isn't final: this join, complete, is kept pending for it.
+   */
+  async function heldForASentJoin() {
+    const it = setup();
+    it.gateway.submit.mockImplementation(async (request: unknown) => ({
+      txId: (request as { txId: string }).txId,
+      accepted: true
+    }));
+    it.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], { pending: [pendingChange(ANCHOR, 1)] })
+    );
+    const joiner = new Wallet('0x' + '29'.repeat(32));
+    const first = join({
+      signer: ANCHOR.address,
+      joiner: joiner.address,
+      expiresAt: EXPIRES
+    });
+    await it.service.createPending(
+      {
+        ...joinInput([
+          { role: 0, keyType: 1, sig: first.sign(ANCHOR) },
+          { role: 4, keyType: 1, sig: first.sign(joiner) }
+        ]),
+        txId: first.txId,
+        typedData: first.typedData,
+        required: [
+          { role: 0, keyType: 1, signer: ANCHOR.address },
+          { role: 4, keyType: 1, signer: joiner.address }
+        ]
+      },
+      ANCHOR.address
+    );
+    await it.service.createPending(joinInput(), ANCHOR.address);
+    const held = await it.service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(held.status).toBe('PENDING');
+    expect(held.last_error).toContain('changes that are waiting or just sent');
+    expect(it.gateway.submit).toHaveBeenCalledTimes(1);
+    return { ...it, first };
+  }
+
+  it('asks the chain about a sent join that holds this one: one whose change was cancelled no longer counts', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    // Since, the sent join is final, and its change was cancelled: the head
+    // shows neither the change nor its joining wallet. No one has read its
+    // row since the check that held this join.
+    tick(10_000);
+    expect(resultOf(db.ops.get(first.txId)!).tx).toBeUndefined();
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return { txId, status: 'final', height: 12, block: '0xb' };
+    });
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
+    // Recorded as a read of it would record it.
+    expect(resultOf(db.ops.get(first.txId)!).tx).toMatchObject({
+      status: 'final'
+    });
+  });
+
+  it('asks the chain about a sent join that holds this one: one that failed in its block no longer counts', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    // Since, the sent join failed in its block.
+    tick(10_000);
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return {
+        txId,
+        status: 'failed',
+        height: 12,
+        result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+      };
+    });
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
+    expect(db.ops.get(first.txId)!.status).toBe('FAILED');
+  });
+
+  it('keeps counting a sent join the chain still has in its pool, or cannot be asked about', async () => {
+    const { service, gateway, first, tick } = await heldForASentJoin();
+    tick(10_000);
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return { txId, status: 'pending' };
+    });
+    const pooled = await service.retry(TX, ANCHOR.address);
+    expect(pooled.status).toBe('PENDING');
+    expect(pooled.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    tick(10_000);
+    gateway.getTx.mockRejectedValue(new Error('down'));
+    const unread = await service.retry(TX, ANCHOR.address);
+    expect(unread.status).toBe('PENDING');
+    expect(unread.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing of a wait on a join that failed the check just before sending', async () => {
+    const { service, gateway } = setup();
+    // Held as a join that will wait; by the check before sending, its
+    // wallet has 2 waiting changes.
+    gateway.getIdentityControl
+      .mockResolvedValueOnce(
+        controlOf([ANCHOR, CO_1, CO_2], {
+          pending: [pendingChange(ANCHOR, 1)]
+        })
+      )
+      .mockResolvedValue(
+        controlOf([ANCHOR, CO_1, CO_2], {
+          pending: [pendingChange(ANCHOR, 1), pendingChange(ANCHOR, 2)]
+        })
+      );
+    const op = await service.createPending(bothSigned(), ANCHOR.address);
+    expect(op.status).toBe('FAILED');
+    expect((op as { notice?: string }).notice).toBeUndefined();
+    expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it('checks again just before sending: a join the chain would now refuse fails, and nothing is sent', async () => {
+    const { service, gateway, db } = setup();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2])
+    );
+    await service.createPending(joinInput(), ANCHOR.address);
+    // Meanwhile two changes the anchor started are waiting.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2], {
+        pending: [pendingChange(ANCHOR, 1), pendingChange(ANCHOR, 2)]
+      })
+    );
+    const op = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(gateway.submit).not.toHaveBeenCalled();
+    expect(op.status).toBe('FAILED');
+    expect(resultOf(op)).toEqual({
+      txId: TX,
+      outcome: 'refused',
+      code: 'TOO_MANY_WAITING_CHANGES'
+    });
+    expect(op.last_error).toContain(
+      `${addr(ANCHOR)} already started 2 changes`
+    );
+    expect(db.ops.get(TX)!.status).toBe('FAILED');
+  });
+
+  it('keeps a complete join pending when the chain cannot be read just before sending, and sends it on retry', async () => {
+    const { service, gateway } = setup();
+    await service.createPending(joinInput(), ANCHOR.address);
+    gateway.getIdentityControl.mockRejectedValueOnce(
+      new ChainGatewayError('down', null, 'network', '/v1/identities')
+    );
+    const op = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(op.status).toBe('PENDING');
+    expect(op.last_error).toContain('The 6529 Network could not be read');
+    expect(gateway.submit).not.toHaveBeenCalled();
+    const retried = await service.retry(TX, JOINER.address);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds and sends the two-signer join of an identity with one long-standing wallet exactly as before', async () => {
+    const { service, gateway } = setup();
+    const held = await service.createPending(joinInput(), ANCHOR.address);
+    expect(held.status).toBe('PENDING');
+    expect((held as { notice?: string }).notice).toBeUndefined();
+    const done = await service.addSignature(
+      TX,
+      joinerSignature(),
+      JOINER.address
+    );
+    expect(done.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledWith({
+      unsigned: '0x0102',
+      signatures: [
+        { role: 0, keyType: 1, sig: sign(ANCHOR) },
+        { role: 4, keyType: 1, sig: sign(JOINER) }
+      ],
+      txId: TX
+    });
+    expect(gateway.getWalletRules).not.toHaveBeenCalled();
+    expect(resultOf(done)).toEqual({
+      txId: TX,
+      accepted: true,
+      outcome: 'accepted'
+    });
+  });
+});
+
+describe('ChainRelayService.get, what became of a join once it is final', () => {
+  const finalTx = { txId: TX, status: 'final', height: 12, block: '0xb' };
+  const OTHER = new Wallet('0x' + '44'.repeat(32));
+
+  /** A join sent, its outcome unknown, and 10 s later. */
+  async function sentJoin() {
+    const it = setup();
+    it.gateway.submit.mockRejectedValueOnce(outcomeUnknown());
+    await it.service.createPending(bothSigned(), ANCHOR.address);
+    it.tick(10_000);
+    return it;
+  }
+
+  it('says a waiting join waits, with its change id and due time', async () => {
+    const { service, gateway, tick } = await sentJoin();
+    // Its change, by the id the chain gives it from its txId, after
+    // another join of the same wallets that waits too.
+    const change = {
+      ...pendingChange(ANCHOR, 7, addr(JOINER)),
+      changeId: changeIdOf(TX)
+    };
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, OTHER], {
+        pending: [
+          pendingChange(OTHER, 6, addr(STRANGER)),
+          { ...pendingChange(ANCHOR, 8, addr(JOINER)), dueMs: START },
+          change
+        ]
+      })
+    );
+    gateway.getTx.mockResolvedValueOnce(finalTx);
+    const op = await service.get(TX, JOINER.address);
+    expect(resultOf(op).control).toEqual({
+      state: 'waiting',
+      changeId: change.changeId,
+      dueMs: change.dueMs
+    });
+    expect(gateway.getIdentityControl).toHaveBeenLastCalledWith(JOIN_PRINCIPAL);
+    // Read once: a final result is not asked about again.
+    const reads = gateway.getIdentityControl.mock.calls.length;
+    tick(60_000);
+    await service.get(TX, JOINER.address);
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(reads);
+  });
+
+  it('takes no other change of the same wallets for its own', async () => {
+    const { service, gateway } = await sentJoin();
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, OTHER], {
+        pending: [pendingChange(ANCHOR, 8, addr(JOINER))]
+      })
+    );
+    gateway.getTx.mockResolvedValueOnce(finalTx);
+    const op = await service.get(TX, JOINER.address);
+    expect(resultOf(op)).toMatchObject({ outcome: 'accepted', tx: finalTx });
+    expect(resultOf(op).control).toBeUndefined();
+  });
+
+  it('says an applied join applied, and nothing when the read fails or the join is not yet final', async () => {
+    const applied = await sentJoin();
+    applied.gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, JOINER])
+    );
+    applied.gateway.getTx.mockResolvedValueOnce(finalTx);
+    expect(
+      resultOf(await applied.service.get(TX, ANCHOR.address)).control
+    ).toEqual({ state: 'applied' });
+
+    const inBlock = await sentJoin();
+    const reads = inBlock.gateway.getIdentityControl.mock.calls.length;
+    inBlock.gateway.getTx.mockResolvedValueOnce({
+      ...finalTx,
+      status: 'in_block'
+    });
+    const open = await inBlock.service.get(TX, ANCHOR.address);
+    expect(resultOf(open).control).toBeUndefined();
+    expect(inBlock.gateway.getIdentityControl).toHaveBeenCalledTimes(reads);
+
+    const unread = await sentJoin();
+    unread.gateway.getIdentityControl.mockRejectedValue(new Error('down'));
+    unread.gateway.getTx.mockResolvedValueOnce(finalTx);
+    const settled = await unread.service.get(TX, ANCHOR.address);
+    expect(resultOf(settled)).toMatchObject({
+      outcome: 'accepted',
+      tx: finalTx
+    });
+    expect(resultOf(settled).control).toBeUndefined();
   });
 });

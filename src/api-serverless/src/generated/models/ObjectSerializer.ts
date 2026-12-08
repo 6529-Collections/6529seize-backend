@@ -132,6 +132,7 @@ export * from '../models/ApiBulkRateSkippedIdentity';
 export * from '../models/ApiBulkRepRequest';
 export * from '../models/ApiBulkRepTarget';
 export * from '../models/ApiChainRelayError';
+export * from '../models/ApiChainRelayJoinOutcome';
 export * from '../models/ApiChainRelayJoinSignature';
 export * from '../models/ApiChainRelayJoinSigner';
 export * from '../models/ApiChainRelayJoinTypedData';
@@ -1307,11 +1308,12 @@ import { ApiBulkRateSkippedIdentity } from '../models/ApiBulkRateSkippedIdentity
 import { ApiBulkRepRequest } from '../models/ApiBulkRepRequest';
 import { ApiBulkRepTarget } from '../models/ApiBulkRepTarget';
 import { ApiChainRelayError   , ApiChainRelayErrorOutcomeEnum    } from '../models/ApiChainRelayError';
+import { ApiChainRelayJoinOutcome, ApiChainRelayJoinOutcomeStateEnum     } from '../models/ApiChainRelayJoinOutcome';
 import { ApiChainRelayJoinSignature, ApiChainRelayJoinSignatureRoleEnum  , ApiChainRelayJoinSignatureKeyTypeEnum    } from '../models/ApiChainRelayJoinSignature';
 import { ApiChainRelayJoinSigner, ApiChainRelayJoinSignerRoleEnum  , ApiChainRelayJoinSignerKeyTypeEnum    } from '../models/ApiChainRelayJoinSigner';
 import { ApiChainRelayJoinTypedData , ApiChainRelayJoinTypedDataPrimaryTypeEnum     } from '../models/ApiChainRelayJoinTypedData';
 import { ApiChainRelayPendingList } from '../models/ApiChainRelayPendingList';
-import { ApiChainRelayPendingOperation , ApiChainRelayPendingOperationOpTypeEnum       , ApiChainRelayPendingOperationStatusEnum         } from '../models/ApiChainRelayPendingOperation';
+import { ApiChainRelayPendingOperation , ApiChainRelayPendingOperationOpTypeEnum       , ApiChainRelayPendingOperationStatusEnum          } from '../models/ApiChainRelayPendingOperation';
 import { ApiChainRelayPendingOperationNot, ApiChainRelayPendingOperationNotStatusEnum  , ApiChainRelayPendingOperationNotFinalEnum   } from '../models/ApiChainRelayPendingOperationNot';
 import { ApiChainRelayPendingOperationNotAnyOf, ApiChainRelayPendingOperationNotAnyOfStatusEnum  , ApiChainRelayPendingOperationNotAnyOfFinalEnum   } from '../models/ApiChainRelayPendingOperationNotAnyOf';
 import { ApiChainRelayPendingOperationNotAnyOf1, ApiChainRelayPendingOperationNotAnyOf1StatusEnum  , ApiChainRelayPendingOperationNotAnyOf1FinalEnum   } from '../models/ApiChainRelayPendingOperationNotAnyOf1';
@@ -1320,7 +1322,7 @@ import { ApiChainRelayPendingRequestOpTypeClass } from '../models/ApiChainRelayP
 import { ApiChainRelayPendingRequestRequiredNot } from '../models/ApiChainRelayPendingRequestRequiredNot';
 import { ApiChainRelayPendingRequestRequiredNotAnyOfInner, ApiChainRelayPendingRequestRequiredNotAnyOfInnerRoleEnum   } from '../models/ApiChainRelayPendingRequestRequiredNotAnyOfInner';
 import { ApiChainRelayPendingRequestRequiredNotAnyOfInner1, ApiChainRelayPendingRequestRequiredNotAnyOfInner1RoleEnum   } from '../models/ApiChainRelayPendingRequestRequiredNotAnyOfInner1';
-import { ApiChainRelayPendingResult , ApiChainRelayPendingResultOutcomeEnum          } from '../models/ApiChainRelayPendingResult';
+import { ApiChainRelayPendingResult , ApiChainRelayPendingResultOutcomeEnum           } from '../models/ApiChainRelayPendingResult';
 import { ApiChainRelayPendingSigner, ApiChainRelayPendingSignerRoleEnum  , ApiChainRelayPendingSignerKeyTypeEnum    , ApiChainRelayPendingSignerSigEnum   } from '../models/ApiChainRelayPendingSigner';
 import { ApiChainRelaySignedSubmitRequest } from '../models/ApiChainRelaySignedSubmitRequest';
 import { ApiChainRelaySubmitRequestClass } from '../models/ApiChainRelaySubmitRequest';
@@ -2409,6 +2411,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiAttachmentStatus",
     "ApiAttachmentUploadMimeType",
     "ApiChainRelayErrorOutcomeEnum",
+    "ApiChainRelayJoinOutcomeStateEnum",
     "ApiChainRelayJoinSignatureRoleEnum",
     "ApiChainRelayJoinSignatureKeyTypeEnum",
     "ApiChainRelayJoinSignerRoleEnum",
@@ -2857,6 +2860,7 @@ let typeMap: {[index: string]: any} = {
     "ApiBulkRepRequest": ApiBulkRepRequest,
     "ApiBulkRepTarget": ApiBulkRepTarget,
     "ApiChainRelayError": ApiChainRelayError,
+    "ApiChainRelayJoinOutcome": ApiChainRelayJoinOutcome,
     "ApiChainRelayJoinSignature": ApiChainRelayJoinSignature,
     "ApiChainRelayJoinSigner": ApiChainRelayJoinSigner,
     "ApiChainRelayJoinTypedData": ApiChainRelayJoinTypedData,

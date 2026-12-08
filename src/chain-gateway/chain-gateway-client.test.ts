@@ -4341,3 +4341,325 @@ describe('LruCache', () => {
     expect(cache.size).toBe(2);
   });
 });
+
+describe("an identity's control and a wallet's own rules", () => {
+  const P = '0x' + 'ab'.repeat(32);
+  const W = '0x' + '01'.repeat(20);
+  const control = (over: Record<string, unknown> = {}) => ({
+    principalId: P,
+    controlRule: true,
+    decides: true,
+    policyInForce: false,
+    tdhDay: 20_794,
+    wallets: [
+      { wallet: W, standing: 'senior' },
+      { wallet: '0x' + '02'.repeat(20), standing: 'probation' }
+    ],
+    seniors: 1,
+    atOnceSigners: 1,
+    memberChangeDelayMs: 604_800_000,
+    pending: [
+      {
+        changeId: '0x' + '07'.repeat(32),
+        kind: 'join',
+        proposer: W,
+        wallet: '0x' + '03'.repeat(20),
+        policyMembers: null,
+        dueMs: 1_764_604_800_000
+      },
+      {
+        changeId: '0x' + '08'.repeat(32),
+        kind: 'firstPolicy',
+        proposer: W,
+        policyMembers: 2,
+        dueMs: 1_764_604_800_000
+      }
+    ],
+    lapsed: [],
+    ...over
+  });
+  const notFound = (code: string) => ({
+    status: 404,
+    json: { read: stamp(50, 'head'), error: { code, message: 'none' } }
+  });
+
+  it("reads an identity's control at the head, and null when no identity has that id", async () => {
+    const { client, calls } = setup(
+      withStatus(
+        (call) =>
+          path(call) === `/v1/identities/${P}/control`
+            ? {
+                status: 200,
+                json: { read: stamp(50, 'head'), data: control(), next: null }
+              }
+            : notFound('not_found'),
+        50
+      )
+    );
+    expect(
+      await client.getIdentityControl(P.toUpperCase().replace('0X', '0x'))
+    ).toEqual(control());
+    const asked = calls.find((it) => path(it).endsWith('/control'))!;
+    expect(param(asked, 'at')).toBe('head');
+    expect(param(asked, 'height')).toBeNull();
+    expect(await client.getIdentityControl('0x' + 'cd'.repeat(32))).toBeNull();
+  });
+
+  it.each([
+    ["another identity's", { principalId: '0x' + 'cd'.repeat(32) }],
+    ['no control flag', { controlRule: undefined }],
+    [
+      'a standing it does not know',
+      {
+        wallets: [{ wallet: W, standing: 'elder' }]
+      }
+    ],
+    ['a count that is not one', { seniors: -1 }],
+    ['pending changes that are not a list', { pending: {} }],
+    [
+      'a pending change without its due time',
+      {
+        pending: [{ changeId: '0x01', kind: 'join', proposer: W, wallet: W }]
+      }
+    ]
+  ])('refuses a control answer with %s', async (_name, over) => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(50, 'head'), data: control(over), next: null }
+        }),
+        50
+      )
+    );
+    await expect(client.getIdentityControl(P)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  it("reads a wallet's own rules at the head, and null when it has none", async () => {
+    const rules = { wallet: W, policy: { threshold: 2 }, seq: 3 };
+    const { client, calls } = setup(
+      withStatus(
+        (call) =>
+          path(call) === `/v1/wallets/${W}`
+            ? {
+                status: 200,
+                json: { read: stamp(50, 'head'), data: rules, next: null }
+              }
+            : notFound('no_rules'),
+        50
+      )
+    );
+    expect(
+      await client.getWalletRules(W.toUpperCase().replace('0X', '0x'))
+    ).toEqual(rules);
+    expect(
+      param(calls.find((it) => path(it) === `/v1/wallets/${W}`)!, 'at')
+    ).toBe('head');
+    expect(await client.getWalletRules('0x' + '02'.repeat(20))).toBeNull();
+  });
+
+  it("refuses a wallet's rules of another wallet, and a 404 that does not say it has none", async () => {
+    const other = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: {
+            read: stamp(50, 'head'),
+            data: { wallet: '0x' + '02'.repeat(20), policy: {} },
+            next: null
+          }
+        }),
+        50
+      )
+    );
+    await expect(other.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+    // A 404 of the node that isn't no_rules: not taken as "none".
+    const missing = setup(
+      withStatus(() => ({ status: 404, json: { message: 'no route' } }), 50)
+    );
+    await expect(missing.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer',
+      status: 404
+    });
+    const unstamped = setup(
+      withStatus(() => ({ status: 404, json: { error: 'no_rules' } }), 50)
+    );
+    await expect(unstamped.client.getWalletRules(W)).rejects.toMatchObject({
+      code: 'bad_answer',
+      status: 404
+    });
+  });
+});
+
+describe('ChainGatewayClient handle limits', () => {
+  const RULES = {
+    claimWaitDays: 30,
+    minLength: 5,
+    minTdh: '1000',
+    seasonDays: 30,
+    shortNamesOpen: false
+  };
+
+  /** The rules route answering `reply` (a head read). */
+  function rulesRoute(reply: () => Reply) {
+    return setup(
+      withStatus((call) =>
+        path(call) === '/v1/handle-rules'
+          ? reply()
+          : { status: 500, json: { error: 'unexpected' } }
+      )
+    );
+  }
+
+  it('reads the handle rules at the head and keeps them a minute', async () => {
+    const { client, calls, advance } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: RULES, next: null }
+    }));
+    expect(await client.getHandleRules()).toEqual(RULES);
+    advance(59_999);
+    expect(await client.getHandleRules()).toEqual(RULES);
+    expect(reads(calls)).toHaveLength(1);
+    expect(param(reads(calls)[0], 'at')).toBe('head');
+    expect(param(reads(calls)[0], 'height')).toBeNull();
+    advance(1);
+    await client.getHandleRules();
+    expect(reads(calls)).toHaveLength(2);
+    client.clearCache();
+    await client.getHandleRules();
+    expect(reads(calls)).toHaveLength(3);
+  });
+
+  it('reads no rules before rule version 8 as null', async () => {
+    const { client } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: null, next: null }
+    }));
+    expect(await client.getHandleRules()).toBeNull();
+  });
+
+  it("throws not_held for an older node's missing route, kept for no one", async () => {
+    const { client, calls } = rulesRoute(() => ({
+      status: 404,
+      json: {
+        read: stamp(5),
+        error: { code: 'not_found', message: 'no such route' }
+      }
+    }));
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'not_held',
+      status: 404
+    });
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'not_held'
+    });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('refuses rules it cannot read', async () => {
+    const { client } = rulesRoute(() => ({
+      status: 200,
+      json: {
+        read: stamp(5, 'head'),
+        data: { ...RULES, minTdh: 1000 },
+        next: null
+      }
+    }));
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  /** A free handle; read `for` an identity, with `claim`. */
+  function handleRoute(claim: Record<string, unknown>) {
+    return setup(
+      withStatus(
+        (call) => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: {
+              handle: 'alice_2',
+              valid: true,
+              available: true,
+              status: 'free',
+              ...(param(call, 'for')
+                ? { claimable: claim.eligible, handleClaim: claim }
+                : {})
+            },
+            next: null
+          }
+        }),
+        10
+      )
+    );
+  }
+
+  const CLAIM = {
+    eligible: false,
+    seasonedTdh: '250',
+    minTdh: '1000',
+    nextClaimAt: null,
+    shortNamesOpen: false,
+    reason: 'tdh'
+  };
+
+  it('reads a handle for an identity', async () => {
+    const { client, calls } = handleRoute(CLAIM);
+    expect(
+      await client.getHandle('alice_2', { for: PA.toUpperCase() })
+    ).toMatchObject({ claimable: false, handleClaim: CLAIM });
+    expect(param(reads(calls)[0], 'for')).toBe(PA);
+    expect(path(reads(calls)[0])).toBe('/v1/handles/alice_2');
+    // Without `for`, the handle alone, read apart from the identity's.
+    const plain = await client.getHandle('alice_2');
+    expect(plain?.handleClaim).toBeUndefined();
+    expect(param(reads(calls)[1], 'for')).toBeNull();
+    // A pinned answer for the identity is kept.
+    await client.getHandle('alice_2', { for: PA });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('asks again when the node could not read the TDH', async () => {
+    const { client, calls } = handleRoute({
+      ...CLAIM,
+      eligible: true,
+      seasonedTdh: null,
+      reason: 'tdh_unchecked'
+    });
+    await client.getHandle('alice_2', { for: PA });
+    await client.getHandle('alice_2', { for: PA });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it.each([
+    ['a number for a TDH', { seasonedTdh: 250 }],
+    ['no eligibility', { eligible: 'no' }],
+    ['a date that is not a time', { nextClaimAt: '2027-01-08' }],
+    ['a reason that is not a word', { reason: 5 }]
+  ])('refuses a claim with %s', async (_name, over) => {
+    const { client } = handleRoute({ ...CLAIM, ...over });
+    await expect(
+      client.getHandle('alice_2', { for: PA })
+    ).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it("takes a newer node's reason for the caller to read", async () => {
+    const { client } = handleRoute({ ...CLAIM, reason: 'later' });
+    expect(
+      (await client.getHandle('alice_2', { for: PA }))?.handleClaim?.reason
+    ).toBe('later');
+  });
+
+  it('refuses a principal id that is not one, asking nothing', async () => {
+    const { client, calls } = handleRoute(CLAIM);
+    await expect(
+      client.getHandle('alice_2', { for: '0x1234' })
+    ).rejects.toMatchObject({ code: 'bad_request' });
+    expect(calls).toHaveLength(0);
+  });
+});
