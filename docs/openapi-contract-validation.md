@@ -24,11 +24,30 @@ contracts (`src/generated/routes/openapi-operation-contracts.ts`) are committed
 with the routes. The validator modules
 (`src/generated/routes/openapi-{request,response}-validators.js`, about 5 MB)
 are not: Ajv numbers its shared functions by position, so any spec change
-would rewrite most of them. `6529 run build` generates them
-(`ts-node generate-openapi-routes.ts --validators-only`) before bundling, and
-`6529 run generate` writes them for local runs. They are loaded on the first
-validated request, so with validation off no validator code runs; if they are
-missing locally, validation logs one internal error and stays inert.
+would rewrite most of them. `6529 run generate` writes them (gitignored), and
+`6529 run build` runs it first (`prebuild`), so every bundle is built from the
+spec it ships with. esbuild fails the build if they are missing. A spec the
+generator cannot convert (an unknown keyword or format, an unsupported
+parameter `$ref`) fails the PR checks, which run the same `6529 run generate`.
+
+They are loaded on the first validated request, so with validation off no
+validator code runs. Each container then logs one line:
+
+- `openapi_validators_loaded` (info) with the number of operations and of
+  request and response validators;
+- `openapi_validators_unavailable` (warning) with the error name and code if
+  the modules cannot be loaded. Validation then stays inert in that container
+  and requests are served exactly as with `off`.
+
+To check a deployed function after turning `log` on, in Logs Insights on
+`/aws/lambda/seizeAPI`:
+
+```text
+fields @timestamp, @message
+| filter @message like /openapi_validators_(loaded|unavailable)/
+| sort @timestamp desc
+| limit 20
+```
 
 ## Settings
 

@@ -85,11 +85,11 @@ function stringifyLikeExpress(res: Response, value: unknown): string {
     json = json.replace(/[<>&]/g, (character) => {
       switch (character) {
         case '<':
-          return '\\u003c';
+          return String.raw`\u003c`;
         case '>':
-          return '\\u003e';
+          return String.raw`\u003e`;
         default:
-          return '\\u0026';
+          return String.raw`\u0026`;
       }
     });
   }
@@ -112,6 +112,38 @@ function isEmptyObject(value: unknown): boolean {
   );
 }
 
+function stateOf(res: Response<any>): OperationState | undefined {
+  return (res.locals as Locals | undefined)?.[STATE] as
+    | OperationState
+    | undefined;
+}
+
+function reportContext(
+  state: OperationState,
+  statusCode: number
+): OpenApiReportContext {
+  return {
+    operationId: state.operationId,
+    method: state.contract.method,
+    route: state.contract.route,
+    statusCode
+  };
+}
+
+/** Splits a params validator error into its location and the path within. */
+function paramsLocation(error: OpenApiValidationError): {
+  location: OpenApiLocation;
+  instancePath: string;
+} {
+  const match = /^\/(path|query)(\/.*)?$/.exec(error.instancePath);
+  return match
+    ? {
+        location: match[1] as OpenApiLocation,
+        instancePath: match[2] ?? ''
+      }
+    : { location: 'query', instancePath: error.instancePath };
+}
+
 export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   const reporter = deps.reporter ?? new OpenApiValidationReporter();
   const settings = deps.settings ?? getOpenApiValidationSettings;
@@ -126,30 +158,18 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     if (validators === undefined) {
       try {
         validators = deps.loadValidators();
+        reporter.reportValidatorsLoaded({
+          operations: Object.keys(deps.contracts).length,
+          requestValidators: Object.keys(validators.request ?? {}).length,
+          responseValidators: Object.keys(validators.response ?? {}).length
+        });
       } catch (error) {
+        // Inert from here on: requests are served exactly as with `off`.
         validators = null;
-        reporter.reportInternalError('load', error);
+        reporter.reportValidatorsUnavailable(error);
       }
     }
     return validators;
-  }
-
-  function stateOf(res: Response<any>): OperationState | undefined {
-    return (res.locals as Locals | undefined)?.[STATE] as
-      | OperationState
-      | undefined;
-  }
-
-  function reportContext(
-    state: OperationState,
-    statusCode: number
-  ): OpenApiReportContext {
-    return {
-      operationId: state.operationId,
-      method: state.contract.method,
-      route: state.contract.route,
-      statusCode
-    };
   }
 
   function onFinish(state: OperationState, res: Response): void {
@@ -197,19 +217,6 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
       next();
     };
-  }
-
-  function paramsLocation(error: OpenApiValidationError): {
-    location: OpenApiLocation;
-    instancePath: string;
-  } {
-    const match = /^\/(path|query)(\/.*)?$/.exec(error.instancePath);
-    return match
-      ? {
-          location: match[1] as OpenApiLocation,
-          instancePath: match[2] ?? ''
-        }
-      : { location: 'query', instancePath: error.instancePath };
   }
 
   function firstMismatch(
@@ -281,6 +288,9 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   function validateResponse(state: OperationState, body: string): void {
     try {
       if (body.length > maxLength) {
+        // Counts as this operation's first response, so later ones are
+        // sampled like any other instead of reporting every time.
+        validatedOperations.add(state.operationId);
         state.response = { kind: 'skipped_size' };
         return;
       }
@@ -311,8 +321,8 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       if (error instanceof RequestValidationException) {
         state.joiRejection = { type: error.joiType, path: error.joiPath };
       }
-    } catch (internal) {
-      reporter.reportInternalError('rejection', internal);
+    } catch (error_) {
+      reporter.reportInternalError('rejection', error_);
     }
   }
 
@@ -373,7 +383,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   async function runOpenApiRawOperation(
     req: Request<any, any, any, any, any>,
     res: Response<any>,
-    handler: () => Promise<unknown> | unknown
+    handler: () => unknown
   ): Promise<void> {
     const state = stateOf(res);
     if (!state) {

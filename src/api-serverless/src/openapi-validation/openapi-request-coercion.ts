@@ -10,7 +10,7 @@ import type {
 // reports it.
 
 const INTEGER = /^-?\d+$/;
-const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 function coerceScalar(value: unknown, type: OpenApiCoercionType): unknown {
   if (typeof value !== 'string') return value;
@@ -55,7 +55,7 @@ function copyLocation(
   }
   for (const plan of plans) {
     if (
-      Object.prototype.hasOwnProperty.call(copy, plan.name) &&
+      Object.getOwnPropertyDescriptor(copy, plan.name) !== undefined &&
       copy[plan.name] !== undefined
     ) {
       copy[plan.name] = coerceParameter(copy[plan.name], plan);

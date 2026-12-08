@@ -133,6 +133,7 @@ const validatorModules: OpenApiValidatorModules = {
 
 type Recorded = {
   logs: { event: string; fields: Record<string, unknown> }[];
+  info: { event: string; fields: Record<string, unknown> }[];
   emf: string[];
   sentry: {
     message: string;
@@ -146,11 +147,12 @@ function recordingSink(clock = { now: 0 }): {
   sink: OpenApiReportSink;
   recorded: Recorded;
 } {
-  const recorded: Recorded = { logs: [], emf: [], sentry: [] };
+  const recorded: Recorded = { logs: [], info: [], emf: [], sentry: [] };
   return {
     recorded,
     sink: {
       log: (event, fields) => recorded.logs.push({ event, fields }),
+      info: (event, fields) => recorded.info.push({ event, fields }),
       emf: (line) => recorded.emf.push(line),
       sentry: (message, fingerprint, tags, context) =>
         recorded.sentry.push({ message, fingerprint, tags, context }),
@@ -300,22 +302,55 @@ async function withServer<T>(
   }
 }
 
-async function call(
+/**
+ * One request on its own connection. (A pooled keep-alive client can reuse a
+ * socket to a closed server whose port a later test server got.)
+ */
+function call(
   url: string,
-  init: RequestInit & { headers?: Record<string, string> } = {}
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+  } = {}
 ): Promise<Served> {
-  const response = await fetch(url, init);
-  return {
-    status: response.status,
-    body: Buffer.from(await response.arrayBuffer()),
-    contentType: response.headers.get('content-type'),
-    contentLength: response.headers.get('content-length'),
-    etag: response.headers.get('etag')
-  };
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      url,
+      { method: init.method ?? 'GET', headers: init.headers, agent: false },
+      (response) => {
+        const chunks: Buffer[] = [];
+        const header = (name: string) => {
+          const value = response.headers[name];
+          return value === undefined ? null : String(value);
+        };
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            body: Buffer.concat(chunks),
+            contentType: header('content-type'),
+            contentLength: header('content-length'),
+            etag: header('etag')
+          })
+        );
+      }
+    );
+    request.on('error', reject);
+    request.end(init.body);
+  });
 }
 
 /** Lets the synchronous `finish` listener run before assertions. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const NO_DRIFT = { logs: [], emf: [], sentry: [] };
+
+/** Warnings, EMF and Sentry; the one-time info line is not drift. */
+function driftReported(recorded: Recorded) {
+  return { logs: recorded.logs, emf: recorded.emf, sentry: recorded.sentry };
+}
 
 function everythingReported(recorded: Recorded): string {
   return JSON.stringify(recorded);
@@ -528,7 +563,12 @@ describe('OpenAPI validation runtime', () => {
       });
       await settle();
       expect(harness.loadValidators).not.toHaveBeenCalled();
-      expect(harness.recorded).toEqual({ logs: [], emf: [], sentry: [] });
+      expect(harness.recorded).toEqual({
+        logs: [],
+        info: [],
+        emf: [],
+        sentry: []
+      });
       expect(harness.observed.map((entry) => entry.locals)).toEqual([
         [],
         [],
@@ -723,7 +763,7 @@ describe('OpenAPI validation runtime', () => {
           await call(`${url}/things/1`, putBody);
         });
         await settle();
-        expect(harness.recorded).toEqual({ logs: [], emf: [], sentry: [] });
+        expect(driftReported(harness.recorded)).toEqual(NO_DRIFT);
       });
     });
 
@@ -766,7 +806,7 @@ describe('OpenAPI validation runtime', () => {
         await call(`${url}/things/1`);
       });
       await settle();
-      expect(harness.recorded).toEqual({ logs: [], emf: [], sentry: [] });
+      expect(driftReported(harness.recorded)).toEqual(NO_DRIFT);
     });
 
     it('reports every distinct response mismatch, keys normalized and no values', async () => {
@@ -840,6 +880,21 @@ describe('OpenAPI validation runtime', () => {
       expect(harness.recorded.logs).toHaveLength(1);
     });
 
+    it('samples oversized responses like any other after the first', async () => {
+      const harness = createHarness({
+        maxValidatedResponseLength: 50,
+        sampleRate: 0
+      });
+      harness.handler = () => ({ id: 'bad', name: 'x'.repeat(100) });
+      await withServer([harness.app], async ([url]) => {
+        for (let i = 0; i < 3; i++) await call(`${url}/things/1`);
+      });
+      await settle();
+      expect(
+        harness.recorded.emf.map((line) => JSON.parse(line).Outcome)
+      ).toEqual(['skipped_size']);
+    });
+
     it('counts every occurrence but logs the details once per window', async () => {
       const harness = createHarness();
       await withServer([harness.app], async ([url]) => {
@@ -899,11 +954,56 @@ describe('OpenAPI validation runtime', () => {
       expect(harness.loadValidators).toHaveBeenCalledTimes(1);
       expect(harness.recorded.logs).toEqual([
         {
-          event: 'openapi_validation_internal_error',
-          fields: { stage: 'load', error: 'Error' }
+          event: 'openapi_validators_unavailable',
+          fields: { error: 'Error' }
         }
       ]);
+      expect(harness.recorded.info).toEqual([]);
       expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+    });
+
+    it('serves exactly like off when the validator modules are missing, and says so once', async () => {
+      const missing = createHarness({
+        loadValidators: () =>
+          require('./missing-openapi-validators-for-test') as OpenApiValidatorModules
+      });
+      const plain = createHarness({ validated: false });
+      await withServer([missing.app, plain.app], async ([url, baseline]) => {
+        for (const path of ['/things/1', '/things/x', '/things/1?page=oops']) {
+          expect(await call(`${url}${path}`)).toEqual(
+            await call(`${baseline}${path}`)
+          );
+        }
+      });
+      await settle();
+      expect(missing.loadValidators).toHaveBeenCalledTimes(1);
+      expect(missing.recorded.logs).toEqual([
+        {
+          event: 'openapi_validators_unavailable',
+          fields: { error: 'Error', code: 'MODULE_NOT_FOUND' }
+        }
+      ]);
+      expect(missing.recorded.emf).toEqual([]);
+      expect(missing.recorded.sentry).toEqual([]);
+    });
+
+    it('says once per container that the validators loaded, with their counts', async () => {
+      const harness = createHarness();
+      await withServer([harness.app], async ([url]) => {
+        await call(`${url}/things/1`);
+        await call(`${url}/things/2`);
+      });
+      await settle();
+      expect(harness.recorded.info).toEqual([
+        {
+          event: 'openapi_validators_loaded',
+          fields: {
+            operations: Object.keys(build.contracts).length,
+            requestValidators: Object.keys(validatorModules.request).length,
+            responseValidators: Object.keys(validatorModules.response).length
+          }
+        }
+      ]);
     });
 
     it('never fails a request when a validator throws', async () => {

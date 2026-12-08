@@ -181,6 +181,32 @@ describe('convertOpenApiSchema', () => {
   });
 });
 
+describe('convertOpenApiSchema bounds', () => {
+  it('converts OpenAPI 3.0 boolean exclusive bounds to draft-07 numbers', () => {
+    expect(
+      convertOpenApiSchema(
+        {
+          type: 'number',
+          minimum: 0,
+          exclusiveMinimum: true,
+          maximum: 5,
+          exclusiveMaximum: false
+        },
+        '#'
+      )
+    ).toEqual({ type: 'number', exclusiveMinimum: 0, maximum: 5 });
+    expect(
+      convertOpenApiSchema({ type: 'number', exclusiveMaximum: 3 }, '#')
+    ).toEqual({ type: 'number', exclusiveMaximum: 3 });
+  });
+
+  it('fails on an exclusive flag without its bound', () => {
+    expect(() =>
+      convertOpenApiSchema({ type: 'number', exclusiveMinimum: true }, '#/x')
+    ).toThrow('exclusiveMinimum: true needs a minimum at #/x/exclusiveMinimum');
+  });
+});
+
 describe('assertKnownFormats', () => {
   it('fails on unknown formats with their location', () => {
     expect(() =>
@@ -293,6 +319,45 @@ describe('generateOpenApiValidationFiles', () => {
     );
     expect(contracts).toContain('"validatesResponse":false');
     expect(contracts).toContain('  "created_at",');
+  });
+
+  it('resolves #/components/parameters refs and fails on other parameter refs', () => {
+    const withParameters = {
+      components: {
+        ...document.components,
+        parameters: {
+          Page: { name: 'page', in: 'query', schema: { type: 'integer' } }
+        }
+      }
+    };
+    const source = (ref: string) =>
+      operation({
+        operationId: 'listThings',
+        method: 'get',
+        openApiPath: '/things',
+        operation: { parameters: [{ $ref: ref }], responses: { '200': {} } }
+      });
+    const built = generateOpenApiValidationFiles(withParameters, [
+      source('#/components/parameters/Page')
+    ]);
+    const params = loadGeneratedModule(
+      file(built, 'openapi-request-validators.js')
+    ).p_listThings;
+    expect(params({ path: {}, query: { page: 2 } })).toBe(true);
+    expect(params({ path: {}, query: { page: 'x' } })).toBe(false);
+    expect(file(built, 'openapi-operation-contracts.ts')).toContain(
+      '"params":[{"name":"page","in":"query","type":"integer"}]'
+    );
+    expect(() =>
+      generateOpenApiValidationFiles(withParameters, [
+        source('#/components/parameters/Missing')
+      ])
+    ).toThrow('does not resolve to a parameter');
+    expect(() =>
+      generateOpenApiValidationFiles(withParameters, [
+        source('other.yaml#/Page')
+      ])
+    ).toThrow('unsupported parameter $ref');
   });
 
   it('fails generation on an unknown format anywhere in the spec', () => {

@@ -22,11 +22,13 @@ const known = new Set(['items', 'name', 'labels', 'id']);
 function sink(clock = { now: 0 }) {
   const calls = {
     log: [] as unknown[][],
+    info: [] as unknown[][],
     emf: [] as string[],
     sentry: [] as unknown[][]
   };
   const value: OpenApiReportSink = {
     log: (...args) => calls.log.push(args),
+    info: (...args) => calls.info.push(args),
     emf: (line) => calls.emf.push(line),
     sentry: (...args) => calls.sentry.push(args),
     now: () => clock.now
@@ -318,10 +320,48 @@ describe('OpenApiValidationReporter', () => {
     ]);
   });
 
+  it('reports unavailable validators by error name and code only', () => {
+    const { value, calls } = sink();
+    const reporter = new OpenApiValidationReporter(value);
+    const missing = Object.assign(new Error('/var/task/value-not-for-logs'), {
+      code: 'MODULE_NOT_FOUND'
+    });
+    reporter.reportValidatorsUnavailable(missing);
+    reporter.reportValidatorsUnavailable(
+      Object.assign(new Error('x'), { code: 'value-not-for-logs' })
+    );
+    expect(calls.log).toEqual([
+      [
+        'openapi_validators_unavailable',
+        { error: 'Error', code: 'MODULE_NOT_FOUND' }
+      ],
+      ['openapi_validators_unavailable', { error: 'Error' }]
+    ]);
+  });
+
+  it('reports loaded validators at info level', () => {
+    const { value, calls } = sink();
+    new OpenApiValidationReporter(value).reportValidatorsLoaded({
+      operations: 2,
+      requestValidators: 3,
+      responseValidators: 2
+    });
+    expect(calls.info).toEqual([
+      [
+        'openapi_validators_loaded',
+        { operations: 2, requestValidators: 3, responseValidators: 2 }
+      ]
+    ]);
+    expect(calls.log).toEqual([]);
+  });
+
   it('never throws when the sink fails', () => {
     const failing: OpenApiReportSink = {
       log: () => {
         throw new Error('log');
+      },
+      info: () => {
+        throw new Error('info');
       },
       emf: () => undefined,
       sentry: () => undefined,

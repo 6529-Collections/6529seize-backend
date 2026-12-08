@@ -64,7 +64,10 @@ export interface OpenApiReportContext {
 }
 
 export interface OpenApiReportSink {
+  /** Warning-level log line. */
   log(event: string, fields: Record<string, unknown>): void;
+  /** Info-level log line. */
+  info(event: string, fields: Record<string, unknown>): void;
   emf(line: string): void;
   sentry(
     message: string,
@@ -210,9 +213,21 @@ export function toMismatches(
   return mismatches;
 }
 
+/** An error's class name only; messages can carry values. */
+function errorName(error: unknown): string {
+  // Duck-typed: errors from another realm (VM contexts) are not instanceof
+  // this realm's Error.
+  const name =
+    typeof error === 'object' && error !== null
+      ? (error as { name?: unknown }).name
+      : undefined;
+  return typeof name === 'string' && /^\w{1,64}$/.test(name) ? name : 'unknown';
+}
+
 export function defaultReportSink(): OpenApiReportSink {
   return {
     log: (event, fields) => logger.warn(event, fields),
+    info: (event, fields) => logger.info(event, fields),
     emf: (line) => {
       process.stdout.write(`${line}\n`);
     },
@@ -407,12 +422,39 @@ export class OpenApiValidationReporter {
   }
 
   /** The checks' own failure, by error name only. */
+  /** Once per container, when the validator modules load. */
+  reportValidatorsLoaded(counts: {
+    operations: number;
+    requestValidators: number;
+    responseValidators: number;
+  }): void {
+    try {
+      this.sink.info('openapi_validators_loaded', counts);
+    } catch {
+      // Reporting must never reach the request path.
+    }
+  }
+
+  /**
+   * Once per container, when the validator modules cannot load (for example
+   * a build that shipped without them). Validation then stays inert.
+   */
+  reportValidatorsUnavailable(error: unknown): void {
+    try {
+      const fields: Record<string, string> = { error: errorName(error) };
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code)) {
+        fields.code = code;
+      }
+      this.sink.log('openapi_validators_unavailable', fields);
+    } catch {
+      // Reporting must never reach the request path.
+    }
+  }
+
   reportInternalError(stage: string, error: unknown): void {
     try {
-      const name =
-        error instanceof Error && /^\w{1,64}$/.test(error.name)
-          ? error.name
-          : 'unknown';
+      const name = errorName(error);
       if (this.shouldLog(`internal\u0000${stage}\u0000${name}`)) {
         this.sink.log('openapi_validation_internal_error', {
           stage,

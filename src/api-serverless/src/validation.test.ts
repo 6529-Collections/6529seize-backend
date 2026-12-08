@@ -34,13 +34,22 @@ async function errorResponse(error: Error) {
   const server = http.createServer(app).listen(0);
   try {
     await once(server, 'listening');
-    const response = await fetch(
-      `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-    );
+    // Its own connection: no pooled socket from an earlier server on the port.
+    const [response] = (await once(
+      http.get({
+        host: '127.0.0.1',
+        port: (server.address() as AddressInfo).port,
+        path: '/',
+        agent: false
+      }),
+      'response'
+    )) as [http.IncomingMessage];
+    let body = '';
+    for await (const chunk of response) body += String(chunk);
     return {
-      status: response.status,
-      contentType: response.headers.get('content-type'),
-      body: await response.text()
+      status: response.statusCode,
+      contentType: response.headers['content-type'],
+      body
     };
   } finally {
     server.close();

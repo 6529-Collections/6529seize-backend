@@ -807,7 +807,7 @@ export function generateOpenApiRoutes({
 /**
  * The Ajv validator modules, which are not committed: Ajv numbers its shared
  * functions by position, so any spec change would rewrite most of them. The
- * API build generates them (`--validators-only`) before bundling.
+ * API build's `prebuild` (`6529 run generate`) writes them before bundling.
  */
 export function renderOpenApiValidatorFiles(
   document: OpenApiDocument
@@ -818,30 +818,6 @@ export function renderOpenApiValidatorFiles(
   ).filter((file) => file.relativePath.endsWith('.js'));
 }
 
-export function generateOpenApiValidators({
-  inputPath = './openapi.yaml',
-  outputDir = './src/generated/routes'
-}: {
-  inputPath?: string;
-  outputDir?: string;
-} = {}): void {
-  const document = yaml.load(
-    fs.readFileSync(inputPath, 'utf8')
-  ) as OpenApiDocument;
-  fs.mkdirSync(outputDir, { recursive: true });
-  for (const file of renderOpenApiValidatorFiles(document)) {
-    fs.writeFileSync(
-      path.join(outputDir, file.relativePath),
-      file.content,
-      'utf8'
-    );
-  }
-}
-
 if (require.main === module) {
-  if (process.argv.includes('--validators-only')) {
-    generateOpenApiValidators();
-  } else {
-    generateOpenApiRoutes();
-  }
+  generateOpenApiRoutes();
 }

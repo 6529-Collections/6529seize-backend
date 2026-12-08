@@ -39,9 +39,7 @@ export interface ReviewedJoiRule {
  */
 export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [];
 
-const reviewedKeys = new Set(
-  REVIEWED_JOI_RULES.map((rule) => reviewedKey(rule))
-);
+const reviewedKeys = reviewedJoiRuleKeys(REVIEWED_JOI_RULES);
 
 function reviewedKey(rule: {
   operationId: string;

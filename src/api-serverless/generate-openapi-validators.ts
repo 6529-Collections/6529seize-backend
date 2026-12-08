@@ -86,7 +86,9 @@ const DROPPED_KEYWORDS = new Set([
   'discriminator'
 ]);
 
-const SCHEMA_ARRAY_KEYWORDS = new Set(['allOf', 'anyOf', 'oneOf']);
+function hasOwn(object: object, key: string): boolean {
+  return Object.getOwnPropertyDescriptor(object, key) !== undefined;
+}
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -115,6 +117,95 @@ function withNullable(schema: JsonObject): JsonObject {
   return { anyOf: [schema, { type: 'null' }] };
 }
 
+function isDroppedKeyword(keyword: string): boolean {
+  return keyword.startsWith('x-') || DROPPED_KEYWORDS.has(keyword);
+}
+
+type KeywordConverter = (
+  value: unknown,
+  at: string,
+  propertyNames?: Set<string>
+) => unknown;
+
+function convertSchemaArray(
+  value: unknown,
+  at: string,
+  propertyNames?: Set<string>
+): unknown {
+  if (!Array.isArray(value)) fail(at, 'must be an array');
+  return value.map((item, index) =>
+    convertOpenApiSchema(item, `${at}/${index}`, propertyNames)
+  );
+}
+
+function convertProperties(
+  value: unknown,
+  at: string,
+  propertyNames?: Set<string>
+): unknown {
+  if (!isObject(value)) fail(at, 'properties must be an object');
+  const properties: JsonObject = {};
+  for (const [name, propertySchema] of Object.entries(value)) {
+    propertyNames?.add(name);
+    properties[name] = convertOpenApiSchema(
+      propertySchema,
+      `${at}/${name}`,
+      propertyNames
+    );
+  }
+  return properties;
+}
+
+/** Keywords whose values are schemas, by how they convert. */
+const SCHEMA_KEYWORDS = new Map<string, KeywordConverter>([
+  ['allOf', convertSchemaArray],
+  ['anyOf', convertSchemaArray],
+  ['oneOf', convertSchemaArray],
+  ['items', convertOpenApiSchema],
+  ['not', convertOpenApiSchema],
+  [
+    'additionalProperties',
+    (value, at, propertyNames) =>
+      typeof value === 'boolean'
+        ? value
+        : convertOpenApiSchema(value, at, propertyNames)
+  ],
+  ['properties', convertProperties]
+]);
+
+function convertValueKeyword(
+  keyword: string,
+  value: unknown,
+  at: string
+): unknown {
+  if (keyword === 'type' && typeof value !== 'string') {
+    fail(at, 'type must be a single string in OpenAPI 3.0');
+  }
+  return value;
+}
+
+/**
+ * OpenAPI 3.0 writes an exclusive bound as `minimum: n, exclusiveMinimum:
+ * true`; draft-07 writes it as `exclusiveMinimum: n`.
+ */
+function convertBooleanExclusive(
+  schema: JsonObject,
+  converted: JsonObject,
+  bound: 'minimum' | 'maximum',
+  exclusive: 'exclusiveMinimum' | 'exclusiveMaximum',
+  pointer: string
+): void {
+  const flag = schema[exclusive];
+  if (typeof flag !== 'boolean') return;
+  delete converted[exclusive];
+  if (!flag) return;
+  if (typeof schema[bound] !== 'number') {
+    fail(`${pointer}/${exclusive}`, `${exclusive}: true needs a ${bound}`);
+  }
+  converted[exclusive] = schema[bound];
+  delete converted[bound];
+}
+
 /**
  * Converts an OpenAPI 3.0 schema object to JSON Schema draft-07. `nullable`
  * also admits null in an `enum`, which is how the generated types read it.
@@ -135,49 +226,35 @@ export function convertOpenApiSchema(
     const ref: JsonObject = { $ref: convertRef(schema.$ref, pointer) };
     return schema.nullable === true ? withNullable(ref) : ref;
   }
+  if (schema.nullable !== undefined && typeof schema.nullable !== 'boolean') {
+    fail(`${pointer}/nullable`, 'nullable must be a boolean');
+  }
   const converted: JsonObject = {};
   for (const [keyword, value] of Object.entries(schema)) {
+    if (keyword === 'nullable' || isDroppedKeyword(keyword)) continue;
     const at = `${pointer}/${keyword}`;
-    if (keyword.startsWith('x-') || DROPPED_KEYWORDS.has(keyword)) {
-      continue;
-    }
-    if (keyword === 'nullable') {
-      if (typeof value !== 'boolean') fail(at, 'nullable must be a boolean');
-      continue;
-    }
     if (VALUE_KEYWORDS.has(keyword)) {
-      if (keyword === 'type' && typeof value !== 'string') {
-        fail(at, 'type must be a single string in OpenAPI 3.0');
-      }
-      converted[keyword] = value;
-    } else if (SCHEMA_ARRAY_KEYWORDS.has(keyword)) {
-      if (!Array.isArray(value)) fail(at, `${keyword} must be an array`);
-      converted[keyword] = value.map((item, index) =>
-        convertOpenApiSchema(item, `${at}/${index}`, propertyNames)
-      );
-    } else if (keyword === 'items' || keyword === 'not') {
-      converted[keyword] = convertOpenApiSchema(value, at, propertyNames);
-    } else if (keyword === 'additionalProperties') {
-      converted[keyword] =
-        typeof value === 'boolean'
-          ? value
-          : convertOpenApiSchema(value, at, propertyNames);
-    } else if (keyword === 'properties') {
-      if (!isObject(value)) fail(at, 'properties must be an object');
-      const properties: JsonObject = {};
-      for (const [name, propertySchema] of Object.entries(value)) {
-        propertyNames?.add(name);
-        properties[name] = convertOpenApiSchema(
-          propertySchema,
-          `${at}/${name}`,
-          propertyNames
-        );
-      }
-      converted[keyword] = properties;
-    } else {
-      fail(at, `unsupported keyword ${keyword}`);
+      converted[keyword] = convertValueKeyword(keyword, value, at);
+      continue;
     }
+    const convert = SCHEMA_KEYWORDS.get(keyword);
+    if (!convert) fail(at, `unsupported keyword ${keyword}`);
+    converted[keyword] = convert(value, at, propertyNames);
   }
+  convertBooleanExclusive(
+    schema,
+    converted,
+    'minimum',
+    'exclusiveMinimum',
+    pointer
+  );
+  convertBooleanExclusive(
+    schema,
+    converted,
+    'maximum',
+    'exclusiveMaximum',
+    pointer
+  );
   return schema.nullable === true ? withNullable(converted) : converted;
 }
 
@@ -199,7 +276,7 @@ export function assertKnownFormats(document: unknown): void {
       if (
         key === 'format' &&
         typeof child === 'string' &&
-        !Object.prototype.hasOwnProperty.call(fullFormats, child)
+        !hasOwn(fullFormats, child)
       ) {
         unknown.push(`${child} at ${pointer}/format`);
       }
@@ -409,14 +486,168 @@ export type OpenApiValidationBuild = {
   readonly responseValidatorsCode: string;
 };
 
-/** Converts the spec and compiles the validators for the given operations. */
-export function buildOpenApiValidation(
-  document: { components?: { schemas?: JsonObject } },
-  operations: ReadonlyArray<ValidatedOperationSource>
-): OpenApiValidationBuild {
-  assertKnownFormats(document);
-  const componentSchemas = document.components?.schemas ?? {};
-  const propertyNames = new Set<string>();
+type OpenApiValidationDocument = {
+  components?: { schemas?: JsonObject; parameters?: JsonObject };
+};
+
+const COMPONENT_PARAMETER_REF_PREFIX = '#/components/parameters/';
+
+/** Builder state shared by every operation. */
+type ValidationBuilder = {
+  readonly document: OpenApiValidationDocument;
+  readonly componentSchemas: JsonObject;
+  readonly propertyNames: Set<string>;
+  readonly requestAjv: Ajv;
+  readonly responseAjv: Ajv;
+  readonly contracts: Record<string, OperationContract>;
+  readonly requestExports: string[];
+  readonly responseExports: string[];
+};
+
+function assertOperationId(
+  builder: ValidationBuilder,
+  operationId: string
+): void {
+  if (!/^[A-Za-z_$][\w$]*$/.test(operationId)) {
+    throw new Error(
+      `OpenAPI validation generation: operationId ${operationId} is not a valid identifier`
+    );
+  }
+  if (builder.contracts[operationId]) {
+    throw new Error(
+      `OpenAPI validation generation: duplicate operationId ${operationId}`
+    );
+  }
+}
+
+/** Path and query parameters, with `#/components/parameters` refs resolved. */
+function operationParameters(
+  builder: ValidationBuilder,
+  operation: ValidatedOperationSource['operation'],
+  pointer: string
+): JsonObject[] {
+  return (operation.parameters ?? [])
+    .map((param, index) => {
+      if (!isObject(param) || param.$ref === undefined) return param;
+      const ref = param.$ref;
+      const at = `${pointer}/${index}`;
+      if (
+        typeof ref !== 'string' ||
+        !ref.startsWith(COMPONENT_PARAMETER_REF_PREFIX)
+      ) {
+        fail(at, `unsupported parameter $ref ${JSON.stringify(ref)}`);
+      }
+      const resolved =
+        builder.document.components?.parameters?.[
+          ref.substring(COMPONENT_PARAMETER_REF_PREFIX.length)
+        ];
+      if (!isObject(resolved) || resolved.$ref !== undefined) {
+        fail(at, `parameter $ref ${ref} does not resolve to a parameter`);
+      }
+      return resolved;
+    })
+    .filter(
+      (param): param is JsonObject =>
+        isObject(param) && (param.in === 'path' || param.in === 'query')
+    );
+}
+
+function addValidator(
+  ajv: Ajv,
+  exports: string[],
+  name: string,
+  schema: JsonObject
+): void {
+  ajv.addSchema(schema, name);
+  exports.push(name);
+}
+
+function addOperation(
+  builder: ValidationBuilder,
+  source: ValidatedOperationSource
+): void {
+  const { operationId, operation } = source;
+  assertOperationId(builder, operationId);
+  const pointer = `#/paths/${source.openApiPath}/${source.method}`;
+  const parameters = operationParameters(
+    builder,
+    operation,
+    `${pointer}/parameters`
+  );
+  const paramsSchema = parametersSchema(
+    parameters,
+    `${pointer}/parameters`,
+    builder.propertyNames
+  );
+  if (paramsSchema) {
+    addValidator(
+      builder.requestAjv,
+      builder.requestExports,
+      exportName('p', operationId),
+      paramsSchema
+    );
+  }
+
+  const requestBody = isObject(operation.requestBody)
+    ? operation.requestBody
+    : undefined;
+  const bodySchema = jsonContentSchema(requestBody?.content);
+  if (bodySchema !== undefined) {
+    addValidator(
+      builder.requestAjv,
+      builder.requestExports,
+      exportName('b', operationId),
+      convertOpenApiSchema(
+        bodySchema,
+        `${pointer}/requestBody`,
+        builder.propertyNames
+      ) as JsonObject
+    );
+  }
+
+  const responses = operation.responses ?? {};
+  const responseSchema =
+    source.responseMode === 'json'
+      ? jsonContentSchema(
+          isObject(responses['200']) ? responses['200'].content : undefined
+        )
+      : undefined;
+  if (responseSchema !== undefined) {
+    addValidator(
+      builder.responseAjv,
+      builder.responseExports,
+      exportName('r', operationId),
+      convertOpenApiSchema(
+        responseSchema,
+        `${pointer}/responses/200`,
+        builder.propertyNames
+      ) as JsonObject
+    );
+  }
+
+  builder.contracts[operationId] = {
+    method: source.method.toUpperCase(),
+    route: source.openApiPath,
+    statusCodes: Object.keys(responses).sort(compareStrings),
+    params: parameters.map((param, index) =>
+      parameterPlan(
+        builder.componentSchemas,
+        param,
+        `${pointer}/parameters/${index}`
+      )
+    ),
+    validatesParams: !!paramsSchema,
+    ...(bodySchema !== undefined
+      ? { body: { required: requestBody?.required === true } }
+      : {}),
+    validatesResponse: responseSchema !== undefined
+  };
+}
+
+function convertComponentSchemas(
+  componentSchemas: JsonObject,
+  propertyNames: Set<string>
+): JsonObject {
   const definitions: JsonObject = {};
   for (const [name, schema] of Object.entries(componentSchemas)) {
     definitions[name] = convertOpenApiSchema(
@@ -425,106 +656,50 @@ export function buildOpenApiValidation(
       propertyNames
     );
   }
-  const requestAjv = createAjv(false);
-  const responseAjv = createAjv(true);
-  for (const ajv of [requestAjv, responseAjv]) {
+  return definitions;
+}
+
+/** Converts the spec and compiles the validators for the given operations. */
+export function buildOpenApiValidation(
+  document: OpenApiValidationDocument,
+  operations: ReadonlyArray<ValidatedOperationSource>
+): OpenApiValidationBuild {
+  assertKnownFormats(document);
+  const componentSchemas = document.components?.schemas ?? {};
+  const propertyNames = new Set<string>();
+  const definitions = convertComponentSchemas(componentSchemas, propertyNames);
+  const builder: ValidationBuilder = {
+    document,
+    componentSchemas,
+    propertyNames,
+    requestAjv: createAjv(false),
+    responseAjv: createAjv(true),
+    contracts: {},
+    requestExports: [],
+    responseExports: []
+  };
+  for (const ajv of [builder.requestAjv, builder.responseAjv]) {
     ajv.addSchema({ $id: SPEC_SCHEMA_ID, definitions });
   }
-
-  const contracts: Record<string, OperationContract> = {};
-  const requestExports: string[] = [];
-  const responseExports: string[] = [];
   for (const source of operations) {
-    const { operationId, operation } = source;
-    if (!/^[A-Za-z_$][\w$]*$/.test(operationId)) {
-      throw new Error(
-        `OpenAPI validation generation: operationId ${operationId} is not a valid identifier`
-      );
-    }
-    if (contracts[operationId]) {
-      throw new Error(
-        `OpenAPI validation generation: duplicate operationId ${operationId}`
-      );
-    }
-    const pointer = `#/paths/${source.openApiPath}/${source.method}`;
-    const parameters = (operation.parameters ?? []).filter(
-      (param): param is JsonObject =>
-        isObject(param) && (param.in === 'path' || param.in === 'query')
-    );
-    const paramsSchema = parametersSchema(
-      parameters,
-      `${pointer}/parameters`,
-      propertyNames
-    );
-    if (paramsSchema) {
-      const name = exportName('p', operationId);
-      requestAjv.addSchema(paramsSchema, name);
-      requestExports.push(name);
-    }
-
-    const requestBody = isObject(operation.requestBody)
-      ? operation.requestBody
-      : undefined;
-    const bodySchema = jsonContentSchema(requestBody?.content);
-    if (bodySchema !== undefined) {
-      const name = exportName('b', operationId);
-      requestAjv.addSchema(
-        convertOpenApiSchema(
-          bodySchema,
-          `${pointer}/requestBody`,
-          propertyNames
-        ) as JsonObject,
-        name
-      );
-      requestExports.push(name);
-    }
-
-    const responses = operation.responses ?? {};
-    const successResponse = isObject(responses['200'])
-      ? responses['200']
-      : undefined;
-    const responseSchema =
-      source.responseMode === 'json'
-        ? jsonContentSchema(successResponse?.content)
-        : undefined;
-    if (responseSchema !== undefined) {
-      const name = exportName('r', operationId);
-      responseAjv.addSchema(
-        convertOpenApiSchema(
-          responseSchema,
-          `${pointer}/responses/200`,
-          propertyNames
-        ) as JsonObject,
-        name
-      );
-      responseExports.push(name);
-    }
-
-    contracts[operationId] = {
-      method: source.method.toUpperCase(),
-      route: source.openApiPath,
-      statusCodes: Object.keys(responses).sort(compareStrings),
-      params: parameters.map((param, index) =>
-        parameterPlan(componentSchemas, param, `${pointer}/parameters/${index}`)
-      ),
-      validatesParams: !!paramsSchema,
-      ...(bodySchema !== undefined
-        ? { body: { required: requestBody?.required === true } }
-        : {}),
-      validatesResponse: responseSchema !== undefined
-    };
+    addOperation(builder, source);
   }
-
   return {
-    contracts,
+    contracts: builder.contracts,
     propertyNames,
-    requestValidatorsCode: standaloneModule(requestAjv, requestExports),
-    responseValidatorsCode: standaloneModule(responseAjv, responseExports)
+    requestValidatorsCode: standaloneModule(
+      builder.requestAjv,
+      builder.requestExports
+    ),
+    responseValidatorsCode: standaloneModule(
+      builder.responseAjv,
+      builder.responseExports
+    )
   };
 }
 
 export function generateOpenApiValidationFiles(
-  document: { components?: { schemas?: JsonObject } },
+  document: OpenApiValidationDocument,
   operations: ReadonlyArray<ValidatedOperationSource>
 ): GeneratedValidationFile[] {
   const build = buildOpenApiValidation(document, operations);
