@@ -21,12 +21,22 @@ import {
 import { DEFAULT_PAGE_SIZE } from '@/api/page-request';
 import { NotFoundException } from '@/exceptions';
 
+/**
+ * ORDER BY gets a keyword, never the caller's string. resolveSortDirection
+ * already accepts only asc or desc, in any case, so the order is unchanged.
+ */
+function sortKeyword(direction: unknown): 'ASC' | 'DESC' {
+  return resolveSortDirection(direction).toUpperCase() === 'ASC'
+    ? 'ASC'
+    : 'DESC';
+}
+
 export async function handleGetOwnerBalances(
   req: GetOwnerBalancesRequest
 ): Promise<GetOwnerBalancesResponse> {
   const page = req.query.page ?? 1;
   const pageSize = req.query.page_size ?? DEFAULT_PAGE_SIZE;
-  const sortDir = resolveSortDirection(req.query.sort_direction);
+  const sortDir = sortKeyword(req.query.sort_direction);
   const result = await fetchAllOwnerBalances(page, pageSize, sortDir);
   result.next = nextPageUrl(req, result.next);
   return result;

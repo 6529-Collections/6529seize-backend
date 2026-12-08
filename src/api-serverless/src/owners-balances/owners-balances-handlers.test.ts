@@ -59,7 +59,7 @@ describe('owners-balances handlers', () => {
     expect(mockNextPageUrl).toHaveBeenCalledWith(req, 'true');
   });
 
-  it('passes the query values through as they came', async () => {
+  it('passes paging through and the sort direction as a keyword', async () => {
     mockFetchAllOwnerBalances.mockResolvedValue({
       count: 0,
       page: 2,
@@ -72,7 +72,29 @@ describe('owners-balances handlers', () => {
       query: { page: '2', page_size: '5', sort_direction: 'asc' }
     } as any);
 
-    expect(mockFetchAllOwnerBalances).toHaveBeenCalledWith('2', '5', 'asc');
+    expect(mockFetchAllOwnerBalances).toHaveBeenCalledWith('2', '5', 'ASC');
+  });
+
+  it.each([
+    ['Desc', 'DESC'],
+    ['sideways', 'DESC'],
+    [undefined, 'DESC']
+  ])('sorts %s as %s', async (sortDirection, keyword) => {
+    mockFetchAllOwnerBalances.mockResolvedValue({
+      count: 0,
+      page: 1,
+      next: 'false',
+      data: []
+    });
+    mockNextPageUrl.mockReturnValue(null);
+    await handleGetOwnerBalances({
+      query: { sort_direction: sortDirection }
+    } as any);
+    expect(mockFetchAllOwnerBalances).toHaveBeenLastCalledWith(
+      1,
+      expect.anything(),
+      keyword
+    );
   });
 
   it('returns a consolidation balance or 404s', async () => {
