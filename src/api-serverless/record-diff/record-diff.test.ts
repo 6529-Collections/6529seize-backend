@@ -1,5 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, IncomingMessage, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -23,6 +25,18 @@ function run(args: string[]) {
     stdout: result.stdout,
     stderr: result.stderr
   };
+}
+
+// For commands that talk to the test server: spawnSync would block it.
+function runAsync(args: string[]): Promise<ReturnType<typeof run>> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [scriptPath, ...args]);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 function writeTemp(name: string, value: unknown): string {
@@ -164,6 +178,241 @@ describe('record-diff', () => {
     ]);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('DB_HOST must point at a local database');
+  });
+
+  it('diffs array elements that only the head has', () => {
+    const head = response({
+      body: {
+        count: 2,
+        data: [
+          { id: 1, updated_at: 'a' },
+          { id: 2, updated_at: 'a' }
+        ],
+        next: null
+      }
+    });
+    const result = run(['diff', recording([response()]), recording([head])]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('body /data: array length 1 -> 2');
+    expect(result.stdout).toContain('body /data/1: (missing) -> {"id":2');
+  });
+
+  it('fails a request that did not run, even when both sides match', () => {
+    const notRun = {
+      name: 'one',
+      path: '/api/owners-balances/wallet/{wallet}',
+      error: 'no captured value for {wallet}'
+    } as unknown as Recorded;
+    const result = run([
+      'diff',
+      recording([response(), notRun]),
+      recording([response(), notRun])
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain(
+      'NOT RUN one (/api/owners-balances/wallet/{wallet}): base: no captured value for {wallet}'
+    );
+    expect(result.stdout).toContain(
+      '2 request(s), 0 with differences, 1 not run'
+    );
+  });
+
+  it.each(['//example.com/steal', '/api\\x'])(
+    'refuses the request path %s',
+    (requestPath) => {
+      const set = writeTemp('set.json', {
+        requests: [{ path: requestPath, auth: true }]
+      });
+      const result = run([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        'http://127.0.0.1:1'
+      ]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('starts with a single /');
+    }
+  );
+
+  it('refuses a capture without a JSON pointer', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ path: '/api/a', capture: { id: { match: '(x)' } } }]
+    });
+    const result = run(['record', '--requests', set]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('capture "id" needs a JSON pointer');
+  });
+
+  it('only sends authenticated requests to a local API', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ path: '/api/a', auth: true }]
+    });
+    const envFile = writeTemp('.env', 'JWT_SECRET=test-secret\n');
+    const result = run([
+      'record',
+      '--requests',
+      set,
+      '--base-url',
+      'https://api.example.com',
+      '--env-file',
+      envFile,
+      '--auth-wallet',
+      '0x0000000000000000000000000000000000000001'
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('only go to a local API');
+  });
+
+  describe('record against a local server', () => {
+    let server: Server;
+    let baseUrl: string;
+    const seen: IncomingMessage[] = [];
+
+    beforeAll(async () => {
+      server = createServer((req, res) => {
+        seen.push(req);
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        if (req.url === '/api/list') {
+          res.end(
+            JSON.stringify({
+              data: [{ key: 'a-0x00000000000000000000000000000000000000aa' }]
+            })
+          );
+        } else if (req.url === '/api/empty') {
+          res.end(JSON.stringify({ data: [] }));
+        } else {
+          res.end(JSON.stringify({ url: req.url }));
+        }
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve)
+      );
+      baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    beforeEach(() => {
+      seen.length = 0;
+    });
+
+    it('captures values, fills placeholders and replays the base paths', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          {
+            name: 'list',
+            path: '/api/list',
+            capture: {
+              key: '/data/0/key',
+              wallet: { pointer: '/data/0/key', match: '(0x[0-9a-f]{40})$' }
+            }
+          },
+          { name: 'by key', path: '/api/items/{key}' },
+          { name: 'by wallet', path: '/api/wallets/{wallet}', auth: true }
+        ]
+      });
+      const envFile = writeTemp('.env', 'JWT_SECRET=test-secret\n');
+      const auth = [
+        '--env-file',
+        envFile,
+        '--auth-wallet',
+        '0x0000000000000000000000000000000000000001'
+      ];
+      const baseFile = path.join(path.dirname(set), 'base.json');
+      const base = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        baseFile,
+        ...auth
+      ]);
+      expect(base.status).toBe(0);
+      const recorded = JSON.parse(readFileSync(baseFile, 'utf8'));
+      expect(recorded.responses.map((r: Recorded) => r.path)).toEqual([
+        '/api/list',
+        '/api/items/a-0x00000000000000000000000000000000000000aa',
+        '/api/wallets/0x00000000000000000000000000000000000000aa'
+      ]);
+      expect(seen[1].headers.authorization).toBeUndefined();
+      expect(seen[2].headers.authorization).toMatch(/^Bearer /);
+
+      seen.length = 0;
+      const headFile = path.join(path.dirname(set), 'head.json');
+      const head = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        headFile,
+        '--replay',
+        baseFile,
+        ...auth
+      ]);
+      expect(head.status).toBe(0);
+      expect(seen.map((req) => req.url)).toEqual(
+        recorded.responses.map((r: Recorded) => r.path)
+      );
+      expect(run(['diff', baseFile, headFile]).status).toBe(0);
+    });
+
+    it('records a capture that found nothing as not run', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          { name: 'list', path: '/api/empty', capture: { key: '/data/0/key' } },
+          { name: 'one', path: '/api/items/{key}' }
+        ]
+      });
+      const file = path.join(path.dirname(set), 'base.json');
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        file
+      ]);
+      expect(result.status).toBe(0);
+      expect(seen.map((req) => req.url)).toEqual(['/api/empty']);
+      const diff = run(['diff', file, file]);
+      expect(diff.status).toBe(2);
+      expect(diff.stdout).toContain(
+        'NOT RUN one (/api/items/{key}): base: no captured value for {key}'
+      );
+    });
+  });
+
+  it('refuses a start timeout that is not a positive number', () => {
+    const set = writeTemp('set.json', { requests: [{ path: '/api/a' }] });
+    const envFile = writeTemp(
+      '.env.local',
+      'DB_HOST=127.0.0.1\nDB_HOST_READ=127.0.0.1\n'
+    );
+    const result = run([
+      'compare',
+      '--base',
+      tmpdir(),
+      '--head',
+      tmpdir(),
+      '--requests',
+      set,
+      '--env-file',
+      envFile,
+      '--start-timeout',
+      'abc'
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      '--start-timeout must be a positive number'
+    );
   });
 
   it('prints usage', () => {

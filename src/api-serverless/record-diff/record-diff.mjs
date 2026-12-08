@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global Buffer, console, fetch, URL */
+/* global AbortSignal, Buffer, console, fetch, URL */
 // Record-and-diff for GET API routes: replays a request set against two local
 // API builds and diffs status, headers and body. See README.md next to this
 // file, or run `node record-diff.mjs help`.
@@ -32,6 +32,7 @@ const VOLATILE_HEADERS = new Set([
   'x-request-id'
 ]);
 const MAX_DIFFS_PER_REQUEST = 20;
+const REQUEST_TIMEOUT_MS = 60_000;
 
 const USAGE = `Usage: node record-diff.mjs <command> [options]
 
@@ -45,8 +46,10 @@ const USAGE = `Usage: node record-diff.mjs <command> [options]
       --env-file: later files win). DB_HOST and DB_HOST_READ must be local.
 
   record --requests <set.json> [--base-url <url>] [--out <file>]
-         [--env-file <path>] [--auth-wallet <0x...>]
+         [--env-file <path>]... [--auth-wallet <0x...>] [--replay <base.json>]
       Records the request set against an API that is already running.
+      --replay asks the exact paths of an earlier recording. Authenticated
+      requests only go to a local --base-url.
 
   diff <base.json> <head.json> [--requests <set.json>]
        [--ignore <pointer>]... [--ignore-header <name>]...
@@ -56,7 +59,8 @@ const USAGE = `Usage: node record-diff.mjs <command> [options]
       Prints a starter request set with the spec's GET operations under a
       path prefix. Replace the {param} placeholders before using it.
 
-Exit codes: 0 no differences, 1 differences, 2 usage or run error.
+Exit codes: 0 every request ran and matched, 1 differences, 2 a request
+did not run (failed capture or request), or a usage or run error.
 `;
 
 class UsageError extends Error {}
@@ -99,11 +103,41 @@ function readJson(file) {
 
 // ---------- request sets ----------
 
-function validateRequest(file, request, index, names) {
-  if (typeof request.path !== 'string' || !request.path.startsWith('/')) {
+function validateCapture(file, index, key, spec) {
+  const pointer = typeof spec === 'string' ? spec : spec?.pointer;
+  if (
+    typeof pointer !== 'string' ||
+    !(pointer === '' || pointer.startsWith('/'))
+  ) {
     throw new UsageError(
-      `${file}: request ${index} needs a path that starts with /`
+      `${file}: request ${index} capture "${key}" needs a JSON pointer or { pointer, match }`
     );
+  }
+  if (typeof spec === 'string') return null;
+  try {
+    if (typeof spec.match !== 'string') throw new Error('not a string');
+    return new RegExp(spec.match);
+  } catch {
+    throw new UsageError(
+      `${file}: request ${index} capture "${key}" needs match as a regular expression string`
+    );
+  }
+}
+
+function validateRequest(file, request, index, names) {
+  // A path like //host/x would leave the local API, with the token.
+  if (
+    typeof request.path !== 'string' ||
+    !request.path.startsWith('/') ||
+    request.path.startsWith('//') ||
+    request.path.includes('\\')
+  ) {
+    throw new UsageError(
+      `${file}: request ${index} needs a path that starts with a single / and has no backslash`
+    );
+  }
+  for (const [key, spec] of Object.entries(request.capture ?? {})) {
+    validateCapture(file, index, key, spec);
   }
   if ((request.method ?? 'GET').toUpperCase() !== 'GET') {
     throw new UsageError(
@@ -223,10 +257,15 @@ function parseBody(text, contentType) {
 async function fetchOne(baseUrl, requestPath, extraHeaders, token) {
   const headers = { accept: 'application/json', ...extraHeaders };
   if (token) headers.authorization = `Bearer ${token}`;
+  const url = new URL(requestPath, baseUrl);
+  if (url.origin !== new URL(baseUrl).origin) {
+    throw new Error(`${requestPath} leaves ${baseUrl}`);
+  }
   const started = Date.now();
-  const response = await fetch(new URL(requestPath, baseUrl), {
+  const response = await fetch(url, {
     headers,
-    redirect: 'manual'
+    redirect: 'manual',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
   const text = await response.text();
   const responseHeaders = Object.fromEntries(response.headers.entries());
@@ -254,25 +293,26 @@ async function recordSet(set, { baseUrl, token, replay }) {
     if (request.auth && !token) {
       throw new UsageError(`request "${request.name}" needs --auth-wallet`);
     }
-    let resolvedPath;
+    let resolvedPath = request.path;
+    let result;
     try {
       resolvedPath = replay
         ? replayPathFor(replayPaths, request)
         : fillPath(request, vars);
+      result = await fetchOne(
+        baseUrl,
+        resolvedPath,
+        request.headers ?? {},
+        request.auth ? token : null
+      );
     } catch (error) {
       responses.push({
         name: request.name,
-        path: request.path,
+        path: resolvedPath,
         error: error.message
       });
       continue;
     }
-    const result = await fetchOne(
-      baseUrl,
-      resolvedPath,
-      request.headers ?? {},
-      request.auth ? token : null
-    );
     responses.push({
       name: request.name,
       path: resolvedPath,
@@ -335,7 +375,7 @@ function isObject(value) {
 
 function childKeys(base, head) {
   if (Array.isArray(base))
-    return [...new Array(Math.min(base.length, head.length)).keys()];
+    return [...new Array(Math.max(base.length, head.length)).keys()];
   return [...new Set([...Object.keys(base), ...Object.keys(head)])].sort(
     (a, b) => a.localeCompare(b)
   );
@@ -398,11 +438,7 @@ function diffHeaders(base, head, skip, out) {
 function diffResponse(base, head, ignore, skipHeaders) {
   const out = [];
   if (!head) return ['missing from the head recording'];
-  if (base.error || head.error) {
-    return base.error === head.error
-      ? []
-      : [`not replayed: ${base.error ?? head.error}`];
-  }
+  if (base.error || head.error) return [];
   if (base.path !== head.path) out.push(`path ${base.path} -> ${head.path}`);
   if (base.status !== head.status)
     out.push(`status ${base.status} -> ${head.status}`);
@@ -420,15 +456,22 @@ function diffRecordings(base, head, { ignore = [], ignoreHeaders = [] }) {
   const skipHeaders = new Set([...VOLATILE_HEADERS, ...ignoreHeaders]);
   const headByName = new Map(head.responses.map((r) => [r.name, r]));
   const baseNames = new Set(base.responses.map((r) => r.name));
-  const results = base.responses.map((b) => ({
-    name: b.name,
-    path: b.path,
-    diffs: diffResponse(b, headByName.get(b.name), ignore, skipHeaders)
-  }));
+  const results = base.responses.map((b) => {
+    const h = headByName.get(b.name);
+    const error = b.error ?? h?.error;
+    return {
+      name: b.name,
+      path: b.path,
+      // A request that did not run on either side proves nothing.
+      notRun: error ? `${b.error ? 'base' : 'head'}: ${error}` : null,
+      diffs: diffResponse(b, h, ignore, skipHeaders)
+    };
+  });
   for (const h of head.responses.filter((r) => !baseNames.has(r.name))) {
     results.push({
       name: h.name,
       path: h.path,
+      notRun: null,
       diffs: ['missing from the base recording']
     });
   }
@@ -436,6 +479,10 @@ function diffRecordings(base, head, { ignore = [], ignoreHeaders = [] }) {
 }
 
 function printDiff(results) {
+  const notRun = results.filter((result) => result.notRun);
+  for (const result of notRun) {
+    console.log(`NOT RUN ${result.name} (${result.path}): ${result.notRun}`);
+  }
   const differing = results.filter((result) => result.diffs.length);
   for (const result of differing) {
     console.log(`DIFF ${result.name} (${result.path})`);
@@ -448,9 +495,10 @@ function printDiff(results) {
     }
   }
   console.log(
-    `${results.length} request(s), ${differing.length} with differences`
+    `${results.length} request(s), ${differing.length} with differences, ${notRun.length} not run`
   );
-  return differing.length ? 1 : 0;
+  if (differing.length) return 1;
+  return notRun.length ? 2 : 0;
 }
 
 // ---------- local API builds ----------
@@ -498,7 +546,9 @@ async function waitUntilReady(child, logFile, timeoutSeconds) {
     try {
       // Requests wait until the API has initialized; any answer but the
       // initialization failure means it is serving.
-      const response = await fetch(new URL('/api/settings', LOCAL_API_URL));
+      const response = await fetch(new URL('/api/settings', LOCAL_API_URL), {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
       if (!(await response.text()).includes('Initialization failed')) return;
     } catch {
       // not listening yet
@@ -599,6 +649,14 @@ async function recordBuild(
 
 // ---------- commands ----------
 
+function isLocalUrl(url) {
+  try {
+    return LOCAL_HOSTS.has(new URL(url).hostname.replace(/^\[(.*)\]$/, '$1'));
+  } catch {
+    return false;
+  }
+}
+
 /** Reads env files in order; a later file wins. */
 function loadEnvFiles(files) {
   const dotenv = require('dotenv');
@@ -623,6 +681,12 @@ async function compareCommand(options) {
     ? list(options['env-file'])
     : [path.join(baseDir, '.env.local')];
   const env = buildApiEnv(loadEnvFiles(envFiles));
+  const timeout = Number(single(options, 'start-timeout', '300'));
+  if (!Number.isFinite(timeout) || timeout <= 0) {
+    throw new UsageError(
+      '--start-timeout must be a positive number of seconds'
+    );
+  }
   const wallet = options['auth-wallet'];
   const token = wallet
     ? localAccessToken(single(options, 'auth-wallet'), env.JWT_SECRET)
@@ -630,7 +694,6 @@ async function compareCommand(options) {
   const outDir =
     options.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'record-diff-'));
   fs.mkdirSync(outDir, { recursive: true });
-  const timeout = Number(options['start-timeout'] ?? 300);
   const base = await recordBuild('base', baseDir, env, set, {
     outDir,
     token,
@@ -656,14 +719,21 @@ async function compareCommand(options) {
 
 async function recordCommand(options) {
   const set = loadRequestSet(single(options, 'requests'));
-  const fileEnv = loadEnvFiles(list(options['env-file']));
-  const wallet = options['auth-wallet'];
-  const secret = fileEnv.JWT_SECRET ?? process.env.JWT_SECRET;
-  const token = wallet
-    ? localAccessToken(single(options, 'auth-wallet'), secret)
-    : null;
   const baseUrl = single(options, 'base-url', LOCAL_API_URL);
-  const recording = await recordSet(set, { baseUrl, token });
+  const wallet = options['auth-wallet'];
+  if (wallet && !isLocalUrl(baseUrl)) {
+    throw new UsageError(
+      `authenticated requests only go to a local API; ${baseUrl} is not one`
+    );
+  }
+  const token = wallet
+    ? localAccessToken(
+        single(options, 'auth-wallet'),
+        loadEnvFiles(list(options['env-file'])).JWT_SECRET
+      )
+    : null;
+  const replay = options.replay ? readJson(single(options, 'replay')) : null;
+  const recording = await recordSet(set, { baseUrl, token, replay });
   const json = JSON.stringify(recording, null, 2);
   if (options.out) fs.writeFileSync(single(options, 'out'), json);
   else console.log(json);

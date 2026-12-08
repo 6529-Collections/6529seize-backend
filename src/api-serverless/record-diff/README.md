@@ -41,11 +41,17 @@ at startup. Add
 `--auth-wallet 0x...` for requests marked `"auth": true`: the tool signs a
 short-lived access token for that wallet with the env file's `JWT_SECRET`.
 Pick a wallet that has a profile in your local database. Recordings and both
-API logs go to a temporary folder (or `--out <dir>`). Exit code 0 means no
-differences, 1 means differences, 2 means a usage or run error.
+API logs go to a temporary folder (or `--out <dir>`).
+
+Exit code 0 means every request ran and matched, 1 means differences, and 2
+means a request did not run (a capture found nothing, or the request failed)
+or a usage or run error. A request that did not run proves nothing, so it
+fails the run even when both builds fail it the same way.
 
 `record` (against an API you started yourself; start it with `REDIS_URL=`
-empty) and `diff <base.json> <head.json>` do the two halves separately.
+empty) and `diff <base.json> <head.json>` do the two halves separately;
+`record --replay <base.json>` asks the exact paths of an earlier recording.
+`record` only sends authenticated requests to a local `--base-url`.
 
 ## Request sets
 
