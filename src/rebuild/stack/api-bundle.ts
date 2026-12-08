@@ -52,10 +52,14 @@ export async function bundleApi(
   for (const file of API_FILES) {
     fs.copyFileSync(path.join(apiPackage, file), path.join(outDir, file));
   }
-  fs.cpSync(
-    path.join(apiPackage, API_VALIDATORS),
-    path.join(outDir, 'openapi-validators'),
-    { recursive: true }
-  );
+  const validators = path.join(apiPackage, API_VALIDATORS);
+  if (!fs.existsSync(validators)) {
+    throw new Error(
+      `${validators} is missing: run \`6529 run generate\` in src/api-serverless before the rebuild run`
+    );
+  }
+  fs.cpSync(validators, path.join(outDir, 'openapi-validators'), {
+    recursive: true
+  });
   return outfile;
 }
