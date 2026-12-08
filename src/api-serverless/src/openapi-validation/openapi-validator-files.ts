@@ -15,6 +15,8 @@ import type {
 // lists what each module exports; it must match the bundle's contracts.
 
 export const OPENAPI_VALIDATORS_MANIFEST = 'manifest.json';
+/** What the generator allows as an operationId, so it is safe as a file name. */
+const OPERATION_ID = /^[A-Za-z_$][\w$]*$/;
 
 type ManifestOperation = Readonly<
   Record<OpenApiValidatorKind, ReadonlyArray<OpenApiValidatorName>>
@@ -75,6 +77,9 @@ export function openOpenApiValidators(
   let requestValidators = 0;
   let responseValidators = 0;
   for (const operationId of operationIds) {
+    if (!OPERATION_ID.test(operationId)) {
+      throw new Error('OpenAPI validators: invalid operationId in contracts');
+    }
     const names = expectedValidators(contracts[operationId]);
     const listed = Object.getOwnPropertyDescriptor(
       manifest.operations,
