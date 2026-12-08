@@ -33,6 +33,7 @@ import {
 } from '../../../src/legacy-dm/legacy-dm-media';
 import {
   executeLegacyDmPurge,
+  countOrphanedModerationEvaluations,
   planLegacyDmPurge,
   type LegacyDmDb,
   type LegacyDmMediaEntry,
@@ -70,7 +71,11 @@ function dbFor(runner: QueryRunner): LegacyDmDb {
   return {
     ...sql,
     inTransaction: async (work) => {
-      await runner.startTransaction();
+      // Pins MySQL's default REPEATABLE READ (InnoDB) explicitly, so a
+      // changed server or session default can't alter it: the purge's plain
+      // selects must stay consistent reads, which lock nothing
+      // (LEGACY_DM_DELETE_BY_KEY). SERIALIZABLE would make them locking.
+      await runner.startTransaction('REPEATABLE READ');
       try {
         const result = await work(sql);
         await runner.commitTransaction();
@@ -250,6 +255,8 @@ async function main() {
       await runner.startTransaction();
       try {
         const plan = await planLegacyDmPurge(sqlFor(runner));
+        const orphanedModerationEvaluations =
+          await countOrphanedModerationEvaluations(sqlFor(runner));
         writeFileSync(
           firstPath,
           JSON.stringify(
@@ -258,14 +265,17 @@ async function main() {
               database,
               cutoff: cutoffIso,
               at: new Date().toISOString(),
-              plan
+              plan,
+              orphanedModerationEvaluations
             },
             null,
             2
           ),
           { mode: 0o600 }
         );
-        log(`plan written: ${plan.dmWaves} DM waves, ${plan.drops} drops`);
+        log(
+          `plan written: ${plan.dmWaves} DM waves, ${plan.drops} drops, ${orphanedModerationEvaluations} orphaned moderation evaluations`
+        );
       } finally {
         await runner.rollbackTransaction();
       }
