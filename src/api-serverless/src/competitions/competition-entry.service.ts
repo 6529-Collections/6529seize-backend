@@ -58,6 +58,10 @@ import { prePublicationModerationService } from '@/content-moderation/pre-public
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import { metricsRecorder } from '@/metrics/MetricsRecorder';
 import { Logger } from '@/logging';
+import {
+  competitionEditReleaseKey,
+  votingCreditReturnsDb
+} from '@/notifications/voting-credit-returns.db';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import {
   assertCompetitionEntryEditable,
@@ -484,9 +488,23 @@ export class CompetitionEntryService {
     // check both again, with a fresh clock, before the entry's votes and
     // revision are written (a refusal rolls the drop write back).
     await assertDecisionWritable(competition, tx);
-    // One moment for the edit: the window check, the revision and the event.
+    // One moment for the edit: the window check, the release, the revision
+    // and the event.
     const editedAt = Date.now();
     assertCompetitionEntryEditable(entry, actor, editedAt);
+    // Voters whose vote the reset removes get the returned-credit notice;
+    // its recipients are snapshotted from the live votes before the reset.
+    await votingCreditReturnsDb.capture(
+      {
+        competitionId,
+        entryId: entry.id,
+        reason: 'AUTHOR_EDITED',
+        actorId: actor,
+        occurredAt: editedAt,
+        editKey: competitionEditReleaseKey(request.signature!.message)
+      },
+      tx
+    );
     // Owner rule: an edit resets the entry's votes (none are refused).
     const reset = await this.entries.resetEntryVotes(
       competitionId,
