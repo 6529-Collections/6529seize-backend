@@ -25,6 +25,12 @@ import { WalletBindingRow } from './wallet-bindings';
 import { WalletBindingsFollower } from './wallet-bindings-follower';
 import { MIRROR_FRESH_MS } from './chain-identity-reads';
 import {
+  DuplicateProfileRowsError,
+  PARKED_RETRY_MS,
+  profileRowsFingerprint
+} from './duplicate-profile-rows';
+import { identityRowsReached } from './mirror-reached';
+import {
   addressIdentityId,
   addressIdentityIdsFrom
 } from '@/identities/address-identity-id';
@@ -38,6 +44,10 @@ import {
 } from './identity-chain-mirror.service';
 import { FOUNDER_WAIT_MS, ProfileIds } from './profile-ids';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
+import {
+  RATING_NOTIFICATION_MAX_AGE_MS,
+  RatingEventNotifier
+} from './rating-event-notifications';
 import type {
   RatingEventsCursor,
   RatingLedgerRow
@@ -121,6 +131,30 @@ class FakeDb {
       written++;
     }
     return written;
+  }
+  async ratingEventsAlreadyWritten(rows: RatingEventRow[]) {
+    const key = (it: RatingEventRow) =>
+      JSON.stringify([
+        it.height,
+        it.rater_principal,
+        it.target_principal,
+        it.matter,
+        it.matter_category
+      ]);
+    const held = new Set(this.ratingEvents.map(key));
+    return new Set(rows.flatMap((it, i) => (held.has(key(it)) ? [i] : [])));
+  }
+  async undoneOnFailure(
+    _savepoint: string,
+    _conn: unknown,
+    step: () => Promise<void>
+  ) {
+    try {
+      await step();
+      return null;
+    } catch (error) {
+      return { error };
+    }
   }
   async ratingLedgerOf(keys: RatingLedgerKey[]) {
     const result = new Map<string, RatingLedgerRow>();
@@ -531,6 +565,26 @@ class FakeDb {
           : Number(a.consolidation_key > b.consolidation_key)
       );
   }
+  /** More rows for profile ids `profiles` has (a stray placeholder row). */
+  strayProfiles: ProfileRowState[] = [];
+  private profileRowsOf(profileId: string): ProfileRowState[] {
+    const own = this.profiles.get(profileId);
+    return [
+      ...(own ? [own] : []),
+      ...this.strayProfiles.filter((it) => it.external_id === profileId)
+    ];
+  }
+  /** The profile ids of each fingerprint read. */
+  fingerprintReads: string[][] = [];
+  async profileRowsFingerprints(profileIds: readonly string[]) {
+    this.fingerprintReads.push([...profileIds]);
+    return new Map(
+      profileIds.map((id) => [
+        id,
+        profileRowsFingerprint(this.profileRowsOf(id))
+      ])
+    );
+  }
   async readIdentityState(
     wallets: string[],
     profileId: string,
@@ -549,7 +603,11 @@ class FakeDb {
         (walletsByKey[key] ??= []).push(address);
       }
     }
-    const profile = this.profiles.get(profileId) ?? null;
+    const profileRows = this.profileRowsOf(profileId);
+    if (profileRows.length > 1) {
+      throw new DuplicateProfileRowsError(profileId, profileRows);
+    }
+    const profile = profileRows[0] ?? null;
     const holderOf = (normalised: string) =>
       Array.from(this.profiles.values()).find(
         (it) =>
@@ -563,6 +621,7 @@ class FakeDb {
       handleHolder: holder
         ? {
             external_id: holder.external_id,
+            normalised_handle: holder.normalised_handle,
             releaseHandle: `id-${holder.primary_wallet}`
           }
         : null,
@@ -3141,6 +3200,234 @@ describe('IdentityChainMirror', () => {
       [101, 'OPERATION', principalProfileId(bob.principalId), ALICE_PROFILE]
     ]);
     expect(db.state?.events_next_height).toBe(102);
+  });
+
+  it("notifies a rater's change once, with the page, and none older than the cut-off", async () => {
+    const { db, chain, gateway, alice, bob } = ratedWorld();
+    const timeOf = (height: number) => timed(height, []).time;
+    let now = timeOf(101) + 60_000;
+    const ids = new ProfileIds(gateway as never, db as never, () => now);
+    ids.setImportHeights(50, 60);
+    const notifier = {
+      notifyOfIdentityRep: jest.fn(async () => undefined),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const follower = new RatingEventsFollower(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      ids,
+      () => now,
+      async () => undefined,
+      notifier
+    );
+    const report = () => ({
+      ratingEvents: 0,
+      ratingEventProblems: [] as string[],
+      ratingEventProblemsLeftOut: 0,
+      ratingRecordsWithoutWriter: 0,
+      eventsNextHeight: null as number | null
+    });
+    db.state = {
+      next_height: 102,
+      last_full_sync_at: null,
+      chain_id: null,
+      events_next_height: 101,
+      events_rebuild_height: null,
+      events_rebuild_after: null,
+      events_gone_at: null,
+      events_stuck_runs: 0
+    } as unknown as MirrorState;
+    chain.categories.set(CATEGORY, 'Kind');
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 4, ratingSet),
+          totalRecord(alice.principalId, 9)
+        ])
+      ]
+    });
+    const ledgerBefore = new Map(db.ledger);
+    await follower.follow(50, 60, now + 60_000, report());
+    const bobId = principalProfileId(bob.principalId);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledWith(
+      {
+        rater_id: bobId,
+        rated_id: ALICE_PROFILE,
+        amount: 4,
+        rater_rating: 4,
+        total: 9,
+        category: 'Kind'
+      },
+      expect.anything()
+    );
+    expect(notifier.notifyOfIdentityNic).not.toHaveBeenCalled();
+    // Read again over its rows (the place and the ledger moved back), the
+    // page notifies no one.
+    db.state = { ...db.state!, events_next_height: 101 } as MirrorState;
+    db.ledger = new Map(ledgerBefore);
+    await follower.follow(50, 60, now + 60_000, report());
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.ratingEvents).toHaveLength(1);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+    // A change the follower writes past the cut-off is old news.
+    db.state = { ...db.state!, next_height: 103 } as MirrorState;
+    chain.feed.push({
+      from: 102,
+      through: 102,
+      next: 103,
+      blocks: [
+        timed(102, [
+          ratingRecord(bob.principalId, alice.principalId, 6, ratingSet),
+          totalRecord(alice.principalId, 11)
+        ])
+      ]
+    });
+    now = timeOf(102) + RATING_NOTIFICATION_MAX_AGE_MS + 1;
+    await follower.follow(50, 60, now + 60_000, report());
+    expect(idsOf(db.ratingEvents)).toEqual([
+      [101, 'OPERATION', bobId, ALICE_PROFILE],
+      [102, 'OPERATION', bobId, ALICE_PROFILE]
+    ]);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+  });
+
+  /** A follower of its own at 101, whose clock is the block's, and a page. */
+  const notifyingAt101 = (
+    w: ReturnType<typeof ratedWorld>,
+    notifier: RatingEventNotifier
+  ) => {
+    const now = timed(101, []).time;
+    const ids = new ProfileIds(w.gateway as never, w.db as never, () => now);
+    ids.setImportHeights(50, 60);
+    const follower = new RatingEventsFollower(
+      w.gateway as never,
+      w.db as unknown as IdentityChainMirrorDb,
+      ids,
+      () => now,
+      async () => undefined,
+      notifier
+    );
+    w.db.state = {
+      next_height: 102,
+      last_full_sync_at: null,
+      chain_id: null,
+      events_next_height: 101,
+      events_rebuild_height: null,
+      events_rebuild_after: null,
+      events_gone_at: null,
+      events_stuck_runs: 0
+    } as unknown as MirrorState;
+    w.chain.categories.set(CATEGORY, 'Kind');
+    return async () => {
+      const report: RatingEventsReport = {
+        ratingEvents: 0,
+        ratingEventProblems: [],
+        ratingEventProblemsLeftOut: 0,
+        ratingRecordsWithoutWriter: 0,
+        eventsNextHeight: null
+      };
+      await follower.follow(50, 60, now + 60_000, report);
+      return report;
+    };
+  };
+
+  it('skips and reports a notification that fails, and writes the page and the rest', async () => {
+    const w = ratedWorld();
+    const { db, chain, alice, bob } = w;
+    const notifier = {
+      notifyOfIdentityRep: jest.fn(async () => {
+        throw new Error('no such target');
+      }),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const follow = notifyingAt101(w, notifier);
+    const zero = '0x' + '00'.repeat(32);
+    const nic = ratingRecord(bob.principalId, alice.principalId, 3, ratingSet);
+    const nicTotal = totalRecord(alice.principalId, 3);
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 4, ratingSet),
+          totalRecord(alice.principalId, 9),
+          {
+            ...nic,
+            key: '0x02',
+            keyFields: { ...nic.keyFields, matter: 2, category: zero }
+          },
+          {
+            ...nicTotal,
+            keyFields: { ...nicTotal.keyFields, matter: 2, category: zero }
+          }
+        ])
+      ]
+    });
+    const report = await follow();
+    expect(report.ratingEventProblems).toEqual([
+      `101: the notification of ${ALICE_PROFILE} not sent: no such target`
+    ]);
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.ratingEvents.map((it) => it.matter)).toEqual(['REP', 'CIC']);
+    expect(notifier.notifyOfIdentityNic).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes no page whose notification fails in passing, and notifies with it on the next run', async () => {
+    const w = ratedWorld();
+    const { db, chain, alice, bob } = w;
+    const notifier = {
+      notifyOfIdentityRep: jest
+        .fn(async () => undefined)
+        .mockRejectedValueOnce(
+          Object.assign(new Error('lock wait'), {
+            code: 'ER_LOCK_WAIT_TIMEOUT'
+          })
+        ),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const follow = notifyingAt101(w, notifier);
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 4, ratingSet)
+        ])
+      ]
+    });
+    // The fake's transaction keeps what it wrote: put it back on a throw.
+    const transaction = db.executeNativeQueriesInTransaction.bind(db);
+    jest
+      .spyOn(db, 'executeNativeQueriesInTransaction')
+      .mockImplementation(async (fn) => {
+        const events = [...db.ratingEvents];
+        const ledger = new Map(db.ledger);
+        const names = new Map(db.categoryNames);
+        const state = db.state;
+        try {
+          return await transaction(fn);
+        } catch (error) {
+          db.ratingEvents = events;
+          db.ledger = ledger;
+          db.categoryNames = names;
+          db.state = state;
+          throw error;
+        }
+      });
+    const failed = await follow();
+    expect(failed.ratingEventProblems).toEqual(['lock wait']);
+    expect(db.ratingEvents).toEqual([]);
+    expect(db.state?.events_next_height).toBe(101);
+    await follow();
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.ratingEvents).toHaveLength(1);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(2);
   });
 
   it('follows the rating events when an identity step throws', async () => {
@@ -6950,6 +7237,337 @@ describe('IdentityChainMirror edge cases', () => {
     // The first run reads the feed once; the second, twice for the bindings
     // (one refused) and once for the identities.
     expect(gateway.getChanges).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('IdentityChainMirror duplicate profile rows', () => {
+  const STRAY = 'id-0x1111111111111111111111111111111111111111';
+  const errorLog = () =>
+    jest.spyOn(Logger.get('IDENTITY_CHAIN_MIRROR'), 'error');
+  const parkAlerts = (errors: jest.SpyInstance) =>
+    errors.mock.calls.filter(([line]) =>
+      String(line).startsWith('[IDENTITY PARKED: DUPLICATE PROFILE ROWS]')
+    );
+
+  /** A feed page at `height` that names `principal`. */
+  function principalPage(height: number, principal: string): FeedPage {
+    return {
+      from: height,
+      through: height,
+      next: height + 1,
+      blocks: [
+        {
+          height,
+          slot: 0,
+          root: '0x',
+          time: 0,
+          records: [
+            {
+              family: '0x0201',
+              name: 'Principal',
+              key: '0x',
+              value: null,
+              keyFields: { principal }
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  /**
+   * After a first full sync, Bob's profile id gets a stray second row and
+   * the feed renames Bob.
+   */
+  async function strayRowWorld() {
+    const w = world();
+    await w.mirror.run({ budgetMs: 60_000 });
+    const profileId = principalProfileId(w.bob.principalId);
+    const own = w.db.profiles.get(profileId)!;
+    w.db.strayProfiles.push({
+      ...own,
+      handle: STRAY,
+      normalised_handle: STRAY
+    });
+    w.chain.identities.set(w.bob.principalId, {
+      ...w.bob,
+      handle: 'bob-renamed'
+    });
+    w.chain.feed.push(principalPage(101, w.bob.principalId));
+    return { ...w, profileId };
+  }
+
+  /** No full sync is due: only the parked list's own check tries Bob. */
+  function noFullSyncDue(db: FakeDb, now: number) {
+    db.state = { ...db.state!, last_full_sync_at: now };
+  }
+
+  it('parks the identity: not failed, not retried, and the group lists do not wait for it', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, bob, profileId, now } = await strayRowWorld();
+      const apply = jest.spyOn(db, 'applyIdentityPlan');
+      const transaction = db.executeNativeQueriesInTransaction.bind(db);
+      const rolledBack: unknown[] = [];
+      jest
+        .spyOn(db, 'executeNativeQueriesInTransaction')
+        .mockImplementation(async (work) => {
+          try {
+            return await transaction(work);
+          } catch (error) {
+            rolledBack.push(error);
+            throw error;
+          }
+        });
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.failed).toEqual([]);
+      expect(report.parked).toEqual([
+        `${bob.principalId}: profile ${profileId} has 2 rows in profiles (bob, ${STRAY}); it is mirrored once only one is left`
+      ]);
+      expect(report.retryLeft).toBe(0);
+      // Nothing written for Bob: his rows stay as they were.
+      expect(apply).not.toHaveBeenCalled();
+      expect(db.profiles.get(profileId)?.handle).toBe('bob');
+      expect(db.state?.retry).toEqual({
+        principals: [],
+        targets: [],
+        wallets: [],
+        parked: [
+          {
+            key: bob.principalId,
+            profileId,
+            fingerprint: profileRowsFingerprint([
+              db.profiles.get(profileId)!,
+              ...db.strayProfiles
+            ]),
+            parkedAt: now(),
+            lastAlertAt: now()
+          }
+        ]
+      });
+      // The page is done, and a parked identity holds no writer back.
+      expect(db.state?.next_height).toBe(102);
+      expect(identityRowsReached(db.state, 101)).toBe(true);
+      // The error leaves its transaction as a value: no transaction fails,
+      // so the transaction layer logs nothing; the alert is the one line.
+      expect(rolledBack).toEqual([]);
+      expect(parkAlerts(errors)).toHaveLength(1);
+      expect(errors).toHaveBeenCalledTimes(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('tries it again only when its rows change, and lets it go once written', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, profileId, tick, now } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      const read = jest.spyOn(db, 'readIdentityState');
+      db.fingerprintReads = [];
+      tick(60_000);
+      const unchanged = await mirror.run({ budgetMs: 60_000 });
+      // One read of its rows, and no try.
+      expect(db.fingerprintReads).toEqual([[profileId]]);
+      expect(read).not.toHaveBeenCalled();
+      expect(unchanged.parked).toEqual([]);
+      expect(db.state?.retry.parked).toEqual([parked]);
+      // The stray row edited: tried, and parked again with the new
+      // fingerprint, the first park's times and no second alert.
+      db.strayProfiles[0] = {
+        ...db.strayProfiles[0],
+        primary_wallet: W(0x11)
+      };
+      tick(60_000);
+      const edited = await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(edited.parked).toHaveLength(1);
+      expect(edited.failed).toEqual([]);
+      const again = db.state!.retry.parked![0];
+      expect(again.fingerprint).not.toBe(parked.fingerprint);
+      expect(again.parkedAt).toBe(parked.parkedAt);
+      expect(again.lastAlertAt).toBe(parked.lastAlertAt);
+      expect(parkAlerts(errors)).toHaveLength(1);
+      // The stray row removed: written, and off the list.
+      db.strayProfiles = [];
+      tick(60_000);
+      noFullSyncDue(db, now());
+      const written = await mirror.run({ budgetMs: 60_000 });
+      expect(written.parked).toEqual([]);
+      expect(written.failed).toEqual([]);
+      expect(db.state?.retry.parked).toBeUndefined();
+      expect(db.profiles.get(profileId)?.handle).toBe('bob-renamed');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('tries it again, and alerts, once a day', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, tick, now } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parkedAt = now();
+      const read = jest.spyOn(db, 'readIdentityState');
+      tick(PARKED_RETRY_MS - 1);
+      noFullSyncDue(db, now());
+      const early = await mirror.run({ budgetMs: 60_000 });
+      expect(read).not.toHaveBeenCalled();
+      expect(early.parked).toEqual([]);
+      tick(1);
+      noFullSyncDue(db, now());
+      const daily = await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(daily.parked).toHaveLength(1);
+      expect(parkAlerts(errors)).toHaveLength(2);
+      expect(db.state?.retry.parked).toEqual([
+        expect.objectContaining({ parkedAt, lastAlertAt: now() })
+      ]);
+      // The next day is counted from that try.
+      tick(60_000);
+      noFullSyncDue(db, now());
+      await mirror.run({ budgetMs: 60_000 });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(parkAlerts(errors)).toHaveLength(2);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('keeps the list through a full sync, which tries it without a second alert that day', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, bob } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      // A full sync started by hand.
+      db.state = { ...db.state!, last_full_sync_at: null };
+      const sync = await mirror.run({ budgetMs: 60_000 });
+      expect(sync.mode).toBe('full_sync');
+      expect(sync.parked).toEqual([
+        expect.stringContaining(`${bob.principalId}: `)
+      ]);
+      expect(sync.failed).toEqual([]);
+      expect(db.state?.retry.principals).toEqual([]);
+      expect(db.state?.retry.parked).toEqual([parked]);
+      expect(parkAlerts(errors)).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('reports another error of a parked identity as a failure, and keeps it parked', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, bob, tick } = await strayRowWorld();
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      // Its rows change, and the try fails on something else.
+      db.strayProfiles[0] = {
+        ...db.strayProfiles[0],
+        primary_wallet: W(0x11)
+      };
+      jest
+        .spyOn(db, 'readIdentityState')
+        .mockRejectedValueOnce(new Error('deadlock'));
+      tick(60_000);
+      const failed = await mirror.run({ budgetMs: 60_000 });
+      expect(failed.failed).toEqual([`${bob.principalId}: deadlock`]);
+      expect(failed.parked).toEqual([]);
+      expect(db.state?.retry.principals).toEqual([bob.principalId]);
+      expect(db.state?.retry.parked).toEqual([parked]);
+      // The next run tries it from the retry list: parked again (no second
+      // alert that day), and off the retry list.
+      tick(60_000);
+      const next = await mirror.run({ budgetMs: 60_000 });
+      expect(next.failed).toEqual([]);
+      expect(next.parked).toHaveLength(1);
+      expect(db.state?.retry.principals).toEqual([]);
+      expect(db.state?.retry.parked).toEqual([
+        expect.objectContaining({
+          key: bob.principalId,
+          parkedAt: parked.parkedAt,
+          lastAlertAt: parked.lastAlertAt
+        })
+      ]);
+      expect(parkAlerts(errors)).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('parks a merged identity under its own key when the one it went into has two rows', async () => {
+    const { mirror, db, chain, bob, tick } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    const profileId = principalProfileId(bob.principalId);
+    db.strayProfiles.push({
+      ...db.profiles.get(profileId)!,
+      handle: STRAY,
+      normalised_handle: STRAY
+    });
+    chain.identities.set(PID(5), {
+      ...chainIdentity(PID(5), []),
+      status: 'merged',
+      mergedInto: bob.principalId
+    });
+    chain.feed.push(principalPage(101, PID(5)));
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.skippedInactive).toContain(PID(5));
+    expect(report.failed).toEqual([]);
+    expect(report.parked).toEqual([
+      expect.stringContaining(`${PID(5)}: profile ${profileId} has 2 rows`)
+    ]);
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(db.state?.retry.parked).toEqual([
+      expect.objectContaining({ key: PID(5), profileId })
+    ]);
+    // The stray row gone: the one it went into is written, and it leaves.
+    db.strayProfiles = [];
+    tick(60_000);
+    const written = await mirror.run({ budgetMs: 60_000 });
+    expect(written.failed).toEqual([]);
+    expect(written.parked).toEqual([]);
+    expect(db.state?.retry.parked).toBeUndefined();
+  });
+
+  it('keeps its ratings as a target to write when a full sync parks it', async () => {
+    const { mirror, db, alice, bob } = world();
+    const own: ProfileRowState = {
+      external_id: ALICE_PROFILE,
+      handle: 'alice',
+      normalised_handle: 'alice',
+      primary_wallet: A,
+      pfp_url: null,
+      banner_1: null,
+      banner_2: null,
+      website: null,
+      classification: null,
+      sub_classification: null
+    };
+    db.profiles.set(ALICE_PROFILE, own);
+    db.strayProfiles.push({ ...own, handle: STRAY, normalised_handle: STRAY });
+    const sync = await mirror.run({ budgetMs: 60_000 });
+    expect(sync.mode).toBe('full_sync');
+    expect(sync.failed).toEqual([]);
+    expect(sync.parked).toHaveLength(1);
+    expect(db.state?.retry.principals).toEqual([]);
+    expect(db.state?.retry.targets).toEqual([alice.principalId]);
+    await mirror.run({ budgetMs: 60_000 });
+    // The next run writes Alice's ratings; Alice stays parked.
+    expect(db.state?.retry.targets).toEqual([]);
+    expect(db.ratings.get(ALICE_PROFILE)).toEqual([
+      expect.objectContaining({
+        rater_profile_id: principalProfileId(bob.principalId),
+        rating: 5
+      })
+    ]);
+    expect(db.state?.retry.parked).toEqual([
+      expect.objectContaining({
+        key: alice.principalId,
+        profileId: ALICE_PROFILE
+      })
+    ]);
   });
 });
 

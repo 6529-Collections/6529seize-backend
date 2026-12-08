@@ -302,11 +302,17 @@ export async function servesIdentityImport(
   return !!status.import && typeof status.import === 'object';
 }
 
+/**
+ * Keys left to try again, parked identities included: a rebuild with an
+ * identity it couldn't write (its profile id has more than one profiles
+ * row) hasn't caught up.
+ */
 function retryLeft(state: MirrorState): number {
   return (
     state.retry.principals.length +
     state.retry.targets.length +
-    state.retry.wallets.length
+    state.retry.wallets.length +
+    (state.retry.parked?.length ?? 0)
   );
 }
 
@@ -364,6 +370,7 @@ function summary(report: MirrorRunReport): string {
     bindingsNextHeight: report.bindingsNextHeight,
     retryLeft: report.retryLeft,
     failed: report.failed,
+    parked: report.parked,
     skippedInactive: report.skippedInactive,
     skippedTooManyWallets: report.skippedTooManyWallets,
     docProblems: report.docProblems,
@@ -435,7 +442,12 @@ export async function mirrorToMark(
   );
 }
 
-/** A run that skipped, stopped or found its rating events stuck fails the step. */
+/**
+ * A run that skipped, stopped, found its rating events stuck or parked an
+ * identity fails the step. A parked identity's rows are not written, and it
+ * is tried again only when its profile rows change or a day on: the rows
+ * must be fixed before the rebuild can pass.
+ */
 function checkRun(ctx: RebuildContext, report: MirrorRunReport): void {
   if (report.skipped) {
     throw new Error(`${ctx.stepId}: the mirror skipped: ${report.skipped}`);
@@ -445,6 +457,11 @@ function checkRun(ctx: RebuildContext, report: MirrorRunReport): void {
   }
   if (report.ratingEventsStuck) {
     throw new Error(`${ctx.stepId}: ${report.ratingEventsStuck}`);
+  }
+  if (report.parked.length) {
+    throw new Error(
+      `${ctx.stepId}: the mirror parked identities: ${report.parked.join('; ')}`
+    );
   }
 }
 

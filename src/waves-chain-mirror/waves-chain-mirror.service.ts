@@ -12,6 +12,8 @@ import { VoteEvent } from './waves-chain-mirror.history';
 import {
   EMPTY_MIRROR_STATE,
   LoggedVote,
+  MAX_VOTE_TIME_WAITS,
+  VOTE_TIME_RETRIES,
   WavesChainMirrorDb,
   wavesChainMirrorDb,
   WavesChainMirrorState
@@ -73,6 +75,8 @@ import {
 } from './waves-chain-mirror.collaborations';
 import { nativeEntryModel } from './waves-chain-mirror.apply';
 import { defaultObjectEffects } from './waves-chain-mirror.objects.effects';
+import { VOTE_WITHOUT_TIME } from './waves-chain-mirror.votes';
+import { VoteTimeWaits } from './waves-chain-mirror.vote-times';
 import {
   ChainDecisionState,
   ChainEntryRow,
@@ -99,11 +103,13 @@ const logger = Logger.get('WAVES_CHAIN_MIRROR');
  * 2. mirrors the chain's groups and waves (waves-chain-mirror.objects.ts);
  * 3. reads the event log after its cursor: each event names a decision to
  *    mirror again; a GAP starts a full pass;
- * 4. mirrors the decisions that failed last run, those the events name, the
- *    live counted ones (their scores move with block time) and every
- *    decision the index read again since the last run. The cursor moves on
- *    past a decision that fails: it reads its own VOTE events again when it
- *    is next tried (state.replayFrom), so it holds no other decision back;
+ * 4. mirrors the decisions that failed last run, those whose votes waited
+ *    for their block's time last run (waves-chain-mirror.vote-times.ts),
+ *    those the events name, the live counted ones (their scores move with
+ *    block time) and every decision the index read again since the last
+ *    run. The cursor moves on past a decision that fails: it reads its own
+ *    VOTE events again when it is next tried (state.replayFrom), so it
+ *    holds no other decision back;
  * 5. goes on with a full pass over every decision, when one is under way:
  *    every hour, after a GAP, a new full read of the index, a bad cursor or
  *    a relaunched chain.
@@ -239,7 +245,7 @@ interface MirrorRun {
   readonly replay: Replay;
   /**
    * Votes set above this height get their block's time looked up: the
-   * index's height at the last run, 0 in a full pass or a report.
+   * index's height at the last run, 0 in a full pass, a retry or a report.
    */
   readonly timesFrom: number;
 }
@@ -259,6 +265,14 @@ const NO_REPLAY: Replay = { from: new Map(), upTo: null, behind: new Map() };
 type DecisionOutcome =
   | { readonly kind: 'skipped'; readonly reason: string }
   | { readonly kind: 'planned'; readonly plan: DecisionPlan };
+
+/**
+ * How mirroring a decision went: failed, or done (planned or skipped) with
+ * the votes it left waiting for their block's time.
+ */
+type DecisionResult =
+  | { readonly ok: false }
+  | { readonly ok: true; readonly votesWithoutTime: number };
 
 /** What the mirror reads and writes; tests give their own. */
 export type MirrorStore = Pick<
@@ -557,19 +571,29 @@ export class WavesChainMirror {
         ? []
         : await this.store.decisionIdsChangedAbove(state.indexHeight);
     const live = await this.store.liveDecisionIds();
-    // Decisions that failed last run first. Their votes set since they
-    // failed get their block's time looked up, as in a full pass.
+    // Decisions that failed last run first, and those whose votes waited
+    // for their block's time. Every vote's time is looked up, as in a full
+    // pass.
     const retrying = new Set([
       ...state.retryIds,
       ...Array.from(replayFrom.keys())
     ]);
+    const voteTimes = new VoteTimeWaits(state.voteTimeWaits);
+    const required = new Set([
+      ...Array.from(retrying),
+      ...Array.from(touched),
+      ...live,
+      ...changed
+    ]);
+    // A run that starts a full pass also plans each decision stuck waiting
+    // for vote times, after the others, with every time looked up: the pass
+    // itself passes over a live one, as this run plans it. One lookup each
+    // a full pass (normally an hour); the cursor doesn't wait for these.
+    const fullPassStarted = report.full.started !== null;
+    const replan = fullPassStarted ? voteTimes.stuckIds() : [];
+    const fullHeight = new Set([...Array.from(retrying), ...replan]);
     const incremental = Array.from(
-      new Set([
-        ...Array.from(retrying),
-        ...Array.from(touched),
-        ...live,
-        ...changed
-      ])
+      new Set([...Array.from(required), ...replan])
     );
     const failed = new Set<string>();
     for (const id of incremental) {
@@ -577,32 +601,54 @@ export class WavesChainMirror {
         report.decisions.left++;
         continue;
       }
-      const ok = await this.mirrorOne(
-        id,
-        retrying.has(id) ? { ...run, timesFrom: 0 } : run,
-        report
-      );
-      if (!ok) failed.add(id);
+      const decisionRun = fullHeight.has(id) ? { ...run, timesFrom: 0 } : run;
+      const result = await this.mirrorOne(id, decisionRun, report);
+      if (result.ok) {
+        voteTimes.planned(
+          id,
+          result.votesWithoutTime,
+          decisionRun.timesFrom === 0
+        );
+      } else {
+        failed.add(id);
+      }
       done.add(id);
     }
-    const incrementalDone = incremental.every((id) => done.has(id));
+    const incrementalDone = Array.from(required).every((id) => done.has(id));
     if (state.fullRunning) {
       state = await this.continueFull(
         state,
         run,
         done,
         failed,
+        voteTimes,
         report,
         deadline,
         now
       );
     }
+    const timeWaits = voteTimes.outcome(fullPassStarted);
+    // Once when it gets stuck, as an error: the operational error report
+    // picks it up (not counted as a failed decision).
+    for (const { decisionId, waiting } of timeWaits.stuck) {
+      logger.error(
+        `[WAVES CHAIN MIRROR] [VOTE TIME STUCK] decision ${decisionId} waiting ${waiting} after ${VOTE_TIME_RETRIES} retries`
+      );
+    }
+    if (timeWaits.dropped || timeWaits.left) {
+      logger.warn(
+        `[WAVES CHAIN MIRROR] [VOTE TIME] more decisions waiting for vote times than are kept (${MAX_VOTE_TIME_WAITS}): ${timeWaits.dropped} stuck record(s) dropped, ${timeWaits.left} decision(s) not retried`
+      );
+    }
     // A failed decision is tried again next run, until it goes through; one
-    // not reached keeps its place.
+    // not reached keeps its place. Then those whose votes wait for their
+    // block's time, not as failures: the state keeps only the first ids, so
+    // a cut drops these first.
     const retryIds = Array.from(
       new Set([
         ...Array.from(failed),
-        ...state.retryIds.filter((id) => !done.has(id))
+        ...state.retryIds.filter((id) => !done.has(id)),
+        ...timeWaits.retryIds
       ])
     );
     report.full.running = state.fullRunning;
@@ -630,9 +676,8 @@ export class WavesChainMirror {
         new Set([...retryIds, ...Array.from(replayNext.keys())])
       ),
       replayFrom: Object.fromEntries(replayNext),
-      lastError: failed.size
-        ? `${failed.size} decision(s) failed; see the log`
-        : null
+      voteTimeWaits: timeWaits.waits,
+      lastError: lastErrorOf(failed.size, timeWaits.stuckCount)
     };
     report.cursor = state.eventsCursor;
     await this.store.saveState(state, this.clock());
@@ -643,6 +688,7 @@ export class WavesChainMirror {
     run: MirrorRun,
     done: Set<string>,
     failed: Set<string>,
+    voteTimes: VoteTimeWaits,
     report: WavesChainMirrorReport,
     deadline: number,
     now: number
@@ -665,11 +711,14 @@ export class WavesChainMirror {
         }
         // A decision that fails is passed over (logged) and tried again
         // next run.
-        if (
-          !done.has(id) &&
-          !(await this.mirrorOne(id, { ...run, timesFrom: 0 }, report))
-        ) {
-          failed.add(id);
+        if (!done.has(id)) {
+          const result = await this.mirrorOne(
+            id,
+            { ...run, timesFrom: 0 },
+            report
+          );
+          if (result.ok) voteTimes.planned(id, result.votesWithoutTime, true);
+          else failed.add(id);
         }
         done.add(id);
         after = id;
@@ -712,17 +761,17 @@ export class WavesChainMirror {
 
   // ------------------------------------------------------------ a decision
 
-  /** Mirrors (or reports) one decision; false when it failed. */
+  /** Mirrors (or reports) one decision. */
   private async mirrorOne(
     decisionId: string,
     run: MirrorRun,
     report: WavesChainMirrorReport
-  ): Promise<boolean> {
+  ): Promise<DecisionResult> {
     try {
       const outcome = await this.mirrorDecision(decisionId, run);
       if (outcome.kind === 'skipped') {
         addCounts(report.decisions.skipped, { [outcome.reason]: 1 });
-        return true;
+        return { ok: true, votesWithoutTime: 0 };
       }
       const { plan } = outcome;
       addChanges(report.changes, plan.changes);
@@ -739,13 +788,16 @@ export class WavesChainMirror {
       } else {
         report.decisions.unchanged++;
       }
-      return true;
+      return {
+        ok: true,
+        votesWithoutTime: plan.waiting[VOTE_WITHOUT_TIME] ?? 0
+      };
     } catch (error) {
       report.decisions.failed++;
       logger.error(
         `[WAVES CHAIN MIRROR] decision ${decisionId} failed: ${error}`
       );
-      return false;
+      return { ok: false };
     }
   }
 
@@ -1183,6 +1235,21 @@ export function nextReplayFrom(
     if (!failed.has(id)) next.set(id, cursor);
   }
   return next;
+}
+
+/**
+ * The state's error: the decisions that failed this run, and those stuck
+ * waiting for vote times (not failures); null when there are neither.
+ */
+function lastErrorOf(failed: number, stuck: number): string | null {
+  const parts: string[] = [];
+  if (failed) parts.push(`${failed} decision(s) failed`);
+  if (stuck) {
+    parts.push(
+      `${stuck} decision(s) waiting for vote times after ${VOTE_TIME_RETRIES} retries`
+    );
+  }
+  return parts.length ? `${parts.join('; ')}; see the log` : null;
 }
 
 function stringOrNull(value: unknown): string | null {
