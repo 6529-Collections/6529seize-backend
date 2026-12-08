@@ -36,7 +36,7 @@ nothing may be listening on port 3000. `docker` must be running, unless you
 pass `--redis off`. The tool doesn't look it up through `PATH`: it uses the
 first of `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `/snap/bin` and
 Docker Desktop's app bundle that has it. For any other install (Rancher
-Desktop, Nix), set `RECORD_DIFF_DOCKER` to the CLI's absolute path. `compare` builds each worktree's API the
+Desktop, Nix), set `RECORD_DIFF_DOCKER` to the CLI's absolute path (it must exist). `compare` builds each worktree's API the
 way it ships (`6529 run build` in `src/api-serverless`), runs `dist/index.js`,
 records, stops it, then does the same for the other worktree. A run takes
 about a minute and a half.
@@ -99,7 +99,8 @@ node src/api-serverless/record-diff/record-diff.mjs diff before.json after.json 
   any response marked `X-Cache: HIT` is asked again every `--fresh-wait`
   seconds (65) until the API answers it itself. One still cached after
   `--fresh-timeout` seconds (1000) counts as not run. Both values are
-  checked before the first request.
+  checked before the first request, and a cached response is always asked
+  again at least once.
 - Real data moves between the two recordings. A difference in a value that
   changes on its own (a count, a timestamp) is not a regression; add it to
   the set's `ignore` only when it really changes between runs.

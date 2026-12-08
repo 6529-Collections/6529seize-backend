@@ -414,7 +414,9 @@ async function askCachedAgain(set, recording, options) {
   const requests = new Map(set.requests.map((r) => [r.name, r]));
   const deadline = Date.now() + timeoutSeconds * 1000;
   let cached = recording.responses.filter(isCached);
-  while (cached.length && Date.now() + waitSeconds * 1000 <= deadline) {
+  // The first pass always runs (the wait is never longer than the timeout);
+  // later ones only while another wait still fits before the deadline.
+  while (cached.length) {
     console.error(
       `${cached.length} response(s) came from the request cache; asking again in ${waitSeconds}s`
     );
@@ -441,6 +443,7 @@ async function askCachedAgain(set, recording, options) {
       }
     }
     cached = recording.responses.filter(isCached);
+    if (Date.now() + waitSeconds * 1000 > deadline) break;
   }
   for (const old of cached) {
     recording.responses[recording.responses.indexOf(old)] = {
@@ -650,8 +653,10 @@ function buildApiEnv(fileEnv, redis) {
 function dockerCommand() {
   const override = process.env[DOCKER_ENV];
   if (override) {
-    if (!path.isAbsolute(override)) {
-      throw new UsageError(`${DOCKER_ENV} must be an absolute path`);
+    if (!path.isAbsolute(override) || !fs.existsSync(override)) {
+      throw new UsageError(
+        `${DOCKER_ENV} must be the absolute path of an existing docker CLI`
+      );
     }
     return override;
   }

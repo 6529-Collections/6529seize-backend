@@ -498,6 +498,30 @@ describe('record-diff', () => {
       expect(recorded.responses[0].body).toEqual({ asked: 2 });
     });
 
+    it('with --fresh, asks again once when the wait equals the timeout', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/cached-once' }]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        file,
+        '--fresh',
+        '--fresh-wait',
+        '0.05',
+        '--fresh-timeout',
+        '0.05'
+      ]);
+      expect(result.status).toBe(0);
+      const recorded = JSON.parse(readFileSync(file, 'utf8'));
+      expect(recorded.responses[0].headers['x-cache']).toBe('MISS');
+    });
+
     it('with --fresh, records a response still cached at the timeout as not run', async () => {
       const set = writeTemp('set.json', {
         requests: [{ name: 'cached', path: '/api/always-cached' }]
@@ -550,7 +574,8 @@ describe('record-diff', () => {
   });
 
   it.each([
-    ['docker', 'RECORD_DIFF_DOCKER must be an absolute path'],
+    ['docker', 'RECORD_DIFF_DOCKER must be the absolute path'],
+    ['/nonexistent/docker', 'RECORD_DIFF_DOCKER must be the absolute path'],
     [process.execPath, 'could not start Redis']
   ])('runs docker from RECORD_DIFF_DOCKER=%s', async (docker, message) => {
     const set = writeTemp('set.json', { requests: [{ path: '/api/a' }] });
