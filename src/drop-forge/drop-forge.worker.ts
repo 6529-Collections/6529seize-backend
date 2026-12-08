@@ -613,6 +613,8 @@ export class DropForgeWorker {
       now = await this.chain.now();
     } catch (error) {
       if (!(error instanceof LaunchSafetyError)) throw error;
+      // If the chain clock failed, the wall clock can only gate error reporting.
+      if (check.at > now) return;
       if (
         error instanceof SupplyEvidenceError ||
         error instanceof LaunchRpcUnavailableError ||

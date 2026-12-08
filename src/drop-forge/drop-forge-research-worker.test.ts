@@ -453,6 +453,33 @@ it('waits for the Research due time after an early manual receipt', async () => 
   expect(research.state).toBe('CONFIRMED');
 });
 
+it('does not count a chain clock failure before manual Research is due', async () => {
+  const { worker, research, record, chain, advance } =
+    expiredManualResearch(305);
+  record.state = 'PAUSED';
+  advance(-(research.deadline - research.due + 3601));
+  const wallClock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue((research.due - 1) * 1000);
+  chain.now
+    .mockResolvedValueOnce(research.due - 1)
+    .mockRejectedValueOnce(new LaunchRpcReadError('Chain clock timed out'));
+
+  try {
+    await worker.tick();
+    expect(research.research_recheck).toBeUndefined();
+    expect(research.research_review_block).toBeUndefined();
+    expect(record.data.events).toEqual([]);
+    expect(chain.completed).not.toHaveBeenCalled();
+  } finally {
+    wallClock.mockRestore();
+  }
+
+  advance(1);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
 it('alerts once during a verification outage and later settles the same Research receipt', async () => {
   const { worker, research, record, chain, acknowledge, advance, signer } =
     expiredManualResearch(305);
