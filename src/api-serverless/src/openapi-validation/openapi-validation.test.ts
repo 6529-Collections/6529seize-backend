@@ -75,6 +75,7 @@ const build = buildOpenApiValidation(document, [
     method: 'get',
     openApiPath: '/things/{id}',
     responseMode: 'json',
+    successStatus: '200',
     operation: {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
@@ -89,6 +90,7 @@ const build = buildOpenApiValidation(document, [
     method: 'put',
     openApiPath: '/things/{id}',
     responseMode: 'json',
+    successStatus: '200',
     operation: {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'integer' } }
@@ -132,6 +134,7 @@ const build = buildOpenApiValidation(document, [
     method: 'get',
     openApiPath: '/things/{id}/csv',
     responseMode: 'raw',
+    successStatus: '200',
     operation: {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'integer' } }

@@ -86,6 +86,7 @@ function operation(
     method: 'post',
     openApiPath: '/things/{id}',
     responseMode: 'json',
+    successStatus: '200',
     operation: {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },

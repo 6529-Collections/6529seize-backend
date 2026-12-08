@@ -754,6 +754,17 @@ describe('documented success status', () => {
     ).toThrow('thingOperation: a 204 response has no content');
   });
 
+  it('fails when a text/csv response is not a 200', () => {
+    expect(() =>
+      getFile(
+        documentWith('post', {
+          '201': { content: { 'text/csv': { schema: { type: 'string' } } } }
+        }),
+        'operations.ts'
+      )
+    ).toThrow('thingOperation: a text/csv response must be a 200, not a 201');
+  });
+
   it('fails when a 201 response has no JSON or CSV content', () => {
     expect(() =>
       getFile(documentWith('post', { '201': {} }), 'operations.ts')

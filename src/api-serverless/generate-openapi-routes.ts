@@ -479,6 +479,13 @@ function getResponseType(
 
   const csvSchema = successResponse?.content?.['text/csv']?.schema;
   if (csvSchema?.type === 'string') {
+    // The handler writes a raw response itself, so the route cannot send
+    // another status for it.
+    if (successStatus !== DEFAULT_SUCCESS_STATUS) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: a text/csv response must be a 200, not a ${successStatus}`
+      );
+    }
     return {
       modelImports: [],
       responseMode: 'raw',
