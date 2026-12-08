@@ -26,6 +26,12 @@ import {
 import { ChainReadRetryLater, messageOf, orRetryLater } from './mirror-errors';
 import { isInactive, ProfileIds } from './profile-ids';
 import {
+  notifiableRatingEvents,
+  notifyOfRatingEvents,
+  RatingEventNotifier
+} from './rating-event-notifications';
+import { userNotifier } from '@/notifications/user.notifier';
+import {
   categoryKey,
   ChainRatingChange,
   ledgerKeyOf,
@@ -293,7 +299,8 @@ export class RatingEventsFollower {
     private readonly db: Db,
     private readonly ids: Ids,
     private readonly now: () => number,
-    private readonly sleep: Sleep = realSleep
+    private readonly sleep: Sleep = realSleep,
+    private readonly notifier: RatingEventNotifier = userNotifier
   ) {}
 
   /** One run of the follower, to the deadline; failures are reported. */
@@ -850,6 +857,9 @@ export class RatingEventsFollower {
       target_profile_id: mapped.get(it.target_principal) ?? null
     }));
     const names = this.unstoredNames(changes, categoryNames);
+    // With the rows and the place: a page is written once, so each change
+    // notifies once.
+    const notifiable = notifiableRatingEvents(named, this.now());
     const written = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
         await this.db.writeRatingLedger(
@@ -859,6 +869,7 @@ export class RatingEventsFollower {
         );
         await this.db.writeRatingCategories(names, conn);
         const count = await this.db.insertRatingEvents(named, this.now(), conn);
+        await notifyOfRatingEvents(notifiable, this.notifier, conn);
         await this.db.saveRatingEventsCursor(after, this.now(), conn);
         return count;
       }

@@ -1283,7 +1283,16 @@ one whose mapping fails some other way (reported with the principal, as the
 identity sync isolates such an identity), and the rows of other origins (the
 import's above all) are written with a null id, which the fill below sets
 once the identity sync maps it. Each page's rows, ledger
-changes, category names and place are written in one transaction. The
+changes, category names, notifications and place are written in one
+transaction. The REP and NIC notifications
+(`rating-event-notifications.ts`, through `UserNotifier` as a rating given on
+the site notified) are of the page's OPERATION rows with both ids mapped, of
+someone else, that change the value, and whose block is at most 6 hours old
+when the page is written: a page is written once, so a change notifies once,
+and the follower catching up after a long stop or reading the feed again from
+the import's start sends no news of the past. A row whose ids are set later by
+the fill notifies no one. A notification that fails fails the page, which
+waits for the next run. The
 follower keeps its own copy of every rating in
 `identity_chain_rating_ledger`, keyed by the record's key fields (rater,
 matter, target kind, target, category) with the value, the height it was set

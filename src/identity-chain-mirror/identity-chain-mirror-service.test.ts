@@ -44,6 +44,7 @@ import {
 } from './identity-chain-mirror.service';
 import { FOUNDER_WAIT_MS, ProfileIds } from './profile-ids';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
+import { RATING_NOTIFICATION_MAX_AGE_MS } from './rating-event-notifications';
 import type {
   RatingEventsCursor,
   RatingLedgerRow
@@ -3172,6 +3173,170 @@ describe('IdentityChainMirror', () => {
       [101, 'OPERATION', principalProfileId(bob.principalId), ALICE_PROFILE]
     ]);
     expect(db.state?.events_next_height).toBe(102);
+  });
+
+  it("notifies a rater's change once, with the page, and none older than the cut-off", async () => {
+    const { db, chain, gateway, alice, bob } = ratedWorld();
+    const timeOf = (height: number) => timed(height, []).time;
+    let now = timeOf(101) + 60_000;
+    const ids = new ProfileIds(gateway as never, db as never, () => now);
+    ids.setImportHeights(50, 60);
+    const notifier = {
+      notifyOfIdentityRep: jest.fn(async () => undefined),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const follower = new RatingEventsFollower(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      ids,
+      () => now,
+      async () => undefined,
+      notifier
+    );
+    const report = () => ({
+      ratingEvents: 0,
+      ratingEventProblems: [] as string[],
+      ratingEventProblemsLeftOut: 0,
+      ratingRecordsWithoutWriter: 0,
+      eventsNextHeight: null as number | null
+    });
+    db.state = {
+      next_height: 102,
+      last_full_sync_at: null,
+      chain_id: null,
+      events_next_height: 101,
+      events_rebuild_height: null,
+      events_rebuild_after: null,
+      events_gone_at: null,
+      events_stuck_runs: 0
+    } as unknown as MirrorState;
+    chain.categories.set(CATEGORY, 'Kind');
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 4, ratingSet),
+          totalRecord(alice.principalId, 9)
+        ])
+      ]
+    });
+    await follower.follow(50, 60, now + 60_000, report());
+    const bobId = principalProfileId(bob.principalId);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledWith(
+      {
+        rater_id: bobId,
+        rated_id: ALICE_PROFILE,
+        amount: 4,
+        rater_rating: 4,
+        total: 9,
+        category: 'Kind'
+      },
+      expect.anything()
+    );
+    expect(notifier.notifyOfIdentityNic).not.toHaveBeenCalled();
+    // Seen again, the written page notifies no one.
+    await follower.follow(50, 60, now + 60_000, report());
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+    // A change the follower writes past the cut-off is old news.
+    db.state = { ...db.state!, next_height: 103 } as MirrorState;
+    chain.feed.push({
+      from: 102,
+      through: 102,
+      next: 103,
+      blocks: [
+        timed(102, [
+          ratingRecord(bob.principalId, alice.principalId, 6, ratingSet),
+          totalRecord(alice.principalId, 11)
+        ])
+      ]
+    });
+    now = timeOf(102) + RATING_NOTIFICATION_MAX_AGE_MS + 1;
+    await follower.follow(50, 60, now + 60_000, report());
+    expect(idsOf(db.ratingEvents)).toEqual([
+      [101, 'OPERATION', bobId, ALICE_PROFILE],
+      [102, 'OPERATION', bobId, ALICE_PROFILE]
+    ]);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes no page whose notifications fail, and notifies with it on the next run', async () => {
+    const { db, chain, gateway, alice, bob } = ratedWorld();
+    const now = timed(101, []).time;
+    const ids = new ProfileIds(gateway as never, db as never, () => now);
+    ids.setImportHeights(50, 60);
+    const notifier = {
+      notifyOfIdentityRep: jest
+        .fn(async () => undefined)
+        .mockRejectedValueOnce(new Error('notifications down')),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const follower = new RatingEventsFollower(
+      gateway as never,
+      db as unknown as IdentityChainMirrorDb,
+      ids,
+      () => now,
+      async () => undefined,
+      notifier
+    );
+    const report = (): RatingEventsReport => ({
+      ratingEvents: 0,
+      ratingEventProblems: [],
+      ratingEventProblemsLeftOut: 0,
+      ratingRecordsWithoutWriter: 0,
+      eventsNextHeight: null
+    });
+    db.state = {
+      next_height: 102,
+      last_full_sync_at: null,
+      chain_id: null,
+      events_next_height: 101,
+      events_rebuild_height: null,
+      events_rebuild_after: null,
+      events_gone_at: null,
+      events_stuck_runs: 0
+    } as unknown as MirrorState;
+    chain.categories.set(CATEGORY, 'Kind');
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        timed(101, [
+          ratingRecord(bob.principalId, alice.principalId, 4, ratingSet)
+        ])
+      ]
+    });
+    // The fake's transaction keeps what it wrote: put it back on a throw.
+    const transaction = db.executeNativeQueriesInTransaction.bind(db);
+    jest
+      .spyOn(db, 'executeNativeQueriesInTransaction')
+      .mockImplementation(async (fn) => {
+        const events = [...db.ratingEvents];
+        const ledger = new Map(db.ledger);
+        const names = new Map(db.categoryNames);
+        const state = db.state;
+        try {
+          return await transaction(fn);
+        } catch (error) {
+          db.ratingEvents = events;
+          db.ledger = ledger;
+          db.categoryNames = names;
+          db.state = state;
+          throw error;
+        }
+      });
+    const failed = report();
+    await follower.follow(50, 60, now + 60_000, failed);
+    expect(failed.ratingEventProblems).toEqual(['notifications down']);
+    expect(db.ratingEvents).toEqual([]);
+    expect(db.state?.events_next_height).toBe(101);
+    await follower.follow(50, 60, now + 60_000, report());
+    expect(db.state?.events_next_height).toBe(102);
+    expect(db.ratingEvents).toHaveLength(1);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(2);
   });
 
   it('follows the rating events when an identity step throws', async () => {
