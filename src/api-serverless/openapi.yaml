@@ -5239,6 +5239,14 @@ paths:
         - CommunityMetrics
       summary: Get community metrics.
       operationId: getCommunityMetrics
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/community-metrics/community-metrics.handlers"
+          name: handleGetCommunityMetrics
       parameters:
         - name: interval
           in: query
@@ -5262,6 +5270,14 @@ paths:
         - CommunityMetrics
       summary: Get community metrics series.
       operationId: getCommunityMetricsSeries
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/community-metrics/community-metrics.handlers"
+          name: handleGetCommunityMetricsSeries
       parameters:
         - name: since
           in: query
@@ -5290,6 +5306,15 @@ paths:
         - CommunityMetrics
       summary: Get community mint metrics.
       operationId: getCommunityMintMetrics
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache:
+          ttlSeconds: 900
+        handler:
+          import: "@/api/community-metrics/community-metrics.handlers"
+          name: handleGetCommunityMintMetrics
       parameters:
         - name: page_size
           in: query
@@ -8516,6 +8541,14 @@ paths:
         Expired delegations are excluded by default. A `block` query parameter
         sent by older clients is ignored.
       operationId: getDelegations
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/delegations/delegations.handlers"
+          name: handleGetDelegations
       parameters:
         - name: collection
           in: query
@@ -8574,6 +8607,14 @@ paths:
         Returns delegations where the wallet is the delegator or delegate,
         including expired rows, ordered by stored block value descending.
       operationId: getWalletDelegations
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/delegations/delegations.handlers"
+          name: handleGetWalletDelegations
       parameters:
         - name: wallet
           in: path
@@ -15836,6 +15877,14 @@ paths:
         - Memes Mint Stats
       summary: Get paginated memes mint stats
       operationId: getMemesMintStats
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/memes-mint-stats/memes-mint-stats.handlers"
+          name: handleGetMemesMintStats
       parameters:
         - name: page_size
           in: query
@@ -15876,6 +15925,14 @@ paths:
         - Memes Mint Stats
       summary: Get total memes mint stats
       operationId: getMemesMintStatsTotal
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/memes-mint-stats/memes-mint-stats.handlers"
+          name: handleGetMemesMintStatsTotal
       responses:
         "200":
           description: successful operation
@@ -15889,6 +15946,14 @@ paths:
         - Memes Mint Stats
       summary: Get yearly aggregated memes mint stats
       operationId: getMemesMintStatsYearly
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/memes-mint-stats/memes-mint-stats.handlers"
+          name: handleGetMemesMintStatsYearly
       responses:
         "200":
           description: successful operation
@@ -15904,6 +15969,14 @@ paths:
         - Memes Mint Stats
       summary: Get memes mint stats for one meme id
       operationId: getMemesMintStatsById
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/memes-mint-stats/memes-mint-stats.handlers"
+          name: handleGetMemesMintStatsById
       parameters:
         - name: id
           in: path
@@ -23250,6 +23323,14 @@ paths:
         - TDH Editions
       summary: Get TDH editions for a wallet
       operationId: getTdhEditionsByWallet
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/tdh-editions/tdh-editions.handlers"
+          name: handleGetTdhEditionsByWallet
       parameters:
         - name: wallet
           in: path
@@ -23323,6 +23404,14 @@ paths:
         - TDH Editions
       summary: Get TDH editions by consolidation key
       operationId: getTdhEditionsByConsolidationKey
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/tdh-editions/tdh-editions.handlers"
+          name: handleGetTdhEditionsByConsolidationKey
       parameters:
         - name: consolidation_key
           in: path
@@ -23396,6 +23485,14 @@ paths:
         - TDH Editions
       summary: Get TDH editions for an identity, wallet address, or ENS
       operationId: getTdhEditionsByIdentity
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/tdh-editions/tdh-editions.handlers"
+          name: handleGetTdhEditionsByIdentity
       parameters:
         - name: identity
           in: path
