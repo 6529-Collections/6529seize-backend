@@ -37,6 +37,13 @@ const SEARCH_CAP = 500;
 // CloudWatch can count a short batch of request records twice in the metric.
 const REQUESTS_NOTE =
   "requests are the metric's sample count, which can run slightly high; count records with logs for an exact number";
+// The route labels of requests without a route of their own (the same three
+// as FALLBACK_LABELS in ops/monitoring/scripts/api-routes.mjs).
+export const BUCKET_LABELS = Object.freeze([
+  'OPTIONS (preflight)',
+  '(rate limited)',
+  '(unmatched)'
+]);
 const READ_ONLY = new Set([
   'aws sts get-caller-identity',
   'aws cloudformation describe-stacks',
@@ -555,6 +562,26 @@ function windowTotals(context, routes, stat, window) {
   return totals;
 }
 
+/** A ranking by requests lists the buckets among the endpoints; say their share. */
+function noteBuckets(totals) {
+  let all = 0;
+  for (const { requests } of totals.values()) all += requests;
+  if (all === 0) return;
+  const shares = BUCKET_LABELS.map(
+    (label) =>
+      `${label} ${((100 * (totals.get(label)?.requests ?? 0)) / all).toFixed(1)}%`
+  );
+  note(`buckets, not endpoints: ${shares.join(', ')} of ${all} requests`);
+}
+
+/** An empty window would print an empty table, which reads as "no change". */
+function requireRequests(name, window, totals, routeFilter) {
+  if (totals.size > 0) return;
+  throw new Error(
+    `No requests in the ${name} window (${iso(window.start)} to ${iso(window.end)})${routeFilter ? ' for the given routes' : ''}, so there is nothing to compare. The metric starts with each environment's first request record (ops/skills/api-endpoint-monitoring/references/data.md, "Where it is").`
+  );
+}
+
 function minRequests(options, fallback) {
   return Number(options['min-requests'] ?? fallback);
 }
@@ -570,7 +597,9 @@ function rankCommand(context, options, now) {
   const floor = minRequests(options, 1);
   const sortKey = options.sort ?? 'stat';
   const minutes = (window.end - window.start) / 60e3;
-  const rows = [...windowTotals(context, routes, stat, window)]
+  const totals = windowTotals(context, routes, stat, window);
+  if (sortKey === 'requests' && !options.route?.length) noteBuckets(totals);
+  const rows = [...totals]
     .filter(([, total]) => total.requests >= floor)
     .map(([route, { requests, value }]) => ({
       route,
@@ -632,6 +661,9 @@ function compareCommand(context, options, now) {
   const floor = minRequests(options, 100);
   const first = windowTotals(context, routes, stat, before);
   const second = windowTotals(context, routes, stat, after);
+  const routeFilter = Boolean(options.route?.length);
+  requireRequests('before', before, first, routeFilter);
+  requireRequests('after', after, second, routeFilter);
   const rows = routes
     .filter((route) => first.has(route) && second.has(route))
     .map((route) => ({ route, a: first.get(route), b: second.get(route) }))

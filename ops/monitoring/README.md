@@ -529,12 +529,14 @@ console). Limits:
 - Metrics Insights has no percentiles. The requests ranking uses it and ranks
   every route by its requests in the range (`ORDER BY SUM()`; `COUNT()` there
   would count the periods with requests). The latency ranking uses
-  `SORT(SEARCH(...))`: SEARCH returns at most 500 series and finds only routes
-  with data in the last two weeks, and the ranking orders routes by the average
-  of the per-period percentile, not by the percentile of the whole range. The
-  Endpoint list has the same two-week horizon.
-- A route without requests in the range has no data, so least-used rankings
-  and the table list only routes that were called.
+  `SORT(REMOVE_EMPTY(SEARCH(...)))`: SEARCH returns at most 500 series and
+  finds only routes with data in the last two weeks, REMOVE_EMPTY drops the
+  ones without requests in the range (an ascending sort would list them
+  first), and the ranking orders routes by the average of the per-period
+  percentile, not by the percentile of the whole range. The Endpoint list has
+  the same two-week horizon.
+- A route without requests in the range has no data, so both rankings, in
+  either order, and the table list only routes that were called.
 - Log widgets compute exact percentiles from the records but run a Logs Insights
   query, billed per GB scanned, on every load and refresh. Keep prod ranges short.
 - Variables work only in the CloudWatch console, which applies their defaults
