@@ -99,7 +99,9 @@ export class CustomApiCompliantException extends ApiCompliantException {
 
 /**
  * The JSON body for an API-compliant error: `{ error, code? }` plus any
- * details. Details never override `error` or `code`.
+ * details. Details never override `error` or `code`. Not for
+ * `ExactErrorResponseException`, which keeps its own body: send API errors
+ * with `sendApiError`, which handles both.
  */
 export function apiCompliantErrorBody(
   err: ApiCompliantException

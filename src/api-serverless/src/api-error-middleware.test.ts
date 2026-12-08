@@ -159,17 +159,14 @@ describe('customErrorMiddleware exact error responses', () => {
   });
 
   it('serves exactly what the handler would have sent itself', async () => {
+    // Both routes answer the case under test; nothing comes from the request.
+    let current: { status: number; body: unknown } = { status: 404, body: {} };
     const app = express();
-    app.get('/sent', (req, res) => {
-      res
-        .status(Number(req.query.status))
-        .send(JSON.parse(String(req.query.body)));
+    app.get('/sent', (_req, res) => {
+      res.status(current.status).send(current.body);
     });
-    app.get('/thrown', (req) => {
-      throw new ExactErrorResponseException(
-        Number(req.query.status),
-        JSON.parse(String(req.query.body))
-      );
+    app.get('/thrown', () => {
+      throw new ExactErrorResponseException(current.status, current.body);
     });
     app.use(customErrorMiddleware());
     const server = app.listen(0, '127.0.0.1');
@@ -211,18 +208,14 @@ describe('customErrorMiddleware exact error responses', () => {
             fc.string()
           ),
           async (status, body) => {
-            const query = `status=${status}&body=${encodeURIComponent(
-              JSON.stringify(body)
-            )}`;
-            expect(await get(`/thrown?${query}`)).toEqual(
-              await get(`/sent?${query}`)
-            );
+            current = { status, body };
+            expect(await get('/thrown')).toEqual(await get('/sent'));
           }
         ),
         { numRuns: 50 }
       );
     } finally {
-      server.close();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });
