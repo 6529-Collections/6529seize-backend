@@ -900,11 +900,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profile-logs",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles",
     "reason": "legacy, migrate"
