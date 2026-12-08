@@ -394,8 +394,19 @@ export class FakeMirrorStore implements MirrorStore {
     if (this.broken.has(id)) throw new Error(`broken ${id}`);
     return this.chain.get(id) ?? null;
   }
-  async blockTimes() {
-    return new Map<number, number>();
+  /** Block times the event log has, by height (none by default). */
+  blockTimesAt = new Map<number, number>();
+  /** The heights each blockTimes call asked for. */
+  blockTimeReads: number[][] = [];
+  async blockTimes(heights: readonly number[]) {
+    this.blockTimeReads.push([...heights]);
+    return new Map(
+      heights.flatMap((h) =>
+        this.blockTimesAt.has(h)
+          ? [[h, this.blockTimesAt.get(h)!] as [number, number]]
+          : []
+      )
+    );
   }
   reportPlace: string | null = null;
   async loadReportPlace() {
