@@ -346,7 +346,8 @@ describe('generated deployment source guard', () => {
         'competition-lifecycle-events',
         'competition-score-resets',
         'pinned-wave-order-schema',
-        'pinned-wave-order-backfill'
+        'pinned-wave-order-backfill',
+        'competition-entry-edit-window'
       ]
     });
     expect(job.env.DB_SCHEMA_SCOPE).toBe(
@@ -410,23 +411,24 @@ describe('generated deployment source guard', () => {
     }
   );
 
-  it.each(['nft-link-page-retry', 'market-depth-wallet-activity-indexes'])(
-    'restricts %s to dbMigrationsLoop before credentials',
-    (scope) => {
-      expect(
-        validateDispatch('', 'prod', {
-          INPUT_SERVICE: 'dbMigrationsLoop',
-          DB_SCHEMA_SCOPE: scope
-        }).status
-      ).toBe(0);
-      expect(
-        validateDispatch('', 'prod', {
-          INPUT_SERVICE: 'api',
-          DB_SCHEMA_SCOPE: scope
-        }).status
-      ).toBe(1);
-    }
-  );
+  it.each([
+    'nft-link-page-retry',
+    'market-depth-wallet-activity-indexes',
+    'competition-entry-edit-window'
+  ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
+    expect(
+      validateDispatch('', 'prod', {
+        INPUT_SERVICE: 'dbMigrationsLoop',
+        DB_SCHEMA_SCOPE: scope
+      }).status
+    ).toBe(0);
+    expect(
+      validateDispatch('', 'prod', {
+        INPUT_SERVICE: 'api',
+        DB_SCHEMA_SCOPE: scope
+      }).status
+    ).toBe(1);
+  });
 
   it.each([
     {},
@@ -494,7 +496,8 @@ describe('generated deployment source guard', () => {
     'competition-lifecycle-events',
     'competition-score-resets',
     'pinned-wave-order-schema',
-    'pinned-wave-order-backfill'
+    'pinned-wave-order-backfill',
+    'competition-entry-edit-window'
   ])('forwards validated %s as one JSON invocation payload', (scope) => {
     const result = invokeMigrationScope(scope);
     expect(result.error).toBeUndefined();
