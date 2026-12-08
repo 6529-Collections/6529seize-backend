@@ -583,6 +583,9 @@ export class CreateOrUpdateDropUseCase {
     // Chat persistence skips legacy voting rows as well as the owner fence.
     // Edits use the stored source type and lock entry memberships before cleanup.
     // Native entry commands already hold their own competition lock.
+    // A native entry's own edit command holds the decision lock and keeps
+    // the entry's content revision, votes and events itself.
+    const editsByDropUpdate = !!model.drop_id && !nativeEntryContent;
     const ownerFree =
       !!nativeEntryContent ||
       (await this.isOrdinaryChatMutation(model, connection));
@@ -654,7 +657,7 @@ export class CreateOrUpdateDropUseCase {
               ? undefined
               : prePublication.authenticationContext
         };
-        const entryEdit = resolvedModel.drop_id
+        const entryEdit = editsByDropUpdate
           ? await this.entryHooks.prepareUpdate(
               resolvedModel,
               (competition) =>
@@ -1211,7 +1214,11 @@ export class CreateOrUpdateDropUseCase {
       if (dropBeforeUpdate.wave_id !== validatedModel.wave_id) {
         throw new BadRequestException("Can't change wave of a drop");
       }
-      if (dropBeforeUpdate.drop_type !== validatedModel.drop_type) {
+      // Native entry content is stored as a dedicated COMPETITION drop.
+      const storedDropType = isNativeEntryContent
+        ? DropType.COMPETITION
+        : validatedModel.drop_type;
+      if (dropBeforeUpdate.drop_type !== storedDropType) {
         throw new BadRequestException("Can't change type of a drop");
       }
       if (dropBeforeUpdate.author_id !== authorId) {
@@ -1225,7 +1232,10 @@ export class CreateOrUpdateDropUseCase {
       const maximumTimeAllowedForEdit = Time.millis(
         env.getIntOrNull('MAX_DROP_EDIT_TIME_MS') ?? 0
       );
+      // A native entry edit is timed by its decision entry's own edit window,
+      // checked under the decision lock before this write.
       if (
+        !isNativeEntryContent &&
         wave.description_drop_id !== dropBeforeUpdate.id &&
         dropLastTouched.diffFromNow().gt(maximumTimeAllowedForEdit)
       ) {
@@ -1233,6 +1243,11 @@ export class CreateOrUpdateDropUseCase {
           `Drop can't be edited after ${maximumTimeAllowedForEdit}`
         );
       }
+      const alreadyMentionedIdentityIds = await this.keptMentionIdentityIds(
+        dropId,
+        isNativeEntryContent,
+        connection
+      );
       await this.deleteDropUseCase.execute(
         {
           drop_id: dropId,
@@ -1254,6 +1269,7 @@ export class CreateOrUpdateDropUseCase {
           collapseReplies: dropBeforeUpdate.collapse_replies,
           wave,
           isNativeEntryContent,
+          alreadyMentionedIdentityIds,
           deferredNotifications: useOutbox ? deferred : undefined
         },
         { connection, timer }
@@ -2661,6 +2677,24 @@ export class CreateOrUpdateDropUseCase {
     timer?.stop(`${CreateOrUpdateDropUseCase.name}->verifyReplyDrop`);
   }
 
+  /**
+   * An entry content edit keeps the mention notices of its previous version
+   * (the drop delete leaves them), so the rewrite notifies only people it
+   * newly mentions. Other edits replace every notice.
+   */
+  private async keptMentionIdentityIds(
+    dropId: string,
+    isNativeEntryContent: boolean,
+    connection: ConnectionWrapper<any>
+  ): Promise<string[]> {
+    if (!isNativeEntryContent) return [];
+    const mentions = await this.dropsDb.findMentionsByDropIds(
+      [dropId],
+      connection
+    );
+    return mentions.map((mention) => mention.mentioned_profile_id);
+  }
+
   private async insertAllDropComponents(
     {
       model: inputModel,
@@ -2670,6 +2704,7 @@ export class CreateOrUpdateDropUseCase {
       serialNo,
       collapseReplies = false,
       isNativeEntryContent = false,
+      alreadyMentionedIdentityIds = [],
       deferredNotifications
     }: {
       model: CreateOrUpdateDropModel;
@@ -2679,6 +2714,8 @@ export class CreateOrUpdateDropUseCase {
       serialNo: number | null;
       collapseReplies?: boolean;
       isNativeEntryContent?: boolean;
+      /** People whose mention notice from before this edit is kept. */
+      alreadyMentionedIdentityIds?: readonly string[];
       /** Waves 1.8: collect notification inputs here instead of inserting. */
       deferredNotifications?: { notifications?: DeferredDropNotifications };
     },
@@ -2893,7 +2930,10 @@ export class CreateOrUpdateDropUseCase {
       timer
     });
     const notificationInputs = {
-      directlyMentionedIdentityIds: resolvedMentionedUsers.mentionedUserIds,
+      directlyMentionedIdentityIds:
+        resolvedMentionedUsers.mentionedUserIds.filter(
+          (id) => !alreadyMentionedIdentityIds.includes(id)
+        ),
       // Group mention notifications, including @all, are create-only so an
       // edit cannot resend a wave-wide or permission-derived notification.
       groupMentionNotificationsEnabled: updatedAt === null,

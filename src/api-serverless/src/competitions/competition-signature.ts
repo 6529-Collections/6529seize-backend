@@ -5,7 +5,7 @@ import {
   competitionPayloadHash
 } from '@/competitions/competition-command-identity';
 import { competitionCommandRepository } from '@/competitions/competition-command.repository';
-import { ForbiddenException } from '@/exceptions';
+import { CustomApiCompliantException } from '@/exceptions';
 import { RequestContext } from '@/request.context';
 
 export type CompetitionSigningAction = {
@@ -38,32 +38,49 @@ function competitionSignatureAudience(): string {
   return url.host.toLowerCase();
 }
 
+/** 403 with a code clients can localize (an expired or early signature too). */
+function signatureRefusal(
+  message: string,
+  code: string
+): CustomApiCompliantException {
+  return new CustomApiCompliantException(403, message, code);
+}
+
 export async function verifyCompetitionSignature(
   action: CompetitionSigningAction,
   signature: ApiCompetitionSignature | undefined,
   required: boolean,
   now: number,
-  ctx: RequestContext
+  ctx: RequestContext,
+  /** The refusal when a required signature is missing. */
+  missingMessage = 'This decision requires a signature'
 ): Promise<void> {
   if (!signature) {
     if (required)
-      throw new ForbiddenException('This decision requires a signature');
+      throw signatureRefusal(missingMessage, 'COMPETITION_SIGNATURE_REQUIRED');
     return;
   }
   const wallet = ctx.authenticationContext?.authenticatedWallet?.toLowerCase();
   const actor = ctx.authenticationContext?.getActingAsId();
   if (!wallet || !actor)
-    throw new ForbiddenException(
-      'A wallet-authenticated signature is required'
+    throw signatureRefusal(
+      'A wallet-authenticated signature is required',
+      'COMPETITION_SIGNATURE_WALLET_REQUIRED'
     );
   let envelope: Record<string, unknown>;
   try {
     envelope = JSON.parse(signature.message) as Record<string, unknown>;
   } catch {
-    throw new ForbiddenException('Invalid decision signature');
+    throw signatureRefusal(
+      'Invalid decision signature',
+      'COMPETITION_SIGNATURE_INVALID'
+    );
   }
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
-    throw new ForbiddenException('Invalid decision signature');
+    throw signatureRefusal(
+      'Invalid decision signature',
+      'COMPETITION_SIGNATURE_INVALID'
+    );
   }
   const { issued_at: issuedAt, expires_at: expiresAt, nonce } = envelope;
   if (
@@ -81,7 +98,10 @@ export async function verifyCompetitionSignature(
       nonce
     )
   )
-    throw new ForbiddenException('Expired or invalid decision signature');
+    throw signatureRefusal(
+      'Expired or invalid decision signature',
+      'COMPETITION_SIGNATURE_EXPIRED'
+    );
   const { payload, ...identity } = action;
   const expected = canonicalCompetitionJson({
     domain: '6529-competition-v1',
@@ -104,7 +124,10 @@ export async function verifyCompetitionSignature(
       chainId: 1
     }))
   )
-    throw new ForbiddenException('Invalid decision signature');
+    throw signatureRefusal(
+      'Invalid decision signature',
+      'COMPETITION_SIGNATURE_INVALID'
+    );
   await competitionCommandRepository.consumeNonce(
     action.competition_id,
     actor,

@@ -192,6 +192,11 @@ the backfill if it reaches its time limit. The job updates only null positions
 and takes the same per-profile lock as the API. Release the frontend after the
 backfill succeeds. Retain the position column and values during a rollback.
 
+### Competition entry edit window
+
+Use `db_schema_scope=competition-entry-edit-window` and follow the
+[entry edit window runbook](../ops/runbooks/competition-entry-edit-window.md).
+
 ### Operational failures
 
 #### Transaction ingestion without traces

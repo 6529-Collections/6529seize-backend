@@ -1,3 +1,4 @@
+import { IdentityNotificationCause } from '@/entities/IIdentityNotification';
 import { inSequence } from '@/db/in-sequence';
 import { memeCollaborationsService } from '@/meme-collaborations/meme-collaborations.service';
 import {
@@ -80,6 +81,13 @@ import {
 import { canDeleteRepliesInWave } from '@/waves/wave-chat-replies.helpers';
 import { invalidateWaveUnreadCacheForWaveAfterCommit } from '@/api/waves/wave-unread-cache';
 import { invalidateWaveOverviewStaticCacheForDropsAfterCommit } from '@/api/waves/wave-overview-static-cache';
+
+/** The notifications an entry content edit removes: about removed state. */
+const ENTRY_CONTENT_EDIT_CLEARED_CAUSES: readonly IdentityNotificationCause[] =
+  [
+    IdentityNotificationCause.DROP_REACTED,
+    IdentityNotificationCause.DROP_VOTED
+  ];
 
 export class DeleteDropUseCase {
   public constructor(
@@ -264,8 +272,13 @@ export class DeleteDropUseCase {
     if (!ownershipDrop) return null;
     // Chat edits replace their rows through this cleanup path. The caller has
     // already checked entry memberships; permanent deletions stay fenced.
+    // A native entry's content edit (a COMPETITION drop) runs under its own
+    // decision lock, as its create does.
+    const isEntryContentEdit =
+      !isPermanentDelete && ownershipDrop.drop_type === DropType.COMPETITION;
     const withDropOwnershipMutation: typeof withLegacyPrimaryMutation =
-      !isPermanentDelete && ownershipDrop.drop_type === DropType.CHAT
+      (!isPermanentDelete && ownershipDrop.drop_type === DropType.CHAT) ||
+      isEntryContentEdit
         ? async (_waveId, _ctx, action) => action(null)
         : withLegacyPrimaryMutation;
     return withDropOwnershipMutation(
@@ -354,11 +367,17 @@ export class DeleteDropUseCase {
         )
           throw movingWaveRefusal(WAVES_FROZEN_POLL_MESSAGE);
         await inSequence([
-          () =>
-            memeCollaborationsService.closeDeleted(dropId, {
-              timer,
-              connection
-            }),
+          // An entry content edit keeps its collaboration: the collaboration
+          // service checks the new artwork against collaborator consent.
+          ...(isEntryContentEdit
+            ? []
+            : [
+                () =>
+                  memeCollaborationsService.closeDeleted(dropId, {
+                    timer,
+                    connection
+                  })
+              ]),
           () => this.dropsDb.deleteDropParts(dropId, { timer, connection }),
           () => this.dropsDb.deleteDropMentions(dropId, { timer, connection }),
           () =>
@@ -403,7 +422,15 @@ export class DeleteDropUseCase {
             : []),
           () => this.dropsDb.deleteDropFeedItems(dropId, { timer, connection }),
           () =>
-            this.dropsDb.deleteDropNotifications(dropId, { timer, connection }),
+            this.dropsDb.deleteDropNotifications(
+              dropId,
+              { timer, connection },
+              // An entry content edit removes only notices about state it
+              // removes (reactions, votes). Collaboration invitations, artwork
+              // alerts and mentions stay, with their pushes; the rewrite
+              // notifies only newly mentioned people.
+              isEntryContentEdit ? ENTRY_CONTENT_EDIT_CLEARED_CAUSES : undefined
+            ),
           () =>
             this.dropsDb.deleteDropSubscriptions(dropId, { timer, connection }),
           () => this.dropBookmarksDb.deleteBookmarksByDropId(dropId, connection)
