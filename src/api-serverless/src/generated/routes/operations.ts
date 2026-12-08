@@ -56,6 +56,7 @@ import { ApiCollectCapabilities } from '@/api/generated/models/ApiCollectCapabil
 import { ApiCollectCatalog } from '@/api/generated/models/ApiCollectCatalog';
 import { ApiCollectDailyTdhPlan } from '@/api/generated/models/ApiCollectDailyTdhPlan';
 import { ApiCollectDailyTdhRequest } from '@/api/generated/models/ApiCollectDailyTdhRequest';
+import { ApiCollectedStats } from '@/api/generated/models/ApiCollectedStats';
 import { ApiCollectOfferAnalysis } from '@/api/generated/models/ApiCollectOfferAnalysis';
 import { ApiCollectOfferAnalysisRequest } from '@/api/generated/models/ApiCollectOfferAnalysisRequest';
 import { ApiCollectPlan } from '@/api/generated/models/ApiCollectPlan';
@@ -73,6 +74,7 @@ import { ApiCollectTdhRankingRequest } from '@/api/generated/models/ApiCollectTd
 import { ApiCollectTdhRequest } from '@/api/generated/models/ApiCollectTdhRequest';
 import { ApiCollectTdhTargetPlan } from '@/api/generated/models/ApiCollectTdhTargetPlan';
 import { ApiCollectTdhTargetRequest } from '@/api/generated/models/ApiCollectTdhTargetRequest';
+import { ApiCommunityMemberMinimal } from '@/api/generated/models/ApiCommunityMemberMinimal';
 import { ApiCommunityMembersPage } from '@/api/generated/models/ApiCommunityMembersPage';
 import { ApiCompetition } from '@/api/generated/models/ApiCompetition';
 import { ApiCompetitionActionRequest } from '@/api/generated/models/ApiCompetitionActionRequest';
@@ -226,6 +228,7 @@ import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationChec
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
+import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
 import { ApiOgMetadata } from '@/api/generated/models/ApiOgMetadata';
@@ -1280,6 +1283,61 @@ export type CreateCollectTdhTargetPlanRequest = Request<
   ApiResponse<CreateCollectTdhTargetPlanResponse>,
   ApiCollectTdhTargetRequest,
   CreateCollectTdhTargetPlanQuery,
+  Record<string, never>
+>;
+
+export interface GetCollectedStatsPathParams {
+  "identityKey": string;
+}
+
+export type GetCollectedStatsQuery = Record<string, never>;
+
+export type GetCollectedStatsResponse = ApiCollectedStats;
+
+export type GetCollectedStatsRequest = Request<
+  GetCollectedStatsPathParams,
+  ApiResponse<GetCollectedStatsResponse>,
+  never,
+  GetCollectedStatsQuery,
+  Record<string, never>
+>;
+
+export type GetCommunityMembersPathParams = Record<string, never>;
+
+export interface GetCommunityMembersQuery {
+  "only_profile_owners"?: boolean;
+  "param"?: string;
+  "sort"?: "level";
+}
+
+export type GetCommunityMembersResponse = ApiCommunityMemberMinimal[];
+
+export type GetCommunityMembersRequest = Request<
+  GetCommunityMembersPathParams,
+  ApiResponse<GetCommunityMembersResponse>,
+  never,
+  GetCommunityMembersQuery,
+  Record<string, never>
+>;
+
+export type GetTopCommunityMembersPathParams = Record<string, never>;
+
+export interface GetTopCommunityMembersQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: string;
+  "group_id"?: string;
+  "param"?: string;
+}
+
+export type GetTopCommunityMembersResponse = ApiCommunityMembersPage;
+
+export type GetTopCommunityMembersRequest = Request<
+  GetTopCommunityMembersPathParams,
+  ApiResponse<GetTopCommunityMembersResponse>,
+  never,
+  GetTopCommunityMembersQuery,
   Record<string, never>
 >;
 
@@ -2959,6 +3017,48 @@ export type GetNftMarketActivityRequest = Request<
   ApiResponse<GetNftMarketActivityResponse>,
   never,
   GetNftMarketActivityQuery,
+  Record<string, never>
+>;
+
+export type GetNftOwnersPathParams = Record<string, never>;
+
+export interface GetNftOwnersQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "contract"?: string;
+  "token_id"?: string;
+}
+
+export type GetNftOwnersResponse = ApiNftOwnerPage;
+
+export type GetNftOwnersRequest = Request<
+  GetNftOwnersPathParams,
+  ApiResponse<GetNftOwnersResponse>,
+  never,
+  GetNftOwnersQuery,
+  Record<string, never>
+>;
+
+export interface GetNftOwnersByConsolidationKeyPathParams {
+  "consolidation_key": string;
+}
+
+export interface GetNftOwnersByConsolidationKeyQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "contract"?: string;
+  "token_id"?: string;
+}
+
+export type GetNftOwnersByConsolidationKeyResponse = ApiNftOwnerPage;
+
+export type GetNftOwnersByConsolidationKeyRequest = Request<
+  GetNftOwnersByConsolidationKeyPathParams,
+  ApiResponse<GetNftOwnersByConsolidationKeyResponse>,
+  never,
+  GetNftOwnersByConsolidationKeyQuery,
   Record<string, never>
 >;
 
