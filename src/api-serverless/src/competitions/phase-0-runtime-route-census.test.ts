@@ -110,6 +110,9 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ],
   ['/api/owners-balances/wallet/:wallet', GENERATED_ROUTE_SOURCE],
   ['/api/owners-balances/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
+  ['/api/collected-stats/:identityKey', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members/top', GENERATED_ROUTE_SOURCE],
   ['/api/community-metrics', GENERATED_ROUTE_SOURCE],
   ['/api/community-metrics/mints', GENERATED_ROUTE_SOURCE],
   ['/api/community-metrics/series', GENERATED_ROUTE_SOURCE],
@@ -119,6 +122,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners/consolidation/:consolidation_key', GENERATED_ROUTE_SOURCE],
   [
     '/api/tdh-editions/consolidation/:consolidation_key',
     GENERATED_ROUTE_SOURCE
