@@ -42,7 +42,7 @@ describe('nft-owners handlers', () => {
     expect(result.next).toContain('page=2');
   });
 
-  it('passes the query values through as they came', async () => {
+  it('passes the filters and paging through, and the sort direction as a keyword', async () => {
     await handleGetNftOwners({
       query: {
         contract: '0xc',
@@ -58,7 +58,23 @@ describe('nft-owners handlers', () => {
       '7',
       '2',
       '5',
-      'asc'
+      'ASC'
+    );
+  });
+
+  it.each([
+    ['Desc', 'DESC'],
+    ['sideways', 'DESC']
+  ])('sorts %s as %s', async (sortDirection, keyword) => {
+    await handleGetNftOwners({
+      query: { sort_direction: sortDirection }
+    } as any);
+    expect(mockFetchAllNftOwners).toHaveBeenLastCalledWith(
+      undefined,
+      undefined,
+      1,
+      DEFAULT_PAGE_SIZE,
+      keyword
     );
   });
 
