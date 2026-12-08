@@ -1,6 +1,6 @@
 ---
 name: api-endpoint-monitoring
-description: Answer questions about the 6529 API's latency, traffic and alarms from its per-request records and the 6529/Api Latency metric in CloudWatch, read-only, for prod or staging. Use for API latency, slow or busy endpoints, requests per minute, p50/p95/p99 percentiles, status classes or errors per endpoint, API alarms and the endpoints behind them, "did this PR or deploy slow the API down", comparing two time windows, and finding requests by path or by X-Request-Id. Not for adding or changing alarms, dashboards or the request record (those are code changes through ops/monitoring and a PR), and not for frontend performance.
+description: Answer questions about the 6529 API's latency, traffic, callers and alarms from its per-request records and the 6529/Api Latency metric in CloudWatch, read-only, for prod or staging. Use for API latency, slow or busy endpoints, requests per minute, p50/p95/p99 percentiles, status classes or errors per endpoint, API alarms and the endpoints behind them, "did this PR or deploy slow the API down", comparing two time windows, finding requests by path or by X-Request-Id, and caller questions - who calls an endpoint (IP address, user agent, origin, referer, country), whether a caller is a bot, what one IP address calls. Not for adding or changing alarms, dashboards or the request record (those are code changes through ops/monitoring and a PR), not for finding the wallet or person behind a request, and not for frontend performance.
 ---
 
 # API endpoint monitoring data
@@ -8,8 +8,8 @@ description: Answer questions about the 6529 API's latency, traffic and alarms f
 The API writes one record per HTTP request. CloudWatch keeps it in two forms:
 
 - **Request records** in the log group `/aws/lambda/seizeAPI`, queried with
-  Logs Insights: every field, exact percentiles, billed per GB scanned, kept
-  for the log group's retention.
+  Logs Insights: every field, the caller's network data included, exact
+  percentiles, billed per GB scanned, kept for the log group's retention.
 - **The metric** `6529/Api` `Latency` (ms) with the dimensions `Environment`
   and `Route` only: cheap, kept 15 months, percentiles at any period; its
   sample count is the number of requests, at times slightly too high (see
@@ -33,6 +33,11 @@ retention, alarms. Exact commands for every step are in
   records), and any filter or minimum request count. Say what you compared.
 - Keep secrets, request ids and raw `Path` values (they can carry query
   strings) out of PRs, issues and public channels. Route labels are safe.
+- The caller fields (`Ip`, `UserAgent`, `Origin`, `Referer`, `Country`) are
+  personal data of 6529's users. Show them to the user who asked. Never put
+  real values in PRs, issues, commits, repository files or public channels
+  (examples use `192.0.2.10` and `2001:db8::10`), and do not send them to
+  outside services such as IP lookup sites unless the user asks.
 - Logs Insights is billed per GB scanned: keep prod log ranges tight (hours,
   not weeks) and use the metric for long ranges.
 
@@ -61,6 +66,7 @@ retention, alarms. Exact commands for every step are in
    | Any field (status, authenticated, path, timings, SQL)      | Records: `logs` (within log retention)     |
    | Exact request counts (window over five minutes old)        | Records: `logs` with `stats count(*)`      |
    | One request, or requests for a path                        | Records: `logs` with `RequestId` or `Path` |
+   | Who calls an endpoint; what one IP address calls           | Records: `callers`                         |
    | Alarms in a window and their routes                        | `alarms`                                   |
    | When a PR or commit reached an environment                 | `deployed`                                 |
    | Which code serves a route; which routes a PR touches       | `routes`                                   |
@@ -76,10 +82,10 @@ All with `node ops/skills/api-endpoint-monitoring/scripts/api-data.mjs`
 (`--help` lists options) plus `--env <env> --profile <profile>`; `deployed`
 needs only `--env` and `routes` neither. The helper runs commands without a
 shell and refuses option values that are not what they name (a profile name,
-PR number, commit, route label, statistic or path under `src/`). It waits for
-Logs Insights queries, prints tab-separated rows (`--json` for JSON) and
-writes notes such as the window, megabytes scanned and truncation warnings to
-stderr. Read those notes before you conclude.
+PR number, commit, route label, statistic, path under `src/` or IP address).
+It waits for Logs Insights queries, prints tab-separated rows (`--json` for
+JSON) and writes notes such as the window, megabytes scanned and truncation
+warnings to stderr. Read those notes before you conclude.
 
 | Block                                  | Command                                                                                                           |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -89,6 +95,8 @@ stderr. Read those notes before you conclude.
 | Slice by a record field                | `logs --since 3h --query '<query>'` with `stats ... by Route, StatusClass`                                        |
 | Slowest requests with timings          | `logs` with `filter ... and Level = "warn" \| sort Latency desc`                                                  |
 | A request by id, or requests by path   | `logs` with `RequestId = "<X-Request-Id>"` or `Path like "/api/..."`                                              |
+| Callers of an endpoint                 | `callers --since 3h --route "GET /api/waves/:id" --by ip\|user-agent\|origin\|referer\|country`                   |
+| What one IP address calls, and when    | `callers --since 24h --ip 192.0.2.10` (per route), then `--by time --period 300`                                  |
 | Alarm state changes and their routes   | `alarms --since 12h` (`--all` for every alarm in the account)                                                     |
 | When a PR was deployed                 | `deployed --env prod --pr <number>` (needs `gh`; no AWS profile)                                                  |
 | Route label to code                    | `routes --route "GET /api/waves/:id"`                                                                             |
@@ -158,14 +166,70 @@ what is meant. Read it as "busy and slow" and say so:
 5. Answer with the windows, the statistic, the minimum request count, the
    routes that changed (or "none beyond N%"), and what you did not check.
 
+### "Who calls this endpoint?"
+
+1. Take the route label (`routes`, or the dashboard's Endpoint list) and a
+   window after the caller fields began (data.md, "Where it is").
+2. `callers --since 3h --route "<label>"` lists source addresses, most
+   requests first, with each one's share, user agents, authenticated and
+   rate-limited requests, and first and last request. Then `--by user-agent`,
+   `--by origin` and `--by country` for the same window.
+3. Sort the callers into kinds of client. Browsers on 6529.io send a
+   browser user agent and `Origin` `https://6529.io`. Browsers on other sites
+   send their own `Origin`. Scripts and services send no `Origin` and a
+   library or bot user agent. Monitors call `GET /health`. 6529's own
+   server-side rendering comes from a few addresses with steady traffic.
+4. Answer with each kind's share of the route's requests, the window and the
+   number of addresses and user agents. In a PR or issue describe the
+   callers; do not paste their addresses or user agents.
+
+### "Is this caller a bot?"
+
+There is no bot flag; weigh the evidence and say how sure you are.
+
+1. `callers --since 24h --ip <address>` shows what it calls per route,
+   `--by user-agent` with the same `--ip` what it says it is, and
+   `--by time --period 300` when it calls.
+2. Signs of automation:
+   - a user agent that names a bot, library or tool (`curl`,
+     `python-requests`, `Go-http-client`), or none
+   - no `Origin` or `Referer` on routes the web app calls from a browser
+   - steady traffic around the clock, or many routes within seconds
+   - a high rate with 429s (`rate_limited`)
+   - several user agents from one address
+3. Signs against: a browser user agent with `Origin` `https://6529.io`,
+   authenticated requests, and traffic in bursts at human hours.
+4. A user agent proves nothing: a client can send any. An address can be a
+   network that many people share (NAT, VPN, a mobile carrier), so many
+   user agents from one address can also be many people. 6529's own
+   server-side rendering calls from 6529's servers and can look automated:
+   ask the user before calling it a bot.
+
+### "What does this IP do?"
+
+1. `callers --since 24h --ip <address>`: requests per route, with
+   authenticated and rate-limited requests and status classes. IPv6 matches
+   as given and in compressed lowercase form.
+2. `callers --since 24h --ip <address> --by time --period 900` for when, and
+   `--by user-agent` for what it says it is. Widen the window step by step:
+   prod scans grow with it.
+3. To see single requests, run `logs` with
+   `filter _type = "6529.api.request.v1" and Ip = "<address>"` and the fields
+   you need.
+4. Answer with the routes, volumes, times and user agents. The address
+   identifies a network path, not a person or a wallet.
+
 ## Limits
 
 Say "the data cannot answer this" instead of guessing when a question needs
 any of these:
 
-- **No user identifier.** The record has no wallet, profile or IP. Who made a
-  request cannot be known; `Authenticated` only says whether it carried a
-  valid access token.
+- **No account identifier.** The record has no wallet or profile, so who
+  made a request cannot be known. The caller fields say where it came from,
+  not who sent it: one address can be many people, one person many
+  addresses, and a client can send any user agent, origin or referer.
+  `Authenticated` only says whether the request carried a valid access
+  token.
 - **Some requests have no record:** invocations killed by the Lambda
   timeout, requests refused while the API is still initializing (or failed
   to), and throttled invocations, which never reach the API.
@@ -197,7 +261,9 @@ any of these:
   Never present staging numbers as prod behaviour.
 - **Records began with the request record deploy** to each environment (prod
   2026-12-08 08:56 UTC, staging 2026-12-07 13:38 UTC); there is nothing
-  before it, and `compare` stops on a window without requests.
+  before it, and `compare` stops on a window without requests. **Caller
+  fields began later**, with their own deploy (data.md, "Where it is"):
+  older records count as `(none)` in `callers`.
 
 ## Resources
 

@@ -20,7 +20,11 @@ import { fileURLToPath } from 'node:url';
 import { FALLBACK_LABELS, scanApiRoutes } from './api-routes.mjs';
 import {
   BUCKET_LABELS,
+  NO_VALUE,
+  callersQuery,
+  insightsBin,
   reachedRoutes,
+  recordIps,
   resolveModule,
   seriesWindow,
   validateOptions
@@ -142,10 +146,11 @@ const answers = {
     )
   }),
   'logs start-query': () => ({ queryId: 'fixture' }),
+  // The rows and statistics in FAKE_LOGS_RESULTS and FAKE_LOGS_STATISTICS.
   'logs get-query-results': () => ({
     status: 'Complete',
-    results: [],
-    statistics: {}
+    results: JSON.parse(process.env.FAKE_LOGS_RESULTS ?? '[]'),
+    statistics: JSON.parse(process.env.FAKE_LOGS_STATISTICS ?? '{}')
   })
 };
 process.stdout.write(JSON.stringify(answers[args.slice(0, 2).join(' ')]()));
@@ -497,6 +502,14 @@ test('the helper refuses values that could add an option or name a file', () => 
     ['file', '../src/a.ts'],
     ['file', 'src/../../a.ts'],
     ['route', '--debug'],
+    ['route', 'GET /api/a" | fields @message'],
+    ['route', "GET /api/a'"],
+    ['route', 'GET /api/a\\'],
+    ['ip', '300.1.1.1'],
+    ['ip', '192.0.2.10 --debug'],
+    ['ip', '-1'],
+    ['ip', 'fe80::1%en0'],
+    ['by', 'wallet'],
     ['stat', 'p99 --debug'],
     ['period', '-60'],
     ['top', '0'],
@@ -518,6 +531,8 @@ test('the helper refuses values that could add an option or name a file', () => 
       rev: 'origin/1a-staging',
       file: ['src/api-serverless/src/app.ts'],
       route: ['GET /api/waves/:id', '(unmatched)'],
+      ip: ['192.0.2.10', '2001:DB8::10', '::ffff:192.0.2.10'],
+      by: 'user-agent',
       stat: 'TM(10%:90%)',
       period: '300',
       top: '20',
@@ -528,4 +543,191 @@ test('the helper refuses values that could add an option or name a file', () => 
   const result = runHelper('deployed', '--env', 'prod', '--pr', '1 --web');
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Not a valid --pr/);
+});
+
+test('callers queries hold only checked values, and the addresses a record can hold', () => {
+  assert.deepEqual(recordIps('192.0.2.10'), ['192.0.2.10']);
+  assert.deepEqual(recordIps('2001:db8::10'), ['2001:db8::10']);
+  assert.deepEqual(recordIps('2001:DB8:0:0:0:0:0:10'), [
+    '2001:db8::10',
+    '2001:DB8:0:0:0:0:0:10'
+  ]);
+  assert.deepEqual(recordIps('::ffff:192.0.2.10'), [
+    '192.0.2.10',
+    '::ffff:192.0.2.10'
+  ]);
+  for (const text of ['300.1.1.1', 'fe80::1%en0', '192.0.2.10" or Ip != "'])
+    assert.throws(() => recordIps(text), /Not a valid --ip/, text);
+  assert.deepEqual(
+    [1, 60, 300, 1800, 7200, 86400].map(insightsBin),
+    ['1s', '60s', '5m', '30m', '2h', '24h']
+  );
+  for (const period of [45, 5400, 172800])
+    assert.throws(() => insightsBin(period), /must divide/, String(period));
+  const counts =
+    'sum(Authenticated = "true") as authenticated, sum(Status = 429) as rate_limited, sum(StatusClass = "4xx") as status_4xx, sum(StatusClass = "5xx") as status_5xx';
+  assert.deepEqual(
+    callersQuery({
+      routes: ['GET /api/waves/:id'],
+      by: 'user-agent',
+      top: 5,
+      period: 300
+    }),
+    {
+      query: [
+        'filter _type = "6529.api.request.v1" and Route = "GET /api/waves/:id"',
+        `fields coalesce(UserAgent, "${NO_VALUE}") as user_agent`,
+        `stats count(*) as requests, count_distinct(Ip) as ips, ${counts}, min(@timestamp) as first, max(@timestamp) as last by user_agent`,
+        'sort requests desc',
+        'limit 5'
+      ].join('\n| '),
+      key: 'user_agent',
+      columns: [
+        'user_agent',
+        'requests',
+        'per_min',
+        'share_pct',
+        'ips',
+        'authenticated',
+        'rate_limited',
+        'status_4xx',
+        'status_5xx',
+        'first',
+        'last'
+      ]
+    }
+  );
+  const byRoute = callersQuery({
+    ips: recordIps('2001:DB8::10'),
+    by: 'route',
+    top: 20,
+    period: 300
+  });
+  assert.equal(
+    byRoute.query.split('\n')[0],
+    'filter _type = "6529.api.request.v1" and Ip in ["2001:db8::10", "2001:DB8::10"]'
+  );
+  assert.doesNotMatch(byRoute.query, /count_distinct\((Ip|Route)\)/);
+  const byIp = callersQuery({ by: 'ip', top: 20, period: 300 });
+  assert.match(
+    byIp.query,
+    /latest\(UserAgent\) as last_user_agent, latest\(Country\) as country/
+  );
+  assert.deepEqual(
+    callersQuery({
+      routes: ['GET /api/a', '(rate limited)'],
+      by: 'time',
+      top: 20,
+      period: 300
+    }).query,
+    [
+      'filter _type = "6529.api.request.v1" and Route in ["GET /api/a", "(rate limited)"]',
+      `stats count(*) as requests, count_distinct(Ip) as ips, count_distinct(UserAgent) as user_agents, count_distinct(Route) as routes, ${counts} by bin(5m) as time`,
+      'sort time asc',
+      'limit 10000'
+    ].join('\n| ')
+  );
+});
+
+test('callers sends its query in a file and reads the counts back as numbers', (t) => {
+  const row = (key, requests) => [
+    { field: 'user_agent', value: key },
+    { field: 'requests', value: String(requests) },
+    { field: 'ips', value: '2' },
+    { field: 'authenticated', value: '1' },
+    { field: 'rate_limited', value: '0' },
+    { field: 'status_4xx', value: '1' },
+    { field: 'status_5xx', value: '0' },
+    { field: 'first', value: '2026-12-08 10:00:00.000' },
+    { field: 'last', value: '2026-12-08 10:30:00.250' },
+    { field: '@ptr', value: 'fixture' }
+  ];
+  const { bin, env } = fakeAws(t, {
+    FAKE_LOGS_RESULTS: JSON.stringify([
+      row('ExampleAgent/1.0', 6),
+      row(NO_VALUE, 4)
+    ]),
+    FAKE_LOGS_STATISTICS: JSON.stringify({
+      recordsMatched: 10.0,
+      bytesScanned: 1e6
+    })
+  });
+  const callers = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        helper,
+        'callers',
+        '--since',
+        '1h',
+        ...args,
+        '--env',
+        'staging',
+        '--profile',
+        'fixture',
+        '--json'
+      ],
+      { encoding: 'utf8', env }
+    );
+  const calls = () =>
+    existsSync(path.join(bin, 'calls.jsonl'))
+      ? readFileSync(path.join(bin, 'calls.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line))
+      : [];
+  // A value that is not an address is refused before any AWS call.
+  const refused = callers('--ip', '192.0.2.300');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /Not a valid --ip/);
+  assert.deepEqual(calls(), []);
+  const result = callers(
+    '--route',
+    'GET /api/waves/:id',
+    '--by',
+    'user-agent',
+    '--top',
+    '5'
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const [start] = calls().filter(({ args }) => args[1] === 'start-query');
+  assert.deepEqual(Object.values(start.files), [
+    callersQuery({
+      routes: ['GET /api/waves/:id'],
+      by: 'user-agent',
+      top: 5,
+      period: 300
+    }).query
+  ]);
+  assert.ok(!start.args.some((arg) => arg.includes('Route')));
+  assert.deepEqual(JSON.parse(result.stdout), [
+    {
+      user_agent: 'ExampleAgent/1.0',
+      requests: 6,
+      ips: 2,
+      authenticated: 1,
+      rate_limited: 0,
+      status_4xx: 1,
+      status_5xx: 0,
+      first: '2026-12-08T10:00:00Z',
+      last: '2026-12-08T10:30:00.250Z',
+      per_min: 0.1,
+      share_pct: 60
+    },
+    {
+      user_agent: NO_VALUE,
+      requests: 4,
+      ips: 2,
+      authenticated: 1,
+      rate_limited: 0,
+      status_4xx: 1,
+      status_5xx: 0,
+      first: '2026-12-08T10:00:00Z',
+      last: '2026-12-08T10:30:00.250Z',
+      per_min: 4 / 60,
+      share_pct: 40
+    }
+  ]);
+  assert.match(result.stderr, /# 2 rows; 10 matching requests/);
+  assert.match(result.stderr, /# \(none\): records without UserAgent/);
 });

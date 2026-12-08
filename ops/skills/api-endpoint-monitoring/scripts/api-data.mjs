@@ -4,9 +4,10 @@
 // It runs the AWS CLI, GitHub CLI and git with fixed argument lists and no
 // shell, so no value is word-split or globbed, and it refuses any operation
 // that is not in READ_ONLY. Option values must match VALUE_PATTERNS before
-// anything runs, so none can add an option or name a file. The AWS CLI reads
-// the free-text Logs Insights query, metric queries and alarm names from
-// temporary files. Node.js only; no dependencies.
+// anything runs, so none can add an option or name a file, and none that
+// `callers` puts in a Logs Insights query can end a quoted string there. The
+// AWS CLI reads the free-text Logs Insights query, metric queries and alarm
+// names from temporary files. Node.js only; no dependencies.
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -18,6 +19,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { createRequire } from 'node:module';
+import { isIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,7 +69,9 @@ const READ_ONLY = new Set([
   'tar -x -C'
 ]);
 // Every option value that reaches a command, an AWS request or a file path
-// matches one of these, so none starts with "-" or leaves src/.
+// matches one of these, so none starts with "-" or leaves src/. Route labels
+// and addresses hold no quote or backslash, so a Logs Insights query can
+// carry them in a quoted string.
 const VALUE_PATTERNS = Object.freeze({
   env: /^(?:prod|staging)$/,
   profile: /^[A-Za-z0-9][\w.@+-]{0,127}$/,
@@ -76,7 +80,11 @@ const VALUE_PATTERNS = Object.freeze({
   rev: /^(?!.*\.\.)[A-Za-z0-9][\w./@{}^~-]{0,199}$/,
   file: /^(?!.*\.\.)src\/[\w./@-]+\.tsx?$/,
   route:
-    /^(?:[A-Z]+ \/\S*|OPTIONS \(preflight\)|\(rate limited\)|\(unmatched\))$/,
+    /^(?:[A-Z]+ \/[^\s"'`\\]*|OPTIONS \(preflight\)|\(rate limited\)|\(unmatched\))$/,
+  // An IPv4 or IPv6 address without a zone; recordIp also checks it with
+  // net.isIP.
+  ip: /^[\dA-Fa-f:.]{2,45}$/,
+  by: /^(?:ip|user-agent|origin|referer|country|route|time)$/,
   // A name (Average, p99, p99.9, tm90) or a range (TM(10%:90%), PR(:500)).
   stat: /^(?:[A-Za-z]{1,11}(?:\d{1,3}(?:\.\d{1,6})?)?|[A-Z]{2}\([\d.%:]*\))$/,
   period: /^[1-9]\d{0,6}$/,
@@ -97,6 +105,13 @@ Times: ISO 8601 with a zone (2026-12-07T10:00:00Z), "now", or an age such as
   check                         Show the account and confirm the environment.
   logs <window> --query '<query>'
                                 Run a Logs Insights query on ${LOG_GROUP}.
+  callers <window> [--route <label>]... [--ip <address>] [--top 20]
+          [--by ip|user-agent|origin|referer|country|route|time] [--period 300]
+                                Requests per caller from the request records,
+                                by source address (the default, or route with
+                                --ip), another caller field, route, or time in
+                                --period second bins. Distinct counts are
+                                approximate when large.
   rank <window> [--stat p99] [--min-requests 1] [--sort stat|requests|product]
        [--top 50] [--route <label>]...
                                 Requests, requests per minute and one statistic
@@ -118,7 +133,8 @@ Times: ISO 8601 with a zone (2026-12-07T10:00:00Z), "now", or an age such as
                                 routes whose code loads a changed file.
 Add --json for JSON instead of tab-separated rows. Values must be what they
 name (a profile name, a PR number, a commit hash, a route label, a CloudWatch
-statistic, a path under src/); anything else is refused before it runs.`;
+statistic, a path under src/, an IP address); anything else is refused before
+it runs.`;
 
 class UsageError extends Error {}
 
@@ -138,11 +154,17 @@ function note(message) {
   process.stderr.write(`# ${message}\n`);
 }
 
-/** Refuses any option value that does not match its VALUE_PATTERNS entry. */
+// Checks for values whose characters alone do not make them valid.
+const VALUE_CHECKS = Object.freeze({ ip: (value) => isIP(value) !== 0 });
+
+/**
+ * Refuses any option value that does not match its VALUE_PATTERNS entry or
+ * fails its VALUE_CHECKS entry.
+ */
 export function validateOptions(options) {
   for (const [name, pattern] of Object.entries(VALUE_PATTERNS))
     for (const value of [options[name] ?? []].flat())
-      if (!pattern.test(value))
+      if (!pattern.test(value) || VALUE_CHECKS[name]?.(value) === false)
         throw new UsageError(`Not a valid --${name}: ${JSON.stringify(value)}`);
 }
 
@@ -432,6 +454,219 @@ async function logsCommand(context, options, now) {
       `Logs Insights returns at most ${ROWS_CAP} rows, so rows are missing: narrow the query or split the window`
     );
   const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  print(rows, columns, options.json);
+}
+
+// --------------------------------------------------------------- callers
+
+// What `callers --by` groups the request records by: a caller field of the
+// record (references/data.md) or the route, and the column it becomes.
+// --by time groups by --period instead.
+const CALLER_GROUPS = Object.freeze({
+  ip: { field: 'Ip', column: 'ip' },
+  'user-agent': { field: 'UserAgent', column: 'user_agent' },
+  origin: { field: 'Origin', column: 'origin' },
+  referer: { field: 'Referer', column: 'referer' },
+  country: { field: 'Country', column: 'country' },
+  route: { field: 'Route', column: 'route' }
+});
+// The group of the records that have no value for the field.
+export const NO_VALUE = '(none)';
+const CALLER_TIMES = new Set(['time', 'first', 'last']);
+const CALLER_NUMBERS = new Set([
+  'requests',
+  'ips',
+  'user_agents',
+  'routes',
+  'authenticated',
+  'rate_limited',
+  'status_4xx',
+  'status_5xx'
+]);
+
+/**
+ * The values of --ip that a record can hold for that address: the address
+ * as given and its canonical form, which is IPv4, IPv4-mapped IPv6 unwrapped
+ * to IPv4 (as normalizeIp in the API's policies.ts does), or compressed
+ * lowercase IPv6.
+ */
+export function recordIps(text) {
+  const mapped = /^::ffff:([\d.]+)$/i.exec(text);
+  const version = VALUE_PATTERNS.ip.test(text) ? isIP(text) : 0;
+  if (!version) throw new UsageError(`Not a valid --ip: ${JSON.stringify(text)}`);
+  let canonical = text;
+  if (mapped && isIP(mapped[1]) === 4) canonical = mapped[1];
+  else if (version === 6)
+    canonical = new URL(`http://[${text}]/`).hostname.slice(1, -1);
+  return [...new Set([canonical, text])];
+}
+
+function oneOf(field, values) {
+  if (values.length === 0) return [];
+  const quoted = values.map((value) => `"${value}"`);
+  return values.length === 1
+    ? [`${field} = ${quoted[0]}`]
+    : [`${field} in [${quoted.join(', ')}]`];
+}
+
+/**
+ * The Logs Insights query of `callers` and the columns it prints. Route
+ * labels and addresses passed VALUE_PATTERNS, so none ends a quoted string.
+ */
+export function callersQuery({ routes = [], ips = [], by, top, period }) {
+  const group = CALLER_GROUPS[by];
+  const key = group?.column ?? 'time';
+  const filters = [
+    '_type = "6529.api.request.v1"',
+    ...oneOf('Route', routes),
+    ...oneOf('Ip', ips)
+  ];
+  const counts = [
+    ['count(*)', 'requests'],
+    ...(by === 'ip' || ips.length ? [] : [['count_distinct(Ip)', 'ips']]),
+    ...(by === 'user-agent'
+      ? []
+      : [['count_distinct(UserAgent)', 'user_agents']]),
+    ...(by === 'route' || routes.length === 1
+      ? []
+      : [['count_distinct(Route)', 'routes']]),
+    ...(by === 'ip'
+      ? [
+          ['latest(UserAgent)', 'last_user_agent'],
+          ['latest(Country)', 'country']
+        ]
+      : []),
+    ['sum(Authenticated = "true")', 'authenticated'],
+    ['sum(Status = 429)', 'rate_limited'],
+    ['sum(StatusClass = "4xx")', 'status_4xx'],
+    ['sum(StatusClass = "5xx")', 'status_5xx'],
+    ...(group
+      ? [
+          ['min(@timestamp)', 'first'],
+          ['max(@timestamp)', 'last']
+        ]
+      : [])
+  ];
+  const stats = counts
+    .map(([expression, name]) => `${expression} as ${name}`)
+    .join(', ');
+  const lines = group
+    ? [
+        `fields coalesce(${group.field}, "${NO_VALUE}") as ${key}`,
+        `stats ${stats} by ${key}`,
+        'sort requests desc',
+        `limit ${top}`
+      ]
+    : [
+        `stats ${stats} by bin(${insightsBin(period)}) as time`,
+        'sort time asc',
+        `limit ${ROWS_CAP}`
+      ];
+  return {
+    query: [`filter ${filters.join(' and ')}`, ...lines].join('\n| '),
+    key,
+    columns: [
+      key,
+      'requests',
+      'per_min',
+      ...(group ? ['share_pct'] : []),
+      ...counts.slice(1).map(([, name]) => name)
+    ]
+  };
+}
+
+/**
+ * The Logs Insights bin of --period seconds. Logs Insights takes at most 60 s,
+ * 60 m or 24 h, so the period must divide a minute, an hour or a day; its
+ * bins then start on whole periods of the UTC clock.
+ */
+export function insightsBin(period) {
+  for (const [unit, seconds, most] of [
+    ['s', 1, 60],
+    ['m', 60, 60],
+    ['h', 3600, 24]
+  ]) {
+    const count = period / seconds;
+    if (Number.isInteger(count) && count <= most && most % count === 0)
+      return `${count}${unit}`;
+  }
+  throw new UsageError(
+    'With --by time, --period must divide a minute, an hour or a day, such as 60, 300, 3600 or 86400'
+  );
+}
+
+/** Logs Insights writes times as "2026-12-08 10:00:00.000", in UTC. */
+function insightsTime(value) {
+  return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?$/.test(value)
+    ? iso(Date.parse(`${value.replace(' ', 'T')}Z`))
+    : value;
+}
+
+/** For --by time, a window of whole --period bins, so no bin is partial. */
+function binnedWindow({ start, end }, period) {
+  const step = period * 1000;
+  const window = {
+    start: Math.ceil(start / step) * step,
+    end: Math.floor(end / step) * step
+  };
+  if (window.end <= window.start)
+    throw new UsageError(`The window is shorter than one ${period} s bin`);
+  if ((window.end - window.start) / step > ROWS_CAP)
+    throw new UsageError(
+      `More than ${ROWS_CAP} bins of ${period} s: give a larger --period`
+    );
+  return window;
+}
+
+async function callersCommand(context, options, now) {
+  const by = options.by ?? (options.ip ? 'route' : 'ip');
+  const period = Number(options.period ?? 300);
+  const top = Number(options.top ?? 20);
+  if (top > ROWS_CAP)
+    throw new UsageError(
+      `--top can be at most ${ROWS_CAP}, the most rows Logs Insights returns`
+    );
+  const ips = options.ip === undefined ? [] : recordIps(options.ip);
+  const routes = options.route ?? [];
+  const requested = windowOf(options, now);
+  const window =
+    by === 'time' ? binnedWindow(requested, period) : requested;
+  const { query, key, columns } = callersQuery({
+    routes,
+    ips,
+    by,
+    top,
+    period
+  });
+  note(
+    `window ${iso(window.start)} to ${iso(window.end)}; requests by ${by === 'time' ? `${period} s bins` : key}`
+  );
+  const result = await logs(context, window, query);
+  const total = Number(result.statistics?.recordsMatched ?? 0);
+  const minutes =
+    by === 'time' ? period / 60 : (window.end - window.start) / 60e3;
+  const rows = result.results.map((fields) => {
+    const row = {};
+    for (const { field, value } of fields) {
+      if (field === '@ptr') continue;
+      if (CALLER_TIMES.has(field)) row[field] = insightsTime(value);
+      else if (CALLER_NUMBERS.has(field)) row[field] = Number(value);
+      else row[field] = value;
+    }
+    row.per_min = row.requests / minutes;
+    if (by !== 'time')
+      row.share_pct = total > 0 ? (100 * row.requests) / total : undefined;
+    return row;
+  });
+  note(
+    `${rows.length} rows; ${total} matching requests; scanned ${((result.statistics?.bytesScanned ?? 0) / 1e6).toFixed(1)} MB`
+  );
+  if (by !== 'time' && rows.length >= top)
+    note(`The ${top} groups with the most requests; --top shows more`);
+  if (rows.some((row) => row[key] === NO_VALUE))
+    note(
+      `${NO_VALUE}: records without ${CALLER_GROUPS[by].field}, because the request had none or the record is older than the caller fields (references/data.md)`
+    );
   print(rows, columns, options.json);
 }
 
@@ -1230,6 +1465,8 @@ const OPTIONS = {
   stat: { type: 'string' },
   period: { type: 'string' },
   route: { type: 'string', multiple: true },
+  ip: { type: 'string' },
+  by: { type: 'string' },
   before: { type: 'string' },
   after: { type: 'string' },
   'min-requests': { type: 'string' },
@@ -1259,6 +1496,7 @@ const AWS_COMMANDS = {
       options.json
     ),
   logs: logsCommand,
+  callers: callersCommand,
   rank: rankCommand,
   series: seriesCommand,
   compare: compareCommand,

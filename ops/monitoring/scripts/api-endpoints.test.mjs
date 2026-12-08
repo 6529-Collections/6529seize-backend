@@ -437,6 +437,65 @@ test('the requests ranking orders routes by their requests in the range', () => 
   );
 });
 
+test('caller fields are counted in log widgets and saved queries, never in a metric', () => {
+  const body = dashboardBody({
+    apiFunction: 'seizeAPI',
+    logGroup: '/aws/lambda/seizeAPI'
+  });
+  const callerField = /\b(?:Ip|UserAgent|Origin|Referer|Country)\b/;
+  // A caller field as a metric dimension would make one series per caller.
+  for (const widget of body.widgets.filter(({ type }) => type === 'metric'))
+    assert.doesNotMatch(JSON.stringify(widget), callerField);
+  const callers = body.widgets.filter(
+    ({ type, properties }) =>
+      type === 'log' && callerField.test(properties.query)
+  );
+  assert.deepEqual(
+    callers.map(({ properties }) => properties.title),
+    [
+      `${PLACEHOLDERS.endpoint}: top user agents`,
+      `${PLACEHOLDERS.endpoint}: top source addresses (Ip)`
+    ]
+  );
+  for (const [widget, key, field] of [
+    [callers[0], 'user_agent', 'UserAgent'],
+    [callers[1], 'ip', 'Ip']
+  ]) {
+    const lines = widget.properties.query.split('\n| ');
+    assert.equal(
+      lines[0],
+      `SOURCE '/aws/lambda/seizeAPI' | filter _type = "6529.api.request.v1" and Route = "${PLACEHOLDERS.endpoint}"`
+    );
+    assert.equal(lines[1], `fields coalesce(${field}, "(none)") as ${key}`);
+    assert.match(lines[2], new RegExp(`^stats count\\(\\*\\) as requests, .* by ${key}$`));
+    assert.deepEqual(lines.slice(3), [
+      'sort requests desc',
+      `limit ${PLACEHOLDERS.top}`
+    ]);
+  }
+  const queries = new Map(
+    SAVED_QUERIES.map(([suffix, , lines]) => [suffix, lines.join('\n')])
+  );
+  for (const suffix of ['CallersByUserAgent', 'CallersByIp', 'IpOverTime'])
+    assert.ok(queries.has(suffix), suffix);
+  assert.match(
+    queries.get('RequestsByPath'),
+    /\| fields .*\bIp, Country, UserAgent, Origin, Referer, RequestId$/m
+  );
+  assert.match(queries.get('CallersByUserAgent'), /\bby user_agent$/m);
+  assert.match(queries.get('CallersByIp'), /\bby ip$/m);
+  assert.match(queries.get('IpOverTime'), /^filter .* and Ip = "192\.0\.2\.10"$/m);
+  assert.match(queries.get('IpOverTime'), /\bby bin\(15m\) as time, Route$/m);
+  // Examples use documentation addresses (RFC 5737), never a real one.
+  const text = JSON.stringify([body, SAVED_QUERIES]);
+  for (const address of text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [])
+    assert.match(
+      address,
+      /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$/,
+      address
+    );
+});
+
 test('the dashboard and saved queries default to an endpoint the API has today', () => {
   assert.ok(scanApiRoutes().labels.includes(DEFAULT_ENDPOINT));
   const examples = SAVED_QUERIES.flatMap(

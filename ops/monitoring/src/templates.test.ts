@@ -769,7 +769,7 @@ test('each source stack gets the API endpoint dashboard and saved queries, and n
     const queries = Object.keys(Resources).filter(
       (id) => Resources[id].Type === 'AWS::Logs::QueryDefinition'
     );
-    assert.equal(queries.length, 6);
+    assert.equal(queries.length, 9);
     for (const id of queries) {
       assert.match(id, /^ApiEndpointsQuery/);
       assert.deepEqual(Resources[id].Properties.LogGroupNames, [
