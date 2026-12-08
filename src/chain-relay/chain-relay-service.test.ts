@@ -2811,6 +2811,13 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     const unreadable = await retriedAsStored(() => ({
       result_json: '{"outcome":'
     }));
+    expect(unreadable.gateway.getTx).not.toHaveBeenCalled();
+    expect(unreadable.retried.status).toBe('PENDING');
+    expect(unreadable.retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(unreadable.gateway.getIdentityControl).toHaveBeenCalledTimes(1);
+    expect(unreadable.gateway.submit).toHaveBeenCalledTimes(1);
     const noHeight = await retriedAsStored((txId) => ({
       status: 'FAILED',
       result_json: JSON.stringify({
@@ -2824,15 +2831,13 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
         }
       })
     }));
-    for (const it of [unreadable, noHeight]) {
-      expect(it.gateway.getTx).not.toHaveBeenCalled();
-      expect(it.retried.status).toBe('PENDING');
-      expect(it.retried.last_error).toContain(
-        'changes that are waiting or just sent'
-      );
-      expect(it.gateway.getIdentityControl).toHaveBeenCalledTimes(1);
-      expect(it.gateway.submit).toHaveBeenCalledTimes(1);
-    }
+    expect(noHeight.gateway.getTx).not.toHaveBeenCalled();
+    expect(noHeight.retried.status).toBe('PENDING');
+    expect(noHeight.retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(noHeight.gateway.getIdentityControl).toHaveBeenCalledTimes(1);
+    expect(noHeight.gateway.submit).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the join pending when the second read of the head is older than the first, which showed a change the second misses', async () => {
@@ -2860,6 +2865,62 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(gateway.submit).toHaveBeenCalledTimes(1);
     // The first read, the outcome the final join records, the second read.
     expect(gateway.getIdentityControl).toHaveBeenCalledTimes(3);
+  });
+
+  it('counts on the second read of the head no sent join the first read already showed settled', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    // Another join the anchor sent earlier failed in its block at height
+    // 12, recorded so before this retry: it left no change.
+    const earlier = '0x' + 'ee'.repeat(32);
+    const otherJoiner = addr(new Wallet('0x' + '2a'.repeat(32)));
+    const sent = db.ops.get(first.txId)!;
+    db.ops.set(earlier, {
+      ...sent,
+      tx_id: earlier,
+      status: 'FAILED',
+      result_json: JSON.stringify({
+        txId: earlier,
+        outcome: 'refused',
+        code: 'CHANGE_LIMIT',
+        tx: {
+          txId: earlier,
+          status: 'failed',
+          height: 12,
+          result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+        }
+      }),
+      signers: sent.signers.map((it) =>
+        it.signer === addr(ANCHOR) ? it : { ...it, signer: otherJoiner }
+      )
+    });
+    tick(10_000);
+    // The open sent join, asked of the chain, failed in its block at 25.
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return {
+        txId,
+        status: 'failed',
+        height: 25,
+        result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+      };
+    });
+    gateway.getTx.mockClear();
+    // Every read shows the change the anchor started before, and no change
+    // of either failed join. The first read reaches the earlier join's
+    // block (12) but not the other's (25); the second reaches both.
+    gateway.getIdentityControl.mockClear();
+    gateway.getIdentityControl
+      .mockResolvedValueOnce(readAt(20))
+      .mockResolvedValue(readAt(25));
+    const retried = await service.retry(TX, ANCHOR.address);
+    // Only the open one was asked about, and only it held the join.
+    expect(gateway.getTx.mock.calls.map(([txId]) => txId)).toEqual([
+      first.txId
+    ]);
+    expect(db.ops.get(first.txId)!.status).toBe('FAILED');
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(2);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
   });
 
   it("checks again after asking about a sent join with one more read of the control, and the signers' own rules as first read", async () => {
