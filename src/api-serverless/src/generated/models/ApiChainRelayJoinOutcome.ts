@@ -23,11 +23,11 @@ export class ApiChainRelayJoinOutcome {
     /**
     * The pending change\'s id, which a cancel names (waiting only)
     */
-    'changeId'?: string;
+    'change_id'?: string;
     /**
     * When the pending change comes due, in Unix milliseconds (waiting only). It applies then only if it is still valid.
     */
-    'dueMs'?: number;
+    'due_ms'?: number;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -41,13 +41,13 @@ export class ApiChainRelayJoinOutcome {
             "format": ""
         },
         {
-            "name": "changeId",
+            "name": "change_id",
             "baseName": "changeId",
             "type": "string",
             "format": ""
         },
         {
-            "name": "dueMs",
+            "name": "due_ms",
             "baseName": "dueMs",
             "type": "number",
             "format": "int64"
