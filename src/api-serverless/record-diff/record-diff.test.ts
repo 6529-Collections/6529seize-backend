@@ -92,8 +92,12 @@ describe('record-diff', () => {
         ...response().headers,
         date: 'Wed, 09 Dec 2026 10:00:00 GMT',
         etag: 'W/"2"',
+        'x-amz-apigw-id': 'another-gateway-id',
+        'x-amzn-remapped-content-length': '99',
         'x-amzn-requestid': 'another-request',
-        'x-ratelimit-remaining': '41'
+        'x-amzn-trace-id': 'Root=another-trace',
+        'x-ratelimit-remaining': '41',
+        'x-ratelimit-reset': '1796736038'
       }
     });
     const result = run(['diff', recording([response()]), recording([head])]);
@@ -431,6 +435,44 @@ describe('record-diff', () => {
       expect(seen.map((req) => req.url)).toEqual(['/api/items/1']);
       expect(seen[0].headers['x-6529-auth']).toBe('test-access-code');
       expect(readFileSync(file, 'utf8')).not.toContain('test-access-code');
+    });
+
+    it('refuses to send the access code to a non-local http URL', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'one', path: '/api/items/1' }]
+      });
+      const result = await runAsync(
+        ['record', '--requests', set, '--base-url', 'http://example.invalid'],
+        { RECORD_DIFF_ACCESS_CODE: 'test-access-code' }
+      );
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(
+        'RECORD_DIFF_ACCESS_CODE only goes to a local API or over https'
+      );
+    });
+
+    it.each([
+      [
+        ['--fresh', '--fresh-wait', '65', '--fresh-timeout', '30'],
+        '--fresh-wait must not be longer than --fresh-timeout'
+      ],
+      [['--fresh', '--fresh-wait', 'abc'], '--fresh-wait must be a positive'],
+      [['--fresh-timeout', '30'], '--fresh-timeout needs --fresh']
+    ])('checks %j before recording anything', async (freshArgs, message) => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'one', path: '/api/items/1' }]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        ...freshArgs
+      ]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(message);
+      expect(seen).toEqual([]);
     });
 
     it('with --fresh, asks a cached response again until the API answers itself', async () => {

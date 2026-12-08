@@ -65,7 +65,7 @@ const USAGE = `Usage: node record-diff.mjs <command> [options]
       --replay asks the exact paths of an earlier recording. Authenticated
       requests only go to a local --base-url; --skip-auth leaves them out.
       ${ACCESS_CODE_ENV}, when set, is sent as x-6529-auth (the staging
-      access code).
+      access code), only to a local --base-url or over https.
       --fresh asks again, every --fresh-wait seconds (65), any request the
       request cache answered (X-Cache: HIT) until the API answers it itself;
       one still cached after --fresh-timeout seconds (1000) is not run.
@@ -124,6 +124,26 @@ function seconds(options, key, fallback) {
     throw new UsageError(`--${key} must be a positive number of seconds`);
   }
   return value;
+}
+
+/** Reads the --fresh settings before anything is recorded; null without --fresh. */
+function freshOptions(options) {
+  if (!options.fresh) {
+    for (const key of ['fresh-wait', 'fresh-timeout']) {
+      if (options[key] !== undefined) {
+        throw new UsageError(`--${key} needs --fresh`);
+      }
+    }
+    return null;
+  }
+  const waitSeconds = seconds(options, 'fresh-wait', '65');
+  const timeoutSeconds = seconds(options, 'fresh-timeout', '1000');
+  if (waitSeconds > timeoutSeconds) {
+    throw new UsageError(
+      '--fresh-wait must not be longer than --fresh-timeout'
+    );
+  }
+  return { waitSeconds, timeoutSeconds };
 }
 
 function list(value) {
@@ -632,7 +652,7 @@ function docker(args) {
 }
 
 /** Starts a Redis container on a free loopback port; nothing is saved to disk. */
-async function startRedis() {
+function runRedis() {
   const run = docker([
     'run',
     '--rm',
@@ -647,21 +667,18 @@ async function startRedis() {
     'no'
   ]);
   if (!run.ok) throw new Error(`could not start Redis: ${run.err}`);
-  const redis = { id: run.out, port: null };
-  try {
-    const port = docker(['port', redis.id, '6379/tcp']);
-    redis.port = Number(port.out.split('\n')[0].split(':').pop());
-    for (let i = 0; i < 30; i++) {
-      if (docker(['exec', redis.id, 'redis-cli', 'ping']).out === 'PONG') {
-        return redis;
-      }
-      await sleep(500);
-    }
-    throw new Error('Redis did not answer');
-  } catch (error) {
-    stopRedis(redis);
-    throw error;
+  return { id: run.out, port: null };
+}
+
+/** Reads the container's port and waits until Redis answers. */
+async function waitForRedis(redis) {
+  const port = docker(['port', redis.id, '6379/tcp']);
+  redis.port = Number(port.out.split('\n')[0].split(':').pop());
+  for (let i = 0; i < 30; i++) {
+    if (docker(['exec', redis.id, 'redis-cli', 'ping']).out === 'PONG') return;
+    await sleep(500);
   }
+  throw new Error('Redis did not answer');
 }
 
 function flushRedis(redis) {
@@ -777,12 +794,9 @@ async function recordBuild(
   const logFile = path.join(outDir, `${label}.log`);
   const log = fs.openSync(logFile, 'w');
   let child;
-  const interrupt = () => {
-    if (child) killGroup(child, 'SIGKILL');
-    process.exit(130);
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
+  // compareCommand turns Ctrl-C into an exit; the API must not outlive it.
+  const killApi = () => child && killGroup(child, 'SIGKILL');
+  process.once('exit', killApi);
   try {
     buildApi(label, root, apiDir, log);
     if (redis) flushRedis(redis);
@@ -799,8 +813,7 @@ async function recordBuild(
     return await recordSet(set, { baseUrl: LOCAL_API_URL, token, replay });
   } finally {
     if (child) await stopApi(child);
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', interrupt);
+    process.off('exit', killApi);
     fs.closeSync(log);
   }
 }
@@ -810,6 +823,14 @@ async function recordBuild(
 function isLocalUrl(url) {
   try {
     return LOCAL_HOSTS.has(new URL(url).hostname.replace(/^\[(.*)\]$/, '$1'));
+  } catch {
+    return false;
+  }
+}
+
+function isHttpsUrl(url) {
+  try {
+    return new URL(url).protocol === 'https:';
   } catch {
     return false;
   }
@@ -853,10 +874,19 @@ async function compareCommand(options) {
   const outDir =
     options.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'record-diff-'));
   fs.mkdirSync(outDir, { recursive: true });
-  const redis = useRedis === 'on' ? await startRedis() : null;
+  // Ctrl-C becomes an exit, so the exit hooks remove the Redis container and
+  // stop a running API at any point of the run.
+  const interrupt = () => process.exit(130);
+  let redis = null;
   const removeRedis = () => redis && stopRedis(redis);
   process.once('exit', removeRedis);
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
   try {
+    if (useRedis === 'on') {
+      redis = runRedis();
+      await waitForRedis(redis);
+    }
     return await compareBuilds(set, baseDir, headDir, {
       env: buildApiEnv(fileEnv, redis),
       outDir,
@@ -867,6 +897,8 @@ async function compareCommand(options) {
   } finally {
     removeRedis();
     process.off('exit', removeRedis);
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
   }
 }
 
@@ -907,19 +939,18 @@ async function recordCommand(options) {
         loadEnvFiles(list(options['env-file'])).JWT_SECRET
       )
     : null;
+  const accessCode = process.env[ACCESS_CODE_ENV] || null;
+  if (accessCode && !isLocalUrl(baseUrl) && !isHttpsUrl(baseUrl)) {
+    throw new UsageError(
+      `${ACCESS_CODE_ENV} only goes to a local API or over https; ${baseUrl} is neither`
+    );
+  }
+  const fresh = freshOptions(options);
   const replay = options.replay ? readJson(single(options, 'replay')) : null;
-  const ask = {
-    baseUrl,
-    token,
-    accessCode: process.env[ACCESS_CODE_ENV] || null
-  };
+  const ask = { baseUrl, token, accessCode };
   const recording = await recordSet(set, { ...ask, replay });
-  if (options.fresh) {
-    await askCachedAgain(set, recording, {
-      ...ask,
-      waitSeconds: seconds(options, 'fresh-wait', '65'),
-      timeoutSeconds: seconds(options, 'fresh-timeout', '1000')
-    });
+  if (fresh) {
+    await askCachedAgain(set, recording, { ...ask, ...fresh });
   } else {
     const cached = recording.responses.filter(isCached).length;
     if (cached) {

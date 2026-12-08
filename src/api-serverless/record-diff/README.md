@@ -18,10 +18,13 @@ a request set against two local API builds, `base` (usually `main`) and
   `--redis off` runs both builds without Redis instead. Rate limiting is off
   either way, so a burst limit can't make a run depend on timing.
 - **Only GET**: request sets can't contain anything else.
-- Headers that change on every response or follow from the body (`Date`,
-  `ETag`, `Content-Length`, `X-Request-Id`, connection headers, and on a
-  deployed API the API Gateway ids and the rate limiter's remaining count and
-  reset time) are not compared. Everything else is, including `Content-Type`, `Cache-Control`,
+- Headers that change on every response or follow from the body are not
+  compared: `Date`, `ETag`, `Content-Length`, `X-Request-Id`, connection
+  headers, and on a deployed API `X-Amz-Apigw-Id`, `X-Amzn-RequestId`,
+  `X-Amzn-Trace-Id`, `X-Amzn-Remapped-Content-Length`,
+  `X-RateLimit-Remaining` and `X-RateLimit-Reset` (`VOLATILE_HEADERS` in
+  `record-diff.mjs`). So a change to a route's rate limits doesn't show here.
+  Everything else is compared, including `Content-Type`, `Cache-Control`,
   `Retry-After`, `Vary` and `X-Cache`. Both builds get the same requests in
   the same order against an empty cache, so `X-Cache` only differs when a
   route's caching changed.
@@ -83,15 +86,17 @@ node src/api-serverless/record-diff/record-diff.mjs diff before.json after.json 
   --requests src/api-serverless/record-diff/requests/owners-balances.json
 ```
 
-- `RECORD_DIFF_ACCESS_CODE` is sent as `x-6529-auth`, the staging gate. It is
-  never written to a recording. Requests marked `"auth": true` only run
+- `RECORD_DIFF_ACCESS_CODE` is sent as `x-6529-auth`, the staging gate, and
+  only to a local API or over `https`. It is never written to a recording.
+  Requests marked `"auth": true` only run
   against a local API; `--skip-auth` (on both recordings) leaves them out.
 - `--fresh` matters after a deploy. Request cache keys don't change with a
   deploy, so for up to a route's cache time (one minute by default, 15 for
   some) the cache can still hold what the old code returned. With `--fresh`,
   any response marked `X-Cache: HIT` is asked again every `--fresh-wait`
   seconds (65) until the API answers it itself. One still cached after
-  `--fresh-timeout` seconds (1000) counts as not run.
+  `--fresh-timeout` seconds (1000) counts as not run. Both values are
+  checked before the first request.
 - Real data moves between the two recordings. A difference in a value that
   changes on its own (a count, a timestamp) is not a regression; add it to
   the set's `ignore` only when it really changes between runs.
