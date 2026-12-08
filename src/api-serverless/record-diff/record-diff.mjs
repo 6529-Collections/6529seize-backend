@@ -864,12 +864,13 @@ async function compareCommand(options) {
     throw new UsageError('--redis must be on or off');
   }
   const fileEnv = loadEnvFiles(envFiles);
-  // Checks the database settings before starting anything.
-  buildApiEnv(fileEnv, null);
+  // Checks the database settings before starting anything; the token is
+  // signed with the same merged environment the API gets.
+  const apiEnv = buildApiEnv(fileEnv, null);
   const timeout = seconds(options, 'start-timeout', '300');
   const wallet = options['auth-wallet'];
   const token = wallet
-    ? localAccessToken(single(options, 'auth-wallet'), fileEnv.JWT_SECRET)
+    ? localAccessToken(single(options, 'auth-wallet'), apiEnv.JWT_SECRET)
     : null;
   const outDir =
     options.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'record-diff-'));
