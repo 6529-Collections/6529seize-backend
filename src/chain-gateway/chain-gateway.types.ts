@@ -304,6 +304,11 @@ export interface ChainIdentityControl {
   /** Its pending changes, oldest first. */
   readonly pending: ChainControlChange[];
   readonly lapsed: ChainLapsedControlChange[];
+  /**
+   * The chain height the answer was read at: its read stamp's `height`,
+   * which getIdentityControl adds. Not a field of the node's data.
+   */
+  readonly readHeight?: number;
 }
 
 /**

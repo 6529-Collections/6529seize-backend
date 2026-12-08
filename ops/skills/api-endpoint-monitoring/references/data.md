@@ -14,9 +14,12 @@ disagree.
 | `staging`   | `eu-west-1` | `/aws/lambda/seizeAPI` | `6529/Api` `Latency`, `Environment` = `staging` | stack `seize-monitoring-staging-source` |
 
 Each environment is its own AWS account. The marker stack is how
-`api-data.mjs check` tells which account a profile reaches. The records began
-with the request record deploy to each environment; earlier requests have only
-the old `[API_REQUEST]` text lines.
+`api-data.mjs check` tells which account a profile reaches. The records, and
+the metric made from them, began with the request record deploy to each
+environment: the first record is at 2026-12-08T08:56:08Z in prod and
+2026-12-07T13:38:01Z in staging. Earlier requests have only the old
+`[API_REQUEST]` text lines, so a window before then has no data, and
+`compare` stops on it.
 
 ## The request record
 

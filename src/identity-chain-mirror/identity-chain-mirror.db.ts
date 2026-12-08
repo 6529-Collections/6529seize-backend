@@ -1691,6 +1691,70 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   }
 
   /**
+   * The indexes in `rows` of the rating event rows the table holds already:
+   * the same key (height, rater, target, matter and category) as the
+   * database compares it for its unique key, in the caller's transaction.
+   */
+  async ratingEventsAlreadyWritten(
+    rows: readonly RatingEventRow[],
+    conn: Conn
+  ): Promise<Set<number>> {
+    const found = new Set<number>();
+    for (let i = 0; i < rows.length; i += 100) {
+      const params: Record<string, unknown> = {};
+      const sql = rows
+        .slice(i, i + 100)
+        .map((it, j) => {
+          params[`h${j}`] = it.height;
+          params[`rp${j}`] = it.rater_principal.toLowerCase();
+          params[`tp${j}`] = it.target_principal.toLowerCase();
+          params[`m${j}`] = it.matter;
+          params[`c${j}`] = it.matter_category;
+          return `select ${i + j} as i from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE}
+             where height = :h${j} and rater_principal = :rp${j}
+               and target_principal = :tp${j} and matter = :m${j}
+               and matter_category = :c${j}`;
+        })
+        .join(' union all ');
+      const result = await this.db.execute<{ i: number | string }>(
+        sql,
+        params,
+        { wrappedConnection: conn }
+      );
+      result.forEach((it) => found.add(Number(it.i)));
+    }
+    return found;
+  }
+
+  /**
+   * `step` in a savepoint of the caller's transaction. A step that throws is
+   * undone to the savepoint and its error returned, the transaction going
+   * on; null when it went through. When the savepoint is gone (a deadlock
+   * ends the transaction whole) the step's error is thrown.
+   */
+  async undoneOnFailure(
+    savepoint: string,
+    conn: Conn,
+    step: () => Promise<void>
+  ): Promise<{ error: unknown } | null> {
+    const execute = (sql: string) =>
+      this.db.execute(sql, undefined, { wrappedConnection: conn });
+    await execute(`SAVEPOINT ${savepoint}`);
+    try {
+      await step();
+      await execute(`RELEASE SAVEPOINT ${savepoint}`);
+      return null;
+    } catch (error) {
+      try {
+        await execute(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+      } catch {
+        throw error;
+      }
+      return { error };
+    }
+  }
+
+  /**
    * The rating events follower's place, in its own columns of the state row
    * (the rest of the state is left as it is; saveState never writes them).
    */
