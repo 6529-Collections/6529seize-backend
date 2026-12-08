@@ -42,6 +42,8 @@ const MAX_DIFFS_PER_REQUEST = 20;
 const REQUEST_TIMEOUT_MS = 60_000;
 const REDIS_IMAGE = 'redis:7.4.5-alpine';
 // Where docker is usually installed; it is not looked up through PATH.
+// RECORD_DIFF_DOCKER (an absolute path) points at any other install.
+const DOCKER_ENV = 'RECORD_DIFF_DOCKER';
 const DOCKER_PATHS = [
   '/usr/local/bin/docker',
   '/opt/homebrew/bin/docker',
@@ -645,13 +647,25 @@ function buildApiEnv(fileEnv, redis) {
 
 // ---------- Redis ----------
 
-function docker(args) {
-  const command = DOCKER_PATHS.find((file) => fs.existsSync(file));
-  if (!command) {
+function dockerCommand() {
+  const override = process.env[DOCKER_ENV];
+  if (override) {
+    if (!path.isAbsolute(override)) {
+      throw new UsageError(`${DOCKER_ENV} must be an absolute path`);
+    }
+    return override;
+  }
+  const found = DOCKER_PATHS.find((file) => fs.existsSync(file));
+  if (!found) {
     throw new UsageError(
-      `--redis on needs docker, which is not in ${DOCKER_PATHS.join(', ')}; pass --redis off to run without Redis`
+      `--redis on needs docker, which is not in ${DOCKER_PATHS.join(', ')}; set ${DOCKER_ENV} to its absolute path or pass --redis off`
     );
   }
+  return found;
+}
+
+function docker(args) {
+  const command = dockerCommand();
   const result = spawnSync(command, args, { encoding: 'utf8' });
   if (result.error) {
     throw new UsageError(

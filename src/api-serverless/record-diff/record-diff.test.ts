@@ -549,6 +549,33 @@ describe('record-diff', () => {
     );
   });
 
+  it.each([
+    ['docker', 'RECORD_DIFF_DOCKER must be an absolute path'],
+    [process.execPath, 'could not start Redis']
+  ])('runs docker from RECORD_DIFF_DOCKER=%s', async (docker, message) => {
+    const set = writeTemp('set.json', { requests: [{ path: '/api/a' }] });
+    const envFile = writeTemp(
+      '.env.local',
+      'DB_HOST=127.0.0.1\nDB_HOST_READ=127.0.0.1\n'
+    );
+    const result = await runAsync(
+      [
+        'compare',
+        '--base',
+        tmpdir(),
+        '--head',
+        tmpdir(),
+        '--requests',
+        set,
+        '--env-file',
+        envFile
+      ],
+      { RECORD_DIFF_DOCKER: docker }
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(message);
+  });
+
   it('prints usage', () => {
     expect(run(['help']).status).toBe(0);
     expect(run(['nonsense']).status).toBe(2);
