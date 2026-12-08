@@ -118,6 +118,7 @@ x-6529-router:
 4. Keep handlers thin: validate input, prepare request context, call services, and return generated response shapes.
 5. Never mark routes as cached unless explicitly instructed or an existing equivalent route is already cached for the same semantics.
 6. Manual `.routes.ts` files are legacy only; do not add routes to them.
+7. End a request with an error by throwing an `ApiCompliantException` such as `NotFoundException`; the body is `{ error }`. When moving a legacy route whose error body is something else (`{}`, the text `Not found`, `{ success: false, error }`), throw `ExactErrorResponseException(status, body)` from `@/exceptions` instead: it sends `res.status(status).send(body)`, so the response stays the same. Use it only to keep an existing body; new errors use `{ error }`.
 
 ## Auth And Context
 

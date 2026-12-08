@@ -3,7 +3,8 @@ import {
   ApiCompliantException,
   apiCompliantErrorBody,
   BadRequestException,
-  CustomApiCompliantException
+  CustomApiCompliantException,
+  ExactErrorResponseException
 } from '@/exceptions';
 import { SqlParameterValueError } from '@/db/sql-named-parameters';
 import { redactErrorInPlace } from '@/provider-secret-redaction';
@@ -79,13 +80,22 @@ function bodyParserClientError(err: unknown): ApiCompliantException | null {
  * Maps API errors to responses. An error with `retryAfterSeconds` (such as
  * a write that gave up on a lock) also sends Retry-After.
  */
-/** Sends an API error, with Retry-After when it carries retryAfterSeconds. */
+/**
+ * Sends an API error, with Retry-After when it carries retryAfterSeconds. An
+ * exact error response is sent with its own body, unchanged.
+ */
 export function sendApiError(err: ApiCompliantException, res: Response): void {
   const retryAfter = (err as { retryAfterSeconds?: unknown }).retryAfterSeconds;
   if (typeof retryAfter === 'number') {
     res.set('Retry-After', String(retryAfter));
   }
-  res.status(err.getStatusCode()).send(apiCompliantErrorBody(err));
+  res
+    .status(err.getStatusCode())
+    .send(
+      err instanceof ExactErrorResponseException
+        ? err.body
+        : apiCompliantErrorBody(err)
+    );
 }
 
 /**
