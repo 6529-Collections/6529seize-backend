@@ -540,7 +540,7 @@ function portIsFree() {
 async function waitUntilReady(child, logFile, timeoutSeconds) {
   const deadline = Date.now() + timeoutSeconds * 1000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (hasExited(child)) {
       throw new Error(`the API stopped before it was ready; see ${logFile}`);
     }
     try {
@@ -560,6 +560,11 @@ async function waitUntilReady(child, logFile, timeoutSeconds) {
   );
 }
 
+// A child killed by a signal has signalCode set and exitCode null.
+function hasExited(child) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
 function killGroup(child, signal) {
   try {
     process.kill(-child.pid, signal);
@@ -569,7 +574,7 @@ function killGroup(child, signal) {
 }
 
 async function stopApi(child) {
-  if (child.exitCode === null) {
+  if (!hasExited(child)) {
     const exited = new Promise((resolve) => child.once('exit', resolve));
     killGroup(child, 'SIGTERM');
     const timedOut = await Promise.race([
@@ -737,7 +742,11 @@ async function recordCommand(options) {
   const json = JSON.stringify(recording, null, 2);
   if (options.out) fs.writeFileSync(single(options, 'out'), json);
   else console.log(json);
-  return 0;
+  const notRun = recording.responses.filter((r) => r.error);
+  for (const r of notRun) {
+    console.error(`NOT RUN ${r.name} (${r.path}): ${r.error}`);
+  }
+  return notRun.length ? 2 : 0;
 }
 
 function diffCommand(positional, options) {

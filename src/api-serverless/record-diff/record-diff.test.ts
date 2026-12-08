@@ -380,8 +380,11 @@ describe('record-diff', () => {
         '--out',
         file
       ]);
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(2);
       expect(seen.map((req) => req.url)).toEqual(['/api/empty']);
+      expect(result.stderr).toContain(
+        'NOT RUN one (/api/items/{key}): no captured value for {key}'
+      );
       const diff = run(['diff', file, file]);
       expect(diff.status).toBe(2);
       expect(diff.stdout).toContain(
