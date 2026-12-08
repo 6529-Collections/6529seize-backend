@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as yaml from 'js-yaml';
+import { renderOpenApiValidatorFiles } from './generate-openapi-routes';
 import {
   assertKnownFormats,
   convertOpenApiSchema,
@@ -314,8 +316,12 @@ describe('committed generated routes', () => {
     'utf8'
   );
   const contracts = Object.entries(openApiOperationContracts);
-  const request = require('./src/generated/routes/openapi-request-validators');
-  const response = require('./src/generated/routes/openapi-response-validators');
+  // The validator modules are not committed; build them from the spec.
+  const [request, response] = renderOpenApiValidatorFiles(
+    yaml.load(
+      fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
+    ) as Parameters<typeof renderOpenApiValidatorFiles>[0]
+  ).map((file) => loadGeneratedModule(file.content));
 
   it('has a contract for every generated route', () => {
     const routeCount = routes.match(/^router\.\w+\(/gm)?.length ?? 0;

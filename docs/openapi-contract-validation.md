@@ -19,10 +19,16 @@ name and the request carries on.
 - **Status:** a status the operation does not document (except `304`) is logged
   as `openapi_undocumented_status`.
 
-Validators are Ajv v8 standalone code generated with the routes
-(`src/generated/routes/openapi-*-validators.js` and
-`openapi-operation-contracts.ts`). They are loaded on the first validated
-request, so with validation off no validator code runs.
+Validators are Ajv v8 standalone code generated from the spec. The per-operation
+contracts (`src/generated/routes/openapi-operation-contracts.ts`) are committed
+with the routes. The validator modules
+(`src/generated/routes/openapi-{request,response}-validators.js`, about 5 MB)
+are not: Ajv numbers its shared functions by position, so any spec change
+would rewrite most of them. `6529 run build` generates them
+(`ts-node generate-openapi-routes.ts --validators-only`) before bundling, and
+`6529 run generate` writes them for local runs. They are loaded on the first
+validated request, so with validation off no validator code runs; if they are
+missing locally, validation logs one internal error and stays inert.
 
 ## Settings
 
