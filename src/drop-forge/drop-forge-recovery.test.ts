@@ -568,7 +568,7 @@ it.each([
     });
     const deadline = f.action.deadline;
     f.chain.now.mockResolvedValue(deadline + 1);
-    f.chain.completed.mockImplementationOnce(
+    f.chain.completed.mockImplementation(
       async (_data, action: LaunchAction) => {
         action.supply_evidence = {
           status: 'VERIFIED',
@@ -580,6 +580,33 @@ it.each([
     );
     f.signer.sign.mockClear();
     f.chain.broadcast.mockClear();
+
+    for (const method of ['airdrop', 'updateClaim'] as const) {
+      f.data.manual_transactions!.push({
+        hash: 'pending-proof',
+        method,
+        state: 'PENDING',
+        confirmations: 2
+      });
+      const pendingRecord = structuredClone(f.record);
+      await expect(
+        f.request('DELIVER_REMAINING', 'settle-research')
+      ).rejects.toThrow(
+        'Reconcile manual work before recovering the operational signer'
+      );
+      expect(f.record).toEqual(pendingRecord);
+      f.data.manual_transactions!.pop();
+    }
+    expect(f.chain.completed).not.toHaveBeenCalled();
+
+    const before = structuredClone(f.record);
+    f.chain.receipt.mockRejectedValueOnce(
+      Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+    );
+    await expect(
+      f.request('DELIVER_REMAINING', 'settle-research')
+    ).rejects.toBeInstanceOf(LaunchRpcUnavailableError);
+    expect(f.record).toEqual(before);
 
     await f.request('DELIVER_REMAINING', 'settle-research');
 

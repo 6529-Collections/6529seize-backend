@@ -94,6 +94,15 @@ async function assertLatestManualCanonical(
     );
 }
 
+export async function assertCanonicalManualHistory(
+  record: LaunchRecord,
+  chain: LaunchChain,
+  config: DropForgeConfig
+): Promise<void> {
+  await assertRecoveryCanonical(record, chain, config);
+  await assertLatestManualCanonical(record, chain, config);
+}
+
 function manualAllocations(
   decoded: TransactionDescription,
   message: string
@@ -451,8 +460,7 @@ export async function reconcileManual(
   publishedMetadata: string = record.data.metadata
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );

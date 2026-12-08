@@ -24,7 +24,7 @@ import {
   mirrorCompletion,
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
-import { reconcileManual } from '@/drop-forge/drop-forge.manual';
+import { assertCanonicalManualHistory } from '@/drop-forge/drop-forge.manual';
 import { sourceMatchesLaunch } from '@/drop-forge/drop-forge.plan';
 import {
   RecoveryEvidence,
@@ -355,10 +355,6 @@ export class DropForgeRecovery {
     completed: { total: number },
     ctx: RequestContext
   ): Promise<void> {
-    if (!(await reconcileManual(record, this.chain, this.config)))
-      throw new LaunchSafetyError(
-        'Reconcile manual work before completing Research recovery'
-      );
     delete action.unsigned_tx;
     delete action.window_reported;
     clearAirdropCap(action);
@@ -423,7 +419,13 @@ export class DropForgeRecovery {
     action: LaunchAction
   ): Promise<{ total: number } | null | undefined> {
     try {
-      return await this.chain.completed?.(record.data, action);
+      const completed = await this.chain.completed?.(record.data, action);
+      if (completed) {
+        // The recovery request requires no pending manual proofs. Recheck
+        // existing receipts without processing or retagging manual work here.
+        await assertCanonicalManualHistory(record, this.chain, this.config);
+      }
+      return completed;
     } catch (error) {
       if (
         error instanceof LaunchSafetyError ||
