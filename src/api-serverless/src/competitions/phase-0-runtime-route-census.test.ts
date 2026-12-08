@@ -99,6 +99,15 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
+  ['/api/memelab/artists_names', GENERATED_ROUTE_SOURCE],
+  ['/api/memes/artists_names', GENERATED_ROUTE_SOURCE],
+  ['/api/memes_latest', GENERATED_ROUTE_SOURCE],
+  ['/api/memes_lite', GENERATED_ROUTE_SOURCE],
+  ['/api/new_memes_seasons', GENERATED_ROUTE_SOURCE],
+  ['/api/nft_history/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts/:contract/media', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts/gradients', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts_search', GENERATED_ROUTE_SOURCE],
   ['/api/owners-balances', GENERATED_ROUTE_SOURCE],
   [
     '/api/owners-balances/consolidation/:consolidation_key',

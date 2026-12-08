@@ -591,11 +591,6 @@
   },
   {
     "method": "GET",
-    "path": "/memelab/artists_names",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/memes-mint-stats",
     "reason": "legacy, migrate"
   },
@@ -616,22 +611,7 @@
   },
   {
     "method": "GET",
-    "path": "/memes/artists_names",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/memes_extended_data",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes_latest",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes_lite",
     "reason": "legacy, migrate"
   },
   {
@@ -707,11 +687,6 @@
   {
     "method": "GET",
     "path": "/minting-claims/actions/:contract/types",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/new_memes_seasons",
     "reason": "legacy, migrate"
   },
   {
@@ -826,27 +801,7 @@
   },
   {
     "method": "GET",
-    "path": "/nft_history/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/nfts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nfts/:contract/media",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nfts/gradients",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nfts_search",
     "reason": "legacy, migrate"
   },
   {

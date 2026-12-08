@@ -71,7 +71,6 @@ import {
   transformPaginatedResponse
 } from './api-helpers';
 import { ApiResponse } from './api-response';
-import { ApiArtistNameItem } from './generated/models/ApiArtistNameItem';
 import { ApiBlockItem } from './generated/models/ApiBlockItem';
 import { ApiBlocksPage } from './generated/models/ApiBlocksPage';
 import { ApiNft } from './generated/models/ApiNft';
@@ -193,26 +192,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   );
 
   apiRouter.get(
-    `/memes/artists_names`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiArtistNameItem[]>>) {
-      await db.fetchArtistsNamesMemes().then((result) => {
-        return res.json(result);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/memelab/artists_names`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiResponse<ApiArtistNameItem[]>>) {
-      await db.fetchArtistsNamesMemeLab().then((result) => {
-        return res.json(result);
-      });
-    }
-  );
-
-  apiRouter.get(
     `/nfts`,
     cacheRequest(),
     async function (req: any, res: Response<ApiNftsPage>) {
@@ -265,48 +244,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   );
 
   apiRouter.get(
-    `/nfts/gradients`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const id = optionalQueryString(req.query, 'id');
-      const pageSize = getPageSize(req, NFTS_PAGE_SIZE);
-      const page = getPage(req);
-
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'asc';
-
-      const sort =
-        req.query.sort && ['id', 'tdh'].includes(req.query.sort)
-          ? req.query.sort
-          : 'id';
-
-      await db
-        .fetchGradients(id, pageSize, page, sort, sortDir)
-        .then((result) => {
-          result.data.map((d: any) => {
-            d.metadata = JSON.parse(d.metadata);
-          });
-          return returnPaginatedResult(result, req, res);
-        });
-    }
-  );
-
-  apiRouter.get(
-    `/nfts/:contract/media`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const contract = req.params.contract;
-
-      await db.fetchNFTMedia(contract).then((result) => {
-        return res.json(result);
-      });
-    }
-  );
-
-  apiRouter.get(
     `/memes_extended_data`,
     cacheRequest(),
     async function (req: any, res: any) {
@@ -332,60 +269,6 @@ export function registerApiRoutes(apiRouter: Router): void {
         .then((result) => {
           return returnPaginatedResult(result, req, res);
         });
-    }
-  );
-
-  apiRouter.get(
-    `/new_memes_seasons`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      await db.fetchNewMemesSeasons().then((result) => {
-        return res.json(result);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/memes_lite`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'asc';
-
-      await db.fetchMemesLite(sortDir).then((result) => {
-        return returnPaginatedResult(result, req, res);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/memes_latest`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      await db.fetchMemesLatest().then((result) => {
-        result.metadata = JSON.parse(result.metadata);
-        result.metadata.animation_details =
-          typeof result.metadata.animation_details === 'string'
-            ? JSON.parse(result.metadata.animation_details)
-            : result.metadata.animation_details;
-        return res.json(result);
-      });
-    }
-  );
-
-  apiRouter.get(
-    `/nfts_search`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req);
-      const search = optionalQueryString(req.query, 'search');
-
-      await db.searchNfts(search, pageSize).then((result) => {
-        return res.json(result);
-      });
     }
   );
 
@@ -464,27 +347,6 @@ export function registerApiRoutes(apiRouter: Router): void {
         });
         return returnPaginatedResult(result, req, res);
       });
-    }
-  );
-
-  apiRouter.get(
-    `/nft_history/:contract/:nft_id`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const contract = req.params.contract;
-      const nftId = req.params.nft_id;
-
-      const pageSize = getPageSize(req);
-      const page = getPage(req);
-
-      await db
-        .fetchNftHistory(pageSize, page, contract, nftId)
-        .then((result) => {
-          result.data.map((a: any) => {
-            a.description = JSON.parse(a.description);
-          });
-          return returnPaginatedResult(result, req, res);
-        });
     }
   );
 
