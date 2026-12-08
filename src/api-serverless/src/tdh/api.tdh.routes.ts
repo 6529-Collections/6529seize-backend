@@ -112,6 +112,35 @@ export function resolveMetricsTdhView(
   return normalizedTdhView as MetricsConsolidatedTdhView;
 }
 
+function resolveMetricsFilter<T extends object>(
+  enumObj: T,
+  name: string,
+  value: string | undefined
+): T[keyof T] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const resolved = enums.resolve(enumObj, value);
+  if (resolved === undefined) {
+    throw new BadRequestException(`Unsupported ${name}: ${value}`);
+  }
+  return resolved;
+}
+
+/** Any letter case works; an unknown value is a bad request. */
+export function resolveMetricsContent(
+  content: string | undefined
+): MetricsContent | undefined {
+  return resolveMetricsFilter(MetricsContent, 'content', content);
+}
+
+/** Any letter case works; an unknown value is a bad request. */
+export function resolveMetricsCollector(
+  collector: string | undefined
+): MetricsCollector | undefined {
+  return resolveMetricsFilter(MetricsCollector, 'collector', collector);
+}
+
 router.get(
   `/nft/:contract/:nft_id`,
   cacheRequest(),
@@ -197,9 +226,9 @@ router.get(
     const sortDir = query.sort_direction;
     const search = query.search;
     assertSearchTermLimit(search);
-    const content = enums.resolve(MetricsContent, query.content);
+    const content = resolveMetricsContent(query.content);
     const season = query.season;
-    const collector = enums.resolve(MetricsCollector, query.collector);
+    const collector = resolveMetricsCollector(query.collector);
     const tdhView = resolveMetricsTdhView(query.tdh_view);
 
     const downloadPage = query.download_page;

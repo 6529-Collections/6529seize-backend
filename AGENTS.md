@@ -447,9 +447,14 @@ The API (`src/api-serverless/src/`) is an Express application with:
   containing the OpenAPI change, never the frontend branch. Never omit it for
   unmerged feature work: omission defaults to backend `main`, which may not
   contain the change. Then run `6529 run generate` in the frontend repo and
-  commit its `openapi.yaml` and `generated/` changes. Do not report the backend
-  OpenAPI work complete while this frontend synchronization is missing; if it
-  cannot be completed, report it as an explicit blocker.
+  commit its `openapi.yaml` and `generated/` changes. Then run
+  `6529 run api-docs:check` in the frontend worktree: the frontend's API docs
+  site (`standalone/api-docs/`) is built from that copy of the contract. Fix
+  every problem it prints and review each guide it lists, following the
+  frontend's `ops/skills/api-docs/SKILL.md`, and commit those docs changes with
+  the contract. Do not report the backend OpenAPI work complete while this
+  frontend synchronization is missing; if it cannot be completed, report it as
+  an explicit blocker.
 - Prefer `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
   files are legacy/escape-hatch wiring for route shapes the generator does not
   support.
@@ -466,15 +471,20 @@ Use path aliases for **new** imports where applicable. Do not change existing im
 
 All API request/response types must be defined via OpenAPI and the generated models. Do not hand-roll response types for API endpoints unless explicitly asked not to.
 
+For the full endpoint workflow, follow `ops/skills/api-skill/SKILL.md` (the
+same file is mirrored at `.agents/skills/api-skill/SKILL.md`; keep both copies
+identical).
+
 1. **Define in OpenAPI**: Add the endpoint and its request/response schemas in `src/api-serverless/openapi.yaml` (paths and `components/schemas`).
 2. **Generate**: From `src/api-serverless` run `6529 run generate:openapi`.
    This runs `restructure-openapi` and `generate`, refreshing models under
    `src/api-serverless/src/generated/models/` and generated routes plus
    operation types under `src/api-serverless/src/generated/routes/`.
 3. **Synchronize frontend**: Propagate the final backend `openapi.yaml` to the
-   frontend and run frontend `6529 run generate`, following the mandatory
-   cross-repository procedure under **API schemas** above. Commit the frontend
-   spec and generated artifacts in the same task.
+   frontend and run frontend `6529 run generate` and `6529 run api-docs:check`,
+   following the mandatory cross-repository procedure under **API schemas**
+   above. Commit the frontend spec, generated artifacts and any API docs
+   updates in the same task.
 4. **Use generated types**: Import models from `@/api/generated/models/...` and
    operation request/query/path/body/response types from
    `@/api/generated/routes/operations`. Map DB/service output to the generated

@@ -178,6 +178,57 @@ export interface ChainHandle {
   readonly since: number | null;
   /** When a reservation ends (a decimal string), for a reserved handle. */
   readonly reservedUntil: string | null;
+  /**
+   * Read `for` an identity: whether it may claim the handle now (free and
+   * `handleClaim.eligible`). Absent without `for`, or from an older node.
+   */
+  readonly claimable?: boolean;
+  readonly handleClaim?: ChainHandleClaim;
+}
+
+/**
+ * Whether one identity may claim a handle now, under rule version 8's
+ * handle limits (`GET /v1/handles/{handle}?for=<principalId>`). Before
+ * rule version 8 every claim is open: `eligible` true, `minTdh` null.
+ */
+export interface ChainHandleClaim {
+  readonly eligible: boolean;
+  /**
+   * Its seasoned wallets' TDH (a decimal string); null when the answering
+   * node holds no TDH lists of the read's day (`tdh_unchecked`).
+   */
+  readonly seasonedTdh: string | null;
+  /** The TDH a claim needs (a decimal string). */
+  readonly minTdh: string | null;
+  /** When its wait between two claims ends (ms), while it runs. */
+  readonly nextClaimAt: number | null;
+  readonly shortNamesOpen: boolean;
+  /**
+   * Why it may not claim: `short` (a 3 or 4 character handle while the
+   * currency is $fake6529), `wait`, `tdh`, or `tdh_unchecked` (the node
+   * couldn't read the TDH, which the claim checks when it runs).
+   */
+  readonly reason: 'short' | 'wait' | 'tdh' | 'tdh_unchecked' | null;
+}
+
+/**
+ * Rule version 8's handle limits (`GET /v1/handle-rules`), with no
+ * identity: the rule set at the read's next slot.
+ */
+export interface ChainHandleRules {
+  /** The TDH (a decimal string) an identity's seasoned wallets must hold. */
+  readonly minTdh: string;
+  /**
+   * The TDH days a wallet must be in an identity before its TDH counts for
+   * a claim; a wallet imported with the identity counts at once.
+   */
+  readonly seasonDays: number;
+  /** The wait between two claims of one identity, in whole days rounded up. */
+  readonly claimWaitDays: number;
+  /** Whether 3 and 4 character handles can be claimed. */
+  readonly shortNamesOpen: boolean;
+  /** The fewest characters a handle claimed now may have. */
+  readonly minLength: number;
 }
 
 export interface ChainMembershipWallet {
@@ -194,6 +245,75 @@ export interface ChainMembershipWallet {
   readonly wallets?: string[];
   /** For a wallet bound to none: when it left, and the identity it left. */
   readonly leftAt?: { readonly leftMs: number; readonly from: string } | null;
+}
+
+/**
+ * A wallet's standing under the identity control rule (rule version 11):
+ * `senior` counts toward a majority, starts and cancels a change;
+ * `probation` and `junior` wallets are too new to.
+ */
+export type ChainControlStanding = 'senior' | 'probation' | 'junior';
+
+/** One of an identity's pending control changes, as the node reads it. */
+export interface ChainControlChange {
+  /** POLICY_CANCEL kind 4's proposalId. */
+  readonly changeId: string;
+  readonly kind: 'join' | 'remove' | 'firstPolicy' | 'unknown';
+  /** The wallet that signed it in entry 0. */
+  readonly proposer: string;
+  /** The wallet it joins or removes; null or absent for a first policy. */
+  readonly wallet?: string | null;
+  readonly policyMembers?: number | null;
+  /** Unix ms: when it applies, if still valid then. */
+  readonly dueMs: number;
+}
+
+/** A control change that lapsed when it came due, kept until the next. */
+export interface ChainLapsedControlChange extends ChainControlChange {
+  readonly lapsedMs: number;
+  readonly reason: string;
+  readonly reasonCode: number;
+}
+
+/**
+ * An identity's control under the identity control rule
+ * (GET /v1/identities/{p}/control).
+ */
+export interface ChainIdentityControl {
+  readonly principalId: string;
+  /** Whether the chain runs the identity control rule. */
+  readonly controlRule: boolean;
+  /** Whether the rule decides for this identity: it has no policy in force. */
+  readonly decides: boolean;
+  readonly policyInForce: boolean;
+  readonly tdhDay: number;
+  /** Its bound wallets, each with its standing. */
+  readonly wallets: {
+    readonly wallet: string;
+    readonly standing: ChainControlStanding;
+  }[];
+  /** How many of its wallets are senior. */
+  readonly seniors: number;
+  /**
+   * How many senior wallets' signatures apply a change at once (more than
+   * half of `seniors`); null when it has no senior wallet.
+   */
+  readonly atOnceSigners: number | null;
+  /** How long a change signed by fewer waits. */
+  readonly memberChangeDelayMs: number;
+  /** Its pending changes, oldest first. */
+  readonly pending: ChainControlChange[];
+  readonly lapsed: ChainLapsedControlChange[];
+}
+
+/**
+ * A 6529 wallet's own signing rules (rule version 9, GET /v1/wallets/{W}):
+ * present only for a wallet that has set a policy of its own.
+ */
+export interface ChainWalletRules {
+  readonly wallet: string;
+  readonly policy: Record<string, unknown>;
+  readonly seq?: number;
 }
 
 /** Every binding change of a wallet the gateway's feed holds, ascending. */
