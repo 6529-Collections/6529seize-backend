@@ -35,7 +35,23 @@ export interface OpenApiOperationContract {
   readonly validatesResponse: boolean;
 }
 
-export interface OpenApiValidatorModules {
-  readonly request: Readonly<Record<string, OpenApiValidateFunction>>;
-  readonly response: Readonly<Record<string, OpenApiValidateFunction>>;
+/** Request modules export `p` (path and query) and `b` (body), response modules `r`. */
+export type OpenApiValidatorKind = 'request' | 'response';
+
+export type OpenApiValidatorName = 'p' | 'b' | 'r';
+
+/** One operation's module of one kind. */
+export type OpenApiOperationValidators = Readonly<
+  Partial<Record<OpenApiValidatorName, OpenApiValidateFunction>>
+>;
+
+/** The generated validators, one module per operation and kind. */
+export interface OpenApiValidatorSet {
+  readonly requestValidators: number;
+  readonly responseValidators: number;
+  /** Loads one operation's module; throws when it cannot. */
+  load(
+    kind: OpenApiValidatorKind,
+    operationId: string
+  ): OpenApiOperationValidators;
 }
