@@ -146,6 +146,22 @@ it('returns card-specific rollover estimates without replacing a saved request',
     [551, 5, true, 5]
   ]);
   await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 550)
+  ).resolves.toEqual({
+    subscribed: true,
+    eligibility: 5,
+    count: 10,
+    source: 'manual'
+  });
+  await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 551)
+  ).resolves.toEqual({
+    subscribed: true,
+    eligibility: 5,
+    count: 5,
+    source: 'automatic'
+  });
+  await expect(
     fetchDetailsForConsolidationKey(profileKey)
   ).resolves.toMatchObject({
     subscription_eligibility_count: 10,

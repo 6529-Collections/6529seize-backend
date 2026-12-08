@@ -229,6 +229,11 @@ describe('season rollover eligibility', () => {
           currentSeasonEligibility: sets
         }
       });
+      expect(
+        executor.queries.every(
+          (query) => query.options?.forcePool !== DbPoolName.WRITE
+        )
+      ).toBe(true);
       expect(executor.queries).toContainEqual(
         expect.objectContaining({
           params: expect.objectContaining({
@@ -260,6 +265,32 @@ describe('season rollover eligibility', () => {
     ).resolves.toMatchObject({
       nextEligibility: 10,
       rollover: { nextCardPosition: 3, currentSeasonEligibility: 5 }
+    });
+  });
+
+  it('updates the estimate after a sale without reducing cards 1–3 eligibility', async () => {
+    const opening = {
+      count: 2,
+      openingSets: 12,
+      ownerBlock: 50,
+      previousSets: 12
+    };
+    setSqlExecutor(new MockSqlExecutor(18, {}, opening));
+
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({
+      nextEligibility: 12,
+      rollover: { nextCardPosition: 3, currentSeasonEligibility: 12 }
+    });
+
+    opening.openingSets = 10;
+
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover')
+    ).resolves.toMatchObject({
+      nextEligibility: 12,
+      rollover: { nextCardPosition: 3, currentSeasonEligibility: 10 }
     });
   });
 

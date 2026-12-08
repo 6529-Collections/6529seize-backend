@@ -484,21 +484,25 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   }
 
   const scope = await subscriptionReadScope(consolidationKey);
-  const [subscriptionEligibility, mode, subscription] = await Promise.all([
-    fetchSubscriptionEligibility(scope.consolidationKey),
-    getForConsolidationKey(
-      scope.key,
-      scope.tables.mode,
-      undefined,
-      scope.tables.key
-    ) as Promise<SubscriptionMode | null>,
-    fetchSubscriptionForConsolidationKey(
-      scope.key,
-      MEMES_CONTRACT,
-      memeId,
-      scope.tables
-    )
-  ]);
+  const [{ nextEligibility, rollover }, mode, subscription] = await Promise.all(
+    [
+      fetchSubscriptionEligibilityForecast(scope.consolidationKey),
+      getForConsolidationKey(
+        scope.key,
+        scope.tables.mode,
+        undefined,
+        scope.tables.key
+      ) as Promise<SubscriptionMode | null>,
+      fetchSubscriptionForConsolidationKey(
+        scope.key,
+        MEMES_CONTRACT,
+        memeId,
+        scope.tables
+      )
+    ]
+  );
+  const subscriptionEligibility =
+    getRolloverCardEligibility(memeId, rollover)?.count ?? nextEligibility;
   if (subscription && !subscription.subscribed) {
     return {
       subscribed: false,

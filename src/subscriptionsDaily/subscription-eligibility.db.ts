@@ -141,7 +141,7 @@ async function assertOpeningOwnershipReady(
   openingCards: OpeningCards
 ): Promise<void> {
   const { ready, indexedCards, mintBlock, ownerBlock, pendingMintOwner } =
-    await loadOpeningOwnership(openingCards);
+    await loadOpeningOwnership(openingCards, PRIMARY);
   if (!ready) {
     throw new Error(
       `Meme ownership index is not ready for subscription list #${tokenId} (indexed opening cards ${indexedCards}/${openingCards.count}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
@@ -149,7 +149,10 @@ async function assertOpeningOwnershipReady(
   }
 }
 
-async function loadOpeningOwnership({ first, last, count }: OpeningCards) {
+async function loadOpeningOwnership(
+  { first, last, count }: OpeningCards,
+  options?: DbQueryOptions
+) {
   // The owner loop commits its consolidated holdings before advancing the
   // checkpoint. It also queues late transfers below the checkpoint for replay.
   const snapshot = await sqlExecutor.oneOrNull<OpeningOwnership>(
@@ -162,7 +165,7 @@ async function loadOpeningOwnership({ first, last, count }: OpeningCards) {
       WHERE mint.contract = :contract AND mint.token_id BETWEEN :first AND :last
         AND mint.from_address = :zeroAddress`,
     { first, last, contract: MEMES_CONTRACT, zeroAddress: NULL_ADDRESS },
-    PRIMARY
+    options
   );
   const indexedCards = Number(snapshot?.indexed_cards ?? 0);
   const mintBlock = Number(snapshot?.mint_block ?? 0);
@@ -199,12 +202,7 @@ async function readProfileEligibility(
   key: string,
   basis: SubscriptionEligibilityBasis | null
 ): Promise<number> {
-  const eligibility = await fetchSubscriptionSets(
-    sqlExecutor,
-    [key],
-    basis,
-    PRIMARY
-  );
+  const eligibility = await fetchSubscriptionSets(sqlExecutor, [key], basis);
   return eligibility.get(key) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY;
 }
 
@@ -250,7 +248,7 @@ export async function fetchSubscriptionEligibilityForecast(
   consolidationKey: string
 ): Promise<SubscriptionEligibilityForecast> {
   const key = consolidationKey.toLowerCase();
-  const [latest, previous] = await loadSeasons(sqlExecutor, PRIMARY);
+  const [latest, previous] = await loadSeasons(sqlExecutor);
   if (!latest) return { nextEligibility: MINIMUM_SUBSCRIPTION_ELIGIBILITY };
 
   const basis = selectBasis(latest, previous);
