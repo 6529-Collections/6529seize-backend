@@ -8,6 +8,7 @@ import {
   fail,
   normalizeJson
 } from '@/artwork-documentation/artwork-documentation.validation';
+import { bodyParserClientStatus } from '@/api/api-error-middleware';
 
 export function validateDocumentationBody<T>(
   value: unknown,
@@ -49,6 +50,15 @@ export function sanitizeDocumentationError(
       413,
       'artworkDocumentation.errors.WRITE_REQUEST_LIMIT',
       'WRITE_REQUEST_LIMIT'
+    );
+  }
+  // Other bodies the parser rejected: unsupported charset or encoding, corrupt gzip.
+  const rejectedStatus = bodyParserClientStatus(error);
+  if (rejectedStatus !== null) {
+    return new CustomApiCompliantException(
+      rejectedStatus,
+      'artworkDocumentation.errors.INVALID_JSON',
+      'INVALID_JSON'
     );
   }
   return new CustomApiCompliantException(
