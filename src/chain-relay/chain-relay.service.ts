@@ -2113,7 +2113,9 @@ export class ChainRelayService {
     try {
       // Sent joins stay listed until the grace after their expiry: a join
       // can land in a block up to its expiry, and a node behind that block
-      // may not show it yet (settle allows the same time).
+      // may not show it yet. The grace is as long as settle's, but it runs
+      // on this server's clock, not the answering node's, so a node more
+      // than the grace behind the chain isn't covered.
       const sent = await this.db.sentUnexpired(
         op.created_by,
         op.principal ?? '',
