@@ -4,6 +4,7 @@ import { ApiResponse } from '@/api/api-response';
 import { maybeAuthenticatedUser, needsAuthenticatedUser } from '@/api/auth/auth';
 import { cacheRequest } from '@/api/request-cache';
 import { Time } from '@/time';
+import { openApiOperation, runOpenApiOperation, runOpenApiRawOperation } from '@/api/openapi-validation/openapi-route-validation';
 import { Response } from 'express';
 import { DisableArtistArtworkAlertRequest, DisableArtistArtworkAlertResponse, EnableArtistArtworkAlertRequest, EnableArtistArtworkAlertResponse, GetArtistArtworkAlertRequest, GetArtistArtworkAlertResponse } from './operations';
 import { ArtworkDocumentationAppendMuseumRecordRequest, ArtworkDocumentationAppendMuseumRecordResponse, ArtworkDocumentationCancelDocumentationUploadRequest, ArtworkDocumentationCancelDocumentationUploadResponse, ArtworkDocumentationCommentDocumentationThreadRequest, ArtworkDocumentationCommentDocumentationThreadResponse, ArtworkDocumentationCompleteDocumentationUploadRequest, ArtworkDocumentationCompleteDocumentationUploadResponse, ArtworkDocumentationConfirmDocumentationRequest, ArtworkDocumentationConfirmDocumentationResponse, ArtworkDocumentationCreateArtworkDossierExportRequest, ArtworkDocumentationCreateArtworkDossierExportResponse, ArtworkDocumentationCreateDocumentationContextRequest, ArtworkDocumentationCreateDocumentationContextResponse, ArtworkDocumentationCreateDocumentationThreadRequest, ArtworkDocumentationCreateDocumentationThreadResponse, ArtworkDocumentationCreateDocumentationWorkRequest, ArtworkDocumentationCreateDocumentationWorkResponse, ArtworkDocumentationDownloadDocumentationAssetRequest, ArtworkDocumentationDownloadDocumentationAssetResponse, ArtworkDocumentationGetArtworkArtistRecordRequest, ArtworkDocumentationGetArtworkArtistRecordResponse, ArtworkDocumentationGetArtworkDossierExportRequest, ArtworkDocumentationGetArtworkDossierExportResponse, ArtworkDocumentationGetArtworkDossierRequest, ArtworkDocumentationGetArtworkDossierResponse, ArtworkDocumentationGetDocumentationContextRequest, ArtworkDocumentationGetDocumentationContextResponse, ArtworkDocumentationGetDocumentationProfilesRequest, ArtworkDocumentationGetDocumentationProfilesResponse, ArtworkDocumentationGetDocumentationPublicPreviewRequest, ArtworkDocumentationGetDocumentationPublicPreviewResponse, ArtworkDocumentationGetDocumentationRevisionRequest, ArtworkDocumentationGetDocumentationRevisionResponse, ArtworkDocumentationGetDocumentationUploadRequest, ArtworkDocumentationGetDocumentationUploadResponse, ArtworkDocumentationGetDocumentationWorkRequest, ArtworkDocumentationGetDocumentationWorkResponse, ArtworkDocumentationGrantDocumentationAccessRequest, ArtworkDocumentationGrantDocumentationAccessResponse, ArtworkDocumentationImportDocumentationSourceRequest, ArtworkDocumentationImportDocumentationSourceResponse, ArtworkDocumentationLinkDocumentationAssetRequest, ArtworkDocumentationLinkDocumentationAssetResponse, ArtworkDocumentationLinkDocumentationSourceRequest, ArtworkDocumentationLinkDocumentationSourceResponse, ArtworkDocumentationListDocumentationGrantsRequest, ArtworkDocumentationListDocumentationGrantsResponse, ArtworkDocumentationListDocumentationProgramRequest, ArtworkDocumentationListDocumentationProgramResponse, ArtworkDocumentationListDocumentationRevisionsRequest, ArtworkDocumentationListDocumentationRevisionsResponse, ArtworkDocumentationListDocumentationThreadsRequest, ArtworkDocumentationListDocumentationThreadsResponse, ArtworkDocumentationListDocumentationWorksRequest, ArtworkDocumentationListDocumentationWorksResponse, ArtworkDocumentationListMuseumRecordsRequest, ArtworkDocumentationListMuseumRecordsResponse, ArtworkDocumentationPatchDocumentationAssetLinkRequest, ArtworkDocumentationPatchDocumentationAssetLinkResponse, ArtworkDocumentationPatchDocumentationContextRequest, ArtworkDocumentationPatchDocumentationContextResponse, ArtworkDocumentationPatchDocumentationModuleRequest, ArtworkDocumentationPatchDocumentationModuleResponse, ArtworkDocumentationPatchDocumentationThreadRequest, ArtworkDocumentationPatchDocumentationThreadResponse, ArtworkDocumentationPinDocumentationArtistRequest, ArtworkDocumentationPinDocumentationArtistResponse, ArtworkDocumentationPreviewDocumentationSourceRequest, ArtworkDocumentationPreviewDocumentationSourceResponse, ArtworkDocumentationPreviewDocumentationUpgradeRequest, ArtworkDocumentationPreviewDocumentationUpgradeResponse, ArtworkDocumentationReviewDocumentationRequest, ArtworkDocumentationReviewDocumentationResponse, ArtworkDocumentationRevokeDocumentationAccessRequest, ArtworkDocumentationRevokeDocumentationAccessResponse, ArtworkDocumentationSignDocumentationPartsRequest, ArtworkDocumentationSignDocumentationPartsResponse, ArtworkDocumentationStartDocumentationUploadRequest, ArtworkDocumentationStartDocumentationUploadResponse, ArtworkDocumentationUnlinkDocumentationAssetRequest, ArtworkDocumentationUnlinkDocumentationAssetResponse, ArtworkDocumentationUpgradeDocumentationProfileRequest, ArtworkDocumentationUpgradeDocumentationProfileResponse } from './operations';
@@ -86,3178 +87,3471 @@ import { ArchiveProfileCmsPackageRequest, ArchiveProfileCmsPackageResponse, Cont
 const router = asyncRouter();
 router.get(
   '/artwork-documentation/contexts/:id',
+  openApiOperation('artworkDocumentationGetDocumentationContext'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationContextRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationContextResponse>>
   ) => {
-    res.send(await handleGetDocumentationContext(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationContext(req));
   }
 );
 
 router.patch(
   '/artwork-documentation/contexts/:id',
+  openApiOperation('artworkDocumentationPatchDocumentationContext'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPatchDocumentationContextRequest,
     res: Response<ApiResponse<ArtworkDocumentationPatchDocumentationContextResponse>>
   ) => {
-    res.send(await handlePatchDocumentationContext(req));
+    await runOpenApiOperation(req, res, () => handlePatchDocumentationContext(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/artist-record-pin',
+  openApiOperation('artworkDocumentationPinDocumentationArtist'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPinDocumentationArtistRequest,
     res: Response<ApiResponse<ArtworkDocumentationPinDocumentationArtistResponse>>
   ) => {
-    res.send(await handlePinDocumentationArtist(req));
+    await runOpenApiOperation(req, res, () => handlePinDocumentationArtist(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/artist-records/:revisionId',
+  openApiOperation('artworkDocumentationGetArtworkArtistRecord'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetArtworkArtistRecordRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetArtworkArtistRecordResponse>>
   ) => {
-    res.send(await handleGetArtworkArtistRecord(req));
+    await runOpenApiOperation(req, res, () => handleGetArtworkArtistRecord(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/asset-links',
+  openApiOperation('artworkDocumentationLinkDocumentationAsset'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationLinkDocumentationAssetRequest,
     res: Response<ApiResponse<ArtworkDocumentationLinkDocumentationAssetResponse>>
   ) => {
-    res.send(await handleLinkDocumentationAsset(req));
+    await runOpenApiOperation(req, res, () => handleLinkDocumentationAsset(req));
   }
 );
 
 router.delete(
   '/artwork-documentation/contexts/:id/asset-links/:linkId',
+  openApiOperation('artworkDocumentationUnlinkDocumentationAsset'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationUnlinkDocumentationAssetRequest,
     res: Response<ApiResponse<ArtworkDocumentationUnlinkDocumentationAssetResponse>>
   ) => {
-    res.send(await handleUnlinkDocumentationAsset(req));
+    await runOpenApiOperation(req, res, () => handleUnlinkDocumentationAsset(req));
   }
 );
 
 router.patch(
   '/artwork-documentation/contexts/:id/asset-links/:linkId',
+  openApiOperation('artworkDocumentationPatchDocumentationAssetLink'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPatchDocumentationAssetLinkRequest,
     res: Response<ApiResponse<ArtworkDocumentationPatchDocumentationAssetLinkResponse>>
   ) => {
-    res.send(await handlePatchDocumentationAssetLink(req));
+    await runOpenApiOperation(req, res, () => handlePatchDocumentationAssetLink(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/assets/uploads',
+  openApiOperation('artworkDocumentationStartDocumentationUpload'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationStartDocumentationUploadRequest,
     res: Response<ApiResponse<ArtworkDocumentationStartDocumentationUploadResponse>>
   ) => {
-    res.send(await handleStartDocumentationUpload(req));
+    await runOpenApiOperation(req, res, () => handleStartDocumentationUpload(req));
   }
 );
 
 router.delete(
   '/artwork-documentation/contexts/:id/assets/uploads/:uploadId',
+  openApiOperation('artworkDocumentationCancelDocumentationUpload'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCancelDocumentationUploadRequest,
     res: Response<ApiResponse<ArtworkDocumentationCancelDocumentationUploadResponse>>
   ) => {
-    res.send(await handleCancelDocumentationUpload(req));
+    await runOpenApiOperation(req, res, () => handleCancelDocumentationUpload(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/assets/uploads/:uploadId',
+  openApiOperation('artworkDocumentationGetDocumentationUpload'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationUploadRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationUploadResponse>>
   ) => {
-    res.send(await handleGetDocumentationUpload(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationUpload(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/assets/uploads/:uploadId/complete',
+  openApiOperation('artworkDocumentationCompleteDocumentationUpload'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCompleteDocumentationUploadRequest,
     res: Response<ApiResponse<ArtworkDocumentationCompleteDocumentationUploadResponse>>
   ) => {
-    res.send(await handleCompleteDocumentationUpload(req));
+    await runOpenApiOperation(req, res, () => handleCompleteDocumentationUpload(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/assets/uploads/:uploadId/parts',
+  openApiOperation('artworkDocumentationSignDocumentationParts'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationSignDocumentationPartsRequest,
     res: Response<ApiResponse<ArtworkDocumentationSignDocumentationPartsResponse>>
   ) => {
-    res.send(await handleSignDocumentationParts(req));
+    await runOpenApiOperation(req, res, () => handleSignDocumentationParts(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/assets/:assetId/download',
+  openApiOperation('artworkDocumentationDownloadDocumentationAsset'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationDownloadDocumentationAssetRequest,
     res: Response<ApiResponse<ArtworkDocumentationDownloadDocumentationAssetResponse>>
   ) => {
-    res.send(await handleDownloadDocumentationAsset(req));
+    await runOpenApiOperation(req, res, () => handleDownloadDocumentationAsset(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/confirmations',
+  openApiOperation('artworkDocumentationConfirmDocumentation'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationConfirmDocumentationRequest,
     res: Response<ApiResponse<ArtworkDocumentationConfirmDocumentationResponse>>
   ) => {
-    res.send(await handleConfirmDocumentation(req));
+    await runOpenApiOperation(req, res, () => handleConfirmDocumentation(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/dossier',
+  openApiOperation('artworkDocumentationGetArtworkDossier'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetArtworkDossierRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetArtworkDossierResponse>>
   ) => {
-    res.send(await handleGetArtworkDossier(req));
+    await runOpenApiOperation(req, res, () => handleGetArtworkDossier(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/dossier/exports',
+  openApiOperation('artworkDocumentationCreateArtworkDossierExport'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCreateArtworkDossierExportRequest,
     res: Response<ApiResponse<ArtworkDocumentationCreateArtworkDossierExportResponse>>
   ) => {
-    res.send(await handleCreateArtworkDossierExport(req));
+    await runOpenApiOperation(req, res, () => handleCreateArtworkDossierExport(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/dossier/exports/:exportId',
+  openApiOperation('artworkDocumentationGetArtworkDossierExport'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetArtworkDossierExportRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetArtworkDossierExportResponse>>
   ) => {
-    res.send(await handleGetArtworkDossierExport(req));
+    await runOpenApiOperation(req, res, () => handleGetArtworkDossierExport(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/grants',
+  openApiOperation('artworkDocumentationListDocumentationGrants'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListDocumentationGrantsRequest,
     res: Response<ApiResponse<ArtworkDocumentationListDocumentationGrantsResponse>>
   ) => {
-    res.send(await handleListDocumentationGrants(req));
+    await runOpenApiOperation(req, res, () => handleListDocumentationGrants(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/grants',
+  openApiOperation('artworkDocumentationGrantDocumentationAccess'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGrantDocumentationAccessRequest,
     res: Response<ApiResponse<ArtworkDocumentationGrantDocumentationAccessResponse>>
   ) => {
-    res.send(await handleGrantDocumentationAccess(req));
+    await runOpenApiOperation(req, res, () => handleGrantDocumentationAccess(req));
   }
 );
 
 router.delete(
   '/artwork-documentation/contexts/:id/grants/:grantId',
+  openApiOperation('artworkDocumentationRevokeDocumentationAccess'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationRevokeDocumentationAccessRequest,
     res: Response<ApiResponse<ArtworkDocumentationRevokeDocumentationAccessResponse>>
   ) => {
-    res.send(await handleRevokeDocumentationAccess(req));
+    await runOpenApiOperation(req, res, () => handleRevokeDocumentationAccess(req));
   }
 );
 
 router.patch(
   '/artwork-documentation/contexts/:id/modules/:moduleId',
+  openApiOperation('artworkDocumentationPatchDocumentationModule'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPatchDocumentationModuleRequest,
     res: Response<ApiResponse<ArtworkDocumentationPatchDocumentationModuleResponse>>
   ) => {
-    res.send(await handlePatchDocumentationModule(req));
+    await runOpenApiOperation(req, res, () => handlePatchDocumentationModule(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/museum-records',
+  openApiOperation('artworkDocumentationListMuseumRecords'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListMuseumRecordsRequest,
     res: Response<ApiResponse<ArtworkDocumentationListMuseumRecordsResponse>>
   ) => {
-    res.send(await handleListMuseumRecords(req));
+    await runOpenApiOperation(req, res, () => handleListMuseumRecords(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/museum-records',
+  openApiOperation('artworkDocumentationAppendMuseumRecord'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationAppendMuseumRecordRequest,
     res: Response<ApiResponse<ArtworkDocumentationAppendMuseumRecordResponse>>
   ) => {
-    res.send(await handleAppendMuseumRecord(req));
+    await runOpenApiOperation(req, res, () => handleAppendMuseumRecord(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/profile-upgrades',
+  openApiOperation('artworkDocumentationUpgradeDocumentationProfile'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationUpgradeDocumentationProfileRequest,
     res: Response<ApiResponse<ArtworkDocumentationUpgradeDocumentationProfileResponse>>
   ) => {
-    res.send(await handleUpgradeDocumentationProfile(req));
+    await runOpenApiOperation(req, res, () => handleUpgradeDocumentationProfile(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/profile-upgrades/preview',
+  openApiOperation('artworkDocumentationPreviewDocumentationUpgrade'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPreviewDocumentationUpgradeRequest,
     res: Response<ApiResponse<ArtworkDocumentationPreviewDocumentationUpgradeResponse>>
   ) => {
-    res.send(await handlePreviewDocumentationUpgrade(req));
+    await runOpenApiOperation(req, res, () => handlePreviewDocumentationUpgrade(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/public-preview',
+  openApiOperation('artworkDocumentationGetDocumentationPublicPreview'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationPublicPreviewRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationPublicPreviewResponse>>
   ) => {
-    res.send(await handleGetDocumentationPublicPreview(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationPublicPreview(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/revisions',
+  openApiOperation('artworkDocumentationListDocumentationRevisions'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListDocumentationRevisionsRequest,
     res: Response<ApiResponse<ArtworkDocumentationListDocumentationRevisionsResponse>>
   ) => {
-    res.send(await handleListDocumentationRevisions(req));
+    await runOpenApiOperation(req, res, () => handleListDocumentationRevisions(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/revisions/:revisionId',
+  openApiOperation('artworkDocumentationGetDocumentationRevision'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationRevisionRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationRevisionResponse>>
   ) => {
-    res.send(await handleGetDocumentationRevision(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationRevision(req));
   }
 );
 
 router.put(
   '/artwork-documentation/contexts/:id/revisions/:revisionId/reviews/:lane',
+  openApiOperation('artworkDocumentationReviewDocumentation'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationReviewDocumentationRequest,
     res: Response<ApiResponse<ArtworkDocumentationReviewDocumentationResponse>>
   ) => {
-    res.send(await handleReviewDocumentation(req));
+    await runOpenApiOperation(req, res, () => handleReviewDocumentation(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/source-imports',
+  openApiOperation('artworkDocumentationImportDocumentationSource'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationImportDocumentationSourceRequest,
     res: Response<ApiResponse<ArtworkDocumentationImportDocumentationSourceResponse>>
   ) => {
-    res.send(await handleImportDocumentationSource(req));
+    await runOpenApiOperation(req, res, () => handleImportDocumentationSource(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/source-imports/:receiptId/preview',
+  openApiOperation('artworkDocumentationPreviewDocumentationSource'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPreviewDocumentationSourceRequest,
     res: Response<ApiResponse<ArtworkDocumentationPreviewDocumentationSourceResponse>>
   ) => {
-    res.send(await handlePreviewDocumentationSource(req));
+    await runOpenApiOperation(req, res, () => handlePreviewDocumentationSource(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/source-links',
+  openApiOperation('artworkDocumentationLinkDocumentationSource'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationLinkDocumentationSourceRequest,
     res: Response<ApiResponse<ArtworkDocumentationLinkDocumentationSourceResponse>>
   ) => {
-    res.send(await handleLinkDocumentationSource(req));
+    await runOpenApiOperation(req, res, () => handleLinkDocumentationSource(req));
   }
 );
 
 router.get(
   '/artwork-documentation/contexts/:id/threads',
+  openApiOperation('artworkDocumentationListDocumentationThreads'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListDocumentationThreadsRequest,
     res: Response<ApiResponse<ArtworkDocumentationListDocumentationThreadsResponse>>
   ) => {
-    res.send(await handleListDocumentationThreads(req));
+    await runOpenApiOperation(req, res, () => handleListDocumentationThreads(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/threads',
+  openApiOperation('artworkDocumentationCreateDocumentationThread'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCreateDocumentationThreadRequest,
     res: Response<ApiResponse<ArtworkDocumentationCreateDocumentationThreadResponse>>
   ) => {
-    res.send(await handleCreateDocumentationThread(req));
+    await runOpenApiOperation(req, res, () => handleCreateDocumentationThread(req));
   }
 );
 
 router.patch(
   '/artwork-documentation/contexts/:id/threads/:threadId',
+  openApiOperation('artworkDocumentationPatchDocumentationThread'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationPatchDocumentationThreadRequest,
     res: Response<ApiResponse<ArtworkDocumentationPatchDocumentationThreadResponse>>
   ) => {
-    res.send(await handlePatchDocumentationThread(req));
+    await runOpenApiOperation(req, res, () => handlePatchDocumentationThread(req));
   }
 );
 
 router.post(
   '/artwork-documentation/contexts/:id/threads/:threadId/comments',
+  openApiOperation('artworkDocumentationCommentDocumentationThread'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCommentDocumentationThreadRequest,
     res: Response<ApiResponse<ArtworkDocumentationCommentDocumentationThreadResponse>>
   ) => {
-    res.send(await handleCommentDocumentationThread(req));
+    await runOpenApiOperation(req, res, () => handleCommentDocumentationThread(req));
   }
 );
 
 router.get(
   '/artwork-documentation/profiles',
+  openApiOperation('artworkDocumentationGetDocumentationProfiles'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationProfilesRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationProfilesResponse>>
   ) => {
-    res.send(await handleGetDocumentationProfiles(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationProfiles(req));
   }
 );
 
 router.get(
   '/artwork-documentation/programs/:programId/contexts',
+  openApiOperation('artworkDocumentationListDocumentationProgram'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListDocumentationProgramRequest,
     res: Response<ApiResponse<ArtworkDocumentationListDocumentationProgramResponse>>
   ) => {
-    res.send(await handleListDocumentationProgram(req));
+    await runOpenApiOperation(req, res, () => handleListDocumentationProgram(req));
   }
 );
 
 router.get(
   '/artwork-documentation/works',
+  openApiOperation('artworkDocumentationListDocumentationWorks'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationListDocumentationWorksRequest,
     res: Response<ApiResponse<ArtworkDocumentationListDocumentationWorksResponse>>
   ) => {
-    res.send(await handleListDocumentationWorks(req));
+    await runOpenApiOperation(req, res, () => handleListDocumentationWorks(req));
   }
 );
 
 router.post(
   '/artwork-documentation/works',
+  openApiOperation('artworkDocumentationCreateDocumentationWork'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCreateDocumentationWorkRequest,
     res: Response<ApiResponse<ArtworkDocumentationCreateDocumentationWorkResponse>>
   ) => {
-    res.send(await handleCreateDocumentationWork(req));
+    await runOpenApiOperation(req, res, () => handleCreateDocumentationWork(req));
   }
 );
 
 router.get(
   '/artwork-documentation/works/:workId',
+  openApiOperation('artworkDocumentationGetDocumentationWork'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationGetDocumentationWorkRequest,
     res: Response<ApiResponse<ArtworkDocumentationGetDocumentationWorkResponse>>
   ) => {
-    res.send(await handleGetDocumentationWork(req));
+    await runOpenApiOperation(req, res, () => handleGetDocumentationWork(req));
   }
 );
 
 router.post(
   '/artwork-documentation/works/:workId/contexts',
+  openApiOperation('artworkDocumentationCreateDocumentationContext'),
   needsAuthenticatedUser(),
   async (
     req: ArtworkDocumentationCreateDocumentationContextRequest,
     res: Response<ApiResponse<ArtworkDocumentationCreateDocumentationContextResponse>>
   ) => {
-    res.send(await handleCreateDocumentationContext(req));
+    await runOpenApiOperation(req, res, () => handleCreateDocumentationContext(req));
   }
 );
 
 router.post(
   '/collect/analyses',
+  openApiOperation('analyzeCollectGoal'),
   async (
     req: AnalyzeCollectGoalRequest,
     res: Response<ApiResponse<AnalyzeCollectGoalResponse>>
   ) => {
-    res.send(await handleAnalyzeCollectGoal(req));
+    await runOpenApiOperation(req, res, () => handleAnalyzeCollectGoal(req));
   }
 );
 
 router.get(
   '/collect/assets',
+  openApiOperation('getCollectAssets'),
   async (
     req: GetCollectAssetsRequest,
     res: Response<ApiResponse<GetCollectAssetsResponse>>
   ) => {
-    res.send(await handleGetCollectAssets(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectAssets(req));
   }
 );
 
 router.get(
   '/collect/capabilities',
+  openApiOperation('getCollectCapabilities'),
   async (
     req: GetCollectCapabilitiesRequest,
     res: Response<ApiResponse<GetCollectCapabilitiesResponse>>
   ) => {
-    res.send(await handleGetCollectCapabilities(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectCapabilities(req));
   }
 );
 
 router.get(
   '/collect/catalog',
+  openApiOperation('getCollectCatalog'),
   async (
     req: GetCollectCatalogRequest,
     res: Response<ApiResponse<GetCollectCatalogResponse>>
   ) => {
-    res.send(await handleGetCollectCatalog(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectCatalog(req));
   }
 );
 
 router.post(
   '/collect/offer-analyses',
+  openApiOperation('analyzeCollectOffers'),
   needsAuthenticatedUser(),
   async (
     req: AnalyzeCollectOffersRequest,
     res: Response<ApiResponse<AnalyzeCollectOffersResponse>>
   ) => {
-    res.send(await handleAnalyzeCollectOffers(req));
+    await runOpenApiOperation(req, res, () => handleAnalyzeCollectOffers(req));
   }
 );
 
 router.post(
   '/collect/plans',
+  openApiOperation('createCollectPlan'),
   needsAuthenticatedUser(),
   async (
     req: CreateCollectPlanRequest,
     res: Response<ApiResponse<CreateCollectPlanResponse>>
   ) => {
-    res.send(await handleCreateCollectPlan(req));
+    await runOpenApiOperation(req, res, () => handleCreateCollectPlan(req));
   }
 );
 
 router.get(
   '/collect/plans/:id',
+  openApiOperation('getCollectPlan'),
   needsAuthenticatedUser(),
   async (
     req: GetCollectPlanRequest,
     res: Response<ApiResponse<GetCollectPlanResponse>>
   ) => {
-    res.send(await handleGetCollectPlan(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectPlan(req));
   }
 );
 
 router.post(
   '/collect/plans/:id/advance',
+  openApiOperation('advanceCollectPlan'),
   needsAuthenticatedUser(),
   async (
     req: AdvanceCollectPlanRequest,
     res: Response<ApiResponse<AdvanceCollectPlanResponse>>
   ) => {
-    res.send(await handleAdvanceCollectPlan(req));
+    await runOpenApiOperation(req, res, () => handleAdvanceCollectPlan(req));
   }
 );
 
 router.get(
   '/collect/rules',
+  openApiOperation('getCollectRules'),
   needsAuthenticatedUser(),
   async (
     req: GetCollectRulesRequest,
     res: Response<ApiResponse<GetCollectRulesResponse>>
   ) => {
-    res.send(await handleGetCollectRules(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectRules(req));
   }
 );
 
 router.post(
   '/collect/rules',
+  openApiOperation('createCollectRule'),
   needsAuthenticatedUser(),
   async (
     req: CreateCollectRuleRequest,
     res: Response<ApiResponse<CreateCollectRuleResponse>>
   ) => {
-    res.send(await handleCreateCollectRule(req));
+    await runOpenApiOperation(req, res, () => handleCreateCollectRule(req));
   }
 );
 
 router.get(
   '/collect/rules/:id',
+  openApiOperation('getCollectRule'),
   needsAuthenticatedUser(),
   async (
     req: GetCollectRuleRequest,
     res: Response<ApiResponse<GetCollectRuleResponse>>
   ) => {
-    res.send(await handleGetCollectRule(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectRule(req));
   }
 );
 
 router.post(
   '/collect/rules/:id/pause',
+  openApiOperation('pauseCollectRule'),
   needsAuthenticatedUser(),
   async (
     req: PauseCollectRuleRequest,
     res: Response<ApiResponse<PauseCollectRuleResponse>>
   ) => {
-    res.send(await handlePauseCollectRule(req));
+    await runOpenApiOperation(req, res, () => handlePauseCollectRule(req));
   }
 );
 
 router.post(
   '/collect/rules/:id/prepare',
+  openApiOperation('prepareCollectRule'),
   needsAuthenticatedUser(),
   async (
     req: PrepareCollectRuleRequest,
     res: Response<ApiResponse<PrepareCollectRuleResponse>>
   ) => {
-    res.send(await handlePrepareCollectRule(req));
+    await runOpenApiOperation(req, res, () => handlePrepareCollectRule(req));
   }
 );
 
 router.post(
   '/collect/rules/:id/reconcile',
+  openApiOperation('reconcileCollectRule'),
   needsAuthenticatedUser(),
   async (
     req: ReconcileCollectRuleRequest,
     res: Response<ApiResponse<ReconcileCollectRuleResponse>>
   ) => {
-    res.send(await handleReconcileCollectRule(req));
+    await runOpenApiOperation(req, res, () => handleReconcileCollectRule(req));
   }
 );
 
 router.post(
   '/collect/tdh-daily-plans',
+  openApiOperation('createCollectDailyTdhPlan'),
   needsAuthenticatedUser(),
   async (
     req: CreateCollectDailyTdhPlanRequest,
     res: Response<ApiResponse<CreateCollectDailyTdhPlanResponse>>
   ) => {
-    res.send(await handleCreateCollectDailyTdhPlan(req));
+    await runOpenApiOperation(req, res, () => handleCreateCollectDailyTdhPlan(req));
   }
 );
 
 router.get(
   '/collect/tdh-listings',
+  openApiOperation('getCollectTdhListings'),
   async (
     req: GetCollectTdhListingsRequest,
     res: Response<ApiResponse<GetCollectTdhListingsResponse>>
   ) => {
-    res.send(await handleGetCollectTdhListings(req));
+    await runOpenApiOperation(req, res, () => handleGetCollectTdhListings(req));
   }
 );
 
 router.post(
   '/collect/tdh-ranking',
+  openApiOperation('rankCollectTdhPurchases'),
   needsAuthenticatedUser(),
   async (
     req: RankCollectTdhPurchasesRequest,
     res: Response<ApiResponse<RankCollectTdhPurchasesResponse>>
   ) => {
-    res.send(await handleRankCollectTdhPurchases(req));
+    await runOpenApiOperation(req, res, () => handleRankCollectTdhPurchases(req));
   }
 );
 
 router.post(
   '/collect/tdh-scenarios',
+  openApiOperation('projectCollectPurchases'),
   needsAuthenticatedUser(),
   async (
     req: ProjectCollectPurchasesRequest,
     res: Response<ApiResponse<ProjectCollectPurchasesResponse>>
   ) => {
-    res.send(await handleProjectCollectPurchases(req));
+    await runOpenApiOperation(req, res, () => handleProjectCollectPurchases(req));
   }
 );
 
 router.post(
   '/collect/tdh-target-plans',
+  openApiOperation('createCollectTdhTargetPlan'),
   needsAuthenticatedUser(),
   async (
     req: CreateCollectTdhTargetPlanRequest,
     res: Response<ApiResponse<CreateCollectTdhTargetPlanResponse>>
   ) => {
-    res.send(await handleCreateCollectTdhTargetPlan(req));
+    await runOpenApiOperation(req, res, () => handleCreateCollectTdhTargetPlan(req));
   }
 );
 
 router.get(
   '/content-moderation/block-activity',
+  openApiOperation('getContentModerationBlockActivity'),
   needsAuthenticatedUser(),
   async (
     req: GetContentModerationBlockActivityRequest,
     res: Response<ApiResponse<GetContentModerationBlockActivityResponse>>
   ) => {
-    res.send(await handleGetContentModerationBlockActivity(req));
+    await runOpenApiOperation(req, res, () => handleGetContentModerationBlockActivity(req));
   }
 );
 
 router.get(
   '/content-moderation/checks',
+  openApiOperation('getModerationChecks'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationChecksRequest,
     res: Response<ApiResponse<GetModerationChecksResponse>>
   ) => {
-    res.send(await handleGetModerationChecks(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationChecks(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/access',
+  openApiOperation('getModerationAccess'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationAccessRequest,
     res: Response<ApiResponse<GetModerationAccessResponse>>
   ) => {
-    res.send(await handleGetModerationAccess(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationAccess(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/cases',
+  openApiOperation('getModerationReviewCases'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationReviewCasesRequest,
     res: Response<ApiResponse<GetModerationReviewCasesResponse>>
   ) => {
-    res.send(await handleGetModerationReviewCases(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationReviewCases(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/counts',
+  openApiOperation('getModerationCounts'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationCountsRequest,
     res: Response<ApiResponse<GetModerationCountsResponse>>
   ) => {
-    res.send(await handleGetModerationCounts(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationCounts(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/profile/:profile_id',
+  openApiOperation('getModerationProfileCheck'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationProfileCheckRequest,
     res: Response<ApiResponse<GetModerationProfileCheckResponse>>
   ) => {
-    res.send(await handleGetModerationProfileCheck(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationProfileCheck(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/report/:report_id',
+  openApiOperation('getModerationReportCheck'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationReportCheckRequest,
     res: Response<ApiResponse<GetModerationReportCheckResponse>>
   ) => {
-    res.send(await handleGetModerationReportCheck(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationReportCheck(req));
   }
 );
 
 router.get(
   '/content-moderation/checks/:id',
+  openApiOperation('getModerationCheck'),
   needsAuthenticatedUser(),
   async (
     req: GetModerationCheckRequest,
     res: Response<ApiResponse<GetModerationCheckResponse>>
   ) => {
-    res.send(await handleGetModerationCheck(req));
+    await runOpenApiOperation(req, res, () => handleGetModerationCheck(req));
   }
 );
 
 router.post(
   '/content-moderation/checks/:id/actions',
+  openApiOperation('moderationCheckAction'),
   needsAuthenticatedUser(),
   async (
     req: ModerationCheckActionRequest,
     res: Response<ApiResponse<ModerationCheckActionResponse>>
   ) => {
-    res.send(await handleModerationCheckAction(req));
+    await runOpenApiOperation(req, res, () => handleModerationCheckAction(req));
   }
 );
 
 router.get(
   '/content-moderation/profiles/:profile_id/status',
+  openApiOperation('getPublicContentModerationProfileStatus'),
   async (
     req: GetPublicContentModerationProfileStatusRequest,
     res: Response<ApiResponse<GetPublicContentModerationProfileStatusResponse>>
   ) => {
-    res.send(await handleGetPublicContentModerationProfileStatus(req));
+    await runOpenApiOperation(req, res, () => handleGetPublicContentModerationProfileStatus(req));
   }
 );
 
 router.get(
   '/device-grants',
+  openApiOperation('getDeviceGrants'),
   needsAuthenticatedUser(),
   async (
     req: GetDeviceGrantsRequest,
     res: Response<ApiResponse<GetDeviceGrantsResponse>>
   ) => {
-    res.send(await handleGetDeviceGrants(req));
+    await runOpenApiOperation(req, res, () => handleGetDeviceGrants(req));
   }
 );
 
 router.post(
   '/device-grants',
+  openApiOperation('registerDeviceGrant'),
   needsAuthenticatedUser(),
   async (
     req: RegisterDeviceGrantRequest,
     res: Response<ApiResponse<RegisterDeviceGrantResponse>>
   ) => {
-    res.send(await handleRegisterDeviceGrant(req));
+    await runOpenApiOperation(req, res, () => handleRegisterDeviceGrant(req));
   }
 );
 
 router.post(
   '/device-grants/:grantId/acknowledge',
+  openApiOperation('acknowledgeDeviceGrant'),
   needsAuthenticatedUser(),
   async (
     req: AcknowledgeDeviceGrantRequest,
     res: Response<ApiResponse<AcknowledgeDeviceGrantResponse>>
   ) => {
-    res.send(await handleAcknowledgeDeviceGrant(req));
+    await runOpenApiOperation(req, res, () => handleAcknowledgeDeviceGrant(req));
   }
 );
 
 router.post(
   '/device-grants/:grantId/label',
+  openApiOperation('renameDeviceGrant'),
   needsAuthenticatedUser(),
   async (
     req: RenameDeviceGrantRequest,
     res: Response<ApiResponse<RenameDeviceGrantResponse>>
   ) => {
-    res.send(await handleRenameDeviceGrant(req));
+    await runOpenApiOperation(req, res, () => handleRenameDeviceGrant(req));
   }
 );
 
 router.post(
   '/device-grants/:grantId/revoke',
+  openApiOperation('revokeDeviceGrant'),
   needsAuthenticatedUser(),
   async (
     req: RevokeDeviceGrantRequest,
     res: Response<ApiResponse<RevokeDeviceGrantResponse>>
   ) => {
-    res.send(await handleRevokeDeviceGrant(req));
+    await runOpenApiOperation(req, res, () => handleRevokeDeviceGrant(req));
   }
 );
 
 router.get(
   '/device-security-notices',
+  openApiOperation('getDeviceSecurityNotices'),
   needsAuthenticatedUser(),
   async (
     req: GetDeviceSecurityNoticesRequest,
     res: Response<ApiResponse<GetDeviceSecurityNoticesResponse>>
   ) => {
-    res.send(await handleGetDeviceSecurityNotices(req));
+    await runOpenApiOperation(req, res, () => handleGetDeviceSecurityNotices(req));
   }
 );
 
 router.get(
   '/distributions/:contract/:card_id/wallet-allocations',
+  openApiOperation('getWalletDistributionAllocations'),
   cacheRequest({ ttl: Time.seconds(60) }),
   async (
     req: GetWalletDistributionAllocationsRequest,
     res: Response<ApiResponse<GetWalletDistributionAllocationsResponse>>
   ) => {
-    res.send(await handleGetWalletDistributionAllocations(req));
+    await runOpenApiOperation(req, res, () => handleGetWalletDistributionAllocations(req));
   }
 );
 
 router.get(
   '/dm-drops/unread',
+  openApiOperation('getDmDropsUnread'),
   needsAuthenticatedUser(),
   async (
     req: GetDmDropsUnreadRequest,
     res: Response<ApiResponse<GetDmDropsUnreadResponse>>
   ) => {
-    res.send(await handleGetDmDropsUnread(req));
+    await runOpenApiOperation(req, res, () => handleGetDmDropsUnread(req));
   }
 );
 
 router.get(
   '/dm-drops/unread/snapshot',
+  openApiOperation('getDmUnreadSnapshot'),
   needsAuthenticatedUser(),
   async (
     req: GetDmUnreadSnapshotRequest,
     res: Response<ApiResponse<GetDmUnreadSnapshotResponse>>
   ) => {
-    res.send(await handleGetDmUnreadSnapshot(req));
+    await runOpenApiOperation(req, res, () => handleGetDmUnreadSnapshot(req));
   }
 );
 
 router.get(
   '/drop-forge/automation-settings',
+  openApiOperation('getDropForgeSettings'),
   needsAuthenticatedUser(),
   async (
     req: GetDropForgeSettingsRequest,
     res: Response<ApiResponse<GetDropForgeSettingsResponse>>
   ) => {
-    res.send(await getDropForgeSettings(req));
+    await runOpenApiOperation(req, res, () => getDropForgeSettings(req));
   }
 );
 
 router.put(
   '/drop-forge/automation-settings',
+  openApiOperation('putDropForgeSettings'),
   needsAuthenticatedUser(),
   async (
     req: PutDropForgeSettingsRequest,
     res: Response<ApiResponse<PutDropForgeSettingsResponse>>
   ) => {
-    res.send(await putDropForgeSettings(req));
+    await runOpenApiOperation(req, res, () => putDropForgeSettings(req));
   }
 );
 
 router.get(
   '/drop-forge/distribution-jobs/:contract/:claim_id',
+  openApiOperation('getLatestDropForgeProcess'),
   needsAuthenticatedUser(),
   async (
     req: GetLatestDropForgeProcessRequest,
     res: Response<ApiResponse<GetLatestDropForgeProcessResponse>>
   ) => {
-    res.send(await getLatestDropForgeProcess(req));
+    await runOpenApiOperation(req, res, () => getLatestDropForgeProcess(req));
   }
 );
 
 router.post(
   '/drop-forge/distribution-jobs/:contract/:claim_id',
+  openApiOperation('createDropForgeDistributionJob'),
   needsAuthenticatedUser(),
   async (
     req: CreateDropForgeDistributionJobRequest,
     res: Response<ApiResponse<CreateDropForgeDistributionJobResponse>>
   ) => {
-    res.send(await createDropForgeDistributionJob(req));
+    await runOpenApiOperation(req, res, () => createDropForgeDistributionJob(req));
   }
 );
 
 router.get(
   '/drop-forge/distribution-jobs/:job_id',
+  openApiOperation('getDropForgeDistributionJob'),
   needsAuthenticatedUser(),
   async (
     req: GetDropForgeDistributionJobRequest,
     res: Response<ApiResponse<GetDropForgeDistributionJobResponse>>
   ) => {
-    res.send(await getDropForgeDistributionJob(req));
+    await runOpenApiOperation(req, res, () => getDropForgeDistributionJob(req));
   }
 );
 
 router.get(
   '/drop-forge/distribution-jobs/:job_id/lists/:phase_id/:list',
+  openApiOperation('getDropForgeCompletedList'),
   needsAuthenticatedUser(),
   async (
     req: GetDropForgeCompletedListRequest,
     res: Response<ApiResponse<GetDropForgeCompletedListResponse>>
   ) => {
-    res.send(await getDropForgeCompletedList(req));
+    await runOpenApiOperation(req, res, () => getDropForgeCompletedList(req));
   }
 );
 
 router.get(
   '/drop-forge/distribution-preparation/:contract/:claim_id',
+  openApiOperation('getDropForgePreparation'),
   needsAuthenticatedUser(),
   async (
     req: GetDropForgePreparationRequest,
     res: Response<ApiResponse<GetDropForgePreparationResponse>>
   ) => {
-    res.send(await getDropForgePreparation(req));
+    await runOpenApiOperation(req, res, () => getDropForgePreparation(req));
   }
 );
 
 router.post(
   '/drop-forge/funding',
+  openApiOperation('postDropForgeFunding'),
   needsAuthenticatedUser(),
   async (
     req: PostDropForgeFundingRequest,
     res: Response<ApiResponse<PostDropForgeFundingResponse>>
   ) => {
-    res.send(await postDropForgeFunding(req));
+    await runOpenApiOperation(req, res, () => postDropForgeFunding(req));
   }
 );
 
 router.get(
   '/drop-forge/launches/:contract/:claim_id',
+  openApiOperation('getDropForgeLaunch'),
   needsAuthenticatedUser(),
   async (
     req: GetDropForgeLaunchRequest,
     res: Response<ApiResponse<GetDropForgeLaunchResponse>>
   ) => {
-    res.send(await getDropForgeLaunch(req));
+    await runOpenApiOperation(req, res, () => getDropForgeLaunch(req));
   }
 );
 
 router.put(
   '/drop-forge/launches/:contract/:claim_id',
+  openApiOperation('putDropForgeLaunch'),
   needsAuthenticatedUser(),
   async (
     req: PutDropForgeLaunchRequest,
     res: Response<ApiResponse<PutDropForgeLaunchResponse>>
   ) => {
-    res.send(await putDropForgeLaunch(req));
+    await runOpenApiOperation(req, res, () => putDropForgeLaunch(req));
   }
 );
 
 router.post(
   '/drop-forge/launches/:contract/:claim_id/control',
+  openApiOperation('controlDropForgeLaunch'),
   needsAuthenticatedUser(),
   async (
     req: ControlDropForgeLaunchRequest,
     res: Response<ApiResponse<ControlDropForgeLaunchResponse>>
   ) => {
-    res.send(await controlDropForgeLaunch(req));
+    await runOpenApiOperation(req, res, () => controlDropForgeLaunch(req));
   }
 );
 
 router.post(
   '/drop-forge/launches/:contract/:claim_id/manual',
+  openApiOperation('coordinateDropForgeManualAction'),
   needsAuthenticatedUser(),
   async (
     req: CoordinateDropForgeManualActionRequest,
     res: Response<ApiResponse<CoordinateDropForgeManualActionResponse>>
   ) => {
-    res.send(await coordinateDropForgeManualAction(req));
+    await runOpenApiOperation(req, res, () => coordinateDropForgeManualAction(req));
   }
 );
 
 router.post(
   '/drop-forge/launches/:contract/:claim_id/metadata',
+  openApiOperation('updateDropForgeMetadata'),
   needsAuthenticatedUser(),
   async (
     req: UpdateDropForgeMetadataRequest,
     res: Response<ApiResponse<UpdateDropForgeMetadataResponse>>
   ) => {
-    res.send(await updateDropForgeMetadata(req));
+    await runOpenApiOperation(req, res, () => updateDropForgeMetadata(req));
   }
 );
 
 router.post(
   '/drop-forge/launches/:contract/:claim_id/ready',
+  openApiOperation('readyDropForgeLaunch'),
   needsAuthenticatedUser(),
   async (
     req: ReadyDropForgeLaunchRequest,
     res: Response<ApiResponse<ReadyDropForgeLaunchResponse>>
   ) => {
-    res.send(await readyDropForgeLaunch(req));
+    await runOpenApiOperation(req, res, () => readyDropForgeLaunch(req));
   }
 );
 
 router.post(
   '/drop-forge/launches/:contract/:claim_id/recovery',
+  openApiOperation('recoverDropForgeLaunch'),
   needsAuthenticatedUser(),
   async (
     req: RecoverDropForgeLaunchRequest,
     res: Response<ApiResponse<RecoverDropForgeLaunchResponse>>
   ) => {
-    res.send(await recoverDropForgeLaunch(req));
+    await runOpenApiOperation(req, res, () => recoverDropForgeLaunch(req));
   }
 );
 
 router.post(
   '/drop-media/proposal-frame',
+  openApiOperation('createProposalFrame'),
   needsAuthenticatedUser(),
   async (
     req: CreateProposalFrameRequest,
     res: Response<ApiResponse<CreateProposalFrameResponse>>
   ) => {
-    res.send(await handleCreateProposalFrame(req));
+    await runOpenApiOperation(req, res, () => handleCreateProposalFrame(req));
   }
 );
 
 router.get(
   '/drops/signed-events',
+  openApiOperation('getDropsSignedEvents'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropsSignedEventsRequest,
     res: Response<ApiResponse<GetDropsSignedEventsResponse>>
   ) => {
-    res.send(await handleGetDropsSignedEvents(req));
+    await runOpenApiOperation(req, res, () => handleGetDropsSignedEvents(req));
   }
 );
 
 router.get(
   '/drops/:drop_id/collaborations',
+  openApiOperation('getMemeCollaborationState'),
   maybeAuthenticatedUser(),
   async (
     req: GetMemeCollaborationStateRequest,
     res: Response<ApiResponse<GetMemeCollaborationStateResponse>>
   ) => {
-    res.send(await getMemeCollaborationState(req));
+    await runOpenApiOperation(req, res, () => getMemeCollaborationState(req));
   }
 );
 
 router.post(
   '/drops/:drop_id/collaborations',
+  openApiOperation('inviteMemeCollaborators'),
   needsAuthenticatedUser(),
   async (
     req: InviteMemeCollaboratorsRequest,
     res: Response<ApiResponse<InviteMemeCollaboratorsResponse>>
   ) => {
-    res.send(await inviteMemeCollaborators(req));
+    await runOpenApiOperation(req, res, () => inviteMemeCollaborators(req));
   }
 );
 
 router.post(
   '/drops/:drop_id/collaborations/:invitation_id/response',
+  openApiOperation('respondToMemeCollaboration'),
   needsAuthenticatedUser(),
   async (
     req: RespondToMemeCollaborationRequest,
     res: Response<ApiResponse<RespondToMemeCollaborationResponse>>
   ) => {
-    res.send(await respondToMemeCollaboration(req));
+    await runOpenApiOperation(req, res, () => respondToMemeCollaboration(req));
   }
 );
 
 router.get(
   '/drops/:dropId/signed-events',
+  openApiOperation('getDropSignedEvents'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropSignedEventsRequest,
     res: Response<ApiResponse<GetDropSignedEventsResponse>>
   ) => {
-    res.send(await handleGetDropSignedEvents(req));
+    await runOpenApiOperation(req, res, () => handleGetDropSignedEvents(req));
   }
 );
 
 router.post(
   '/drops/:id/collapse-replies',
+  openApiOperation('setDropReplyCollapse'),
   needsAuthenticatedUser(),
   async (
     req: SetDropReplyCollapseRequest,
     res: Response<ApiResponse<SetDropReplyCollapseResponse>>
   ) => {
-    res.send(await handleSetDropReplyCollapse(req));
+    await runOpenApiOperation(req, res, () => handleSetDropReplyCollapse(req));
   }
 );
 
 router.get(
   '/drops-bookmarked/status',
+  openApiOperation('getDropBookmarksStatus'),
   needsAuthenticatedUser(),
   async (
     req: GetDropBookmarksStatusRequest,
     res: Response<ApiResponse<GetDropBookmarksStatusResponse>>
   ) => {
-    res.send(await getDropBookmarksStatus(req));
+    await runOpenApiOperation(req, res, () => getDropBookmarksStatus(req));
   }
 );
 
 router.delete(
   '/e2ee/backup',
+  openApiOperation('e2eeDeleteBackups'),
   needsAuthenticatedUser(),
   async (
     req: E2eeDeleteBackupsRequest,
     res: Response<ApiResponse<E2eeDeleteBackupsResponse>>
   ) => {
-    res.send(await handleE2eeDeleteBackups(req));
+    await runOpenApiOperation(req, res, () => handleE2eeDeleteBackups(req));
   }
 );
 
 router.get(
   '/e2ee/backup',
+  openApiOperation('e2eeGetBackupStatus'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetBackupStatusRequest,
     res: Response<ApiResponse<E2eeGetBackupStatusResponse>>
   ) => {
-    res.send(await handleE2eeGetBackupStatus(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetBackupStatus(req));
   }
 );
 
 router.post(
   '/e2ee/backups',
+  openApiOperation('e2eeCreateBackup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCreateBackupRequest,
     res: Response<ApiResponse<E2eeCreateBackupResponse>>
   ) => {
-    res.send(await handleE2eeCreateBackup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCreateBackup(req));
   }
 );
 
 router.get(
   '/e2ee/backups/:backup_id',
+  openApiOperation('e2eeGetBackup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetBackupRequest,
     res: Response<ApiResponse<E2eeGetBackupResponse>>
   ) => {
-    res.send(await handleE2eeGetBackup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetBackup(req));
   }
 );
 
 router.post(
   '/e2ee/backups/:backup_id/activate',
+  openApiOperation('e2eeActivateBackup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeActivateBackupRequest,
     res: Response<ApiResponse<E2eeActivateBackupResponse>>
   ) => {
-    res.send(await handleE2eeActivateBackup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeActivateBackup(req));
   }
 );
 
 router.get(
   '/e2ee/backups/:backup_id/chunks',
+  openApiOperation('e2eeListBackupChunks'),
   needsAuthenticatedUser(),
   async (
     req: E2eeListBackupChunksRequest,
     res: Response<ApiResponse<E2eeListBackupChunksResponse>>
   ) => {
-    res.send(await handleE2eeListBackupChunks(req));
+    await runOpenApiOperation(req, res, () => handleE2eeListBackupChunks(req));
   }
 );
 
 router.post(
   '/e2ee/backups/:backup_id/chunks',
+  openApiOperation('e2eeAppendBackupChunk'),
   needsAuthenticatedUser(),
   async (
     req: E2eeAppendBackupChunkRequest,
     res: Response<ApiResponse<E2eeAppendBackupChunkResponse>>
   ) => {
-    res.send(await handleE2eeAppendBackupChunk(req));
+    await runOpenApiOperation(req, res, () => handleE2eeAppendBackupChunk(req));
   }
 );
 
 router.get(
   '/e2ee/backups/:backup_id/chunks/:seq',
+  openApiOperation('e2eeGetBackupChunk'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetBackupChunkRequest,
     res: Response<ApiResponse<E2eeGetBackupChunkResponse>>
   ) => {
-    res.send(await handleE2eeGetBackupChunk(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetBackupChunk(req));
   }
 );
 
 router.post(
   '/e2ee/backups/:backup_id/compact',
+  openApiOperation('e2eeCompactBackup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCompactBackupRequest,
     res: Response<ApiResponse<E2eeCompactBackupResponse>>
   ) => {
-    res.send(await handleE2eeCompactBackup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCompactBackup(req));
   }
 );
 
 router.post(
   '/e2ee/blobs',
+  openApiOperation('e2eeCreateBlob'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCreateBlobRequest,
     res: Response<ApiResponse<E2eeCreateBlobResponse>>
   ) => {
-    res.send(await handleE2eeCreateBlob(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCreateBlob(req));
   }
 );
 
 router.get(
   '/e2ee/blobs/:blob_id/chunks/:index',
+  openApiOperation('e2eeGetBlobChunk'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetBlobChunkRequest,
     res: Response<ApiResponse<E2eeGetBlobChunkResponse>>
   ) => {
-    res.send(await handleE2eeGetBlobChunk(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetBlobChunk(req));
   }
 );
 
 router.put(
   '/e2ee/blobs/:blob_id/chunks/:index',
+  openApiOperation('e2eePutBlobChunk'),
   needsAuthenticatedUser(),
   async (
     req: E2eePutBlobChunkRequest,
     res: Response<ApiResponse<E2eePutBlobChunkResponse>>
   ) => {
-    res.send(await handleE2eePutBlobChunk(req));
+    await runOpenApiOperation(req, res, () => handleE2eePutBlobChunk(req));
   }
 );
 
 router.post(
   '/e2ee/blobs/:blob_id/complete',
+  openApiOperation('e2eeCompleteBlob'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCompleteBlobRequest,
     res: Response<ApiResponse<E2eeCompleteBlobResponse>>
   ) => {
-    res.send(await handleE2eeCompleteBlob(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCompleteBlob(req));
   }
 );
 
 router.post(
   '/e2ee/devices',
+  openApiOperation('e2eeRegisterDevice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeRegisterDeviceRequest,
     res: Response<ApiResponse<E2eeRegisterDeviceResponse>>
   ) => {
-    res.send(await handleE2eeRegisterDevice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeRegisterDevice(req));
   }
 );
 
 router.post(
   '/e2ee/devices/login-grant',
+  openApiOperation('e2eeRegisterLoginGrantDevice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeRegisterLoginGrantDeviceRequest,
     res: Response<ApiResponse<E2eeRegisterLoginGrantDeviceResponse>>
   ) => {
-    res.send(await handleE2eeRegisterLoginGrantDevice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeRegisterLoginGrantDevice(req));
   }
 );
 
 router.post(
   '/e2ee/devices/lookup',
+  openApiOperation('e2eeLookupDevices'),
   needsAuthenticatedUser(),
   async (
     req: E2eeLookupDevicesRequest,
     res: Response<ApiResponse<E2eeLookupDevicesResponse>>
   ) => {
-    res.send(await handleE2eeLookupDevices(req));
+    await runOpenApiOperation(req, res, () => handleE2eeLookupDevices(req));
   }
 );
 
 router.get(
   '/e2ee/devices/:device_key',
+  openApiOperation('e2eeGetDevice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetDeviceRequest,
     res: Response<ApiResponse<E2eeGetDeviceResponse>>
   ) => {
-    res.send(await handleE2eeGetDevice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetDevice(req));
   }
 );
 
 router.post(
   '/e2ee/devices/:device_key/acknowledge',
+  openApiOperation('e2eeAcknowledgeDeviceNotice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeAcknowledgeDeviceNoticeRequest,
     res: Response<ApiResponse<E2eeAcknowledgeDeviceNoticeResponse>>
   ) => {
-    res.send(await handleE2eeAcknowledgeDeviceNotice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeAcknowledgeDeviceNotice(req));
   }
 );
 
 router.get(
   '/e2ee/devices/:device_key/groups',
+  openApiOperation('e2eeGetDeviceGroups'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetDeviceGroupsRequest,
     res: Response<ApiResponse<E2eeGetDeviceGroupsResponse>>
   ) => {
-    res.send(await handleE2eeGetDeviceGroups(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetDeviceGroups(req));
   }
 );
 
 router.get(
   '/e2ee/devices/:device_key/inbox-status',
+  openApiOperation('e2eeGetDeviceInboxStatus'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetDeviceInboxStatusRequest,
     res: Response<ApiResponse<E2eeGetDeviceInboxStatusResponse>>
   ) => {
-    res.send(await handleE2eeGetDeviceInboxStatus(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetDeviceInboxStatus(req));
   }
 );
 
 router.post(
   '/e2ee/devices/:device_key/key-packages',
+  openApiOperation('e2eeUploadKeyPackages'),
   needsAuthenticatedUser(),
   async (
     req: E2eeUploadKeyPackagesRequest,
     res: Response<ApiResponse<E2eeUploadKeyPackagesResponse>>
   ) => {
-    res.send(await handleE2eeUploadKeyPackages(req));
+    await runOpenApiOperation(req, res, () => handleE2eeUploadKeyPackages(req));
   }
 );
 
 router.post(
   '/e2ee/devices/:device_key/label',
+  openApiOperation('e2eeRenameDevice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeRenameDeviceRequest,
     res: Response<ApiResponse<E2eeRenameDeviceResponse>>
   ) => {
-    res.send(await handleE2eeRenameDevice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeRenameDevice(req));
   }
 );
 
 router.post(
   '/e2ee/devices/:device_key/revoke',
+  openApiOperation('e2eeRevokeDevice'),
   needsAuthenticatedUser(),
   async (
     req: E2eeRevokeDeviceRequest,
     res: Response<ApiResponse<E2eeRevokeDeviceResponse>>
   ) => {
-    res.send(await handleE2eeRevokeDevice(req));
+    await runOpenApiOperation(req, res, () => handleE2eeRevokeDevice(req));
   }
 );
 
 router.get(
   '/e2ee/devices/:device_key/welcomes',
+  openApiOperation('e2eeGetWelcomes'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetWelcomesRequest,
     res: Response<ApiResponse<E2eeGetWelcomesResponse>>
   ) => {
-    res.send(await handleE2eeGetWelcomes(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetWelcomes(req));
   }
 );
 
 router.post(
   '/e2ee/devices/:device_key/welcomes/:welcome_id/ack',
+  openApiOperation('e2eeAckWelcome'),
   needsAuthenticatedUser(),
   async (
     req: E2eeAckWelcomeRequest,
     res: Response<ApiResponse<E2eeAckWelcomeResponse>>
   ) => {
-    res.send(await handleE2eeAckWelcome(req));
+    await runOpenApiOperation(req, res, () => handleE2eeAckWelcome(req));
   }
 );
 
 router.post(
   '/e2ee/eligibility',
+  openApiOperation('e2eeCheckEligibility'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCheckEligibilityRequest,
     res: Response<ApiResponse<E2eeCheckEligibilityResponse>>
   ) => {
-    res.send(await handleE2eeCheckEligibility(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCheckEligibility(req));
   }
 );
 
 router.post(
   '/e2ee/groups',
+  openApiOperation('e2eeCreateGroup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCreateGroupRequest,
     res: Response<ApiResponse<E2eeCreateGroupResponse>>
   ) => {
-    res.send(await handleE2eeCreateGroup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCreateGroup(req));
   }
 );
 
 router.get(
   '/e2ee/groups/:group',
+  openApiOperation('e2eeGetGroup'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetGroupRequest,
     res: Response<ApiResponse<E2eeGetGroupResponse>>
   ) => {
-    res.send(await handleE2eeGetGroup(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetGroup(req));
   }
 );
 
 router.post(
   '/e2ee/groups/:group/entries',
+  openApiOperation('e2eeSubmitEntry'),
   needsAuthenticatedUser(),
   async (
     req: E2eeSubmitEntryRequest,
     res: Response<ApiResponse<E2eeSubmitEntryResponse>>
   ) => {
-    res.send(await handleE2eeSubmitEntry(req));
+    await runOpenApiOperation(req, res, () => handleE2eeSubmitEntry(req));
   }
 );
 
 router.get(
   '/e2ee/groups/:group/log',
+  openApiOperation('e2eeGetGroupLog'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetGroupLogRequest,
     res: Response<ApiResponse<E2eeGetGroupLogResponse>>
   ) => {
-    res.send(await handleE2eeGetGroupLog(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetGroupLog(req));
   }
 );
 
 router.post(
   '/e2ee/groups/:group/messages',
+  openApiOperation('e2eeSendMessage'),
   needsAuthenticatedUser(),
   async (
     req: E2eeSendMessageRequest,
     res: Response<ApiResponse<E2eeSendMessageResponse>>
   ) => {
-    res.send(await handleE2eeSendMessage(req));
+    await runOpenApiOperation(req, res, () => handleE2eeSendMessage(req));
   }
 );
 
 router.post(
   '/e2ee/groups/:group/roster',
+  openApiOperation('e2eeRepairRoster'),
   needsAuthenticatedUser(),
   async (
     req: E2eeRepairRosterRequest,
     res: Response<ApiResponse<E2eeRepairRosterResponse>>
   ) => {
-    res.send(await handleE2eeRepairRoster(req));
+    await runOpenApiOperation(req, res, () => handleE2eeRepairRoster(req));
   }
 );
 
 router.post(
   '/e2ee/key-packages/claim',
+  openApiOperation('e2eeClaimKeyPackages'),
   needsAuthenticatedUser(),
   async (
     req: E2eeClaimKeyPackagesRequest,
     res: Response<ApiResponse<E2eeClaimKeyPackagesResponse>>
   ) => {
-    res.send(await handleE2eeClaimKeyPackages(req));
+    await runOpenApiOperation(req, res, () => handleE2eeClaimKeyPackages(req));
   }
 );
 
 router.get(
   '/e2ee/me',
+  openApiOperation('e2eeGetMe'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetMeRequest,
     res: Response<ApiResponse<E2eeGetMeResponse>>
   ) => {
-    res.send(await handleE2eeGetMe(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetMe(req));
   }
 );
 
 router.get(
   '/e2ee/profiles/:profile_id/devices',
+  openApiOperation('e2eeGetProfileDevices'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetProfileDevicesRequest,
     res: Response<ApiResponse<E2eeGetProfileDevicesResponse>>
   ) => {
-    res.send(await handleE2eeGetProfileDevices(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetProfileDevices(req));
   }
 );
 
 router.post(
   '/e2ee/reports',
+  openApiOperation('e2eeReportMessage'),
   needsAuthenticatedUser(),
   async (
     req: E2eeReportMessageRequest,
     res: Response<ApiResponse<E2eeReportMessageResponse>>
   ) => {
-    res.send(await handleE2eeReportMessage(req));
+    await runOpenApiOperation(req, res, () => handleE2eeReportMessage(req));
   }
 );
 
 router.get(
   '/e2ee/trust-and-safety/reports',
+  openApiOperation('e2eeListTrustAndSafetyReports'),
   needsAuthenticatedUser(),
   async (
     req: E2eeListTrustAndSafetyReportsRequest,
     res: Response<ApiResponse<E2eeListTrustAndSafetyReportsResponse>>
   ) => {
-    res.send(await handleE2eeListTrustAndSafetyReports(req));
+    await runOpenApiOperation(req, res, () => handleE2eeListTrustAndSafetyReports(req));
   }
 );
 
 router.get(
   '/e2ee/trust-and-safety/reports/:report_id',
+  openApiOperation('e2eeGetTrustAndSafetyReport'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetTrustAndSafetyReportRequest,
     res: Response<ApiResponse<E2eeGetTrustAndSafetyReportResponse>>
   ) => {
-    res.send(await handleE2eeGetTrustAndSafetyReport(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetTrustAndSafetyReport(req));
   }
 );
 
 router.post(
   '/e2ee/trust-and-safety/reports/:report_id/hold',
+  openApiOperation('e2eeSetTrustAndSafetyReportHold'),
   needsAuthenticatedUser(),
   async (
     req: E2eeSetTrustAndSafetyReportHoldRequest,
     res: Response<ApiResponse<E2eeSetTrustAndSafetyReportHoldResponse>>
   ) => {
-    res.send(await handleE2eeSetTrustAndSafetyReportHold(req));
+    await runOpenApiOperation(req, res, () => handleE2eeSetTrustAndSafetyReportHold(req));
   }
 );
 
 router.post(
   '/groups/preview-members',
+  openApiOperation('previewGroupMembers'),
   needsAuthenticatedUser(),
   async (
     req: PreviewGroupMembersRequest,
     res: Response<ApiResponse<PreviewGroupMembersResponse>>
   ) => {
-    res.send(await handlePreviewGroupMembers(req));
+    await runOpenApiOperation(req, res, () => handlePreviewGroupMembers(req));
   }
 );
 
 router.delete(
   '/identities/:id/artwork-alerts',
+  openApiOperation('disableArtistArtworkAlert'),
   needsAuthenticatedUser(),
   async (
     req: DisableArtistArtworkAlertRequest,
     res: Response<ApiResponse<DisableArtistArtworkAlertResponse>>
   ) => {
-    res.send(await handleDisableArtistArtworkAlert(req));
+    await runOpenApiOperation(req, res, () => handleDisableArtistArtworkAlert(req));
   }
 );
 
 router.get(
   '/identities/:id/artwork-alerts',
+  openApiOperation('getArtistArtworkAlert'),
   needsAuthenticatedUser(),
   async (
     req: GetArtistArtworkAlertRequest,
     res: Response<ApiResponse<GetArtistArtworkAlertResponse>>
   ) => {
-    res.send(await handleGetArtistArtworkAlert(req));
+    await runOpenApiOperation(req, res, () => handleGetArtistArtworkAlert(req));
   }
 );
 
 router.post(
   '/identities/:id/artwork-alerts',
+  openApiOperation('enableArtistArtworkAlert'),
   needsAuthenticatedUser(),
   async (
     req: EnableArtistArtworkAlertRequest,
     res: Response<ApiResponse<EnableArtistArtworkAlertResponse>>
   ) => {
-    res.send(await handleEnableArtistArtworkAlert(req));
+    await runOpenApiOperation(req, res, () => handleEnableArtistArtworkAlert(req));
   }
 );
 
 router.get(
   '/market/batch-capabilities',
+  openApiOperation('getMarketBatchCapabilities'),
   maybeAuthenticatedUser(),
   async (
     req: GetMarketBatchCapabilitiesRequest,
     res: Response<ApiResponse<GetMarketBatchCapabilitiesResponse>>
   ) => {
-    res.send(await handleGetMarketBatchCapabilities(req));
+    await runOpenApiOperation(req, res, () => handleGetMarketBatchCapabilities(req));
   }
 );
 
 router.get(
   '/market/listings',
+  openApiOperation('getMarketListings'),
   async (
     req: GetMarketListingsRequest,
     res: Response<ApiResponse<GetMarketListingsResponse>>
   ) => {
-    res.send(await handleGetMarketListings(req));
+    await runOpenApiOperation(req, res, () => handleGetMarketListings(req));
   }
 );
 
 router.get(
   '/market/me/operations',
+  openApiOperation('getMyMarketOperations'),
   needsAuthenticatedUser(),
   async (
     req: GetMyMarketOperationsRequest,
     res: Response<ApiResponse<GetMyMarketOperationsResponse>>
   ) => {
-    res.send(await handleGetMyMarketOperations(req));
+    await runOpenApiOperation(req, res, () => handleGetMyMarketOperations(req));
   }
 );
 
 router.post(
   '/market/operations',
+  openApiOperation('prepareMarketOperation'),
   needsAuthenticatedUser(),
   async (
     req: PrepareMarketOperationRequest,
     res: Response<ApiResponse<PrepareMarketOperationResponse>>
   ) => {
-    res.send(await handlePrepareMarketOperation(req));
+    await runOpenApiOperation(req, res, () => handlePrepareMarketOperation(req));
   }
 );
 
 router.get(
   '/market/operations/:id',
+  openApiOperation('getMarketOperation'),
   needsAuthenticatedUser(),
   async (
     req: GetMarketOperationRequest,
     res: Response<ApiResponse<GetMarketOperationResponse>>
   ) => {
-    res.send(await handleGetMarketOperation(req));
+    await runOpenApiOperation(req, res, () => handleGetMarketOperation(req));
   }
 );
 
 router.post(
   '/market/operations/:id/continue',
+  openApiOperation('continueMarketOperation'),
   needsAuthenticatedUser(),
   async (
     req: ContinueMarketOperationRequest,
     res: Response<ApiResponse<ContinueMarketOperationResponse>>
   ) => {
-    res.send(await handleContinueMarketOperation(req));
+    await runOpenApiOperation(req, res, () => handleContinueMarketOperation(req));
   }
 );
 
 router.post(
   '/market/operations/:id/preflight',
+  openApiOperation('preflightMarketBatch'),
   needsAuthenticatedUser(),
   async (
     req: PreflightMarketBatchRequest,
     res: Response<ApiResponse<PreflightMarketBatchResponse>>
   ) => {
-    res.send(await handlePreflightMarketBatch(req));
+    await runOpenApiOperation(req, res, () => handlePreflightMarketBatch(req));
   }
 );
 
 router.post(
   '/market/operations/:id/send-attempts',
+  openApiOperation('beginMarketTransactionAttempt'),
   needsAuthenticatedUser(),
   async (
     req: BeginMarketTransactionAttemptRequest,
     res: Response<ApiResponse<BeginMarketTransactionAttemptResponse>>
   ) => {
-    res.send(await handleBeginMarketTransactionAttempt(req));
+    await runOpenApiOperation(req, res, () => handleBeginMarketTransactionAttempt(req));
   }
 );
 
 router.post(
   '/market/operations/:id/send-attempts/rejection',
+  openApiOperation('rejectMarketTransactionAttempt'),
   needsAuthenticatedUser(),
   async (
     req: RejectMarketTransactionAttemptRequest,
     res: Response<ApiResponse<RejectMarketTransactionAttemptResponse>>
   ) => {
-    res.send(await handleRejectMarketTransactionAttempt(req));
+    await runOpenApiOperation(req, res, () => handleRejectMarketTransactionAttempt(req));
   }
 );
 
 router.post(
   '/market/operations/:id/signature',
+  openApiOperation('publishMarketOperation'),
   needsAuthenticatedUser(),
   async (
     req: PublishMarketOperationRequest,
     res: Response<ApiResponse<PublishMarketOperationResponse>>
   ) => {
-    res.send(await handlePublishMarketOperation(req));
+    await runOpenApiOperation(req, res, () => handlePublishMarketOperation(req));
   }
 );
 
 router.post(
   '/market/operations/:id/submissions',
+  openApiOperation('submitMarketOperation'),
   needsAuthenticatedUser(),
   async (
     req: SubmitMarketOperationRequest,
     res: Response<ApiResponse<SubmitMarketOperationResponse>>
   ) => {
-    res.send(await handleSubmitMarketOperation(req));
+    await runOpenApiOperation(req, res, () => handleSubmitMarketOperation(req));
   }
 );
 
 router.get(
   '/market/orders',
+  openApiOperation('getMarketOrders'),
   async (
     req: GetMarketOrdersRequest,
     res: Response<ApiResponse<GetMarketOrdersResponse>>
   ) => {
-    res.send(await handleGetMarketOrders(req));
+    await runOpenApiOperation(req, res, () => handleGetMarketOrders(req));
   }
 );
 
 router.get(
   '/market/orders/:order_hash',
+  openApiOperation('getMarketOrder'),
   async (
     req: GetMarketOrderRequest,
     res: Response<ApiResponse<GetMarketOrderResponse>>
   ) => {
-    res.send(await handleGetMarketOrder(req));
+    await runOpenApiOperation(req, res, () => handleGetMarketOrder(req));
   }
 );
 
 router.get(
   '/market-depth/:contract/:token_id',
+  openApiOperation('getNftMarketDepth'),
   async (
     req: GetNftMarketDepthRequest,
     res: Response<ApiResponse<GetNftMarketDepthResponse>>
   ) => {
-    res.send(await handleGetNftMarketDepth(req));
+    await runOpenApiOperation(req, res, () => handleGetNftMarketDepth(req));
   }
 );
 
 router.post(
   '/media/resolve',
+  openApiOperation('resolveDecentralizedMedia'),
   async (
     req: ResolveDecentralizedMediaRequest,
     res: Response<ApiResponse<ResolveDecentralizedMediaResponse>>
   ) => {
-    res.send(await handleResolveDecentralizedMedia(req));
+    await runOpenApiOperation(req, res, () => handleResolveDecentralizedMedia(req));
   }
 );
 
 router.get(
   '/meme-cards/:meme_card_id/drop',
+  openApiOperation('getMemeCardDropMapping'),
   cacheRequest({ ttl: Time.seconds(300) }),
   async (
     req: GetMemeCardDropMappingRequest,
     res: Response<ApiResponse<GetMemeCardDropMappingResponse>>
   ) => {
-    res.send(await handleGetMemeCardDropMapping(req));
+    await runOpenApiOperation(req, res, () => handleGetMemeCardDropMapping(req));
   }
 );
 
 router.get(
   '/meme-labs',
+  openApiOperation('getMemeLabs'),
   cacheRequest(),
   async (
     req: GetMemeLabsRequest,
     res: Response<ApiResponse<GetMemeLabsResponse>>
   ) => {
-    res.send(await handleGetMemeLabs(req));
+    await runOpenApiOperation(req, res, () => handleGetMemeLabs(req));
   }
 );
 
 router.get(
   '/nft-activity',
+  openApiOperation('getNftMarketActivity'),
   async (
     req: GetNftMarketActivityRequest,
     res: Response<ApiResponse<GetNftMarketActivityResponse>>
   ) => {
-    res.send(await handleGetNftMarketActivity(req));
+    await runOpenApiOperation(req, res, () => handleGetNftMarketActivity(req));
   }
 );
 
 router.get(
   '/og-metadata/drops/:drop',
+  openApiOperation('getOgMetadataDrop'),
   cacheRequest({ ttl: Time.seconds(300) }),
   async (
     req: GetOgMetadataDropRequest,
     res: Response<ApiResponse<GetOgMetadataDropResponse>>
   ) => {
-    res.send(await handleGetOgMetadataDrop(req));
+    await runOpenApiOperation(req, res, () => handleGetOgMetadataDrop(req));
   }
 );
 
 router.get(
   '/og-metadata/profiles/:identity',
+  openApiOperation('getOgMetadataProfile'),
   cacheRequest({ ttl: Time.seconds(300) }),
   async (
     req: GetOgMetadataProfileRequest,
     res: Response<ApiResponse<GetOgMetadataProfileResponse>>
   ) => {
-    res.send(await handleGetOgMetadataProfile(req));
+    await runOpenApiOperation(req, res, () => handleGetOgMetadataProfile(req));
   }
 );
 
 router.get(
   '/og-metadata/waves/:id',
+  openApiOperation('getOgMetadataWave'),
   cacheRequest({ ttl: Time.seconds(300) }),
   async (
     req: GetOgMetadataWaveRequest,
     res: Response<ApiResponse<GetOgMetadataWaveResponse>>
   ) => {
-    res.send(await handleGetOgMetadataWave(req));
+    await runOpenApiOperation(req, res, () => handleGetOgMetadataWave(req));
   }
 );
 
 router.delete(
   '/policies/eula-consent',
+  openApiOperation('deleteEulaConsent'),
   needsAuthenticatedUser(),
   async (
     req: DeleteEulaConsentRequest,
     res: Response<ApiResponse<DeleteEulaConsentResponse>>
   ) => {
-    res.send(await handleDeleteEulaConsent(req));
+    await runOpenApiOperation(req, res, () => handleDeleteEulaConsent(req));
   }
 );
 
 router.post(
   '/policies/eula-consent',
+  openApiOperation('saveEulaConsent'),
   maybeAuthenticatedUser(),
   async (
     req: SaveEulaConsentRequest,
     res: Response<ApiResponse<SaveEulaConsentResponse>>
   ) => {
-    res.send(await handleSaveEulaConsent(req));
+    await runOpenApiOperation(req, res, () => handleSaveEulaConsent(req));
   }
 );
 
 router.get(
   '/policies/eula-consent/:deviceId',
+  openApiOperation('getEulaConsent'),
   async (
     req: GetEulaConsentRequest,
     res: Response<ApiResponse<GetEulaConsentResponse>>
   ) => {
-    res.send(await handleGetEulaConsent(req));
+    await runOpenApiOperation(req, res, () => handleGetEulaConsent(req));
   }
 );
 
 router.get(
   '/profile-cms/agent/schema-bundle',
+  openApiOperation('getProfileCmsAgentSchemaBundle'),
   async (
     req: GetProfileCmsAgentSchemaBundleRequest,
     res: Response<ApiResponse<GetProfileCmsAgentSchemaBundleResponse>>
   ) => {
-    res.send(await handleGetProfileCmsAgentSchemaBundle(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsAgentSchemaBundle(req));
   }
 );
 
 router.delete(
   '/profile-cms/agent-grants/:id',
+  openApiOperation('revokeProfileCmsAgentGrant'),
   needsAuthenticatedUser(),
   async (
     req: RevokeProfileCmsAgentGrantRequest,
     res: Response<ApiResponse<RevokeProfileCmsAgentGrantResponse>>
   ) => {
-    res.send(await handleRevokeProfileCmsAgentGrant(req));
+    await runOpenApiOperation(req, res, () => handleRevokeProfileCmsAgentGrant(req));
   }
 );
 
 router.get(
   '/profile-cms/agent-proposals/:id',
+  openApiOperation('getOwnerProfileCmsAgentProposal'),
   needsAuthenticatedUser(),
   async (
     req: GetOwnerProfileCmsAgentProposalRequest,
     res: Response<ApiResponse<GetOwnerProfileCmsAgentProposalResponse>>
   ) => {
-    res.send(await handleGetOwnerProfileCmsAgentProposal(req));
+    await runOpenApiOperation(req, res, () => handleGetOwnerProfileCmsAgentProposal(req));
   }
 );
 
 router.post(
   '/profile-cms/agent-proposals/:id',
+  openApiOperation('reviewProfileCmsAgentProposal'),
   needsAuthenticatedUser(),
   async (
     req: ReviewProfileCmsAgentProposalRequest,
     res: Response<ApiResponse<ReviewProfileCmsAgentProposalResponse>>
   ) => {
-    res.send(await handleReviewProfileCmsAgentProposal(req));
+    await runOpenApiOperation(req, res, () => handleReviewProfileCmsAgentProposal(req));
   }
 );
 
 router.get(
   '/profile-cms/agent-session/draft',
+  openApiOperation('getProfileCmsAgentDraft'),
   async (
     req: GetProfileCmsAgentDraftRequest,
     res: Response<ApiResponse<GetProfileCmsAgentDraftResponse>>
   ) => {
-    res.send(await handleGetProfileCmsAgentDraft(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsAgentDraft(req));
   }
 );
 
 router.post(
   '/profile-cms/agent-session/proposals',
+  openApiOperation('submitProfileCmsAgentProposal'),
   async (
     req: SubmitProfileCmsAgentProposalRequest,
     res: Response<ApiResponse<SubmitProfileCmsAgentProposalResponse>>
   ) => {
-    res.send(await handleSubmitProfileCmsAgentProposal(req));
+    await runOpenApiOperation(req, res, () => handleSubmitProfileCmsAgentProposal(req));
   }
 );
 
 router.post(
   '/profile-cms/agent-session/proposals/validate',
+  openApiOperation('validateProfileCmsAgentCandidate'),
   async (
     req: ValidateProfileCmsAgentCandidateRequest,
     res: Response<ApiResponse<ValidateProfileCmsAgentCandidateResponse>>
   ) => {
-    res.send(await handleValidateProfileCmsAgentCandidate(req));
+    await runOpenApiOperation(req, res, () => handleValidateProfileCmsAgentCandidate(req));
   }
 );
 
 router.get(
   '/profile-cms/agent-session/proposals/:id',
+  openApiOperation('getProfileCmsAgentProposal'),
   async (
     req: GetProfileCmsAgentProposalRequest,
     res: Response<ApiResponse<GetProfileCmsAgentProposalResponse>>
   ) => {
-    res.send(await handleGetProfileCmsAgentProposal(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsAgentProposal(req));
   }
 );
 
 router.post(
   '/profile-cms/packages',
+  openApiOperation('saveProfileCmsPackageDraft'),
   needsAuthenticatedUser(),
   async (
     req: SaveProfileCmsPackageDraftRequest,
     res: Response<ApiResponse<SaveProfileCmsPackageDraftResponse>>
   ) => {
-    res.send(await handleSaveProfileCmsPackageDraft(req));
+    await runOpenApiOperation(req, res, () => handleSaveProfileCmsPackageDraft(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/by-hash/:package_hash',
+  openApiOperation('getProfileCmsPackageByHash'),
   maybeAuthenticatedUser(),
   async (
     req: GetProfileCmsPackageByHashRequest,
     res: Response<ApiResponse<GetProfileCmsPackageByHashResponse>>
   ) => {
-    res.send(await handleGetProfileCmsPackageByHash(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsPackageByHash(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/validate',
+  openApiOperation('validateProfileCmsPackage'),
   needsAuthenticatedUser(),
   async (
     req: ValidateProfileCmsPackageRequest,
     res: Response<ApiResponse<ValidateProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleValidateProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleValidateProfileCmsPackage(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/:id',
+  openApiOperation('getProfileCmsPackageById'),
   maybeAuthenticatedUser(),
   async (
     req: GetProfileCmsPackageByIdRequest,
     res: Response<ApiResponse<GetProfileCmsPackageByIdResponse>>
   ) => {
-    res.send(await handleGetProfileCmsPackageById(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsPackageById(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/agent/patch/validate',
+  openApiOperation('validateProfileCmsAgentPatch'),
   needsAuthenticatedUser(),
   async (
     req: ValidateProfileCmsAgentPatchRequest,
     res: Response<ApiResponse<ValidateProfileCmsAgentPatchResponse>>
   ) => {
-    res.send(await handleValidateProfileCmsAgentPatch(req));
+    await runOpenApiOperation(req, res, () => handleValidateProfileCmsAgentPatch(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/:id/agent/source-packet',
+  openApiOperation('getProfileCmsAgentSourcePacket'),
   maybeAuthenticatedUser(),
   async (
     req: GetProfileCmsAgentSourcePacketRequest,
     res: Response<ApiResponse<GetProfileCmsAgentSourcePacketResponse>>
   ) => {
-    res.send(await handleGetProfileCmsAgentSourcePacket(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsAgentSourcePacket(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/:id/agent-grants',
+  openApiOperation('listProfileCmsAgentGrants'),
   needsAuthenticatedUser(),
   async (
     req: ListProfileCmsAgentGrantsRequest,
     res: Response<ApiResponse<ListProfileCmsAgentGrantsResponse>>
   ) => {
-    res.send(await handleListProfileCmsAgentGrants(req));
+    await runOpenApiOperation(req, res, () => handleListProfileCmsAgentGrants(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/agent-grants',
+  openApiOperation('createProfileCmsAgentGrant'),
   needsAuthenticatedUser(),
   async (
     req: CreateProfileCmsAgentGrantRequest,
     res: Response<ApiResponse<CreateProfileCmsAgentGrantResponse>>
   ) => {
-    res.send(await handleCreateProfileCmsAgentGrant(req));
+    await runOpenApiOperation(req, res, () => handleCreateProfileCmsAgentGrant(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/:id/agent-proposals',
+  openApiOperation('listProfileCmsAgentProposals'),
   needsAuthenticatedUser(),
   async (
     req: ListProfileCmsAgentProposalsRequest,
     res: Response<ApiResponse<ListProfileCmsAgentProposalsResponse>>
   ) => {
-    res.send(await handleListProfileCmsAgentProposals(req));
+    await runOpenApiOperation(req, res, () => handleListProfileCmsAgentProposals(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/archive',
+  openApiOperation('archiveProfileCmsPackage'),
   needsAuthenticatedUser(),
   async (
     req: ArchiveProfileCmsPackageRequest,
     res: Response<ApiResponse<ArchiveProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleArchiveProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleArchiveProfileCmsPackage(req));
   }
 );
 
 router.get(
   '/profile-cms/packages/:id/export',
+  openApiOperation('exportProfileCmsPackage'),
   maybeAuthenticatedUser(),
   async (
     req: ExportProfileCmsPackageRequest,
     res: Response<ApiResponse<ExportProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleExportProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleExportProfileCmsPackage(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/publish',
+  openApiOperation('publishProfileCmsPackage'),
   needsAuthenticatedUser(),
   async (
     req: PublishProfileCmsPackageRequest,
     res: Response<ApiResponse<PublishProfileCmsPackageResponse>>
   ) => {
-    res.send(await handlePublishProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handlePublishProfileCmsPackage(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/rollback',
+  openApiOperation('rollbackProfileCmsPackage'),
   needsAuthenticatedUser(),
   async (
     req: RollbackProfileCmsPackageRequest,
     res: Response<ApiResponse<RollbackProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleRollbackProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleRollbackProfileCmsPackage(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/storage/upload',
+  openApiOperation('uploadProfileCmsPackageStorage'),
   needsAuthenticatedUser(),
   async (
     req: UploadProfileCmsPackageStorageRequest,
     res: Response<ApiResponse<UploadProfileCmsPackageStorageResponse>>
   ) => {
-    res.send(await handleUploadProfileCmsPackageStorage(req));
+    await runOpenApiOperation(req, res, () => handleUploadProfileCmsPackageStorage(req));
   }
 );
 
 router.post(
   '/profile-cms/packages/:id/unpublish',
+  openApiOperation('unpublishProfileCmsPackage'),
   needsAuthenticatedUser(),
   async (
     req: UnpublishProfileCmsPackageRequest,
     res: Response<ApiResponse<UnpublishProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleUnpublishProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleUnpublishProfileCmsPackage(req));
   }
 );
 
 router.get(
   '/profile-cms/profiles/:profile_id/packages',
+  openApiOperation('listProfileCmsPackages'),
   maybeAuthenticatedUser(),
   async (
     req: ListProfileCmsPackagesRequest,
     res: Response<ApiResponse<ListProfileCmsPackagesResponse>>
   ) => {
-    res.send(await handleListProfileCmsPackages(req));
+    await runOpenApiOperation(req, res, () => handleListProfileCmsPackages(req));
   }
 );
 
 router.get(
   '/profile-cms/profiles/:profile_id/packages/:package_id/versions/:version',
+  openApiOperation('getProfileCmsPackageByVersion'),
   maybeAuthenticatedUser(),
   async (
     req: GetProfileCmsPackageByVersionRequest,
     res: Response<ApiResponse<GetProfileCmsPackageByVersionResponse>>
   ) => {
-    res.send(await handleGetProfileCmsPackageByVersion(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileCmsPackageByVersion(req));
   }
 );
 
 router.post(
   '/profile-cms/wallet-gallery/snapshot',
+  openApiOperation('createProfileCmsWalletGallerySnapshot'),
   needsAuthenticatedUser(),
   async (
     req: CreateProfileCmsWalletGallerySnapshotRequest,
     res: Response<ApiResponse<CreateProfileCmsWalletGallerySnapshotResponse>>
   ) => {
-    res.send(await handleCreateProfileCmsWalletGallerySnapshot(req));
+    await runOpenApiOperation(req, res, () => handleCreateProfileCmsWalletGallerySnapshot(req));
   }
 );
 
 router.get(
   '/profile-cms/:handle/primary',
+  openApiOperation('getPrimaryProfileCmsPackage'),
   async (
     req: GetPrimaryProfileCmsPackageRequest,
     res: Response<ApiResponse<GetPrimaryProfileCmsPackageResponse>>
   ) => {
-    res.send(await handleGetPrimaryProfileCmsPackage(req));
+    await runOpenApiOperation(req, res, () => handleGetPrimaryProfileCmsPackage(req));
   }
 );
 
 router.get(
   '/profile-preferences',
+  openApiOperation('getProfilePreferences'),
   needsAuthenticatedUser(),
   async (
     req: GetProfilePreferencesRequest,
     res: Response<ApiResponse<GetProfilePreferencesResponse>>
   ) => {
-    res.send(await handleGetProfilePreferences(req));
+    await runOpenApiOperation(req, res, () => handleGetProfilePreferences(req));
   }
 );
 
 router.put(
   '/profile-preferences',
+  openApiOperation('putProfilePreferences'),
   needsAuthenticatedUser(),
   async (
     req: PutProfilePreferencesRequest,
     res: Response<ApiResponse<PutProfilePreferencesResponse>>
   ) => {
-    res.send(await handlePutProfilePreferences(req));
+    await runOpenApiOperation(req, res, () => handlePutProfilePreferences(req));
   }
 );
 
 router.post(
   '/push-notifications/installations/badge-refresh',
+  openApiOperation('refreshPushInstallationBadge'),
   async (
     req: RefreshPushInstallationBadgeRequest,
     res: Response<ApiResponse<RefreshPushInstallationBadgeResponse>>
   ) => {
-    res.send(await handleRefreshPushInstallationBadge(req));
+    await runOpenApiOperation(req, res, () => handleRefreshPushInstallationBadge(req));
   }
 );
 
 router.post(
   '/push-notifications/installations/revoke',
+  openApiOperation('revokePushInstallation'),
   async (
     req: RevokePushInstallationRequest,
     res: Response<ApiResponse<RevokePushInstallationResponse>>
   ) => {
-    res.send(await handleRevokePushInstallation(req));
+    await runOpenApiOperation(req, res, () => handleRevokePushInstallation(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/givers',
+  openApiOperation('getGlobalRepCategoryGivers'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryGiversRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryGiversResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryGivers(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryGivers(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/overview',
+  openApiOperation('getGlobalRepCategoryOverview'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryOverviewRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryOverviewResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryOverview(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryOverview(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/ratings',
+  openApiOperation('getGlobalRepCategoryRatings'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryRatingsRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryRatingsResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryRatings(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryRatings(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/recipients',
+  openApiOperation('getGlobalRepCategoryRecipients'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryRecipientsRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryRecipientsResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryRecipients(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryRecipients(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/wave-contributors',
+  openApiOperation('getGlobalRepCategoryWaveContributors'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryWaveContributorsRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryWaveContributorsResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryWaveContributors(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryWaveContributors(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/wave-overview',
+  openApiOperation('getGlobalRepCategoryWaveOverview'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryWaveOverviewRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryWaveOverviewResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryWaveOverview(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryWaveOverview(req));
   }
 );
 
 router.get(
   '/rep/categories/:category/waves',
+  openApiOperation('getGlobalRepCategoryWaves'),
   maybeAuthenticatedUser(),
   async (
     req: GetGlobalRepCategoryWavesRequest,
     res: Response<ApiResponse<GetGlobalRepCategoryWavesResponse>>
   ) => {
-    res.send(await handleGetGlobalRepCategoryWaves(req));
+    await runOpenApiOperation(req, res, () => handleGetGlobalRepCategoryWaves(req));
   }
 );
 
 router.get(
   '/signed-records/anchor',
+  openApiOperation('getSignedRecordsAnchor'),
   async (
     req: GetSignedRecordsAnchorRequest,
     res: Response<ApiResponse<GetSignedRecordsAnchorResponse>>
   ) => {
-    res.send(await handleGetSignedRecordsAnchor(req));
+    await runOpenApiOperation(req, res, () => handleGetSignedRecordsAnchor(req));
   }
 );
 
 router.get(
   '/signed-records/owners',
+  openApiOperation('getSignedRecordsOwners'),
   async (
     req: GetSignedRecordsOwnersRequest,
     res: Response<ApiResponse<GetSignedRecordsOwnersResponse>>
   ) => {
-    res.send(await handleGetSignedRecordsOwners(req));
+    await runOpenApiOperation(req, res, () => handleGetSignedRecordsOwners(req));
   }
 );
 
 router.get(
   '/subscriptions/consolidation/coverage/:consolidation_key',
+  openApiOperation('getSubscriptionCoverage'),
   async (
     req: GetSubscriptionCoverageRequest,
     res: Response<ApiResponse<GetSubscriptionCoverageResponse>>
   ) => {
-    res.send(await handleGetSubscriptionCoverage(req));
+    await runOpenApiOperation(req, res, () => handleGetSubscriptionCoverage(req));
   }
 );
 
 router.get(
   '/tdh/rules',
+  openApiOperation('getTdhRules'),
   cacheRequest(),
   async (
     req: GetTdhRulesRequest,
     res: Response<ApiResponse<GetTdhRulesResponse>>
   ) => {
-    res.send(await handleGetTdhRules(req));
+    await runOpenApiOperation(req, res, () => handleGetTdhRules(req));
   }
 );
 
 router.get(
   '/telemetry/diagnostics',
+  openApiOperation('listTelemetryDiagnostics'),
   needsAuthenticatedUser(),
   async (
     req: ListTelemetryDiagnosticsRequest,
     res: Response<ApiResponse<ListTelemetryDiagnosticsResponse>>
   ) => {
-    res.send(await handleListTelemetryDiagnostics(req));
+    await runOpenApiOperation(req, res, () => handleListTelemetryDiagnostics(req));
   }
 );
 
 router.get(
   '/telemetry/diagnostics/:code',
+  openApiOperation('getTelemetryDiagnosticsBundle'),
   needsAuthenticatedUser(),
   async (
     req: GetTelemetryDiagnosticsBundleRequest,
     res: Response<ApiResponse<GetTelemetryDiagnosticsBundleResponse>>
   ) => {
-    res.send(await handleGetTelemetryDiagnosticsBundle(req));
+    await runOpenApiOperation(req, res, () => handleGetTelemetryDiagnosticsBundle(req));
   }
 );
 
 router.get(
   '/v2/boosted-drops',
+  openApiOperation('getBoostedDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetBoostedDropsV2Request,
     res: Response<ApiResponse<GetBoostedDropsV2Response>>
   ) => {
-    res.send(await handleGetBoostedDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetBoostedDropsV2(req));
   }
 );
 
 router.get(
   '/v2/curated-profile-wave-drops',
+  openApiOperation('getCuratedProfileWaveDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetCuratedProfileWaveDropsV2Request,
     res: Response<ApiResponse<GetCuratedProfileWaveDropsV2Response>>
   ) => {
-    res.send(await handleGetCuratedProfileWaveDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetCuratedProfileWaveDropsV2(req));
   }
 );
 
 router.get(
   '/v2/drops',
+  openApiOperation('getDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropsV2Request,
     res: Response<ApiResponse<GetDropsV2Response>>
   ) => {
-    res.send(await handleGetDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetDropsV2(req));
   }
 );
 
 router.get(
   '/v2/drops/search',
+  openApiOperation('searchDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: SearchDropsV2Request,
     res: Response<ApiResponse<SearchDropsV2Response>>
   ) => {
-    res.send(await handleSearchDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleSearchDropsV2(req));
   }
 );
 
 router.get(
   '/v2/drops/:id',
+  openApiOperation('getDropV2ById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2ByIdRequest,
     res: Response<ApiResponse<GetDropV2ByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2ById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2ById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/boosts',
+  openApiOperation('getDropV2BoostsById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2BoostsByIdRequest,
     res: Response<ApiResponse<GetDropV2BoostsByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2BoostsById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2BoostsById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/metadata',
+  openApiOperation('getDropV2MetadataById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2MetadataByIdRequest,
     res: Response<ApiResponse<GetDropV2MetadataByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2MetadataById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2MetadataById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/parts/:part_no',
+  openApiOperation('getDropV2PartById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2PartByIdRequest,
     res: Response<ApiResponse<GetDropV2PartByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2PartById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2PartById(req));
   }
 );
 
 router.post(
   '/v2/drops/:id/poll/vote',
+  openApiOperation('voteDropPollV2'),
   needsAuthenticatedUser(),
   async (
     req: VoteDropPollV2Request,
     res: Response<ApiResponse<VoteDropPollV2Response>>
   ) => {
-    res.send(await handleVoteDropPollV2(req));
+    await runOpenApiOperation(req, res, () => handleVoteDropPollV2(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/poll/:option_no/voters',
+  openApiOperation('getDropPollOptionVotersV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropPollOptionVotersV2Request,
     res: Response<ApiResponse<GetDropPollOptionVotersV2Response>>
   ) => {
-    res.send(await handleGetDropPollOptionVotersV2(req));
+    await runOpenApiOperation(req, res, () => handleGetDropPollOptionVotersV2(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/reactions',
+  openApiOperation('getDropV2ReactionsById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2ReactionsByIdRequest,
     res: Response<ApiResponse<GetDropV2ReactionsByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2ReactionsById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2ReactionsById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/replies',
+  openApiOperation('getDropRepliesV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropRepliesV2Request,
     res: Response<ApiResponse<GetDropRepliesV2Response>>
   ) => {
-    res.send(await handleGetDropRepliesV2(req));
+    await runOpenApiOperation(req, res, () => handleGetDropRepliesV2(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/vote-summary',
+  openApiOperation('getDropV2VoteSummaryById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2VoteSummaryByIdRequest,
     res: Response<ApiResponse<GetDropV2VoteSummaryByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2VoteSummaryById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2VoteSummaryById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/votes',
+  openApiOperation('getDropV2VotersById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2VotersByIdRequest,
     res: Response<ApiResponse<GetDropV2VotersByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2VotersById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2VotersById(req));
   }
 );
 
 router.get(
   '/v2/drops/:id/votes/download',
+  openApiOperation('downloadDropV2VotersById'),
   maybeAuthenticatedUser(),
   async (
     req: DownloadDropV2VotersByIdRequest,
     res: Response<DownloadDropV2VotersByIdResponse>
   ) => {
-    await handleDownloadDropV2VotersById(req, res);
+    await runOpenApiRawOperation(req, res, () =>
+      handleDownloadDropV2VotersById(req, res)
+    );
   }
 );
 
 router.get(
   '/v2/drops/:id/votes/logs',
+  openApiOperation('getDropV2VoteEditLogsById'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropV2VoteEditLogsByIdRequest,
     res: Response<ApiResponse<GetDropV2VoteEditLogsByIdResponse>>
   ) => {
-    res.send(await handleGetDropV2VoteEditLogsById(req));
+    await runOpenApiOperation(req, res, () => handleGetDropV2VoteEditLogsById(req));
   }
 );
 
 router.get(
   '/v2/notifications',
+  openApiOperation('getNotificationsV2'),
   needsAuthenticatedUser(),
   async (
     req: GetNotificationsV2Request,
     res: Response<ApiResponse<GetNotificationsV2Response>>
   ) => {
-    res.send(await handleGetNotificationsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetNotificationsV2(req));
   }
 );
 
 router.get(
   '/v2/notifications/unread-count',
+  openApiOperation('getNotificationsUnreadCountV2'),
   needsAuthenticatedUser(),
   async (
     req: GetNotificationsUnreadCountV2Request,
     res: Response<ApiResponse<GetNotificationsUnreadCountV2Response>>
   ) => {
-    res.send(await handleGetNotificationsUnreadCountV2(req));
+    await runOpenApiOperation(req, res, () => handleGetNotificationsUnreadCountV2(req));
   }
 );
 
 router.get(
   '/v2/official-waves',
+  openApiOperation('getOfficialWaves'),
   maybeAuthenticatedUser(),
   async (
     req: GetOfficialWavesRequest,
     res: Response<ApiResponse<GetOfficialWavesResponse>>
   ) => {
-    res.send(await handleGetOfficialWaves(req));
+    await runOpenApiOperation(req, res, () => handleGetOfficialWaves(req));
   }
 );
 
 router.get(
   '/v2/waves',
+  openApiOperation('getWavesV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWavesV2Request,
     res: Response<ApiResponse<GetWavesV2Response>>
   ) => {
-    res.send(await handleGetWavesV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWavesV2(req));
   }
 );
 
 router.get(
   '/v2/waves/active-votes',
+  openApiOperation('getActiveWaveVotes'),
   maybeAuthenticatedUser(),
   async (
     req: GetActiveWaveVotesRequest,
     res: Response<ApiResponse<GetActiveWaveVotesResponse>>
   ) => {
-    res.send(await handleGetActiveWaveVotes(req));
+    await runOpenApiOperation(req, res, () => handleGetActiveWaveVotes(req));
   }
 );
 
 router.get(
   '/v2/waves/all',
+  openApiOperation('getAllWaves'),
   maybeAuthenticatedUser(),
   async (
     req: GetAllWavesRequest,
     res: Response<ApiResponse<GetAllWavesResponse>>
   ) => {
-    res.send(await handleGetAllWaves(req));
+    await runOpenApiOperation(req, res, () => handleGetAllWaves(req));
   }
 );
 
 router.get(
   '/v2/waves/joined',
+  openApiOperation('getJoinedWaves'),
   needsAuthenticatedUser(),
   async (
     req: GetJoinedWavesRequest,
     res: Response<ApiResponse<GetJoinedWavesResponse>>
   ) => {
-    res.send(await handleGetJoinedWaves(req));
+    await runOpenApiOperation(req, res, () => handleGetJoinedWaves(req));
   }
 );
 
 router.get(
   '/v2/waves/mention-search',
+  openApiOperation('searchDraftWaveMentions'),
   needsAuthenticatedUser(),
   async (
     req: SearchDraftWaveMentionsRequest,
     res: Response<ApiResponse<SearchDraftWaveMentionsResponse>>
   ) => {
-    res.send(await handleSearchDraftWaveMentions(req));
+    await runOpenApiOperation(req, res, () => handleSearchDraftWaveMentions(req));
   }
 );
 
 router.get(
   '/v2/waves/pinned',
+  openApiOperation('getPinnedWaves'),
   needsAuthenticatedUser(),
   async (
     req: GetPinnedWavesRequest,
     res: Response<ApiResponse<GetPinnedWavesResponse>>
   ) => {
-    res.send(await handleGetPinnedWaves(req));
+    await runOpenApiOperation(req, res, () => handleGetPinnedWaves(req));
   }
 );
 
 router.put(
   '/v2/waves/pinned',
+  openApiOperation('updatePinnedWaveOrder'),
   needsAuthenticatedUser(),
   async (
     req: UpdatePinnedWaveOrderRequest,
     res: Response<ApiResponse<UpdatePinnedWaveOrderResponse>>
   ) => {
-    res.send(await handleUpdatePinnedWaveOrder(req));
+    await runOpenApiOperation(req, res, () => handleUpdatePinnedWaveOrder(req));
   }
 );
 
 router.get(
   '/v2/waves/profile-activity/:identity',
+  openApiOperation('getProfileWaveActivity'),
   maybeAuthenticatedUser(),
   async (
     req: GetProfileWaveActivityRequest,
     res: Response<ApiResponse<GetProfileWaveActivityResponse>>
   ) => {
-    res.send(await handleGetProfileWaveActivity(req));
+    await runOpenApiOperation(req, res, () => handleGetProfileWaveActivity(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/competition-drops',
+  openApiOperation('getWaveCompetitionDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveCompetitionDropsV2Request,
     res: Response<ApiResponse<GetWaveCompetitionDropsV2Response>>
   ) => {
-    res.send(await handleGetWaveCompetitionDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveCompetitionDropsV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/curations/:curation_id/drops',
+  openApiOperation('listWaveCurationDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: ListWaveCurationDropsV2Request,
     res: Response<ApiResponse<ListWaveCurationDropsV2Response>>
   ) => {
-    res.send(await handleListWaveCurationDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleListWaveCurationDropsV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/decisions',
+  openApiOperation('getWaveDecisionsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveDecisionsV2Request,
     res: Response<ApiResponse<GetWaveDecisionsV2Response>>
   ) => {
-    res.send(await handleGetWaveDecisionsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveDecisionsV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/drops',
+  openApiOperation('getWaveDropsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveDropsV2Request,
     res: Response<ApiResponse<GetWaveDropsV2Response>>
   ) => {
-    res.send(await handleGetWaveDropsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveDropsV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/leaderboard',
+  openApiOperation('getWaveLeaderboardV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveLeaderboardV2Request,
     res: Response<ApiResponse<GetWaveLeaderboardV2Response>>
   ) => {
-    res.send(await handleGetWaveLeaderboardV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveLeaderboardV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/metadata',
+  openApiOperation('getWaveMetadata'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveMetadataRequest,
     res: Response<ApiResponse<GetWaveMetadataResponse>>
   ) => {
-    res.send(await handleGetWaveMetadata(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveMetadata(req));
   }
 );
 
 router.post(
   '/v2/waves/:id/metadata',
+  openApiOperation('createWaveMetadata'),
   needsAuthenticatedUser(),
   async (
     req: CreateWaveMetadataRequest,
     res: Response<ApiResponse<CreateWaveMetadataResponse>>
   ) => {
-    res.send(await handleCreateWaveMetadata(req));
+    await runOpenApiOperation(req, res, () => handleCreateWaveMetadata(req));
   }
 );
 
 router.delete(
   '/v2/waves/:id/metadata/:metadata_id',
+  openApiOperation('deleteWaveMetadata'),
   needsAuthenticatedUser(),
   async (
     req: DeleteWaveMetadataRequest,
     res: Response<ApiResponse<DeleteWaveMetadataResponse>>
   ) => {
-    res.send(await handleDeleteWaveMetadata(req));
+    await runOpenApiOperation(req, res, () => handleDeleteWaveMetadata(req));
   }
 );
 
 router.get(
   '/v2/waves/:id/polls',
+  openApiOperation('getWavePollsV2'),
   maybeAuthenticatedUser(),
   async (
     req: GetWavePollsV2Request,
     res: Response<ApiResponse<GetWavePollsV2Response>>
   ) => {
-    res.send(await handleGetWavePollsV2(req));
+    await runOpenApiOperation(req, res, () => handleGetWavePollsV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:waveId/all-mention-count',
+  openApiOperation('getWaveAllMentionCount'),
   needsAuthenticatedUser(),
   async (
     req: GetWaveAllMentionCountRequest,
     res: Response<ApiResponse<GetWaveAllMentionCountResponse>>
   ) => {
-    res.send(await handleGetWaveAllMentionCount(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveAllMentionCount(req));
   }
 );
 
 router.get(
   '/v2/waves/:waveId/mention-search',
+  openApiOperation('searchWaveMentions'),
   maybeAuthenticatedUser(),
   async (
     req: SearchWaveMentionsRequest,
     res: Response<ApiResponse<SearchWaveMentionsResponse>>
   ) => {
-    res.send(await handleSearchWaveMentions(req));
+    await runOpenApiOperation(req, res, () => handleSearchWaveMentions(req));
   }
 );
 
 router.get(
   '/v2/waves/:waveId/search',
+  openApiOperation('searchDropsInWaveV2'),
   maybeAuthenticatedUser(),
   async (
     req: SearchDropsInWaveV2Request,
     res: Response<ApiResponse<SearchDropsInWaveV2Response>>
   ) => {
-    res.send(await handleSearchDropsInWaveV2(req));
+    await runOpenApiOperation(req, res, () => handleSearchDropsInWaveV2(req));
   }
 );
 
 router.get(
   '/v2/waves/:waveId/search-authors',
+  openApiOperation('searchWaveAuthorsV2'),
   maybeAuthenticatedUser(),
   async (
     req: SearchWaveAuthorsV2Request,
     res: Response<ApiResponse<SearchWaveAuthorsV2Response>>
   ) => {
-    res.send(await handleSearchWaveAuthorsV2(req));
+    await runOpenApiOperation(req, res, () => handleSearchWaveAuthorsV2(req));
   }
 );
 
 router.post(
   '/v3/waves',
+  openApiOperation('createWaveHubV3'),
   needsAuthenticatedUser(),
   async (
     req: CreateWaveHubV3Request,
     res: Response<ApiResponse<CreateWaveHubV3Response>>
   ) => {
-    res.send(await handleCreateWaveHubV3(req));
+    await runOpenApiOperation(req, res, () => handleCreateWaveHubV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id',
+  openApiOperation('getWaveHubV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveHubV3Request,
     res: Response<ApiResponse<GetWaveHubV3Response>>
   ) => {
-    res.send(await handleGetWaveHubV3(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveHubV3(req));
   }
 );
 
 router.patch(
   '/v3/waves/:wave_id',
+  openApiOperation('updateWaveHubV3'),
   needsAuthenticatedUser(),
   async (
     req: UpdateWaveHubV3Request,
     res: Response<ApiResponse<UpdateWaveHubV3Response>>
   ) => {
-    res.send(await handleUpdateWaveHubV3(req));
+    await runOpenApiOperation(req, res, () => handleUpdateWaveHubV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions',
+  openApiOperation('listWaveCompetitionsV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListWaveCompetitionsV3Request,
     res: Response<ApiResponse<ListWaveCompetitionsV3Response>>
   ) => {
-    res.send(await handleListWaveCompetitionsV3(req));
+    await runOpenApiOperation(req, res, () => handleListWaveCompetitionsV3(req));
   }
 );
 
 router.post(
   '/v3/waves/:wave_id/competitions',
+  openApiOperation('createCompetitionV3'),
   needsAuthenticatedUser(),
   async (
     req: CreateCompetitionV3Request,
     res: Response<ApiResponse<CreateCompetitionV3Response>>
   ) => {
-    res.send(await handleCreateCompetitionV3(req));
+    await runOpenApiOperation(req, res, () => handleCreateCompetitionV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id',
+  openApiOperation('getWaveCompetitionV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetWaveCompetitionV3Request,
     res: Response<ApiResponse<GetWaveCompetitionV3Response>>
   ) => {
-    res.send(await handleGetWaveCompetitionV3(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveCompetitionV3(req));
   }
 );
 
 router.patch(
   '/v3/waves/:wave_id/competitions/:competition_id',
+  openApiOperation('updateCompetitionV3'),
   needsAuthenticatedUser(),
   async (
     req: UpdateCompetitionV3Request,
     res: Response<ApiResponse<UpdateCompetitionV3Response>>
   ) => {
-    res.send(await handleUpdateCompetitionV3(req));
+    await runOpenApiOperation(req, res, () => handleUpdateCompetitionV3(req));
   }
 );
 
 router.post(
   '/v3/waves/:wave_id/competitions/:competition_id/actions/:action',
+  openApiOperation('executeCompetitionActionV3'),
   needsAuthenticatedUser(),
   async (
     req: ExecuteCompetitionActionV3Request,
     res: Response<ApiResponse<ExecuteCompetitionActionV3Response>>
   ) => {
-    res.send(await handleExecuteCompetitionActionV3(req));
+    await runOpenApiOperation(req, res, () => handleExecuteCompetitionActionV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/activity',
+  openApiOperation('listCompetitionVoteActivityV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionVoteActivityV3Request,
     res: Response<ApiResponse<ListCompetitionVoteActivityV3Response>>
   ) => {
-    res.send(await handleListCompetitionVoteActivityV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionVoteActivityV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/awards',
+  openApiOperation('listCompetitionAwardsV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionAwardsV3Request,
     res: Response<ApiResponse<ListCompetitionAwardsV3Response>>
   ) => {
-    res.send(await handleListCompetitionAwardsV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionAwardsV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/configuration',
+  openApiOperation('getCompetitionConfigurationV3'),
   needsAuthenticatedUser(),
   async (
     req: GetCompetitionConfigurationV3Request,
     res: Response<ApiResponse<GetCompetitionConfigurationV3Response>>
   ) => {
-    res.send(await handleGetCompetitionConfigurationV3(req));
+    await runOpenApiOperation(req, res, () => handleGetCompetitionConfigurationV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/credits/me',
+  openApiOperation('getCompetitionCreditBudgetV3'),
   needsAuthenticatedUser(),
   async (
     req: GetCompetitionCreditBudgetV3Request,
     res: Response<ApiResponse<GetCompetitionCreditBudgetV3Response>>
   ) => {
-    res.send(await handleGetCompetitionCreditBudgetV3(req));
+    await runOpenApiOperation(req, res, () => handleGetCompetitionCreditBudgetV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/decisions',
+  openApiOperation('listCompetitionDecisionsV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionDecisionsV3Request,
     res: Response<ApiResponse<ListCompetitionDecisionsV3Response>>
   ) => {
-    res.send(await handleListCompetitionDecisionsV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionDecisionsV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/entries',
+  openApiOperation('listCompetitionEntriesV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionEntriesV3Request,
     res: Response<ApiResponse<ListCompetitionEntriesV3Response>>
   ) => {
-    res.send(await handleListCompetitionEntriesV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionEntriesV3(req));
   }
 );
 
 router.post(
   '/v3/waves/:wave_id/competitions/:competition_id/entries',
+  openApiOperation('createCompetitionEntryV3'),
   needsAuthenticatedUser(),
   async (
     req: CreateCompetitionEntryV3Request,
     res: Response<ApiResponse<CreateCompetitionEntryV3Response>>
   ) => {
-    res.send(await handleCreateCompetitionEntryV3(req));
+    await runOpenApiOperation(req, res, () => handleCreateCompetitionEntryV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/entries/:entry_id',
+  openApiOperation('getCompetitionEntryV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetCompetitionEntryV3Request,
     res: Response<ApiResponse<GetCompetitionEntryV3Response>>
   ) => {
-    res.send(await handleGetCompetitionEntryV3(req));
+    await runOpenApiOperation(req, res, () => handleGetCompetitionEntryV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/entries/:entry_id/content',
+  openApiOperation('getCompetitionEntryContentV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetCompetitionEntryContentV3Request,
     res: Response<ApiResponse<GetCompetitionEntryContentV3Response>>
   ) => {
-    res.send(await handleGetCompetitionEntryContentV3(req));
+    await runOpenApiOperation(req, res, () => handleGetCompetitionEntryContentV3(req));
   }
 );
 
 router.put(
   '/v3/waves/:wave_id/competitions/:competition_id/entries/:entry_id/content',
+  openApiOperation('updateCompetitionEntryContentV3'),
   needsAuthenticatedUser(),
   async (
     req: UpdateCompetitionEntryContentV3Request,
     res: Response<ApiResponse<UpdateCompetitionEntryContentV3Response>>
   ) => {
-    res.send(await handleUpdateCompetitionEntryContentV3(req));
+    await runOpenApiOperation(req, res, () => handleUpdateCompetitionEntryContentV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/entries/:entry_id/votes',
+  openApiOperation('listCompetitionEntryVotesV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionEntryVotesV3Request,
     res: Response<ApiResponse<ListCompetitionEntryVotesV3Response>>
   ) => {
-    res.send(await handleListCompetitionEntryVotesV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionEntryVotesV3(req));
   }
 );
 
 router.put(
   '/v3/waves/:wave_id/competitions/:competition_id/entries/:entry_id/votes/me',
+  openApiOperation('setCompetitionVoteV3'),
   needsAuthenticatedUser(),
   async (
     req: SetCompetitionVoteV3Request,
     res: Response<ApiResponse<SetCompetitionVoteV3Response>>
   ) => {
-    res.send(await handleSetCompetitionVoteV3(req));
+    await runOpenApiOperation(req, res, () => handleSetCompetitionVoteV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/entry-contexts',
+  openApiOperation('getCompetitionEntryContextsV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetCompetitionEntryContextsV3Request,
     res: Response<ApiResponse<GetCompetitionEntryContextsV3Response>>
   ) => {
-    res.send(await handleGetCompetitionEntryContextsV3(req));
+    await runOpenApiOperation(req, res, () => handleGetCompetitionEntryContextsV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/leaderboard',
+  openApiOperation('listCompetitionLeaderboardV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionLeaderboardV3Request,
     res: Response<ApiResponse<ListCompetitionLeaderboardV3Response>>
   ) => {
-    res.send(await handleListCompetitionLeaderboardV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionLeaderboardV3(req));
   }
 );
 
 router.post(
   '/v3/waves/:wave_id/competitions/:competition_id/main-stage-traits/validate',
+  openApiOperation('validateMainStageTraitsV3'),
   needsAuthenticatedUser(),
   async (
     req: ValidateMainStageTraitsV3Request,
     res: Response<ApiResponse<ValidateMainStageTraitsV3Response>>
   ) => {
-    res.send(await handleValidateMainStageTraitsV3(req));
+    await runOpenApiOperation(req, res, () => handleValidateMainStageTraitsV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/outcomes',
+  openApiOperation('listCompetitionOutcomesV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionOutcomesV3Request,
     res: Response<ApiResponse<ListCompetitionOutcomesV3Response>>
   ) => {
-    res.send(await handleListCompetitionOutcomesV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionOutcomesV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/outcomes/:outcome_id/distribution',
+  openApiOperation('listCompetitionOutcomeDistributionV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionOutcomeDistributionV3Request,
     res: Response<ApiResponse<ListCompetitionOutcomeDistributionV3Response>>
   ) => {
-    res.send(await handleListCompetitionOutcomeDistributionV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionOutcomeDistributionV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/pauses',
+  openApiOperation('listCompetitionPausesV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionPausesV3Request,
     res: Response<ApiResponse<ListCompetitionPausesV3Response>>
   ) => {
-    res.send(await handleListCompetitionPausesV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionPausesV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/versions',
+  openApiOperation('listCompetitionVersionsV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionVersionsV3Request,
     res: Response<ApiResponse<ListCompetitionVersionsV3Response>>
   ) => {
-    res.send(await handleListCompetitionVersionsV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionVersionsV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/voters',
+  openApiOperation('listCompetitionVotersV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionVotersV3Request,
     res: Response<ApiResponse<ListCompetitionVotersV3Response>>
   ) => {
-    res.send(await handleListCompetitionVotersV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionVotersV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/votes/me',
+  openApiOperation('listCompetitionMyVotesV3'),
   needsAuthenticatedUser(),
   async (
     req: ListCompetitionMyVotesV3Request,
     res: Response<ApiResponse<ListCompetitionMyVotesV3Response>>
   ) => {
-    res.send(await handleListCompetitionMyVotesV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionMyVotesV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/competitions/:competition_id/winners',
+  openApiOperation('listCompetitionWinnersV3'),
   maybeAuthenticatedUser(),
   async (
     req: ListCompetitionWinnersV3Request,
     res: Response<ApiResponse<ListCompetitionWinnersV3Response>>
   ) => {
-    res.send(await handleListCompetitionWinnersV3(req));
+    await runOpenApiOperation(req, res, () => handleListCompetitionWinnersV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/default-competition',
+  openApiOperation('getDefaultWaveCompetitionV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetDefaultWaveCompetitionV3Request,
     res: Response<ApiResponse<GetDefaultWaveCompetitionV3Response>>
   ) => {
-    res.send(await handleGetDefaultWaveCompetitionV3(req));
+    await runOpenApiOperation(req, res, () => handleGetDefaultWaveCompetitionV3(req));
   }
 );
 
 router.get(
   '/v3/waves/:wave_id/drops/:drop_id/competition-context',
+  openApiOperation('getDropCompetitionContextV3'),
   maybeAuthenticatedUser(),
   async (
     req: GetDropCompetitionContextV3Request,
     res: Response<ApiResponse<GetDropCompetitionContextV3Response>>
   ) => {
-    res.send(await handleGetDropCompetitionContextV3(req));
+    await runOpenApiOperation(req, res, () => handleGetDropCompetitionContextV3(req));
   }
 );
 
 router.post(
   '/wave-group-validation',
+  openApiOperation('validateWaveGroups'),
   maybeAuthenticatedUser(),
   async (
     req: ValidateWaveGroupsRequest,
     res: Response<ApiResponse<ValidateWaveGroupsResponse>>
   ) => {
-    res.send(await handleValidateWaveGroups(req));
+    await runOpenApiOperation(req, res, () => handleValidateWaveGroups(req));
   }
 );
 
 router.delete(
   '/waves/:id/my-chat-history',
+  openApiOperation('deleteMyWaveChatHistory'),
   needsAuthenticatedUser(),
   async (
     req: DeleteMyWaveChatHistoryRequest,
     res: Response<ApiResponse<DeleteMyWaveChatHistoryResponse>>
   ) => {
-    res.send(await handleDeleteMyWaveChatHistory(req));
+    await runOpenApiOperation(req, res, () => handleDeleteMyWaveChatHistory(req));
   }
 );
 
 router.post(
   '/waves/:id/my-chat-history',
+  openApiOperation('prepareMyWaveChatHistoryPurge'),
   needsAuthenticatedUser(),
   async (
     req: PrepareMyWaveChatHistoryPurgeRequest,
     res: Response<ApiResponse<PrepareMyWaveChatHistoryPurgeResponse>>
   ) => {
-    res.send(await handlePrepareMyWaveChatHistoryPurge(req));
+    await runOpenApiOperation(req, res, () => handlePrepareMyWaveChatHistoryPurge(req));
   }
 );
 
 router.get(
   '/waves/:id/subwaves',
+  openApiOperation('listWaveSubwaves'),
   maybeAuthenticatedUser(),
   async (
     req: ListWaveSubwavesRequest,
     res: Response<ApiResponse<ListWaveSubwavesResponse>>
   ) => {
-    res.send(await handleListWaveSubwaves(req));
+    await runOpenApiOperation(req, res, () => handleListWaveSubwaves(req));
   }
 );
 
 router.get(
   '/waves/:id/undiscovered-drops',
+  openApiOperation('getWaveUndiscoveredDrops'),
   needsAuthenticatedUser(),
   async (
     req: GetWaveUndiscoveredDropsRequest,
     res: Response<ApiResponse<GetWaveUndiscoveredDropsResponse>>
   ) => {
-    res.send(await handleGetWaveUndiscoveredDrops(req));
+    await runOpenApiOperation(req, res, () => handleGetWaveUndiscoveredDrops(req));
   }
 );
 export default router;

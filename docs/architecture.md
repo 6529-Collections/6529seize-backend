@@ -2186,7 +2186,7 @@ Durable SQS frames retain their existing retry contract. Cooldown deferrals reta
 
 ## API Boundary
 
-The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
+The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers. Generated routes carry log-only contract validation (Ajv standalone validators generated from the spec, off by default) that reports request and response drift to CloudWatch EMF, logs and Sentry without changing responses; see `docs/openapi-contract-validation.md`.
 
 The profile Brain tab uses `GET /api/drops` to page through an author's public
 drops and replies. Drop details, boosters, boosted drops and curated profile
