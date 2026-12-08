@@ -531,8 +531,9 @@ console). Limits:
   would count the periods with requests). The latency ranking uses
   `SORT(REMOVE_EMPTY(SEARCH(...)))`: SEARCH returns at most 500 series and
   finds only routes with data in the last two weeks, REMOVE_EMPTY drops the
-  ones without requests in the range (an ascending sort would list them
-  first), and the ranking orders routes by the average of the per-period
+  ones without requests in the range (an ascending sort lists them first, and
+  a descending one fills the top N with them when fewer routes had requests),
+  and the ranking orders routes by the average of the per-period
   percentile, not by the percentile of the whole range. The Endpoint list has
   the same two-week horizon.
 - A route without requests in the range has no data, so both rankings, in

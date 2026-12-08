@@ -407,8 +407,9 @@ test('the latency ranking leaves out routes without requests in the range', () =
     .map((entry) => entry?.expression ?? '')
     .filter((expression) => expression.startsWith('SORT('));
   assert.equal(rankings.length, 1);
-  // SEARCH returns every route with data in the last two weeks; an ascending
-  // SORT would list the ones idle in the range first, as empty series.
+  // SEARCH returns every route with data in the last two weeks. Without
+  // REMOVE_EMPTY, the ones idle in the range come back as empty series: first
+  // in ascending order, and after the busy ones in descending order.
   assert.match(
     rankings[0],
     new RegExp(
