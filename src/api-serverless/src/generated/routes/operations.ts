@@ -229,6 +229,9 @@ import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
 import { ApiOgMetadata } from '@/api/generated/models/ApiOgMetadata';
+import { ApiOwnerBalance } from '@/api/generated/models/ApiOwnerBalance';
+import { ApiOwnerBalanceMemes } from '@/api/generated/models/ApiOwnerBalanceMemes';
+import { ApiOwnerBalancePage } from '@/api/generated/models/ApiOwnerBalancePage';
 import { ApiPinnedWaveOrder } from '@/api/generated/models/ApiPinnedWaveOrder';
 import { ApiProfileCmsAgentCandidateValidation } from '@/api/generated/models/ApiProfileCmsAgentCandidateValidation';
 import { ApiProfileCmsAgentDraft } from '@/api/generated/models/ApiProfileCmsAgentDraft';
@@ -281,6 +284,8 @@ import { ApiValidateProfileCmsAgentCandidateRequest } from '@/api/generated/mode
 import { ApiValidateProfileCmsAgentPatchRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentPatchRequest';
 import { ApiValidateProfileCmsPackageRequest } from '@/api/generated/models/ApiValidateProfileCmsPackageRequest';
 import { ApiWalletDistributionAllocations } from '@/api/generated/models/ApiWalletDistributionAllocations';
+import { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
+import { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
 import { ApiWaveAllMentionCount } from '@/api/generated/models/ApiWaveAllMentionCount';
 import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatHistoryPurgePlan';
 import { ApiWaveDecisionsPageV2 } from '@/api/generated/models/ApiWaveDecisionsPageV2';
@@ -3005,6 +3010,88 @@ export type GetOgMetadataWaveRequest = Request<
   ApiResponse<GetOgMetadataWaveResponse>,
   never,
   GetOgMetadataWaveQuery,
+  Record<string, never>
+>;
+
+export type GetOwnerBalancesPathParams = Record<string, never>;
+
+export interface GetOwnerBalancesQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+}
+
+export type GetOwnerBalancesResponse = ApiOwnerBalancePage;
+
+export type GetOwnerBalancesRequest = Request<
+  GetOwnerBalancesPathParams,
+  ApiResponse<GetOwnerBalancesResponse>,
+  never,
+  GetOwnerBalancesQuery,
+  Record<string, never>
+>;
+
+export interface GetOwnerBalanceByConsolidationKeyPathParams {
+  "consolidation_key": string;
+}
+
+export type GetOwnerBalanceByConsolidationKeyQuery = Record<string, never>;
+
+export type GetOwnerBalanceByConsolidationKeyResponse = ApiOwnerBalance;
+
+export type GetOwnerBalanceByConsolidationKeyRequest = Request<
+  GetOwnerBalanceByConsolidationKeyPathParams,
+  ApiResponse<GetOwnerBalanceByConsolidationKeyResponse>,
+  never,
+  GetOwnerBalanceByConsolidationKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetMemesOwnerBalanceByConsolidationKeyPathParams {
+  "consolidation_key": string;
+}
+
+export type GetMemesOwnerBalanceByConsolidationKeyQuery = Record<string, never>;
+
+export type GetMemesOwnerBalanceByConsolidationKeyResponse = ApiOwnerBalanceMemes[];
+
+export type GetMemesOwnerBalanceByConsolidationKeyRequest = Request<
+  GetMemesOwnerBalanceByConsolidationKeyPathParams,
+  ApiResponse<GetMemesOwnerBalanceByConsolidationKeyResponse>,
+  never,
+  GetMemesOwnerBalanceByConsolidationKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetOwnerBalanceByWalletPathParams {
+  "wallet": string;
+}
+
+export type GetOwnerBalanceByWalletQuery = Record<string, never>;
+
+export type GetOwnerBalanceByWalletResponse = ApiWalletOwnerBalance;
+
+export type GetOwnerBalanceByWalletRequest = Request<
+  GetOwnerBalanceByWalletPathParams,
+  ApiResponse<GetOwnerBalanceByWalletResponse>,
+  never,
+  GetOwnerBalanceByWalletQuery,
+  Record<string, never>
+>;
+
+export interface GetMemesOwnerBalanceByWalletPathParams {
+  "wallet": string;
+}
+
+export type GetMemesOwnerBalanceByWalletQuery = Record<string, never>;
+
+export type GetMemesOwnerBalanceByWalletResponse = ApiWalletOwnerBalanceMemes[];
+
+export type GetMemesOwnerBalanceByWalletRequest = Request<
+  GetMemesOwnerBalanceByWalletPathParams,
+  ApiResponse<GetMemesOwnerBalanceByWalletResponse>,
+  never,
+  GetMemesOwnerBalanceByWalletQuery,
   Record<string, never>
 >;
 

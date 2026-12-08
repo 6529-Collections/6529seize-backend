@@ -99,6 +99,17 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
+  ['/api/owners-balances', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/owners-balances/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/owners-balances/consolidation/:consolidation_key/memes',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/owners-balances/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/owners-balances/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
   ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
