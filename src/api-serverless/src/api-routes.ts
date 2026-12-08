@@ -63,7 +63,7 @@ import {
   SORT_DIRECTIONS
 } from './api-constants';
 import { seizeSettings } from '@/api/seize-settings';
-import { MEMES_EXTENDED_SORT, TRANSACTION_FILTERS } from './api-filters';
+import { TRANSACTION_FILTERS } from './api-filters';
 import {
   getPage,
   getPageSize,
@@ -303,35 +303,6 @@ export function registerApiRoutes(apiRouter: Router): void {
       await db.fetchNFTMedia(contract).then((result) => {
         return res.json(result);
       });
-    }
-  );
-
-  apiRouter.get(
-    `/memes_extended_data`,
-    cacheRequest(),
-    async function (req: any, res: any) {
-      const pageSize = getPageSize(req, NFTS_PAGE_SIZE);
-      const page = getPage(req);
-
-      const nfts = optionalQueryString(req.query, 'id');
-      const seasons = optionalQueryString(req.query, 'season');
-
-      const sort =
-        req.query.sort && MEMES_EXTENDED_SORT.includes(req.query.sort)
-          ? req.query.sort
-          : MEMES_EXTENDED_SORT[0];
-
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'desc';
-
-      await db
-        .fetchMemesExtended(pageSize, page, nfts, seasons, sort, sortDir)
-        .then((result) => {
-          return returnPaginatedResult(result, req, res);
-        });
     }
   );
 

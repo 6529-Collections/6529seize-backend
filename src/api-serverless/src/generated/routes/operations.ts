@@ -219,6 +219,7 @@ import { ApiMemeCollaborationInviteRequest } from '@/api/generated/models/ApiMem
 import { ApiMemeCollaborationResponseRequest } from '@/api/generated/models/ApiMemeCollaborationResponseRequest';
 import { ApiMemeCollaborationState } from '@/api/generated/models/ApiMemeCollaborationState';
 import { ApiMemeLabPage } from '@/api/generated/models/ApiMemeLabPage';
+import { ApiMemesExtendedDataPage } from '@/api/generated/models/ApiMemesExtendedDataPage';
 import { ApiModerationAccess } from '@/api/generated/models/ApiModerationAccess';
 import { ApiModerationActionRequest } from '@/api/generated/models/ApiModerationActionRequest';
 import { ApiModerationCheckDetail } from '@/api/generated/models/ApiModerationCheckDetail';
@@ -2938,6 +2939,27 @@ export type GetMemeLabsRequest = Request<
   ApiResponse<GetMemeLabsResponse>,
   never,
   GetMemeLabsQuery,
+  Record<string, never>
+>;
+
+export type GetMemesExtendedDataPathParams = Record<string, never>;
+
+export interface GetMemesExtendedDataQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "id"?: string;
+  "season"?: string;
+  "sort"?: "age" | "edition_size" | "meme" | "hodlers" | "tdh" | "percent_unique" | "percent_unique_cleaned" | "floor_price" | "market_cap" | "total_volume_last_24_hours" | "total_volume_last_7_days" | "total_volume_last_1_month" | "total_volume" | "highest_offer";
+  "sort_direction"?: "ASC" | "DESC";
+}
+
+export type GetMemesExtendedDataResponse = ApiMemesExtendedDataPage;
+
+export type GetMemesExtendedDataRequest = Request<
+  GetMemesExtendedDataPathParams,
+  ApiResponse<GetMemesExtendedDataResponse>,
+  never,
+  GetMemesExtendedDataQuery,
   Record<string, never>
 >;
 
