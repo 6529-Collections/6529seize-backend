@@ -8,6 +8,7 @@ import {
   CustomApiCompliantException
 } from '@/exceptions';
 import { MarketValidationError } from '@/marketplace/provider.types';
+import { bodyParserClientStatus } from '@/api/api-error-middleware';
 
 type MarketRequest = Pick<
   Request<unknown, unknown, unknown, unknown>,
@@ -34,6 +35,14 @@ export function sanitizeMarketError(error: unknown): ApiCompliantException {
       413,
       'Trade request is too large.',
       'REQUEST_TOO_LARGE'
+    );
+  // Other bodies the parser rejected: unsupported charset or encoding, corrupt gzip.
+  const rejectedStatus = bodyParserClientStatus(error);
+  if (rejectedStatus !== null)
+    return new CustomApiCompliantException(
+      rejectedStatus,
+      'Invalid trade JSON.',
+      'INVALID_JSON'
     );
   return new CustomApiCompliantException(
     503,

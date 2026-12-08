@@ -69,7 +69,10 @@ import * as Sentry from '@sentry/serverless';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
 import * as passport from 'passport';
-import { customErrorMiddleware } from '@/api/api-error-middleware';
+import {
+  customErrorMiddleware,
+  markBodyParserErrors
+} from '@/api/api-error-middleware';
 import { optionalQueryString } from '@/api/query-values';
 import * as sentryContext from '../../sentry.context';
 import { Time } from '@/time';
@@ -582,19 +585,23 @@ function wireApp() {
     )
   );
   app.use(
-    express.json({
-      limit: '5mb',
-      verify: (req: any, _res: any, buf: Buffer) => {
-        validateCmsAgentRawBody(req.url ?? '', buf.length);
-        if (req.url?.startsWith('/api/artwork-documentation')) {
-          validateDocumentationRawJson(buf);
+    // A body this parser rejects is answered with the parser's 4xx status by
+    // customErrorMiddleware, unless a route's own error middleware answers it.
+    markBodyParserErrors(
+      express.json({
+        limit: '5mb',
+        verify: (req: any, _res: any, buf: Buffer) => {
+          validateCmsAgentRawBody(req.url ?? '', buf.length);
+          if (req.url?.startsWith('/api/artwork-documentation')) {
+            validateDocumentationRawJson(buf);
+          }
+          // Store raw body only for webhook endpoints that need signature verification
+          if (shouldCaptureRawBody(req.url)) {
+            req.rawBody = buf;
+          }
         }
-        // Store raw body only for webhook endpoints that need signature verification
-        if (shouldCaptureRawBody(req.url)) {
-          req.rawBody = buf;
-        }
-      }
-    })
+      })
+    )
   );
   app.use(
     helmet({
