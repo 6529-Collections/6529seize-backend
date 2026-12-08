@@ -21,25 +21,39 @@ name and the request carries on.
 
 Validators are Ajv v8 standalone code generated from the spec. The per-operation
 contracts (`src/generated/routes/openapi-operation-contracts.ts`) are committed
-with the routes. The validator modules
-(`src/generated/routes/openapi-{request,response}-validators.js`, about 5 MB)
-are not: Ajv numbers its shared functions by position, so any spec change
-would rewrite most of them. `6529 run generate` writes them (gitignored), and
-`6529 run build` runs it first (`prebuild`), so every bundle is built from the
-spec it ships with. esbuild fails the build if they are missing. A spec the
-generator cannot convert (an unknown keyword or format, an unsupported
-parameter `$ref`) fails the PR checks, which run the same `6529 run generate`.
+with the routes. The validators are not: Ajv numbers its shared functions by
+position, so any spec change would rewrite most of them. `6529 run generate`
+writes them to `src/generated/routes/openapi-validators/` (gitignored), and
+`6529 run build` runs it first (`prebuild`), then copies that directory to
+`dist/openapi-validators/`, next to the bundle. The build fails if it is
+missing. A spec the generator cannot convert (an unknown keyword or format, an
+unsupported parameter `$ref`) fails the PR checks, which run the same
+`6529 run generate`.
 
-In `log` mode they are loaded on a container's first request to a generated
-route; with validation off they are never loaded and no validator code runs.
-Each container then logs one line:
+The directory holds one minified CommonJS module per operation and kind
+(`<operationId>.request.js` exporting `p` and `b`, `<operationId>.response.js`
+exporting `r`), each with only the code its schemas reach, plus `runtime.js`
+(Ajv's formats and helpers) and `manifest.json` (which validators each module
+exports). They stay out of `index.js`, so they add nothing to a cold start.
+
+In `log` mode a container reads the manifest on its first request to a
+generated route and checks it against the bundle's contracts. It loads an
+operation's module the first time that operation needs it, so it pays only
+for the operations it serves (well under a millisecond for a typical module
+locally, about 3 ms for the largest). With validation off nothing is read and
+no validator code runs. Each container logs one line:
 
 - `openapi_validators_loaded` (info) with the number of operations and of
   request and response validators;
 - `openapi_validators_unavailable` (warning) with the error name and code if
-  the modules cannot be loaded. Nothing else is then attached or reported in
-  that container (no drift, status or size reports), and requests are served
-  exactly as with `off`.
+  the manifest cannot be read or does not match the contracts. Nothing else is
+  then attached or reported in that container (no drift, status or size
+  reports), and requests are served exactly as with `off`.
+
+If one operation's module fails to load, the container logs
+`openapi_validation_internal_error` with stage `load_request` or
+`load_response`, does not try that module again, and serves that operation
+unvalidated. The other operations are still checked.
 
 To check a deployed function after turning `log` on, in Logs Insights on
 `/aws/lambda/seizeAPI`:

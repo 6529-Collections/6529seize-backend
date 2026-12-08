@@ -1,7 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
-import { generateOpenApiValidationFiles } from './generate-openapi-validators';
+import {
+  generateOpenApiValidationFiles,
+  VALIDATORS_DIRECTORY
+} from './generate-openapi-validators';
 
 type HttpMethod =
   | 'get'
@@ -796,18 +799,17 @@ export function generateOpenApiRoutes({
   fs.mkdirSync(outputDir, { recursive: true });
 
   for (const file of files) {
-    fs.writeFileSync(
-      path.join(outputDir, file.relativePath),
-      file.content,
-      'utf8'
-    );
+    const target = path.join(outputDir, file.relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.content, 'utf8');
   }
 }
 
 /**
- * The Ajv validator modules, which are not committed: Ajv numbers its shared
- * functions by position, so any spec change would rewrite most of them. The
- * API build's `prebuild` (`6529 run generate`) writes them before bundling.
+ * The validator directory, which is not committed: Ajv numbers its shared
+ * functions by position, so any spec change would rewrite most of it. The
+ * API build's `prebuild` (`6529 run generate`) writes it, and the build
+ * copies it next to the bundle.
  */
 export function renderOpenApiValidatorFiles(
   document: OpenApiDocument
@@ -815,7 +817,7 @@ export function renderOpenApiValidatorFiles(
   return generateOpenApiValidationFiles(
     document,
     getOptedInOperations(document)
-  ).filter((file) => file.relativePath.endsWith('.js'));
+  ).filter((file) => file.relativePath.startsWith(`${VALIDATORS_DIRECTORY}/`));
 }
 
 if (require.main === module) {
