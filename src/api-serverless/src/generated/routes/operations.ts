@@ -3025,7 +3025,7 @@ export type GetNftOwnersPathParams = Record<string, never>;
 export interface GetNftOwnersQuery {
   "page_size"?: number;
   "page"?: number;
-  "sort_direction"?: "ASC" | "DESC";
+  "sort_direction"?: string;
   "contract"?: string;
   "token_id"?: string;
 }
@@ -3047,7 +3047,7 @@ export interface GetNftOwnersByConsolidationKeyPathParams {
 export interface GetNftOwnersByConsolidationKeyQuery {
   "page_size"?: number;
   "page"?: number;
-  "sort_direction"?: "ASC" | "DESC";
+  "sort_direction"?: string;
   "contract"?: string;
   "token_id"?: string;
 }
