@@ -6,6 +6,18 @@ export function messageOf(error: unknown): string {
 }
 
 /**
+ * A statement on a table the database doesn't have (ER_NO_SUCH_TABLE);
+ * also matches a TypeORM QueryFailedError wrapping the driver error.
+ */
+export function isMissingTable(error: unknown): boolean {
+  const candidates = [error, (error as { driverError?: unknown })?.driverError];
+  return candidates.some(
+    (candidate) =>
+      (candidate as { code?: unknown } | null)?.code === 'ER_NO_SUCH_TABLE'
+  );
+}
+
+/**
  * A read the port can't answer now, which the follower should try again
  * later: it counts as one attempt at that change, the person's later
  * changes wait, and everyone else's go on. Thrown when a wallet's identity
@@ -29,6 +41,58 @@ export class ChainReadRetryLater extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
     this.name = 'ChainReadRetryLater';
   }
+}
+
+/** A write that hit a unique key, as the database said it. */
+export interface DuplicateKey {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * The duplicate key a write hit (MySQL ER_DUP_ENTRY, errno 1062), whether
+ * the driver's error or one wrapping it (driverError); null for any other
+ * error.
+ */
+export function duplicateKeyOf(error: unknown): DuplicateKey | null {
+  const wrapped = (error as { driverError?: unknown } | null)?.driverError;
+  for (const it of [error, wrapped]) {
+    if (!it || typeof it !== 'object') continue;
+    const { code, errno, sqlMessage, message } = it as {
+      code?: unknown;
+      errno?: unknown;
+      sqlMessage?: unknown;
+      message?: unknown;
+    };
+    if (code === 'ER_DUP_ENTRY' || errno === 1062) {
+      const text = typeof sqlMessage === 'string' ? sqlMessage : message;
+      return {
+        code: 'ER_DUP_ENTRY',
+        message: typeof text === 'string' ? text : String(text ?? '')
+      };
+    }
+  }
+  return null;
+}
+
+/** The value and key a duplicate key message names. */
+export interface DuplicateEntry {
+  readonly value: string;
+  readonly table: string;
+  readonly index: string;
+}
+
+const DUPLICATE_ENTRY =
+  /Duplicate entry '([\s\S]*)' for key '([^'.]+)\.([^']+)'/;
+
+/**
+ * The value, table and index of MySQL's "Duplicate entry 'v' for key
+ * 'table.index'"; null for a message without the table (before MySQL
+ * 8.0.19) or any other text.
+ */
+export function duplicateEntryOf(message: string): DuplicateEntry | null {
+  const found = DUPLICATE_ENTRY.exec(message);
+  return found ? { value: found[1], table: found[2], index: found[3] } : null;
 }
 
 /**

@@ -48,6 +48,15 @@ describe('identityRowsReached', () => {
     ).toBe(false);
   });
 
+  it('does not wait for parked identities: they are not on the retry list', () => {
+    // An identity parked for a duplicate key leaves the retry list
+    // (identity_chain_parked holds it), so only what is left there counts.
+    const parkedOnly = state({
+      retry: { principals: [], targets: ['0x04'], wallets: [] }
+    });
+    expect(identityRowsReached(parkedOnly, 100)).toBe(true);
+  });
+
   it('does not wait for rating targets to retry', () => {
     expect(
       identityRowsReached(
