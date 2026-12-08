@@ -19,8 +19,11 @@ import {
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import { disabledActionReason } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
-import { awaitsManualResearchSupply } from '@/drop-forge/drop-forge.research';
-import { RECEIPT_POLL_SECONDS } from '@/drop-forge/drop-forge.plan';
+import { manualResearchCheck } from '@/drop-forge/drop-forge.research';
+import {
+  RECEIPT_POLL_SECONDS,
+  SUBMISSION_CUTOFF_SECONDS
+} from '@/drop-forge/drop-forge.plan';
 import { POST_MINT_PREVIEW_DELAY } from '@/drop-forge/drop-forge.preview';
 
 const scheduler = new SchedulerClient({});
@@ -151,7 +154,15 @@ export function launchNeedsContinuation(
     )
   )
     return false;
-  if (awaitingManualResearch(record)) return true;
+  if (manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)) return true;
+  return launchHasDueActions(record, now, scheduled);
+}
+
+function launchHasDueActions(
+  record: LaunchRecord,
+  now: number,
+  scheduled: boolean
+): boolean {
   return (
     scheduled &&
     ['ARMED', 'RUNNING'].includes(record.state) &&
@@ -171,8 +182,10 @@ export async function continueLaunch(
   scheduled: boolean,
   settings?: DropForgeSettingsEntity
 ): Promise<void> {
+  const research = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
   const actions = record.data.actions.flatMap((action) => {
     if (['SIGNED', 'RESERVED'].includes(action.state)) return [action];
+    if (action === research?.action) return [];
     if (settings && disabledActionReason(settings, action)) return [];
     const block = record.data.wallet_blocks?.[launchGroup(action)];
     if (!block || isLaunchActionSettled(action)) return [action];
@@ -189,41 +202,33 @@ export async function continueLaunch(
   const canContinue =
     actions.some((action) => !isLaunchActionSettled(action)) ||
     record.data.actions.every(isLaunchActionSettled);
-  if (
-    awaitingManualResearch(record) ||
-    launchNeedsContinuation(
-      enabled,
-      now,
-      scheduled && canContinue && actions.length > 0
-    )
-  ) {
-    const manualDelay =
-      pendingReceiptDelay(record, now) ??
-      (awaitingManualResearch(record) ? 60 : undefined);
-    const actionDelay = continuationDelay(actions, now);
-    const delay =
-      manualDelay !== undefined &&
+  const reviewProofPending = record.data.manual_transactions?.some(
+    (proof) => proof.state === 'PENDING' && proof.verification_error
+  );
+  const actionDue = launchHasDueActions(
+    enabled,
+    now,
+    scheduled && canContinue && actions.length > 0 && !reviewProofPending
+  );
+  const delay = Math.min(
+    pendingReceiptDelay(record, now) ?? Infinity,
+    research
+      ? Math.min(900, research.at > now ? research.at - now : 60)
+      : Infinity,
+    actionDue ||
       actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
-        ? Math.min(manualDelay, actionDelay)
-        : (manualDelay ?? actionDelay);
+      ? continuationDelay(actions, now)
+      : Infinity,
+    record.data.events.some(isPendingLaunchReport)
+      ? RECEIPT_POLL_SECONDS
+      : Infinity
+  );
+  if (Number.isFinite(delay))
     await wakeDropForge(
       { id: record.id, revision: record.revision },
       false,
       delay
     );
-  }
-}
-
-function awaitingManualResearch(record: LaunchRecord): boolean {
-  return (
-    !record.data.manual_lease &&
-    !record.data.manual_transactions?.some(
-      (proof) => proof.state === 'PENDING' && proof.verification_error
-    ) &&
-    record.data.actions.some((action) =>
-      awaitsManualResearchSupply(record.data, action)
-    )
-  );
 }
 
 function pendingReceiptDelay(

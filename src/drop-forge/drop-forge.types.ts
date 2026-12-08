@@ -47,6 +47,7 @@ export interface LaunchAction {
   supply_evidence?: SupplyEvidence;
   supply_retry_count?: number;
   research_review_block?: number;
+  research_recheck?: { block: number; failures: number; retry_at: number };
   settlement_error?: string;
   settlement_retry_at?: number;
   disabled_revision?: number;

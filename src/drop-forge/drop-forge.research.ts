@@ -2,6 +2,7 @@ import { getAddress } from 'ethers';
 import {
   LaunchAction,
   LaunchData,
+  LaunchRecord,
   LaunchSafetyError
 } from '@/drop-forge/drop-forge.types';
 
@@ -33,13 +34,50 @@ export function awaitsManualResearchSupply(
   data: LaunchData,
   action: LaunchAction
 ): boolean {
-  if (!isResearchAirdrop(action) || action.state !== 'PENDING') return false;
-  const block = manualResearchReceiptBlock(data, action);
-  if (block === 0 || block <= (action.research_review_block ?? 0)) return false;
+  const block = outstandingManualResearchBlock(data, action);
+  if (!block) return false;
   const evidence = action.supply_evidence;
   return (
-    evidence?.status !== 'VERIFIED' || (evidence.block_number ?? 0) < block
+    action.research_recheck?.block === block ||
+    evidence?.status !== 'VERIFIED' ||
+    (evidence.block_number ?? 0) < block
   );
+}
+
+function outstandingManualResearchBlock(
+  data: LaunchData,
+  action: LaunchAction
+): number {
+  if (!isResearchAirdrop(action) || action.state !== 'PENDING') return 0;
+  const block = manualResearchReceiptBlock(data, action);
+  return block > (action.research_review_block ?? 0) ? block : 0;
+}
+
+export function manualResearchCheck(
+  record: LaunchRecord,
+  submissionCutoff: number
+): { action: LaunchAction; block: number; at: number } | undefined {
+  if (
+    !['ARMED', 'RUNNING', 'PAUSED', 'BLOCKED'].includes(record.state) ||
+    record.data.manual_lease ||
+    record.data.manual_transactions?.some(
+      (proof) => proof.state === 'PENDING' && proof.verification_error
+    )
+  )
+    return undefined;
+  const action = record.data.actions.find(isResearchAirdrop);
+  if (!action) return undefined;
+  const block = outstandingManualResearchBlock(record.data, action);
+  if (!block) return undefined;
+  const retry = action.research_recheck;
+  const at = Math.max(
+    action.due,
+    retry?.block === block ? retry.retry_at : 0,
+    awaitsManualResearchSupply(record.data, action)
+      ? 0
+      : action.deadline - submissionCutoff
+  );
+  return { action, block, at };
 }
 
 export function researchAirdropAmount(total: number, edition: number): number {

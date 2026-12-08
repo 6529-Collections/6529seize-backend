@@ -206,6 +206,25 @@ it('keeps checking finalized manual Research supply with automation paused and t
   expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
     true
   );
+  research.supply_evidence = {
+    status: 'VERIFIED',
+    block_number: 100,
+    checked_at: 1
+  };
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, research.deadline - 300, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 180 })
+    })
+  );
+  for (const state of ['COMPLETED', 'CANCELLED'] as const) {
+    launch.state = state;
+    expect(launchNeedsContinuation(launch, research.deadline, false)).toBe(
+      false
+    );
+  }
+  launch.state = 'PAUSED';
   research.research_review_block = 100;
   expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
     false

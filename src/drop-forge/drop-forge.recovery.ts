@@ -291,6 +291,10 @@ export class DropForgeRecovery {
     pending: Reservation,
     operation: string
   ): Promise<void> {
+    if (action.research_review_block)
+      throw new LaunchSafetyError(
+        'Research needs manual reconciliation before further delivery'
+      );
     const recovery = action.recovery;
     if (
       pending.launch_id ||

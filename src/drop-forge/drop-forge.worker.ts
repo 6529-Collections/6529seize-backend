@@ -47,7 +47,7 @@ import { RequestContext } from '@/request.context';
 import {
   awaitsManualResearchSupply,
   isResearchAirdrop,
-  manualResearchReceiptBlock,
+  manualResearchCheck,
   researchAirdropAmount
 } from '@/drop-forge/drop-forge.research';
 import {
@@ -273,9 +273,7 @@ export class DropForgeWorker {
   ): Promise<void> {
     if (
       record.data.manual_transactions?.some((it) => it.state === 'PENDING') ||
-      record.data.actions.some((action) =>
-        awaitsManualResearchSupply(record.data, action)
-      )
+      manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)
     ) {
       try {
         const ready = await reconcileManual(
@@ -475,6 +473,7 @@ export class DropForgeWorker {
   ): Promise<Work | null> {
     if (
       action.research_review_block ||
+      action.research_recheck ||
       awaitsManualResearchSupply(record.data, action) ||
       recordDisabledAction(record, action, settings)
     )
@@ -597,30 +596,27 @@ export class DropForgeWorker {
   private async reconcileResearchAfterManual(
     record: LaunchRecord
   ): Promise<void> {
-    const action = record.data.actions.find(isResearchAirdrop);
-    if (!action || !awaitsManualResearchSupply(record.data, action)) return;
-    const block = manualResearchReceiptBlock(record.data, action);
-    const now = await this.chain.now();
+    const check = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
+    if (!check) return;
+    const started = await this.chain.now();
+    if (check.at > started) return;
+    const { action, block } = check;
+    delete action.research_review_block;
     try {
       if (await this.observe(record, action)) {
-        delete action.research_review_block;
+        delete action.research_recheck;
         return;
       }
     } catch (error) {
-      if (error instanceof LaunchRpcUnavailableError) throw error;
-      if (
-        error instanceof SupplyEvidenceError &&
-        (error.evidence.block_number ?? 0) < block
-      )
-        return;
       if (!(error instanceof LaunchSafetyError)) throw error;
-      this.flagManualResearchReview(record, action, block, now, error.message);
+      this.deferManualResearchCheck(record, action, block, started, error);
       return;
     }
+    delete action.research_recheck;
+    const now = await this.chain.now();
     const total = action.supply_evidence?.rpc_total;
     if (total === undefined || awaitsManualResearchSupply(record.data, action))
       return;
-    delete action.research_review_block;
     if (now < action.deadline - SUBMISSION_CUTOFF_SECONDS) return;
     const missing = researchAirdropAmount(total, record.data.edition_size);
     this.flagManualResearchReview(
@@ -632,6 +628,30 @@ export class DropForgeWorker {
     );
   }
 
+  private deferManualResearchCheck(
+    record: LaunchRecord,
+    action: LaunchAction,
+    block: number,
+    now: number,
+    error: LaunchSafetyError
+  ): void {
+    const previous = action.research_recheck;
+    const failures = previous?.block === block ? previous.failures + 1 : 1;
+    const delays = [60, 300, 900, 900, 900];
+    const delay = delays[failures - 1];
+    if (delay === undefined) {
+      this.flagManualResearchReview(
+        record,
+        action,
+        block,
+        now,
+        `Unable to verify finalized supply after the manual Research airdrop: ${error.message}`
+      );
+      return;
+    }
+    action.research_recheck = { block, failures, retry_at: now + delay };
+  }
+
   private flagManualResearchReview(
     record: LaunchRecord,
     action: LaunchAction,
@@ -639,6 +659,7 @@ export class DropForgeWorker {
     now: number,
     message: string
   ): void {
+    delete action.research_recheck;
     action.research_review_block = block;
     action.window_reported = true;
     reportActionFailure(record, action, now, message, undefined, undefined, {

@@ -371,6 +371,16 @@ it('retains entitlement and explicitly schedules late delivery only after all mi
   expect(f.action.recipients[0].amount).toBe(1);
   expect(f.action.state).toBe('PENDING');
 });
+it('requires manual reconciliation before recording another Research delivery', async () => {
+  const f = setup();
+  await f.start();
+  f.action.research_review_block = 100;
+  await expect(f.request('DELIVER_REMAINING', 'late')).rejects.toThrow(
+    'Research needs manual reconciliation'
+  );
+  expect(f.action.late_delivery).toBeUndefined();
+});
+
 it('constructs an original recovery ledger only from persisted signed evidence', () => {
   expect(() => originalRecovery(testLaunchData().actions[1])).toThrow(
     'persisted'

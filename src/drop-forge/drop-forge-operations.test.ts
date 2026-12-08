@@ -335,10 +335,11 @@ it.each([
   }
 );
 
-it('maps mined confirmation counts and stops advertising stale or completed retries', () => {
+it('maps confirmation counts and distinguishes due, signed, and completed retries', () => {
   jest.spyOn(Date, 'now').mockReturnValue(2000);
   const setup = record.data.actions[0];
   setup.state = 'PENDING';
+  setup.deadline = 1000;
   setup.retry_at = 2;
   setup.attempt_error = 'Temporary issue';
   record.data.manual_transactions = [
@@ -351,7 +352,7 @@ it('maps mined confirmation counts and stops advertising stale or completed retr
     }
   ];
   expect(mapLaunch(record).actions[0]).toMatchObject({
-    retry_at: null,
+    retry_at: 2,
     manual_transaction: {
       state: 'MINED',
       confirmations: 8,
@@ -359,6 +360,8 @@ it('maps mined confirmation counts and stops advertising stale or completed retr
     }
   });
   setup.retry_at = 3;
+  expect(mapLaunch(record).actions[0].retry_at).toBe(3);
+  setup.state = 'SIGNED';
   expect(mapLaunch(record).actions[0].retry_at).toBe(3);
   setup.state = 'CONFIRMED';
   expect(mapLaunch(record).actions[0]).toMatchObject({

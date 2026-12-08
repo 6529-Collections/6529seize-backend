@@ -157,8 +157,10 @@ per transaction, at most 20,000 phase-recipient entries per plan):
   Receipt reconciliation continues after the automatic execution window closes.
   The supply comparison must include the last verified manual Research
   transaction. While indexing or finality catches up, the action reports
-  that it is waiting for finalized supply. If the updated comparison shows
-  a shortfall after the window closes, notify Ops for manual reconciliation.
+  that it is waiting for finalized supply. If verification keeps failing,
+  retry after 1, 5, and then 15 minutes, with up to five retries. Notify Ops
+  when verification still fails after the last retry, or when a verified
+  comparison shows a shortfall after the execution window closes.
   Completion mirrors `RESEARCH_AIRDROP` into Launch and posts wave activity with
   transaction links; failures use the existing `@dropforgeops` alert path.
   Optional Pay Artist is a separate action in the same post-mint group; an ordinary Research failure does not cancel its eligibility.

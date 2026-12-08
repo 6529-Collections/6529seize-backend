@@ -183,13 +183,16 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
             ? record.data.wallet_blocks?.[group]
             : undefined;
         const proposedRetry = walletBlock ? walletBlock.retry_at : retry_at;
-        const futureRetry =
-          state === 'PENDING' &&
+        const outstandingRetry =
+          ['PENDING', 'SIGNED'].includes(state) &&
+          !disabled_reason &&
+          !original.window_reported &&
           !waitingForSupply &&
           !original.research_review_block &&
           proposedRetry != null &&
-          proposedRetry > now &&
-          (original.late_delivery || proposedRetry < deadline)
+          (state === 'SIGNED' ||
+            original.late_delivery ||
+            (now < deadline && proposedRetry < deadline))
             ? proposedRetry
             : null;
         return {
@@ -241,7 +244,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
             isLaunchActionSettled(original) || waitingForSupply
               ? null
               : redactStoredText(attempt_error),
-          retry_at: futureRetry,
+          retry_at: outstandingRetry,
           waiting_for_finalized_supply: waitingForSupply || undefined,
           observed: observed ?? false,
           manual_transaction: manualProgress(record, original),

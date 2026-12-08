@@ -378,7 +378,7 @@ function expiredManualResearch(total: number) {
 }
 
 it('reconciles an expired manual Research receipt after the indexed block catches up', async () => {
-  const { worker, research, record, chain, signer } =
+  const { worker, research, record, chain, signer, advance } =
     expiredManualResearch(305);
   chain.completed.mockImplementationOnce(async () => {
     const evidence = {
@@ -397,6 +397,7 @@ it('reconciles an expired manual Research receipt after the indexed block catche
   expect(record.data.events).toEqual([]);
   expect(record.data.wallet_blocks).toHaveProperty('post-mint');
 
+  advance(60);
   await worker.tick();
   expect(research).toMatchObject({
     state: 'CONFIRMED',
@@ -435,4 +436,75 @@ it('reports a real shortfall once when expired Research supply includes the manu
     })
   ]);
   expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('waits for the Research due time after an early manual receipt', async () => {
+  const { record, worker, research, chain, advance } =
+    expiredManualResearch(305);
+  advance(-(research.deadline - research.due + 3601));
+  await worker.tick();
+  expect(chain.completed).not.toHaveBeenCalled();
+  expect(research.research_review_block).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+
+  advance(1);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('backs off transient Research verification failures and alerts Ops once after the retry budget', async () => {
+  const { worker, research, record, chain, acknowledge, advance, signer } =
+    expiredManualResearch(305);
+  record.state = 'PAUSED';
+  chain.completed.mockRejectedValue(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1, block_number: 100 },
+      'RPC verification timed out'
+    )
+  );
+  for (const delay of [60, 300, 900, 900, 900]) {
+    const now = await chain.now();
+    await worker.tick();
+    expect(research.research_recheck?.retry_at).toBe(now + delay);
+    expect(record.data.events).toEqual([]);
+    advance(delay);
+  }
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining('Unable to verify finalized supply')
+    })
+  ]);
+  acknowledge();
+  await worker.tick();
+  expect(chain.completed).toHaveBeenCalledTimes(6);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('rechecks a paused launch at the cutoff after initially verifying a shortfall', async () => {
+  const { worker, research, record, chain, advance } =
+    expiredManualResearch(304);
+  const now = await chain.now();
+  const cutoff = research.deadline - 120;
+  advance(cutoff - now - 1);
+  record.state = 'PAUSED';
+  chain.completed.mockImplementation(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    return null;
+  });
+  await worker.tick();
+  expect(research.research_review_block).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+  advance(1);
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
 });
