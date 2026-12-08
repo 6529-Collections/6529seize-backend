@@ -1150,7 +1150,13 @@ identity, a rating target or a wallet whose rows fail to be written is logged
 and kept in the state (`retry_json`), saved with the feed's place, and tried
 again by later runs, up to 500 keys a run (one that fails again goes to the
 back), until it is written; a full sync starts that list again, and with more
-than 10,000 keys left the mirror starts one instead. A rater whose profile id can't be settled yet is left as it is:
+than 10,000 keys left the mirror starts one instead. An identity whose profile
+id has more than one `profiles` row is parked: it is listed under `parked` in
+`retry_json`, alerted when it is parked and then at most once a day, and tried
+again when those rows change or a day has passed, or when the feed or a full
+sync reaches it. The parked list doesn't count toward the 10,000 keys, and a
+full sync keeps it: a full sync that reaches the identity parks it again. It is
+written once its profile id has only one row left. A rater whose profile id can't be settled yet is left as it is:
 its rows under the ids it could get stay, the target's other ratings
 (removals included) are written, and the target is kept to try again. Raters
 already mapped are named from the mapping without reading their identity. A

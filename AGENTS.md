@@ -234,6 +234,7 @@ The API (`src/api-serverless/src/`) is an Express application with:
 - `app.ts` - Main Express app configuration with routes, middleware, authentication
 - `handler.ts` - AWS Lambda handler wrapper for serverless deployment
 - `async.router.ts` - Async-aware Express router wrapper
+- `api-routes.ts` - Registers every `/api` route, in order (`registerApiRoutes`)
 
 **Feature Routes (in subdirectories):**
 
@@ -455,10 +456,29 @@ The API (`src/api-serverless/src/`) is an Express application with:
   the contract. Do not report the backend OpenAPI work complete while this
   frontend synchronization is missing; if it cannot be completed, report it as
   an explicit blocker.
-- Prefer `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
-  files are legacy/escape-hatch wiring for route shapes the generator does not
-  support.
+- Use `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
+  files are legacy: CI fails on a new hand-wired `/api` route (see the route
+  coverage test below). If the generator cannot support a route shape, extend
+  it.
 - Generated API models and operation types must be used by generated handlers.
+- `/api` routes are registered in `registerApiRoutes`
+  (`src/api-serverless/src/api-routes.ts`), not in `app.ts`. That file and
+  everything it imports must never import `app.ts`, whose import starts the
+  API's initialization.
+- The route coverage test (`src/api-serverless/src/api-routes.test.ts`)
+  compares the registered `/api` routes with `openapi.yaml`, so CI fails when:
+  - a route is neither generated from `x-6529-router` nor listed in
+    `src/api-serverless/src/api-routes.hand-wired.json`. Do not add entries:
+    that list is the backlog of hand-wired routes still to migrate, and its
+    size is pinned by `HAND_WIRED_ROUTE_CEILING`, which may only go down. Add
+    the endpoint to `openapi.yaml` with `x-6529-router` instead. When you
+    migrate or remove a listed route, delete its entry and lower the ceiling.
+  - a spec operation has no route (known exceptions: `SPEC_ONLY_OPERATIONS`).
+  - a route registered earlier catches a generated route's requests.
+- Generation fails when an operation's `security` disagrees with its
+  `x-6529-router.auth`, which is what the router enforces: `required` needs
+  `bearerAuth` (the global default), `optional` needs `bearerAuth` plus `{}`,
+  and `none` needs no `bearerAuth` (for example `security: []`).
 
 ### Imports and path aliases
 
