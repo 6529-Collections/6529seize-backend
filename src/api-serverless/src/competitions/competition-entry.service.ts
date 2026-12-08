@@ -487,7 +487,7 @@ export class CompetitionEntryService {
     // One moment for the edit: the window check, the revision and the event.
     const editedAt = Date.now();
     assertCompetitionEntryEditable(entry, actor, editedAt);
-    // Owner rule: an edit resets the entry's votes (none are refused).
+    // An edit resets the entry's votes; none are refused.
     const reset = await this.entries.resetEntryVotes(
       competitionId,
       entry.id,
