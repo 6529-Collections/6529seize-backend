@@ -1,5 +1,5 @@
 {
-  "description": "GET routes of the owners-balances domain (owners-balances/api.owners-balances.routes.ts), with the error cases a client can hit.",
+  "description": "GET /api/owners-balances: all owners, by consolidation and by wallet, with their memes, paging and the error cases a client can hit.",
   "ignore": [],
   "requests": [
     {
