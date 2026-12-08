@@ -521,17 +521,52 @@ it('alerts once during a verification outage and later settles the same Research
   expect(signer.sign).not.toHaveBeenCalled();
 });
 
-it('backs off a temporary RPC read failure without blocking other launch work', async () => {
-  const { worker, research, record, chain, advance } =
+it.each([
+  new LaunchRpcReadError('RPC verification timed out'),
+  Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+])(
+  'backs off a temporary Research RPC failure without blocking the launch (%s)',
+  async (failure) => {
+    const { worker, research, record, chain, advance } =
+      expiredManualResearch(305);
+    chain.completed.mockRejectedValueOnce(failure);
+    await worker.tick();
+    expect(record.state).toBe('RUNNING');
+    expect(research.research_review_block).toBeUndefined();
+    expect(research.research_recheck?.failures).toBe(1);
+    expect(record.data.events).toEqual([]);
+
+    advance(60);
+    await worker.tick();
+    expect(research.state).toBe('CONFIRMED');
+  }
+);
+
+it('keeps Research backoff when the chain clock is still unavailable for scheduling', async () => {
+  const { worker, research, record, chain, advance, signer } =
     expiredManualResearch(305);
-  chain.completed.mockRejectedValueOnce(
-    new LaunchRpcReadError('RPC verification timed out')
-  );
-  await worker.tick();
-  expect(record.state).toBe('RUNNING');
-  expect(research.research_review_block).toBeUndefined();
-  expect(research.research_recheck?.failures).toBe(1);
-  expect(record.data.events).toEqual([]);
+  const now = await chain.now();
+  const wallClock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  const offline = Object.assign(new Error('socket hang up'), {
+    code: 'ECONNRESET'
+  });
+  chain.now
+    .mockResolvedValueOnce(now)
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline);
+
+  try {
+    await worker.tick();
+    expect(record.state).toBe('RUNNING');
+    expect(research.research_recheck).toMatchObject({
+      failures: 1,
+      retry_at: now + 60
+    });
+    expect(record.data.events).toEqual([]);
+    expect(signer.sign).not.toHaveBeenCalled();
+  } finally {
+    wallClock.mockRestore();
+  }
 
   advance(60);
   await worker.tick();

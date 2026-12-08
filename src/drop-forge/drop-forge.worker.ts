@@ -13,6 +13,7 @@ import {
   originalRecovery
 } from '@/drop-forge/drop-forge.recovery';
 import { Transaction } from 'ethers';
+import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { LaunchChain, ChainReceipt } from '@/drop-forge/drop-forge.chain';
 import { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
@@ -66,6 +67,14 @@ type Work = { record: LaunchRecord; action: LaunchAction };
 type PendingSigner = { launch_id: string | null; action_id: string | null };
 const runnable = (record: LaunchRecord) =>
   ['ARMED', 'RUNNING'].includes(record.state);
+
+function isTemporaryLaunchRead(error: unknown): boolean {
+  return (
+    error instanceof LaunchRpcReadError ||
+    error instanceof LaunchRpcUnavailableError ||
+    (!(error instanceof LaunchSafetyError) && isRetryableProviderError(error))
+  );
+}
 
 export function waitingForPhaseAirdrops(
   record: LaunchRecord,
@@ -447,7 +456,14 @@ export class DropForgeWorker {
       await this.repository.save(record, ctx);
       return null;
     }
-    const now = await this.chain.now();
+    let now: number;
+    try {
+      now = await this.chain.now();
+    } catch (error) {
+      if (!isTemporaryLaunchRead(error)) throw error;
+      await this.repository.save(record, ctx);
+      return null;
+    }
     for (const action of dueActions(record, now)) {
       const work = await this.tryAction(
         record,
@@ -612,23 +628,17 @@ export class DropForgeWorker {
       }
       now = await this.chain.now();
     } catch (error) {
-      if (!(error instanceof LaunchSafetyError)) throw error;
+      const temporary = isTemporaryLaunchRead(error);
+      if (!temporary && !(error instanceof LaunchSafetyError)) throw error;
       // If the chain clock failed, the wall clock can only gate error reporting.
       if (check.at > now) return;
-      if (
-        error instanceof SupplyEvidenceError ||
-        error instanceof LaunchRpcUnavailableError ||
-        error instanceof LaunchRpcReadError
-      )
-        this.deferManualResearchCheck(record, action, block, now, error);
-      else
-        this.flagManualResearchReview(
-          record,
-          action,
-          block,
-          now,
-          error.message
-        );
+      const message =
+        error instanceof LaunchSafetyError
+          ? error.message
+          : 'RPC verification temporarily unavailable';
+      if (temporary || error instanceof SupplyEvidenceError)
+        this.deferManualResearchCheck(record, action, block, now, message);
+      else this.flagManualResearchReview(record, action, block, now, message);
       return;
     }
     const recheck = action.research_recheck;
@@ -654,7 +664,7 @@ export class DropForgeWorker {
     action: LaunchAction,
     block: number,
     now: number,
-    error: LaunchSafetyError
+    message: string
   ): void {
     const previous = action.research_recheck;
     const previousFailures = previous?.block === block ? previous.failures : 0;
@@ -665,7 +675,7 @@ export class DropForgeWorker {
         record,
         action,
         now,
-        `Unable to verify finalized supply after the manual Research airdrop: ${error.message}`,
+        `Unable to verify finalized supply after the manual Research airdrop: ${message}`,
         undefined,
         undefined,
         { walletRetry: null }

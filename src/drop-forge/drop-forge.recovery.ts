@@ -292,10 +292,6 @@ export class DropForgeRecovery {
     pending: Reservation,
     operation: string
   ): Promise<void> {
-    if (blocksResearchDelivery(record.data, action))
-      throw new LaunchSafetyError(
-        'Research needs manual reconciliation before further delivery'
-      );
     const recovery = action.recovery;
     if (
       pending.launch_id ||
@@ -326,15 +322,19 @@ export class DropForgeRecovery {
       throw new LaunchSafetyError(
         'Terminal launch requires manual delivery; automatic restart is prohibited'
       );
-    if (operation === 'DELIVER_REMAINING') {
+    const lateDelivery = operation === 'DELIVER_REMAINING';
+    if (lateDelivery) {
       if (action.kind !== 'AIRDROP' || now < record.data.phases.at(-1)!.end)
         throw new LaunchSafetyError(
           'Late delivery is only available for outstanding airdrops after all minting closes'
         );
-      action.late_delivery = true;
-      action.deadline = now + 86400;
     } else if (now >= action.deadline - 120)
       throw new LaunchSafetyError('Original execution window has closed');
+    await this.verifyResearchRetry(record, action);
+    if (lateDelivery) {
+      action.late_delivery = true;
+      action.deadline = now + 86400;
+    }
     action.recovery_history = [...(action.recovery_history ?? []), recovery];
     delete action.recovery;
     delete action.signed_tx;
@@ -349,6 +349,23 @@ export class DropForgeRecovery {
     delete action.window_reported;
     record.state = 'RUNNING';
     record.error = null;
+  }
+  private async verifyResearchRetry(
+    record: LaunchRecord,
+    action: LaunchAction
+  ): Promise<void> {
+    if (!blocksResearchDelivery(record.data, action)) return;
+
+    const checkedAction = { ...action };
+    if (!action.research_review_block && !action.research_recheck) {
+      // Refresh finalized supply without settling or reopening the action.
+      await this.chain.completed?.(record.data, checkedAction);
+    }
+    if (blocksResearchDelivery(record.data, checkedAction))
+      throw new LaunchSafetyError(
+        'Research needs manual reconciliation before further delivery'
+      );
+    action.supply_evidence = checkedAction.supply_evidence;
   }
   async tick(launch: string): Promise<void> {
     try {

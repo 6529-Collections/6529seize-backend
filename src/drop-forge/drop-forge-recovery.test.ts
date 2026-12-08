@@ -7,8 +7,10 @@ import {
 import { DropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import { LaunchChain, encodeLaunchAction } from '@/drop-forge/drop-forge.chain';
 import {
+  LaunchAction,
   LaunchRecord,
-  LaunchRpcUnavailableError
+  LaunchRpcUnavailableError,
+  SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import {
@@ -69,6 +71,7 @@ function setup(actionId?: string) {
   const chain = {
     now: jest.fn().mockResolvedValue(2000),
     verify: jest.fn().mockResolvedValue(undefined),
+    completed: jest.fn().mockResolvedValue(null),
     broadcast: jest.fn().mockResolvedValue(undefined),
     prepareRecovery: jest.fn(
       async (_: unknown, __: unknown, operation: string) =>
@@ -421,6 +424,82 @@ it.each([
     };
     await f.request('DELIVER_REMAINING', 'late');
     expect(f.action.late_delivery).toBe(true);
+  }
+);
+
+it.each(['RETRY', 'DELIVER_REMAINING'])(
+  'refreshes finalized supply before authorizing %s after a cancelled Research top-up',
+  async (operation) => {
+    const f = setup('research-airdrop');
+    await f.start();
+    await f.request('CANCEL');
+    f.ack();
+    await f.recovery.tick('launch');
+    const cancellation = f.action.recovery!.attempts[1].hash!;
+    f.mined(cancellation);
+    await f.recovery.tick('launch');
+    expect(f.action.state).toBe('CANCELLED');
+
+    const manualHash = 'manual-research';
+    f.data.manual_transactions = [
+      {
+        hash: manualHash,
+        action: 'RESEARCH_AIRDROP',
+        state: 'CONFIRMED',
+        block_number: 99
+      }
+    ];
+    f.action.manual_hashes = [manualHash];
+    f.action.supply_evidence = { status: 'WAITING', checked_at: 1 };
+    f.chain.now.mockResolvedValue(
+      operation === 'RETRY' ? f.action.due : f.action.deadline + 1
+    );
+    const before = structuredClone(f.record);
+    f.chain.completed
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: 2 },
+          'Waiting for finalized post-mint evidence'
+        )
+      )
+      .mockImplementationOnce(async (_data, action: LaunchAction) => {
+        action.supply_evidence = {
+          status: 'VERIFIED',
+          block_number: 98,
+          checked_at: 2
+        };
+        return null;
+      })
+      .mockImplementationOnce(async (_data, action: LaunchAction) => {
+        expect(action.state).toBe('CANCELLED');
+        action.supply_evidence = {
+          status: 'VERIFIED',
+          block_number: 100,
+          checked_at: 3
+        };
+        return null;
+      });
+
+    await expect(f.request(operation, 'retry-research')).rejects.toThrow(
+      'Waiting for finalized post-mint evidence'
+    );
+    expect(f.record).toEqual(before);
+    await expect(f.request(operation, 'retry-research')).rejects.toThrow(
+      'Research needs manual reconciliation'
+    );
+    expect(f.record).toEqual(before);
+
+    f.signer.sign.mockClear();
+    f.chain.broadcast.mockClear();
+    await f.request(operation, 'retry-research');
+    expect(f.action.state).toBe('PENDING');
+    expect(f.action.supply_evidence?.block_number).toBe(100);
+    expect(f.action.recovery_history?.at(-1)?.winner_hash).toBe(cancellation);
+    expect(f.action.late_delivery).toBe(
+      operation === 'RETRY' ? undefined : true
+    );
+    expect(f.signer.sign).not.toHaveBeenCalled();
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
   }
 );
 
