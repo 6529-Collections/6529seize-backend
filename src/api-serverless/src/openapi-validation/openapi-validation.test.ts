@@ -169,7 +169,8 @@ interface Harness {
   readonly observed: { locals?: string[]; finishListeners?: number }[];
   handler: (req: Request) => unknown;
   rawHandler: (req: Request, res: Response) => unknown;
-  auth: (req: Request, res: Response, next: NextFunction) => void;
+  /** Stands in for the route's middlewares between the contract and the handler (auth). */
+  gate: (req: Request, res: Response, next: NextFunction) => void;
 }
 
 function createHarness(
@@ -214,7 +215,7 @@ function createHarness(
     observed: [],
     handler: () => ({ id: 1, created_at: new Date(0) }),
     rawHandler: (_req, res) => res.type('text/csv').send('a,b\n'),
-    auth: (_req, _res, next) => next()
+    gate: (_req, _res, next) => next()
   };
   const observe = (_req: Request, res: Response, next: NextFunction) => {
     harness.observed.push({
@@ -259,14 +260,14 @@ function createHarness(
     '/things/:id',
     first('getThing'),
     observe,
-    (req, res, next) => harness.auth(req, res, next),
+    (req, res, next) => harness.gate(req, res, next),
     wrap('getThing')
   );
   app.put(
     '/things/:id',
     first('putThing'),
     observe,
-    (req, res, next) => harness.auth(req, res, next),
+    (req, res, next) => harness.gate(req, res, next),
     wrap('putThing')
   );
   app.use(customErrorMiddleware());
@@ -769,7 +770,7 @@ describe('OpenAPI validation runtime', () => {
 
     it('checks a 401 from auth against the documented status codes', async () => {
       const harness = createHarness();
-      harness.auth = (_req, res) => {
+      harness.gate = (_req, res) => {
         res.status(401).send('Unauthorized');
       };
       await withServer([harness.app], async ([url]) => {
