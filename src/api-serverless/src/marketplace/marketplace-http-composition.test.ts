@@ -8,6 +8,7 @@ import {
   cmsAgentPrivateHeadersMiddleware
 } from '@/api/profile-cms/profile-cms-agent.http';
 import type { ApiCompliantException } from '@/exceptions';
+import { markBodyParserErrors } from '@/api/api-error-middleware';
 
 describe('composed private API error middleware', () => {
   let server: Server;
@@ -16,7 +17,7 @@ describe('composed private API error middleware', () => {
   beforeAll(async () => {
     const app = express();
     app.use(cmsAgentPrivateHeadersMiddleware);
-    app.use(express.json());
+    app.use(markBodyParserErrors(express.json()));
     app.post(
       ['/api/market/operations/id/signature', '/api/collect/rules'],
       (_req, res) => res.sendStatus(200)
@@ -85,4 +86,55 @@ describe('composed private API error middleware', () => {
     if (path !== '/api/artwork-documentation/documents')
       expect(response.headers.get('cache-control')).toBe('private, no-store');
   });
+
+  const rejectingRoutes: Array<[string, string]> = [
+    ['/api/market/operations/id/signature', 'INVALID_JSON'],
+    ['/api/collect/rules', 'INVALID_JSON'],
+    ['/API/PROFILE-CMS/agent-session/proposals', 'cms_agent_invalid_json'],
+    ['/api/artwork-documentation/documents', 'INVALID_JSON']
+  ];
+  const rejectedBodies: Array<[string, number, Record<string, string>]> = [
+    [
+      'an unsupported charset',
+      415,
+      { 'Content-Type': 'application/json; charset=latin1' }
+    ],
+    [
+      'an unsupported encoding',
+      415,
+      { 'Content-Type': 'application/json', 'Content-Encoding': 'compress' }
+    ],
+    [
+      'corrupt gzip',
+      400,
+      { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }
+    ]
+  ];
+  it.each(
+    rejectingRoutes.flatMap(([path, code]) =>
+      rejectedBodies.map(([body, status, headers]) => ({
+        body,
+        path,
+        code,
+        status,
+        headers
+      }))
+    )
+  )(
+    'keeps the parser status for $body at $path',
+    async ({ path, code, status, headers }) => {
+      const response = await fetch(`${url}${path}?signature=${marker}`, {
+        method: 'POST',
+        headers,
+        body: `{"signature":"${marker}"}`
+      });
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        code,
+        inputRetained: false,
+        requestBodyRetained: false,
+        queryRetained: false
+      });
+    }
+  );
 });
