@@ -474,36 +474,66 @@ function metricValues(context, routes, stats, window, period) {
   );
   const values = new Map(routes.map((route) => [route, new Map()]));
   for (let offset = 0; offset < queries.length; offset += SEARCH_CAP) {
-    // A page of 500 queries is about 130 KB of JSON, over Linux's 128 KiB
+    const batch = queries.slice(offset, offset + SEARCH_CAP);
+    // A batch of 500 queries is about 130 KB of JSON, over Linux's 128 KiB
     // limit for one argument, so it goes in a file.
-    const page = withAwsInputFile(
-      JSON.stringify(queries.slice(offset, offset + SEARCH_CAP)),
-      (queriesFile) =>
-        aws(context, 'cloudwatch', 'get-metric-data', [
-          '--metric-data-queries',
-          queriesFile,
-          '--start-time',
-          iso(window.start),
-          '--end-time',
-          iso(window.end),
-          '--scan-by',
-          'TimestampAscending'
-        ])
+    const response = withAwsInputFile(JSON.stringify(batch), (queriesFile) =>
+      aws(context, 'cloudwatch', 'get-metric-data', [
+        '--metric-data-queries',
+        queriesFile,
+        '--start-time',
+        iso(window.start),
+        '--end-time',
+        iso(window.end),
+        '--scan-by',
+        'TimestampAscending'
+      ])
     );
-    for (const message of page.Messages ?? [])
+    for (const message of response.Messages ?? [])
       note(`CloudWatch: ${message.Value}`);
-    for (const result of page.MetricDataResults ?? []) {
-      const [, routeIndex, statIndex] = /^r(\d+)s(\d+)$/.exec(result.Id);
-      const points = result.Timestamps.map((time, index) => ({
-        time: Date.parse(time),
-        value: result.Values[index]
-      }));
-      values.get(routes[routeIndex]).set(stats[statIndex], points);
-      for (const message of result.Messages ?? [])
-        note(`CloudWatch (${routes[routeIndex]}): ${message.Value}`);
+    const results = resultsById(response);
+    for (const { Id } of batch) {
+      const [, routeIndex, statIndex] = /^r(\d+)s(\d+)$/.exec(Id);
+      const name = `${routes[routeIndex]} ${stats[statIndex]}`;
+      values
+        .get(routes[routeIndex])
+        .set(stats[statIndex], completeSeries(results.get(Id) ?? [], name));
     }
   }
   return values;
+}
+
+function resultsById(response) {
+  const results = new Map();
+  for (const result of response.MetricDataResults ?? [])
+    results.set(result.Id, [...(results.get(result.Id) ?? []), result]);
+  return results;
+}
+
+/**
+ * The points of one query. The AWS CLI fetches every page of a response and
+ * returns one result per query and page, so the pages are joined; the last
+ * one says whether the series is whole. Anything but Complete (PartialData,
+ * InternalError, Forbidden, no result) stops the helper: CloudWatch does not
+ * treat a series cut short as an error.
+ */
+function completeSeries(results, name) {
+  for (const result of results)
+    for (const message of result.Messages ?? [])
+      note(`CloudWatch (${name}): ${message.Value}`);
+  const status = results.at(-1)?.StatusCode ?? 'no result';
+  if (status !== 'Complete')
+    throw new Error(
+      `CloudWatch returned ${status} for ${name}: the numbers are incomplete, so nothing is printed. Retry, or ask for less data (a shorter window, fewer routes or a larger --period).`
+    );
+  return results
+    .flatMap((result) =>
+      result.Timestamps.map((time, index) => ({
+        time: Date.parse(time),
+        value: result.Values[index]
+      }))
+    )
+    .sort((left, right) => left.time - right.time);
 }
 
 /** Requests and the statistic per route over the whole window. */

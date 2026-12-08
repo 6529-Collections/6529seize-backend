@@ -74,7 +74,45 @@ const answers = {
       ]
     }))
   }),
-  'cloudwatch get-metric-data': () => ({ MetricDataResults: [] }),
+  // One point per period for every query: SampleCount 5, any other
+  // statistic 100 plus the period's index. FAKE_METRIC_MODE "pages" answers
+  // like the CLI after fetching two pages (each query in two results),
+  // "partial" marks the first query PartialData, "missing" leaves out the
+  // last query's result.
+  'cloudwatch get-metric-data': () => {
+    const mode = process.env.FAKE_METRIC_MODE;
+    const queries = JSON.parse(input('--metric-data-queries'));
+    const start = Date.parse(args[args.indexOf('--start-time') + 1]);
+    const end = Date.parse(args[args.indexOf('--end-time') + 1]);
+    const pages = [[], []];
+    queries.forEach(({ Id, MetricStat: { Period, Stat } }, index) => {
+      const points = [];
+      for (let time = start; time < end; time += Period * 1000)
+        points.push([
+          new Date(time).toISOString(),
+          Stat === 'SampleCount' ? 5 : 100 + points.length
+        ]);
+      const result = (slice, StatusCode) => ({
+        Id,
+        Timestamps: slice.map(([time]) => time),
+        Values: slice.map(([, value]) => value),
+        StatusCode
+      });
+      if (mode === 'missing' && index === queries.length - 1) return;
+      if (mode === 'pages') {
+        const half = Math.ceil(points.length / 2);
+        pages[0].push(result(points.slice(0, half), 'PartialData'));
+        pages[1].push(result(points.slice(half), 'Complete'));
+      } else
+        pages[0].push(
+          result(
+            points,
+            mode === 'partial' && index === 0 ? 'PartialData' : 'Complete'
+          )
+        );
+    });
+    return { MetricDataResults: pages.flat(), Messages: [] };
+  },
   'cloudwatch describe-alarm-history': () => ({
     AlarmHistoryItems: alarmNames.map((AlarmName) => ({
       AlarmName,
@@ -103,7 +141,8 @@ const answers = {
 process.stdout.write(JSON.stringify(answers[args.slice(0, 2).join(' ')]()));
 `;
 
-test('long, free-text and AWS-supplied values reach the AWS CLI in files', (t) => {
+/** Puts the stand-in `aws` first on PATH for this test's helper runs. */
+function fakeAws(t, extraEnv = {}) {
   const bin = mkdtempSync(path.join(tmpdir(), 'fake-aws-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   writeFileSync(path.join(bin, 'aws'), `#!${process.execPath}\n${FAKE_AWS}`, {
@@ -111,8 +150,14 @@ test('long, free-text and AWS-supplied values reach the AWS CLI in files', (t) =
   });
   const env = {
     ...process.env,
+    ...extraEnv,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`
   };
+  return { bin, env };
+}
+
+test('long, free-text and AWS-supplied values reach the AWS CLI in files', (t) => {
+  const { bin, env } = fakeAws(t);
   const query =
     'filter Route = "GET /api/waves/:id" | stats count(*) as requests';
   const outputs = [
@@ -163,6 +208,43 @@ test('long, free-text and AWS-supplied values reach the AWS CLI in files', (t) =
       ]
     ]
   );
+});
+
+test('metric pages are joined, and a result short of Complete prints nothing', (t) => {
+  const route = 'GET /api/fixture/0/:id/with/a/long/route/template';
+  const run = (mode, ...args) =>
+    spawnSync(
+      process.execPath,
+      [helper, ...args, '--env', 'staging', '--profile', 'fixture', '--json'],
+      { encoding: 'utf8', env: fakeAws(t, { FAKE_METRIC_MODE: mode }).env }
+    );
+  // Twelve 5-minute periods, the first six in one page and the rest in the
+  // next: every period comes back, in order.
+  const series = run(
+    'pages',
+    'series',
+    '--route',
+    route,
+    '--since',
+    '1h',
+    '--period',
+    '300'
+  );
+  assert.equal(series.status, 0, series.stderr);
+  assert.deepEqual(
+    JSON.parse(series.stdout).map(({ requests, p95 }) => [requests, p95]),
+    Array.from({ length: 12 }, (_, index) => [5, 100 + index])
+  );
+  for (const [mode, reason] of [
+    ['partial', /returned PartialData for /],
+    ['missing', /returned no result for /]
+  ]) {
+    const rank = run(mode, 'rank', '--since', '1h');
+    assert.equal(rank.status, 1, `${mode}: ${rank.stderr}`);
+    assert.equal(rank.stdout, '', mode);
+    assert.match(rank.stderr, reason);
+    assert.match(rank.stderr, /nothing is printed/);
+  }
 });
 
 test('the helper lists the scanned routes and a handler module for each generated one', () => {

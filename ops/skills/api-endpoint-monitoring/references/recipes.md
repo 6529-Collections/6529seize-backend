@@ -429,6 +429,21 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
 - **10,000 rows at most.** A query that returns exactly 10,000 rows is cut.
   Aggregate with `stats`, narrow the window, or split it; "every route per
   minute for a day" is too many rows.
+- **`get-metric-data` can stop short without an error.** Check the
+  `StatusCode` of every result: anything but `Complete` is incomplete. One
+  call returns at most 100,800 datapoints, and the series a `SEARCH` matches
+  count toward that, not only the expression's result. An expression gets
+  no `NextToken`, so the CLI cannot fetch the rest. On staging,
+  `SUM(SEARCH(..., 'SampleCount', 60))` over every route plus API Gateway's
+  `Count`, for 17.4 hours in one call, came back `PartialData`: 71,320 and
+  71,271 requests instead of 79,303 and 79,216. With `--max-datapoints
+  1650`, a 2-hour `SUM(SEARCH(...))` returned 49 minutes scattered over the
+  window, with values far too low (564 requests instead of 18,084). Use a
+  larger period (300 s over those 17.4 hours was `Complete`) or split the
+  window (2-hour parts were `Complete`). For plain metric queries the CLI
+  fetches the remaining pages itself and returns one result per query and
+  page: join them by `Id`. The helper does, and stops with an error rather
+  than print anything short of `Complete`.
 - **zsh does not split words.** `aws ... $OPTIONS` passes one argument. Use
   an array (`P=(--profile x --region y)`, then `"${P[@]}"`) or the helper.
 - **Billing.** Logs Insights charges per GB scanned. Three hours of staging

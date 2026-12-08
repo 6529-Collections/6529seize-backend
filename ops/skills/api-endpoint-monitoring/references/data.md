@@ -75,6 +75,13 @@ the code can produce; labels on another branch or an older deploy can differ.
   reduces each series to one value: `ORDER BY SUM()` over
   `SELECT COUNT(Latency)` ranks by requests, `ORDER BY COUNT()` by the
   number of periods that had any.
+- One `get-metric-data` call returns at most 100,800 datapoints, and the
+  series a `SEARCH()` matches count toward that. Past it a result's
+  `StatusCode` is `PartialData` and its numbers are incomplete, without an
+  error, and an expression gets no `NextToken` to fetch the rest. Check
+  `StatusCode` on every result
+  ([recipes.md](../../../../ops/skills/api-endpoint-monitoring/references/recipes.md),
+  Pitfalls); the helper does.
 - The metric's percentiles come from CloudWatch's aggregated data, the
   records' `pct()` from the log lines. For the same 40 minutes on staging
   they differed by a few percent (p95 90.4 against 94 ms, p99 198.5 against
