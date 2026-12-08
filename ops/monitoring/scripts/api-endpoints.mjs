@@ -2,7 +2,8 @@
 // Insights queries and the opt-in latency alarms of api-endpoint-alarms.json.
 // The input is the API request record (README.md, "API endpoint monitoring"):
 // the EMF metric 6529/Api Latency with the Environment and Route dimensions,
-// and the same JSON line in the API log group for every other field.
+// and the same JSON line in the API log group for every other field,
+// including the caller fields (Ip, UserAgent, Origin, Referer, Country).
 import { FALLBACK_LABELS, formatFinding } from './api-routes.mjs';
 
 export const API_NAMESPACE = '6529/Api';
@@ -371,8 +372,8 @@ const VARIABLES = [
 
 const GUIDE = [
   '## API endpoints (${Environment})',
-  `Request records written by the API (\`${API_RECORD_TYPE}\`): the \`${API_NAMESPACE}\` \`${API_METRIC}\` metric per \`Route\` label, and the same record in the API log group for status, authentication and timings.`,
-  '**Endpoint** drives the lower half. **Ranking percentile**, **Order** and **Top** drive the two rankings; **Table sort** and **Order** sort the table; **Log chart bucket** sets the bins of the log charts. Metric widgets follow the dashboard period.',
+  `Request records written by the API (\`${API_RECORD_TYPE}\`): the \`${API_NAMESPACE}\` \`${API_METRIC}\` metric per \`Route\` label, and the same record in the API log group for status, authentication, callers and timings.`,
+  '**Endpoint** drives the lower half, down to its top user agents and source addresses. **Ranking percentile**, **Order** and **Top** drive the two rankings, and **Top** also sets the rows of those two caller tables; **Table sort** and **Order** sort the table; **Log chart bucket** sets the bins of the log charts. Metric widgets follow the dashboard period.',
   'Limits: the latency ranking uses metric SEARCH (at most 500 routes, only routes with data in the last two weeks; it ranks the average of per-period percentiles). Log widgets are exact but scan the log group on every refresh. Saved queries: Logs Insights, folder `seize-monitoring-${Environment}/api-endpoints`. Guide: `ops/monitoring/README.md`, "API endpoint monitoring".'
 ].join('\n\n');
 
@@ -380,6 +381,14 @@ const LATENCY_COLUMNS =
   'count(*) as requests, pct(Latency, 50) as p50, pct(Latency, 90) as p90, pct(Latency, 95) as p95, pct(Latency, 99) as p99, max(Latency) as max';
 const RECORDS = `_type = "${API_RECORD_TYPE}"`;
 const ENDPOINT_RECORDS = `${RECORDS} and Route = "${P.endpoint}"`;
+// A record without the field (no header sent, or written before the caller
+// fields existed) is grouped as "(none)" rather than left as an empty key.
+const CALLER_KEYS = Object.freeze({
+  userAgent: 'coalesce(UserAgent, "(none)") as user_agent',
+  ip: 'coalesce(Ip, "(none)") as ip'
+});
+const AUTHENTICATED_COUNT = 'sum(Authenticated = "true") as authenticated';
+const CALLER_TIMES = 'min(@timestamp) as first, max(@timestamp) as last';
 
 function widget(type, [x, y, width, height], properties) {
   return { type, x, y, width, height, properties };
@@ -532,7 +541,27 @@ function endpointLogWidgets(logGroup) {
       'fields @timestamp, Status, Latency, SqlOps, SqlMs, SqlAcquireMs, Authenticated, Path, RequestId, Timings',
       'sort Latency desc',
       'limit 50'
-    ])
+    ]),
+    // The caller fields are log fields only, so callers are counted here.
+    logWidget([0, 40, 12, 7], `${P.endpoint}: top user agents`, logGroup, [
+      filter,
+      `fields ${CALLER_KEYS.userAgent}`,
+      `stats count(*) as requests, count_distinct(Ip) as ips, ${AUTHENTICATED_COUNT} by user_agent`,
+      'sort requests desc',
+      `limit ${P.top}`
+    ]),
+    logWidget(
+      [12, 40, 12, 7],
+      `${P.endpoint}: top source addresses (Ip)`,
+      logGroup,
+      [
+        filter,
+        `fields ${CALLER_KEYS.ip}`,
+        'stats count(*) as requests, count_distinct(UserAgent) as user_agents, latest(UserAgent) as last_user_agent, latest(Country) as country by ip',
+        'sort requests desc',
+        `limit ${P.top}`
+      ]
+    )
   ];
 }
 
@@ -631,9 +660,47 @@ export const SAVED_QUERIES = Object.freeze([
     [
       '# Requests whose path (with query string) contains the text in quotes; replaces searching for [API_REQUEST] lines.',
       `filter ${RECORDS} and Path like "/api/identities/"`,
-      '| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, RequestId',
+      '| fields @timestamp, Method, Path, Route, Status, Latency, Authenticated, Ip, Country, UserAgent, Origin, Referer, RequestId',
       '| sort @timestamp desc',
       '| limit 200'
+    ]
+  ],
+  [
+    'CallersByUserAgent',
+    'One endpoint - callers by user agent',
+    [
+      '# Requests to one route label per user agent, most first, with their source addresses and how many carried a valid access token.',
+      '# Edit the Route value. A record without a User-Agent, or from before the caller fields existed, counts as (none).',
+      EXAMPLE_FILTER,
+      `| fields ${CALLER_KEYS.userAgent}`,
+      `| stats count(*) as requests, count_distinct(Ip) as ips, count_distinct(Country) as countries, ${AUTHENTICATED_COUNT}, ${CALLER_TIMES} by user_agent`,
+      '| sort requests desc',
+      '| limit 100'
+    ]
+  ],
+  [
+    'CallersByIp',
+    'One endpoint - callers by IP',
+    [
+      '# Requests to one route label per source address (Ip, the address the rate limiter uses), most first, with the last user agent and country.',
+      '# Edit the Route value. Many people can share one address (NAT, VPN, mobile networks); server-side rendering calls from its server.',
+      EXAMPLE_FILTER,
+      `| fields ${CALLER_KEYS.ip}`,
+      `| stats count(*) as requests, count_distinct(UserAgent) as user_agents, latest(UserAgent) as last_user_agent, latest(Country) as country, sum(Status = 429) as rate_limited, ${CALLER_TIMES} by ip`,
+      '| sort requests desc',
+      '| limit 100'
+    ]
+  ],
+  [
+    'IpOverTime',
+    'One IP - requests over time',
+    [
+      '# What one source address called: requests per route label and 15-minute bin, newest first.',
+      '# Edit the Ip value, copied from a callers query or the dashboard, and the bin size. 192.0.2.10 is an example address.',
+      `filter ${RECORDS} and Ip = "192.0.2.10"`,
+      '| stats count(*) as requests, count_distinct(UserAgent) as user_agents, sum(StatusClass = "4xx") as status_4xx, sum(Status = 429) as rate_limited by bin(15m) as time, Route',
+      '| sort time desc, requests desc',
+      '| limit 1000'
     ]
   ]
 ]);

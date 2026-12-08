@@ -254,11 +254,16 @@ describe('requestLogMiddleware on Lambda', () => {
 
   beforeAll(async () => {
     const app = express();
-    // Stands in for API Gateway: the Lambda request id, when the test sends one.
+    // Stands in for API Gateway, as serverless-http hands its event over: the
+    // Lambda request id and the source IP, when the test sends them.
     app.use((req, _res, next) => {
       const awsRequestId = req.headers['x-test-aws-request-id'];
       if (typeof awsRequestId === 'string') {
         Object.assign(req, { apiGateway: { context: { awsRequestId } } });
+      }
+      const sourceIp = req.headers['x-test-source-ip'];
+      if (typeof sourceIp === 'string') {
+        Object.assign(req, { requestContext: { identity: { sourceIp } } });
       }
       next();
     });
@@ -371,7 +376,9 @@ describe('requestLogMiddleware on Lambda', () => {
   }
 
   it('writes one request record and no text line', async () => {
-    const { response, record } = await send('/api/things?page=2');
+    const { response, record } = await send('/api/things?page=2', {
+      headers: { 'user-agent': 'ExampleAgent/1.0' }
+    });
     expect(records).toHaveLength(1);
     expect(mockLogLines).toEqual([]);
     expect(record).toEqual({
@@ -401,9 +408,79 @@ describe('requestLogMiddleware on Lambda', () => {
       SqlAcquireMs: 0,
       SqlAcquireMaxMs: 0,
       SqlMs: 0,
-      RequestId: response.headers.get('x-request-id')
+      RequestId: response.headers.get('x-request-id'),
+      // Without an API Gateway source IP, getIp falls back to the socket peer.
+      Ip: '127.0.0.1',
+      UserAgent: 'ExampleAgent/1.0'
     });
     expect(record).not.toHaveProperty('message');
+  });
+
+  it("records the caller's network data from API Gateway and the headers", async () => {
+    const { record } = await send('/api/things', {
+      headers: {
+        'x-test-source-ip': '192.0.2.10',
+        'user-agent': 'ExampleAgent/1.0',
+        origin: 'https://6529.io',
+        referer: 'https://6529.io/waves/123?code=private-probe#private-probe',
+        'x-amzn-waf-country': 'EE',
+        // Never read: the source IP comes from API Gateway, as for the rate limiter.
+        'x-forwarded-for': '198.51.100.7'
+      }
+    });
+    expect(record).toEqual(
+      expect.objectContaining({
+        Route: 'GET /api/things',
+        Ip: '192.0.2.10',
+        UserAgent: 'ExampleAgent/1.0',
+        Origin: 'https://6529.io',
+        Referer: 'https://6529.io/waves/123',
+        Country: 'EE'
+      })
+    );
+    const written = JSON.stringify(record);
+    expect(written).not.toContain('198.51.100.7');
+    expect(written).not.toContain('private-probe');
+  });
+
+  it('takes the country only behind API Gateway, as the country check does', async () => {
+    const { record } = await send('/api/things', {
+      headers: { 'x-amzn-waf-country': 'EE' }
+    });
+    expect(record).toEqual(expect.objectContaining({ Ip: '127.0.0.1' }));
+    expect(record).not.toHaveProperty('Country');
+  });
+
+  it('writes the caller fields on fallback records too', async () => {
+    const headers = {
+      'x-test-source-ip': '2001:db8::10',
+      'user-agent': 'ExampleAgent/1.0',
+      origin: 'https://6529.io',
+      'x-amzn-waf-country': 'EE'
+    };
+    for (const [path, init, route] of [
+      ['/api/missing', {}, '(unmatched)'],
+      [
+        '/api/things',
+        { headers: { 'x-test-rate-limit': '1' } },
+        '(rate limited)'
+      ],
+      ['/api/things', { method: 'OPTIONS' }, 'OPTIONS (preflight)']
+    ] as const) {
+      const { record } = await send(path, {
+        ...init,
+        headers: { ...headers, ...('headers' in init ? init.headers : {}) }
+      });
+      expect(record).toEqual(
+        expect.objectContaining({
+          Route: route,
+          Ip: '2001:db8::10',
+          UserAgent: 'ExampleAgent/1.0',
+          Origin: 'https://6529.io',
+          Country: 'EE'
+        })
+      );
+    }
   });
 
   it('labels a route under parameter mounts by its template', async () => {
@@ -543,17 +620,22 @@ describe('requestLogMiddleware on Lambda', () => {
     }
   });
 
-  it('adds no user identifiers', async () => {
-    await send('/api/things', {
+  it('adds no account identifier or credential, only the network data', async () => {
+    const { record } = await send('/api/things', {
       headers: {
         authorization: 'Bearer probe-token',
+        cookie: 'session=probe-cookie',
+        'x-6529-auth': 'probe-password',
         'user-agent': 'ProbeAgent/1.0'
       }
     });
     const written = JSON.stringify(records);
     expect(written).not.toContain('probe-token');
-    expect(written).not.toContain('ProbeAgent');
-    expect(written).not.toContain('127.0.0.1');
+    expect(written).not.toContain('probe-cookie');
+    expect(written).not.toContain('probe-password');
+    expect(record).toEqual(
+      expect.objectContaining({ Ip: '127.0.0.1', UserAgent: 'ProbeAgent/1.0' })
+    );
   });
 
   it('writes the Lambda request id, the one the response returns', async () => {

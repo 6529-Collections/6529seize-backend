@@ -484,8 +484,11 @@ the request count, but it can run slightly high: CloudWatch can count a short
 batch of records twice (seen on staging: 0.1% over 17 hours, 6% within one
 minute). For an exact count, count the records with Logs Insights once the
 window is about five minutes old. Every other field (`Method`, `Path`, `Status`,
-`StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`, and
-`Timings` on slow requests) exists only in the log record.
+`StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`,
+`Timings` on slow requests, and the caller fields `Ip`, `UserAgent`, `Origin`,
+`Referer` and `Country`) exists only in the log record. The caller fields are
+the caller's network data, never a wallet or account; they are not
+dimensions, so they add no metric series and no metric cost.
 
 `Route` is the route label. A route registered with a string path on an
 `asyncRouter()` router is `<METHOD> <template>`: the mount paths from the root
@@ -515,8 +518,8 @@ region and opens on the last three hours. Its variables:
 
 | Variable                        | Drives                                                                                                                                                                                                           |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Endpoint                        | The lower half for one route label: latency percentiles, requests per minute, requests per status class, authenticated and unauthenticated requests and latency, and its slowest requests with their timings. |
-| Ranking percentile, Order, Top  | The latency ranking (slowest or fastest first) and the requests-per-minute ranking (busiest or least used).                                                                                                    |
+| Endpoint                        | The lower half for one route label: latency percentiles, requests per minute, requests per status class, authenticated and unauthenticated requests and latency, its slowest requests with their timings, and its top user agents and source addresses (`Ip`). |
+| Ranking percentile, Order, Top  | The latency ranking (slowest or fastest first) and the requests-per-minute ranking (busiest or least used); Top also sets the rows of the two caller tables.                                                                                                     |
 | Table sort, Order               | The table of all endpoints: requests, p50, p90, p95, p99 and max latency.                                                                                                                                       |
 | Log chart bucket                | The bin of the log charts.                                                                                                                                                                                      |
 
@@ -524,8 +527,8 @@ Metric widgets follow the dashboard period (Auto or a period picked in the
 console). Limits:
 
 - Only `Environment` and `Route` are dimensions. Slicing by `Status`,
-  `StatusClass`, `Authenticated`, `Method` or `Path` uses Logs Insights: the
-  log widgets and the saved queries.
+  `StatusClass`, `Authenticated`, `Method`, `Path` or a caller field uses Logs
+  Insights: the log widgets and the saved queries.
 - Metrics Insights has no percentiles. The requests ranking uses it and ranks
   every route by its requests in the range (`ORDER BY SUM()`; `COUNT()` there
   would count the periods with requests). The latency ranking uses
@@ -559,7 +562,19 @@ on the API log group. Comment lines at the top of each query say what to edit.
 - **All endpoints - status classes**: requests per status class and route.
 - **Slow requests with timings**: requests over `SLOW_API_REQUEST_THRESHOLD`
   (`Level` `warn`), slowest first, with `Timings`.
-- **Find requests by path**: replaces searching for `[API_REQUEST]` lines.
+- **Find requests by path**: replaces searching for `[API_REQUEST]` lines;
+  shows the caller fields too.
+- **One endpoint - callers by user agent**: requests to one route label per
+  user agent, with source addresses, countries and authenticated requests.
+- **One endpoint - callers by IP**: requests to one route label per source
+  address, with its user agents, country and rate-limited requests.
+- **One IP - requests over time**: what one source address called, per route
+  label and 15-minute bin.
+
+A record without a caller field, because the request had none or the record
+is older than the caller fields, counts as `(none)` in the caller widgets and
+queries. Many people can share one address (NAT, VPN, mobile networks), and
+server-side rendering calls the API from its own servers.
 
 ### Add an API endpoint alarm
 
