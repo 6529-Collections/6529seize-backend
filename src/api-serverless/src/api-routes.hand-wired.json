@@ -885,31 +885,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/owners-balances",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/owners-balances/consolidation/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/owners-balances/consolidation/:consolidation_key/memes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/owners-balances/wallet/:wallet",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/owners-balances/wallet/:wallet/memes",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
     "path": "/policies/cookies-consent",
     "reason": "legacy, migrate"
