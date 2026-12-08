@@ -505,7 +505,7 @@ export class CompetitionEntryService {
       },
       tx
     );
-    // Owner rule: an edit resets the entry's votes (none are refused).
+    // An edit resets the entry's votes; none are refused.
     const reset = await this.entries.resetEntryVotes(
       competitionId,
       entry.id,
