@@ -4398,11 +4398,37 @@ describe("an identity's control and a wallet's own rules", () => {
     );
     expect(
       await client.getIdentityControl(P.toUpperCase().replace('0X', '0x'))
-    ).toEqual(control());
+    ).toEqual({ ...control(), readHeight: 50 });
     const asked = calls.find((it) => path(it).endsWith('/control'))!;
     expect(param(asked, 'at')).toBe('head');
     expect(param(asked, 'height')).toBeNull();
     expect(await client.getIdentityControl('0x' + 'cd'.repeat(32))).toBeNull();
+  });
+
+  it('gives the height its read stamp says the control was read at', async () => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(53, 'head'), data: control(), next: null }
+        }),
+        50
+      )
+    );
+    const read = await client.getIdentityControl(P);
+    expect(read?.readHeight).toBe(53);
+  });
+
+  it('refuses a control answer without its read stamp: none comes back without the height it was read at', async () => {
+    const { client } = setup(
+      withStatus(
+        () => ({ status: 200, json: { data: control(), next: null } }),
+        50
+      )
+    );
+    await expect(client.getIdentityControl(P)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
   });
 
   it.each([

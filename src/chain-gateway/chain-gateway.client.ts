@@ -1958,7 +1958,17 @@ export class ChainGatewayClient {
     isAsked: (data: T) => boolean,
     query: Query = {}
   ): Promise<T | null> {
-    return await this.data<T>(path, query, opts, (answer) => {
+    return (await this.askedRead<T>(path, opts, isAsked, query))?.data ?? null;
+  }
+
+  /** askedAnswer's answer with its read stamp. */
+  private async askedRead<T>(
+    path: string,
+    opts: ChainReadOptions | undefined,
+    isAsked: (data: T) => boolean,
+    query: Query = {}
+  ): Promise<ChainAnswer<T> | null> {
+    return await this.read<T>(path, query, opts, (answer) => {
       // Only a 404 says "none": a 200 must carry what was asked.
       if (!answer) return;
       const data: unknown = answer.data;
@@ -1993,14 +2003,15 @@ export class ChainGatewayClient {
    * head (uncached): whether the rule decides for it, each wallet's
    * standing, how many senior signatures apply a change at once, and its
    * pending and lapsed changes. Null when no identity has that id. An
-   * answer whose lists or counts can't be read is bad_answer.
+   * answer whose lists or counts can't be read is bad_answer, as is one
+   * without its read stamp. `readHeight` is the height it was read at.
    */
   async getIdentityControl(
     principalId: string
   ): Promise<ChainIdentityControl | null> {
     const asked = principalArg(principalId);
     const path = `/v1/identities/${segment(asked)}/control`;
-    return this.askedAnswer<ChainIdentityControl>(
+    const answer = await this.askedRead<ChainIdentityControl>(
       path,
       { at: 'head' },
       (it) => {
@@ -2011,6 +2022,7 @@ export class ChainGatewayClient {
         return true;
       }
     );
+    return answer ? { ...answer.data, readHeight: answer.read.height } : null;
   }
 
   /**

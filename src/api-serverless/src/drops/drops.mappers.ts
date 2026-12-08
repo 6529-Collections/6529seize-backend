@@ -55,7 +55,7 @@ import {
 import { ApiDropType } from '../generated/models/ApiDropType';
 import { ApiDropGroupMention } from '../generated/models/ApiDropGroupMention';
 import { dropVotingService, DropVotingService } from './drop-voting.service';
-import { dropVotingDb, DropVotingDb } from './drop-voting.db';
+import { dropVotingDb, DropVotingDb, DropTally } from './drop-voting.db';
 import { WaveDecisionWinnerDropWithSaleEntity } from '@/entities/IWaveDecision';
 import { ApiDropWinningContext } from '../generated/models/ApiDropWinningContext';
 import { ApiWaveOutcomeType } from '../generated/models/ApiWaveOutcomeType';
@@ -115,6 +115,23 @@ import {
   deviceSigningDb,
   DeviceSigningDb
 } from '@/api/device-signing/device-signing.db';
+
+/**
+ * A participatory drop's total and ratings. The board's rates come first;
+ * with no board row, the tally's rating for that case (the total, or the
+ * vote rows' sum in a time-locked wave).
+ */
+export function participatoryDropRatings(
+  tally: DropTally | undefined,
+  weightedRate: { current: number; prediction: number } | undefined
+): { realtime_rating: number; rating: number; rating_prediction: number } {
+  const unboardedRating = tally?.unboarded_rating ?? 0;
+  return {
+    realtime_rating: tally?.tally ?? 0,
+    rating: weightedRate?.current ?? unboardedRating,
+    rating_prediction: weightedRate?.prediction ?? unboardedRating
+  };
+}
 
 export class DropsMappers {
   constructor(
@@ -1293,10 +1310,7 @@ export class DropsMappers {
     mentionedWavesById: Record<string, ApiWaveMin>;
     metadata: DropMetadataEntity[];
     dropsTopVoters: Record<string, { votes: number; voter_id: string }[]>;
-    dropsVoteCounts: Record<
-      string,
-      { tally: number; total_number_of_voters: number }
-    >;
+    dropsVoteCounts: Record<string, DropTally>;
     subscribedActions: Record<string, ApiDropSubscriptionTargetAction[]>;
     submissionDropsVotingRanges: Record<
       string,
@@ -1394,10 +1408,13 @@ export class DropsMappers {
         };
       }
     } else if (dropEntity.drop_type === DropType.PARTICIPATORY) {
-      realtime_rating = dropsVoteCounts[dropEntity.id]?.tally ?? 0;
-      const weightedDropRate = weightedDropsRates[dropEntity.id];
-      rating = weightedDropRate?.current ?? realtime_rating;
-      rating_prediction = weightedDropRate?.prediction ?? realtime_rating;
+      const ratings = participatoryDropRatings(
+        dropsVoteCounts[dropEntity.id],
+        weightedDropsRates[dropEntity.id]
+      );
+      realtime_rating = ratings.realtime_rating;
+      rating = ratings.rating;
+      rating_prediction = ratings.rating_prediction;
       raters_count =
         dropsVoteCounts[dropEntity.id]?.total_number_of_voters ?? 0;
       top_raters = (dropsTopVoters[dropEntity.id] ?? []).map<ApiDropRater>(

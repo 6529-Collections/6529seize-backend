@@ -195,8 +195,9 @@ any of these:
   requests: compare like with like.
 - **Staging is not prod:** little traffic, synthetic checks, different data.
   Never present staging numbers as prod behaviour.
-- **Records began with the request record deploy** to each environment; there
-  is nothing before it.
+- **Records began with the request record deploy** to each environment (prod
+  2026-12-08 08:56 UTC, staging 2026-12-07 13:38 UTC); there is nothing
+  before it, and `compare` stops on a window without requests.
 
 ## Resources
 

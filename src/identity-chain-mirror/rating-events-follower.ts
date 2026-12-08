@@ -26,6 +26,14 @@ import {
 import { ChainReadRetryLater, messageOf, orRetryLater } from './mirror-errors';
 import { isInactive, ProfileIds } from './profile-ids';
 import {
+  NotifiableRatingEvent,
+  notifiableRatingEvents,
+  notifyOfRatingEvents,
+  RatingEventNotifier
+} from './rating-event-notifications';
+import { userNotifier } from '@/notifications/user.notifier';
+import { ConnectionWrapper } from '@/sql-executor';
+import {
   categoryKey,
   ChainRatingChange,
   ledgerKeyOf,
@@ -86,6 +94,8 @@ type Db = Pick<
   | 'ratingLedgerTotalsOf'
   | 'writeRatingLedger'
   | 'insertRatingEvents'
+  | 'ratingEventsAlreadyWritten'
+  | 'undoneOnFailure'
   | 'ratingCategoryNamesOf'
   | 'writeRatingCategories'
 >;
@@ -293,7 +303,8 @@ export class RatingEventsFollower {
     private readonly db: Db,
     private readonly ids: Ids,
     private readonly now: () => number,
-    private readonly sleep: Sleep = realSleep
+    private readonly sleep: Sleep = realSleep,
+    private readonly notifier: RatingEventNotifier = userNotifier
   ) {}
 
   /** One run of the follower, to the deadline; failures are reported. */
@@ -850,6 +861,7 @@ export class RatingEventsFollower {
       target_profile_id: mapped.get(it.target_principal) ?? null
     }));
     const names = this.unstoredNames(changes, categoryNames);
+    const notifiable = notifiableRatingEvents(named, this.now());
     const written = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
         await this.db.writeRatingLedger(
@@ -858,7 +870,16 @@ export class RatingEventsFollower {
           conn
         );
         await this.db.writeRatingCategories(names, conn);
+        // Only the rows written now notify: a row already there has.
+        const already = notifiable.length
+          ? await this.db.ratingEventsAlreadyWritten(notifiable, conn)
+          : new Set<number>();
         const count = await this.db.insertRatingEvents(named, this.now(), conn);
+        await this.notify(
+          notifiable.filter((_, i) => !already.has(i)),
+          conn,
+          report
+        );
         await this.db.saveRatingEventsCursor(after, this.now(), conn);
         return count;
       }
@@ -867,6 +888,39 @@ export class RatingEventsFollower {
     this.page = null;
     report.ratingEvents += written;
     return { cursor: after, withoutWriter };
+  }
+
+  /**
+   * The page's notifications, in its transaction, each in a savepoint: one
+   * that fails is undone, reported and skipped, so it never holds the
+   * ratings back. A failure that passes on its own (a lock wait, a lost
+   * connection) and a deadlock, which ends the transaction, fail the page:
+   * it is written, and notifies, on the next run.
+   */
+  private async notify(
+    rows: readonly NotifiableRatingEvent[],
+    conn: ConnectionWrapper<any>,
+    report: RatingEventsReport
+  ) {
+    const failed = await notifyOfRatingEvents(
+      rows,
+      this.notifier,
+      conn,
+      async (step) => {
+        const undone = await this.db.undoneOnFailure(
+          'rating_event_notification',
+          conn,
+          step
+        );
+        if (undone && passesOnItsOwn(undone.error)) throw undone.error;
+        return undone;
+      }
+    );
+    for (const { row, error } of failed) {
+      const message = `${row.height}: the notification of ${row.target_profile_id} not sent: ${messageOf(error)}`;
+      logger.error(`[RATING EVENTS: ${message}]`);
+      noteRatingEventProblem(report, message);
+    }
   }
 
   /**

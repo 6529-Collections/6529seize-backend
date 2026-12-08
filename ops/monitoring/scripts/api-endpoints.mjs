@@ -408,13 +408,17 @@ function logWidget(position, title, logGroup, lines, view = 'table') {
 
 function rankingWidgets(apiFunction) {
   return [
+    // SEARCH also returns the routes that had requests in the last two weeks
+    // but none in the range. Their series are empty: an ascending SORT puts
+    // them first, and a descending one fills the top N with them when fewer
+    // routes had requests. REMOVE_EMPTY drops them before the sort.
     metricWidget(
       [0, 3, 12, 8],
       `Endpoints by ${P.percentile} latency, top ${P.top}`,
       [
         [
           {
-            expression: `SORT(SEARCH('${ENDPOINT_SEARCH}', '${P.percentile}'), AVG, ${P.order}, ${P.top})`,
+            expression: `SORT(REMOVE_EMPTY(SEARCH('${ENDPOINT_SEARCH}', '${P.percentile}')), AVG, ${P.order}, ${P.top})`,
             id: 'ranked',
             label: "${!PROP('Dim.Route')}"
           }
