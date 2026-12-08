@@ -205,7 +205,9 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       if (settings().mode === 'log') {
         try {
           const contract = deps.contracts[operationId];
-          if (contract) {
+          // Without validators nothing is attached, so the route runs exactly
+          // as with `off` (no undocumented-status or size reports either).
+          if (contract && getValidators()) {
             const state: OperationState = { operationId, contract };
             res.locals.openapiOperationId = operationId;
             (res.locals as Locals)[STATE] = state;

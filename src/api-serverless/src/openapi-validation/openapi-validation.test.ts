@@ -966,17 +966,33 @@ describe('OpenAPI validation runtime', () => {
     it('serves exactly like off when the validator modules are missing, and says so once', async () => {
       const missing = createHarness({
         loadValidators: () =>
-          require('./missing-openapi-validators-for-test') as OpenApiValidatorModules
+          require('./missing-openapi-validators-for-test') as OpenApiValidatorModules,
+        // Would report skipped_size for every 200 if anything were attached.
+        maxValidatedResponseLength: 1
       });
       const plain = createHarness({ validated: false });
+      // An undocumented 401, which would otherwise be reported.
+      const gate = (req: Request, res: Response, next: NextFunction) => {
+        if (req.query.deny) res.status(401).send('Unauthorized');
+        else next();
+      };
+      missing.gate = gate;
+      plain.gate = gate;
+      const paths = [
+        '/things/1',
+        '/things/x',
+        '/things/1?page=oops',
+        '/things/1?deny=1'
+      ];
       await withServer([missing.app, plain.app], async ([url, baseline]) => {
-        for (const path of ['/things/1', '/things/x', '/things/1?page=oops']) {
+        for (const path of paths) {
           expect(await call(`${url}${path}`)).toEqual(
             await call(`${baseline}${path}`)
           );
         }
       });
       await settle();
+      expect(missing.observed).toEqual(plain.observed);
       expect(missing.loadValidators).toHaveBeenCalledTimes(1);
       expect(missing.recorded.logs).toEqual([
         {

@@ -421,7 +421,6 @@ export class OpenApiValidationReporter {
     });
   }
 
-  /** The checks' own failure, by error name only. */
   /** Once per container, when the validator modules load. */
   reportValidatorsLoaded(counts: {
     operations: number;
@@ -452,6 +451,7 @@ export class OpenApiValidationReporter {
     }
   }
 
+  /** The checks' own failure, by error name only. */
   reportInternalError(stage: string, error: unknown): void {
     try {
       const name = errorName(error);

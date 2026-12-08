@@ -30,14 +30,16 @@ spec it ships with. esbuild fails the build if they are missing. A spec the
 generator cannot convert (an unknown keyword or format, an unsupported
 parameter `$ref`) fails the PR checks, which run the same `6529 run generate`.
 
-They are loaded on the first validated request, so with validation off no
-validator code runs. Each container then logs one line:
+In `log` mode they are loaded on a container's first request to a generated
+route; with validation off they are never loaded and no validator code runs.
+Each container then logs one line:
 
 - `openapi_validators_loaded` (info) with the number of operations and of
   request and response validators;
 - `openapi_validators_unavailable` (warning) with the error name and code if
-  the modules cannot be loaded. Validation then stays inert in that container
-  and requests are served exactly as with `off`.
+  the modules cannot be loaded. Nothing else is then attached or reported in
+  that container (no drift, status or size reports), and requests are served
+  exactly as with `off`.
 
 To check a deployed function after turning `log` on, in Logs Insights on
 `/aws/lambda/seizeAPI`:
