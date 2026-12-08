@@ -11,7 +11,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 
 1. Update `src/api-serverless/openapi.yaml` first for every public request or response shape change.
 2. Name new API schemas with an `Api` prefix and use generated models from `@/api/generated/models/...`.
-3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation unless the generator cannot support the route shape or the user explicitly asks for manual routing:
+3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation. If the generator cannot support the route shape, extend the generator or stop and ask: the route coverage test fails on any new hand-wired `/api` route:
    ```yaml
    x-6529-router:
      enabled: true
@@ -60,8 +60,8 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 2. It is OK if the handler file does not exist yet. `6529 run generate` writes the configured handler import/name into generated code; TypeScript fails until the handler is implemented.
 3. Implement the handler at the exact `x-6529-router.handler.import` path and export the exact configured `name`.
 4. Import generated operation request/query/path/body/response types from `@/api/generated/routes/operations` and generated models from `@/api/generated/models/...`.
-5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/app.ts`.
-6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise use a manual route and call out why.
+5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/api-routes.ts`.
+6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise stop and ask: the route coverage test (`src/api-serverless/src/api-routes.test.ts`) fails on any new hand-wired route.
 
 `src/api-serverless/generate-openapi-routes.ts` is the source of truth for generated-route constraints. Before relying on a detailed constraint below, verify it against that generator if the route shape or middleware behavior is unusual. Generated routes currently support:
 
@@ -117,7 +117,7 @@ x-6529-router:
 3. Validate route input with Joi using `getValidatedByJoiOrThrow` or `getValidatedByJoi`.
 4. Keep handlers thin: validate input, prepare request context, call services, and return generated response shapes.
 5. Never mark routes as cached unless explicitly instructed or an existing equivalent route is already cached for the same semantics.
-6. Manual `.routes.ts` files are legacy/escape-hatch only.
+6. Manual `.routes.ts` files are legacy only; do not add routes to them.
 
 ## Auth And Context
 
