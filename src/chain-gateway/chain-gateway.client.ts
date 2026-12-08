@@ -9,6 +9,8 @@ import {
   ChainFeedCursor,
   ChainFeedPage,
   ChainHandle,
+  ChainHandleClaim,
+  ChainHandleRules,
   ChainHead,
   ChainIdentity,
   ChainImportedIdentity,
@@ -270,6 +272,8 @@ const DOC_CACHE_TOTAL_BYTES = 32 * 1024 * 1024;
  * limit): larger documents, such as profile site files, are not cached.
  */
 const DOC_CACHE_ENTRY_BYTES = 524_288;
+/** How long the handle rules (getHandleRules) are kept: a minute. */
+const HANDLE_RULES_TTL_MS = 60_000;
 /** CIDv1, codec raw (0x55), multihash sha2-256 (0x12) of 32 bytes. */
 const RAW_SHA256_CID_PREFIX = [0x01, 0x55, 0x12, 0x20];
 
@@ -707,6 +711,41 @@ function notHeld(
   return error;
 }
 
+/** Whether an answer is the handle rules as the node gives them. */
+function isHandleRules(value: unknown): value is ChainHandleRules {
+  const it = value as Partial<ChainHandleRules> | null;
+  const counts = [it?.seasonDays, it?.claimWaitDays, it?.minLength];
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.minTdh === 'string' &&
+    /^\d+$/.test(it.minTdh) &&
+    typeof it.shortNamesOpen === 'boolean' &&
+    counts.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
+  );
+}
+
+const digitsOrNull = (value: unknown) =>
+  value === null || (typeof value === 'string' && /^\d+$/.test(value));
+
+/**
+ * Whether a handle's `handleClaim` is one as the node gives it. Any
+ * reason string passes: a newer node's reason is the caller's to read.
+ */
+function isHandleClaim(value: unknown): value is ChainHandleClaim {
+  const it = value as Partial<ChainHandleClaim> | null;
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.eligible === 'boolean' &&
+    typeof it.shortNamesOpen === 'boolean' &&
+    digitsOrNull(it.seasonedTdh) &&
+    digitsOrNull(it.minTdh) &&
+    (it.nextClaimAt === null || Number.isSafeInteger(it.nextClaimAt)) &&
+    (it.reason === null || typeof it.reason === 'string')
+  );
+}
+
 /** Whether an identity holds a wallet (addresses compared in lower case). */
 function holdsWallet(identity: ChainIdentity, wallet: string): boolean {
   const asked = lower(wallet);
@@ -1016,6 +1055,15 @@ function nodeLocal(path: string, data: unknown): boolean {
     return true;
   }
   if (path.startsWith('/v1/levels/') && data === null) return true;
+  // A handle claim whose TDH the node couldn't read (no lists of the
+  // read's TDH day): another node, or a later read, can say.
+  if (
+    path.startsWith('/v1/handles/') &&
+    (data as { handleClaim?: { reason?: unknown } } | null)?.handleClaim
+      ?.reason === 'tdh_unchecked'
+  ) {
+    return true;
+  }
   let rows: unknown[] = [data];
   if (Array.isArray(data)) {
     rows = data;
@@ -1051,6 +1099,11 @@ export class ChainGatewayClient {
     /** JSON text of answers (`null` for a 404), parsed afresh on each hit. */
     readonly answers: LruCache<string>;
     readonly docs: LruCache<Buffer>;
+  } | null = null;
+  /** The handle rules and when they were asked (HANDLE_RULES_TTL_MS). */
+  private handleRules: {
+    readonly at: number;
+    readonly value: Promise<ChainHandleRules | null>;
   } | null = null;
 
   constructor(
@@ -1107,6 +1160,7 @@ export class ChainGatewayClient {
     this.headFloors.clear();
     this.caches?.answers.clear();
     this.caches?.docs.clear();
+    this.handleRules = null;
   }
 
   // ---------------------------------------------------------------- transport
@@ -1853,9 +1907,10 @@ export class ChainGatewayClient {
   private async askedAnswer<T>(
     path: string,
     opts: ChainReadOptions | undefined,
-    isAsked: (data: T) => boolean
+    isAsked: (data: T) => boolean,
+    query: Query = {}
   ): Promise<T | null> {
-    return await this.data<T>(path, {}, opts, (answer) => {
+    return await this.data<T>(path, query, opts, (answer) => {
       // Only a 404 says "none": a 200 must carry what was asked.
       if (!answer) return;
       const data: unknown = answer.data;
@@ -2049,12 +2104,17 @@ export class ChainGatewayClient {
 
   /**
    * Whether a handle can be taken. A free or invalid handle comes without
-   * a principal, `since` or a reservation: those read as null.
+   * a principal, `since` or a reservation: those read as null. With
+   * `opts.for` (a principal id) the node also says whether that identity
+   * may claim it now: `claimable` and `handleClaim`.
    */
   async getHandle(
     handle: string,
-    opts?: ChainReadOptions
+    opts?: ChainReadOptions & { readonly for?: string }
   ): Promise<ChainHandle | null> {
+    const { for: forPrincipal, ...readOpts } = opts ?? {};
+    const query: Query =
+      forPrincipal === undefined ? {} : { for: principalArg(forPrincipal) };
     const given = String(handle ?? '')
       .trim()
       .toLowerCase();
@@ -2078,8 +2138,13 @@ export class ChainGatewayClient {
     const asked = handleArg(handle);
     const answer = await this.askedAnswer<ChainHandle>(
       `/v1/handles/${segment(asked)}`,
-      opts,
-      (it) => (it.handle ?? '').toLowerCase() === asked
+      readOpts,
+      // An identity's claim, when there is one, must be readable too: its
+      // fields go into the words a person reads.
+      (it) =>
+        (it.handle ?? '').toLowerCase() === asked &&
+        (it.handleClaim === undefined || isHandleClaim(it.handleClaim)),
+      query
     );
     if (!answer) return null;
     return {
@@ -2088,6 +2153,35 @@ export class ChainGatewayClient {
       since: answer.since ?? null,
       reservedUntil: answer.reservedUntil ?? null
     };
+  }
+
+  /**
+   * Rule version 8's handle limits (`GET /v1/handle-rules`), read at the
+   * head and kept a minute (HANDLE_RULES_TTL_MS; a failed read isn't
+   * kept). Null before rule version 8, which limits nothing. A node older
+   * than the route throws `not_held` (its 404 "no such route").
+   */
+  async getHandleRules(): Promise<ChainHandleRules | null> {
+    const now = this.now();
+    if (!this.handleRules || now - this.handleRules.at >= HANDLE_RULES_TTL_MS) {
+      const path = '/v1/handle-rules';
+      const value = this.data<ChainHandleRules | null>(
+        path,
+        {},
+        { at: 'head' },
+        (answer) => {
+          if (answer && answer.data !== null && !isHandleRules(answer.data)) {
+            throw badAnswer(path, 'handle rules that cannot be read');
+          }
+        }
+      );
+      const kept = { at: now, value };
+      this.handleRules = kept;
+      value.catch(() => {
+        if (this.handleRules === kept) this.handleRules = null;
+      });
+    }
+    return await this.handleRules.value;
   }
 
   // Membership

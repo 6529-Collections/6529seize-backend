@@ -73,6 +73,68 @@ const ACCEPTED_RELAXED_REQUIRED_FLAGS = new Set([
   'GET /identities.parameters.query:handle.required'
 ]);
 
+// The snapshot described these reads differently from what the API has always
+// returned or accepted. Each value is the corrected contract, so any other
+// change at these locations still fails.
+const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
+  string,
+  unknown
+>([
+  // These responses were always one page object, never a list of pages.
+  [
+    'GET /nfts.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftsPage' }
+  ],
+  [
+    'GET /transactions.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiTransactionPage' }
+  ],
+  [
+    'GET /owners-balances.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiOwnerBalancePage' }
+  ],
+  [
+    'GET /nft-owners.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftOwnerPage' }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftOwnerPage' }
+  ],
+  // Owner balance rows carry no TDH or ranks.
+  [
+    'schema ApiOwnerBalancePage.properties.data.items',
+    { $ref: '#/components/schemas/ApiOwnerBalanceRow' }
+  ],
+  // Transactions pages hold at most 50 rows and accept the mints filter.
+  ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
+  [
+    'GET /transactions.parameters.query:filter.schema.enum',
+    ['sales', 'purchases', 'transfers', 'airdrops', 'mints', 'burns']
+  ],
+  // Owner pages have never capped page_size.
+  [
+    'GET /owners-balances.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  [
+    'GET /nft-owners.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  // The community member list has always accepted up to 2000 per page.
+  ['GET /community-members/top.parameters.query:page_size.schema.maximum', 2000]
+]);
+
+// The handler has always read these query parameters under other names.
+const ACCEPTED_RENAMED_PARAMETERS: ReadonlyMap<string, string> = new Map([
+  ['GET /transactions.parameters.query:wallets', 'wallet'],
+  ['GET /transactions.parameters.query:nfts', 'id']
+]);
+
 const fixtureRoot = path.resolve(
   __dirname,
   '../../../competitions/contract-fixtures/phase-0'
@@ -93,6 +155,10 @@ function assertSchemaCompatible(
   current: unknown,
   location: string
 ): void {
+  if (ACCEPTED_CONTRACT_CORRECTIONS.has(location)) {
+    expect(current).toEqual(ACCEPTED_CONTRACT_CORRECTIONS.get(location));
+    return;
+  }
   if (Array.isArray(baseline)) {
     expect(Array.isArray(current)).toBe(true);
     const acceptedAdditions = ACCEPTED_ADDITIVE_ENUM_EXTENSIONS[location] ?? [];
@@ -186,13 +252,25 @@ function assertOperationCompatible(
   );
   for (const parameter of baseline.parameters ?? []) {
     const key = parameterKey(parameter);
+    const parameterLocation = `${location}.parameters.${key}`;
+    const renamed = ACCEPTED_RENAMED_PARAMETERS.get(parameterLocation);
+    if (renamed !== undefined) {
+      expect(currentParameters.has(key)).toBe(false);
+      const renamedParameter = { ...parameter, name: renamed };
+      const currentParameter = currentParameters.get(
+        parameterKey(renamedParameter)
+      );
+      expect(currentParameter).toBeDefined();
+      assertSchemaCompatible(
+        renamedParameter,
+        currentParameter,
+        parameterLocation
+      );
+      continue;
+    }
     const currentParameter = currentParameters.get(key);
     expect(currentParameter).toBeDefined();
-    assertSchemaCompatible(
-      parameter,
-      currentParameter,
-      `${location}.parameters.${key}`
-    );
+    assertSchemaCompatible(parameter, currentParameter, parameterLocation);
   }
 
   for (const [status, response] of Object.entries(baseline.responses ?? {})) {
