@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
 import express, {
   type Express,
   type NextFunction,
@@ -20,9 +21,12 @@ import {
 } from '@/api/openapi-validation/openapi-validation-reporter';
 import type {
   OpenApiOperationContract,
+  OpenApiOperationValidators,
   OpenApiValidateFunction,
-  OpenApiValidatorModules
+  OpenApiValidatorKind,
+  OpenApiValidatorSet
 } from '@/api/openapi-validation/openapi-validation.types';
+import { openOpenApiValidators } from '@/api/openapi-validation/openapi-validator-files';
 import type { OpenApiValidationSettings } from '@/api/openapi-validation/openapi-validation-config';
 
 const SECRET = 'value-not-for-logs';
@@ -116,20 +120,51 @@ const build = buildOpenApiValidation(document, [
   }
 ]);
 
-function loadModule(code: string): Record<string, OpenApiValidateFunction> {
-  const module = { exports: {} as Record<string, OpenApiValidateFunction> };
+/** Evaluates a generated module; `./runtime` is its only require. */
+function evaluateModule(code: string, runtime?: unknown): any {
+  const module = { exports: {} };
+  const requireRuntime = (id: string) => {
+    if (id !== './runtime') throw new Error(`unexpected require ${id}`);
+    return runtime;
+  };
   new Function('module', 'exports', 'require', code)(
     module,
     module.exports,
-    require
+    requireRuntime
   );
   return module.exports;
 }
 
-const validatorModules: OpenApiValidatorModules = {
-  request: loadModule(build.requestValidatorsCode),
-  response: loadModule(build.responseValidatorsCode)
-};
+const runtime = evaluateModule(build.runtimeCode);
+
+function countValidators(kind: OpenApiValidatorKind): number {
+  return Object.values(build.manifest.operations).reduce(
+    (sum, operation) => sum + operation[kind].length,
+    0
+  );
+}
+
+/** The build's modules in memory, as `openOpenApiValidators` serves files. */
+function inMemoryValidators(
+  overrides: Partial<
+    Record<
+      `${OpenApiValidatorKind}:${string}`,
+      () => OpenApiOperationValidators
+    >
+  > = {}
+): OpenApiValidatorSet & { load: jest.Mock } {
+  return {
+    requestValidators: countValidators('request'),
+    responseValidators: countValidators('response'),
+    load: jest.fn((kind: OpenApiValidatorKind, operationId: string) => {
+      const override = overrides[`${kind}:${operationId}`];
+      if (override) return override();
+      const code = build.modules[operationId]?.[kind];
+      if (!code) throw new Error(`no ${kind} module`);
+      return evaluateModule(code, runtime);
+    })
+  };
+}
 
 type Recorded = {
   logs: { event: string; fields: Record<string, unknown> }[];
@@ -179,7 +214,7 @@ function createHarness(
     sampleRate?: number;
     random?: () => number;
     maxValidatedResponseLength?: number;
-    loadValidators?: () => OpenApiValidatorModules;
+    loadValidators?: () => OpenApiValidatorSet;
     validated?: boolean;
     configure?: (app: Express) => void;
     contracts?: Record<string, OpenApiOperationContract>;
@@ -192,9 +227,8 @@ function createHarness(
       responseSampleRate: options.sampleRate ?? 1
     } as OpenApiValidationSettings
   };
-  const loadValidators = jest.fn(
-    options.loadValidators ?? (() => validatorModules)
-  );
+  const validators = inMemoryValidators();
+  const loadValidators = jest.fn(options.loadValidators ?? (() => validators));
   const validation = createOpenApiValidation({
     contracts: options.contracts ?? build.contracts,
     propertyNames: build.propertyNames,
@@ -966,7 +1000,10 @@ describe('OpenAPI validation runtime', () => {
     it('serves exactly like off when the validator modules are missing, and says so once', async () => {
       const missing = createHarness({
         loadValidators: () =>
-          require('./missing-openapi-validators-for-test') as OpenApiValidatorModules,
+          openOpenApiValidators(
+            path.join(__dirname, 'missing-openapi-validators-for-test'),
+            build.contracts
+          ),
         // Would report skipped_size for every 200 if anything were attached.
         maxValidatedResponseLength: 1
       });
@@ -997,7 +1034,7 @@ describe('OpenAPI validation runtime', () => {
       expect(missing.recorded.logs).toEqual([
         {
           event: 'openapi_validators_unavailable',
-          fields: { error: 'Error', code: 'MODULE_NOT_FOUND' }
+          fields: { error: 'Error', code: 'ENOENT' }
         }
       ]);
       expect(missing.recorded.emf).toEqual([]);
@@ -1016,11 +1053,56 @@ describe('OpenAPI validation runtime', () => {
           event: 'openapi_validators_loaded',
           fields: {
             operations: Object.keys(build.contracts).length,
-            requestValidators: Object.keys(validatorModules.request).length,
-            responseValidators: Object.keys(validatorModules.response).length
+            requestValidators: 4,
+            responseValidators: 2
           }
         }
       ]);
+    });
+
+    it('loads each operation’s modules on first use, once per container', async () => {
+      const validators = inMemoryValidators();
+      const harness = createHarness({ loadValidators: () => validators });
+      await withServer([harness.app], async ([url]) => {
+        await call(`${url}/things/1`);
+        await call(`${url}/things/2`);
+        await call(`${url}/things/3/csv`);
+      });
+      await settle();
+      expect(validators.load.mock.calls).toEqual([
+        ['request', 'getThing'],
+        ['response', 'getThing'],
+        ['request', 'getThingCsv']
+      ]);
+      expect(driftReported(harness.recorded)).toEqual(NO_DRIFT);
+    });
+
+    it('serves an operation whose module cannot load unvalidated, says so once, and validates the rest', async () => {
+      const harness = createHarness({
+        loadValidators: () =>
+          inMemoryValidators({
+            'request:getThing': () => {
+              throw new Error(SECRET);
+            }
+          })
+      });
+      const plain = createHarness({ validated: false });
+      await withServer([harness.app, plain.app], async ([url, baseline]) => {
+        for (const path of ['/things/x', '/things/y', '/things/x/csv']) {
+          expect(await call(`${url}${path}`)).toEqual(
+            await call(`${baseline}${path}`)
+          );
+        }
+      });
+      await settle();
+      expect(
+        harness.recorded.logs.map((log) =>
+          log.event === 'openapi_validation_internal_error'
+            ? log.fields
+            : log.fields.operationId
+        )
+      ).toEqual([{ stage: 'load_request', error: 'Error' }, 'getThingCsv']);
+      expect(everythingReported(harness.recorded)).not.toContain(SECRET);
     });
 
     it('never fails a request when a validator throws', async () => {
@@ -1028,10 +1110,11 @@ describe('OpenAPI validation runtime', () => {
         throw new TypeError(SECRET);
       }) as unknown as OpenApiValidateFunction;
       const harness = createHarness({
-        loadValidators: () => ({
-          request: { p_getThing: throwing },
-          response: { r_getThing: throwing }
-        })
+        loadValidators: () =>
+          inMemoryValidators({
+            'request:getThing': () => ({ p: throwing }),
+            'response:getThing': () => ({ r: throwing })
+          })
       });
       const plain = createHarness({ validated: false });
       await withServer([harness.app, plain.app], async ([url, baseline]) => {

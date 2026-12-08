@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { renderOpenApiValidatorFiles } from './generate-openapi-routes';
@@ -9,19 +10,40 @@ import {
   type ValidatedOperationSource
 } from './generate-openapi-validators';
 import type { OpenApiValidateFunction } from '@/api/openapi-validation/openapi-validation.types';
+import { openOpenApiValidators } from '@/api/openapi-validation/openapi-validator-files';
 import { openApiOperationContracts } from '@/api/generated/routes/openapi-operation-contracts';
 
-/** Evaluates generated standalone validator code in this package's scope. */
-export function loadGeneratedModule(
-  code: string
+/** Evaluates a generated module; `./runtime` is the only require it may make. */
+function loadGeneratedModule(
+  code: string,
+  runtime?: unknown
 ): Record<string, OpenApiValidateFunction> {
   const module = { exports: {} as Record<string, OpenApiValidateFunction> };
+  const requireRuntime = (id: string) => {
+    if (id !== './runtime') throw new Error(`unexpected require ${id}`);
+    return runtime;
+  };
   new Function('module', 'exports', 'require', code)(
     module,
     module.exports,
-    require
+    requireRuntime
   );
   return module.exports;
+}
+
+/** Loads `openapi-validators/<name>` from generated files, with its runtime. */
+function loadValidatorModule(
+  files: { relativePath: string; content: string }[],
+  name: string
+): Record<string, OpenApiValidateFunction> {
+  return loadGeneratedModule(
+    file(files, `openapi-validators/${name}`),
+    loadGeneratedModule(file(files, 'openapi-validators/runtime.js'))
+  );
+}
+
+function sortedKeys(object: object): string[] {
+  return Object.keys(object).sort((a, b) => a.localeCompare(b));
 }
 
 const document = {
@@ -255,42 +277,68 @@ describe('generateOpenApiValidationFiles', () => {
       }
     })
   ]);
-  const request = loadGeneratedModule(
-    file(files, 'openapi-request-validators.js')
-  );
-  const response = loadGeneratedModule(
-    file(files, 'openapi-response-validators.js')
-  );
+  const request = loadValidatorModule(files, 'updateThing.request.js');
+  const response = loadValidatorModule(files, 'updateThing.response.js');
   const contracts = file(files, 'openapi-operation-contracts.ts');
 
-  it('emits request validators that stop at the first error', () => {
-    expect(Object.keys(request).sort((a, b) => a.localeCompare(b))).toEqual([
-      'b_updateThing',
-      'p_downloadThing',
-      'p_updateThing'
+  it('emits one module per operation and kind, a runtime and a manifest', () => {
+    expect(
+      files
+        .map((candidate) => candidate.relativePath)
+        .sort((a, b) => a.localeCompare(b))
+    ).toEqual([
+      'openapi-operation-contracts.ts',
+      'openapi-validators/downloadThing.request.js',
+      'openapi-validators/manifest.json',
+      'openapi-validators/runtime.js',
+      'openapi-validators/updateThing.request.js',
+      'openapi-validators/updateThing.response.js'
     ]);
-    expect(request.p_updateThing({ path: { id: 1 }, query: {} })).toBe(true);
-    expect(request.p_updateThing({ path: { id: 'x' }, query: {} })).toBe(false);
-    expect(request.b_updateThing({})).toBe(false);
-    expect(request.b_updateThing({ name: 1, other: 2 })).toBe(false);
-    expect(request.b_updateThing.errors).toHaveLength(1);
+    expect(JSON.parse(file(files, 'openapi-validators/manifest.json'))).toEqual(
+      {
+        operations: {
+          downloadThing: { request: ['p'], response: [] },
+          updateThing: { request: ['b', 'p'], response: ['r'] }
+        }
+      }
+    );
+    expect(
+      sortedKeys(loadValidatorModule(files, 'downloadThing.request.js'))
+    ).toEqual(['p']);
+    const requires = files
+      .filter((candidate) =>
+        /\.(request|response)\.js$/.test(candidate.relativePath)
+      )
+      .flatMap(
+        (candidate) => candidate.content.match(/\brequire\([^)]*\)/g) ?? []
+      );
+    expect(new Set(requires)).toEqual(new Set(['require("./runtime")']));
+  });
+
+  it('emits request validators that stop at the first error', () => {
+    expect(sortedKeys(request)).toEqual(['b', 'p']);
+    expect(request.p({ path: { id: 1 }, query: {} })).toBe(true);
+    expect(request.p({ path: { id: 'x' }, query: {} })).toBe(false);
+    expect(request.b({})).toBe(false);
+    expect(request.b({ name: 1, other: 2 })).toBe(false);
+    expect(request.b.errors).toHaveLength(1);
   });
 
   it('emits response validators that report every error, raw responses excluded', () => {
-    expect(Object.keys(response)).toEqual(['r_updateThing']);
+    expect(sortedKeys(response)).toEqual(['r']);
     const valid = {
       id: 1,
       created_at: '2026-12-08T10:00:00.000Z',
       state: null,
       parent: { id: 2, created_at: '2026-12-08T10:00:00.000Z' }
     };
-    expect(response.r_updateThing(valid)).toBe(true);
-    expect(
-      response.r_updateThing({ id: 1.5, created_at: 'yesterday', state: 'C' })
-    ).toBe(false);
+    expect(response.r(valid)).toBe(true);
+    expect(response.r({ id: 1.5, created_at: 'yesterday', state: 'C' })).toBe(
+      false
+    );
     // id fails both type and int64; created_at its format; state the enum.
     expect(
-      response.r_updateThing.errors
+      response.r.errors
         ?.map((error) => `${error.instancePath} ${error.keyword}`)
         .sort((a, b) => a.localeCompare(b))
     ).toEqual(['/created_at format', '/id format', '/id type', '/state enum']);
@@ -340,9 +388,7 @@ describe('generateOpenApiValidationFiles', () => {
     const built = generateOpenApiValidationFiles(withParameters, [
       source('#/components/parameters/Page')
     ]);
-    const params = loadGeneratedModule(
-      file(built, 'openapi-request-validators.js')
-    ).p_listThings;
+    const params = loadValidatorModule(built, 'listThings.request.js').p;
     expect(params({ path: {}, query: { page: 2 } })).toBe(true);
     expect(params({ path: {}, query: { page: 'x' } })).toBe(false);
     expect(file(built, 'openapi-operation-contracts.ts')).toContain(
@@ -381,12 +427,28 @@ describe('committed generated routes', () => {
     'utf8'
   );
   const contracts = Object.entries(openApiOperationContracts);
-  // The validator modules are not committed; build them from the spec.
-  const [request, response] = renderOpenApiValidatorFiles(
+  // The validator directory is not committed; build it from the spec, write
+  // it out and open it the way the API does.
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'openapi-validators-')
+  );
+  for (const generated of renderOpenApiValidatorFiles(
     yaml.load(
       fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
     ) as Parameters<typeof renderOpenApiValidatorFiles>[0]
-  ).map((file) => loadGeneratedModule(file.content));
+  )) {
+    const target = path.join(
+      directory,
+      path.relative('openapi-validators', generated.relativePath)
+    );
+    fs.writeFileSync(target, generated.content);
+  }
+  const validators = openOpenApiValidators(
+    directory,
+    openApiOperationContracts
+  );
+
+  afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   it('has a contract for every generated route', () => {
     const routeCount = routes.match(/^router\.\w+\(/gm)?.length ?? 0;
@@ -394,19 +456,19 @@ describe('committed generated routes', () => {
     expect(contracts).toHaveLength(routeCount);
   });
 
-  it('has request and response validators for every operation', () => {
+  it('has request and response modules that load for every operation', () => {
     for (const [operationId, contract] of contracts) {
-      expect([operationId, typeof request[`p_${operationId}`]]).toEqual([
+      const request =
+        contract.validatesParams || contract.body
+          ? validators.load('request', operationId)
+          : {};
+      const response = contract.validatesResponse
+        ? validators.load('response', operationId)
+        : {};
+      expect([operationId, sortedKeys(request), sortedKeys(response)]).toEqual([
         operationId,
-        contract.validatesParams ? 'function' : 'undefined'
-      ]);
-      expect([operationId, typeof request[`b_${operationId}`]]).toEqual([
-        operationId,
-        contract.body ? 'function' : 'undefined'
-      ]);
-      expect([operationId, typeof response[`r_${operationId}`]]).toEqual([
-        operationId,
-        contract.validatesResponse ? 'function' : 'undefined'
+        [contract.body && 'b', contract.validatesParams && 'p'].filter(Boolean),
+        contract.validatesResponse ? ['r'] : []
       ]);
     }
     expect(contracts.filter(([, c]) => c.validatesResponse).length).toBe(

@@ -16,9 +16,12 @@ import {
 } from '@/api/openapi-validation/openapi-validation-reporter';
 import type {
   OpenApiOperationContract,
+  OpenApiOperationValidators,
   OpenApiValidateFunction,
   OpenApiValidationError,
-  OpenApiValidatorModules
+  OpenApiValidatorKind,
+  OpenApiValidatorName,
+  OpenApiValidatorSet
 } from '@/api/openapi-validation/openapi-validation.types';
 
 // Runtime contract checks for x-6529-router operations, log-only.
@@ -34,6 +37,10 @@ import type {
 // with the headers `res.json` would set. The `finish` listener classifies and
 // reports. Validation never throws into the request path, never changes
 // `req`, and never changes a status code, a header or a body byte.
+//
+// The validators are loaded per operation and kind on first use, so a
+// container pays only for the operations it validates. An operation whose
+// module fails to load is reported once and then served unvalidated.
 
 /** Responses longer than this (serialized) are not validated. */
 export const MAX_VALIDATED_RESPONSE_LENGTH = 1_000_000;
@@ -57,7 +64,7 @@ type Locals = Record<string | symbol, unknown>;
 export interface OpenApiValidationDependencies {
   readonly contracts: Readonly<Record<string, OpenApiOperationContract>>;
   readonly propertyNames: ReadonlySet<string>;
-  readonly loadValidators: () => OpenApiValidatorModules;
+  readonly loadValidators: () => OpenApiValidatorSet;
   readonly reporter?: OpenApiValidationReporter;
   readonly settings?: () => OpenApiValidationSettings;
   readonly random?: () => number;
@@ -152,16 +159,21 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     deps.maxValidatedResponseLength ?? MAX_VALIDATED_RESPONSE_LENGTH;
   /** Operations whose response this container has validated at least once. */
   const validatedOperations = new Set<string>();
-  let validators: OpenApiValidatorModules | null | undefined;
+  let validators: OpenApiValidatorSet | null | undefined;
+  /** Each operation's module by kind; null when it failed to load. */
+  const loaded: Record<
+    OpenApiValidatorKind,
+    Map<string, OpenApiOperationValidators | null>
+  > = { request: new Map(), response: new Map() };
 
-  function getValidators(): OpenApiValidatorModules | null {
+  function getValidators(): OpenApiValidatorSet | null {
     if (validators === undefined) {
       try {
         validators = deps.loadValidators();
         reporter.reportValidatorsLoaded({
           operations: Object.keys(deps.contracts).length,
-          requestValidators: Object.keys(validators.request ?? {}).length,
-          responseValidators: Object.keys(validators.response ?? {}).length
+          requestValidators: validators.requestValidators,
+          responseValidators: validators.responseValidators
         });
       } catch (error) {
         // Inert from here on: requests are served exactly as with `off`.
@@ -170,6 +182,26 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
     }
     return validators;
+  }
+
+  function validatorOf(
+    kind: OpenApiValidatorKind,
+    operationId: string,
+    name: OpenApiValidatorName
+  ): OpenApiValidateFunction | undefined {
+    const set = getValidators();
+    if (!set) return undefined;
+    let operation = loaded[kind].get(operationId);
+    if (operation === undefined) {
+      try {
+        operation = set.load(kind, operationId);
+      } catch (error) {
+        operation = null;
+        reporter.reportInternalError(`load_${kind}`, error);
+      }
+      loaded[kind].set(operationId, operation);
+    }
+    return operation?.[name];
   }
 
   function onFinish(state: OperationState, res: Response): void {
@@ -235,11 +267,9 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
 
   function validateRequest(state: OperationState, req: Request): void {
     try {
-      const modules = getValidators();
-      if (!modules) return;
       const { contract, operationId } = state;
       if (contract.validatesParams) {
-        const validate = modules.request[`p_${operationId}`];
+        const validate = validatorOf('request', operationId, 'p');
         if (!validate) return;
         const params = coerceRequestParameters(
           req.params,
@@ -261,7 +291,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
           (body === undefined ||
             (isEmptyObject(body) && !hasRequestBody(req))));
       if (!skipBody) {
-        const validate = modules.request[`b_${operationId}`];
+        const validate = validatorOf('request', operationId, 'b');
         if (!validate) return;
         if (!validate(body)) {
           state.request = {
@@ -296,8 +326,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
         state.response = { kind: 'skipped_size' };
         return;
       }
-      const validate =
-        getValidators()?.response[`r_${state.operationId}`] ?? undefined;
+      const validate = validatorOf('response', state.operationId, 'r');
       if (!validate) return;
       const valid = validate(JSON.parse(body));
       validatedOperations.add(state.operationId);
