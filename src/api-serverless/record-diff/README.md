@@ -9,19 +9,27 @@ a request set against two local API builds, `base` (usually `main`) and
   `compare` refuses to start an API unless `DB_HOST` and `DB_HOST_READ` are
   `localhost`, `127.0.0.1` or `::1`. The API only reads from it for GETs and
   never syncs the schema.
-- **No cache in between**: `compare` starts each build with `REDIS_URL` empty,
-  which turns Redis off: no request cache, no rate limiting, nothing to flush.
-  `X-Cache: MISS` still shows which routes use `cacheRequest()`.
+- **Its own Redis, emptied for each build**: `compare` starts a throwaway
+  Redis container (`docker`, `redis:7.4.5-alpine`, on a free loopback port),
+  points both builds at it and empties it before each build starts, so no
+  cached response crosses from one build to the other. Signed-in requests need
+  it: group eligibility reads Redis and answers 503 without it. Your own
+  Redis is never touched. The container is removed when the run ends.
+  `--redis off` runs both builds without Redis instead. Rate limiting is off
+  either way, so a burst limit can't make a run depend on timing.
 - **Only GET**: request sets can't contain anything else.
 - Headers that change on every response or follow from the body (`Date`,
   `ETag`, `Content-Length`, `X-Request-Id`, connection headers) are not
   compared. Everything else is, including `Content-Type`, `Cache-Control`,
-  `Retry-After`, `Vary` and `X-Cache`.
+  `Retry-After`, `Vary` and `X-Cache`. Both builds get the same requests in
+  the same order against an empty cache, so `X-Cache` only differs when a
+  route's caching changed.
 
 ## Run it
 
 Both worktrees need `6529 ci` at the root and in `src/api-serverless`, and
-nothing may be listening on port 3000. `compare` builds each worktree's API the
+nothing may be listening on port 3000. `docker` must be running, unless you
+pass `--redis off`. `compare` builds each worktree's API the
 way it ships (`6529 run build` in `src/api-serverless`), runs `dist/index.js`,
 records, stops it, then does the same for the other worktree. A run takes
 about a minute and a half.
@@ -48,10 +56,44 @@ means a request did not run (a capture found nothing, or the request failed)
 or a usage or run error. A request that did not run proves nothing, so it
 fails the run even when both builds fail it the same way.
 
-`record` (against an API you started yourself; start it with `REDIS_URL=`
-empty) and `diff <base.json> <head.json>` do the two halves separately;
+`record` (against an API that is already running) and
+`diff <base.json> <head.json>` do the two halves separately;
 `record --replay <base.json>` asks the exact paths of an earlier recording.
 `record` only sends authenticated requests to a local `--base-url`.
+
+## Before and after a deploy (staging)
+
+`record` and `diff` also compare one API before and after a deploy, on real
+data and with no local database: record against staging before the deploy,
+record the same paths again after it, and diff the two.
+
+```bash
+export RECORD_DIFF_ACCESS_CODE=...   # the staging access code; keep it out of files and logs
+node src/api-serverless/record-diff/record-diff.mjs record \
+  --base-url https://api.staging.6529.io \
+  --requests src/api-serverless/record-diff/requests/owners-balances.json \
+  --skip-auth --fresh --out before.json
+# deploy, then:
+node src/api-serverless/record-diff/record-diff.mjs record \
+  --base-url https://api.staging.6529.io \
+  --requests src/api-serverless/record-diff/requests/owners-balances.json \
+  --replay before.json --skip-auth --fresh --out after.json
+node src/api-serverless/record-diff/record-diff.mjs diff before.json after.json \
+  --requests src/api-serverless/record-diff/requests/owners-balances.json
+```
+
+- `RECORD_DIFF_ACCESS_CODE` is sent as `x-6529-auth`, the staging gate. It is
+  never written to a recording. Requests marked `"auth": true` only run
+  against a local API; `--skip-auth` (on both recordings) leaves them out.
+- `--fresh` matters after a deploy. Request cache keys don't change with a
+  deploy, so for up to a route's cache time (one minute by default, 15 for
+  some) the cache can still hold what the old code returned. With `--fresh`,
+  any response marked `X-Cache: HIT` is asked again every `--fresh-wait`
+  seconds (65) until the API answers it itself. One still cached after
+  `--fresh-timeout` seconds (1000) counts as not run.
+- Real data moves between the two recordings. A difference in a value that
+  changes on its own (a count, a timestamp) is not a regression; add it to
+  the set's `ignore` only when it really changes between runs.
 
 ## Request sets
 

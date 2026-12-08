@@ -28,9 +28,14 @@ function run(args: string[]) {
 }
 
 // For commands that talk to the test server: spawnSync would block it.
-function runAsync(args: string[]): Promise<ReturnType<typeof run>> {
+function runAsync(
+  args: string[],
+  env: Record<string, string> = {}
+): Promise<ReturnType<typeof run>> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [scriptPath, ...args]);
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      env: { ...process.env, ...env }
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -273,7 +278,14 @@ describe('record-diff', () => {
       server = createServer((req, res) => {
         seen.push(req);
         res.setHeader('content-type', 'application/json; charset=utf-8');
-        if (req.url === '/api/list') {
+        const asked = seen.filter((r) => r.url === req.url).length;
+        if (req.url === '/api/cached-once') {
+          res.setHeader('x-cache', asked === 1 ? 'HIT' : 'MISS');
+          res.end(JSON.stringify({ asked }));
+        } else if (req.url === '/api/always-cached') {
+          res.setHeader('x-cache', 'HIT');
+          res.end(JSON.stringify({ asked }));
+        } else if (req.url === '/api/list') {
           res.end(
             JSON.stringify({
               data: [{ key: 'a-0x00000000000000000000000000000000000000aa' }]
@@ -389,6 +401,81 @@ describe('record-diff', () => {
       expect(diff.status).toBe(2);
       expect(diff.stdout).toContain(
         'NOT RUN one (/api/items/{key}): base: no captured value for {key}'
+      );
+    });
+
+    it('sends the access code as x-6529-auth, keeps it out of the recording and skips signed-in requests', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          { name: 'one', path: '/api/items/1' },
+          { name: 'mine', path: '/api/mine', auth: true }
+        ]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync(
+        [
+          'record',
+          '--requests',
+          set,
+          '--base-url',
+          baseUrl,
+          '--out',
+          file,
+          '--skip-auth'
+        ],
+        { RECORD_DIFF_ACCESS_CODE: 'test-access-code' }
+      );
+      expect(result.status).toBe(0);
+      expect(seen.map((req) => req.url)).toEqual(['/api/items/1']);
+      expect(seen[0].headers['x-6529-auth']).toBe('test-access-code');
+      expect(readFileSync(file, 'utf8')).not.toContain('test-access-code');
+    });
+
+    it('with --fresh, asks a cached response again until the API answers itself', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/cached-once' }]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        file,
+        '--fresh',
+        '--fresh-wait',
+        '0.05'
+      ]);
+      expect(result.status).toBe(0);
+      const recorded = JSON.parse(readFileSync(file, 'utf8'));
+      expect(recorded.responses[0].headers['x-cache']).toBe('MISS');
+      expect(recorded.responses[0].body).toEqual({ asked: 2 });
+    });
+
+    it('with --fresh, records a response still cached at the timeout as not run', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/always-cached' }]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        path.join(path.dirname(set), 'rec.json'),
+        '--fresh',
+        '--fresh-wait',
+        '0.05',
+        '--fresh-timeout',
+        '0.2'
+      ]);
+      expect(result.status).toBe(2);
+      expect(seen.length).toBeGreaterThan(1);
+      expect(result.stderr).toContain(
+        'NOT RUN cached (/api/always-cached): still answered from the request cache after 0.2s'
       );
     });
   });
