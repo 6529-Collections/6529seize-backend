@@ -9,11 +9,12 @@ import {
 
 // Generates the runtime contract validators for the x-6529-router operations:
 // Ajv standalone code for request parameters and JSON bodies (first error
-// only, since the input is untrusted) and for 200 JSON responses (all
-// errors), plus a TypeScript file with each operation's documented status
-// codes and parameter coercion plan. OpenAPI 3.0 schemas are converted to
-// JSON Schema draft-07 first. Keywords the converter does not know fail
-// generation, and so do formats Ajv does not know, anywhere in the spec.
+// only, since the input is untrusted) and for the JSON response of the
+// documented success status (all errors), plus a TypeScript file with each
+// operation's documented status codes and parameter coercion plan. OpenAPI
+// 3.0 schemas are converted to JSON Schema draft-07 first. Keywords the
+// converter does not know fail generation, and so do formats Ajv does not
+// know, anywhere in the spec.
 //
 // The validators go to a directory the API bundle does not include, one
 // minified module per operation and kind with only the code that operation
@@ -26,6 +27,8 @@ export type ValidatedOperationSource = {
   readonly method: string;
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
+  /** The documented 2xx the route sends; 200 when absent. */
+  readonly successStatus?: string;
   readonly operation: {
     readonly parameters?: ReadonlyArray<unknown>;
     readonly requestBody?: unknown;
@@ -681,10 +684,12 @@ function addOperation(
   }
 
   const responses = operation.responses ?? {};
+  const successStatus = source.successStatus ?? '200';
+  const successResponse = responses[successStatus];
   const responseSchema =
     source.responseMode === 'json'
       ? jsonContentSchema(
-          isObject(responses['200']) ? responses['200'].content : undefined
+          isObject(successResponse) ? successResponse.content : undefined
         )
       : undefined;
   if (responseSchema !== undefined) {
@@ -694,7 +699,7 @@ function addOperation(
       'r',
       convertOpenApiSchema(
         responseSchema,
-        `${pointer}/responses/200`,
+        `${pointer}/responses/${successStatus}`,
         builder.propertyNames
       ) as JsonObject
     );

@@ -105,6 +105,29 @@ const build = buildOpenApiValidation(document, [
     }
   },
   {
+    operationId: 'createThing',
+    method: 'post',
+    openApiPath: '/things',
+    responseMode: 'json',
+    successStatus: '201',
+    operation: {
+      responses: { '201': thingResponse['200'], '400': {} }
+    }
+  },
+  {
+    operationId: 'deleteThing',
+    method: 'delete',
+    openApiPath: '/things/{id}',
+    responseMode: 'json',
+    successStatus: '204',
+    operation: {
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'integer' } }
+      ],
+      responses: { '204': {}, '404': {} }
+    }
+  },
+  {
     operationId: 'getThingCsv',
     method: 'get',
     openApiPath: '/things/{id}/csv',
@@ -260,7 +283,7 @@ function createHarness(
   };
   const validated = options.validated ?? true;
   const wrap =
-    (operationId: string, raw = false) =>
+    (operationId: string, raw = false, successStatus?: number) =>
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         if (!validated) {
@@ -271,8 +294,11 @@ function createHarness(
             harness.rawHandler(req, res)
           );
         } else {
-          await validation.runOpenApiOperation(req, res, () =>
-            harness.handler(req)
+          await validation.runOpenApiOperation(
+            req,
+            res,
+            () => harness.handler(req),
+            successStatus
           );
         }
       } catch (error) {
@@ -303,6 +329,18 @@ function createHarness(
     observe,
     (req, res, next) => harness.gate(req, res, next),
     wrap('putThing')
+  );
+  app.post(
+    '/things',
+    first('createThing'),
+    observe,
+    wrap('createThing', false, 201)
+  );
+  app.delete(
+    '/things/:id',
+    first('deleteThing'),
+    observe,
+    wrap('deleteThing', false, 204)
   );
   app.use(customErrorMiddleware());
   return harness;
@@ -1053,8 +1091,8 @@ describe('OpenAPI validation runtime', () => {
           event: 'openapi_validators_loaded',
           fields: {
             operations: Object.keys(build.contracts).length,
-            requestValidators: 4,
-            responseValidators: 2
+            requestValidators: 5,
+            responseValidators: 3
           }
         }
       ]);
@@ -1129,5 +1167,61 @@ describe('OpenAPI validation runtime', () => {
       ]);
       expect(everythingReported(harness.recorded)).not.toContain(SECRET);
     });
+  });
+});
+
+describe('OpenAPI validation runtime: documented success status', () => {
+  const post = (url: string) => call(`${url}/things`, { method: 'POST' });
+  const remove = (url: string) => call(`${url}/things/1`, { method: 'DELETE' });
+
+  it('sends a 201 and validates it against the 201 response', async () => {
+    const harness = createHarness();
+    harness.handler = () => ({ id: 1, created_at: new Date(0) });
+    const served = await withServer([harness.app], ([url]) => post(url));
+    await settle();
+    expect(served.status).toBe(201);
+    expect(JSON.parse(served.body.toString())).toEqual({
+      id: 1,
+      created_at: new Date(0).toISOString()
+    });
+    expect(driftReported(harness.recorded)).toEqual(NO_DRIFT);
+
+    harness.handler = () => ({ id: SECRET, created_at: new Date(0) });
+    expect((await withServer([harness.app], ([url]) => post(url))).status).toBe(
+      201
+    );
+    await settle();
+    expect(harness.recorded.sentry.map((s) => s.fingerprint.slice(2))).toEqual([
+      ['response_mismatch', 'type', '/id']
+    ]);
+  });
+
+  it('sends a 204 without a body', async () => {
+    const harness = createHarness();
+    harness.handler = () => undefined;
+    const served = await withServer([harness.app], ([url]) => remove(url));
+    await settle();
+    expect(served.status).toBe(204);
+    expect(served.body.length).toBe(0);
+    expect(driftReported(harness.recorded)).toEqual(NO_DRIFT);
+  });
+
+  it('keeps the status of an error the handler throws', async () => {
+    const harness = createHarness();
+    harness.handler = () => {
+      throw new BadRequestException('nope');
+    };
+    const served = await withServer([harness.app], ([url]) => post(url));
+    expect(served.status).toBe(400);
+  });
+
+  it('sends the documented status when validation is off', async () => {
+    const harness = createHarness({ mode: 'off' });
+    harness.handler = () => ({ id: 1, created_at: new Date(0) });
+    const created = await withServer([harness.app], ([url]) => post(url));
+    harness.handler = () => undefined;
+    const deleted = await withServer([harness.app], ([url]) => remove(url));
+    expect([created.status, deleted.status]).toEqual([201, 204]);
+    expect(deleted.body.length).toBe(0);
   });
 });

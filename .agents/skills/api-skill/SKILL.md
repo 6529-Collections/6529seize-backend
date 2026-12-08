@@ -68,7 +68,9 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`
+- responses from the operation's one documented 2xx response (more than one, or none, fails generation): `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`
+- a `204` response with no content: the handler returns nothing and the route sends no body
+- a success status other than `200` (`201`, `202`, `204`): the route sends it once the handler returns, and a thrown error keeps its own status
 
 ## Middleware Options
 

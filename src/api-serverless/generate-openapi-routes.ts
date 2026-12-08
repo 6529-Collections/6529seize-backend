@@ -101,6 +101,7 @@ type GeneratedOperation = {
   responseModelImports: string[];
   responseTypeExpression: string;
   responseTypeName: string;
+  successStatus: string;
   typeImportGroup?: string;
   pathParams: OpenApiParameter[];
   queryParams: OpenApiParameter[];
@@ -300,7 +301,8 @@ function toGeneratedOperation({
   }
   seenRoutes.add(routeKey);
 
-  const responseType = getResponseType(operation);
+  const successStatus = getSuccessStatus(operation);
+  const responseType = getResponseType(operation, successStatus);
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
   const parameters = operation.parameters ?? [];
@@ -337,6 +339,7 @@ function toGeneratedOperation({
     responseModelImports: responseType.modelImports,
     responseTypeExpression: responseType.typeExpression,
     responseTypeName: `${typePrefix}Response`,
+    successStatus,
     typeImportGroup: config.typeImportGroup,
     pathParams: parameters.filter((param) => param.in === 'path'),
     queryParams: parameters.filter((param) => param.in === 'query'),
@@ -416,8 +419,42 @@ function getRefModelName(ref: string): string {
   return ref.substring(ref.lastIndexOf('/') + 1);
 }
 
-function getResponseType(operation: OpenApiOperation): JsonResponseType {
-  const successResponse = operation.responses?.['200'];
+const SUCCESS_STATUS_PATTERN = /^2\d\d$/;
+const DEFAULT_SUCCESS_STATUS = '200';
+const NO_CONTENT_STATUS = '204';
+
+/** The operation's one documented 2xx response: the status the route sends. */
+function getSuccessStatus(operation: OpenApiOperation): string {
+  const statuses = Object.keys(operation.responses ?? {})
+    .filter((status) => SUCCESS_STATUS_PATTERN.test(status))
+    .sort(compareStrings);
+  if (statuses.length !== 1) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: expected exactly one documented 2xx response, found ${
+        statuses.length ? statuses.join(', ') : 'none'
+      }`
+    );
+  }
+  return statuses[0];
+}
+
+function getResponseType(
+  operation: OpenApiOperation,
+  successStatus: string
+): JsonResponseType {
+  const successResponse = operation.responses?.[successStatus];
+  if (successStatus === NO_CONTENT_STATUS) {
+    if (Object.keys(successResponse?.content ?? {}).length) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: a 204 response has no content`
+      );
+    }
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: 'void'
+    };
+  }
   const jsonSchema = successResponse?.content?.['application/json']?.schema;
   const ref = jsonSchema?.$ref;
   if (ref) {
@@ -450,7 +487,7 @@ function getResponseType(operation: OpenApiOperation): JsonResponseType {
   }
 
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a ${successStatus} application/json $ref, array of $ref, or text/csv string response`
   );
 }
 
@@ -711,7 +748,11 @@ function renderRouteBlock(operation: GeneratedOperation): string {
   if (operation.responseMode === 'raw') {
     return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await runOpenApiRawOperation(req, res, () =>\n      ${operation.handlerName}(req, res)\n    );\n  }\n);`;
   }
-  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req));\n  }\n);`;
+  const successStatusArg =
+    operation.successStatus === DEFAULT_SUCCESS_STATUS
+      ? ''
+      : `, ${operation.successStatus}`;
+  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req)${successStatusArg});\n  }\n);`;
 }
 
 function renderAuthMiddleware(
