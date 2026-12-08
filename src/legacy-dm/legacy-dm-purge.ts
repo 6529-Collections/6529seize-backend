@@ -1,5 +1,7 @@
 import {
   ATTACHMENTS_TABLE,
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE,
   DROP_ATTACHMENTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
@@ -21,6 +23,7 @@ import {
   LEGACY_DM_BLOCKERS,
   LEGACY_DM_DROP_ID_TABLES,
   LEGACY_DM_DROP_STEPS,
+  LEGACY_DM_DELETE_BY_KEY,
   LEGACY_DM_RELAY_STEPS,
   LEGACY_DM_WAVE_STEPS,
   type LegacyDmRelayStep,
@@ -146,6 +149,72 @@ function countOf(rows: { c?: unknown }[]): number {
 
 function bind(step: LegacyDmDropStep, value: unknown): unknown[] {
   return Array.from({ length: step.bindings }, () => value);
+}
+
+/**
+ * Keys per delete by key: at most eq_range_index_dive_limit (200 by
+ * default), so the optimizer estimates the ranges by index dives.
+ */
+export const LEGACY_DM_KEY_DELETE_BATCH = 200;
+
+/**
+ * Deletes a table's rows under a predicate. A table in
+ * LEGACY_DM_DELETE_BY_KEY goes by primary key: a plain select reads the keys
+ * in key order, a consistent read that locks nothing under the CLI's
+ * REPEATABLE READ, and the deletes then lock only the rows they remove.
+ *
+ * Under REPEATABLE READ the key read sees the transaction's snapshot, taken
+ * at its first plain read, so a row committed after that stays. DM writes
+ * are refused since the cutoff, so none is expected, and the dry run after
+ * the purge counts by the same predicates. What it can't see: a row found
+ * only through a drop or item deleted in the same transaction, such as an
+ * evaluation committed to a purged item after the snapshot. Such an
+ * evaluation is left with no item: the `plan` before and after a run
+ * reports countOrphanedModerationEvaluations, which must not grow.
+ */
+async function deleteWhere(
+  tx: LegacyDmSql,
+  table: string,
+  where: string,
+  params: unknown[]
+): Promise<number> {
+  const key = LEGACY_DM_DELETE_BY_KEY[table];
+  if (!key) return tx.execute(`delete from ${table} where ${where}`, params);
+  const columns = key.join(', ');
+  const rows = await tx.query<Record<string, unknown>>(
+    `select ${columns} from ${table} where ${where} order by ${columns}`,
+    params
+  );
+  let deleted = 0;
+  for (let i = 0; i < rows.length; i += LEGACY_DM_KEY_DELETE_BATCH) {
+    const batch = rows.slice(i, i + LEGACY_DM_KEY_DELETE_BATCH);
+    deleted +=
+      key.length === 1
+        ? await tx.execute(`delete from ${table} where ${key[0]} in (?)`, [
+            batch.map((row) => row[key[0]])
+          ])
+        : await tx.execute(`delete from ${table} where (${columns}) in (?)`, [
+            batch.map((row) => key.map((column) => row[column]))
+          ]);
+  }
+  return deleted;
+}
+
+/**
+ * Read-only: moderation evaluations whose item no longer exists. Not scoped
+ * to DM waves, so it is not part of the plan; the CLI's `plan` writes it
+ * beside the plan. It must not grow across a purge (see deleteWhere).
+ */
+export async function countOrphanedModerationEvaluations(
+  sql: LegacyDmSql
+): Promise<number> {
+  return countOf(
+    await sql.query<{ c: unknown }>(
+      `select count(*) as c from ${CONTENT_MODERATION_EVALUATIONS_TABLE} e
+       left join ${CONTENT_MODERATION_ITEMS_TABLE} i on i.id = e.item_id
+       where i.id is null`
+    )
+  );
 }
 
 /** What a relay step's `?` binds for these DM waves (LegacyDmRelayStep). */
@@ -524,17 +593,11 @@ async function purgeDropBatch(
   for (const step of LEGACY_DM_DROP_STEPS) {
     add(
       step.table,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, ids)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, ids))
     );
   }
   for (const table of LEGACY_DM_DROP_ID_TABLES) {
-    add(
-      table,
-      await tx.execute(`delete from ${table} where drop_id in (?)`, [ids])
-    );
+    add(table, await deleteWhere(tx, table, 'drop_id in (?)', [ids]));
   }
   if (attachmentIds.length) {
     add(
@@ -599,20 +662,12 @@ async function purgeWaveLevel(
   for (const step of LEGACY_DM_DROP_STEPS) {
     add(
       step.table,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, description)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, description))
     );
   }
   for (const table of LEGACY_DM_DROP_ID_TABLES) {
     if (DESCRIPTION_DROP_KEPT_TABLES.includes(table)) continue;
-    add(
-      table,
-      await tx.execute(`delete from ${table} where drop_id in (?)`, [
-        description
-      ])
-    );
+    add(table, await deleteWhere(tx, table, 'drop_id in (?)', [description]));
   }
   if (attachmentIds.length) {
     add(
@@ -652,10 +707,7 @@ async function purgeWaveLevel(
   for (const step of LEGACY_DM_WAVE_STEPS) {
     add(
       `${step.table} (by wave)`,
-      await tx.execute(
-        `delete from ${step.table} where ${step.where}`,
-        bind(step, wave.id)
-      )
+      await deleteWhere(tx, step.table, step.where, bind(step, wave.id))
     );
   }
   for (const step of LEGACY_DM_RELAY_STEPS) {
@@ -663,9 +715,7 @@ async function purgeWaveLevel(
     if (!values.length) continue;
     add(
       `${step.table} (by relay key)`,
-      await tx.execute(`delete from ${step.table} where ${step.where}`, [
-        values
-      ])
+      await deleteWhere(tx, step.table, step.where, [values])
     );
   }
 }

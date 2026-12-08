@@ -131,6 +131,15 @@ explained, `dmWaves` near 8,950. Rows in `(by wave)` overlap the
 drop-based counts. `wavesWithOpenReports` counts DM waves with an open
 moderation report: a signal for the holds check, not a hold.
 
+Also record, privately, the ids of the moderation evaluations that already
+have no item: they are the baseline for §3.4.
+
+```sql
+select e.id from content_moderation_evaluations e
+  left join content_moderation_items i on i.id = e.item_id
+ where i.id is null;
+```
+
 ### 3.3 Check legal holds, then delete rows
 
 1. Get the written answer to the holds request (§2, step 6) from counsel
@@ -168,7 +177,16 @@ writer's CPU and replica lag; pause between runs if needed.
 
 ### 3.4 Verify
 
-`plan` again: `drops` 0 and every purged table 0. Then spot checks:
+`plan` again: `drops` 0 and every purged table 0, and
+`orphanedModerationEvaluations` no higher than in the dry run (an
+evaluation committed to a purged item mid-run would be left without its
+item). If it grew, stop before §3.5: run the baseline query from §3.2
+again and delete, by id and 200 per statement, only the orphans that are
+not in the dry run's baseline set. Do not select them by `started_at`: an
+evaluation can start before the run and commit after the purge read its
+item. Then run `plan` again. Continue to the spot checks and §3.5 only if
+`orphanedModerationEvaluations` is at or below the dry-run baseline; if it
+is still higher, stop and do not run the media deletion. Then spot checks:
 
 ```sql
 select count(*) from drops d join waves w on w.id = d.wave_id
