@@ -62,6 +62,8 @@ const RETIRED_GET_ROUTES = new Set([
 
 const HAND_WRITTEN_ROUTE_SOURCE_LINE_DRIFT = 250;
 const APP_SOURCE = 'src/api-serverless/src/app.ts';
+// registerApiRoutes() wires every /api route that app.ts used to declare.
+const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
 const NOTIFICATIONS_ROUTE_SOURCE =
@@ -76,6 +78,7 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
       ['rootRouter', '']
     ])
   ],
+  [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
   [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
   [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
@@ -102,6 +105,16 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
 ]);
+
+// The manifest still names app.ts for the /api routes it used to declare.
+function owningSource(route: ManifestRoute, baselineFile: string): string {
+  const moved = ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path);
+  if (moved) return moved;
+  const isApiRoute = route.path === '/api' || route.path.startsWith('/api/');
+  return baselineFile === APP_SOURCE && isApiRoute
+    ? API_ROUTES_SOURCE
+    : baselineFile;
+}
 
 const repositoryRoot = path.resolve(__dirname, '../../../..');
 const fixtureRoot = path.resolve(
@@ -203,10 +216,9 @@ describe('Phase 0 permanent mounted GET route census', () => {
     baseline: { counts: Record<string, number> };
     routes: ManifestRoute[];
   };
-  const appSource = fs.readFileSync(
-    path.join(repositoryRoot, APP_SOURCE),
-    'utf8'
-  );
+  const appSource = [APP_SOURCE, API_ROUTES_SOURCE]
+    .map((source) => fs.readFileSync(path.join(repositoryRoot, source), 'utf8'))
+    .join('\n');
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
@@ -263,6 +275,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
   it('keeps the ratings snapshots route retired', () => {
     const mountedPaths = [
       APP_SOURCE,
+      API_ROUTES_SOURCE,
       GENERATED_ROUTE_SOURCE,
       RATINGS_ROUTE_SOURCE
     ].flatMap((source) =>
@@ -289,12 +302,15 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps retired Meme Lab and Gradient routes out of the API routers', () => {
-    const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
-      (source) =>
-        getCalls(
-          path.join(repositoryRoot, source),
-          ROUTER_PREFIXES_BY_SOURCE.get(source)
-        ).flatMap(({ paths }) => paths)
+    const mountedPaths = [
+      APP_SOURCE,
+      API_ROUTES_SOURCE,
+      GENERATED_ROUTE_SOURCE
+    ].flatMap((source) =>
+      getCalls(
+        path.join(repositoryRoot, source),
+        ROUTER_PREFIXES_BY_SOURCE.get(source)
+      ).flatMap(({ paths }) => paths)
     );
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_LITE_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
@@ -322,9 +338,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
       (entry) => !RETIRED_GET_ROUTES.has(entry.path)
     )) {
       const separator = route.source.lastIndexOf(':');
-      const relativeFile =
-        ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path) ??
-        route.source.slice(0, separator);
+      const relativeFile = owningSource(
+        route,
+        route.source.slice(0, separator)
+      );
       const baselineLine = Number(route.source.slice(separator + 1));
       const sourcePath = path.join(repositoryRoot, relativeFile);
       const routerPrefixes = ROUTER_PREFIXES_BY_SOURCE.get(relativeFile);

@@ -126,7 +126,16 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     { type: 'number', format: 'int64', minimum: 1, default: 50 }
   ],
   // The community member list has always accepted up to 2000 per page.
-  ['GET /community-members/top.parameters.query:page_size.schema.maximum', 2000]
+  [
+    'GET /community-members/top.parameters.query:page_size.schema.maximum',
+    2000
+  ],
+  // int62 and int65 were typos for int64; the values were always 64-bit.
+  ['schema ApiIdentity.properties.cic.format', 'int64'],
+  ['schema ApiIdentity.properties.rep.format', 'int64'],
+  ['schema ApiIdentity.properties.level.format', 'int64'],
+  ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
+  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64']
 ]);
 
 // The handler has always read these query parameters under other names.
