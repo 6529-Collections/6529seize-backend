@@ -247,6 +247,8 @@ export type JoinOutcome =
 export interface SentJoin {
   readonly txId: string;
   readonly held: HeldJoin;
+  /** Its row, as read for the check. */
+  readonly op: PendingOperation;
 }
 
 export interface ChainTypedData {
@@ -515,27 +517,36 @@ function checkWaitingLimits(
       `${why}, and your identity already has ${waiting} changes waiting, the most the 6529 Network holds. Cancel one, or start this join after one applies.`
     );
   }
-  const unseen = unseenWaitingJoins(control, starterRules, sent).length;
+  const counted = unseenWaitingJoins(control, starterRules, sent);
+  const unseen = counted.length;
   const retry =
     'It stays pending. Retry it after one of them applies, is cancelled or fails.';
   if (proposed + unseen >= MAX_WAITING_PER_WALLET) {
-    waitForSent(
-      `${why}, and ${signer} already started ${proposed + unseen} changes that are waiting or just sent. A wallet can have at most ${MAX_WAITING_PER_WALLET} waiting. ${retry}`
+    throw new WaitForSentJoins(
+      `${why}, and ${signer} already started ${proposed + unseen} changes that are waiting or just sent. A wallet can have at most ${MAX_WAITING_PER_WALLET} waiting. ${retry}`,
+      counted
     );
   }
   if (waiting + unseen >= MAX_WAITING_PER_IDENTITY) {
-    waitForSent(
-      `${why}, and your identity has ${waiting + unseen} changes waiting or just sent, the most the 6529 Network holds. ${retry}`
+    throw new WaitForSentJoins(
+      `${why}, and your identity has ${waiting + unseen} changes waiting or just sent, the most the 6529 Network holds. ${retry}`,
+      counted
     );
   }
 }
 
 /**
  * A limit only joins just sent pass, which the chain doesn't show yet: not
- * a refusal, as they may still fail. The join stays pending.
+ * a refusal, as they may still fail. The join stays pending. `counted`:
+ * the sent joins counted.
  */
-function waitForSent(message: string): never {
-  throw new CustomApiCompliantException(409, message, WAIT_FOR_SENT_JOINS);
+class WaitForSentJoins extends CustomApiCompliantException {
+  constructor(
+    message: string,
+    readonly counted: readonly SentJoin[]
+  ) {
+    super(409, message, WAIT_FOR_SENT_JOINS);
+  }
 }
 
 /**
@@ -1990,9 +2001,9 @@ export class ChainRelayService {
         txId,
         this.now()
       );
-      await this.checkControl(
-        heldJoinOf(op),
-        sent.map((it) => ({ txId: it.tx_id, held: heldJoinOf(it) }))
+      await this.checkWithSent(
+        op,
+        sent.map((it) => ({ txId: it.tx_id, held: heldJoinOf(it), op: it }))
       );
       return true;
     } catch (error) {
@@ -2014,6 +2025,53 @@ export class ChainRelayService {
       );
       return false;
     }
+  }
+
+  /**
+   * checkControl with the joins this wallet sent for the identity that
+   * aren't final yet. When only those it counted would keep the join
+   * pending, each of them is asked of the chain first, as a read of it does
+   * (settle, bounded): one that failed in its block, or that is final, its
+   * change cancelled or applied, no longer counts. Then the check runs once
+   * more without them, on the head as it is after that, where a change one
+   * of them left waiting shows.
+   */
+  private async checkWithSent(op: PendingOperation, sent: SentJoin[]) {
+    try {
+      await this.checkControl(heldJoinOf(op), sent);
+    } catch (error) {
+      if (!(error instanceof WaitForSentJoins)) throw error;
+      const settled = await this.settledSent(error.counted);
+      if (!settled.size) throw error;
+      await this.checkControl(
+        heldJoinOf(op),
+        sent.filter((it) => !settled.has(it.txId))
+      );
+    }
+  }
+
+  /**
+   * Of these sent joins, the ones the chain has settled now, asked as a
+   * read of each does (settle): failed, or final. One that can't be asked
+   * still counts.
+   */
+  private async settledSent(sent: readonly SentJoin[]): Promise<Set<string>> {
+    const settled = await Promise.all(
+      sent.map(async (it) => {
+        const open = openResultOf(it.op);
+        if (!open) return it.txId;
+        try {
+          const now = await this.settle(it.op, open);
+          return openResultOf(now) ? null : it.txId;
+        } catch (error) {
+          logger.warn(
+            `[RELAY ${it.txId} SETTLE FAILED] ${(error as Error)?.message ?? error}`
+          );
+          return null;
+        }
+      })
+    );
+    return new Set(settled.filter((it): it is string => it !== null));
   }
 
   /**
