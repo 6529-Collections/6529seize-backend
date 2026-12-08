@@ -18,12 +18,22 @@ function rawQuery(query: object): Record<string, unknown> {
   return query as Record<string, unknown>;
 }
 
+/**
+ * ORDER BY gets a keyword, never the caller's string. resolveSortDirection
+ * already accepts only asc or desc, in any case, so the order is unchanged.
+ */
+function sortKeyword(direction: unknown): 'ASC' | 'DESC' {
+  return resolveSortDirection(direction).toUpperCase() === 'ASC'
+    ? 'ASC'
+    : 'DESC';
+}
+
 export async function handleGetNftOwners(
   req: GetNftOwnersRequest
 ): Promise<GetNftOwnersResponse> {
   const contract = optionalQueryString(rawQuery(req.query), 'contract');
   const tokenId = optionalQueryString(rawQuery(req.query), 'token_id');
-  const sortDir = resolveSortDirection(req.query.sort_direction);
+  const sortDir = sortKeyword(req.query.sort_direction);
   const page = req.query.page ?? 1;
   const pageSize = req.query.page_size ?? DEFAULT_PAGE_SIZE;
   const result = await fetchAllNftOwners(
