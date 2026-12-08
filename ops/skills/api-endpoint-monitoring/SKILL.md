@@ -262,8 +262,9 @@ any of these:
 - **Records began with the request record deploy** to each environment (prod
   2026-12-08 08:56 UTC, staging 2026-12-07 13:38 UTC); there is nothing
   before it, and `compare` stops on a window without requests. **Caller
-  fields began later**, with their own deploy (data.md, "Where it is"):
-  older records count as `(none)` in `callers`.
+  fields began later**, with the deploy of PR #2809 to each environment
+  (`deployed --env <env> --pr 2809` gives the time; data.md, "Where it
+  is"): older records count as `(none)` in `callers`.
 
 ## Resources
 

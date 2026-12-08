@@ -22,8 +22,10 @@ environment: the first record is at 2026-12-08T08:56:08Z in prod and
 `compare` stops on it.
 
 The caller fields (`Ip`, `UserAgent`, `Origin`, `Referer`, `Country`) began
-later, with their own deploy to each environment: staging not deployed yet,
-prod not deployed yet. Records before then have none of them, and `callers`
+later, with the deploy of PR #2809 to each environment:
+`api-data.mjs deployed --env <env> --pr 2809` gives its time. For staging it
+looks for the PR's head commit on `1a-staging`, so it answers before the PR
+is merged. Records before then have none of these fields, and `callers`
 groups them as `(none)`.
 
 ## The request record
