@@ -196,6 +196,7 @@ import { ApiGlobalRepCategoryWaveContributorsPage } from '@/api/generated/models
 import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlobalRepCategoryWaveOverview';
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
+import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
 import { ApiMarketBatchCapabilities } from '@/api/generated/models/ApiMarketBatchCapabilities';
@@ -229,6 +230,7 @@ import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
 import { ApiOgMetadata } from '@/api/generated/models/ApiOgMetadata';
+import { ApiOutgoingIdentitySubscriptionsPage } from '@/api/generated/models/ApiOutgoingIdentitySubscriptionsPage';
 import { ApiOwnerBalance } from '@/api/generated/models/ApiOwnerBalance';
 import { ApiOwnerBalanceMemes } from '@/api/generated/models/ApiOwnerBalanceMemes';
 import { ApiOwnerBalancePage } from '@/api/generated/models/ApiOwnerBalancePage';
@@ -2651,6 +2653,45 @@ export type EnableArtistArtworkAlertRequest = Request<
   ApiResponse<EnableArtistArtworkAlertResponse>,
   never,
   EnableArtistArtworkAlertQuery,
+  Record<string, never>
+>;
+
+export interface GetIncomingSubscriptionsForTargetPathParams {
+  "target_type": "IDENTITY" | "WAVE" | "DROP";
+  "target_id": string;
+}
+
+export interface GetIncomingSubscriptionsForTargetQuery {
+  "page_size"?: number;
+  "page"?: number;
+}
+
+export type GetIncomingSubscriptionsForTargetResponse = ApiIncomingIdentitySubscriptionsPage;
+
+export type GetIncomingSubscriptionsForTargetRequest = Request<
+  GetIncomingSubscriptionsForTargetPathParams,
+  ApiResponse<GetIncomingSubscriptionsForTargetResponse>,
+  never,
+  GetIncomingSubscriptionsForTargetQuery,
+  Record<string, never>
+>;
+
+export interface GetOutgoingSubscriptionsPathParams {
+  "target_type": "IDENTITY" | "WAVE" | "DROP";
+}
+
+export interface GetOutgoingSubscriptionsQuery {
+  "page_size"?: number;
+  "page"?: number;
+}
+
+export type GetOutgoingSubscriptionsResponse = ApiOutgoingIdentitySubscriptionsPage;
+
+export type GetOutgoingSubscriptionsRequest = Request<
+  GetOutgoingSubscriptionsPathParams,
+  ApiResponse<GetOutgoingSubscriptionsResponse>,
+  never,
+  GetOutgoingSubscriptionsQuery,
   Record<string, never>
 >;
 

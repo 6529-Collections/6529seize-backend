@@ -576,16 +576,6 @@
   },
   {
     "method": "GET",
-    "path": "/identity-subscriptions/incoming/:target_type/:target_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identity-subscriptions/outgoing/:target_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/light-drops",
     "reason": "legacy, migrate"
   },
