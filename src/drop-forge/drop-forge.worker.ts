@@ -54,7 +54,6 @@ import { Logger } from '@/logging';
 import {
   awaitsManualResearchSupply,
   blocksResearchDelivery,
-  isResearchAirdrop,
   manualResearchCheck,
   researchAirdropAmount
 } from '@/drop-forge/drop-forge.research';

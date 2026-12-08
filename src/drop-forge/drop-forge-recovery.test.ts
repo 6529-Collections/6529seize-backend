@@ -513,80 +513,98 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
   }
 );
 
-it('settles a cancelled Research top-up when fresh finalized supply meets the target', async () => {
-  const f = setup('research-airdrop', {
-    ...testConfig,
-    creator: MEMES_CONTRACT
-  });
-  await f.start();
-  await f.request('CANCEL');
-  f.ack();
-  await f.recovery.tick('launch');
-  const cancellation = f.action.recovery!.attempts[1].hash!;
-  f.mined(cancellation);
-  await f.recovery.tick('launch');
-  expect(f.action.state).toBe('CANCELLED');
-
-  for (const action of f.data.actions) {
-    if (action !== f.action) action.state = 'CONFIRMED';
+it.each([
+  { name: 'the launch when all work is done', paymentPending: false },
+  {
+    name: 'Research and resumes the pending artist payment',
+    paymentPending: true
   }
-  const manualHash = 'manual-research';
-  f.action.manual_hashes = [manualHash];
-  f.action.supply_evidence = { status: 'WAITING', checked_at: 1 };
-  f.data.manual_transactions = [
-    {
-      hash: manualHash,
-      action: 'RESEARCH_AIRDROP',
-      method: 'airdrop',
-      state: 'CONFIRMED',
-      block_number: 99,
-      block_hash: 'manual-block'
+])(
+  'settles $name when finalized supply meets the Research target',
+  async ({ paymentPending }) => {
+    const f = setup('research-airdrop', {
+      ...testConfig,
+      creator: MEMES_CONTRACT
+    });
+    await f.start();
+    await f.request('CANCEL');
+    f.ack();
+    await f.recovery.tick('launch');
+    const cancellation = f.action.recovery!.attempts[1].hash!;
+    f.mined(cancellation);
+    await f.recovery.tick('launch');
+    expect(f.action.state).toBe('CANCELLED');
+
+    for (const action of f.data.actions) {
+      if (action !== f.action) action.state = 'CONFIRMED';
     }
-  ];
-  f.chain.receipt.mockImplementation(async (hash: string) => {
-    if (hash === cancellation) return f.evidence.get(hash)?.receipt;
-    return {
-      status: 1,
-      blockNumber: 99,
-      blockHash: 'manual-block',
-      confirmations: 12
-    };
-  });
-  const deadline = f.action.deadline;
-  f.chain.now.mockResolvedValue(deadline + 1);
-  f.chain.completed.mockImplementationOnce(
-    async (_data, action: LaunchAction) => {
-      action.supply_evidence = {
-        status: 'VERIFIED',
-        block_number: 100,
-        checked_at: 3
+    const payArtist = f.data.actions.find(
+      (action) => action.kind === 'PAY_ARTIST'
+    )!;
+    if (paymentPending) payArtist.state = 'PENDING';
+    f.record.state = 'BLOCKED';
+    f.record.error = 'Research top-up blocked';
+    const manualHash = 'manual-research';
+    f.action.manual_hashes = [manualHash];
+    f.action.supply_evidence = { status: 'WAITING', checked_at: 1 };
+    f.data.manual_transactions = [
+      {
+        hash: manualHash,
+        action: 'RESEARCH_AIRDROP',
+        method: 'airdrop',
+        state: 'CONFIRMED',
+        block_number: 99,
+        block_hash: 'manual-block'
+      }
+    ];
+    f.chain.receipt.mockImplementation(async (hash: string) => {
+      if (hash === cancellation) return f.evidence.get(hash)?.receipt;
+      return {
+        status: 1,
+        blockNumber: 99,
+        blockHash: 'manual-block',
+        confirmations: 12
       };
-      return { total: f.data.edition_size };
-    }
-  );
-  f.signer.sign.mockClear();
-  f.chain.broadcast.mockClear();
+    });
+    const deadline = f.action.deadline;
+    f.chain.now.mockResolvedValue(deadline + 1);
+    f.chain.completed.mockImplementationOnce(
+      async (_data, action: LaunchAction) => {
+        action.supply_evidence = {
+          status: 'VERIFIED',
+          block_number: 100,
+          checked_at: 3
+        };
+        return { total: f.data.edition_size };
+      }
+    );
+    f.signer.sign.mockClear();
+    f.chain.broadcast.mockClear();
 
-  await f.request('DELIVER_REMAINING', 'settle-research');
+    await f.request('DELIVER_REMAINING', 'settle-research');
 
-  expect(f.record.state).toBe('COMPLETED');
-  expect(f.action).toMatchObject({
-    state: 'CONFIRMED',
-    observed: true,
-    hash: manualHash,
-    deadline,
-    supply_evidence: { status: 'VERIFIED', block_number: 100 }
-  });
-  expect(f.action.late_delivery).toBeUndefined();
-  expect(f.action.recovery_history?.at(-1)?.winner_hash).toBe(cancellation);
-  expect(f.data.completion_flags).toContain('RESEARCH_AIRDROP');
-  expect(mintingClaimActionsDb.upsertAction).toHaveBeenCalledWith(
-    expect.objectContaining({ action: 'RESEARCH_AIRDROP', completed: true }),
-    {}
-  );
-  expect(f.signer.sign).not.toHaveBeenCalled();
-  expect(f.chain.broadcast).not.toHaveBeenCalled();
-});
+    expect(f.record.state).toBe(paymentPending ? 'RUNNING' : 'COMPLETED');
+    expect(f.record.error).toBeNull();
+    expect(payArtist.state).toBe(paymentPending ? 'PENDING' : 'CONFIRMED');
+    expect(f.repository.save).toHaveBeenLastCalledWith(f.record, {}, true);
+    expect(f.action).toMatchObject({
+      state: 'CONFIRMED',
+      observed: true,
+      hash: manualHash,
+      deadline,
+      supply_evidence: { status: 'VERIFIED', block_number: 100 }
+    });
+    expect(f.action.late_delivery).toBeUndefined();
+    expect(f.action.recovery_history?.at(-1)?.winner_hash).toBe(cancellation);
+    expect(f.data.completion_flags).toContain('RESEARCH_AIRDROP');
+    expect(mintingClaimActionsDb.upsertAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'RESEARCH_AIRDROP', completed: true }),
+      {}
+    );
+    expect(f.signer.sign).not.toHaveBeenCalled();
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  }
+);
 
 it('constructs an original recovery ledger only from persisted signed evidence', () => {
   expect(() => originalRecovery(testLaunchData().actions[1])).toThrow(

@@ -6,7 +6,6 @@ import {
 import { setLaunchState } from '@/drop-forge/drop-forge.repository';
 import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
 import {
-  clearAirdropCap,
   isLaunchActionSettled,
   LaunchAction,
   LaunchRecord
@@ -44,9 +43,6 @@ export function recordObservedCompletion(
     ];
     delete action.recovery;
     delete action.signed_tx;
-    delete action.unsigned_tx;
-    delete action.window_reported;
-    clearAirdropCap(action);
     delete action.hash;
     delete action.block_hash;
     delete action.block_number;

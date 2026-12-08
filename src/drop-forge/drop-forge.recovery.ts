@@ -334,13 +334,45 @@ export class DropForgeRecovery {
       );
     const completed = await this.verifyResearchRetry(record, action);
     if (completed) {
-      await reconcileManual(record, this.chain, this.config);
-      recordObservedCompletion(record, action, completed);
-      await mirrorCompletion(record, ctx);
-      completeLaunchIfSettled(record);
-      return;
+      await this.completeRecoveredResearch(record, action, completed, ctx);
+      if (completeLaunchIfSettled(record)) return;
+    } else {
+      this.queueFreshDelivery(
+        record,
+        action,
+        recovery,
+        operation,
+        await this.chain.now()
+      );
     }
-    const now = await this.chain.now();
+    record.state = 'RUNNING';
+    record.error = null;
+  }
+
+  private async completeRecoveredResearch(
+    record: LaunchRecord,
+    action: LaunchAction,
+    completed: { total: number },
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!(await reconcileManual(record, this.chain, this.config)))
+      throw new LaunchSafetyError(
+        'Reconcile manual work before completing Research recovery'
+      );
+    delete action.unsigned_tx;
+    delete action.window_reported;
+    clearAirdropCap(action);
+    recordObservedCompletion(record, action, completed);
+    await mirrorCompletion(record, ctx);
+  }
+
+  private queueFreshDelivery(
+    record: LaunchRecord,
+    action: LaunchAction,
+    recovery: RecoveryLedger,
+    operation: string,
+    now: number
+  ): void {
     const lateDelivery = operation === 'DELIVER_REMAINING';
     if (lateDelivery) {
       if (action.kind !== 'AIRDROP' || now < record.data.phases.at(-1)!.end)
@@ -365,8 +397,6 @@ export class DropForgeRecovery {
     delete action.attempt_error;
     delete action.retry_at;
     delete action.window_reported;
-    record.state = 'RUNNING';
-    record.error = null;
   }
   private async verifyResearchRetry(
     record: LaunchRecord,
