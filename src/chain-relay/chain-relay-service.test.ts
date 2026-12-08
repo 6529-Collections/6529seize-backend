@@ -2590,6 +2590,54 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(gateway.submit).toHaveBeenCalledTimes(2);
   });
 
+  it('asks the chain nothing about a sent join it asked about less than 10 s before', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    // The check that held this join asked about the sent join just now.
+    expect(resultOf(db.ops.get(first.txId)!).checkedAt).toBe(START);
+    gateway.getTx.mockClear();
+    gateway.getIdentityControl.mockClear();
+    tick(9_999);
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('PENDING');
+    expect(retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(gateway.getTx).not.toHaveBeenCalled();
+    // One read of the head, for the check itself, and no second pass.
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(1);
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps counting a sent join when asking about it throws', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    tick(10_000);
+    // The chain says the sent join failed in its block, but what the relay
+    // writes of it fails.
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return {
+        txId,
+        status: 'failed',
+        height: 12,
+        result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+      };
+    });
+    const setStatus = db.setStatus.bind(db);
+    jest
+      .spyOn(db, 'setStatus')
+      .mockImplementation(async (txId, change, fields, now, conn) => {
+        if (txId === first.txId) throw new Error('the database is down');
+        return await setStatus(txId, change, fields, now, conn);
+      });
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('PENDING');
+    expect(retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    expect(db.ops.get(first.txId)!.status).toBe('SUBMITTED');
+  });
+
   it("checks again after asking about a sent join with one more read of the control, and the signers' own rules as first read", async () => {
     const { service, gateway, db, tick } = setup();
     gateway.submit.mockImplementation(async (request: unknown) => ({
