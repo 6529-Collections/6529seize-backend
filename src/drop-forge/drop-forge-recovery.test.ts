@@ -470,6 +470,17 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
         };
         return null;
       })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+      )
+      .mockImplementationOnce(async (_data, action: LaunchAction) => {
+        action.supply_evidence = {
+          status: 'VERIFIED',
+          block_number: 100,
+          checked_at: 3
+        };
+        return { total: f.data.edition_size };
+      })
       .mockImplementationOnce(async (_data, action: LaunchAction) => {
         expect(action.state).toBe('CANCELLED');
         action.supply_evidence = {
@@ -486,6 +497,14 @@ it.each(['RETRY', 'DELIVER_REMAINING'])(
     expect(f.record).toEqual(before);
     await expect(f.request(operation, 'retry-research')).rejects.toThrow(
       'Research needs manual reconciliation'
+    );
+    expect(f.record).toEqual(before);
+    await expect(f.request(operation, 'retry-research')).rejects.toThrow(
+      'Research supply verification is temporarily unavailable'
+    );
+    expect(f.record).toEqual(before);
+    await expect(f.request(operation, 'retry-research')).rejects.toThrow(
+      'Research target already met'
     );
     expect(f.record).toEqual(before);
 

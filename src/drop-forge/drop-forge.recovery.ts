@@ -1,4 +1,5 @@
 import { Transaction } from 'ethers';
+import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { LaunchChain } from '@/drop-forge/drop-forge.chain';
@@ -358,14 +359,31 @@ export class DropForgeRecovery {
 
     const checkedAction = { ...action };
     if (!action.research_review_block && !action.research_recheck) {
-      // Refresh finalized supply without settling or reopening the action.
-      await this.chain.completed?.(record.data, checkedAction);
+      const completed = await this.refreshResearchSupply(record, checkedAction);
+      if (completed) throw new LaunchSafetyError('Research target already met');
     }
     if (blocksResearchDelivery(record.data, checkedAction))
       throw new LaunchSafetyError(
         'Research needs manual reconciliation before further delivery'
       );
     action.supply_evidence = checkedAction.supply_evidence;
+  }
+  private async refreshResearchSupply(
+    record: LaunchRecord,
+    action: LaunchAction
+  ): Promise<{ total: number } | null | undefined> {
+    try {
+      return await this.chain.completed?.(record.data, action);
+    } catch (error) {
+      if (
+        error instanceof LaunchSafetyError ||
+        !isRetryableProviderError(error)
+      )
+        throw error;
+      throw new LaunchRpcUnavailableError(
+        'Research supply verification is temporarily unavailable; retry when the provider recovers'
+      );
+    }
   }
   async tick(launch: string): Promise<void> {
     try {

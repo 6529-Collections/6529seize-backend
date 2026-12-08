@@ -573,6 +573,34 @@ it('keeps Research backoff when the chain clock is still unavailable for schedul
   expect(research.state).toBe('CONFIRMED');
 });
 
+it('preserves verified Research supply when the scheduling clock fails', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(304);
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  advance(cutoff - (await chain.now()) - 1);
+  chain.completed.mockImplementationOnce(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    chain.now.mockRejectedValueOnce(
+      new LaunchRpcReadError('RPC verification timed out')
+    );
+    return null;
+  });
+
+  await worker.tick();
+  expect(record.state).toBe('RUNNING');
+  expect(research.research_recheck).toBeUndefined();
+  expect(research.research_review_block).toBeUndefined();
+  expect(research.supply_evidence?.status).toBe('VERIFIED');
+  expect(record.data.events).toEqual([]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
 it('flags a confirmed configuration mismatch immediately without scheduling another delivery', async () => {
   const { worker, research, record, chain, signer } =
     expiredManualResearch(305);

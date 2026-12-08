@@ -46,6 +46,7 @@ import {
   transactionAirdropRecipients
 } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
+import { Logger } from '@/logging';
 import {
   awaitsManualResearchSupply,
   blocksResearchDelivery,
@@ -61,6 +62,7 @@ import {
 } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
 
+const logger = Logger.get('DROP_FORGE_LAUNCH');
 const MANUAL_RESEARCH_RETRY_DELAYS = [60, 300, 900, 900, 900];
 
 type Work = { record: LaunchRecord; action: LaunchAction };
@@ -461,6 +463,9 @@ export class DropForgeWorker {
       now = await this.chain.now();
     } catch (error) {
       if (!isTemporaryLaunchRead(error)) throw error;
+      logger.warn(
+        `Claim #${record.data.claim_id}: Ethereum clock unavailable; launch scheduling deferred`
+      );
       await this.repository.save(record, ctx);
       return null;
     }
@@ -626,7 +631,6 @@ export class DropForgeWorker {
         delete action.research_recheck;
         return;
       }
-      now = await this.chain.now();
     } catch (error) {
       const temporary = isTemporaryLaunchRead(error);
       if (!temporary && !(error instanceof LaunchSafetyError)) throw error;
@@ -641,6 +645,15 @@ export class DropForgeWorker {
       else this.flagManualResearchReview(record, action, block, now, message);
       return;
     }
+    this.finishManualResearchCheck(record, action, block, now);
+  }
+
+  private finishManualResearchCheck(
+    record: LaunchRecord,
+    action: LaunchAction,
+    block: number,
+    now: number
+  ): void {
     const recheck = action.research_recheck;
     delete action.research_recheck;
     if (recheck && recheck.failures > MANUAL_RESEARCH_RETRY_DELAYS.length)
