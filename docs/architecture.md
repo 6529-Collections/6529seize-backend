@@ -786,6 +786,79 @@ The API's SQL executor lives in `src/db/api-sql-executor.ts`: the legacy competi
 
 MySQL is the integration contract between nearly all modules. API routes, scheduled pollers, queue workers, and derived-data loops all read and write shared tables. Redis is secondary and mostly disposable: API request cache, rate limiting, webhook dedupe, locks, and selected feature caches can fail open or be repopulated from MySQL.
 
+### API request records
+
+On Lambda the API writes one JSON record per HTTP request to its log when
+the response closes (`requestLogMiddleware` in
+`src/api-serverless/src/request-log.middleware.ts`, record in
+`api-request-metrics.ts`). It replaces the `API_REQUEST` text line and is
+written whatever `LOG_LEVEL_API_REQUEST` says. Off Lambda (local runs, tests)
+the text line is written as before and there is no record. Writing a record
+never fails, delays or changes the response.
+
+The record is a CloudWatch Embedded Metric Format document with
+`_type: "6529.api.request.v1"`. CloudWatch turns it into the metric `Latency`
+(milliseconds, one-second resolution) in namespace `6529/Api`, with the
+dimensions `Environment` and `Route` only. Its fields carry everything the text
+line did:
+
+| Field                                                | Value                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `Environment`                                        | `prod` or `staging`, and `unknown` on any other deployment, as for the other API metrics (`metricEnvironment()`).               |
+| `Route`                                              | The route label, below.                                                                                                         |
+| `Latency`                                            | Milliseconds from the request log middleware to the response closing.                                                           |
+| `Method`                                             | As received; a HEAD request stays `HEAD`.                                                                                       |
+| `Path`                                               | The URL as received; without the query string for private archive, CMS agent and telemetry (`/api/e`) requests.                 |
+| `Status`, `StatusClass`                              | The response status and its class, such as `4xx`.                                                                               |
+| `Authenticated`                                      | `"true"` when the request carries a valid access token, whatever its route requires (the rate limiter's check), else `"false"`. |
+| `Level`                                              | `info`, or `warn` when slower than `SLOW_API_REQUEST_THRESHOLD` milliseconds (default one second).                              |
+| `SqlOps`, `SqlAcquireMs`, `SqlAcquireMaxMs`, `SqlMs` | The request's SQL totals, rounded as in the text line.                                                                          |
+| `RequestId`                                          | The Lambda request id, also returned as `X-Request-Id`.                                                                         |
+| `Timings`                                            | The request timer's step report; slow requests only.                                                                            |
+
+The record carries no wallet or other user identifier. `RequestId` is how a
+request is matched to a user-sent diagnostics bundle. Provider secrets are
+redacted from the text fields before the record is serialized.
+
+`Route` is `<METHOD> <template>` for a request that ended in a route registered
+with a string path on a router made by `asyncRouter()`: the registration's
+method in upper case (a HEAD request served by a GET route is `GET`), then
+every mount path from `rootRouter` down and the route's own path, joined as
+written in the source with parameter names and modifiers kept, repeated
+slashes collapsed, a trailing slash dropped and an empty result written `/`;
+for example `GET /api/identities/:identity_key`. Labels are built from route
+registration (`route-templates.ts`), never from the URL, so they carry no
+handle, wallet or id, and a new route is labelled with no code of its own.
+Routes registered with an array or RegExp path, anything registered on `app`
+itself and the routes of a router mounted in more than one place have no
+template. A request without one is labelled `OPTIONS (preflight)` when its
+method is OPTIONS, else `(rate limited)` when it was answered 429, else
+`(unmatched)`. `(unmatched)` covers 404s, Swagger UI (`/docs`,
+`/oracle/docs`), requests refused before they reach a route (body parsing,
+the API password gate, freeze checks) and the array-path route
+`GET /notifications` / `/v2/notifications`. A request refused while the API is
+still initializing gets no record, as it got no text line.
+`API_ROUTE_LABELS_FILE=<file> 6529 run test -- src/api-serverless/src/app-route-labels.test.ts`
+writes every label the API can produce to `<file>`, one per line.
+
+To find request logs, query `/aws/lambda/seizeAPI` (`us-east-1` for prod,
+`eu-west-1` for staging) in CloudWatch Logs Insights with
+`filter _type = "6529.api.request.v1"`, for example:
+
+```sql
+filter _type = "6529.api.request.v1" and RequestId = "<X-Request-Id>"
+```
+
+```sql
+filter _type = "6529.api.request.v1"
+| stats count(*) as requests, pct(Latency, 95) as p95_ms by Route
+| sort p95_ms desc
+```
+
+The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
+queries and the alarm catalog built on these records live in
+[`ops/monitoring`](../ops/monitoring/README.md).
+
 ### API request budgets
 
 The rate-limiting middleware charges each request to per source address
