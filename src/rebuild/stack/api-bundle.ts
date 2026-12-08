@@ -8,6 +8,17 @@ const API_ENTRY = path.join('src', 'rebuild', 'stack', 'api-server.child.ts');
 const API_FILES = ['openapi.yaml', 'openapi.oracle.yaml'];
 
 /**
+ * The generated contract validators, which the bundle loads from beside
+ * itself (`openapi-validators/`); the deploy build copies them the same way.
+ */
+const API_VALIDATORS = path.join(
+  'src',
+  'generated',
+  'routes',
+  'openapi-validators'
+);
+
+/**
  * Bundles the API with esbuild into `outDir/api.js`, as the API's deploy
  * does (src/api-serverless/esbuild.config.mjs), so its module interop is the
  * deployed one, and copies the files the deploy puts beside it. The API runs
@@ -41,5 +52,10 @@ export async function bundleApi(
   for (const file of API_FILES) {
     fs.copyFileSync(path.join(apiPackage, file), path.join(outDir, file));
   }
+  fs.cpSync(
+    path.join(apiPackage, API_VALIDATORS),
+    path.join(outDir, 'openapi-validators'),
+    { recursive: true }
+  );
   return outfile;
 }
