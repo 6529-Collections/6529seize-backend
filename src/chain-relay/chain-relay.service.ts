@@ -242,7 +242,8 @@ export type JoinOutcome =
 
 /**
  * A join this relay sent for the same identity from the same wallet,
- * unexpired: a read of the head may not show it yet.
+ * listed until the grace after its expiry: a read of the head may not show
+ * it yet.
  */
 export interface SentJoin {
   readonly txId: string;
@@ -2110,11 +2111,14 @@ export class ChainRelayService {
     check(op);
     if (!this.isComplete(op)) return false;
     try {
+      // Sent joins stay listed until the grace after their expiry: a join
+      // can land in a block up to its expiry, and a node behind that block
+      // may not show it yet (settle allows the same time).
       const sent = await this.db.sentUnexpired(
         op.created_by,
         op.principal ?? '',
         txId,
-        this.now()
+        this.now() - SETTLE_GRACE_MS
       );
       await this.checkWithSent(
         op,
@@ -2143,21 +2147,21 @@ export class ChainRelayService {
   }
 
   /**
-   * checkControl with the joins this wallet sent for the identity,
-   * unexpired, each counted while a read of the head may not show it. One
-   * still open, or whose stored result can't be read, counts. One the chain
-   * settled, before this check or during it, counts until the read can show
-   * what it did (settledFloor): at once when nothing landed, else once the
-   * read's height reaches its block's. A node behind, whose head doesn't
-   * show the block yet, keeps it counted. When only those it counted would
-   * keep the join pending, each of them still open is asked of the chain
-   * first, as a read of it does (settle, bounded). Then the check runs once
-   * more, on a second read of the head, where a change one of them left
-   * waiting shows, with every floor known by then. A second read older
-   * than the first, from a node further behind, could miss a change the
-   * first read showed: then the join stays pending. That second pass takes
-   * the signers' own rules as the first pass read them: they don't depend
-   * on the sent joins.
+   * checkControl with the joins this wallet sent for the identity, until
+   * the grace after their expiry, each counted while a read of the head
+   * may not show it. One still open, or whose stored result can't be read,
+   * counts. One the chain settled, before this check or during it, counts
+   * until the read can show what it did (settledFloor): at once when
+   * nothing landed, else once the read's height reaches its block's. A
+   * node behind, whose head doesn't show the block yet, keeps it counted.
+   * When only those it counted would keep the join pending, each of them
+   * still open is asked of the chain first, as a read of it does (settle,
+   * bounded). Then the check runs once more, on a second read of the head,
+   * where a change one of them left waiting shows, with every floor known
+   * by then. A second read older than the first, from a node further
+   * behind, could miss a change the first read showed: then the join stays
+   * pending. That second pass takes the signers' own rules as the first
+   * pass read them: they don't depend on the sent joins.
    */
   private async checkWithSent(op: PendingOperation, sent: SentJoin[]) {
     const held = heldJoinOf(op);
@@ -2189,8 +2193,9 @@ export class ChainRelayService {
    * (settledFloor). One already settled when listed gets its floor without
    * asking the chain; one still open is asked of the chain, as a read of it
    * does (settle). One still open after that, one that can't be asked, and
-   * one whose stored result can't be read still count: the last until its
-   * expiry, when sentUnexpired no longer gives it.
+   * one whose stored result can't be read still count: the last until the
+   * grace after its expiry (SETTLE_GRACE_MS), when sentUnexpired no longer
+   * gives it.
    */
   private async settledSent(
     sent: readonly SentJoin[]

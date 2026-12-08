@@ -179,14 +179,14 @@ class FakeDb {
     ).length;
   }
   /**
-   * As the query: unexpired, and sent, whatever the chain made of it, or
-   * failed with the chain's tx stored.
+   * As the query: expiring after `expiresAfter`, and sent, whatever the
+   * chain made of it, or failed with the chain's tx stored.
    */
   async sentUnexpired(
     createdBy: string,
     principal: string,
     exceptTxId: string,
-    now: number
+    expiresAfter: number
   ) {
     this.calls.push(`sent ${createdBy}`);
     return Array.from(this.ops.values())
@@ -198,7 +198,7 @@ class FakeDb {
           (op.status === 'SUBMITTED' ||
             (op.status === 'FAILED' &&
               JSON.parse(op.result_json ?? 'null')?.tx !== undefined)) &&
-          op.expires_at > now
+          op.expires_at > expiresAfter
       )
       .map((op) => ({ ...op, signers: op.signers.map((it) => ({ ...it })) }));
   }
@@ -2574,7 +2574,7 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(gateway.submit).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps counting a sent join whose stored result cannot be read, until its expiry ends it', async () => {
+  it('keeps counting a sent join whose stored result cannot be read, until the grace after its expiry ends it', async () => {
     const { service, gateway, db, first, tick } = await heldForASentJoin();
     // Its stored result says nothing of what became of it, and it expires
     // 20 s after the start.
@@ -2588,7 +2588,13 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(kept.status).toBe('PENDING');
     expect(kept.last_error).toContain('changes that are waiting or just sent');
     expect(gateway.submit).toHaveBeenCalledTimes(1);
-    tick(10_001);
+    // At START + 319_999: 1 ms before the 5 minutes after its expiry end.
+    tick(309_999);
+    const stillKept = await service.retry(TX, ANCHOR.address);
+    expect(stillKept.status).toBe('PENDING');
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    // At START + 320_001: 1 ms past them.
+    tick(2);
     const sent = await service.retry(TX, ANCHOR.address);
     expect(sent.status).toBe('SUBMITTED');
     expect(gateway.submit).toHaveBeenCalledTimes(2);
@@ -2731,6 +2737,57 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(gateway.getTx).not.toHaveBeenCalled();
     expect(retried.status).toBe('SUBMITTED');
     expect(gateway.getIdentityControl).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * A retry of the held join `at` ms after the start, every read of the
+   * head at `readHeight`, once the sent join, expiring 20 s after the
+   * start, was recorded final in a block at height 12 by a read of it.
+   */
+  async function retriedAfterExpiry(at: number, readHeight: number) {
+    const it = await heldForASentJoin();
+    const row = it.db.ops.get(it.first.txId)!;
+    it.db.ops.set(it.first.txId, { ...row, expires_at: START + 20_000 });
+    it.tick(10_000);
+    it.gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== it.first.txId) throw notHeld();
+      return { txId, status: 'final', height: 12, block: '0xb' };
+    });
+    const recorded = await it.service.get(it.first.txId, ANCHOR.address);
+    expect(recorded.status).toBe('SUBMITTED');
+    expect(resultOf(recorded).tx).toMatchObject({
+      status: 'final',
+      height: 12
+    });
+    it.tick(at - 10_000);
+    it.gateway.getTx.mockClear();
+    it.gateway.getIdentityControl.mockClear();
+    it.gateway.getIdentityControl.mockResolvedValue(readAt(readHeight));
+    const retried = await it.service.retry(TX, ANCHOR.address);
+    return { ...it, retried };
+  }
+
+  it('counts a sent join recorded final in a block until a read of the head reaches that block, also within the grace after its expiry', async () => {
+    // A minute past its expiry, within the 5 minutes after it.
+    const behind = await retriedAfterExpiry(20_000 + 60_000, 11);
+    expect(behind.retried.status).toBe('PENDING');
+    expect(behind.retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(behind.gateway.getTx).not.toHaveBeenCalled();
+    expect(behind.gateway.submit).toHaveBeenCalledTimes(1);
+    const reached = await retriedAfterExpiry(20_000 + 60_000, 12);
+    expect(reached.retried.status).toBe('SUBMITTED');
+    expect(reached.gateway.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('no longer counts a sent join recorded final in a block once the grace after its expiry has passed, whatever the height of the read', async () => {
+    // 1 ms past the 5 minutes after its expiry, read below its block.
+    const past = await retriedAfterExpiry(20_000 + 5 * 60_000 + 1, 11);
+    expect(past.retried.status).toBe('SUBMITTED');
+    expect(past.gateway.submit).toHaveBeenCalledTimes(2);
+    // Not listed: no second read of the head.
+    expect(past.gateway.getIdentityControl).toHaveBeenCalledTimes(1);
   });
 
   /**

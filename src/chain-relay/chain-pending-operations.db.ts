@@ -221,28 +221,30 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * The joins this wallet created for the identity that were sent,
-   * unexpired, other than `exceptTxId`: each one SUBMITTED, whatever the
-   * chain made of it, and each one FAILED with the chain's `tx` stored (it
-   * failed in a block). A FAILED one without it never landed. Newest
-   * first, at most 50, each with its signers. Read from the primary, so a
-   * join just sent is seen at once.
+   * The joins this wallet created for the identity that were sent, other
+   * than `exceptTxId`, unexpired at `expiresAfter` (Unix ms: they expire
+   * after it): each one SUBMITTED, whatever the chain made of it, and each
+   * one FAILED with the chain's `tx` stored (it failed in a block). A
+   * FAILED one without it never landed. The caller may pass a time before
+   * now, to keep listing joins that expired since. Newest first, at most
+   * 50, each with its signers. Read from the primary, so a join just sent
+   * is seen at once.
    */
   async sentUnexpired(
     createdBy: string,
     principal: string,
     exceptTxId: string,
-    now: number
+    expiresAfter: number
   ): Promise<PendingOperation[]> {
     const rows = await this.db.execute<{ tx_id: string }>(
       `select tx_id from ${CHAIN_PENDING_OPERATIONS_TABLE}
        where created_by = :createdBy and principal = :principal
          and tx_id <> :exceptTxId
          and (status = 'SUBMITTED' or (status = 'FAILED' and json_extract(result_json, '$.tx') is not null))
-         and expires_at > :now
+         and expires_at > :expiresAfter
        order by created_at desc, tx_id
        limit 50`,
-      { createdBy, principal, exceptTxId, now },
+      { createdBy, principal, exceptTxId, expiresAfter },
       { forcePool: DbPoolName.WRITE }
     );
     const ops = await Promise.all(rows.map((it) => this.find(it.tx_id)));
