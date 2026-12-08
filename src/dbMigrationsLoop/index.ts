@@ -45,6 +45,10 @@ import {
   applyMarketDepthWalletActivityIndexes,
   MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE
 } from './market-depth-wallet-activity-indexes';
+import {
+  applyMarketDepthCollectionActivityIndex,
+  MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE
+} from './market-depth-collection-activity-index';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -127,6 +131,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'nft-link-page-retry' &&
       scope !== 'market-depth-publication-lock' &&
       scope !== MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE &&
+      scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'competition-entry-edit-window' &&
       scope !== 'nft-history-events' &&
@@ -327,6 +332,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyMarketDepthCollectionActivityIndex,
+      {
+        logger,
+        entities: [MarketDepthEventEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED MARKET DEPTH COLLECTION ACTIVITY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -384,6 +404,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         });
         await applyWaveScoreInputIndexSchema();
         await applyMarketDepthWalletActivityIndexes();
+        await applyMarketDepthCollectionActivityIndex();
       }
       if (
         !scheduledInvocation &&

@@ -336,6 +336,7 @@ describe('generated deployment source guard', () => {
         'nft-link-page-retry',
         'market-depth-publication-lock',
         'market-depth-wallet-activity-indexes',
+        'market-depth-collection-activity-index',
         'voting-credit-returns',
         'wave-score-input-index',
         'profile-groups-collation',
@@ -414,6 +415,7 @@ describe('generated deployment source guard', () => {
   it.each([
     'nft-link-page-retry',
     'market-depth-wallet-activity-indexes',
+    'market-depth-collection-activity-index',
     'competition-entry-edit-window'
   ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
     expect(

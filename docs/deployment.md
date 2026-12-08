@@ -161,6 +161,22 @@ deploying `api`. Staging uses its single database. In production, allow the
 schema change to reach the read replica. Verify the wallet-filtered cancellation
 request after deployment and retain the additive indexes during an API rollback.
 
+### Collection-wide NFT activity
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=market-depth-collection-activity-index`. This scope creates the
+contract/time/kind index on `market_depth_events` through the same online helper
+as the wallet indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second
+metadata-lock wait, a full definition check, and in-place adoption of a matching
+invisible index. No service code changes, so `api` needs no deployment. Full
+manual schema synchronization also ensures the index.
+
+In production the build reads the whole table: the two wallet indexes took about
+eight minutes there, within the 900-second function limit. If the invocation
+times out, check the Lambda logs and whether the index exists, then rerun the
+scope; it changes nothing when the index is already in place. Verify the plan of
+a single-collection listings request on the database serving API reads.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
