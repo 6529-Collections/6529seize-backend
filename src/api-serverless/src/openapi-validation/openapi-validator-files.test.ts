@@ -114,6 +114,21 @@ describe('openOpenApiValidators', () => {
     );
   });
 
+  it('fails on an operationId that is not an identifier', () => {
+    writeManifest({
+      operations: {
+        ...manifest.operations,
+        '../getThing': { request: ['p'], response: ['r'] }
+      }
+    });
+    expect(() =>
+      openOpenApiValidators(directory, {
+        ...contracts,
+        '../getThing': contract()
+      })
+    ).toThrow('invalid operationId');
+  });
+
   it('refuses modules the contracts do not have, and incomplete modules', () => {
     writeManifest(manifest);
     const requireModule = jest.fn(() => ({ p: validate }));
