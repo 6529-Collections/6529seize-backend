@@ -110,6 +110,21 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ],
   ['/api/owners-balances/wallet/:wallet', GENERATED_ROUTE_SOURCE],
   ['/api/owners-balances/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics/mints', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics/series', GENERATED_ROUTE_SOURCE],
+  ['/api/delegations', GENERATED_ROUTE_SOURCE],
+  ['/api/delegations/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/tdh-editions/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/tdh-editions/identity/:identity', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh-editions/wallet/:wallet', GENERATED_ROUTE_SOURCE],
   ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
