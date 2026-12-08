@@ -242,6 +242,46 @@ group if the global variable is not writable. Repeat the rebuild for
 `content_moderation_items`, `content_moderation_reports` and
 `identity_notifications` if their size allows.
 
+### 3.8 The conversation shells (after §3.4 passes)
+
+The purge keeps each DM's shell: the wave, its description drop, its DM
+group and the group's member list, and per-member rows keyed by the wave.
+These go too, so no record of who spoke to whom remains.
+The shell modes also delete the activity log rows that name a DM wave
+(who wrote and who reacted), which the purge did not touch.
+
+```bash
+# LEGACY_DM_HELD_WAVES as in §3.3 (held DM wave ids, or none);
+# LEGACY_DM_ORPHAN_UPLOADS_FILE: optional, one upload id per line.
+$RUN shells-plan ~/legacy-dm/prod-shells-plan.json
+```
+
+Every blocker in the plan must be 0, and `unknownHeldWaves` must be 0.
+`strandedDmWaves` counts DM waves already missing their group; the run
+never touches them and fails only if it adds to them. Rehearse on a
+point-in-time copy first (`LEGACY_DM_SHELLS_MAX_GROUPS` limits a run).
+Then:
+
+```bash
+$RUN shells-execute ~/legacy-dm/prod-shells-media.jsonl \
+  "<environment>:<database>:<cutoff>:shells-execute"
+```
+
+- The media of anything it deletes is appended to `prod-shells-media.jsonl`
+  before the rows go; delete it with `media-execute` afterwards (§3.5).
+- `prod-shells-media.jsonl.journal` records each page's wave and group ids before
+  its groups go. A run that stops is safe to rerun: it sweeps the pages
+  begun and not ended first. It is written without fsync: after a machine
+  crash (not just the process), check the plan before trusting it.
+- About 2 minutes after the run ends (past the 60 s eligibility cache),
+  run `shells-execute` once more: it finds no groups, and removes any
+  viewer-set row a stale cache wrote back for a deleted DM group.
+- Verify with `shells-plan`: DM waves and groups 0, every row count 0.
+  Then delete the journal: it lists DM wave and group ids.
+- Only then take the fresh snapshot and delete the post-purge snapshot
+  (§4.3): a snapshot taken earlier would still hold the shells and the
+  activity log rows.
+
 ## 4. Backups
 
 Record each value privately before changing it.
