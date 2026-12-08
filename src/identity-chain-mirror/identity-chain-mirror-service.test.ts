@@ -7041,11 +7041,6 @@ describe('IdentityChainMirror duplicate profile rows', () => {
     return { ...w, profileId };
   }
 
-  /** No full sync is due: only the parked list's own check tries Bob. */
-  function noFullSyncDue(db: FakeDb, now: number) {
-    db.state = { ...db.state!, last_full_sync_at: now };
-  }
-
   it('parks the identity: not failed, not retried, and the group lists do not wait for it', async () => {
     const errors = errorLog();
     try {
@@ -7105,7 +7100,7 @@ describe('IdentityChainMirror duplicate profile rows', () => {
   it('tries it again only when its rows change, and lets it go once written', async () => {
     const errors = errorLog();
     try {
-      const { mirror, db, profileId, tick, now } = await strayRowWorld();
+      const { mirror, db, profileId, tick } = await strayRowWorld();
       await mirror.run({ budgetMs: 60_000 });
       const parked = db.state!.retry.parked![0];
       const read = jest.spyOn(db, 'readIdentityState');
@@ -7136,7 +7131,6 @@ describe('IdentityChainMirror duplicate profile rows', () => {
       // The stray row removed: written, and off the list.
       db.strayProfiles = [];
       tick(60_000);
-      noFullSyncDue(db, now());
       const written = await mirror.run({ budgetMs: 60_000 });
       expect(written.parked).toEqual([]);
       expect(written.failed).toEqual([]);
@@ -7155,12 +7149,10 @@ describe('IdentityChainMirror duplicate profile rows', () => {
       const parkedAt = now();
       const read = jest.spyOn(db, 'readIdentityState');
       tick(PARKED_RETRY_MS - 1);
-      noFullSyncDue(db, now());
       const early = await mirror.run({ budgetMs: 60_000 });
       expect(read).not.toHaveBeenCalled();
       expect(early.parked).toEqual([]);
       tick(1);
-      noFullSyncDue(db, now());
       const daily = await mirror.run({ budgetMs: 60_000 });
       expect(read).toHaveBeenCalledTimes(1);
       expect(daily.parked).toHaveLength(1);
@@ -7170,7 +7162,6 @@ describe('IdentityChainMirror duplicate profile rows', () => {
       ]);
       // The next day is counted from that try.
       tick(60_000);
-      noFullSyncDue(db, now());
       await mirror.run({ budgetMs: 60_000 });
       expect(read).toHaveBeenCalledTimes(1);
       expect(parkAlerts(errors)).toHaveLength(2);
@@ -7312,6 +7303,95 @@ describe('IdentityChainMirror duplicate profile rows', () => {
         profileId: ALICE_PROFILE
       })
     ]);
+  });
+
+  /** Bob, in the stray-row world, with a profile document on the chain. */
+  async function strayRowWorldWithDoc() {
+    const w = await strayRowWorld();
+    w.chain.importDone = 10;
+    w.chain.identities.set(w.bob.principalId, {
+      ...w.chain.identities.get(w.bob.principalId)!,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 } as never
+    });
+    return w;
+  }
+
+  const mirroredLines = (infos: jest.SpyInstance) =>
+    infos.mock.calls.filter(([line]) =>
+      String(line).startsWith('[PARKED IDENTITY MIRRORED]')
+    );
+
+  it('keeps a parked identity written in part on the parked and retry lists until its document is read', async () => {
+    const errors = errorLog();
+    const infos = jest.spyOn(Logger.get('IDENTITY_CHAIN_MIRROR'), 'info');
+    try {
+      const { mirror, db, gateway, bob, profileId, tick } =
+        await strayRowWorldWithDoc();
+      gateway.getProfileDoc.mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({ fields: { website: 'https://example.com' } })
+        ) as never
+      );
+      await mirror.run({ budgetMs: 60_000 });
+      const parked = db.state!.retry.parked![0];
+      // The stray row removed, and the document's read fails once: Bob's
+      // rows are written, his document isn't, and he stays parked.
+      db.strayProfiles = [];
+      gateway.getProfileDoc.mockRejectedValueOnce(new Error('timeout'));
+      tick(60_000);
+      const inPart = await mirror.run({ budgetMs: 60_000 });
+      expect(inPart.failed).toEqual([]);
+      expect(inPart.parked).toEqual([]);
+      expect(inPart.docProblems).toEqual([expect.stringContaining('timeout')]);
+      expect(db.profiles.get(profileId)?.handle).toBe('bob-renamed');
+      expect(db.profiles.get(profileId)?.website ?? null).toBeNull();
+      expect(db.state?.retry.principals).toEqual([
+        bob.principalId.toLowerCase()
+      ]);
+      expect(db.state?.retry.parked).toEqual([
+        expect.objectContaining({
+          key: bob.principalId,
+          parkedAt: parked.parkedAt,
+          lastAlertAt: parked.lastAlertAt
+        })
+      ]);
+      expect(mirroredLines(infos)).toEqual([]);
+      // The next run reads the document: Bob is written whole and leaves
+      // both lists.
+      tick(60_000);
+      const whole = await mirror.run({ budgetMs: 60_000 });
+      expect(whole.failed).toEqual([]);
+      expect(db.profiles.get(profileId)?.website).toBe('https://example.com');
+      expect(db.state?.retry).toEqual(NOTHING_TO_RETRY);
+      expect(mirroredLines(infos)).toHaveLength(1);
+      expect(parkAlerts(errors)).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+      infos.mockRestore();
+    }
+  });
+
+  it('parks only, off the retry list, when the document read fails while the rows are still two', async () => {
+    const errors = errorLog();
+    try {
+      const { mirror, db, gateway, bob, profileId } =
+        await strayRowWorldWithDoc();
+      gateway.getProfileDoc.mockRejectedValue(new Error('timeout'));
+      const report = await mirror.run({ budgetMs: 60_000 });
+      expect(report.failed).toEqual([]);
+      expect(report.parked).toHaveLength(1);
+      expect(report.docProblems).toEqual([expect.stringContaining('timeout')]);
+      // The duplicate check throws before anything is written, so the
+      // failed read doesn't keep Bob on the retry list: he is parked only.
+      expect(db.profiles.get(profileId)?.handle).toBe('bob');
+      expect(db.state?.retry).toEqual({
+        ...NOTHING_TO_RETRY,
+        parked: [expect.objectContaining({ key: bob.principalId, profileId })]
+      });
+      expect(parkAlerts(errors)).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 
