@@ -63,6 +63,11 @@ GET /api/identities/:identity_key	831	0.6	155.3	129.1
 GET /health	253	0.2	385.3	97.5
 ```
 
+With `--sort requests`, one more note line gives the share of the three
+buckets, which rank among the endpoints by traffic, for example
+`# buckets, not endpoints: OPTIONS (preflight) 22.0%, (rate limited) 2.2%, (unmatched) 0.6% of 128627 requests`
+(prod, 30 minutes on 2026-12-08).
+
 `per_min` is requests divided by the window's minutes, not the peak. Use any
 CloudWatch statistic: `p50`, `p99.9`, `Average`, `Maximum`, `TM(10%:90%)`,
 or `PR(:500)` (the percentage of requests at or under 500 ms).
@@ -96,6 +101,8 @@ GET /api/waves/:id	51	181	95.8	117.2	21.5	22.4
 
 It drops routes below `--min-requests` in either window, notes routes that
 had requests in only one window, and warns when the windows differ in length.
+It stops with an error when a window has no requests at all, for example one
+before the environment's first request record (data.md, "Where it is").
 
 ## Records: Logs Insights queries
 

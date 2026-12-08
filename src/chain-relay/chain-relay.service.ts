@@ -758,6 +758,54 @@ function openResultOf(op: PendingOperation): OpenResult | null {
 }
 
 /**
+ * When a sent join the chain has settled stops counting against the limits
+ * on waiting changes: the height a read of the head must reach to show what
+ * it did, 0 when nothing landed, or null while it still counts.
+ * - Final in a block (SUBMITTED, its `tx` final), or failed in a block
+ *   (FAILED with the chain's `tx` stored): that block's height.
+ * - FAILED with no `tx` stored (it expired held nowhere, or the node
+ *   refused it before it landed), or PENDING again (the node surely didn't
+ *   take it) and maybe cancelled since: 0.
+ * - A stored `tx` without a height, or a result that can't be read: null.
+ */
+function settledFloor(op: PendingOperation): number | null {
+  if (op.status === 'PENDING' || op.status === 'CANCELLED') return 0;
+  let result: unknown;
+  try {
+    result = JSON.parse(op.result_json ?? 'null');
+  } catch {
+    return null;
+  }
+  if (!result || typeof result !== 'object') return null;
+  const tx = (result as { tx?: { status?: unknown; height?: unknown } }).tx;
+  if (op.status === 'FAILED') {
+    return tx === undefined ? 0 : blockHeightOf(tx);
+  }
+  return tx?.status === 'final' ? blockHeightOf(tx) : null;
+}
+
+/** A stored `tx`'s block height, or null when it has none. */
+function blockHeightOf(tx: { height?: unknown } | null): number | null {
+  const height = tx?.height;
+  return typeof height === 'number' &&
+    Number.isSafeInteger(height) &&
+    height > 0
+    ? height
+    : null;
+}
+
+/**
+ * Whether a read of the identity's control shows what a settled sent join
+ * did (settledFloor): always when nothing landed, else once the read's
+ * height reaches its block's. A read without a height shows no block.
+ */
+function readShows(control: ChainIdentityControl, floor: number): boolean {
+  if (floor === 0) return true;
+  const height = control.readHeight;
+  return typeof height === 'number' && height >= floor;
+}
+
+/**
  * Where the chain has a transaction: in a block or the pool (`tx`), held
  * nowhere as of the chain time of the read (`notHeldAt`, null when the
  * answer carried none), or null when it can't say in time.
@@ -1323,19 +1371,42 @@ export class ChainRelayService {
    * refusal (400, with its code; WAIT_FOR_SENT_JOINS when only joins this
    * relay just sent would pass the limit), or 503 CHAIN_UNAVAILABLE when
    * the chain can't be read.
+   *
+   * `rules` gives the signers' own rules (ownRulesOf), read at most once
+   * for a check: a second pass of the same check reuses the first's.
    */
   private async checkControl(
     held: HeldJoin,
-    sent: readonly SentJoin[] = []
+    sent: readonly SentJoin[] = [],
+    rules: () => Promise<OwnRules> = this.ownRulesOnce(held)
   ): Promise<string | null> {
-    const { join, cosigners } = held;
+    const control = await this.controlOf(held.join.principal);
+    return await this.checkOnControl(control, held, sent, rules);
+  }
+
+  /**
+   * The identity's control at the chain's head, for a check: bounded, and
+   * 503 CHAIN_UNAVAILABLE when it can't be read or no identity has that id.
+   */
+  private async controlOf(principal: string): Promise<ChainIdentityControl> {
     const control = await this.chainRead(
       'check the join',
-      this.gateway.getIdentityControl(join.principal)
+      this.gateway.getIdentityControl(principal)
     );
     if (!control) {
       throw unavailable('check the join', 'its identity was not found');
     }
+    return control;
+  }
+
+  /** checkControl's checks, on this read of the identity's control. */
+  private async checkOnControl(
+    control: ChainIdentityControl,
+    held: HeldJoin,
+    sent: readonly SentJoin[],
+    rules: () => Promise<OwnRules>
+  ): Promise<string | null> {
+    const { join, cosigners } = held;
     if (!control.controlRule) {
       if (cosigners.length) {
         refuse(
@@ -1365,7 +1436,7 @@ export class ChainRelayService {
         `${join.signer} is too new to start a change to your identity's wallets. Start it from a long-standing wallet.`
       );
     }
-    const ownRules = await this.ownRulesOf(join.signer, cosigners);
+    const ownRules = await rules();
     if (!ownRules.starter) {
       checkCosignersMayCount(cosigners, standing, ownRules);
     }
@@ -1378,6 +1449,18 @@ export class ChainRelayService {
     return ownRules.starter
       ? `${join.signer} has its own signing rules, so the 6529 Network counts its signature alone and holds this join for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`
       : `This join has ${signers} of the ${control.atOnceSigners} signatures from long-standing wallets it needs to apply at once, so the 6529 Network holds it for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`;
+  }
+
+  /**
+   * ownRulesOf for a held join's signers, read the first time it is asked
+   * and given again after that.
+   */
+  private ownRulesOnce(held: HeldJoin): () => Promise<OwnRules> {
+    let read: Promise<OwnRules> | null = null;
+    return () => {
+      if (!read) read = this.ownRulesOf(held.join.signer, held.cosigners);
+      return read;
+    };
   }
 
   /**
@@ -2031,47 +2114,63 @@ export class ChainRelayService {
    * checkControl with the joins this wallet sent for the identity that
    * aren't final yet. When only those it counted would keep the join
    * pending, each of them is asked of the chain first, as a read of it does
-   * (settle, bounded): one that failed in its block, or that is final, its
-   * change cancelled or applied, no longer counts. Then the check runs once
-   * more without them, on the head as it is after that, where a change one
-   * of them left waiting shows.
+   * (settle, bounded). Then the check runs once more, on the head as it is
+   * after that, where a change one of them left waiting shows. A sent join
+   * the chain settled no longer counts once that read can show what it did
+   * (settledFloor): at once when nothing landed, else once the read's
+   * height reaches its block's. A node behind, whose head doesn't show the
+   * block yet, keeps it counted. That second pass reads the control again
+   * and takes the signers' own rules as the first pass read them: they
+   * don't depend on the sent joins.
    */
   private async checkWithSent(op: PendingOperation, sent: SentJoin[]) {
+    const held = heldJoinOf(op);
+    const rules = this.ownRulesOnce(held);
     try {
-      await this.checkControl(heldJoinOf(op), sent);
+      await this.checkControl(held, sent, rules);
     } catch (error) {
       if (!(error instanceof WaitForSentJoins)) throw error;
-      const settled = await this.settledSent(error.counted);
-      if (!settled.size) throw error;
-      await this.checkControl(
-        heldJoinOf(op),
-        sent.filter((it) => !settled.has(it.txId))
-      );
+      const floors = await this.settledSent(error.counted);
+      if (!floors.size) throw error;
+      const control = await this.controlOf(held.join.principal);
+      const counted = sent.filter((it) => {
+        const floor = floors.get(it.txId);
+        return floor === undefined || !readShows(control, floor);
+      });
+      await this.checkOnControl(control, held, counted, rules);
     }
   }
 
   /**
    * Of these sent joins, the ones the chain has settled now, asked as a
-   * read of each does (settle): failed, or final. One that can't be asked
-   * still counts.
+   * read of each does (settle), each with the height a read of the head
+   * must reach to show what it did (settledFloor). One still open, one that
+   * can't be asked, and one whose stored result can't be read still count:
+   * the last until its expiry, when sentNotFinal no longer gives it.
    */
-  private async settledSent(sent: readonly SentJoin[]): Promise<Set<string>> {
-    const settled = await Promise.all(
-      sent.map(async (it) => {
+  private async settledSent(
+    sent: readonly SentJoin[]
+  ): Promise<Map<string, number>> {
+    const floors = await Promise.all(
+      sent.map(async (it): Promise<[string, number | null]> => {
         const open = openResultOf(it.op);
-        if (!open) return it.txId;
+        if (!open) return [it.txId, null];
         try {
           const now = await this.settle(it.op, open);
-          return openResultOf(now) ? null : it.txId;
+          return [it.txId, openResultOf(now) ? null : settledFloor(now)];
         } catch (error) {
           logger.warn(
             `[RELAY ${it.txId} SETTLE FAILED] ${(error as Error)?.message ?? error}`
           );
-          return null;
+          return [it.txId, null];
         }
       })
     );
-    return new Set(settled.filter((it): it is string => it !== null));
+    const settled = new Map<string, number>();
+    for (const [txId, floor] of floors) {
+      if (floor !== null) settled.set(txId, floor);
+    }
+    return settled;
   }
 
   /**
