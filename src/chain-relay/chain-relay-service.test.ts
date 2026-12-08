@@ -178,8 +178,11 @@ class FakeDb {
         op.expires_at > now
     ).length;
   }
-  /** As the query: sent, unexpired, the chain's answer not yet final. */
-  async sentNotFinal(
+  /**
+   * As the query: unexpired, and sent, whatever the chain made of it, or
+   * failed with the chain's tx stored.
+   */
+  async sentUnexpired(
     createdBy: string,
     principal: string,
     exceptTxId: string,
@@ -192,9 +195,10 @@ class FakeDb {
           op.created_by === createdBy &&
           op.principal === principal &&
           op.tx_id !== exceptTxId &&
-          op.status === 'SUBMITTED' &&
-          op.expires_at > now &&
-          JSON.parse(op.result_json ?? 'null')?.tx?.status !== 'final'
+          (op.status === 'SUBMITTED' ||
+            (op.status === 'FAILED' &&
+              JSON.parse(op.result_json ?? 'null')?.tx !== undefined)) &&
+          op.expires_at > now
       )
       .map((op) => ({ ...op, signers: op.signers.map((it) => ({ ...it })) }));
   }

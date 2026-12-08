@@ -221,12 +221,14 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * The joins this wallet created for the identity that were sent and that
-   * the chain hasn't made final yet, unexpired, other than `exceptTxId`:
-   * newest first, at most 50, each with its signers. Read from the
-   * primary, so a join just sent is seen at once.
+   * The joins this wallet created for the identity that were sent,
+   * unexpired, other than `exceptTxId`: each one SUBMITTED, whatever the
+   * chain made of it, and each one FAILED with the chain's `tx` stored (it
+   * failed in a block). A FAILED one without it never landed. Newest
+   * first, at most 50, each with its signers. Read from the primary, so a
+   * join just sent is seen at once.
    */
-  async sentNotFinal(
+  async sentUnexpired(
     createdBy: string,
     principal: string,
     exceptTxId: string,
@@ -235,9 +237,9 @@ export class ChainPendingOperationsDb extends LazyDbAccessCompatibleService {
     const rows = await this.db.execute<{ tx_id: string }>(
       `select tx_id from ${CHAIN_PENDING_OPERATIONS_TABLE}
        where created_by = :createdBy and principal = :principal
-         and tx_id <> :exceptTxId and status = 'SUBMITTED'
+         and tx_id <> :exceptTxId
+         and (status = 'SUBMITTED' or (status = 'FAILED' and json_extract(result_json, '$.tx') is not null))
          and expires_at > :now
-         and coalesce(json_unquote(json_extract(result_json, '$.tx.status')), '') <> 'final'
        order by created_at desc, tx_id
        limit 50`,
       { createdBy, principal, exceptTxId, now },

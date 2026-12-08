@@ -213,7 +213,7 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
     expect(await count(A, 6_000)).toBe(0);
   });
 
-  it("lists a wallet's sent joins to one identity whose result the chain has yet to make final, with their signers", async () => {
+  it("lists a wallet's unexpired sent joins to one identity, and those that failed in a block, with their signers", async () => {
     const sent = (txId: string, result: Record<string, unknown>) => ({
       ...join(txId),
       status: 'SUBMITTED' as const,
@@ -221,8 +221,9 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
     });
     const tx = (n: number) => '0x' + n.toString(16).padStart(64, '0');
     await sqlExecutor.executeNativeQueriesInTransaction(async (conn) => {
-      // Listed: its outcome unknown, or accepted and in the pool or a
-      // block that isn't final.
+      // Listed: sent, whatever the chain made of it (its outcome unknown,
+      // or accepted and in the pool, a block, or a final block), or failed
+      // in a block, the chain's tx stored.
       await db.insert(sent(tx(1), { outcome: 'unknown' }), conn);
       await db.insert(
         sent(tx(2), { outcome: 'accepted', tx: { status: 'in_block' } }),
@@ -232,16 +233,36 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
         { ...sent(tx(3), { outcome: 'accepted' }), created_at: 2_000 },
         conn
       );
-      // Not listed: final, failed, pending, the one asking, another
-      // wallet's, another identity's, or expired.
       await db.insert(
         sent(tx(4), { outcome: 'accepted', tx: { status: 'final' } }),
         conn
       );
       await db.insert(
+        {
+          ...sent(tx(11), {
+            outcome: 'refused',
+            code: 'CHANGE_LIMIT',
+            tx: { status: 'failed', height: 12 }
+          }),
+          status: 'FAILED'
+        },
+        conn
+      );
+      // Not listed: failed with no tx stored (refused before it landed, or
+      // expired held nowhere, or no result at all), pending, the one
+      // asking, another wallet's, another identity's, or expired.
+      await db.insert(
         { ...sent(tx(5), { outcome: 'refused' }), status: 'FAILED' },
         conn
       );
+      await db.insert(
+        {
+          ...sent(tx(12), { outcome: 'refused', code: 'expired' }),
+          status: 'FAILED'
+        },
+        conn
+      );
+      await db.insert({ ...join(tx(13)), status: 'FAILED' }, conn);
       await db.insert(join(tx(6)), conn);
       await db.insert(sent(tx(7), { outcome: 'unknown' }), conn);
       await db.insert(
@@ -259,10 +280,28 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
         { ...sent(tx(10), { outcome: 'unknown' }), expires_at: 2_500 },
         conn
       );
+      await db.insert(
+        {
+          ...sent(tx(14), {
+            outcome: 'refused',
+            code: 'CHANGE_LIMIT',
+            tx: { status: 'failed', height: 12 }
+          }),
+          status: 'FAILED',
+          expires_at: 2_500
+        },
+        conn
+      );
     });
-    const listed = await db.sentNotFinal(A, join().principal!, tx(7), 3_000);
+    const listed = await db.sentUnexpired(A, join().principal!, tx(7), 3_000);
     // Newest first.
-    expect(listed.map((it) => it.tx_id)).toEqual([tx(3), tx(1), tx(2)]);
+    expect(listed.map((it) => it.tx_id)).toEqual([
+      tx(3),
+      tx(1),
+      tx(2),
+      tx(4),
+      tx(11)
+    ]);
     expect(listed[0].signers).toEqual(join().signers);
   });
 
