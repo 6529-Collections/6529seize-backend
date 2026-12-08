@@ -56,16 +56,22 @@ type RouteGenerationConfig = {
   typeImportGroup?: string;
 };
 
+type SecurityRequirement = Record<string, string[]>;
+
+type RouterAuth = 'optional' | 'required' | 'none';
+
 type OpenApiOperation = {
   operationId?: string;
   parameters?: OpenApiParameter[];
   requestBody?: OpenApiRequestBody;
   responses?: Record<string, OpenApiResponse>;
+  security?: SecurityRequirement[];
   'x-6529-router'?: RouteGenerationConfig;
 };
 
 export type OpenApiDocument = {
   paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
+  security?: SecurityRequirement[];
 };
 
 export type GeneratedOpenApiRouteFile = {
@@ -108,6 +114,7 @@ type NormalizedRouteCacheConfig = {
 };
 
 const ROUTER_EXTENSION = 'x-6529-router';
+const BEARER_AUTH = 'bearerAuth';
 const SUPPORTED_METHODS: HttpMethod[] = [
   'get',
   'put',
@@ -155,6 +162,7 @@ function compareGeneratedOperations(
 function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
   const operations: GeneratedOperation[] = [];
   const seenRoutes = new Set<string>();
+  const authDisagreements: string[] = [];
 
   for (const [openApiPath, pathItem] of Object.entries(document.paths ?? {})) {
     for (const method of SUPPORTED_METHODS) {
@@ -163,21 +171,81 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
       if (!operation || !config?.enabled) {
         continue;
       }
-      operations.push(
-        toGeneratedOperation({
-          config,
-          method,
-          openApiPath,
-          operation,
-          seenRoutes
-        })
+      const generated = toGeneratedOperation({
+        config,
+        method,
+        openApiPath,
+        operation,
+        seenRoutes
+      });
+      const disagreement = describeAuthDisagreement(
+        generated,
+        operation.security ?? document.security ?? []
       );
+      if (disagreement) {
+        authDisagreements.push(disagreement);
+      }
+      operations.push(generated);
     }
+  }
+
+  if (authDisagreements.length) {
+    throw new Error(
+      [
+        `x-6529-router.auth and security disagree for ${authDisagreements.length} operation(s).`,
+        'The router enforces auth; security documents it. Make security match:',
+        '  required: [{ bearerAuth: [] }] (or the global security)',
+        '  optional: [{ bearerAuth: [] }, {}]',
+        '  none: no bearerAuth requirement, for example security: []',
+        ...authDisagreements.map((line) => `- ${line}`)
+      ].join('\n')
+    );
   }
 
   return operations.sort((a, b) =>
     `${a.expressPath}:${a.method}`.localeCompare(`${b.expressPath}:${b.method}`)
   );
+}
+
+/**
+ * The router auth that an operation's effective `security` documents, or
+ * null when it documents none of them. Only `bearerAuth`, the token the
+ * router checks, counts: other schemes (such as `cmsAgentGrant`) are checked
+ * by the handler, so an operation that names only those is `none` here.
+ */
+export function routerAuthOfSecurity(
+  security: SecurityRequirement[]
+): RouterAuth | null {
+  const withBearer = security.filter((requirement) =>
+    Object.prototype.hasOwnProperty.call(requirement, BEARER_AUTH)
+  ).length;
+  const anonymous = security.filter(
+    (requirement) => Object.keys(requirement).length === 0
+  ).length;
+  if (withBearer === 0) {
+    return 'none';
+  }
+  if (anonymous > 0) {
+    return withBearer + anonymous === security.length ? 'optional' : null;
+  }
+  return withBearer === security.length ? 'required' : null;
+}
+
+function describeAuthDisagreement(
+  operation: GeneratedOperation,
+  security: SecurityRequirement[]
+): string | null {
+  const documented = routerAuthOfSecurity(security);
+  if (documented === operation.auth) {
+    return null;
+  }
+  return `${operation.method.toUpperCase()} ${operation.expressPath} (${
+    operation.operationId
+  }): x-6529-router.auth is ${operation.auth}, security ${
+    documented === null
+      ? `${JSON.stringify(security)} is none of them`
+      : `says ${documented}`
+  }`;
 }
 
 function toGeneratedOperation({

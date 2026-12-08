@@ -198,7 +198,7 @@ const collaborationState = Router().get(
 );
 
 /**
- * GET /rememes_uploads, which app.ts serves inline: the same reader and the
+ * GET /rememes_uploads, which api-routes.ts serves inline: the same reader and the
  * same shaping.
  */
 const rememesUploads = Router().get('/rememes_uploads', async (_req, res) => {

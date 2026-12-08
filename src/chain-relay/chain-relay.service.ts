@@ -241,8 +241,9 @@ export type JoinOutcome =
   | { readonly state: 'applied' };
 
 /**
- * A join this relay sent for the same identity from the same wallet, whose
- * transaction isn't final yet: the head may not show it.
+ * A join this relay sent for the same identity from the same wallet,
+ * listed until the grace after its expiry: a read of the head may not show
+ * it yet.
  */
 export interface SentJoin {
   readonly txId: string;
@@ -798,11 +799,40 @@ function blockHeightOf(tx: { height?: unknown } | null): number | null {
  * Whether a read of the identity's control shows what a settled sent join
  * did (settledFloor): always when nothing landed, else once the read's
  * height reaches its block's. A read without a height shows no block.
+ * Also whether a read is no older than an earlier read at that height.
  */
 function readShows(control: ChainIdentityControl, floor: number): boolean {
   if (floor === 0) return true;
   const height = control.readHeight;
   return typeof height === 'number' && height >= floor;
+}
+
+/**
+ * The floors (settledFloor) of the sent joins already settled when listed,
+ * by txId. One still open, or whose stored result can't be read, has none.
+ */
+function listedFloors(sent: readonly SentJoin[]): Map<string, number> {
+  const floors = new Map<string, number>();
+  for (const it of sent) {
+    const floor = openResultOf(it.op) ? null : settledFloor(it.op);
+    if (floor !== null) floors.set(it.txId, floor);
+  }
+  return floors;
+}
+
+/**
+ * The sent joins a read of the head counts: each without a floor, and each
+ * whose floor the read doesn't show (readShows).
+ */
+function countedOn(
+  control: ChainIdentityControl,
+  sent: readonly SentJoin[],
+  floors: ReadonlyMap<string, number>
+): SentJoin[] {
+  return sent.filter((it) => {
+    const floor = floors.get(it.txId);
+    return floor === undefined || !readShows(control, floor);
+  });
 }
 
 /**
@@ -1343,9 +1373,9 @@ export class ChainRelayService {
    * The identity control rule's checks (rule version 11, chain-exec
    * control.rs `decide` and `propose`), on the identity's control as the
    * chain's head reads it, so the relay never sends a join the chain would
-   * refuse in a block, its fee taken. Run before a join is held and again
-   * just before it is sent, then with `sent`: the joins this relay sent for
-   * the identity from the same wallet that aren't final yet.
+   * refuse in a block, its fee taken. Run before a join is held, and again
+   * just before it is sent (checkWithSent), there with the joins this relay
+   * sent for the identity from the same wallet that the read doesn't show.
    *
    * - Each signer must be a wallet of the identity (step 9).
    * - The rule decides (no policy in force): entry 0 must be a senior
@@ -1371,17 +1401,15 @@ export class ChainRelayService {
    * refusal (400, with its code; WAIT_FOR_SENT_JOINS when only joins this
    * relay just sent would pass the limit), or 503 CHAIN_UNAVAILABLE when
    * the chain can't be read.
-   *
-   * `rules` gives the signers' own rules (ownRulesOf), read at most once
-   * for a check: a second pass of the same check reuses the first's.
    */
-  private async checkControl(
-    held: HeldJoin,
-    sent: readonly SentJoin[] = [],
-    rules: () => Promise<OwnRules> = this.ownRulesOnce(held)
-  ): Promise<string | null> {
+  private async checkControl(held: HeldJoin): Promise<string | null> {
     const control = await this.controlOf(held.join.principal);
-    return await this.checkOnControl(control, held, sent, rules);
+    return await this.checkOnControl(
+      control,
+      held,
+      [],
+      this.ownRulesOnce(held)
+    );
   }
 
   /**
@@ -1399,7 +1427,12 @@ export class ChainRelayService {
     return control;
   }
 
-  /** checkControl's checks, on this read of the identity's control. */
+  /**
+   * checkControl's checks, on this read of the identity's control, with
+   * `sent` counted as joins it doesn't show. `rules` gives the signers'
+   * own rules (ownRulesOf), read at most once for a check: a second pass of
+   * the same check reuses the first's.
+   */
   private async checkOnControl(
     control: ChainIdentityControl,
     held: HeldJoin,
@@ -2062,13 +2095,13 @@ export class ChainRelayService {
    * Just before sending, the identity control rule's checks again on the
    * chain as it is now (checkControl): a change waiting, a wallet removed,
    * a wallet's own signing rules or a policy set since the join was held.
-   * They count the joins this wallet sent for the identity that aren't
-   * final yet. Run on a read of the join without a lock, while it is still
-   * PENDING: a refusal fails it from PENDING (its code and words kept); a
-   * chain that can't be read, or sent joins the chain doesn't show yet,
-   * leave it PENDING with the reason, for a retry. Nothing is sent either
-   * way. Returns whether the join may be claimed and sent: false also when
-   * it isn't complete, which leaves it as it is.
+   * They count the joins this wallet sent for the identity that the read
+   * doesn't show yet. Run on a read of the join without a lock, while it
+   * is still PENDING: a refusal fails it from PENDING (its code and words
+   * kept); a chain that can't be read, or sent joins the chain doesn't show
+   * yet, leave it PENDING with the reason, for a retry. Nothing is sent
+   * either way. Returns whether the join may be claimed and sent: false
+   * also when it isn't complete, which leaves it as it is.
    */
   private async checkBeforeSending(
     txId: string,
@@ -2078,11 +2111,16 @@ export class ChainRelayService {
     check(op);
     if (!this.isComplete(op)) return false;
     try {
-      const sent = await this.db.sentNotFinal(
+      // Sent joins stay listed until the grace after their expiry: a join
+      // can land in a block up to its expiry, and a node behind that block
+      // may not show it yet. The grace is as long as settle's, but it runs
+      // on this server's clock, not the answering node's, so a node more
+      // than the grace behind the chain isn't covered.
+      const sent = await this.db.sentUnexpired(
         op.created_by,
         op.principal ?? '',
         txId,
-        this.now()
+        this.now() - SETTLE_GRACE_MS
       );
       await this.checkWithSent(
         op,
@@ -2111,42 +2149,55 @@ export class ChainRelayService {
   }
 
   /**
-   * checkControl with the joins this wallet sent for the identity that
-   * aren't final yet. When only those it counted would keep the join
-   * pending, each of them is asked of the chain first, as a read of it does
-   * (settle, bounded). Then the check runs once more, on the head as it is
-   * after that, where a change one of them left waiting shows. A sent join
-   * the chain settled no longer counts once that read can show what it did
-   * (settledFloor): at once when nothing landed, else once the read's
-   * height reaches its block's. A node behind, whose head doesn't show the
-   * block yet, keeps it counted. That second pass reads the control again
-   * and takes the signers' own rules as the first pass read them: they
-   * don't depend on the sent joins.
+   * checkControl with the joins this wallet sent for the identity, until
+   * the grace after their expiry, each counted while a read of the head
+   * may not show it. One still open, or whose stored result can't be read,
+   * counts. One the chain settled, before this check or during it, counts
+   * until the read can show what it did (settledFloor): at once when
+   * nothing landed, else once the read's height reaches its block's. A
+   * node behind, whose head doesn't show the block yet, keeps it counted.
+   * When only those it counted would keep the join pending, each of them
+   * still open is asked of the chain first, as a read of it does (settle,
+   * bounded). Then the check runs once more, on a second read of the head,
+   * where a change one of them left waiting shows, with every floor known
+   * by then. A second read older than the first, from a node further
+   * behind, could miss a change the first read showed: then the join stays
+   * pending. That second pass takes the signers' own rules as the first
+   * pass read them: they don't depend on the sent joins.
    */
   private async checkWithSent(op: PendingOperation, sent: SentJoin[]) {
     const held = heldJoinOf(op);
     const rules = this.ownRulesOnce(held);
+    const listed = listedFloors(sent);
+    const control = await this.controlOf(held.join.principal);
+    const counted = countedOn(control, sent, listed);
     try {
-      await this.checkControl(held, sent, rules);
+      await this.checkOnControl(control, held, counted, rules);
     } catch (error) {
       if (!(error instanceof WaitForSentJoins)) throw error;
       const floors = await this.settledSent(error.counted);
       if (!floors.size) throw error;
-      const control = await this.controlOf(held.join.principal);
-      const counted = sent.filter((it) => {
-        const floor = floors.get(it.txId);
-        return floor === undefined || !readShows(control, floor);
-      });
-      await this.checkOnControl(control, held, counted, rules);
+      const again = await this.controlOf(held.join.principal);
+      if (!readShows(again, control.readHeight ?? 0)) throw error;
+      const known = new Map([...Array.from(listed), ...Array.from(floors)]);
+      await this.checkOnControl(
+        again,
+        held,
+        countedOn(again, sent, known),
+        rules
+      );
     }
   }
 
   /**
-   * Of these sent joins, the ones the chain has settled now, asked as a
-   * read of each does (settle), each with the height a read of the head
-   * must reach to show what it did (settledFloor). One still open, one that
-   * can't be asked, and one whose stored result can't be read still count:
-   * the last until its expiry, when sentNotFinal no longer gives it.
+   * Of these sent joins, the ones the chain has settled, each with the
+   * height a read of the head must reach to show what it did
+   * (settledFloor). One already settled when listed gets its floor without
+   * asking the chain; one still open is asked of the chain, as a read of it
+   * does (settle). One still open after that, one that can't be asked, and
+   * one whose stored result can't be read still count: the last until the
+   * grace after its expiry (SETTLE_GRACE_MS), when sentUnexpired no longer
+   * gives it.
    */
   private async settledSent(
     sent: readonly SentJoin[]
@@ -2154,7 +2205,7 @@ export class ChainRelayService {
     const floors = await Promise.all(
       sent.map(async (it): Promise<[string, number | null]> => {
         const open = openResultOf(it.op);
-        if (!open) return [it.txId, null];
+        if (!open) return [it.txId, settledFloor(it.op)];
         try {
           const now = await this.settle(it.op, open);
           return [it.txId, openResultOf(now) ? null : settledFloor(now)];
