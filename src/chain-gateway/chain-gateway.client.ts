@@ -13,6 +13,7 @@ import {
   ChainHandleRules,
   ChainHead,
   ChainIdentity,
+  ChainIdentityControl,
   ChainImportedIdentity,
   ChainLevel,
   ChainLevelRanking,
@@ -32,7 +33,8 @@ import {
   ChainTdhQuery,
   ChainTx,
   ChainWalletDelegations,
-  ChainWalletHistory
+  ChainWalletHistory,
+  ChainWalletRules
 } from './chain-gateway.types';
 
 /**
@@ -709,6 +711,52 @@ function notHeld(
   );
   error.read = read;
   return error;
+}
+
+const CONTROL_STANDINGS = ['senior', 'probation', 'junior'];
+
+const isCount = (value: unknown) =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** A pending or lapsed control change the relay can read. */
+function isControlChange(value: unknown): boolean {
+  const it = value as Partial<ChainIdentityControl['pending'][number]> | null;
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.changeId === 'string' &&
+    typeof it.kind === 'string' &&
+    typeof it.proposer === 'string' &&
+    // A change of no one wallet (a first policy) may carry none.
+    (it.wallet === undefined ||
+      it.wallet === null ||
+      typeof it.wallet === 'string') &&
+    isCount(it.dueMs)
+  );
+}
+
+/**
+ * Whether a control answer holds what its readers use: its flags, each
+ * wallet with a known standing, its counts, and its lists of changes.
+ */
+function isIdentityControl(value: ChainIdentityControl): boolean {
+  return (
+    typeof value.controlRule === 'boolean' &&
+    typeof value.decides === 'boolean' &&
+    Array.isArray(value.wallets) &&
+    value.wallets.every(
+      (it) =>
+        !!it &&
+        typeof it.wallet === 'string' &&
+        CONTROL_STANDINGS.indexOf(it.standing) >= 0
+    ) &&
+    isCount(value.seniors) &&
+    (value.atOnceSigners === null || isCount(value.atOnceSigners)) &&
+    isCount(value.memberChangeDelayMs) &&
+    Array.isArray(value.pending) &&
+    value.pending.every(isControlChange) &&
+    Array.isArray(value.lapsed)
+  );
 }
 
 /** Whether an answer is the handle rules as the node gives them. */
@@ -1938,6 +1986,65 @@ export class ChainGatewayClient {
       opts,
       (it) => lower(it.principalId ?? '') === asked
     );
+  }
+
+  /**
+   * An identity's control under the identity control rule, read at the
+   * head (uncached): whether the rule decides for it, each wallet's
+   * standing, how many senior signatures apply a change at once, and its
+   * pending and lapsed changes. Null when no identity has that id. An
+   * answer whose lists or counts can't be read is bad_answer.
+   */
+  async getIdentityControl(
+    principalId: string
+  ): Promise<ChainIdentityControl | null> {
+    const asked = principalArg(principalId);
+    const path = `/v1/identities/${segment(asked)}/control`;
+    return this.askedAnswer<ChainIdentityControl>(
+      path,
+      { at: 'head' },
+      (it) => {
+        if (lower(it.principalId ?? '') !== asked) return false;
+        if (!isIdentityControl(it)) {
+          throw badAnswer(path, 'a control answer that cannot be read');
+        }
+        return true;
+      }
+    );
+  }
+
+  /**
+   * A wallet's own signing rules (rule version 9), read at the head
+   * (uncached), or null when it has none: the node's 404 `no_rules`.
+   */
+  async getWalletRules(wallet: string): Promise<ChainWalletRules | null> {
+    const asked = walletArg(wallet);
+    const path = `/v1/wallets/${segment(asked)}`;
+    const { status, json } = await this.send('GET', path, { at: 'head' });
+    const error = json?.error;
+    const code = typeof error === 'string' ? error : error?.code;
+    if (status === 404 && code === 'no_rules') {
+      const stamp = json?.read;
+      if (!isReadStamp(stamp)) {
+        throw badAnswer(path, 'a 404 without its read stamp', status);
+      }
+      await this.checkNetwork(path, status, stamp);
+      return null;
+    }
+    const { answer } = await this.toAnswer<ChainWalletRules>(
+      path,
+      status,
+      json
+    );
+    const data: unknown = answer?.data;
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      lower(String((data as { wallet?: unknown }).wallet ?? '')) !== asked
+    ) {
+      throw badAnswer(path, 'an answer of something other than was asked');
+    }
+    return data as ChainWalletRules;
   }
 
   /** The identity a 6529.io profile id (UUID) was imported to. */

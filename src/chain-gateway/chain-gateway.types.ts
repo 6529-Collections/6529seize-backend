@@ -247,6 +247,75 @@ export interface ChainMembershipWallet {
   readonly leftAt?: { readonly leftMs: number; readonly from: string } | null;
 }
 
+/**
+ * A wallet's standing under the identity control rule (rule version 11):
+ * `senior` counts toward a majority, starts and cancels a change;
+ * `probation` and `junior` wallets are too new to.
+ */
+export type ChainControlStanding = 'senior' | 'probation' | 'junior';
+
+/** One of an identity's pending control changes, as the node reads it. */
+export interface ChainControlChange {
+  /** POLICY_CANCEL kind 4's proposalId. */
+  readonly changeId: string;
+  readonly kind: 'join' | 'remove' | 'firstPolicy' | 'unknown';
+  /** The wallet that signed it in entry 0. */
+  readonly proposer: string;
+  /** The wallet it joins or removes; null or absent for a first policy. */
+  readonly wallet?: string | null;
+  readonly policyMembers?: number | null;
+  /** Unix ms: when it applies, if still valid then. */
+  readonly dueMs: number;
+}
+
+/** A control change that lapsed when it came due, kept until the next. */
+export interface ChainLapsedControlChange extends ChainControlChange {
+  readonly lapsedMs: number;
+  readonly reason: string;
+  readonly reasonCode: number;
+}
+
+/**
+ * An identity's control under the identity control rule
+ * (GET /v1/identities/{p}/control).
+ */
+export interface ChainIdentityControl {
+  readonly principalId: string;
+  /** Whether the chain runs the identity control rule. */
+  readonly controlRule: boolean;
+  /** Whether the rule decides for this identity: it has no policy in force. */
+  readonly decides: boolean;
+  readonly policyInForce: boolean;
+  readonly tdhDay: number;
+  /** Its bound wallets, each with its standing. */
+  readonly wallets: {
+    readonly wallet: string;
+    readonly standing: ChainControlStanding;
+  }[];
+  /** How many of its wallets are senior. */
+  readonly seniors: number;
+  /**
+   * How many senior wallets' signatures apply a change at once (more than
+   * half of `seniors`); null when it has no senior wallet.
+   */
+  readonly atOnceSigners: number | null;
+  /** How long a change signed by fewer waits. */
+  readonly memberChangeDelayMs: number;
+  /** Its pending changes, oldest first. */
+  readonly pending: ChainControlChange[];
+  readonly lapsed: ChainLapsedControlChange[];
+}
+
+/**
+ * A 6529 wallet's own signing rules (rule version 9, GET /v1/wallets/{W}):
+ * present only for a wallet that has set a policy of its own.
+ */
+export interface ChainWalletRules {
+  readonly wallet: string;
+  readonly policy: Record<string, unknown>;
+  readonly seq?: number;
+}
+
 /** Every binding change of a wallet the gateway's feed holds, ascending. */
 export interface ChainWalletHistory {
   readonly wallet: string;

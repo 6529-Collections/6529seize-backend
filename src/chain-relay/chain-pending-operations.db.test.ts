@@ -46,6 +46,29 @@ function join(txId = TX): PendingOperation {
 }
 
 /**
+ * The control of the join's identity, as the chain gives it at the head:
+ * these wallets, all long-standing, and no change waiting.
+ */
+function controlOf(...wallets: string[]) {
+  return {
+    principalId: JOIN_PRINCIPAL,
+    controlRule: true,
+    decides: true,
+    policyInForce: false,
+    tdhDay: 20_794,
+    wallets: wallets.map((wallet) => ({
+      wallet: wallet.toLowerCase(),
+      standing: 'senior'
+    })),
+    seniors: wallets.length,
+    atOnceSigners: Math.floor(wallets.length / 2) + 1,
+    memberChangeDelayMs: 604_800_000,
+    pending: [],
+    lapsed: []
+  };
+}
+
+/**
  * How often a barrier reads information_schema.innodb_trx. InnoDB refreshes
  * what that table shows only once it has gone unread for 0.1 s, so a read
  * every 10 ms would see the first answer for ever.
@@ -188,6 +211,59 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
     expect(await count(A, 2_000)).toBe(2);
     expect(await count(B, 2_000)).toBe(0);
     expect(await count(A, 6_000)).toBe(0);
+  });
+
+  it("lists a wallet's sent joins to one identity whose result the chain has yet to make final, with their signers", async () => {
+    const sent = (txId: string, result: Record<string, unknown>) => ({
+      ...join(txId),
+      status: 'SUBMITTED' as const,
+      result_json: JSON.stringify({ txId, ...result })
+    });
+    const tx = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+    await sqlExecutor.executeNativeQueriesInTransaction(async (conn) => {
+      // Listed: its outcome unknown, or accepted and in the pool or a
+      // block that isn't final.
+      await db.insert(sent(tx(1), { outcome: 'unknown' }), conn);
+      await db.insert(
+        sent(tx(2), { outcome: 'accepted', tx: { status: 'in_block' } }),
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(3), { outcome: 'accepted' }), created_at: 2_000 },
+        conn
+      );
+      // Not listed: final, failed, pending, the one asking, another
+      // wallet's, another identity's, or expired.
+      await db.insert(
+        sent(tx(4), { outcome: 'accepted', tx: { status: 'final' } }),
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(5), { outcome: 'refused' }), status: 'FAILED' },
+        conn
+      );
+      await db.insert(join(tx(6)), conn);
+      await db.insert(sent(tx(7), { outcome: 'unknown' }), conn);
+      await db.insert(
+        { ...sent(tx(8), { outcome: 'unknown' }), created_by: B },
+        conn
+      );
+      await db.insert(
+        {
+          ...sent(tx(9), { outcome: 'unknown' }),
+          principal: '0x' + 'ac'.repeat(32)
+        },
+        conn
+      );
+      await db.insert(
+        { ...sent(tx(10), { outcome: 'unknown' }), expires_at: 2_500 },
+        conn
+      );
+    });
+    const listed = await db.sentNotFinal(A, join().principal!, tx(7), 3_000);
+    // Newest first.
+    expect(listed.map((it) => it.tx_id)).toEqual([tx(3), tx(1), tx(2)]);
+    expect(listed[0].signers).toEqual(join().signers);
   });
 
   it("moves a status only while the result's checkedAt is the one given, as MySQL compares it", async () => {
@@ -354,7 +430,9 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
       getOps: jest.fn(async () => ({ maxValidityMs: 86_400_000 })),
       getIdentityByWallet: jest.fn(async () => ({
         principalId: JOIN_PRINCIPAL
-      }))
+      })),
+      getIdentityControl: jest.fn(async () => controlOf(anchor.address)),
+      getWalletRules: jest.fn(async () => null)
     };
     const relay = new ChainRelayService(gateway as never, db);
     // The identity's wallet posts it twice at once, the second time with
@@ -426,7 +504,9 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
         getOps: jest.fn(async () => ({ maxValidityMs: 86_400_000 })),
         getIdentityByWallet: jest.fn(async () => ({
           principalId: JOIN_PRINCIPAL
-        }))
+        })),
+        getIdentityControl: jest.fn(async () => controlOf(anchor.address)),
+        getWalletRules: jest.fn(async () => null)
       } as never,
       db
     );
@@ -514,7 +594,9 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
         getOps: jest.fn(async () => ({ maxValidityMs: 86_400_000 })),
         getIdentityByWallet: jest.fn(async () => ({
           principalId: JOIN_PRINCIPAL
-        }))
+        })),
+        getIdentityControl: jest.fn(async () => controlOf(anchor.address)),
+        getWalletRules: jest.fn(async () => null)
       } as never,
       db
     );
@@ -568,5 +650,170 @@ describeWithSeed('ChainPendingOperationsDb', [], () => {
     expect(answer).toBeInstanceOf(CustomApiCompliantException);
     expect((answer as CustomApiCompliantException).getStatusCode()).toBe(429);
     expect(await db.find(fifth.txId)).toBeNull();
+  });
+
+  it("stores each other wallet that also signs in a row of its own, read back in the chain's order", async () => {
+    const C = ['03', '04', '05'].map((it) => '0x' + it.repeat(20));
+    const SIG_C = '0x' + 'cc'.repeat(65);
+    await sqlExecutor.executeNativeQueriesInTransaction((conn) =>
+      db.insert(
+        {
+          ...join(),
+          // Written out of order: the rows come back in the chain's.
+          signers: [
+            {
+              role: 102,
+              key_type: 1,
+              signer: C[2],
+              sig: null,
+              signed_at: null
+            },
+            ...join().signers,
+            {
+              role: 100,
+              key_type: 1,
+              signer: C[0],
+              sig: null,
+              signed_at: null
+            },
+            { role: 101, key_type: 1, signer: C[1], sig: null, signed_at: null }
+          ]
+        },
+        conn
+      )
+    );
+    expect(
+      (await db.find(TX))?.signers.map((it) => [it.role, it.signer])
+    ).toEqual([
+      [0, A],
+      [4, B],
+      [100, C[0]],
+      [101, C[1]],
+      [102, C[2]]
+    ]);
+    // Each waits for its own signature; the second signs.
+    expect((await db.awaiting(C[1], 2_000)).map((it) => it.tx_id)).toEqual([
+      TX
+    ]);
+    await sqlExecutor.executeNativeQueriesInTransaction((conn) =>
+      db.setSignature(TX, 101, SIG_C, 2_500, conn)
+    );
+    expect(await db.awaiting(C[1], 2_000)).toEqual([]);
+    const listed = await db.awaiting(C[2], 2_000);
+    expect(listed.map((it) => it.tx_id)).toEqual([TX]);
+    expect(listed[0].signers.map((it) => [it.role, it.signer, it.sig])).toEqual(
+      [
+        [0, A, '0x' + 'aa'.repeat(65)],
+        [4, B, null],
+        [100, C[0], null],
+        [101, C[1], SIG_C],
+        [102, C[2], null]
+      ]
+    );
+    // Withdrawn: every signature dropped, when each was given kept.
+    await sqlExecutor.executeNativeQueriesInTransaction(async (conn) => {
+      await db.setStatus(
+        TX,
+        { from: 'PENDING', to: 'CANCELLED' },
+        {},
+        3_000,
+        conn
+      );
+      await db.clearSignatures(TX, conn);
+    });
+    expect(
+      (await db.find(TX))?.signers.map((it) => [it.role, it.sig, it.signed_at])
+    ).toEqual([
+      [0, null, 1_000],
+      [4, null, null],
+      [100, null, null],
+      [101, null, 2_500],
+      [102, null, null]
+    ]);
+  });
+
+  it("holds a join two other wallets also sign, and sends it once all have, in the chain's order", async () => {
+    const anchor = new Wallet('0x' + '11'.repeat(32));
+    const joiner = new Wallet('0x' + '22'.repeat(32));
+    const [first, second] = [
+      new Wallet('0x' + '44'.repeat(32)),
+      new Wallet('0x' + '55'.repeat(32))
+    ].sort((a, b) =>
+      a.address.toLowerCase() < b.address.toLowerCase() ? -1 : 1
+    );
+    const expiresAt = Date.now() + 3_600_000;
+    const held = joinFixture({
+      signer: anchor.address,
+      joiner: joiner.address,
+      expiresAt
+    });
+    const gateway = {
+      submit: jest.fn(async () => ({ txId: held.txId, accepted: true })),
+      getTx: jest.fn(),
+      getOps: jest.fn(async () => ({ maxValidityMs: 86_400_000 })),
+      getIdentityByWallet: jest.fn(async () => ({
+        principalId: JOIN_PRINCIPAL
+      })),
+      getIdentityControl: jest.fn(async () =>
+        controlOf(anchor.address, first.address, second.address)
+      ),
+      getWalletRules: jest.fn(async () => null)
+    };
+    const relay = new ChainRelayService(gateway as never, db);
+    const signed = (wallet: Wallet, role: number) => ({
+      role,
+      keyType: 1,
+      sig: held.sign(wallet)
+    });
+    const op = await relay.createPending(
+      {
+        txId: held.txId,
+        opType: 'IDENTITY_JOIN',
+        principal: JOIN_PRINCIPAL,
+        unsigned: '0x0102',
+        typedData: held.typedData,
+        expiresAt,
+        required: [
+          { role: 0, keyType: 1, signer: anchor.address },
+          { role: 4, keyType: 1, signer: joiner.address },
+          { role: 2, keyType: 1, signer: first.address },
+          { role: 2, keyType: 1, signer: second.address }
+        ],
+        signatures: [signed(anchor, 0)]
+      },
+      anchor.address
+    );
+    expect(op.status).toBe('PENDING');
+    const rows = await sqlExecutor.execute<{ role: number; signer: string }>(
+      `select role, signer from ${CHAIN_PENDING_OPERATION_SIGNERS_TABLE}
+       where tx_id = :txId order by role`,
+      { txId: held.txId }
+    );
+    expect(rows.map((it) => [Number(it.role), it.signer])).toEqual([
+      [0, anchor.address.toLowerCase()],
+      [4, joiner.address.toLowerCase()],
+      [100, first.address.toLowerCase()],
+      [101, second.address.toLowerCase()]
+    ]);
+    await relay.addSignature(held.txId, signed(second, 2), second.address);
+    await relay.addSignature(held.txId, signed(joiner, 4), joiner.address);
+    expect(gateway.submit).not.toHaveBeenCalled();
+    const sent = await relay.addSignature(
+      held.txId,
+      signed(first, 2),
+      first.address
+    );
+    expect(sent.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    expect(gateway.submit).toHaveBeenCalledWith({
+      unsigned: '0x0102',
+      signatures: [
+        signed(anchor, 0),
+        signed(joiner, 4),
+        signed(first, 2),
+        signed(second, 2)
+      ],
+      txId: held.txId
+    });
   });
 });
