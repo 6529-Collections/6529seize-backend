@@ -221,7 +221,8 @@ type Standing = 'senior' | 'probation' | 'junior';
 /**
  * An identity's control as GET /v1/identities/{p}/control gives it, under
  * the identity control rule with no policy in force: its wallets with
- * their standing (senior unless given), and its pending changes.
+ * their standing (senior unless given), and its pending changes, read at
+ * height 50 unless given.
  */
 function controlOf(
   wallets: (Wallet | [Wallet, Standing])[],
@@ -245,6 +246,7 @@ function controlOf(
     memberChangeDelayMs: 7 * 86_400_000,
     pending: [] as unknown[],
     lapsed: [] as unknown[],
+    readHeight: 50 as number | undefined,
     ...more
   };
 }
@@ -2469,6 +2471,123 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
       'changes that are waiting or just sent'
     );
     expect(gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * The anchor's identity as heldForASentJoin holds it (one change it
+   * started waits), as a read of the head at `readHeight` gives it.
+   */
+  const readAt = (readHeight: number | undefined) =>
+    controlOf([ANCHOR, CO_1, CO_2], {
+      pending: [pendingChange(ANCHOR, 1)],
+      readHeight
+    });
+
+  /**
+   * A retry of the held join once the sent join is `tx` in a block, with
+   * every read of the head at `readHeight`.
+   */
+  async function retriedWith(
+    tx: Record<string, unknown>,
+    readHeight: number | undefined
+  ) {
+    const it = await heldForASentJoin();
+    it.tick(10_000);
+    it.gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== it.first.txId) throw notHeld();
+      return { txId, ...tx };
+    });
+    it.gateway.getIdentityControl.mockResolvedValue(readAt(readHeight));
+    const retried = await it.service.retry(TX, ANCHOR.address);
+    return { ...it, retried };
+  }
+
+  it('keeps counting a sent join final in a block until a read of the head reaches that block', async () => {
+    const final = { status: 'final', height: 12, block: '0xb' };
+    const behind = await retriedWith(final, 11);
+    expect(behind.retried.status).toBe('PENDING');
+    expect(behind.retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(behind.gateway.submit).toHaveBeenCalledTimes(1);
+    // Recorded final all the same, as a read of it records it.
+    expect(resultOf(behind.db.ops.get(behind.first.txId)!).tx).toMatchObject(
+      final
+    );
+    const reached = await retriedWith(final, 12);
+    expect(reached.retried.status).toBe('SUBMITTED');
+    expect(reached.gateway.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps counting a sent join that failed in a block until a read of the head reaches that block', async () => {
+    const failed = {
+      status: 'failed',
+      height: 12,
+      result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+    };
+    const behind = await retriedWith(failed, 11);
+    expect(behind.retried.status).toBe('PENDING');
+    expect(behind.retried.last_error).toContain(
+      'changes that are waiting or just sent'
+    );
+    expect(behind.gateway.submit).toHaveBeenCalledTimes(1);
+    expect(behind.db.ops.get(behind.first.txId)!.status).toBe('FAILED');
+    const reached = await retriedWith(failed, 13);
+    expect(reached.retried.status).toBe('SUBMITTED');
+    expect(reached.gateway.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps counting a sent join final in a block when its block or the read of the head has no height', async () => {
+    const noBlockHeight = await retriedWith(
+      { status: 'final', block: '0xb' },
+      50
+    );
+    expect(noBlockHeight.retried.status).toBe('PENDING');
+    expect(noBlockHeight.gateway.submit).toHaveBeenCalledTimes(1);
+    const noReadHeight = await retriedWith(
+      { status: 'final', height: 12, block: '0xb' },
+      undefined
+    );
+    expect(noReadHeight.retried.status).toBe('PENDING');
+    expect(noReadHeight.gateway.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops counting at once a sent join that expired held nowhere, whatever the height of the read', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    tick(10_000);
+    // The chain, as of a time past its expiry and the grace after it, holds
+    // it nowhere: it never landed.
+    gateway.getTx.mockRejectedValue(notHeld(EXPIRES + 5 * 60_000 + 1));
+    gateway.getIdentityControl.mockResolvedValue(readAt(undefined));
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(db.ops.get(first.txId)!.status).toBe('FAILED');
+    expect(resultOf(db.ops.get(first.txId)!)).toEqual({
+      txId: first.txId,
+      outcome: 'refused',
+      code: 'expired'
+    });
+    expect(retried.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps counting a sent join whose stored result cannot be read, until its expiry ends it', async () => {
+    const { service, gateway, db, first, tick } = await heldForASentJoin();
+    // Its stored result says nothing of what became of it, and it expires
+    // 20 s after the start.
+    db.ops.set(first.txId, {
+      ...db.ops.get(first.txId)!,
+      result_json: JSON.stringify({ txId: first.txId }),
+      expires_at: START + 20_000
+    });
+    tick(10_000);
+    const kept = await service.retry(TX, ANCHOR.address);
+    expect(kept.status).toBe('PENDING');
+    expect(kept.last_error).toContain('changes that are waiting or just sent');
+    expect(gateway.submit).toHaveBeenCalledTimes(1);
+    tick(10_001);
+    const sent = await service.retry(TX, ANCHOR.address);
+    expect(sent.status).toBe('SUBMITTED');
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
   });
 
   it("checks again after asking about a sent join with one more read of the control, and the signers' own rules as first read", async () => {
