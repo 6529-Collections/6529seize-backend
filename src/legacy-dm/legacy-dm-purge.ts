@@ -172,7 +172,7 @@ export const LEGACY_DM_KEY_DELETE_BATCH = 200;
  * evaluation is left with no item: the `plan` before and after a run
  * reports countOrphanedModerationEvaluations, which must not grow.
  */
-async function deleteWhere(
+export async function deleteWhere(
   tx: LegacyDmSql,
   table: string,
   where: string,
@@ -218,7 +218,10 @@ export async function countOrphanedModerationEvaluations(
 }
 
 /** What a relay step's `?` binds for these DM waves (LegacyDmRelayStep). */
-function relayValues(step: LegacyDmRelayStep, waveIds: string[]): string[] {
+export function relayValues(
+  step: LegacyDmRelayStep,
+  waveIds: string[]
+): string[] {
   const values = waveIds.flatMap((id) => {
     const key = relayWaveKey(id);
     if (step.binds === 'keys') return key ? [key] : [];
@@ -461,7 +464,7 @@ async function assertStillDm(tx: LegacyDmSql, waveId: string): Promise<void> {
   }
 }
 
-async function captureMedia(
+export async function captureMedia(
   tx: LegacyDmSql,
   dropIds: readonly string[],
   onMedia: LegacyDmPurgeOptions['onMedia']
@@ -516,7 +519,7 @@ async function captureMedia(
   return attachments.map((a) => a.id);
 }
 
-function pushUploads(
+export function pushUploads(
   entries: LegacyDmMediaEntry[],
   uploads: {
     public_key: string | null;
@@ -544,7 +547,7 @@ function pushUploads(
   }
 }
 
-async function cancelNotifications(
+export async function cancelNotifications(
   tx: LegacyDmSql,
   where: string,
   params: readonly unknown[],
