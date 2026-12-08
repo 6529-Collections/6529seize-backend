@@ -53,7 +53,6 @@ import nftLinksRoutes from './nft-links/nft-links.routes';
 import { Request, Response, Router } from 'express';
 import * as Joi from 'joi';
 import { optionalQueryString } from '@/api/query-values';
-import { NFT } from '@/entities/INFT';
 import { TDHBlock } from '@/entities/ITDH';
 import { Upload } from '@/entities/IUpload';
 import {
@@ -74,8 +73,6 @@ import { ApiResponse } from './api-response';
 import { ApiArtistNameItem } from './generated/models/ApiArtistNameItem';
 import { ApiBlockItem } from './generated/models/ApiBlockItem';
 import { ApiBlocksPage } from './generated/models/ApiBlocksPage';
-import { ApiNft } from './generated/models/ApiNft';
-import { ApiNftsPage } from './generated/models/ApiNftsPage';
 import { ApiSeizeSettings } from './generated/models/ApiSeizeSettings';
 import { ApiTransactionPage } from './generated/models/ApiTransactionPage';
 import { ApiUploadItem } from './generated/models/ApiUploadItem';
@@ -209,58 +206,6 @@ export function registerApiRoutes(apiRouter: Router): void {
       await db.fetchArtistsNamesMemeLab().then((result) => {
         return res.json(result);
       });
-    }
-  );
-
-  apiRouter.get(
-    `/nfts`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiNftsPage>) {
-      const pageSize = getPageSize(req, NFTS_PAGE_SIZE);
-      const page = getPage(req);
-
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'desc';
-
-      const contracts = optionalQueryString(req.query, 'contract');
-      const nfts = optionalQueryString(req.query, 'id');
-      await db
-        .fetchNFTs(pageSize, page, contracts, nfts, sortDir)
-        .then((result) => {
-          return returnPaginatedResult(
-            transformPaginatedResponse(
-              (orig: NFT & { has_distribution: boolean }): ApiNft => {
-                const metadata = JSON.parse(orig.metadata!);
-                return {
-                  ...orig,
-                  name: orig.name!,
-                  token_type: orig.token_type as any,
-                  uri: orig.uri ?? null,
-                  thumbnail: orig.thumbnail!,
-                  image: orig.image ?? null,
-                  animation: orig.animation ?? null,
-                  metadata: {
-                    ...metadata,
-                    animation_details:
-                      typeof metadata.animation_details === 'string'
-                        ? JSON.parse(metadata.animation_details)
-                        : metadata.animation_details
-                  },
-                  scaled: orig.scaled!,
-                  compressed_animation: orig.compressed_animation ?? null,
-                  icon: orig.icon!,
-                  mint_date: orig.mint_date ?? null
-                };
-              },
-              result
-            ),
-            req,
-            res
-          );
-        });
     }
   );
 
