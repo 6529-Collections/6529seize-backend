@@ -1323,19 +1323,42 @@ export class ChainRelayService {
    * refusal (400, with its code; WAIT_FOR_SENT_JOINS when only joins this
    * relay just sent would pass the limit), or 503 CHAIN_UNAVAILABLE when
    * the chain can't be read.
+   *
+   * `rules` gives the signers' own rules (ownRulesOf), read at most once
+   * for a check: a second pass of the same check reuses the first's.
    */
   private async checkControl(
     held: HeldJoin,
-    sent: readonly SentJoin[] = []
+    sent: readonly SentJoin[] = [],
+    rules: () => Promise<OwnRules> = this.ownRulesOnce(held)
   ): Promise<string | null> {
-    const { join, cosigners } = held;
+    const control = await this.controlOf(held.join.principal);
+    return await this.checkOnControl(control, held, sent, rules);
+  }
+
+  /**
+   * The identity's control at the chain's head, for a check: bounded, and
+   * 503 CHAIN_UNAVAILABLE when it can't be read or no identity has that id.
+   */
+  private async controlOf(principal: string): Promise<ChainIdentityControl> {
     const control = await this.chainRead(
       'check the join',
-      this.gateway.getIdentityControl(join.principal)
+      this.gateway.getIdentityControl(principal)
     );
     if (!control) {
       throw unavailable('check the join', 'its identity was not found');
     }
+    return control;
+  }
+
+  /** checkControl's checks, on this read of the identity's control. */
+  private async checkOnControl(
+    control: ChainIdentityControl,
+    held: HeldJoin,
+    sent: readonly SentJoin[],
+    rules: () => Promise<OwnRules>
+  ): Promise<string | null> {
+    const { join, cosigners } = held;
     if (!control.controlRule) {
       if (cosigners.length) {
         refuse(
@@ -1365,7 +1388,7 @@ export class ChainRelayService {
         `${join.signer} is too new to start a change to your identity's wallets. Start it from a long-standing wallet.`
       );
     }
-    const ownRules = await this.ownRulesOf(join.signer, cosigners);
+    const ownRules = await rules();
     if (!ownRules.starter) {
       checkCosignersMayCount(cosigners, standing, ownRules);
     }
@@ -1378,6 +1401,18 @@ export class ChainRelayService {
     return ownRules.starter
       ? `${join.signer} has its own signing rules, so the 6529 Network counts its signature alone and holds this join for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`
       : `This join has ${signers} of the ${control.atOnceSigners} signatures from long-standing wallets it needs to apply at once, so the 6529 Network holds it for ${delay} after it takes it. Any long-standing wallet of your identity can cancel it until then.`;
+  }
+
+  /**
+   * ownRulesOf for a held join's signers, read the first time it is asked
+   * and given again after that.
+   */
+  private ownRulesOnce(held: HeldJoin): () => Promise<OwnRules> {
+    let read: Promise<OwnRules> | null = null;
+    return () => {
+      if (!read) read = this.ownRulesOf(held.join.signer, held.cosigners);
+      return read;
+    };
   }
 
   /**
@@ -2034,18 +2069,23 @@ export class ChainRelayService {
    * (settle, bounded): one that failed in its block, or that is final, its
    * change cancelled or applied, no longer counts. Then the check runs once
    * more without them, on the head as it is after that, where a change one
-   * of them left waiting shows.
+   * of them left waiting shows. That second pass reads the control again
+   * and takes the signers' own rules as the first pass read them: they
+   * don't depend on the sent joins.
    */
   private async checkWithSent(op: PendingOperation, sent: SentJoin[]) {
+    const held = heldJoinOf(op);
+    const rules = this.ownRulesOnce(held);
     try {
-      await this.checkControl(heldJoinOf(op), sent);
+      await this.checkControl(held, sent, rules);
     } catch (error) {
       if (!(error instanceof WaitForSentJoins)) throw error;
       const settled = await this.settledSent(error.counted);
       if (!settled.size) throw error;
       await this.checkControl(
-        heldJoinOf(op),
-        sent.filter((it) => !settled.has(it.txId))
+        held,
+        sent.filter((it) => !settled.has(it.txId)),
+        rules
       );
     }
   }

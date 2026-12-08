@@ -2471,6 +2471,76 @@ describe('ChainRelayService co-signed joins under the identity control rule', ()
     expect(gateway.submit).toHaveBeenCalledTimes(1);
   });
 
+  it("checks again after asking about a sent join with one more read of the control, and the signers' own rules as first read", async () => {
+    const { service, gateway, db, tick } = setup();
+    gateway.submit.mockImplementation(async (request: unknown) => ({
+      txId: (request as { txId: string }).txId,
+      accepted: true
+    }));
+    // Four long-standing wallets: a join the anchor signs with one other
+    // wallet waits. One change the anchor started already waits.
+    gateway.getIdentityControl.mockResolvedValue(
+      controlOf([ANCHOR, CO_1, CO_2, CO_3], {
+        pending: [pendingChange(ANCHOR, 1)]
+      })
+    );
+    // Another join the anchor started, sent: in the pool, not yet in a block.
+    const joiner = new Wallet('0x' + '29'.repeat(32));
+    const first = join({
+      signer: ANCHOR.address,
+      joiner: joiner.address,
+      expiresAt: EXPIRES
+    });
+    const sent = await service.createPending(
+      {
+        ...joinInput([
+          { role: 0, keyType: 1, sig: first.sign(ANCHOR) },
+          { role: 4, keyType: 1, sig: first.sign(joiner) }
+        ]),
+        txId: first.txId,
+        typedData: first.typedData,
+        required: [
+          { role: 0, keyType: 1, signer: ANCHOR.address },
+          { role: 4, keyType: 1, signer: joiner.address }
+        ]
+      },
+      ANCHOR.address
+    );
+    expect(sent.status).toBe('SUBMITTED');
+    const held = await service.createPending(
+      cosigned(
+        [CO_1],
+        [signedBy(ANCHOR, 0), signedBy(CO_1, 2), signedBy(JOINER, 4)]
+      ),
+      ANCHOR.address
+    );
+    expect(held.status).toBe('PENDING');
+    expect(held.last_error).toContain('changes that are waiting or just sent');
+    // Since, the sent join failed in its block. The retry reads the control
+    // and the signers' own rules, asks about the sent join, and then reads
+    // only the control again.
+    gateway.getIdentityControl.mockClear();
+    gateway.getWalletRules.mockClear();
+    tick(10_000);
+    gateway.getTx.mockImplementation(async (txId: string) => {
+      if (txId !== first.txId) throw notHeld();
+      return {
+        txId,
+        status: 'failed',
+        height: 12,
+        result: { code: '0x2117', name: 'CHANGE_LIMIT' }
+      };
+    });
+    const retried = await service.retry(TX, ANCHOR.address);
+    expect(retried.status).toBe('SUBMITTED');
+    expect(db.ops.get(first.txId)!.status).toBe('FAILED');
+    expect(gateway.getIdentityControl).toHaveBeenCalledTimes(2);
+    expect(gateway.getWalletRules.mock.calls.map(([it]) => it)).toEqual([
+      addr(ANCHOR),
+      addr(CO_1)
+    ]);
+  });
+
   it('says nothing of a wait on a join that failed the check just before sending', async () => {
     const { service, gateway } = setup();
     // Held as a join that will wait; by the check before sending, its
