@@ -5374,6 +5374,99 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+    put:
+      tags:
+        - Competitions
+      summary: replace Competition Entry Content V3
+      description: >-
+        The entry's author replaces the content of an active entry within 15
+        minutes of submitting it, measured by the server clock from the entry's
+        submitted_at. The decision (wave and competition) cannot change. The
+        edit resets the entry's votes: they count as never cast, so voters'
+        credit is free again. Every edit is signed, even where new entries need
+        no signature: the ENTRY_CREATE envelope with competition_entry_id and
+        drop_id set to this entry and its drop, over the payload {drop,
+        drop_id}. Refused for entries of a wave that moved to the 6529 Network.
+        Error codes: COMPETITION_ENTRY_EDIT_WINDOW_CLOSED,
+        COMPETITION_ENTRY_EDIT_NOT_AUTHOR, COMPETITION_ENTRY_EDIT_NOT_ACTIVE,
+        COMPETITION_ENTRY_EDIT_WAVE_MOVED; shared in-window refusals carry
+        COMPETITION_PARTICIPATION_CLOSED, COMPETITION_NOT_ACCEPTING,
+        COMPETITION_DECISION_PENDING, COMPETITION_CONFIG_CHANGED and
+        MEME_COLLABORATION_ARTWORK_LOCKED; signature refusals carry
+        COMPETITION_SIGNATURE_REQUIRED, COMPETITION_SIGNATURE_EXPIRED,
+        COMPETITION_SIGNATURE_INVALID and COMPETITION_SIGNATURE_NONCE_USED.
+      operationId: updateCompetitionEntryContentV3
+      parameters:
+        - name: wave_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: competition_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      security:
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/competitions/competition-commands.handlers"
+          name: handleUpdateCompetitionEntryContentV3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiUpdateCompetitionEntryContentRequest"
+      responses:
+        "200":
+          description: Command result or identical idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntry"
+        "400":
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: Not the entry's author, or the edit window has closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
+        "404":
+          description: Resource missing or parent not visible.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: >-
+            Config, lifecycle, entry status, moved wave, signature nonce or
+            idempotency conflict.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompetitionEntryEditError"
   /v3/waves/{wave_id}/competitions/{competition_id}/configuration:
     get:
       tags:
@@ -34738,6 +34831,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiCompetitionEntryContext"
+    ApiCompetitionEntryEditError:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          description: >-
+            Why the edit was refused, for example
+            COMPETITION_ENTRY_EDIT_WINDOW_CLOSED. The codes are listed on
+            updateCompetitionEntryContentV3.
     ApiCompetitionEntryPage:
       type: object
       additionalProperties: false
@@ -52758,6 +52865,21 @@ components:
           enum:
             - automatic
             - manual
+    ApiUpdateCompetitionEntryContentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - idempotency_key
+        - config_version
+        - drop
+        - signature
+      properties:
+        idempotency_key: *ref_15
+        config_version: *ref_16
+        drop:
+          $ref: "#/components/schemas/ApiCreateDropRequest"
+        signature:
+          $ref: "#/components/schemas/ApiCompetitionSignature"
     ApiUpdateCompetitionRequest:
       type: object
       additionalProperties: false

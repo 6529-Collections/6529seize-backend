@@ -6,6 +6,7 @@ import {
   VotingCreditReleaseEntity,
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
+import { CompetitionEntryContentVersionEntity } from '@/entities/ICompetitionEntryContentVersion';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -136,6 +137,16 @@ const scheduledEvent = {
   source: 'aws.events',
   'detail-type': 'Scheduled Event'
 };
+
+// jest.clearAllMocks keeps queued once-values. Reset the database context
+// mock before every test in this file, so a rejection one test queued but
+// never consumed cannot reach the next test.
+beforeEach(() => {
+  jest
+    .mocked(doInDbContext)
+    .mockReset()
+    .mockImplementation(async (fn) => fn());
+});
 
 describe('dbMigrationsLoop explicit schema scope', () => {
   beforeEach(() => {
@@ -294,6 +305,10 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
+    },
+    {
+      scope: 'competition-entry-edit-window',
+      entities: [CompetitionEntryContentVersionEntity]
     }
   ])(
     'synchronizes only the $scope entities and skips all unrelated work',
@@ -515,6 +530,22 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       });
     });
 
+    it('passes an approved plan hash to the entry edit window sync', async () => {
+      await expect(
+        invoke({
+          schema_scope: 'competition-entry-edit-window',
+          approved_destructive_plan_sha256: approved
+        })
+      ).resolves.toEqual({ schema_scope: 'competition-entry-edit-window' });
+      expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+        logger: expect.anything(),
+        entities: [CompetitionEntryContentVersionEntity],
+        syncEntities: true,
+        skipRedis: true,
+        schemaSync: { acknowledgedDestructivePlanSha256: approved }
+      });
+    });
+
     it.each(['', 'C'.repeat(64), 'c'.repeat(63), null, 42, {}])(
       'rejects acknowledgement %j before opening a database context',
       async (value) => {
@@ -549,6 +580,25 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     }
   );
 
+  it('accepts the entry edit window scope only by its exact name', async () => {
+    await expect(
+      invoke({ schema_scope: 'competition-entry-edit-window' })
+    ).resolves.toEqual({ schema_scope: 'competition-entry-edit-window' });
+    expect(doInDbContext).toHaveBeenCalledTimes(1);
+    for (const scope of [
+      'Competition-Entry-Edit-Window',
+      ' competition-entry-edit-window',
+      'competition-entry-edit-window\n',
+      'competition-entry-edit',
+      'competition-entry-edit-window-full'
+    ]) {
+      await expect(invoke({ schema_scope: scope })).rejects.toThrow(
+        'Unsupported database schema scope'
+      );
+    }
+    expect(doInDbContext).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     'full',
     'maintenance',
@@ -562,6 +612,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-publication-lock',
     'market-depth-wallet-activity-indexes',
     'voting-credit-returns',
+    'competition-entry-edit-window',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -578,13 +629,15 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'wallet-transfer-analysis',
     'claims-media-upload',
     'market-depth-publication-lock',
-    'voting-credit-returns'
+    'voting-credit-returns',
+    'competition-entry-edit-window'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {
       const failure = new Error('Synthetic schema failure');
       jest.mocked(doInDbContext).mockRejectedValueOnce(failure);
       await expect(invoke({ schema_scope: scope })).rejects.toBe(failure);
+      expect(doInDbContext).toHaveBeenCalledTimes(1);
       expect(migrations.getInstance).not.toHaveBeenCalled();
     }
   );

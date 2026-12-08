@@ -28,4 +28,11 @@ export class CompetitionEntryContentVersionEntity {
   readonly actor_id!: string;
   @Column({ type: 'bigint' })
   readonly created_at!: number;
+  /**
+   * Set on a revision made by the author's edit inside the entry's edit
+   * window: how many votes the edit reset (0 when it had none). Null for
+   * the first revision and for other revisions.
+   */
+  @Column({ type: 'int', nullable: true, default: null })
+  readonly votes_reset!: number | null;
 }

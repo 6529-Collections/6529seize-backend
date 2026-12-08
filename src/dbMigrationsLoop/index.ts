@@ -11,6 +11,7 @@ import {
   VotingCreditReleaseEntity,
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
+import { CompetitionEntryContentVersionEntity } from '@/entities/ICompetitionEntryContentVersion';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import * as sentryContext from '../sentry.context';
 import { Logger } from '../logging';
@@ -127,6 +128,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'market-depth-publication-lock' &&
       scope !== MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
+      scope !== 'competition-entry-edit-window' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
       scope !== 'wave-score-input-index' &&
@@ -281,6 +283,17 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     await doInDbContext(() => Promise.resolve(), {
       logger,
       entities: [VotingCreditReleaseEntity, VotingCreditReleaseRecipientEntity],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+  if (scope === 'competition-entry-edit-window') {
+    // Synchronizes only the entry content version table (it adds votes_reset).
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [CompetitionEntryContentVersionEntity],
       syncEntities: true,
       skipRedis: true,
       ...schemaSync
