@@ -1,7 +1,13 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
-import { collect, logAlerts, probe, probeUrl } from './handlers.js';
+import {
+  collect,
+  logAlerts,
+  logEnvelopes,
+  probe,
+  probeUrl
+} from './handlers.js';
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
 import { EVENT_TYPE } from './contract.js';
 import { ddb, sqs } from './aws.js';
@@ -105,6 +111,58 @@ test('canonical log envelopes take precedence over unknown message fields and re
     assert.equal(Object.hasOwn(alert, 'evidence'), false);
     assert.equal(JSON.stringify(alert).includes(sentinel), false);
   }
+});
+test('API request records never become alerts, even when their path names an error envelope', () => {
+  // The error subscription filter matches any line containing the envelope
+  // type, so a request record whose path contains it reaches the relay.
+  const request = {
+    _aws: {
+      Timestamp: 1789171200000,
+      CloudWatchMetrics: [
+        {
+          Namespace: '6529/Api',
+          Dimensions: [['Environment', 'Route']],
+          Metrics: [
+            { Name: 'Latency', Unit: 'Milliseconds', StorageResolution: 1 }
+          ]
+        }
+      ]
+    },
+    _type: '6529.api.request.v1',
+    Environment: 'prod',
+    Route: '(unmatched)',
+    Latency: 87,
+    Method: 'GET',
+    Path: `/api/6529.ops.error.v1?envelope=${JSON.stringify(event)}`,
+    Status: 404,
+    StatusClass: '4xx',
+    Authenticated: 'false',
+    Level: 'info',
+    SqlOps: 0,
+    SqlAcquireMs: 0,
+    SqlAcquireMaxMs: 0,
+    SqlMs: 0,
+    RequestId: 'request-1'
+  };
+  const line = JSON.stringify(request);
+  const encoded = encode([
+    line,
+    `${line}\n`,
+    JSON.stringify({
+      timestamp: event.occurredAt,
+      level: 'INFO',
+      message: line
+    }),
+    JSON.stringify({
+      timestamp: event.occurredAt,
+      level: 'INFO',
+      message: request
+    }),
+    `2026-09-12T00:00:00Z\trequest-1\tINFO\t${line}`
+  ]);
+  assert.ok(line.includes('6529.ops.error.v1'));
+  assert.deepEqual(logEnvelopes(encoded, '123456789012', [group], 'prod'), []);
+  assert.deepEqual(logAlerts(encoded, '123456789012', [group], 'prod'), []);
 });
 
 test('operator check-in URLs reject non-HTTPS, IPs, local hosts and credentials without echoing secrets', () => {

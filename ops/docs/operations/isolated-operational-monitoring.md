@@ -180,6 +180,13 @@ to `main`.
    `SOURCE_CLOUDFORMATION_ROLE_ARN` passed only to `cloudformation deploy`.
    `source-bootstrap.json` provisions artifact storage, not that caller's IAM
    permissions; its account owner manages the separate deployment identity.
+   The source stack also owns the NFT refresh and API endpoint dashboards, the
+   API endpoint saved Logs Insights queries and the alarms listed in
+   `api-endpoint-alarms.json`, so the deploying identity (or the optional
+   CloudFormation role) needs `cloudwatch:PutDashboard`/`GetDashboard`/
+   `DeleteDashboards` and
+   `logs:PutQueryDefinition`/`DescribeQueryDefinitions`/`DeleteQueryDefinition`
+   besides its alarm permissions.
    The region is
    derived from the catalog. Cross-region forwarding uses the monitoring bus
    ARN's region, so a production source in `us-east-1` can target `eu-west-1`.

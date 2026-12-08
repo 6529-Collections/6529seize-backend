@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "Opt-in latency alarms for API route labels. Each entry creates seize-monitoring-{environment}-api-{name} in the listed environments' source stacks. See README.md, \"Add an API endpoint alarm\".",
+  "alarms": []
+}
