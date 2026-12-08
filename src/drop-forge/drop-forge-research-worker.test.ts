@@ -345,3 +345,94 @@ it('observes confirmed manual Research with its transaction link without signing
   await worker.tick();
   expect(record.state).toBe('COMPLETED');
 });
+
+function expiredManualResearch(total: number) {
+  const fixture = setup(total);
+  const { data, record, research, chain, advance, start } = fixture;
+  start();
+  advance(research.deadline - research.due + 3600);
+  research.manual_hashes = ['manual-research'];
+  research.credited_tokens = 127;
+  research.window_reported = true;
+  research.attempt_error = 'Safe execution window closed';
+  data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  data.manual_transactions = [
+    {
+      hash: 'manual-research',
+      action: 'RESEARCH_AIRDROP',
+      method: 'airdrop',
+      state: 'CONFIRMED',
+      block_number: 100,
+      block_hash: 'canonical'
+    }
+  ];
+  chain.receipt.mockResolvedValue({
+    status: 1,
+    blockNumber: 100,
+    blockHash: 'canonical',
+    confirmations: 12
+  });
+  return { ...fixture, record };
+}
+
+it('reconciles an expired manual Research receipt after the indexed block catches up', async () => {
+  const { worker, research, record, chain, signer } =
+    expiredManualResearch(305);
+  chain.completed.mockImplementationOnce(async () => {
+    const evidence = {
+      status: 'WAITING' as const,
+      block_number: 99,
+      checked_at: 1
+    };
+    research.supply_evidence = evidence;
+    throw new SupplyEvidenceError(
+      evidence,
+      'Waiting for finalized post-mint evidence'
+    );
+  });
+  await worker.tick();
+  expect(research.state).toBe('PENDING');
+  expect(record.data.events).toEqual([]);
+  expect(record.data.wallet_blocks).toHaveProperty('post-mint');
+
+  await worker.tick();
+  expect(research).toMatchObject({
+    state: 'CONFIRMED',
+    observed: true,
+    hash: 'manual-research',
+    credited_tokens: 127
+  });
+  expect(research.attempt_error).toBeUndefined();
+  expect(record.data.wallet_blocks).toEqual({});
+  expect(record.state).toBe('COMPLETED');
+  expect(signer.sign).not.toHaveBeenCalled();
+  expect(chain.broadcast).not.toHaveBeenCalled();
+});
+
+it('reports a real shortfall once when expired Research supply includes the manual delivery', async () => {
+  const { worker, research, record, chain, acknowledge, signer } =
+    expiredManualResearch(304);
+  chain.completed.mockImplementation(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    return null;
+  });
+  await worker.tick();
+  acknowledge();
+  await worker.tick();
+  expect(research.state).toBe('PENDING');
+  expect(research.research_review_block).toBe(100);
+  expect(record.data.events.filter((event) => event.error)).toEqual([
+    expect.objectContaining({
+      content: expect.stringContaining('target is still short by 1')
+    })
+  ]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});

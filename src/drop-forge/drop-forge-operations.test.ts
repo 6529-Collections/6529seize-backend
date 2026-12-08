@@ -334,3 +334,35 @@ it.each([
     ]);
   }
 );
+
+it('maps mined confirmation counts and stops advertising stale or completed retries', () => {
+  jest.spyOn(Date, 'now').mockReturnValue(2000);
+  const setup = record.data.actions[0];
+  setup.state = 'PENDING';
+  setup.retry_at = 2;
+  setup.attempt_error = 'Temporary issue';
+  record.data.manual_transactions = [
+    {
+      hash: 'manual',
+      state: 'PENDING',
+      mined: true,
+      confirmations: 8,
+      method: 'initializeClaim'
+    }
+  ];
+  expect(mapLaunch(record).actions[0]).toMatchObject({
+    retry_at: null,
+    manual_transaction: {
+      state: 'MINED',
+      confirmations: 8,
+      required_confirmations: 12
+    }
+  });
+  setup.retry_at = 3;
+  expect(mapLaunch(record).actions[0].retry_at).toBe(3);
+  setup.state = 'CONFIRMED';
+  expect(mapLaunch(record).actions[0]).toMatchObject({
+    retry_at: null,
+    attempt_error: null
+  });
+});

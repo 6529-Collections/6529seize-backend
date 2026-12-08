@@ -44,7 +44,12 @@ import {
   transactionAirdropRecipients
 } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
-import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
+import {
+  awaitsManualResearchSupply,
+  isResearchAirdrop,
+  manualResearchReceiptBlock,
+  researchAirdropAmount
+} from '@/drop-forge/drop-forge.research';
 import {
   artistPaymentLimit,
   readForgeSettings,
@@ -266,7 +271,12 @@ export class DropForgeWorker {
     record: LaunchRecord,
     ctx: RequestContext
   ): Promise<void> {
-    if (record.data.manual_transactions?.some((it) => it.state === 'PENDING')) {
+    if (
+      record.data.manual_transactions?.some((it) => it.state === 'PENDING') ||
+      record.data.actions.some((action) =>
+        awaitsManualResearchSupply(record.data, action)
+      )
+    ) {
       try {
         const ready = await reconcileManual(
           record,
@@ -281,6 +291,7 @@ export class DropForgeWorker {
           ).metadata
         );
         await this.observeVerifiedManualConfiguration(record, ready);
+        if (ready) await this.reconcileResearchAfterManual(record);
         await mirrorCompletion(record, ctx);
       } catch (error) {
         if (error instanceof LaunchRpcUnavailableError) throw error;
@@ -415,6 +426,7 @@ export class DropForgeWorker {
       ).metadata
     );
     await this.observeVerifiedManualConfiguration(record, ready);
+    if (ready) await this.reconcileResearchAfterManual(record);
     await mirrorCompletion(record, ctx);
     if (!ready) {
       await this.repository.save(record, ctx);
@@ -461,7 +473,12 @@ export class DropForgeWorker {
     now: number,
     settings: DropForgeSettingsEntity
   ): Promise<Work | null> {
-    if (recordDisabledAction(record, action, settings)) return null;
+    if (
+      action.research_review_block ||
+      awaitsManualResearchSupply(record.data, action) ||
+      recordDisabledAction(record, action, settings)
+    )
+      return null;
     delete action.disabled_reason;
     const waitingForWallet = waitingForWalletRetry(record, action, now);
     if (!waitingForWallet && (action.retry_at ?? 0) > now) return null;
@@ -577,6 +594,58 @@ export class DropForgeWorker {
     return this.chain.remainingEditions(record.data);
   }
 
+  private async reconcileResearchAfterManual(
+    record: LaunchRecord
+  ): Promise<void> {
+    const action = record.data.actions.find(isResearchAirdrop);
+    if (!action || !awaitsManualResearchSupply(record.data, action)) return;
+    const block = manualResearchReceiptBlock(record.data, action);
+    const now = await this.chain.now();
+    try {
+      if (await this.observe(record, action)) {
+        delete action.research_review_block;
+        return;
+      }
+    } catch (error) {
+      if (error instanceof LaunchRpcUnavailableError) throw error;
+      if (
+        error instanceof SupplyEvidenceError &&
+        (error.evidence.block_number ?? 0) < block
+      )
+        return;
+      if (!(error instanceof LaunchSafetyError)) throw error;
+      this.flagManualResearchReview(record, action, block, now, error.message);
+      return;
+    }
+    const total = action.supply_evidence?.rpc_total;
+    if (total === undefined || awaitsManualResearchSupply(record.data, action))
+      return;
+    delete action.research_review_block;
+    if (now < action.deadline - SUBMISSION_CUTOFF_SECONDS) return;
+    const missing = researchAirdropAmount(total, record.data.edition_size);
+    this.flagManualResearchReview(
+      record,
+      action,
+      block,
+      now,
+      `Research target is still short by ${missing} after the manual airdrop`
+    );
+  }
+
+  private flagManualResearchReview(
+    record: LaunchRecord,
+    action: LaunchAction,
+    block: number,
+    now: number,
+    message: string
+  ): void {
+    action.research_review_block = block;
+    action.window_reported = true;
+    reportActionFailure(record, action, now, message, undefined, undefined, {
+      walletRetry: null
+    });
+  }
+
   private async observeVerifiedManualConfiguration(
     record: LaunchRecord,
     ready: boolean
@@ -633,7 +702,8 @@ export class DropForgeWorker {
       }
       if (action.kind === 'METADATA')
         record.data.metadata = action.target_metadata!;
-      reportActionSkip(record, action);
+      if (!isResearchAirdrop(action) || !proof)
+        reportActionSkip(record, action);
       reportPhaseCompletion(record, action);
       return true;
     }

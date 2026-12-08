@@ -8,6 +8,21 @@ import {
   isLaunchActionSettled
 } from '@/drop-forge/drop-forge.types';
 
+export function clearSettledLaunchRetries(record: LaunchRecord): void {
+  const outstanding = new Set<string>();
+  for (const action of record.data.actions) {
+    if (isLaunchActionSettled(action)) {
+      delete action.retry_at;
+      delete action.attempt_error;
+    } else {
+      outstanding.add(launchGroup(action));
+    }
+  }
+  for (const group of Object.keys(record.data.wallet_blocks ?? {})) {
+    if (!outstanding.has(group)) delete record.data.wallet_blocks?.[group];
+  }
+}
+
 export function latestWalletRetry(
   record: LaunchRecord,
   action: LaunchAction,

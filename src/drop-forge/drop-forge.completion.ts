@@ -1,3 +1,4 @@
+import { clearSettledLaunchRetries } from '@/drop-forge/drop-forge.wallet-retry';
 import { LaunchRecord } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { mintingClaimActionsDb } from '@/api/minting-claims/minting-claim-actions.db';
@@ -77,6 +78,7 @@ export async function mirrorCompletion(
   record: LaunchRecord,
   ctx: RequestContext
 ): Promise<void> {
+  clearSettledLaunchRetries(record);
   record.data.completion_flags ??= [];
   await mirrorFlags(record, completedFlags(record), ctx);
 }

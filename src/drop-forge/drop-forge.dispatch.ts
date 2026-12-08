@@ -19,6 +19,7 @@ import {
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import { disabledActionReason } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
+import { awaitsManualResearchSupply } from '@/drop-forge/drop-forge.research';
 import { RECEIPT_POLL_SECONDS } from '@/drop-forge/drop-forge.plan';
 import { POST_MINT_PREVIEW_DELAY } from '@/drop-forge/drop-forge.preview';
 
@@ -150,6 +151,7 @@ export function launchNeedsContinuation(
     )
   )
     return false;
+  if (awaitingManualResearch(record)) return true;
   return (
     scheduled &&
     ['ARMED', 'RUNNING'].includes(record.state) &&
@@ -158,7 +160,8 @@ export function launchNeedsContinuation(
         (action) =>
           !isLaunchActionSettled(action) &&
           action.due <= now &&
-          (!action.window_reported || action.late_delivery)
+          (!action.window_reported || action.late_delivery) &&
+          !action.research_review_block
       ))
   );
 }
@@ -187,13 +190,16 @@ export async function continueLaunch(
     actions.some((action) => !isLaunchActionSettled(action)) ||
     record.data.actions.every(isLaunchActionSettled);
   if (
+    awaitingManualResearch(record) ||
     launchNeedsContinuation(
       enabled,
       now,
       scheduled && canContinue && actions.length > 0
     )
   ) {
-    const manualDelay = pendingReceiptDelay(record, now);
+    const manualDelay =
+      pendingReceiptDelay(record, now) ??
+      (awaitingManualResearch(record) ? 60 : undefined);
     const actionDelay = continuationDelay(actions, now);
     const delay =
       manualDelay !== undefined &&
@@ -206,6 +212,18 @@ export async function continueLaunch(
       delay
     );
   }
+}
+
+function awaitingManualResearch(record: LaunchRecord): boolean {
+  return (
+    !record.data.manual_lease &&
+    !record.data.manual_transactions?.some(
+      (proof) => proof.state === 'PENDING' && proof.verification_error
+    ) &&
+    record.data.actions.some((action) =>
+      awaitsManualResearchSupply(record.data, action)
+    )
+  );
 }
 
 function pendingReceiptDelay(

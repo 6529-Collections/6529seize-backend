@@ -154,6 +154,11 @@ per transaction, at most 20,000 phase-recipient entries per plan):
   block inclusion. Supply is captured before reservation and rechecked before
   signing. Confirmed manual Research receipts are reconciled separately from
   subscriber allocations, and their supply reduces any remaining top-up.
+  Receipt reconciliation continues after the automatic execution window closes.
+  The supply comparison must include the last verified manual Research
+  transaction. While indexing or finality catches up, the action reports
+  that it is waiting for finalized supply. If the updated comparison shows
+  a shortfall after the window closes, notify Ops for manual reconciliation.
   Completion mirrors `RESEARCH_AIRDROP` into Launch and posts wave activity with
   transaction links; failures use the existing `@dropforgeops` alert path.
   Optional Pay Artist is a separate action in the same post-mint group; an ordinary Research failure does not cancel its eligibility.

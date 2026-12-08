@@ -37,6 +37,7 @@ import {
 import {
   assertResearchTiming,
   isResearchAirdrop,
+  manualResearchReceiptBlock,
   researchAirdropAmount,
   verifyResearchSupply
 } from '@/drop-forge/drop-forge.research';
@@ -945,7 +946,11 @@ export class EthereumLaunchChain implements LaunchChain {
       throw new LaunchSafetyError(
         'Claim configuration changed before research reconciliation'
       );
-    const evidence = await this.verifiedSupply(data, action);
+    const evidence = await this.verifiedSupply(
+      data,
+      action,
+      manualResearchReceiptBlock(data, action)
+    );
     return researchAirdropAmount(evidence.rpc_total!, data.edition_size) === 0
       ? { total: evidence.rpc_total! }
       : null;

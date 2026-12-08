@@ -13,6 +13,35 @@ export const RESEARCH_DELAY_SECONDS = 60 * 60;
 export const isResearchAirdrop = (action: LaunchAction): boolean =>
   action.kind === 'AIRDROP' && action.id === 'research-airdrop';
 
+export function manualResearchReceiptBlock(
+  data: LaunchData,
+  action: LaunchAction
+): number {
+  let latest = 0;
+  for (const proof of data.manual_transactions ?? []) {
+    if (
+      proof.state === 'CONFIRMED' &&
+      proof.action === 'RESEARCH_AIRDROP' &&
+      action.manual_hashes?.includes(proof.hash)
+    )
+      latest = Math.max(latest, proof.block_number ?? 0);
+  }
+  return latest;
+}
+
+export function awaitsManualResearchSupply(
+  data: LaunchData,
+  action: LaunchAction
+): boolean {
+  if (!isResearchAirdrop(action) || action.state !== 'PENDING') return false;
+  const block = manualResearchReceiptBlock(data, action);
+  if (block === 0 || block <= (action.research_review_block ?? 0)) return false;
+  const evidence = action.supply_evidence;
+  return (
+    evidence?.status !== 'VERIFIED' || (evidence.block_number ?? 0) < block
+  );
+}
+
 export function researchAirdropAmount(total: number, edition: number): number {
   if (
     !Number.isSafeInteger(total) ||
