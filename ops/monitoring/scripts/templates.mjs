@@ -1,5 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import {
+  ALARM_CATALOG,
+  apiEndpointResources,
+  checkAlarmRoutes,
+  parseAlarmCatalog
+} from './api-endpoints.mjs';
+import { scanApiRoutes } from './api-routes.mjs';
 import { loopPolicies } from './loop-policies.mjs';
 
 const base = new URL('../', import.meta.url);
@@ -26,6 +33,12 @@ const retained = JSON.parse(
 const retainedFunctions = new Set(
   retained.services.flatMap((service) => service.verification_targets)
 );
+const apiAlarms = parseAlarmCatalog(
+  JSON.parse(await readFile(new URL(ALARM_CATALOG, base), 'utf8'))
+);
+// Only alarms need the route inventory; unresolved registrations alone never
+// fail generation.
+if (apiAlarms.length) checkAlarmRoutes(apiAlarms, scanApiRoutes());
 // Each environment has one regional source stack, in the API's region;
 // deploy-source.mjs refuses multi-region coverage. A catalog service deployed
 // to another region (dropVideoConversionInvokerLoop in prod, next to the
@@ -1008,6 +1021,23 @@ function addNftRefreshAlarms(resources) {
   };
 }
 
+// Dashboard, saved queries and catalogued latency alarms for API routes.
+function addApiEndpointMonitoring(resources, environment) {
+  const targets = catalog.services.find(
+    (service) => service.name === 'api'
+  )?.verification_targets;
+  if (targets?.length !== 1)
+    throw new Error('Expected exactly one API function in the deploy catalog');
+  Object.assign(
+    resources,
+    apiEndpointResources({
+      environment,
+      alarms: apiAlarms,
+      apiFunction: targets[0]
+    })
+  );
+}
+
 function platformAlarm(name, metric, environment) {
   const mediaResizerErrors =
     environment === 'prod' && name === 'mediaResizerLoop' && metric === 'Errors';
@@ -1278,6 +1308,7 @@ function sourceTemplate(environment) {
   }
   addWorkerQueueAlarms(r);
   addNftRefreshAlarms(r);
+  addApiEndpointMonitoring(r, environment);
   serializeLogSubscriptions(r);
   doc.Outputs = {
     LogRelayRoleArn: { Value: attr('LogRole') },
