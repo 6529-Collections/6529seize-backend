@@ -35,12 +35,12 @@ const BODY_PARSER_ERROR_MESSAGES = new Map<string, string>([
 ]);
 
 /**
- * A request body the parser rejected, as the parser's 4xx status with a fixed
- * message: the parser's message and its `body` property can hold request
- * bytes. A verify callback that threw did not reject the body and stays an
- * unexpected error.
+ * The 4xx status of err when a parser wrapped with markBodyParserErrors passed
+ * it on for a request body it rejected, else null. A verify callback that
+ * threw did not reject the body and stays an unexpected error. Error
+ * middlewares that rebuild errors for their own routes use it too.
  */
-function bodyParserClientError(err: unknown): ApiCompliantException | null {
+export function bodyParserClientStatus(err: unknown): number | null {
   if (typeof err !== 'object' || err === null || !bodyParserErrors.has(err)) {
     return null;
   }
@@ -53,6 +53,20 @@ function bodyParserClientError(err: unknown): ApiCompliantException | null {
   ) {
     return null;
   }
+  return status;
+}
+
+/**
+ * A request body the parser rejected, as the parser's 4xx status with a fixed
+ * message: the parser's message and its `body` property can hold request
+ * bytes.
+ */
+function bodyParserClientError(err: unknown): ApiCompliantException | null {
+  const status = bodyParserClientStatus(err);
+  if (status === null) {
+    return null;
+  }
+  const { type } = err as { type?: unknown };
   const message =
     typeof type === 'string' ? BODY_PARSER_ERROR_MESSAGES.get(type) : undefined;
   return new CustomApiCompliantException(

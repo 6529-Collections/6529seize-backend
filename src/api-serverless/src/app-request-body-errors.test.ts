@@ -179,18 +179,31 @@ describe('request bodies the API cannot parse', () => {
     }
   );
 
-  it("leaves a route's own answer to a parser error in place", async () => {
-    const { response, output } = await invoke(
-      '/api/market/orders',
-      `{'nonce': 1}`
-    );
-    expect(response.statusCode).toBe(400);
-    expect(JSON.parse(response.body)).toEqual({
-      error: 'Invalid trade JSON.',
-      code: 'INVALID_JSON'
-    });
-    expect(output).not.toContain(OPS_ERROR_EVENT);
-  });
+  it.each<[string, number, Record<string, string>]>([
+    ['malformed JSON', 400, {}],
+    // Answered 503 MARKET_UNAVAILABLE before the route kept the parser status.
+    [
+      'an unsupported charset',
+      415,
+      { 'content-type': 'application/json; charset=latin1' }
+    ]
+  ])(
+    "answers %s on /api/market/orders with the route's own code and %i",
+    async (_, status, headers) => {
+      const { response, output } = await invoke(
+        '/api/market/orders',
+        `{'nonce': 1}`,
+        headers
+      );
+      expect(response.statusCode).toBe(status);
+      expect(JSON.parse(response.body)).toEqual({
+        error: 'Invalid trade JSON.',
+        code: 'INVALID_JSON'
+      });
+      expect(output).not.toContain(OPS_ERROR_EVENT);
+      expect(output).not.toMatch(STACK_FRAME);
+    }
+  );
 
   it('still answers and reports a failing verify callback as a 500', async () => {
     const { response, output } = await invoke(VERIFY_BUG_PATH, '{}');

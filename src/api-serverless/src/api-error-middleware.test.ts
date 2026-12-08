@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import * as zlib from 'node:zlib';
 import express from 'express';
 import {
+  bodyParserClientStatus,
   customErrorMiddleware,
   markBodyParserErrors
 } from '@/api/api-error-middleware';
@@ -228,6 +229,39 @@ describe('customErrorMiddleware request bodies the parser rejected', () => {
       next
     );
     expect(next).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe('bodyParserClientStatus', () => {
+  it.each<[string, unknown, number | null]>([
+    [
+      'a rejected body',
+      passedOnByParser(parserError(415, 'charset.unsupported', '')),
+      415
+    ],
+    [
+      'a rejected body without a type',
+      passedOnByParser(parserError(400, undefined, '')),
+      400
+    ],
+    [
+      'a verify callback that threw',
+      passedOnByParser(parserError(403, 'entity.verify.failed', '')),
+      null
+    ],
+    [
+      'a parser server error',
+      passedOnByParser(parserError(500, 'stream.not.readable', '')),
+      null
+    ],
+    [
+      'a parser-shaped error from anywhere else',
+      parserError(415, 'charset.unsupported', ''),
+      null
+    ],
+    ['no error', undefined, null]
+  ])('gives %s the status %p', (_, error, status) => {
+    expect(bodyParserClientStatus(error)).toBe(status);
   });
 });
 
