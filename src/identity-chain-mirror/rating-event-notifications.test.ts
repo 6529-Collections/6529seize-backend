@@ -112,7 +112,14 @@ describe('notifyOfRatingEvents', () => {
       ],
       NOW
     );
-    await notifyOfRatingEvents(rows, notifier, connection);
+    const onItsOwn = jest.fn(async (step: () => Promise<void>) => {
+      await step();
+      return null;
+    });
+    expect(
+      await notifyOfRatingEvents(rows, notifier, connection, onItsOwn)
+    ).toEqual([]);
+    expect(onItsOwn).toHaveBeenCalledTimes(2);
     expect(notifier.notifyOfIdentityRep).toHaveBeenCalledWith(
       {
         rater_id: 'bob',
@@ -134,5 +141,36 @@ describe('notifyOfRatingEvents', () => {
       },
       connection
     );
+  });
+
+  it('goes on past a notification that fails, and returns it', async () => {
+    const error = new Error('no such target');
+    const notifier = {
+      notifyOfIdentityRep: jest
+        .fn(async () => undefined)
+        .mockRejectedValueOnce(error),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const onItsOwn = async (step: () => Promise<void>) => {
+      try {
+        await step();
+        return null;
+      } catch (it) {
+        return { error: it };
+      }
+    };
+    const [first, second] = notifiableRatingEvents(
+      [row(), row({ height: 102 })],
+      NOW
+    );
+    expect(
+      await notifyOfRatingEvents(
+        [first, second],
+        notifier,
+        { connection: 'tx' },
+        onItsOwn
+      )
+    ).toEqual([{ row: first, error }]);
+    expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(2);
   });
 });

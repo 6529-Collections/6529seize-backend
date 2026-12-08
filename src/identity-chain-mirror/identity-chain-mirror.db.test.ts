@@ -830,6 +830,82 @@ describeWithSeed(
       ]);
     });
 
+    it('finds the rating event rows already written, by their key', async () => {
+      const row = (height: number, category = 'Kind') => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: category,
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      await inTx((conn) =>
+        db.insertRatingEvents([row(1), row(2, 'Fast')], 10, conn)
+      );
+      const asked = [
+        row(1),
+        row(1, 'Fast'),
+        // Principals as the feed may give them: the table keeps them lower.
+        { ...row(2, 'Fast'), rater_principal: P.toUpperCase() },
+        { ...row(2, 'Fast'), matter: 'CIC' as const },
+        row(3)
+      ];
+      expect(
+        Array.from(
+          await inTx((conn) => db.ratingEventsAlreadyWritten(asked, conn))
+        ).sort((a, b) => a - b)
+      ).toEqual([0, 2]);
+      expect(
+        await inTx((conn) => db.ratingEventsAlreadyWritten([], conn))
+      ).toEqual(new Set());
+    });
+
+    it('undoes a step that fails to its savepoint, and the transaction goes on', async () => {
+      const row = (height: number) => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: 'Kind',
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      const error = new Error('step failed');
+      const results = await inTx(async (conn) => {
+        await db.insertRatingEvents([row(1)], 10, conn);
+        const failed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(2)], 10, conn);
+          throw error;
+        });
+        const passed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(3)], 10, conn);
+        });
+        return [failed, passed];
+      });
+      expect(results).toEqual([{ error }, null]);
+      const heights = (
+        await sqlExecutor.execute<any>(
+          `select height from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE} order by height`
+        )
+      ).map((it: any) => Number(it.height));
+      expect(heights).toEqual([1, 3]);
+    });
+
     it('fills profile ids by primary key, a bounded number of ids a call, going on from where it got to', async () => {
       const row = (height: number) => ({
         height,

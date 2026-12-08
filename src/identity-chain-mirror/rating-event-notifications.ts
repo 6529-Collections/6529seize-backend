@@ -45,30 +45,51 @@ export function notifiableRatingEvents(
 }
 
 /**
- * The REP and NIC notifications of the rows, in the caller's transaction:
- * the target is told who changed their rating, by how much, the rater's
- * rating now and the target's total after.
+ * Runs one notification on its own: null when it went through, its error
+ * when it failed and was undone (the caller's transaction going on).
+ */
+export type NotificationStep = (
+  step: () => Promise<void>
+) => Promise<{ error: unknown } | null>;
+
+/**
+ * The REP and NIC notifications of the rows, in the caller's transaction,
+ * each on its own: the target is told who changed their rating, by how
+ * much, the rater's rating now and the target's total after. Returns the
+ * rows whose notification failed, with the error.
  */
 export async function notifyOfRatingEvents(
   rows: readonly NotifiableRatingEvent[],
   notifier: RatingEventNotifier,
+  connection: ConnectionWrapper<any>,
+  onItsOwn: NotificationStep
+): Promise<{ row: NotifiableRatingEvent; error: unknown }[]> {
+  const failed: { row: NotifiableRatingEvent; error: unknown }[] = [];
+  for (const row of rows) {
+    const undone = await onItsOwn(() => notifyOf(row, notifier, connection));
+    if (undone) failed.push({ row, error: undone.error });
+  }
+  return failed;
+}
+
+async function notifyOf(
+  row: NotifiableRatingEvent,
+  notifier: RatingEventNotifier,
   connection: ConnectionWrapper<any>
 ): Promise<void> {
-  for (const row of rows) {
-    const change = {
-      rater_id: row.rater_profile_id,
-      rated_id: row.target_profile_id,
-      amount: row.new_rating - row.old_rating,
-      rater_rating: row.new_rating,
-      total: row.total_after
-    };
-    if (row.matter === 'REP') {
-      await notifier.notifyOfIdentityRep(
-        { ...change, category: row.matter_category },
-        connection
-      );
-    } else {
-      await notifier.notifyOfIdentityNic(change, connection);
-    }
+  const change = {
+    rater_id: row.rater_profile_id,
+    rated_id: row.target_profile_id,
+    amount: row.new_rating - row.old_rating,
+    rater_rating: row.new_rating,
+    total: row.total_after
+  };
+  if (row.matter === 'REP') {
+    await notifier.notifyOfIdentityRep(
+      { ...change, category: row.matter_category },
+      connection
+    );
+  } else {
+    await notifier.notifyOfIdentityNic(change, connection);
   }
 }

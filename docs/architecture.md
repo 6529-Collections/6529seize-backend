@@ -1288,11 +1288,16 @@ transaction. The REP and NIC notifications
 (`rating-event-notifications.ts`, through `UserNotifier` as a rating given on
 the site notified) are of the page's OPERATION rows with both ids mapped, of
 someone else, that change the value, and whose block is at most 6 hours old
-when the page is written: a page is written once, so a change notifies once,
-and the follower catching up after a long stop or reading the feed again from
-the import's start sends no news of the past. A row whose ids are set later by
-the fill notifies no one. A notification that fails fails the page, which
-waits for the next run. The
+when the page is written, and only those not in the table already (by its
+unique key, as the database compares it): a change notifies once, and the
+follower catching up after a long stop or reading the feed again from the
+import's start sends no news of the past. A row whose ids are set later by
+the fill notifies no one. Each notification runs in a savepoint: one that
+fails is undone, logged and reported in the run's rating event problems, and
+the page goes on; one that fails in passing (a lock wait, a lost connection)
+or a deadlock fails the page, which is written, and notifies, on the next run.
+Notifications are rows (with their push outbox rows) in the same transaction:
+nothing leaves before the commit. The
 follower keeps its own copy of every rating in
 `identity_chain_rating_ledger`, keyed by the record's key fields (rater,
 matter, target kind, target, category) with the value, the height it was set
