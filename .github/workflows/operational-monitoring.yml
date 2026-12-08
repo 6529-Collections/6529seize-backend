@@ -9,6 +9,11 @@ on:
       - 'src/operational-errors*'
       - 'src/logging.ts'
       - 'src/sentry.context.ts'
+      # Route labels for API endpoint alarms come from the API routers.
+      - 'src/api-serverless/src/**'
+      # The API endpoint monitoring skill's helper reads the route scan; its
+      # tests are in ops/monitoring/scripts/api-data-skill.test.mjs.
+      - 'ops/skills/api-endpoint-monitoring/**'
       - '.github/workflows/*operational-monitoring.yml'
   workflow_dispatch:
 permissions:

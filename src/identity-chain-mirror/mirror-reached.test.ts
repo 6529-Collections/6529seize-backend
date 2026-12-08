@@ -48,6 +48,24 @@ describe('identityRowsReached', () => {
     ).toBe(false);
   });
 
+  it('does not wait for parked identities', () => {
+    const parked = {
+      key: '0x04',
+      profileId: '00000000-0000-4000-8000-000000000004',
+      fingerprint: 'f',
+      parkedAt: 1,
+      lastAlertAt: 1
+    };
+    expect(
+      identityRowsReached(
+        state({
+          retry: { principals: [], targets: [], wallets: [], parked: [parked] }
+        }),
+        100
+      )
+    ).toBe(true);
+  });
+
   it('does not wait for rating targets to retry', () => {
     expect(
       identityRowsReached(

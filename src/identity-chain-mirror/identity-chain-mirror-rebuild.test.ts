@@ -236,6 +236,7 @@ function report(other: Partial<MirrorRunReport> = {}): MirrorRunReport {
     skippedTooManyWallets: [],
     skippedInactive: [],
     failed: [],
+    parked: [],
     retryLeft: 0,
     regroupedWallets: [],
     orphanedProfiles: [],
@@ -314,6 +315,25 @@ describe('caughtUp', () => {
     [
       'keys to try again',
       state({ retry: { principals: ['0x01'], targets: [], wallets: [] } })
+    ],
+    [
+      'a parked identity',
+      state({
+        retry: {
+          principals: [],
+          targets: [],
+          wallets: [],
+          parked: [
+            {
+              key: '0x01',
+              profileId: '00000000-0000-4000-8000-000000000001',
+              fingerprint: 'f',
+              parkedAt: 1,
+              lastAlertAt: 1
+            }
+          ]
+        }
+      })
     ],
     ['the level walk short of the end', state({ off_chain_after: '0x10' })]
   ])('does not hold with %s', (_name, given) => {
@@ -561,6 +581,19 @@ describe('mirrorToMark', () => {
       const { deps } = setUp([{ report: bad, state: state() }]);
       await expect(mirrorToMark(ctx(), deps)).rejects.toThrow();
     }
+  });
+
+  it('fails on the first run that parks an identity', async () => {
+    const { deps, run } = setUp([
+      {
+        report: report({ parked: ['0x11: profile p has 2 rows in profiles'] }),
+        state: state()
+      }
+    ]);
+    await expect(mirrorToMark(ctx(), deps)).rejects.toThrow(
+      /parked identities: 0x11: profile p has 2 rows/
+    );
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('fails when identities failed or it never catches up', async () => {

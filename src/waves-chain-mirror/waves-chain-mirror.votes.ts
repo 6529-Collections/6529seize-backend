@@ -78,6 +78,12 @@ export interface VoteWrites {
   };
 }
 
+/**
+ * A new vote waits with this reason while its block's time is unknown; the
+ * service retries its decision (waves-chain-mirror.vote-times.ts).
+ */
+export const VOTE_WITHOUT_TIME = 'vote_without_time';
+
 export const NO_VOTE_WRITES: VoteWrites = {
   votes: { upsert: [], remove: [] },
   runtime: { upsert: [] },
@@ -168,7 +174,7 @@ export function planVotes(input: Input): VoteWrites['votes'] {
     // keeps its row's stamp.
     const at = lookups.blockTime(vote.height) ?? stored?.updatedAt ?? null;
     if (at === null) {
-      counter.wait('vote_without_time');
+      counter.wait(VOTE_WITHOUT_TIME);
       continue;
     }
     upsert.push({

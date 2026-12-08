@@ -128,7 +128,9 @@ describe('planIdentity', () => {
         insert: false,
         external_id: U,
         handle: 'Alice',
-        website: 'https://example.org'
+        website: 'https://example.org',
+        // The update names the row it read.
+        current_normalised_handle: 'alice'
       })
     );
     expect(plan.pairs).toEqual([{ wallet1: A, wallet2: B }]);
@@ -226,11 +228,19 @@ describe('planIdentity', () => {
   it('takes a handle from the profile that held it', () => {
     const plan = planIdentity(
       chain({ handle: 'bob' }),
-      state({ handleHolder: { external_id: V, releaseHandle: `id-${C}` } })
+      state({
+        handleHolder: {
+          external_id: V,
+          normalised_handle: 'bob',
+          releaseHandle: `id-${C}`
+        }
+      })
     );
+    // Only the row that holds the handle is renamed.
     expect(plan.releaseHandle).toEqual({
       external_id: V,
-      handle: `id-${C}`
+      handle: `id-${C}`,
+      current_normalised_handle: 'bob'
     });
     expect(plan.profile.handle).toBe('bob');
   });
@@ -249,6 +259,7 @@ describe('planIdentity', () => {
     expect(plan.profile).toEqual(
       expect.objectContaining({
         insert: true,
+        current_normalised_handle: null,
         handle: `id-${C}`,
         normalised_handle: `id-${C}`,
         primary_wallet: C,
