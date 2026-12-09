@@ -312,18 +312,25 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
        ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT :rowLimit`;
     const scopes: [name: string, predicate: string, indexHint?: string][] = [];
     if (selection.tokenId) {
-      // Both token branches read the token index: one token's events, or the
-      // collection-level ones (`token_id IS NULL`), newest first, so each
-      // stops at its row limit. Left to choose, MySQL can take the
-      // collection's time index and read every recent event of the
-      // collection to find a few of the token's.
+      // The token index reads one token's events, or with `token_id IS NULL`
+      // the collection-level ones, newest first. Left to choose, MySQL can
+      // take the collection's time index instead and read every recent event
+      // of the collection to find a few of the token's.
       const tokenIndex = ` FORCE INDEX (\`${MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name}\`)`;
+      // One token's events are few, so this branch stays small whatever
+      // else filters it.
       scopes.push(['token_events', 'e.token_id=:tokenId', tokenIndex]);
+      // Collection-level events are many, and the token index has no wallet
+      // or action. It stops at the row limit only when almost every
+      // collection-level event matches, so with a wallet or action filter
+      // MySQL chooses.
+      const collectionIndex =
+        kinds || selection.walletRequested ? '' : tokenIndex;
       if (selection.slugs?.length)
         scopes.push([
           'collection_events',
           'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
-          tokenIndex
+          collectionIndex
         ]);
     } else if (splitByWalletRole) {
       scopes.push(

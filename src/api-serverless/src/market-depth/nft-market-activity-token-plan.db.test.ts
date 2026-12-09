@@ -1,22 +1,31 @@
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { GRADIENT_CONTRACT, MARKET_DEPTH_EVENTS_TABLE } from '@/constants';
+import { resolveEns } from '@/db-api';
 import {
   MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX,
   MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
   MarketDepthEventEntity
 } from '@/entities/IMarketDepth';
 import { env } from '@/env';
+import { GetNftMarketActivityQuery } from '@/api/generated/routes/operations';
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { applyMarketDepthCollectionActivityIndex } from '@/dbMigrationsLoop/market-depth-collection-activity-index';
 import { marketDepthApiDb } from './market-depth-api.db';
 import { NftMarketActivityService } from './nft-market-activity.service';
 
+jest.mock('@/db-api', () => ({
+  ...jest.requireActual('@/db-api'),
+  resolveEns: jest.fn()
+}));
+
 const gradient = GRADIENT_CONTRACT.toLowerCase();
 const slug = '6529-gradient';
+const wallet = '0x1111111111111111111111111111111111111111';
 const tokenIndex = MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name;
 const collectionIndex = MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.name;
+const tokenIndexHint = `FORCE INDEX (\`${tokenIndex}\`)`;
 
 interface RecordedQuery {
   sql: string;
@@ -37,6 +46,23 @@ function recordingExecutor(recorded: RecordedQuery[]): SqlExecutor {
       };
     }
   });
+}
+
+async function tokenActivity(
+  query: Omit<GetNftMarketActivityQuery, 'contract' | 'token_id'>
+) {
+  const recorded: RecordedQuery[] = [];
+  const page = await new NftMarketActivityService(
+    () => recordingExecutor(recorded),
+    () => new Date('2026-12-08T12:00:00.000Z')
+  ).getActivity({ contract: GRADIENT_CONTRACT, token_id: '96', ...query });
+  expect(recorded).toHaveLength(1);
+  const [{ sql, params }] = recorded;
+  const [{ EXPLAIN: plan }] = await sqlExecutor.execute<{ EXPLAIN: string }>(
+    `EXPLAIN FORMAT=TREE ${sql}`,
+    params
+  );
+  return { page, sql, plan };
 }
 
 describeWithSeed(
@@ -62,7 +88,7 @@ describeWithSeed(
     afterAll(async () => {
       await source.destroy();
     });
-    beforeEach(() => {
+    beforeEach(async () => {
       jest.spyOn(marketDepthApiDb, 'getToken').mockResolvedValue({
         contract: gradient,
         token_id: '96',
@@ -71,17 +97,14 @@ describeWithSeed(
       jest
         .spyOn(marketDepthApiDb, 'getActivityPartitions')
         .mockResolvedValue([{ source: 'opensea', collection_slug: slug }]);
-    });
-    afterEach(() => jest.restoreAllMocks());
-
-    it('reads both token branches through the token index', async () => {
+      jest.mocked(resolveEns).mockResolvedValue([wallet]);
       // One collection's events: most for other tokens, a collection-level
       // offer every few minutes and two events of the requested token. With
       // these statistics MySQL chose the collection index for the
       // collection-level branch.
       await source.query(
         `INSERT INTO \`${MARKET_DEPTH_EVENTS_TABLE}\`
-           (event_id, kind, source, contract, collection_slug, token_id, observed_at, raw)
+           (event_id, kind, source, contract, collection_slug, token_id, maker, observed_at, raw)
          WITH RECURSIVE digit (d) AS (SELECT 0 UNION ALL SELECT d + 1 FROM digit WHERE d < 63),
            seq (n) AS (SELECT high.d * 64 + low.d + 1 FROM digit high CROSS JOIN digit low)
          SELECT CONCAT('token-plan-', n),
@@ -92,20 +115,18 @@ describeWithSeed(
                 CASE WHEN n IN (4000, 4001) THEN '96'
                      WHEN n % 4 = 0 THEN NULL
                      ELSE CAST(n % 95 + 1 AS CHAR) END,
+                IF(n % 8 = 0, ?, NULL),
                 TIMESTAMP('2026-12-08 12:00:00') - INTERVAL n MINUTE,
                 '{}'
          FROM seq`,
-        [gradient, slug]
+        [gradient, slug, wallet]
       );
       await source.query(`ANALYZE TABLE \`${MARKET_DEPTH_EVENTS_TABLE}\``);
+    });
+    afterEach(() => jest.restoreAllMocks());
 
-      const recorded: RecordedQuery[] = [];
-      const page = await new NftMarketActivityService(
-        () => recordingExecutor(recorded),
-        () => new Date('2026-12-08T12:00:00.000Z')
-      ).getActivity({
-        contract: GRADIENT_CONTRACT,
-        token_id: '96',
+    it('reads both token branches through the token index', async () => {
+      const { page, sql, plan } = await tokenActivity({
         filter: 'all',
         page_size: 25
       });
@@ -115,14 +136,41 @@ describeWithSeed(
           (event) => event.token_id === null || event.token_id === '96'
         )
       ).toBe(true);
-      expect(recorded).toHaveLength(1);
-
-      const [{ sql, params }] = recorded;
-      const [{ EXPLAIN: plan }] = await sqlExecutor.execute<{
-        EXPLAIN: string;
-      }>(`EXPLAIN FORMAT=TREE ${sql}`, params);
-      expect(plan.split(`using ${tokenIndex} `)).toHaveLength(3);
+      expect(sql.split(tokenIndexHint)).toHaveLength(3);
+      expect(plan).toContain(`using ${tokenIndex} `);
       expect(plan).not.toContain(collectionIndex);
     });
+
+    it.each([
+      {
+        name: 'a wallet',
+        query: { filter: 'all', wallet, page_size: 25 },
+        matches: (event: { maker: string | null }) => event.maker === wallet
+      },
+      {
+        name: 'an action',
+        query: { filter: 'offers', page_size: 25 },
+        matches: (event: { action: string }) => event.action === 'offer'
+      }
+    ] as const)(
+      'leaves the collection-level branch to MySQL when filtered by $name',
+      async ({ query, matches }) => {
+        const { page, sql, plan } = await tokenActivity(query);
+        expect(page.data).toHaveLength(25);
+        expect(
+          page.data.every(
+            (event) =>
+              (event.token_id === null || event.token_id === '96') &&
+              matches(event as never)
+          )
+        ).toBe(true);
+        // Only the token's own branch names the index.
+        expect(sql.split(tokenIndexHint)).toHaveLength(2);
+        expect(sql).toMatch(
+          new RegExp(`token_events AS \\(\\s*SELECT[^)]*${tokenIndex}`)
+        );
+        expect(plan).toContain(`using ${tokenIndex} `);
+      }
+    );
   }
 );
