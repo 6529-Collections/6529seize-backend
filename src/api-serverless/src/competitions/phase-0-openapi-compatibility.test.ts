@@ -228,11 +228,14 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiProfileMin.properties.xtdh_rate.format', 'double'],
   // NFT rows carry has_distribution as 1 or 0 from a SQL CASE, never a boolean.
   ['schema ApiNft.properties.has_distribution.type', 'integer'],
-  // NFT media ids are numbers for The Memes, gradients and Meme Lab and text
-  // for ReMemes.
+  // NFT media ids are integers for The Memes, gradients and Meme Lab and
+  // strings for ReMemes, so the field stays untyped, as in ApiNftHistoryChange.
   [
     'schema ApiNftMedia.properties.id',
-    { oneOf: [{ type: 'integer', format: 'int64' }, { type: 'string' }] }
+    {
+      description:
+        'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
   ]
 ]);
 
