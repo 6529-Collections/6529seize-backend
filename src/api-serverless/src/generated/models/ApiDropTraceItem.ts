@@ -10,12 +10,11 @@
  * Do not edit the class manually.
  */
 
-import { ApiDropTraceItemIsDeleted } from '../models/ApiDropTraceItemIsDeleted';
 import { HttpFile } from '../http/http';
 
 export class ApiDropTraceItem {
     'drop_id': string;
-    'is_deleted': ApiDropTraceItemIsDeleted;
+    'is_deleted': boolean;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -31,7 +30,7 @@ export class ApiDropTraceItem {
         {
             "name": "is_deleted",
             "baseName": "is_deleted",
-            "type": "ApiDropTraceItemIsDeleted",
+            "type": "boolean",
             "format": ""
         }    ];
 
