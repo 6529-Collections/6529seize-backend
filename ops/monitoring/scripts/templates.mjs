@@ -139,7 +139,7 @@ function functionResource(
     Properties: {
       CodeUri: 'dist/',
       Handler: `handlers.${handler}`,
-      Runtime: 'nodejs22.x',
+      Runtime: 'nodejs24.x',
       Architectures: ['arm64'],
       MemorySize: 256,
       Timeout: 30,
@@ -1163,7 +1163,7 @@ function sourceTemplate(environment) {
     Properties: {
       CodeUri: 'dist/',
       Handler: 'handlers.logs',
-      Runtime: 'nodejs22.x',
+      Runtime: 'nodejs24.x',
       FunctionName: sub('seize-monitoring-${Environment}-logs'),
       Role: attr('LogRole'),
       Architectures: ['arm64'],

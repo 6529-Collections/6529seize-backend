@@ -86,7 +86,7 @@ drop PLAN.json RECOVERY.json ENVIRONMENT:DATABASE:PLAN_SHA256:drop
 ```
 
 Where direct private access is unavailable, bundle `lambda.ts` with the existing
-root esbuild binary (`--bundle --platform=node --target=node22`) into an IAM-only,
+root esbuild binary (`--bundle --platform=node --target=node24`) into an IAM-only,
 task-owned temporary Lambda. Use the existing API VPC configuration/execution
 role, no trigger, no public URL and explicit `RETIRE_ENVIRONMENT` /
 `RETIRE_OPERATION`. `plan` uses `DB_USER_READ` against the writer endpoint;
