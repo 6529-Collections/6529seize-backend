@@ -33,6 +33,11 @@ jest.mock('./market-depth-wallet-activity-indexes', () => ({
   ...jest.requireActual('./market-depth-wallet-activity-indexes'),
   applyMarketDepthWalletActivityIndexes: jest.fn().mockResolvedValue(2)
 }));
+import { applyMarketDepthCollectionActivityIndex } from './market-depth-collection-activity-index';
+jest.mock('./market-depth-collection-activity-index', () => ({
+  ...jest.requireActual('./market-depth-collection-activity-index'),
+  applyMarketDepthCollectionActivityIndex: jest.fn().mockResolvedValue(1)
+}));
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -234,6 +239,27 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       skipRedis: true
     });
     expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('applies only the collection activity index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'market-depth-collection-activity-index' })
+    ).resolves.toEqual({
+      schema_scope: 'market-depth-collection-activity-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [MarketDepthEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -386,6 +412,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(getDataSource().synchronize).toHaveBeenCalledTimes(1);
       expect(applyWaveScoreInputIndexSchema).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
+      expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -561,6 +588,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'nft-link-page-retry',
     'market-depth-publication-lock',
     'market-depth-wallet-activity-indexes',
+    'market-depth-collection-activity-index',
     'voting-credit-returns',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',

@@ -1512,6 +1512,7 @@ describe('ApiDropV2Service', () => {
     );
     expect(deps.reactionsDb.getReactionProfilesByDropId).toHaveBeenCalledWith(
       'drop-1',
+      'viewer-1',
       {
         authenticationContext,
         connection

@@ -71,37 +71,51 @@ fields @timestamp, @message
 | ----------------------------------------- | --------------------- | ------- |
 | `OPENAPI_REQUEST_VALIDATION`              | `off`, `log`          | `off`   |
 | `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` | `0` to `1` (6 digits) | `0`     |
+| `OPENAPI_DRIFT_SENTRY`                    | `off`, `on`           | `off`   |
 
 `OPENAPI_REQUEST_VALIDATION=off` (or missing) is the master switch: nothing is
 validated and the request path is exactly as before. In `log` mode each
 operation's first `200` response per container is validated, then a sampled
 share of the rest.
 
+`OPENAPI_DRIFT_SENTRY` decides whether drift also goes to Sentry. Anything but
+`on` (including a missing key) sends nothing, even with `SENTRY_DSN` set; logs
+and EMF lines are the same either way. It is read on every report, so changing
+it on the function takes effect at once.
+
 The deploy workflow sets these from the repository variables
-`OPENAPI_REQUEST_VALIDATION_{PROD,STAGING}` and
-`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_{PROD,STAGING}`. An empty or unset
+`OPENAPI_REQUEST_VALIDATION_{PROD,STAGING}`,
+`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_{PROD,STAGING}` and
+`OPENAPI_DRIFT_SENTRY_{PROD,STAGING}`. An empty or unset
 variable keeps the live Lambda value (or the default for a missing key). An
 invalid value fails the deploy before anything is uploaded.
 
 ## Outcomes
 
-| Outcome                            | Meaning                                          | Reported as      |
-| ---------------------------------- | ------------------------------------------------ | ---------------- |
-| `request_invalid_accepted`         | spec rejects, API answered < 400                 | EMF, log, Sentry |
-| `request_invalid_server_error`     | spec rejects, API answered 5xx                   | EMF, log, Sentry |
-| `request_valid_rejected`           | spec accepts, Joi rejected with 400              | EMF, log, Sentry |
-| `response_mismatch`                | 200 body does not match the spec                 | EMF, log, Sentry |
-| `request_invalid_rejected`         | junk the API also rejected                       | log              |
-| `request_valid_rejected_permanent` | Joi `custom`/`xor`-style rules OpenAPI can't say | log              |
-| `request_valid_rejected_business`  | 400 without a Joi rejection (business rule)      | log              |
-| `skipped_size`                     | response over the size cap                       | EMF, log         |
+| Outcome                            | Meaning                                          | Reported as        |
+| ---------------------------------- | ------------------------------------------------ | ------------------ |
+| `request_invalid_accepted`         | spec rejects, API answered < 400                 | EMF, log, Sentry\* |
+| `request_invalid_server_error`     | spec rejects, API answered 5xx                   | EMF, log, Sentry\* |
+| `request_valid_rejected`           | spec accepts, Joi rejected with 400              | EMF, log, Sentry\* |
+| `response_mismatch`                | 200 body does not match the spec                 | EMF, log, Sentry\* |
+| `request_invalid_rejected`         | junk the API also rejected                       | log                |
+| `request_valid_rejected_permanent` | Joi `custom`/`xor`-style rules OpenAPI can't say | log                |
+| `request_valid_rejected_business`  | 400 without a Joi rejection (business rule)      | log                |
+| `skipped_size`                     | response over the size cap                       | EMF, log           |
 
 EMF lines use namespace `6529/Api`, metric `OpenApiContractDrift`, dimensions
 `Direction` and `Outcome`; the operation, route and path are extra fields for
-Logs Insights. Logs and Sentry issues are deduplicated per container for 10
-minutes per operation, outcome, keyword and path; EMF counts every occurrence.
-Sentry issues are warnings fingerprinted by operation, direction, outcome,
-keyword and path, named by the route template, with request data removed.
+Logs Insights. The detailed `openapi_contract_mismatch` log line is written
+once per container per 10 minutes per operation, outcome, keyword and path;
+EMF counts every occurrence.
+
+\*Only with `OPENAPI_DRIFT_SENTRY=on`. Each issue (its fingerprint: operation,
+direction, outcome, keyword and path) then goes to Sentry at most once per 24
+hours across all containers: the container that first creates the issue's
+Redis key (`SET NX EX`) sends it. The Redis call is never awaited on the
+request path, and without Redis, or on any Redis error, nothing is sent.
+Sentry issues are warnings named by the route template, with request data
+removed.
 
 No request or response value is reported anywhere: paths use spec property
 names, `*` for array indices and `<key>` for anything else, and messages are
@@ -113,11 +127,14 @@ type and path in `REVIEWED_JOI_RULES`
 
 ## Turning it off (kill switch)
 
-Change only `OPENAPI_REQUEST_VALIDATION` on the live function, conditional on
-the revision you read. The environment holds secrets: keep it in a private
-temporary file and never print it.
+Change one key on the live function, conditional on the revision you read:
+`OPENAPI_DRIFT_SENTRY` to stop only the Sentry events, or
+`OPENAPI_REQUEST_VALIDATION` to stop the checks altogether. The environment
+holds secrets: keep it in a private temporary file and never print it.
 
 ```bash
+key=OPENAPI_DRIFT_SENTRY # or OPENAPI_REQUEST_VALIDATION
+value=off
 profile=6529-prod-sso    # staging: 6529-staging-sso
 region=us-east-1         # staging: eu-west-1
 umask 077
@@ -128,7 +145,8 @@ aws lambda get-function-configuration --function-name seizeAPI \
   --query '{Variables: Environment.Variables, RevisionId: RevisionId}' \
   --output json > "$workdir/current.json"
 revision="$(jq -r '.RevisionId' "$workdir/current.json")"
-jq '{Variables: (.Variables + {OPENAPI_REQUEST_VALIDATION: "off"})}' \
+jq --arg key "$key" --arg value "$value" \
+  '{Variables: (.Variables + {($key): $value})}' \
   "$workdir/current.json" > "$workdir/next.json"
 aws lambda update-function-configuration --function-name seizeAPI \
   --profile "$profile" --region "$region" --revision-id "$revision" \
@@ -139,12 +157,13 @@ aws lambda wait function-updated-v2 --function-name seizeAPI \
 ```
 
 If the update fails with `PreconditionFailedException`, someone else changed
-the function: run the commands again. Then make it stick for later deploys:
+the function: run the commands again. Then make it stick, or the next deploy
+puts back a non-empty repository variable:
 
 ```bash
-gh variable set OPENAPI_REQUEST_VALIDATION_PROD --body off --repo 6529-Collections/6529seize-backend
+gh variable set "${key:?set key first}_PROD" --body "${value:?set value first}" \
+  --repo 6529-Collections/6529seize-backend
 ```
 
-(`OPENAPI_REQUEST_VALIDATION_STAGING` for staging.) To lower response
-sampling only, use the same steps with
-`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: "0"`.
+(`_STAGING` for staging.) To lower response sampling only, use the same steps
+with `key=OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `value=0`.

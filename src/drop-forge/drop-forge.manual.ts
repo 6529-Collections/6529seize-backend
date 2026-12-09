@@ -94,6 +94,15 @@ async function assertLatestManualCanonical(
     );
 }
 
+export async function assertCanonicalManualHistory(
+  record: LaunchRecord,
+  chain: LaunchChain,
+  config: DropForgeConfig
+): Promise<void> {
+  await assertRecoveryCanonical(record, chain, config);
+  await assertLatestManualCanonical(record, chain, config);
+}
+
 function manualAllocations(
   decoded: TransactionDescription,
   message: string
@@ -364,6 +373,7 @@ async function reconcileArtistPayment(
     );
   const receipt = await chain.inspectPayment(record.data, action, proof.hash);
   proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
   if (receipt.status !== 1)
     recordManualRevert(record, proof, receipt, 'artist payment', action.id);
@@ -403,6 +413,7 @@ async function reconcileContractProof(
     proof.hash
   );
   proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
   const decoded = claimAbi.parseTransaction({ data: calldata })!;
   tagManualConfiguration(record, proof, decoded);
   const scope =
@@ -449,8 +460,7 @@ export async function reconcileManual(
   publishedMetadata: string = record.data.metadata
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );
