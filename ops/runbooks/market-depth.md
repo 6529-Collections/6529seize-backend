@@ -95,6 +95,8 @@ of the collection: a Gradient token page took 12 to 18 seconds in production.
   its kind. On staging, listing, expiration and revalidation token pages timed
   out at 29 seconds. MySQL ignores the hint while the migration-managed index
   is missing, so deploy it [before the `api`](../../docs/deployment.md#filtered-token-nft-activity).
+  If filtered token pages are slow after an `api` deploy, first check that the
+  index is visible on the database serving API reads.
 - With a wallet filter, MySQL chooses for the collection-level branch, because
   neither index has the maker or taker. The token's own branch keeps its index.
 

@@ -245,6 +245,49 @@ function transactionTypePredicate(filter: string): string | null {
   }
 }
 
+type MarketEventScope = [name: string, predicate: string, index?: IndexChoice];
+
+/** The branches selected separately before their IDs are merged. */
+function marketEventScopes(
+  selection: ActivitySelection,
+  kinds: string[] | null,
+  splitByWalletRole: boolean
+): MarketEventScope[] {
+  if (selection.tokenId) {
+    // Both token indexes read one token's events, or with `token_id IS NULL`
+    // the collection-level ones, newest first. Left to choose, MySQL can
+    // take the contract/time/kind index instead and read every recent event
+    // of the collection to find a few of the branch's.
+    // Without an action filter nearly every event matches, so the token
+    // index stops at the row limit. With one, matches can be rare or
+    // absent: the token index would read each event of the 30-day window
+    // from the table to test its kind, while the kind index tests it on
+    // index entries. The kind index is migration-managed, so an optimizer
+    // hint names it; MySQL ignores the hint while the index is missing.
+    // Neither index has the maker or taker, so with a wallet filter MySQL
+    // chooses for the collection-level branch.
+    const tokenIndex = kinds
+      ? indexHint(MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name)
+      : forceIndex(MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name);
+    const scopes: MarketEventScope[] = [
+      ['token_events', 'e.token_id=:tokenId', tokenIndex]
+    ];
+    if (selection.slugs?.length)
+      scopes.push([
+        'collection_events',
+        'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
+        selection.walletRequested ? NO_INDEX_CHOICE : tokenIndex
+      ]);
+    return scopes;
+  }
+  if (splitByWalletRole)
+    return [
+      ['maker_events', 'e.maker IN (:wallets)'],
+      ['taker_events', 'e.taker IN (:wallets)']
+    ];
+  return [];
+}
+
 export class NftMarketActivityService extends LazyDbAccessCompatibleService {
   constructor(
     supplyDb: () => SqlExecutor,
@@ -330,36 +373,7 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
       `SELECT ${index.select}e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e${index.table}
        WHERE ${conditions.join(' AND ')} AND ${scope}
        ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT :rowLimit`;
-    const scopes: [name: string, predicate: string, index?: IndexChoice][] = [];
-    if (selection.tokenId) {
-      // Both token indexes read one token's events, or with `token_id IS NULL`
-      // the collection-level ones, newest first. Left to choose, MySQL can
-      // take the contract/time/kind index instead and read every recent event
-      // of the collection to find a few of the branch's.
-      // Without an action filter nearly every event matches, so the token
-      // index stops at the row limit. With one, matches can be rare or
-      // absent: the token index would read each event of the 30-day window
-      // from the table to test its kind, while the kind index tests it on
-      // index entries. The kind index is migration-managed, so an optimizer
-      // hint names it; MySQL ignores the hint while the index is missing.
-      // Neither index has the maker or taker, so with a wallet filter MySQL
-      // chooses for the collection-level branch.
-      const tokenIndex = kinds
-        ? indexHint(MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name)
-        : forceIndex(MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name);
-      scopes.push(['token_events', 'e.token_id=:tokenId', tokenIndex]);
-      if (selection.slugs?.length)
-        scopes.push([
-          'collection_events',
-          'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
-          selection.walletRequested ? NO_INDEX_CHOICE : tokenIndex
-        ]);
-    } else if (splitByWalletRole) {
-      scopes.push(
-        ['maker_events', 'e.maker IN (:wallets)'],
-        ['taker_events', 'e.taker IN (:wallets)']
-      );
-    }
+    const scopes = marketEventScopes(selection, kinds, splitByWalletRole);
     // Apply all filters before each branch limit. The same event can match
     // both wallet roles, so deduplicate their IDs before the final limit.
     const branches = scopes

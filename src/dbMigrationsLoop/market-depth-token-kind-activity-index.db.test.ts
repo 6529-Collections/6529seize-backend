@@ -102,6 +102,11 @@ describeWithSeed(
         await expect(
           applyMarketDepthTokenKindActivityIndex(source)
         ).rejects.toThrow(`${tokenKindIndex} is incompatible`);
+        expect(
+          (await indexColumns()).map(
+            ({ column_name }: { column_name: string }) => column_name
+          )
+        ).toEqual(['chain_id', 'contract', 'token_id', 'occurred_at']);
       } finally {
         await source.query(
           `ALTER TABLE \`${MARKET_DEPTH_EVENTS_TABLE}\` DROP INDEX \`${tokenKindIndex}\``
