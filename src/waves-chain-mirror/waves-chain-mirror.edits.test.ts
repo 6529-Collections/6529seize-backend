@@ -530,6 +530,51 @@ describe("submission edits: the edit's time, from the log or the bound", () => {
       [0, new Map()]
     ]);
   });
+
+  it("rates it the same with a time lock whose window holds both the bound and the log's time", () => {
+    const LOCK = 300_000;
+    const at = EDITED_AT + 60_000;
+    // The lock's window reaches back past both times the edit can take.
+    expect(at - LOCK).toBeLessThan(LAST_CHANGE);
+    const point = (
+      kind: 'AGGREGATE' | 'VOTER',
+      voterProfileId: string,
+      value: number,
+      occurredAt: number,
+      sequence: number
+    ) => ({ kind, entryId: ROW, voterProfileId, value, occurredAt, sequence });
+    const stored = [
+      // The replaced version's vote, from before the window.
+      point('AGGREGATE', '', 5, at - LOCK - 60_000, 1),
+      point('VOTER', 'p1', 5, at - LOCK - 60_000, 1),
+      // A vote on the latest version after the edit.
+      point('AGGREGATE', '', 6, EDITED_AT + 10_000, 2),
+      point('VOTER', 'p2', 6, EDITED_AT + 10_000, 2)
+    ];
+    const rated = cases.map(({ logged }) => {
+      const { times } = editTimesOf(entries, (h) => logged[h] ?? null);
+      const weighted = new WeightedRatings(
+        stored,
+        [],
+        ratingResets(
+          afterEdit({ entries, editTimes: times }),
+          new Map([[E2, shown().entries[0]]])
+        )
+      );
+      return [
+        weighted.entryRating(ROW, at, LOCK),
+        weighted.voterVotes(ROW, at, LOCK)
+      ];
+    });
+    // The latest version's 6 for the last 50 s of the 300 s window: 1,
+    // from either time.
+    expect(rated).toEqual([
+      [1, new Map([['p2', 1]])],
+      [1, new Map([['p2', 1]])]
+    ]);
+    // Without the edit the replaced version's vote would count.
+    expect(new WeightedRatings(stored, []).entryRating(ROW, at, LOCK)).toBe(5);
+  });
 });
 
 describe("submission edits: the replaced version's votes count for nothing", () => {
