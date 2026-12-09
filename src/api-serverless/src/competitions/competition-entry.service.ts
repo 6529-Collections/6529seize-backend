@@ -505,7 +505,7 @@ export class CompetitionEntryService {
       },
       tx
     );
-    // An edit resets the entry's votes; none are refused.
+    // An edit resets the entry's votes; having votes never blocks an edit.
     const reset = await this.entries.resetEntryVotes(
       competitionId,
       entry.id,
