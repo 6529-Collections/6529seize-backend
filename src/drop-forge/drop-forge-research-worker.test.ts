@@ -109,6 +109,7 @@ function setup(total = 287) {
       operation: (value: typeof pending, ctx: object) => Promise<unknown>
     ) => operation(pending, {}),
     active: async () => [record],
+    find: async () => record,
     lockLaunch: async () => record,
     save: jest.fn().mockResolvedValue(undefined),
     source: async () => source
@@ -378,39 +379,104 @@ function expiredManualResearch(total: number) {
   return { ...fixture, record };
 }
 
-it('reconciles an expired manual Research receipt after the indexed block catches up', async () => {
-  const { worker, research, record, chain, signer, advance } =
-    expiredManualResearch(305);
-  chain.completed.mockImplementationOnce(async () => {
-    const evidence = {
-      status: 'WAITING' as const,
-      block_number: 99,
-      checked_at: 1
-    };
-    research.supply_evidence = evidence;
-    throw new SupplyEvidenceError(
-      evidence,
-      'Waiting for finalized post-mint evidence'
-    );
-  });
-  await worker.tick();
-  expect(research.state).toBe('PENDING');
-  expect(record.data.events).toEqual([]);
-  expect(record.data.wallet_blocks).toHaveProperty('post-mint');
+const staleIndexWarning =
+  'Transaction indexing coverage is more than five minutes behind finalized chain state';
 
-  advance(60);
-  await worker.tick();
-  expect(research).toMatchObject({
-    state: 'CONFIRMED',
-    observed: true,
-    hash: 'manual-research',
-    credited_tokens: 127
-  });
-  expect(research.attempt_error).toBeUndefined();
-  expect(record.data.wallet_blocks).toEqual({});
+it.each(['RUNNING', 'BLOCKED'] as const)(
+  'completes a %s launch once the index catches up with manual Research',
+  async (state) => {
+    const { worker, research, record, chain, signer, advance } =
+      expiredManualResearch(305);
+    record.state = state;
+    if (state === 'BLOCKED') record.error = staleIndexWarning;
+    chain.completed.mockImplementationOnce(async () => {
+      const evidence = {
+        status: 'WAITING' as const,
+        block_number: 99,
+        checked_at: 1
+      };
+      research.supply_evidence = evidence;
+      throw new SupplyEvidenceError(
+        evidence,
+        'Waiting for finalized post-mint evidence'
+      );
+    });
+    await worker.tick();
+    expect(research.state).toBe('PENDING');
+    expect(record.data.events).toEqual([]);
+    expect(record.data.wallet_blocks).toHaveProperty('post-mint');
+
+    advance(60);
+    await worker.tick();
+    expect(research).toMatchObject({
+      state: 'CONFIRMED',
+      observed: true,
+      hash: 'manual-research',
+      credited_tokens: 127
+    });
+    expect(research.attempt_error).toBeUndefined();
+    expect(record.data.wallet_blocks).toEqual({});
+    expect(record.state).toBe('COMPLETED');
+    expect(record.error).toBeNull();
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  }
+);
+
+it('closes an already settled blocked launch on a targeted delivery exactly once', async () => {
+  const { worker, research, record, chain, signer } =
+    expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = staleIndexWarning;
+  research.state = 'CONFIRMED';
+
+  await worker.tick(record.id);
+  await worker.tick(record.id);
+
   expect(record.state).toBe('COMPLETED');
+  expect(record.error).toBeNull();
+  expect(record.data.events.map(({ content }) => content)).toEqual([
+    'All launch work completed, including post-mint Research reconciliation.'
+  ]);
+  expect(chain.receipt).toHaveBeenCalledWith('manual-research');
   expect(signer.sign).not.toHaveBeenCalled();
   expect(chain.broadcast).not.toHaveBeenCalled();
+});
+
+it('keeps a settled blocked launch blocked while a manual proof still needs review', async () => {
+  const { worker, research, record, data, signer } = expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = staleIndexWarning;
+  research.state = 'CONFIRMED';
+  data.manual_transactions!.push({
+    hash: 'unverified-manual-transaction',
+    state: 'PENDING',
+    verification_error: 'Manual transaction needs review'
+  });
+
+  await worker.tick(record.id);
+
+  expect(record.state).toBe('BLOCKED');
+  expect(record.error).toBe(staleIndexWarning);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('keeps a settled launch blocked when a confirmed receipt is no longer canonical', async () => {
+  const { worker, research, record, data, signer } = expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = staleIndexWarning;
+  research.state = 'CONFIRMED';
+  const initialization = data.actions.find(
+    (action) => action.kind === 'INITIALIZE'
+  )!;
+  initialization.hash = 'initialization-receipt';
+  initialization.block_hash = 'old-block';
+
+  await worker.tick(record.id);
+
+  expect(record.state).toBe('BLOCKED');
+  expect(record.error).toContain('no longer canonical');
+  expect(signer.sign).not.toHaveBeenCalled();
 });
 
 it('reports a real shortfall once when expired Research supply includes the manual delivery', async () => {

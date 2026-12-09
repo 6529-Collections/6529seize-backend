@@ -73,6 +73,11 @@ type PendingSigner = { launch_id: string | null; action_id: string | null };
 const runnable = (record: LaunchRecord) =>
   ['ARMED', 'RUNNING'].includes(record.state);
 
+const isSettledBlockedLaunch = (record: LaunchRecord) =>
+  record.state === 'BLOCKED' &&
+  record.data.actions.length > 0 &&
+  record.data.actions.every(isLaunchActionSettled);
+
 function isTemporaryLaunchRead(error: unknown): boolean {
   return (
     error instanceof LaunchRpcReadError ||
@@ -273,37 +278,45 @@ export class DropForgeWorker {
     ctx: RequestContext
   ): Promise<void> {
     if (
-      record.data.manual_transactions?.some((it) => it.state === 'PENDING') ||
-      manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)
+      !isSettledBlockedLaunch(record) &&
+      !record.data.manual_transactions?.some((it) => it.state === 'PENDING') &&
+      !manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)
     ) {
-      try {
-        const ready = await reconcileManual(
-          record,
-          this.chain,
-          this.config,
-          (
-            await this.repository.source(
-              record.data.contract,
-              record.data.claim_id,
-              ctx
-            )
-          ).metadata
-        );
-        await this.observeVerifiedManualConfiguration(record, ready);
-        if (ready) await this.reconcileResearchAfterManual(record);
-        await mirrorCompletion(record, ctx);
-      } catch (error) {
-        if (error instanceof LaunchRpcUnavailableError) throw error;
-        setLaunchState(
-          record,
-          'BLOCKED',
-          error instanceof LaunchSafetyError
-            ? error.message
-            : 'Manual transaction reconciliation failed'
-        );
-      }
-      await this.repository.save(record, ctx);
+      return;
     }
+    try {
+      const ready = await reconcileManual(
+        record,
+        this.chain,
+        this.config,
+        (
+          await this.repository.source(
+            record.data.contract,
+            record.data.claim_id,
+            ctx
+          )
+        ).metadata
+      );
+      await this.observeVerifiedManualConfiguration(record, ready);
+      if (ready) await this.reconcileResearchAfterManual(record);
+      const canCloseLaunch = ready && isSettledBlockedLaunch(record);
+      if (canCloseLaunch) {
+        assertPhaseScopedPlan(record.data);
+        await this.assertCanonical(record);
+      }
+      await mirrorCompletion(record, ctx);
+      if (canCloseLaunch) completeLaunchIfSettled(record);
+    } catch (error) {
+      if (error instanceof LaunchRpcUnavailableError) throw error;
+      setLaunchState(
+        record,
+        'BLOCKED',
+        error instanceof LaunchSafetyError
+          ? error.message
+          : 'Manual transaction reconciliation failed'
+      );
+    }
+    await this.repository.save(record, ctx);
   }
 
   private async pendingWork(
