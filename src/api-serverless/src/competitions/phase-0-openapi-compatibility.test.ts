@@ -245,6 +245,15 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
       description:
         'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
     }
+  ],
+  // Upload dates have always been YYYYMMDD text, never date-times.
+  [
+    'schema ApiUploadItem.properties.date',
+    {
+      type: 'string',
+      pattern: '^[0-9]{8}$',
+      description: "The upload's date as YYYYMMDD text, such as 20261209"
+    }
   ]
 ]);
 
