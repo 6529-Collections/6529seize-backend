@@ -889,4 +889,57 @@ describe('submission edits: the notice to the voters an edit reset', () => {
       [E2, EDITED2_AT, [{ voterProfileId: 'p2', amount: 3 }]]
     ]);
   });
+
+  it('after an edit 6529.io shows, plans only the edits after it', () => {
+    const target = shownVoted();
+    const shownEdit = applyWritesInMemory(
+      target,
+      planDecision({ chain: editedVoted(), target, lookups: lookups() }).writes
+    );
+    expect(shownEdit.entries[0].dropUpdatedAt).toBe(EDITED_AT);
+    const p = planDecision({
+      chain: afterEdit({
+        entries: [
+          edited(E1, E2, EDIT_HEIGHT, '110'),
+          edited(E2, E3, EDIT2_HEIGHT, '3'),
+          native(E3)
+        ],
+        votes: [...onFirst, aChainVote(E2, V2, 3, 35)],
+        board: [aBoardRow(E3, 1, 0, 0)],
+        editTimes: new Map([
+          [E1, EDITED_AT],
+          [E2, EDITED2_AT]
+        ])
+      }),
+      target: shownEdit,
+      lookups: lookups()
+    });
+    expect(p.writes.creditReleases).toEqual([
+      {
+        entryRowId: ROW,
+        replacedEntryId: E2,
+        occurredAt: EDITED2_AT,
+        recipients: [{ voterProfileId: 'p2', amount: 3 }]
+      }
+    ]);
+  });
+
+  it('while the new content is held, plans it with the reset, and counts it in no run after', () => {
+    const held = lookups({
+      [E1]: contentOf('First'),
+      [E2]: { ok: false, reason: 'commitment_mismatch' }
+    });
+    const chain = editedVoted();
+    const target = shownVoted();
+    const first = planDecision({ chain, target, lookups: held });
+    expect(first.writes.nativeEntries).toEqual([]);
+    expect(first.writes.creditReleases?.map((r) => r.replacedEntryId)).toEqual([
+      E1
+    ]);
+    // It goes with the reset's own writes.
+    expect(first.writes.votes.remove).toHaveLength(target.votes.length);
+    const after = applyWritesInMemory(target, first.writes);
+    const again = planDecision({ chain, target: after, lookups: held });
+    expect(again.changes.voting_credit_releases).toBeUndefined();
+  });
 });

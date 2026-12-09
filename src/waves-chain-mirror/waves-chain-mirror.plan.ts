@@ -156,8 +156,8 @@ export function planDecision(input: PlanInput): DecisionPlan {
     ratingResets(chain, entries),
     chainEntryOf
   );
-  // The notices of the edits whose reset this plan writes.
-  const creditReleases = planEditCreditReleases(area);
+  // The notices of the edits this plan shows.
+  const creditReleases = planEditCreditReleases({ ...area, nativeEntries });
   const votes = planVoteWrites({ ...area, weighted });
   const results = planResults({ ...area, weighted });
   // Winners leave the board once, with the board's own removals.

@@ -1,4 +1,5 @@
 import { entryVersions, ratingResets } from './waves-chain-mirror.edits';
+import type { NativeEntryWrite } from './waves-chain-mirror.native-entries';
 import { PlanCounter, safeAmount } from './waves-chain-mirror.plan-support';
 import {
   ChainDecisionState,
@@ -31,35 +32,41 @@ export interface EditCreditRelease {
 }
 
 /**
- * The releases of the edits whose reset 6529.io shows in this plan: those
- * of a row that still has votes from before its latest edit (they leave
- * the row now). The release of each edit is written once, live only, so a
- * later plan, a replay or a rebuild sends no second notice.
+ * The releases of the edits this plan shows: those of a row whose drop, in
+ * 6529.io before this plan, shows a version older than the latest (the
+ * plan that writes the edit), from the version it shows on. Each edit's
+ * release is written once, live only, so a later plan, a replay or a
+ * rebuild sends no second notice. Counted as a change with the edit's own
+ * write: while the new content is held, the release goes with the run that
+ * resets the votes, and adds no change to the runs after.
  */
 export function planEditCreditReleases(input: {
   readonly chain: ChainDecisionState;
-  readonly target: Pick<TargetCompetitionState, 'votes'>;
+  readonly target: Pick<TargetCompetitionState, 'entries'>;
   readonly entries: ReadonlyMap<string, TargetEntry>;
+  readonly nativeEntries: readonly NativeEntryWrite[];
   readonly lookups: MirrorLookups;
   readonly counter: PlanCounter;
 }): EditCreditRelease[] {
-  const { chain, target, entries, lookups, counter } = input;
+  const { chain, target, entries, nativeEntries, lookups, counter } = input;
   const versions = entryVersions(chain);
-  const rows = new Map(Array.from(entries.values()).map((e) => [e.id, e]));
+  const rows = new Map(target.entries.map((e) => [e.id, e]));
+  const edited = new Set(
+    nativeEntries.filter((w) => w.edit).map((w) => w.entryRowId)
+  );
   const out: EditCreditRelease[] = [];
   ratingResets(chain, entries).forEach((reset, entryRowId) => {
     const row = rows.get(entryRowId);
-    const shown = target.votes.some(
-      (v) =>
-        v.entryId === entryRowId && v.value !== 0 && v.updatedAt <= reset.at
-    );
-    if (!row || !shown) return;
+    // The time of the edit whose version the drop shows (null: the first).
+    const shownAt = row?.dropUpdatedAt ?? null;
+    if (!row || shownAt === reset.at) return;
     const replaced = versions
       .chainOf(versions.rootOf(reset.latest))
       .filter((id) => id !== reset.latest);
     for (const entryId of replaced) {
       const occurredAt = chain.editTimes?.get(entryId);
       if (occurredAt === undefined) continue;
+      if (shownAt !== null && occurredAt <= shownAt) continue;
       const votes = new Map(lookups.releasedVotes(entryId));
       for (const vote of chain.votes) {
         if (vote.entryId.toLowerCase() === entryId) {
@@ -85,7 +92,9 @@ export function planEditCreditReleases(input: {
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([voterProfileId, amount]) => ({ voterProfileId, amount }))
       });
-      counter.change('voting_credit_releases', 'insert');
+      if (edited.has(entryRowId)) {
+        counter.change('voting_credit_releases', 'insert');
+      }
     }
   });
   return out;
