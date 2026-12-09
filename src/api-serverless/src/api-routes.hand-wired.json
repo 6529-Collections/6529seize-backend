@@ -186,21 +186,6 @@
   },
   {
     "method": "GET",
-    "path": "/community-metrics",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-metrics/mints",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-metrics/series",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/consolidated_uploads",
     "reason": "legacy, migrate"
   },
@@ -277,16 +262,6 @@
   {
     "method": "GET",
     "path": "/content-moderation/reports/mine",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/delegations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/delegations/:wallet",
     "reason": "legacy, migrate"
   },
   {
@@ -592,26 +567,6 @@
   {
     "method": "GET",
     "path": "/memelab/artists_names",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes-mint-stats",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes-mint-stats/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes-mint-stats/total",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/memes-mint-stats/yearly",
     "reason": "legacy, migrate"
   },
   {
@@ -1257,21 +1212,6 @@
   {
     "method": "GET",
     "path": "/subscriptions/uploads",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh-editions/consolidation/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh-editions/identity/:identity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh-editions/wallet/:wallet",
     "reason": "legacy, migrate"
   },
   {
