@@ -193,6 +193,7 @@ function runDeployApi(
     withoutPackage?: boolean;
     openApiRequestValidation?: string;
     openApiSampleRate?: string;
+    openApiDriftSentry?: string;
   } = {}
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), 'deploy-api-env-'));
@@ -265,7 +266,8 @@ function runDeployApi(
         OPENAPI_REQUEST_VALIDATION_VALUE:
           overrides.openApiRequestValidation ?? '',
         OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE:
-          overrides.openApiSampleRate ?? ''
+          overrides.openApiSampleRate ?? '',
+        OPENAPI_DRIFT_SENTRY_VALUE: overrides.openApiDriftSentry ?? ''
       }
     });
     return {
@@ -333,7 +335,8 @@ describe('API environment deployment', () => {
       ARTWORK_DOCUMENTATION_S3_REGION: 'us-east-1',
       ARTWORK_DOCUMENTATION_S3_BUCKET: `6529-artwork-documentation-${DEPLOY_ACCOUNT_ID}-us-east-1`,
       OPENAPI_REQUEST_VALIDATION: 'off',
-      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0'
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0',
+      OPENAPI_DRIFT_SENTRY: 'off'
     });
     expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
     expect(result.leftovers).toEqual([]);
@@ -344,13 +347,15 @@ describe('API environment deployment', () => {
       environment: {
         ...currentEnvironment,
         OPENAPI_REQUEST_VALIDATION: 'log',
-        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01'
+        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+        OPENAPI_DRIFT_SENTRY: 'on'
       }
     });
     expect(result.status).toBe(0);
     expect(result.written.Variables).toMatchObject({
       OPENAPI_REQUEST_VALIDATION: 'log',
-      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01'
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+      OPENAPI_DRIFT_SENTRY: 'on'
     });
   });
 
@@ -359,15 +364,18 @@ describe('API environment deployment', () => {
       environment: {
         ...currentEnvironment,
         OPENAPI_REQUEST_VALIDATION: 'log',
-        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01'
+        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+        OPENAPI_DRIFT_SENTRY: 'on'
       },
       openApiRequestValidation: 'off',
-      openApiSampleRate: '1'
+      openApiSampleRate: '1',
+      openApiDriftSentry: 'off'
     });
     expect(result.status).toBe(0);
     expect(result.written.Variables).toMatchObject({
       OPENAPI_REQUEST_VALIDATION: 'off',
-      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '1'
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '1',
+      OPENAPI_DRIFT_SENTRY: 'off'
     });
   });
 
@@ -831,7 +839,8 @@ describe('OpenAPI validation deploy settings', () => {
   function runSelect(
     environment: 'prod' | 'staging',
     requestValidation: string,
-    sampleRate: string
+    sampleRate: string,
+    driftSentry = ''
   ) {
     const directory = mkdtempSync(path.join(tmpdir(), 'deploy-select-'));
     const githubEnv = path.join(directory, 'github-env');
@@ -857,11 +866,13 @@ describe('OpenAPI validation deploy settings', () => {
           [`DROP_MEDIA_INGEST_S3_BUCKET_${suffix}`]: 'ingest-bucket',
           [`OPENAPI_REQUEST_VALIDATION_${suffix}`]: requestValidation,
           [`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_${suffix}`]: sampleRate,
+          [`OPENAPI_DRIFT_SENTRY_${suffix}`]: driftSentry,
           // The other environment's values must never leak in.
           OPENAPI_REQUEST_VALIDATION_PROD:
             environment === 'prod' ? requestValidation : 'log',
           OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD:
-            environment === 'prod' ? sampleRate : '1'
+            environment === 'prod' ? sampleRate : '1',
+          OPENAPI_DRIFT_SENTRY_PROD: environment === 'prod' ? driftSentry : 'on'
         }
       });
       return {
@@ -888,7 +899,9 @@ describe('OpenAPI validation deploy settings', () => {
       OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD:
         '${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD }}',
       OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING:
-        '${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING }}'
+        '${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING }}',
+      OPENAPI_DRIFT_SENTRY_PROD: '${{ vars.OPENAPI_DRIFT_SENTRY_PROD }}',
+      OPENAPI_DRIFT_SENTRY_STAGING: '${{ vars.OPENAPI_DRIFT_SENTRY_STAGING }}'
     });
   });
 
@@ -916,7 +929,31 @@ describe('OpenAPI validation deploy settings', () => {
     expect(result.githubEnv).toContain(
       'OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE=\n'
     );
+    expect(result.githubEnv).toContain('OPENAPI_DRIFT_SENTRY_VALUE=\n');
   });
+
+  it.each(['', 'off', 'on'])('passes drift Sentry=%j on', (driftSentry) => {
+    for (const environment of ['prod', 'staging'] as const) {
+      const result = runSelect(environment, '', '', driftSentry);
+      expect(result.status).toBe(0);
+      expect(result.githubEnv).toContain(
+        `OPENAPI_DRIFT_SENTRY_VALUE=${driftSentry}\n`
+      );
+    }
+  });
+
+  it.each(['ON', 'true', 'log', 'on ', 'on\noff'])(
+    'fails before anything is exported or called for drift Sentry=%j',
+    (driftSentry) => {
+      for (const environment of ['prod', 'staging'] as const) {
+        const result = runSelect(environment, '', '', driftSentry);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('Invalid OPENAPI_DRIFT_SENTRY value\n');
+        expect(result.githubEnv).toBe('');
+        expect(result.calls).toBe('');
+      }
+    }
+  );
 
   it.each([
     ['on', ''],
