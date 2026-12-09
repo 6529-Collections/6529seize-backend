@@ -1,4 +1,6 @@
+import { isEditedEntry, ratingResets } from './waves-chain-mirror.edits';
 import {
+  editedVersionRows,
   mapEntries,
   PlanCounter,
   TableChanges
@@ -85,9 +87,12 @@ export function planDecision(input: PlanInput): DecisionPlan {
   const entries = mapEntries(chain.entries, target.entries);
   const entryRemovals = planEntryRemovals({ chain, entries, counter });
   const nativeEntries = planNativeEntries({ ...input, entries, counter });
-  // An entry the chain released has no row once removed: nothing waits.
+  // An entry the chain released has no row once removed, and an edited
+  // (replaced) version none of its own: nothing waits.
   const released = new Set(
-    chain.entries.filter(isReleasedEntry).map((e) => e.entryId)
+    chain.entries
+      .filter((e) => isReleasedEntry(e) || isEditedEntry(e))
+      .map((e) => e.entryId)
   );
   counter.wait(
     'entry_without_row',
@@ -110,8 +115,38 @@ export function planDecision(input: PlanInput): DecisionPlan {
     released,
     counter
   };
-  const history = planHistory(area);
-  const weighted = new WeightedRatings(target.scoreHistory, history);
+  // A version's votes before its edit stay in its row's history; from the
+  // edit the row's ratings are its latest version's alone.
+  const chainEntryOf = new Map<HistoryWrite, string>();
+  const historyEntries = new Map([
+    ...Array.from(entries.entries()),
+    ...Array.from(editedVersionRows(chain.entries, entries).entries())
+  ]);
+  const history = planHistory({
+    ...area,
+    entries: historyEntries,
+    chainEntryOf
+  });
+  // The latest version's votes in its edit's own block sit at the reset's
+  // time, where a stored point is taken as the replaced version's: the
+  // ratings take them from the log every run, and the history (written
+  // once) does not.
+  const editBlock = planHistory({
+    ...area,
+    lookups: {
+      ...area.lookups,
+      voteEvents: () => area.lookups.editBlockVotes?.() ?? []
+    },
+    entries: historyEntries,
+    counter: new PlanCounter(),
+    chainEntryOf
+  });
+  const weighted = new WeightedRatings(
+    target.scoreHistory,
+    [...history, ...editBlock],
+    ratingResets(chain, entries),
+    chainEntryOf
+  );
   const votes = planVoteWrites({ ...area, weighted });
   const results = planResults({ ...area, weighted });
   // Winners leave the board once, with the board's own removals.

@@ -1,0 +1,754 @@
+import { objectId } from '@/chain-relay/chain-relay.service';
+import {
+  aBoardRow,
+  aChainDecision,
+  aChainDecisionState,
+  aChainEntry,
+  aChainVote,
+  aCompetition,
+  applyWritesInMemory,
+  aTargetState,
+  chainId,
+  someLookups,
+  uuid
+} from '@/tests/fixtures/waves-chain-mirror.fixture';
+import { EntryManifest } from './waves-chain-mirror.docs';
+import {
+  editTimesOf,
+  entryVersions,
+  ratingResets
+} from './waves-chain-mirror.edits';
+import { HistoryWrite, VoteEvent } from './waves-chain-mirror.history';
+import { nativeEntryRowId } from './waves-chain-mirror.ids';
+import {
+  NativeEntryLookup,
+  nativeEntryContent
+} from './waves-chain-mirror.native-entries';
+import { planDecision, planWrites } from './waves-chain-mirror.plan';
+import { mapEntries } from './waves-chain-mirror.plan-support';
+import {
+  ChainDecisionState,
+  ChainEntryRow,
+  ChainVoteRow,
+  TargetCompetitionState
+} from './waves-chain-mirror.types';
+import { WeightedRatings } from './waves-chain-mirror.weighted';
+
+/**
+ * Submission edits (rule version 16): an edit leaves the entry EDITED and
+ * puts a new ACTIVE entry in its place, linked by EntryEditedTo. 6529.io
+ * keeps one drop and one entry row, the first version's, which shows the
+ * latest version; the votes on a replaced version count for nothing from
+ * the edit's block.
+ */
+
+const D = chainId('d1');
+const C = uuid(1);
+const WAVE = uuid(900);
+/** The first version: its id is the drop's. */
+const E1 = chainId('e1');
+/** Its edit, and an edit of that. */
+const E2 = chainId('e2');
+const E3 = chainId('e3');
+const AUTHOR = chainId('a9');
+const V1 = chainId('b1');
+const V2 = chainId('b2');
+const ROW = nativeEntryRowId(C, E1);
+const CREATED = 1_764_500_000_000;
+const EDIT_HEIGHT = 30;
+const EDITED_AT = 1_764_500_300_000;
+const EDIT2_HEIGHT = 40;
+const EDITED2_AT = 1_764_500_600_000;
+const NOW = 1_765_000_000_000;
+
+const fields = (title: string) => ({
+  wave_id: WAVE,
+  drop_type: 'PARTICIPATORY',
+  title,
+  parts: [{ content: `${title}: the text`, media: [] }],
+  metadata: [],
+  referenced_nfts: [],
+  mentioned_users: [],
+  mentioned_waves: []
+});
+
+const contentOf = (title: string): NativeEntryLookup =>
+  nativeEntryContent(
+    {
+      nonce: `0x${'5a'.repeat(16)}`,
+      decision: D,
+      wave: chainId('a0'),
+      author: AUTHOR,
+      createdAt: 1,
+      consent: null,
+      fields: fields(title)
+    } as EntryManifest,
+    { waveId: WAVE }
+  );
+
+const decision = aChainDecision({
+  decisionId: D,
+  legacyId: C,
+  data: { configVersion: 3, counted: true, config: { timeLock: '0' } }
+});
+
+function native(
+  entryId: string,
+  more: Partial<ChainEntryRow> = {}
+): ChainEntryRow {
+  return aChainEntry({
+    entryId,
+    decisionId: D,
+    legacyId: null,
+    origin: 'native',
+    author: AUTHOR,
+    total: '0',
+    data: { createdMs: CREATED, lastIncrease: { time: 0 } },
+    ...more
+  });
+}
+
+/** An entry an edit replaced: its total kept, linked to the next one. */
+function edited(
+  entryId: string,
+  next: string,
+  height: number,
+  total = '0'
+): ChainEntryRow {
+  return native(entryId, {
+    status: 'edited',
+    total,
+    data: {
+      createdMs: CREATED,
+      lastIncrease: { time: 0 },
+      entryEditedTo: next,
+      editedHeight: height
+    }
+  });
+}
+
+/** An entry as the node gives it, with its last change (`tLast`). */
+const lastChanged = (entry: ChainEntryRow, tLast: number): ChainEntryRow => ({
+  ...entry,
+  data: { ...entry.data, tLast: String(tLast) }
+});
+
+const before = aChainDecisionState(decision, {
+  entries: [native(E1, { total: '5' })],
+  votes: [aChainVote(E1, V1, 5)],
+  board: [aBoardRow(E1, 1, 5, 5)]
+});
+
+/** After E1's edit: V1's vote on E1 stays until it is released. */
+function afterEdit(
+  parts: {
+    entries?: ChainEntryRow[];
+    votes?: ChainVoteRow[];
+    board?: ReturnType<typeof aBoardRow>[];
+    editTimes?: Map<string, number> | null;
+  } = {}
+): ChainDecisionState {
+  return aChainDecisionState(decision, {
+    entries: parts.entries ?? [edited(E1, E2, EDIT_HEIGHT, '5'), native(E2)],
+    votes: parts.votes ?? [aChainVote(E1, V1, 5)],
+    board: parts.board ?? [aBoardRow(E2, 1, 0, 0)],
+    ...(parts.editTimes === null
+      ? {}
+      : { editTimes: parts.editTimes ?? new Map([[E1, EDITED_AT]]) })
+  });
+}
+
+const lookups = (
+  nativeEntries: Record<string, NativeEntryLookup> = {
+    [E1]: contentOf('First'),
+    [E2]: contentOf('Second'),
+    [E3]: contentOf('Third')
+  },
+  events: { voteEvents?: VoteEvent[]; editBlockVotes?: VoteEvent[] } = {}
+) =>
+  someLookups({
+    ...events,
+    now: NOW,
+    profiles: { [AUTHOR]: 'author', [V1]: 'p1', [V2]: 'p2' },
+    blockTimes: {
+      10: 5_000,
+      [EDIT_HEIGHT]: EDITED_AT,
+      35: EDITED_AT + 5_000,
+      [EDIT2_HEIGHT]: EDITED2_AT
+    },
+    nativeEntries
+  });
+
+const empty = () => aTargetState(aCompetition({ id: C, waveId: WAVE }));
+
+/** 6529.io once the mirror wrote the first version. */
+function shown(): TargetCompetitionState {
+  const target = empty();
+  return applyWritesInMemory(
+    target,
+    planDecision({ chain: before, target, lookups: lookups() }).writes
+  );
+}
+
+/** The rows a rebuild and a live run must agree on. */
+const rowsOf = (t: TargetCompetitionState) => ({
+  entries: t.entries,
+  votes: t.votes,
+  runtime: t.runtime,
+  board: t.board
+});
+
+describe('submission edits: the versions of an entry', () => {
+  it('follows the links from the first version to the latest, whatever order the entries come in', () => {
+    const entries = [
+      edited(E1, E2, EDIT_HEIGHT),
+      edited(E2, E3, EDIT2_HEIGHT),
+      native(E3)
+    ];
+    for (const order of [entries, [...entries].reverse()]) {
+      const versions = entryVersions({
+        entries: order,
+        editTimes: new Map([
+          [E1, EDITED_AT],
+          [E2, EDITED2_AT]
+        ])
+      });
+      expect([E1, E2, E3].map((e) => versions.rootOf(e))).toEqual([E1, E1, E1]);
+      expect(versions.chainOf(E1)).toEqual([E1, E2, E3]);
+      expect([E1, E2, E3].map((e) => versions.isLatest(e))).toEqual([
+        false,
+        false,
+        true
+      ]);
+      expect([E1, E2, E3].map((e) => versions.madeAt(e))).toEqual([
+        null,
+        EDITED_AT,
+        EDITED2_AT
+      ]);
+    }
+  });
+
+  it("takes each edit's time from the log's event at its block, else the replaced version's last change", () => {
+    const entries = [
+      edited(E1, E2, EDIT_HEIGHT),
+      lastChanged(edited(E2, E3, EDIT2_HEIGHT), EDITED2_AT - 9_000),
+      native(E3)
+    ];
+    const logged: Record<number, number> = {
+      [EDIT_HEIGHT]: EDITED_AT,
+      [EDIT2_HEIGHT]: EDITED2_AT
+    };
+    expect(editTimesOf(entries, (h) => logged[h] ?? null)).toEqual({
+      times: new Map([
+        [E1, EDITED_AT],
+        [E2, EDITED2_AT]
+      ]),
+      bounded: []
+    });
+    // The index read past the second edit's block (a full read): the log
+    // has no event there, and that entry alone takes its last change.
+    expect(
+      editTimesOf(entries, (h) => (h === EDIT_HEIGHT ? EDITED_AT : null))
+    ).toEqual({
+      times: new Map([
+        [E1, EDITED_AT],
+        [E2, EDITED2_AT - 9_000]
+      ]),
+      bounded: [E2]
+    });
+    // No height kept and no last change: its creation, still a bound.
+    const noHeight = native(E1, {
+      status: 'edited',
+      data: { createdMs: CREATED, entryEditedTo: E2 }
+    });
+    expect(editTimesOf([noHeight, native(E2)], () => EDITED_AT)).toEqual({
+      times: new Map([[E1, CREATED]]),
+      bounded: [E1]
+    });
+  });
+
+  it('maps every version to the one row: the latest, and later its withdrawal or win', () => {
+    const target = shown();
+    for (const status of ['active', 'withdrawn', 'winner']) {
+      const entries = mapEntries(
+        [edited(E1, E2, EDIT_HEIGHT), native(E2, { status })],
+        target.entries
+      );
+      expect(entries.get(E2)?.id).toBe(ROW);
+      expect(entries.has(E1)).toBe(false);
+    }
+  });
+});
+
+describe('submission edits: one drop per entry', () => {
+  it("rewrites the first version's drop with the latest content, and makes no second drop", () => {
+    const target = shown();
+    const p = planDecision({ chain: afterEdit(), target, lookups: lookups() });
+    expect(p.writes.nativeEntries).toEqual([
+      expect.objectContaining({
+        edit: true,
+        entryRowId: ROW,
+        dropId: E1,
+        createdAt: CREATED,
+        configVersion: 3,
+        updatedAt: EDITED_AT,
+        content: expect.objectContaining({ title: 'Second' })
+      })
+    ]);
+    expect(p.changes.drops).toEqual({ insert: 0, update: 1, delete: 0 });
+    expect(p.changes.competition_entries).toBeUndefined();
+    expect(p.writes.entryRemovals).toEqual([]);
+    expect(p.waiting.entry_without_row).toBeUndefined();
+  });
+
+  it('writes nothing the second time', () => {
+    const target = shown();
+    const chain = afterEdit();
+    const first = planDecision({ chain, target, lookups: lookups() });
+    const after = applyWritesInMemory(target, first.writes);
+    expect(after.entries).toHaveLength(1);
+    const second = planDecision({ chain, target: after, lookups: lookups() });
+    expect(planWrites(second)).toBe(0);
+  });
+
+  it('follows a chain of edits to the latest version, on the same drop', () => {
+    const target = applyWritesInMemory(
+      shown(),
+      planDecision({ chain: afterEdit(), target: shown(), lookups: lookups() })
+        .writes
+    );
+    const chain = afterEdit({
+      entries: [
+        edited(E1, E2, EDIT_HEIGHT, '5'),
+        edited(E2, E3, EDIT2_HEIGHT),
+        native(E3)
+      ],
+      board: [aBoardRow(E3, 1, 0, 0)],
+      editTimes: new Map([
+        [E1, EDITED_AT],
+        [E2, EDITED2_AT]
+      ])
+    });
+    const p = planDecision({ chain, target, lookups: lookups() });
+    expect(p.writes.nativeEntries).toEqual([
+      expect.objectContaining({
+        edit: true,
+        entryRowId: ROW,
+        dropId: E1,
+        updatedAt: EDITED2_AT,
+        content: expect.objectContaining({ title: 'Third' })
+      })
+    ]);
+  });
+
+  it('gives a rebuild the rows a live mirror reaches, in one edit or two', () => {
+    const one = afterEdit();
+    const two = afterEdit({
+      entries: [
+        edited(E1, E2, EDIT_HEIGHT, '5'),
+        edited(E2, E3, EDIT2_HEIGHT),
+        native(E3)
+      ],
+      board: [aBoardRow(E3, 1, 0, 0)],
+      editTimes: new Map([
+        [E1, EDITED_AT],
+        [E2, EDITED2_AT]
+      ])
+    });
+    const apply = (t: TargetCompetitionState, chain: ChainDecisionState) =>
+      applyWritesInMemory(
+        t,
+        planDecision({ chain, target: t, lookups: lookups() }).writes
+      );
+    const live1 = apply(shown(), one);
+    const live2 = apply(live1, two);
+    expect(rowsOf(apply(empty(), one))).toEqual(rowsOf(live1));
+    expect(rowsOf(apply(empty(), two))).toEqual(rowsOf(live2));
+    // The rebuild writes the drop once, as the latest version.
+    const rebuilt = planDecision({
+      chain: two,
+      target: empty(),
+      lookups: lookups()
+    });
+    expect(rebuilt.writes.nativeEntries).toEqual([
+      expect.objectContaining({
+        edit: false,
+        entryRowId: ROW,
+        dropId: E1,
+        createdAt: CREATED,
+        updatedAt: EDITED2_AT,
+        content: expect.objectContaining({ title: 'Third' })
+      })
+    ]);
+  });
+
+  it('plans the same whatever order the entries of a block come in', () => {
+    const target = shown();
+    const chain = afterEdit();
+    const reversed = { ...chain, entries: [...chain.entries].reverse() };
+    expect(
+      planDecision({ chain: reversed, target, lookups: lookups() }).writes
+    ).toEqual(planDecision({ chain, target, lookups: lookups() }).writes);
+  });
+
+  it("removes the row when the latest version is withdrawn, as any entry's", () => {
+    const target = shown();
+    const p = planDecision({
+      chain: afterEdit({
+        entries: [
+          edited(E1, E2, EDIT_HEIGHT, '5'),
+          native(E2, { status: 'withdrawn' })
+        ],
+        votes: [],
+        board: []
+      }),
+      target,
+      lookups: lookups()
+    });
+    expect(p.writes.entryRemovals).toEqual([
+      expect.objectContaining({ id: ROW, dropId: E1 })
+    ]);
+    expect(p.writes.nativeEntries).toEqual([]);
+  });
+
+  it('keeps the content it shows while the new one is held, and resets the votes all the same', () => {
+    const target = shown();
+    const p = planDecision({
+      chain: afterEdit(),
+      target,
+      lookups: lookups({
+        [E1]: contentOf('First'),
+        [E2]: { ok: false, reason: 'commitment_mismatch' }
+      })
+    });
+    expect(p.writes.nativeEntries).toEqual([]);
+    expect(p.waiting).toMatchObject({
+      native_entry_held_commitment_mismatch: 1
+    });
+    expect(p.writes.votes.remove).toEqual(target.votes.map((v) => v.id));
+    expect(
+      p.writes.runtime.upsert.map((r) => [r.entryId, r.realTimeRating])
+    ).toEqual([[ROW, 0]]);
+  });
+
+  it('waits, writing no content, for an edit with no time at all', () => {
+    const p = planDecision({
+      chain: afterEdit({ editTimes: null }),
+      target: shown(),
+      lookups: lookups()
+    });
+    expect(p.writes.nativeEntries).toEqual([]);
+    expect(p.waiting).toMatchObject({ native_entry_edit_without_time: 1 });
+  });
+});
+
+describe("submission edits: the edit's time, from the log or the bound", () => {
+  /** E1's last vote change, before its edit. */
+  const LAST_CHANGE = EDITED_AT - 100_000;
+  const entries = [
+    lastChanged(edited(E1, E2, EDIT_HEIGHT, '5'), LAST_CHANGE),
+    native(E2)
+  ];
+  const cases = [
+    { from: 'the log', logged: { [EDIT_HEIGHT]: EDITED_AT }, at: EDITED_AT },
+    { from: 'the bound', logged: {}, at: LAST_CHANGE }
+  ] as { from: string; logged: Record<number, number>; at: number }[];
+
+  for (const { from, logged, at } of cases) {
+    it(`updates the decision with the time from ${from}, and a rebuild gives the rows a live run does`, () => {
+      const { times } = editTimesOf(entries, (h) => logged[h] ?? null);
+      const chain = afterEdit({ entries, editTimes: times });
+      const target = shown();
+      const p = planDecision({ chain, target, lookups: lookups() });
+      expect(p.writes.nativeEntries).toEqual([
+        expect.objectContaining({
+          edit: true,
+          entryRowId: ROW,
+          dropId: E1,
+          updatedAt: at,
+          content: expect.objectContaining({ title: 'Second' })
+        })
+      ]);
+      expect(p.writes.votes.remove).toEqual(target.votes.map((v) => v.id));
+      expect(
+        p.writes.runtime.upsert.map((r) => [r.entryId, r.realTimeRating])
+      ).toEqual([[ROW, 0]]);
+      const live = applyWritesInMemory(target, p.writes);
+      expect(
+        planWrites(planDecision({ chain, target: live, lookups: lookups() }))
+      ).toBe(0);
+      const rebuilt = applyWritesInMemory(
+        empty(),
+        planDecision({ chain, target: empty(), lookups: lookups() }).writes
+      );
+      expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
+    });
+  }
+
+  it('rates the row the same at a result after the edit, whichever time it took', () => {
+    const stored = [
+      {
+        kind: 'AGGREGATE' as const,
+        entryId: ROW,
+        voterProfileId: '',
+        value: 5,
+        occurredAt: LAST_CHANGE,
+        sequence: 1
+      },
+      {
+        kind: 'VOTER' as const,
+        entryId: ROW,
+        voterProfileId: 'p1',
+        value: 5,
+        occurredAt: LAST_CHANGE,
+        sequence: 1
+      }
+    ];
+    const rated = cases.map(({ logged }) => {
+      const { times } = editTimesOf(entries, (h) => logged[h] ?? null);
+      const weighted = new WeightedRatings(
+        stored,
+        [],
+        ratingResets(
+          afterEdit({ entries, editTimes: times }),
+          new Map([[E2, shown().entries[0]]])
+        )
+      );
+      return [
+        weighted.entryRating(ROW, EDITED_AT + 60_000, 0),
+        weighted.voterVotes(ROW, EDITED_AT + 60_000, 0)
+      ];
+    });
+    expect(rated).toEqual([
+      [0, new Map()],
+      [0, new Map()]
+    ]);
+  });
+});
+
+describe("submission edits: the replaced version's votes count for nothing", () => {
+  it('removes the old votes from the row, and rates it from the latest version alone', () => {
+    const target = shown();
+    expect(target.votes.map((v) => [v.entryId, v.voterProfileId])).toEqual([
+      [ROW, 'p1']
+    ]);
+    const p = planDecision({ chain: afterEdit(), target, lookups: lookups() });
+    expect(p.writes.votes.remove).toEqual([target.votes[0].id]);
+    expect(p.writes.votes.upsert).toEqual([]);
+    expect(
+      p.writes.runtime.upsert.map((r) => [r.entryId, r.realTimeRating])
+    ).toEqual([[ROW, 0]]);
+    expect(
+      p.writes.board.upsert.map((b) => [b.entryId, b.dropId, b.rank])
+    ).toEqual([[ROW, E1, 1]]);
+    // The replaced version's vote waits for nothing: it has no row.
+    expect(p.waiting.vote_entry_without_row).toBeUndefined();
+  });
+
+  it('credits a vote on the latest version to the one row', () => {
+    const target = shown();
+    const p = planDecision({
+      chain: afterEdit({
+        entries: [edited(E1, E2, EDIT_HEIGHT, '5'), native(E2, { total: '3' })],
+        votes: [aChainVote(E1, V1, 5), aChainVote(E2, V2, 3, 35)],
+        board: [aBoardRow(E2, 1, 3, 3)]
+      }),
+      target,
+      lookups: lookups()
+    });
+    expect(
+      p.writes.votes.upsert.map((v) => [
+        v.entryId,
+        v.voterProfileId,
+        v.value,
+        v.updatedAt
+      ])
+    ).toEqual([[ROW, 'p2', 3, EDITED_AT + 5_000]]);
+    expect(p.writes.votes.remove).toEqual([target.votes[0].id]);
+    expect(
+      p.writes.runtime.upsert.map((r) => [r.entryId, r.realTimeRating])
+    ).toEqual([[ROW, 3]]);
+  });
+
+  it("restarts the row's weighted ratings at the edit, the latest version's votes counting from then", () => {
+    const stored = [
+      {
+        kind: 'AGGREGATE' as const,
+        entryId: ROW,
+        voterProfileId: '',
+        value: 5,
+        occurredAt: EDITED_AT - 60_000,
+        sequence: 1
+      },
+      {
+        kind: 'VOTER' as const,
+        entryId: ROW,
+        voterProfileId: 'p1',
+        value: 5,
+        occurredAt: EDITED_AT - 60_000,
+        sequence: 1
+      }
+    ];
+    const resets = ratingResets(
+      afterEdit(),
+      new Map([[E2, shown().entries[0]]])
+    );
+    expect(resets).toEqual(new Map([[ROW, { at: EDITED_AT, latest: E2 }]]));
+    const weighted = new WeightedRatings(stored, [], resets);
+    expect(weighted.entryRating(ROW, EDITED_AT + 1, 0)).toBe(0);
+    expect(weighted.voterVotes(ROW, EDITED_AT + 1, 0)).toEqual(new Map());
+    // Before the edit the old votes stood.
+    const unreset = new WeightedRatings(stored, []);
+    expect(unreset.entryRating(ROW, EDITED_AT + 1, 0)).toBe(5);
+  });
+});
+
+describe("submission edits: votes on the new version in its edit's own block", () => {
+  // The chain's id of the edit's new entry: ObjectId(txId, 0, 0x0603).
+  const EDIT_TX = `0x${'7e'.repeat(32)}`;
+  const NEXT = objectId(EDIT_TX, 0, 0x0603);
+  const LOCK = 60_000;
+  const locked = aChainDecision({
+    decisionId: D,
+    legacyId: C,
+    nextResultTime: EDITED_AT + 2 * LOCK,
+    data: { configVersion: 3, counted: true, config: { timeLock: '0' } }
+  });
+  const lockedEmpty = () =>
+    aTargetState(
+      aCompetition({
+        id: C,
+        waveId: WAVE,
+        decisionConfig: { time_lock_ms: LOCK, next_decision_time: null }
+      })
+    );
+  const contents = {
+    [E1]: contentOf('First'),
+    [NEXT]: contentOf('Second')
+  };
+  const vote = (
+    height: number,
+    seq: number,
+    blockTime: number,
+    entryId: string,
+    voter: string,
+    oldValue: string | null,
+    newValue: string
+  ): VoteEvent => ({
+    height,
+    seq,
+    blockTime,
+    origin: 'OPERATION',
+    entryId,
+    voter,
+    oldValue,
+    newValue,
+    entryTotalAfter: newValue
+  });
+  // V1 votes 5 on E1. In the edit's block V1 raises it to 7, then E1 is
+  // edited (seq 2), then V2 votes 3 on the new version.
+  const first = vote(10, 0, 5_000, E1, V1, null, '5');
+  const onOld = vote(EDIT_HEIGHT, 1, EDITED_AT, E1, V1, '5', '7');
+  const onNew = vote(EDIT_HEIGHT, 3, EDITED_AT, NEXT, V2, null, '3');
+  const beforeChain = aChainDecisionState(locked, {
+    entries: [native(E1, { total: '5' })],
+    votes: [aChainVote(E1, V1, 5)],
+    board: [aBoardRow(E1, 1, 5, 5)]
+  });
+  const afterChain = (newVote: boolean) =>
+    aChainDecisionState(locked, {
+      entries: [
+        edited(E1, NEXT, EDIT_HEIGHT, '7'),
+        native(NEXT, { total: newVote ? '3' : '0' })
+      ],
+      votes: [
+        aChainVote(E1, V1, 7, EDIT_HEIGHT),
+        ...(newVote ? [aChainVote(NEXT, V2, 3, EDIT_HEIGHT)] : [])
+      ],
+      board: [aBoardRow(NEXT, 1, newVote ? 3 : 0, newVote ? 3 : 0)],
+      editTimes: new Map([[E1, EDITED_AT]])
+    });
+
+  /** The score points the history writes store, as applyHistoryWrites does. */
+  const stored = (history: readonly HistoryWrite[], from: number) =>
+    history.flatMap((w, i) => [
+      {
+        kind: 'AGGREGATE' as const,
+        entryId: w.entryRowId,
+        voterProfileId: '',
+        value: w.aggregate,
+        occurredAt: w.occurredAt,
+        sequence: from + i + 1
+      },
+      ...(w.voterProfileId
+        ? [
+            {
+              kind: 'VOTER' as const,
+              entryId: w.entryRowId,
+              voterProfileId: w.voterProfileId,
+              value: w.value,
+              occurredAt: w.occurredAt,
+              sequence: from + i + 1
+            }
+          ]
+        : [])
+    ]);
+
+  /** One run: its plan, and 6529.io after it, with the history it stored. */
+  function run(
+    target: TargetCompetitionState,
+    chain: ChainDecisionState,
+    voteEvents: VoteEvent[],
+    editBlockVotes: VoteEvent[]
+  ) {
+    const p = planDecision({
+      chain,
+      target,
+      lookups: lookups(contents, { voteEvents, editBlockVotes })
+    });
+    const after = applyWritesInMemory(target, p.writes);
+    return {
+      p,
+      after: {
+        ...after,
+        scoreHistory: [
+          ...target.scoreHistory,
+          ...stored(p.writes.history, target.scoreHistory.length)
+        ]
+      }
+    };
+  }
+
+  const decisionRatings = (t: TargetCompetitionState) =>
+    t.board.map((b) => [b.entryId, b.decisionRating]);
+
+  it('rates a vote there the same in a live run, the run after it, and a rebuild', () => {
+    // What the mirror reads from the log every run: the new version's
+    // votes at its edit's height.
+    const editBlock = [onNew];
+    const chain = afterChain(true);
+    const a = run(lockedEmpty(), beforeChain, [first], []);
+    const b = run(a.after, chain, [onOld, onNew], editBlock);
+    expect(decisionRatings(b.after)).toEqual([[ROW, 3]]);
+    const c = run(b.after, chain, [], editBlock);
+    expect(planWrites(c.p)).toBe(0);
+    const rebuilt = run(lockedEmpty(), chain, [first, onOld, onNew], editBlock);
+    expect(rowsOf(c.after)).toEqual(rowsOf(rebuilt.after));
+    expect(decisionRatings(c.after)).toEqual([[ROW, 3]]);
+  });
+
+  it("still counts nothing of the replaced version's votes from earlier in that block", () => {
+    const chain = afterChain(false);
+    const a = run(lockedEmpty(), beforeChain, [first], []);
+    const b = run(a.after, chain, [onOld], []);
+    const c = run(b.after, chain, [], []);
+    const rebuilt = run(lockedEmpty(), chain, [first, onOld], []);
+    expect(planWrites(c.p)).toBe(0);
+    expect(rowsOf(c.after)).toEqual(rowsOf(rebuilt.after));
+    expect(decisionRatings(c.after)).toEqual([[ROW, 0]]);
+    // Its history keeps it, before the edit.
+    expect(b.p.writes.history.map((h) => [h.occurredAt, h.value])).toEqual([
+      [EDITED_AT, 7]
+    ]);
+  });
+});

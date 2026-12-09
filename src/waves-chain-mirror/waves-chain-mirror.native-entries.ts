@@ -5,6 +5,7 @@ import { CLOUDFRONT_LINK } from '@/constants';
 import { numbers } from '@/numbers';
 import { DropType } from '@/entities/IDrop';
 import { EntryManifest } from './waves-chain-mirror.docs';
+import { entryVersions, isEditedEntry } from './waves-chain-mirror.edits';
 import { isReleasedEntry } from './waves-chain-mirror.entries';
 import { nativeEntryRowId } from './waves-chain-mirror.ids';
 import { PlanCounter, timeOf } from './waves-chain-mirror.plan-support';
@@ -21,6 +22,8 @@ import {
  * Entries made on the chain in an imported decision (drops and
  * competition_entries): a drop with id = the chain entry id, its content
  * from the entry manifest the chain committed to, and its competition entry.
+ * An edited entry keeps its first version's drop and entry row, with the
+ * latest version's content (waves-chain-mirror.edits.ts).
  *
  * The chain checks hashes, not content. A manifest is used only once it is
  * checked (waves-chain-mirror.docs.ts) and its fields pass 6529.io's
@@ -260,21 +263,51 @@ export interface NativeEntryWrite {
   readonly createdAt: number;
   readonly configVersion: number;
   readonly content: NativeEntryContent;
+  /**
+   * The time of the edit that made the version written (the drop's
+   * updated_at); null for an entry never edited.
+   */
+  readonly updatedAt?: number | null;
+  /**
+   * True when the drop and its entry row exist and show an older version:
+   * the drop's content becomes this version's, in place (an edit).
+   */
+  readonly edit?: boolean;
 }
 
 /**
- * The chain entries made on the chain that 6529.io has no row of yet. One
- * the chain withdrew or disqualified before 6529.io had it is never written
- * (6529.io would have deleted it); a winner is written ACTIVE, and the
- * result makes it WINNER.
+ * The chain entries made on the chain that 6529.io has no row of yet, and
+ * the latest versions of edited entries whose drop shows an older version.
+ * One the chain withdrew or disqualified before 6529.io had it is never
+ * written (6529.io would have deleted it); a winner is written ACTIVE, and
+ * the result makes it WINNER. An edited (replaced) version is never written:
+ * its drop is the first version's, and shows the latest version.
  */
 export function nativeEntriesToWrite(
   chain: ChainDecisionState,
   target: Pick<TargetCompetitionState, 'entries'>
 ): ChainEntryRow[] {
-  const drops = new Set(target.entries.map((e) => e.dropId.toLowerCase()));
-  return chain.entries.filter(
-    (e) => e.legacyId === null && !isReleasedEntry(e) && !drops.has(e.entryId)
+  const drops = new Map(target.entries.map((e) => [e.dropId.toLowerCase(), e]));
+  const versions = entryVersions(chain);
+  return chain.entries.filter((e) => {
+    if (e.legacyId !== null || isReleasedEntry(e) || isEditedEntry(e)) {
+      return false;
+    }
+    const row = drops.get(versions.rootOf(e.entryId));
+    const madeAt = versions.madeAt(e.entryId);
+    // An edit whose time is unknown goes on, to wait in the plan.
+    return !row || madeAt === undefined || showsOlderVersion(row, madeAt);
+  });
+}
+
+/** Whether an entry row's drop shows a version older than the latest. */
+function showsOlderVersion(
+  row: Pick<TargetEntry, 'dropUpdatedAt'>,
+  latestMadeAt: number | null | undefined
+): boolean {
+  return (
+    typeof latestMadeAt === 'number' &&
+    (row.dropUpdatedAt ?? null) !== latestMadeAt
   );
 }
 
@@ -293,12 +326,24 @@ export function planNativeEntries(input: {
   const { chain, target, lookups, entries, counter } = input;
   const out: NativeEntryWrite[] = [];
   const configVersion = Number(chain.decision.data.configVersion ?? 1) || 1;
+  const versions = entryVersions(chain);
+  const rows = new Map(target.entries.map((e) => [e.dropId.toLowerCase(), e]));
   for (const entry of nativeEntriesToWrite(chain, target)) {
     const authorId = lookups.profileOf(entry.author);
     if (!authorId) {
       counter.wait('native_entry_author_unmapped');
       continue;
     }
+    // The edit that made it, null for a first version. Unknown only when
+    // planned without its time (the mirror waits for it before planning).
+    const madeAt = versions.madeAt(entry.entryId);
+    if (madeAt === undefined) {
+      counter.wait('native_entry_edit_without_time');
+      continue;
+    }
+    // An edited entry's latest version: its content is read as a new
+    // entry's, and until it can be shown the drop keeps the content it has
+    // (its votes reset all the same, as on the chain).
     const found = lookups.nativeEntry(entry.entryId);
     if (!found) {
       counter.wait('native_entry_manifest_missing');
@@ -313,14 +358,33 @@ export function planNativeEntries(input: {
       counter.wait('native_entry_without_time');
       continue;
     }
+    const dropId = versions.rootOf(entry.entryId);
+    const row = rows.get(dropId);
+    if (row) {
+      out.push({
+        entryRowId: row.id,
+        dropId: row.dropId,
+        waveId: target.competition.waveId,
+        authorId,
+        createdAt: row.submittedAt,
+        configVersion: row.configVersion,
+        content: found.content,
+        updatedAt: madeAt,
+        edit: true
+      });
+      counter.change('drops', 'update');
+      continue;
+    }
     const write: NativeEntryWrite = {
-      entryRowId: nativeEntryRowId(target.competition.id, entry.entryId),
-      dropId: entry.entryId,
+      entryRowId: nativeEntryRowId(target.competition.id, dropId),
+      dropId,
       waveId: target.competition.waveId,
       authorId,
       createdAt,
       configVersion,
-      content: found.content
+      content: found.content,
+      updatedAt: madeAt,
+      edit: false
     };
     out.push(write);
     counter.change('drops', 'insert');
@@ -354,7 +418,7 @@ export function nativeEntryDrop(write: NativeEntryWrite) {
     drop_type: DropType.COMPETITION,
     wave_id: write.waveId,
     created_at: write.createdAt,
-    updated_at: null,
+    updated_at: write.updatedAt ?? null,
     title: write.content.title,
     parts_count: write.content.parts.length,
     signature: null,

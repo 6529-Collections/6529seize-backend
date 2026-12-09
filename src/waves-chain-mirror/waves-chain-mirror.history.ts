@@ -51,6 +51,11 @@ export function planHistory(input: {
   readonly lookups: MirrorLookups;
   readonly entries: ReadonlyMap<string, TargetEntry>;
   readonly counter: PlanCounter;
+  /**
+   * Filled with each write's chain entry: an edited entry's versions share
+   * one row, and the weighted ratings tell a version's votes apart by it.
+   */
+  readonly chainEntryOf?: Map<HistoryWrite, string>;
 }): HistoryWrite[] {
   const { lookups, entries, counter } = input;
   const out: HistoryWrite[] = [];
@@ -86,6 +91,7 @@ export function planHistory(input: {
           ? null
           : `chain_${event.origin.toLowerCase()}`
     });
+    input.chainEntryOf?.set(out[out.length - 1], event.entryId);
     if (voterProfileId) counter.change('competition_vote_history', 'insert');
     counter.change(
       'competition_score_history',

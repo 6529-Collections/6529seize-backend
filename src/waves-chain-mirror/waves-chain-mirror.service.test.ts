@@ -20,6 +20,7 @@ import { StoredDocuments } from './waves-chain-mirror.docs';
 import { GateVerdict } from './waves-chain-mirror.gate';
 import { NativeEntryContent } from './waves-chain-mirror.native-entries';
 import { emptyObjectsReport } from './waves-chain-mirror.objects';
+import { nativeCompetitionId } from './waves-chain-mirror.ids';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
 import {
   chainReadHeight,
@@ -1500,5 +1501,149 @@ describe('WavesChainMirror: entries made on the chain', () => {
       attempts: 1
     });
     expect(gate.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('WavesChainMirror: submission edits', () => {
+  const E1 = chainId('e1');
+  const E2 = chainId('e2');
+
+  /** D3 (made on the chain) with E1 edited at height 30 into E2. */
+  function editedWorld() {
+    const { store, index } = world();
+    store.chain.set(
+      D3,
+      aChainDecisionState(
+        aChainDecision({ decisionId: D3, legacyId: null, origin: 'native' }),
+        {
+          entries: [
+            aChainEntry({
+              entryId: E1,
+              decisionId: D3,
+              origin: 'native',
+              status: 'edited',
+              data: { createdMs: 1, entryEditedTo: E2, editedHeight: 30 }
+            }),
+            aChainEntry({ entryId: E2, decisionId: D3, origin: 'native' })
+          ]
+        }
+      )
+    );
+    return { store, index };
+  }
+
+  const runWith = (
+    store: FakeMirrorStore,
+    index: FakeMirrorIndex,
+    blockTime: (height: number) => Promise<number | null>
+  ) =>
+    new WavesChainMirror(
+      store,
+      index,
+      () => WRITE,
+      () => NOW,
+      undefined,
+      undefined,
+      undefined,
+      blockTime
+    ).run({ budgetMs: 10_000 });
+
+  /** The mirror's warnings that carry `tag`. */
+  function warnings(tag: string) {
+    const spy = jest
+      .spyOn(Logger.get('WAVES_CHAIN_MIRROR'), 'warn')
+      .mockImplementation(() => undefined);
+    return () =>
+      spy.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes(tag));
+  }
+  const BOUND = "the replaced entry's last change";
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("takes an edit's time from the log's event at its block, asking the gateway for none", async () => {
+    const { store, index } = editedWorld();
+    store.blockTimesAt.set(30, 9_000);
+    const blockTime = jest.fn().mockResolvedValue(9_500);
+    const bounded = warnings(BOUND);
+    const report = await runWith(store, index, blockTime);
+    expect(report.decisions.failed).toBe(0);
+    expect(blockTime).not.toHaveBeenCalledWith(30);
+    expect(bounded()).toEqual([]);
+  });
+
+  it("takes the replaced entry's last change when the log has no event at the edit's block, says so, and still plans the decision", async () => {
+    const { store, index } = editedWorld();
+    store.target.set(
+      nativeCompetitionId(D3),
+      aTargetState(aCompetition({ id: nativeCompetitionId(D3) }))
+    );
+    const blockTime = jest.fn().mockResolvedValue(9_500);
+    const bounded = warnings(BOUND);
+    const report = await runWith(store, index, blockTime);
+    expect(report.decisions.failed).toBe(0);
+    expect(report.decisions.skipped).toEqual({});
+    expect(report.decisions.mirrored + report.decisions.unchanged).toBe(3);
+    expect(blockTime).not.toHaveBeenCalledWith(30);
+    expect(bounded()).toEqual([expect.stringContaining(D3)]);
+  });
+
+  describe("the new version's votes in its edit's own block", () => {
+    const vote = (height: number, seq: number, entryId: string, b: string) =>
+      anEvent(height, seq, {
+        kind: 'VOTE',
+        decisionId: D3,
+        entryId,
+        actor: chainId(b),
+        data: { oldValue: '0', newValue: '3', entryTotalAfter: '3' }
+      });
+    /** The reads of the latest version alone (a replay reads every entry). */
+    const editBlockReads = (store: FakeMirrorStore) =>
+      jest.spyOn(store, 'decisionVoteEvents');
+    const ofLatest = (reads: ReturnType<typeof editBlockReads>) =>
+      reads.mock.calls
+        .map((call, i) => ({ call, result: reads.mock.results[i] }))
+        .filter(({ call }) => call[1].length === 1 && call[1][0] === E2);
+
+    it("reads them from the log every run, at the edit's height, and only the latest version's", async () => {
+      const { store, index } = editedWorld();
+      store.blockTimesAt.set(30, 9_000);
+      // E1's vote in the block, before its edit; E2's after it; E2's next.
+      index.events = [
+        vote(30, 1, E1, 'b1'),
+        vote(30, 3, E2, 'b2'),
+        vote(31, 0, E2, 'b3')
+      ];
+      store.live = [D3];
+      const reads = editBlockReads(store);
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      const once = ofLatest(reads).length;
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      const latest = ofLatest(reads);
+      expect(once).toBeGreaterThan(0);
+      expect(latest.length).toBeGreaterThan(once);
+      for (const { call, result } of latest) {
+        expect(call.slice(0, 4)).toEqual([
+          D3,
+          [E2],
+          { height: 29, seq: Number.MAX_SAFE_INTEGER },
+          { height: 30, seq: Number.MAX_SAFE_INTEGER }
+        ]);
+        const read: { height: number; seq: number; entryId: string }[] =
+          await result.value;
+        expect(read.map((e) => [e.height, e.seq, e.entryId])).toEqual([
+          [30, 3, E2]
+        ]);
+      }
+    });
+
+    it('reads none when the edit took the bound, which sits before the block', async () => {
+      const { store, index } = editedWorld();
+      index.events = [vote(30, 3, E2, 'b2')];
+      const reads = editBlockReads(store);
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      expect(ofLatest(reads)).toEqual([]);
+    });
   });
 });

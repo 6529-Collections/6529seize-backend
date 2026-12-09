@@ -20,6 +20,7 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_WINNER_VOTES_TABLE,
   COMPETITIONS_TABLE,
+  DROPS_TABLE,
   WAVES_TABLE,
   WAVES_CHAIN_MIRROR_STATE_TABLE
 } from '@/constants';
@@ -92,6 +93,11 @@ export interface NativeEntryContext {
   readonly mainStage: boolean;
   /** Which of the asked drop ids already have an entry in it. */
   readonly existing: Set<string>;
+  /**
+   * Their drops' updated_at: for an entry made on the chain, the time of
+   * the edit whose version the drop shows (null: the first version's).
+   */
+  readonly dropUpdatedAt?: ReadonlyMap<string, number | null>;
 }
 
 export interface WavesChainMirrorState {
@@ -858,9 +864,13 @@ export class WavesChainMirrorDb
       endedAt: numOrNull(row.ended_at),
       archivedAt: numOrNull(row.archived_at)
     };
+    // With each drop's updated_at: for an entry made on the chain, the time
+    // of the edit whose version its drop shows.
     const entries = await this.db.execute<Record<string, unknown>>(
-      `select * from ${COMPETITION_ENTRIES_TABLE}
-        where competition_id = :competitionId order by id`,
+      `select e.*, d.updated_at as drop_updated_at
+         from ${COMPETITION_ENTRIES_TABLE} e
+         left join ${DROPS_TABLE} d on d.id = e.drop_id
+        where e.competition_id = :competitionId order by e.id`,
       params,
       opts(connection)
     );
@@ -955,7 +965,8 @@ export class WavesChainMirrorDb
           disqualifiedAt: numOrNull(e.disqualified_at),
           wonAt: numOrNull(e.won_at),
           rank: numOrNull(e.rank),
-          decisionId: textOrNull(e.decision_id)
+          decisionId: textOrNull(e.decision_id),
+          dropUpdatedAt: numOrNull(e.drop_updated_at)
         })
       ),
       votes: votes.map(
@@ -1187,13 +1198,21 @@ export class WavesChainMirrorDb
     );
     if (!competition) return null;
     const existing = new Set<string>();
+    const dropUpdatedAt = new Map<string, number | null>();
     for (const chunk of statementChunks(dropIds, () => ID_BYTES)) {
-      const rows = await this.db.execute<{ drop_id: string }>(
-        `select drop_id from ${COMPETITION_ENTRIES_TABLE}
-          where competition_id = :competitionId and drop_id in (:ids)`,
+      const rows = await this.db.execute<{
+        drop_id: string;
+        updated_at: unknown;
+      }>(
+        `select e.drop_id, d.updated_at from ${COMPETITION_ENTRIES_TABLE} e
+           left join ${DROPS_TABLE} d on d.id = e.drop_id
+          where e.competition_id = :competitionId and e.drop_id in (:ids)`,
         { competitionId, ids: chunk }
       );
-      for (const row of rows) existing.add(row.drop_id.toLowerCase());
+      for (const row of rows) {
+        existing.add(row.drop_id.toLowerCase());
+        dropUpdatedAt.set(row.drop_id.toLowerCase(), numOrNull(row.updated_at));
+      }
     }
     const participation = json(competition.participation_config);
     return {
@@ -1203,7 +1222,8 @@ export class WavesChainMirrorDb
       terms: textOrNull(participation.terms),
       signatureRequired: participation.signature_required === true,
       mainStage: Number(competition.main_stage) === 1,
-      existing
+      existing,
+      dropUpdatedAt
     };
   }
 

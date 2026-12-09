@@ -26,6 +26,12 @@ import {
   StoredDocuments
 } from './waves-chain-mirror.docs';
 import { ContentGate, ModerationContentGate } from './waves-chain-mirror.gate';
+import {
+  editedHeightOf,
+  editTimesOf,
+  entryVersions,
+  isEditedEntry
+} from './waves-chain-mirror.edits';
 import { isReleasedEntry } from './waves-chain-mirror.entries';
 import {
   isMainStageDecision,
@@ -334,6 +340,10 @@ export function isDeadlock(error: unknown): boolean {
 /** Chain-side lookups of a decision, read once outside the transaction. */
 interface ChainLookups {
   readonly blockTimes: Map<number, number>;
+  /** Each edited entry's edit time (editTimesOf). */
+  readonly editTimes: Map<string, number>;
+  /** MirrorLookups.editBlockVotes. */
+  readonly editBlockVotes: readonly VoteEvent[];
   readonly resultFinalTimes: Map<number, number>;
   readonly releasedVotes: Map<string, Map<string, string>>;
   /** Entries made on the chain that 6529.io has no row of yet. */
@@ -827,16 +837,19 @@ export class WavesChainMirror {
   ): Promise<DecisionOutcome> {
     const read = await this.store.chainDecision(decisionId);
     if (!read) return { kind: 'skipped', reason: 'gone' };
-    const chain = this.withLegacyIds(read);
-    if (!chain) return { kind: 'skipped', reason: 'legacy_id_invalid' };
+    const unlinked = this.withLegacyIds(read);
+    if (!unlinked) return { kind: 'skipped', reason: 'legacy_id_invalid' };
     // A decision made on the chain has its row once the groups-and-waves
     // pass wrote it (no_competition until then).
     const competitionId =
-      chain.decision.legacyId ?? nativeCompetitionId(chain.decision.decisionId);
-    const resultIds = chainFinalResults(chain).map((r) =>
+      unlinked.decision.legacyId ??
+      nativeCompetitionId(unlinked.decision.decisionId);
+    const resultIds = chainFinalResults(unlinked).map((r) =>
       resultDecisionId(competitionId, r.resultTime)
     );
-    const chainLookups = await this.chainLookups(chain, competitionId, run);
+    const chainLookups = await this.chainLookups(unlinked, competitionId, run);
+    // Each edit's time, which the plan resets the votes and ratings at.
+    const chain = { ...unlinked, editTimes: chainLookups.editTimes };
     const plan = async (
       connection?: ConnectionWrapper<any>
     ): Promise<DecisionOutcome> => {
@@ -898,7 +911,12 @@ export class WavesChainMirror {
   ): Promise<ChainLookups> {
     // Votes' heights above `timesFrom` (a new vote's time; an older vote
     // keeps its row's) and results' (when one went final, if the log has no
-    // RESULT_FINAL for it).
+    // RESULT_FINAL for it); and edits' heights, every run, from the log only
+    // (editTimesOf): the drop's version and the ratings' resets are checked
+    // against them, so they come from stored state alone.
+    const editHeights = chain.entries
+      .filter(isEditedEntry)
+      .flatMap((e) => editedHeightOf(e) ?? []);
     const heights = [
       ...chain.votes
         .map((v) => v.updatedHeight)
@@ -921,9 +939,11 @@ export class WavesChainMirror {
           )
       )
     );
-    const blockTimes = heights.length
-      ? await this.store.blockTimes(heights)
-      : new Map<number, number>();
+    const logged =
+      heights.length || editHeights.length
+        ? await this.store.blockTimes([...heights, ...editHeights])
+        : new Map<number, number>();
+    const blockTimes = new Map(logged);
     // The few the log has no event at, from the gateway.
     const unknown = Array.from(new Set(heights))
       .filter((h) => !blockTimes.has(h))
@@ -932,19 +952,28 @@ export class WavesChainMirror {
       const time = await this.blockTime(height);
       if (time !== null) blockTimes.set(height, time);
     }
+    const edits = editTimesOf(chain.entries, (h) => logged.get(h) ?? null);
+    if (edits.bounded.length) {
+      logger.warn(
+        `[WAVES CHAIN MIRROR] decision ${chain.decision.decisionId}: ${edits.bounded.length} edit time(s) from the replaced entry's last change, the log having no event at the edit's block`
+      );
+    }
+    const timed = { ...chain, editTimes: edits.times };
     return {
       blockTimes,
+      editTimes: edits.times,
       resultFinalTimes: chain.results.length
         ? await this.store.resultFinalTimes(chain.decision.decisionId)
         : new Map(),
       releasedVotes: winners.length
         ? await this.store.releasedVotes(winners)
         : new Map(),
-      nativeEntries: await this.nativeEntries(chain, competitionId, run),
+      nativeEntries: await this.nativeEntries(timed, competitionId, run),
       skippedClaimBuilds: await this.store.skippedClaimBuilds(
         chain.decision.decisionId
       ),
-      voteEvents: await this.voteEventsOf(chain, run)
+      voteEvents: await this.voteEventsOf(chain, run),
+      editBlockVotes: await this.editBlockVotes(timed, edits.bounded)
     };
   }
 
@@ -984,6 +1013,54 @@ export class WavesChainMirror {
   }
 
   /**
+   * MirrorLookups.editBlockVotes: the VOTE events on each latest version
+   * in the block of the edit that made it, when that edit's time is the
+   * log's (a bound sits before the block, so none is needed). Read by entry
+   * and height, as the log is indexed: one read per edit height.
+   */
+  private async editBlockVotes(
+    chain: ChainDecisionState,
+    bounded: readonly string[]
+  ): Promise<VoteEvent[]> {
+    const versions = entryVersions(chain);
+    const byId = new Map(
+      chain.entries.map((e) => [e.entryId.toLowerCase(), e])
+    );
+    const latestByHeight = new Map<number, string[]>();
+    for (const entry of chain.entries) {
+      if (isEditedEntry(entry) || !versions.isLatest(entry.entryId)) continue;
+      const previous = versions.previousOf(entry.entryId);
+      const replaced = previous ? byId.get(previous) : undefined;
+      if (!previous || !replaced || bounded.includes(previous)) continue;
+      const height = editedHeightOf(replaced);
+      if (height === null) continue;
+      latestByHeight.set(height, [
+        ...(latestByHeight.get(height) ?? []),
+        entry.entryId
+      ]);
+    }
+    const out: VoteEvent[] = [];
+    for (const [height, entryIds] of Array.from(latestByHeight.entries())) {
+      const logged = await this.store.decisionVoteEvents(
+        chain.decision.decisionId,
+        entryIds,
+        { height: height - 1, seq: Number.MAX_SAFE_INTEGER },
+        { height, seq: Number.MAX_SAFE_INTEGER },
+        EDIT_BLOCK_VOTES
+      );
+      if (logged.length >= EDIT_BLOCK_VOTES) {
+        logger.warn(
+          `[WAVES CHAIN MIRROR] decision ${chain.decision.decisionId}: over ${EDIT_BLOCK_VOTES} votes in the edit block at ${height}, rated from the first`
+        );
+      }
+      out.push(
+        ...logged.map(voteEventOf).filter((v): v is VoteEvent => v !== null)
+      );
+    }
+    return out;
+  }
+
+  /**
    * The content of each entry made on the chain that 6529.io has no row
    * of: its manifest read and checked, its fields validated, and, when
    * writing, its content past moderation (a refusal is kept, so it is
@@ -997,16 +1074,29 @@ export class WavesChainMirror {
     run: MirrorRun
   ): Promise<Map<string, NativeEntryLookup>> {
     const out = new Map<string, NativeEntryLookup>();
+    // An edited entry's latest version, under its first version's drop.
+    const versions = entryVersions(chain);
     const candidates = chain.entries.filter(
-      (e) => e.legacyId === null && !isReleasedEntry(e)
+      (e) => e.legacyId === null && !isReleasedEntry(e) && !isEditedEntry(e)
     );
     if (!candidates.length) return out;
     const context = await this.store.nativeEntryContext(
       competitionId,
-      candidates.map((e) => e.entryId)
+      candidates.map((e) => versions.rootOf(e.entryId))
     );
     if (!context) return out;
-    const needed = candidates.filter((e) => !context.existing.has(e.entryId));
+    // A new entry's, and an edit's whose drop shows an older version.
+    const isEdit = (e: ChainEntryRow) =>
+      context.existing.has(versions.rootOf(e.entryId));
+    const needed = candidates.filter((e) => {
+      if (!isEdit(e)) return true;
+      const madeAt = versions.madeAt(e.entryId);
+      return (
+        typeof madeAt === 'number' &&
+        (context.dropUpdatedAt?.get(versions.rootOf(e.entryId)) ?? null) !==
+          madeAt
+      );
+    });
     if (!needed.length) return out;
     const now = this.clock();
     const held = await this.store.heldEntries(needed.map((e) => e.entryId));
@@ -1087,7 +1177,8 @@ export class WavesChainMirror {
             context: { ...context, competitionId }
           })
         : content;
-      if (found.ok) {
+      // An edit writes no collaboration rows (the first version's stay).
+      if (found.ok && !isEdit(entry)) {
         // The collaboration write's own checks, before the transaction: an
         // entry they refuse is held, not the whole decision failed.
         const collaboration = await collaborationCheck(
@@ -1110,8 +1201,9 @@ export class WavesChainMirror {
         }
       }
       if (found.ok && run.write) {
+        // Checked as the drop people see: the first version's.
         const verdict = await this.gate.check({
-          dropId: entry.entryId,
+          dropId: versions.rootOf(entry.entryId),
           authorProfileId,
           waveId: context.waveId,
           content: found.content
@@ -1166,6 +1258,7 @@ export class WavesChainMirror {
         chainLookups.releasedVotes.get(entryId) ?? none,
       nativeEntry: (entryId) => chainLookups.nativeEntries.get(entryId) ?? null,
       voteEvents: () => chainLookups.voteEvents,
+      editBlockVotes: () => chainLookups.editBlockVotes,
       skippedClaimBuilds: () => chainLookups.skippedClaimBuilds
     };
   }
@@ -1189,6 +1282,9 @@ export function voteEventOf(event: LoggedVote): VoteEvent | null {
     entryTotalAfter: stringOrNull(data.entryTotalAfter)
   };
 }
+
+/** The edit-block VOTE events a decision reads at most per edit height. */
+const EDIT_BLOCK_VOTES = 10_000;
 
 /** Block times a decision asks the gateway for at most, each run. */
 const GATEWAY_BLOCK_TIMES = 20;
