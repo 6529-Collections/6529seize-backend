@@ -134,6 +134,7 @@ holds secrets: keep it in a private temporary file and never print it.
 
 ```bash
 key=OPENAPI_DRIFT_SENTRY # or OPENAPI_REQUEST_VALIDATION
+value=off
 profile=6529-prod-sso    # staging: 6529-staging-sso
 region=us-east-1         # staging: eu-west-1
 umask 077
@@ -144,7 +145,8 @@ aws lambda get-function-configuration --function-name seizeAPI \
   --query '{Variables: Environment.Variables, RevisionId: RevisionId}' \
   --output json > "$workdir/current.json"
 revision="$(jq -r '.RevisionId' "$workdir/current.json")"
-jq --arg key "$key" '{Variables: (.Variables + {($key): "off"})}' \
+jq --arg key "$key" --arg value "$value" \
+  '{Variables: (.Variables + {($key): $value})}' \
   "$workdir/current.json" > "$workdir/next.json"
 aws lambda update-function-configuration --function-name seizeAPI \
   --profile "$profile" --region "$region" --revision-id "$revision" \
@@ -159,8 +161,9 @@ the function: run the commands again. Then make it stick, or the next deploy
 puts back a non-empty repository variable:
 
 ```bash
-gh variable set "${key}_PROD" --body off --repo 6529-Collections/6529seize-backend
+gh variable set "${key:?set key first}_PROD" --body "${value:?set value first}" \
+  --repo 6529-Collections/6529seize-backend
 ```
 
-(`"${key}_STAGING"` for staging.) To lower response sampling only, use the
-same steps with `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `"0"`.
+(`_STAGING` for staging.) To lower response sampling only, use the same steps
+with `key=OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `value=0`.
