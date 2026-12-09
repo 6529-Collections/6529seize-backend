@@ -3869,15 +3869,15 @@ paths:
         any other wallets of the identity listed to also sign, can find it and
         sign later. Obtain the draft with POST /v1/draft on the 6529 Network
         gateway, naming the other signers as its cosigners. Authenticate as the
-        draft's role 0 wallet, which must already belong to the target
-        identity, and include that wallet's signature. The joining wallet is
-        role 4; each other wallet that also signs is role 2. Under the identity
-        control rule the relay holds a join only if the network would take it:
-        the role 0 wallet and every role 2 wallet are long-standing wallets of
-        the identity, and a join that will wait is refused while the role 0
-        wallet already has 2 waiting changes or the identity has 32. It checks
-        again just before it submits. The answer's notice says when the join
-        will wait. The relay submits automatically once every listed wallet has
+        draft's role 0 wallet, which must already belong to the target identity,
+        and include that wallet's signature. The joining wallet is role 4; each
+        other wallet that also signs is role 2. Under the identity control rule
+        the relay holds a join only if the network would take it: the role 0
+        wallet and every role 2 wallet are long-standing wallets of the
+        identity, and a join that will wait is refused while the role 0 wallet
+        already has 2 waiting changes or the identity has 32. It checks again
+        just before it submits. The answer's notice says when the join will
+        wait. The relay submits automatically once every listed wallet has
         signed. Repeating a request for an already submitted join returns its
         current state.
       operationId: createChainPendingOperation
@@ -3988,10 +3988,10 @@ paths:
         - Chain Relay
       summary: Retry submission of a fully signed wallet join
       description: >-
-        The creator or any required signer can retry an unexpired PENDING
-        join using the stored signatures. Retry when every signer has signed
-        and the request is still PENDING after a delivery failure. For a
-        SUBMITTED join, poll its status to settle an unknown outcome.
+        The creator or any required signer can retry an unexpired PENDING join
+        using the stored signatures. Retry when every signer has signed and the
+        request is still PENDING after a delivery failure. For a SUBMITTED join,
+        poll its status to settle an unknown outcome.
       operationId: retryChainPendingOperation
       security:
         - bearerAuth: []
@@ -4025,8 +4025,8 @@ paths:
         wallet uses role 4. Another wallet of the identity that the join lists
         to also sign uses role 2, and its place is found by the authenticated
         wallet. Once every listed wallet has signed, the relay checks the join
-        against the network again and submits it, or records why it did not,
-        and returns its current state.
+        against the network again and submits it, or records why it did not, and
+        returns its current state.
       operationId: signChainPendingOperation
       security:
         - bearerAuth: []
@@ -6860,7 +6860,8 @@ paths:
             type: string
             minLength: 1
             maxLength: 1849
-            pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(,[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}){0,49}$"
+            pattern: >-
+              ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(,[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}){0,49}$
         - name: include
           in: query
           required: false
@@ -10481,7 +10482,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiDropBookmarksStatus"
         "400":
-          description: "Invalid `drop_id`, or an unknown query parameter."
+          description: Invalid `drop_id`, or an unknown query parameter.
           content:
             application/json:
               schema:
@@ -19400,7 +19401,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProfileCmsPackage"
         "400":
-          description: "Invalid `profile_id`, `package_id` or `version`."
+          description: Invalid `profile_id`, `package_id` or `version`.
           content:
             application/json:
               schema:
@@ -21212,10 +21213,10 @@ paths:
           in: query
           required: false
           description: >-
-            Entries per page. Outside NIC mode the default is 500, a larger value
-            gets pages of 500 entries, a value is read up to its first non-digit
-            (`20abc` is 20), and an invalid or non-positive value gets 50. NIC
-            mode defaults to 50 and accepts whole numbers from 1 to 500;
+            Entries per page. Outside NIC mode the default is 500, a larger
+            value gets pages of 500 entries, a value is read up to its first
+            non-digit (`20abc` is 20), and an invalid or non-positive value gets
+            50. NIC mode defaults to 50 and accepts whole numbers from 1 to 500;
             anything else answers 400.
           schema:
             type: integer
@@ -25875,7 +25876,8 @@ paths:
           required: false
           schema:
             type: string
-            pattern: "^([Ss][Ee][Aa][Rr][Cc][Hh]|[Oo][Vv][Ee][Rr][Vv][Ii][Ee][Ww]|[Hh][Oo][Tt]|[Ff][Aa][Vv][Oo][Uu][Rr][Ii][Tt][Ee][Ss])$"
+            pattern: >-
+              ^([Ss][Ee][Aa][Rr][Cc][Hh]|[Oo][Vv][Ee][Rr][Vv][Ii][Ee][Ww]|[Hh][Oo][Tt]|[Ff][Aa][Vv][Oo][Uu][Rr][Ii][Tt][Ee][Ss])$
         - name: page
           in: query
           description: Default is 1
@@ -25944,7 +25946,8 @@ paths:
           required: false
           schema:
             type: string
-            pattern: "^([Mm][Oo][Ss][Tt]_[Ss][Uu][Bb][Ss][Cc][Rr][Ii][Bb][Ee][Dd]|[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo]|[Ss][Cc][Oo][Rr][Ee][Dd]_[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo])$"
+            pattern: >-
+              ^([Mm][Oo][Ss][Tt]_[Ss][Uu][Bb][Ss][Cc][Rr][Ii][Bb][Ee][Dd]|[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo]|[Ss][Cc][Oo][Rr][Ee][Dd]_[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo])$
         - name: only_waves_followed_by_authenticated_user
           in: query
           description: >-
@@ -25962,7 +25965,8 @@ paths:
           required: false
           schema:
             type: string
-            pattern: "^(|[Pp][Ii][Nn][Nn][Ee][Dd]|[Nn][Oo][Tt]_[Pp][Ii][Nn][Nn][Ee][Dd])$"
+            pattern: >-
+              ^(|[Pp][Ii][Nn][Nn][Ee][Dd]|[Nn][Oo][Tt]_[Pp][Ii][Nn][Nn][Ee][Dd])$
         - name: score_sort
           in: query
           description: >-
@@ -25974,7 +25978,8 @@ paths:
           required: false
           schema:
             type: string
-            pattern: "^([Bb][Aa][Ll][Aa][Nn][Cc][Ee][Dd]|[Qq][Uu][Aa][Ll][Ii][Tt][Yy]|[Hh][Oo][Tt][Nn][Ee][Ss][Ss]|[Rr][Ee][Pp])$"
+            pattern: >-
+              ^([Bb][Aa][Ll][Aa][Nn][Cc][Ee][Dd]|[Qq][Uu][Aa][Ll][Ii][Tt][Yy]|[Hh][Oo][Tt][Nn][Ee][Ss][Ss]|[Rr][Ee][Pp])$
         - name: min_visibility_score
           in: query
           description: >-
@@ -26029,7 +26034,8 @@ paths:
           required: false
           schema:
             type: string
-            pattern: "^([Tt][Rr][Uu][Ss][Tt][Ee][Dd]_[Vv][Ii][Ss][Ii][Bb][Ll][Ee]|[Ee][Xx][Pp][Ll][Oo][Rr][Aa][Tt][Ii][Oo][Nn]_[Nn][Ee][Uu][Tt][Rr][Aa][Ll]|[Dd][Ee][Mm][Oo][Tt][Ee][Dd]|[Ss][Uu][Pp][Pp][Rr][Ee][Ss][Ss][Ee][Dd])$"
+            pattern: >-
+              ^([Tt][Rr][Uu][Ss][Tt][Ee][Dd]_[Vv][Ii][Ss][Ii][Bb][Ll][Ee]|[Ee][Xx][Pp][Ll][Oo][Rr][Aa][Tt][Ii][Oo][Nn]_[Nn][Ee][Uu][Tt][Rr][Aa][Ll]|[Dd][Ee][Mm][Oo][Tt][Ee][Dd]|[Ss][Uu][Pp][Pp][Rr][Ee][Ss][Ss][Ee][Dd])$
         - name: exclude_followed
           in: query
           description: >-
@@ -30901,9 +30907,9 @@ components:
         state:
           type: string
           description: >-
-            waiting: the network holds the join as a pending change until
-            dueMs, and any long-standing wallet of the identity can cancel it
-            until then. applied: the joining wallet is a wallet of the identity.
+            waiting: the network holds the join as a pending change until dueMs,
+            and any long-standing wallet of the identity can cancel it until
+            then. applied: the joining wallet is a wallet of the identity.
           enum:
             - waiting
             - applied
@@ -31187,8 +31193,8 @@ components:
         signatures:
           type: array
           description: >-
-            Signatures collected so far, including the role 0 signature. A role 2
-            signature is matched to the listed wallet that made it.
+            Signatures collected so far, including the role 0 signature. A role
+            2 signature is matched to the listed wallet that made it.
           minItems: 1
           maxItems: 16
           items:
@@ -47887,7 +47893,12 @@ components:
           type: string
           nullable: true
         has_distribution:
-          type: boolean
+          type: integer
+          minimum: 0
+          maximum: 1
+          description: >-
+            1 when the distribution records hold this card (same contract and
+            token ID), otherwise 0. An integer, not a boolean.
         highest_offer:
           type: number
           format: float
@@ -49055,13 +49066,11 @@ components:
         xtdh:
           type: number
           format: double
-          description: >-
-            Not returned by this endpoint, which has never included xTDH.
+          description: Not returned by this endpoint, which has never included xTDH.
         xtdh_rank:
           type: integer
           format: int64
-          description: >-
-            Not returned by this endpoint, which has never included xTDH.
+          description: Not returned by this endpoint, which has never included xTDH.
     ApiOwnerBalanceMemes:
       type: object
       required:
