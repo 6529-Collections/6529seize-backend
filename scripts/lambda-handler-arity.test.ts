@@ -14,19 +14,6 @@ import { build } from 'esbuild';
 const repoRoot = path.resolve(__dirname, '..');
 const run = promisify(execFile);
 
-// Packages the service builds keep out of their bundles (native or binary).
-const EXTERNAL = [
-  '@contentauth/c2pa-node',
-  '@ffmpeg-installer/ffmpeg',
-  'db-migrate',
-  'db-migrate-mysql',
-  'fluent-ffmpeg',
-  'imagescript',
-  'libheif-js',
-  'libheif-js/*',
-  'sharp'
-];
-
 const CHECK = `
 const [file, name] = process.argv.slice(1);
 try {
@@ -135,13 +122,15 @@ async function bundle(entries: Entry[], outdir: string): Promise<void> {
         path.join(repoRoot, entry.file)
       ])
     );
+  // Only this repository's code is bundled; packages load from node_modules
+  // at check time, which keeps the build and every check process small.
   const shared = {
     bundle: true,
+    packages: 'external' as const,
     platform: 'node' as const,
     target: 'es2020',
     format: 'cjs' as const,
     outdir,
-    external: EXTERNAL,
     logLevel: 'silent' as const
   };
   const api = entries.filter((entry) => entry.cwd === 'src/api-serverless');
@@ -172,7 +161,7 @@ async function inspect(
   const file = path.join(outdir, `${bundleName(entries, entry)}.js`);
   const { stdout } = await run(
     process.execPath,
-    ['-e', CHECK, file, entry.exportName],
+    ['--max-old-space-size=1024', '-e', CHECK, file, entry.exportName],
     {
       cwd: path.join(repoRoot, entry.cwd),
       timeout: 120_000,
@@ -180,8 +169,8 @@ async function inspect(
       env: {
         PATH: process.env.PATH,
         NODE_PATH: [
-          path.join(repoRoot, 'node_modules'),
-          path.join(repoRoot, 'src/api-serverless/node_modules')
+          path.join(repoRoot, entry.cwd, 'node_modules'),
+          path.join(repoRoot, 'node_modules')
         ].join(path.delimiter),
         AWS_REGION: 'eu-west-1',
         AWS_LAMBDA_FUNCTION_NAME: entry.exportName
@@ -203,15 +192,13 @@ async function inspect(
 async function inspectAll(entries: Entry[], outdir: string): Promise<string[]> {
   const failures: string[] = [];
   const queue = [...entries];
-  const workers = Array.from(
-    { length: Math.max(1, Math.min(4, os.cpus().length - 1)) },
-    async () => {
-      for (let entry = queue.shift(); entry; entry = queue.shift()) {
-        const failure = await inspect(entries, entry, outdir);
-        if (failure) failures.push(failure);
-      }
+  // Two at a time: CI runs this beside Jest workers and a MySQL container.
+  const workers = Array.from({ length: 2 }, async () => {
+    for (let entry = queue.shift(); entry; entry = queue.shift()) {
+      const failure = await inspect(entries, entry, outdir);
+      if (failure) failures.push(failure);
     }
-  );
+  });
   await Promise.all(workers);
   return failures.sort((a, b) => a.localeCompare(b));
 }
