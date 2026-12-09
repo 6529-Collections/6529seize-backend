@@ -80,8 +80,11 @@ before starting the next.
 Steps 2 to 4 pass their deployment's build, artifact, version and health
 checks. On staging, after step 4, submit a test entry, edit it inside its
 window and check that the edit saves; after the window closes the edit is
-refused with `COMPETITION_ENTRY_EDIT_WINDOW_CLOSED`. An edit resets the entry's
-votes, so do not test on a real production entry.
+refused with `COMPETITION_ENTRY_EDIT_WINDOW_CLOSED`. Then submit a test entry
+that mentions one person and, inside its window, edit it so it keeps that
+mention and adds one more; only the newly mentioned person gets a mention
+notice. An edit resets the entry's votes, so do not test on a real production
+entry.
 
 For a rollback, revert only the api code and keep `votes_reset` on the entity
 (`src/entities/ICompetitionEntryContentVersion.ts`). Never run a full-scope
