@@ -137,6 +137,15 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'schema ApiTdhEdition.properties.hodl_rate',
     { type: 'number', format: 'double' }
   ],
+  // Drop traces have always served the earlier drops' deleted flags as 1 or 0.
+  [
+    'schema ApiDropTraceItem.properties.is_deleted',
+    {
+      description:
+        'Whether the drop was deleted. The drops before the requested one carry 1 or 0; the requested drop itself carries false.',
+      oneOf: [{ type: 'boolean' }, { type: 'integer', enum: [0, 1] }]
+    }
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],
