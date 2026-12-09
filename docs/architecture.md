@@ -1966,10 +1966,14 @@ merged feed of canonical transactions and market actions. Quoted quantities can
 share inventory or funding and are not a verified executable security budget.
 The activity feed uses the API read pool, including partition discovery and
 history metadata. Token activity selects bounded token and collection-event
-pages separately using the existing token/time index, then merges their IDs
+pages separately through the token/time index (forced for the token's own
+page, and for the collection page when no wallet or action filter applies),
+then merges their IDs
 before fetching public event fields. Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
-indexes and deduplicate the IDs before fetching the final page. Order-book
+indexes and deduplicate the IDs before fetching the final page. Other
+single-collection requests without a wallet read a contract/time/kind index in
+order and filter the action on its entries. Order-book
 snapshots, critical partition discovery and order-status validation continue to
 use the writer.
 See the [market depth runbook](../ops/runbooks/market-depth.md) for interpretation,

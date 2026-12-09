@@ -253,6 +253,11 @@ export class MarketDepthCurrentOrderEntity {
   executable_caveats!: MarketDepthJsonValue | null;
 }
 
+// One token's events, and with `token_id IS NULL` the collection-level ones.
+export const MARKET_DEPTH_TOKEN_ACTIVITY_INDEX = {
+  name: 'idx_market_depth_events_token_occurred',
+  columns: ['chain_id', 'contract', 'token_id', 'occurred_at', 'event_id']
+};
 export const MARKET_DEPTH_MAKER_ACTIVITY_INDEX = {
   name: 'idx_market_depth_events_maker_occurred',
   columns: ['chain_id', 'contract', 'maker', 'occurred_at', 'event_id']
@@ -261,8 +266,20 @@ export const MARKET_DEPTH_TAKER_ACTIVITY_INDEX = {
   name: 'idx_market_depth_events_taker_occurred',
   columns: ['chain_id', 'contract', 'taker', 'occurred_at', 'event_id']
 };
+// Collection-wide activity: newest events of one contract in index order.
+// `kind` lets the action filter run on index entries, so only the returned
+// page is read from the table.
+export const MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX = {
+  name: 'idx_market_depth_events_contract_occurred_kind',
+  columns: ['chain_id', 'contract', 'occurred_at', 'event_id', 'kind']
+};
 
 @Entity(MARKET_DEPTH_EVENTS_TABLE)
+@Index(
+  MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.name,
+  MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.columns,
+  { synchronize: false }
+)
 @Index(
   MARKET_DEPTH_MAKER_ACTIVITY_INDEX.name,
   MARKET_DEPTH_MAKER_ACTIVITY_INDEX.columns,
@@ -281,13 +298,10 @@ export const MARKET_DEPTH_TAKER_ACTIVITY_INDEX = {
 ])
 @Index('idx_market_depth_events_order', ['source', 'order_id'])
 @Index('idx_market_depth_events_occurred', ['occurred_at', 'event_id'])
-@Index('idx_market_depth_events_token_occurred', [
-  'chain_id',
-  'contract',
-  'token_id',
-  'occurred_at',
-  'event_id'
-])
+@Index(
+  MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name,
+  MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.columns
+)
 @Index('idx_market_depth_events_contract_observed', [
   'chain_id',
   'contract',
