@@ -17,8 +17,10 @@ const MAX_LOCK_WAITS = 20;
 const MAX_LOCK_GROUPS = 40;
 const SQL_SHAPE_LENGTH = 300;
 // String, hex and number literals, so a logged statement keeps its shape only.
+// MySQL cuts INNODB_TRX.trx_query at 1024 characters, so a quoted value may
+// run to the end of the text without its closing quote.
 const SQL_LITERALS =
-  /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?\b/gi;
+  /'(?:[^'\\]|\\.)*(?:'|\\?$)|"(?:[^"\\]|\\.)*(?:"|\\?$)|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?\b/gi;
 
 // Every diagnostic read is a bounded SELECT on MySQL's own lock tables.
 const TRANSACTIONS_SQL = `SELECT /*+ MAX_EXECUTION_TIME(1000) */

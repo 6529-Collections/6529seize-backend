@@ -128,6 +128,30 @@ describe('marketDepthSqlShape', () => {
     expect(marketDepthSqlShape(null)).toBeNull();
   });
 
+  it('hides a quoted value that MySQL cut off before its closing quote', () => {
+    expect(
+      marketDepthSqlShape(
+        `INSERT INTO market_depth_events (event_id, raw) VALUES ('e1', '{"maker":"0xabc`
+      )
+    ).toBe('INSERT INTO market_depth_events (event_id, raw) VALUES (?, ?');
+    expect(marketDepthSqlShape(`SELECT "a\\`)).toBe('SELECT ?');
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[a-z0-9]{8,40}$/),
+        fc.constantFrom("'", '"'),
+        fc.integer({ min: 0, max: 900 }),
+        (value, quote, padding) => {
+          // Escaped as the MySQL client escapes interpolated strings.
+          const payload = `{"payload":"${value}`.replace(/["'\\]/g, '\\$&');
+          const truncated = `INSERT INTO t (a, raw) VALUES (${'1, '.repeat(
+            padding
+          )}${quote}${payload}`;
+          expect(marketDepthSqlShape(truncated)).not.toContain(value);
+        }
+      )
+    );
+  });
+
   it('never logs a quoted value', () => {
     fc.assert(
       fc.property(fc.stringMatching(/^[a-z0-9]{8,40}$/), (value) => {

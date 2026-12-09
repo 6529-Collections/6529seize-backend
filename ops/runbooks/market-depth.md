@@ -152,7 +152,8 @@ the writer's own lock tables on a fresh connection:
 
 - `transactions`: every open InnoDB transaction (oldest first, at most 20) with
   its age, wait, rows locked and modified, and the shape of its current or
-  latest statement. Literal values are replaced with `?`.
+  latest statement. Literal values are replaced with `?`, including a value
+  MySQL cut off before its closing quote.
 - `lock_waits`: writers still waiting, with the blocking transaction, table,
   index and lock modes.
 - `locks`: lock counts per transaction, table, index, type and mode.
@@ -163,7 +164,9 @@ the writer's own lock tables on a fresh connection:
 The snapshot is taken after the failed write's own wait ended, so a holder that
 committed in that moment is missing; other writers still waiting usually name
 it. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),
-`contract`, `rows` and `elapsed_ms` to match a warning to its invocation.
+`contract`, `rows` and `elapsed_ms` to match a warning to its invocation. The
+snapshot runs after a publication's `[SNAPSHOT PUBLICATION]` record, so its
+time never counts as lock wait or hold.
 
 ## Deployment and verification
 

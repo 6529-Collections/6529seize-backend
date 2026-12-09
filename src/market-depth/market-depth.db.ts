@@ -560,50 +560,54 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         event_count: input.event_count
       };
     };
-    try {
-      const result = await withMarketDepthLockDiagnostics(
-        {
-          operation: 'publish_snapshot',
+    const timedPublish = async (): Promise<MarketDepthSnapshotMetadata> => {
+      try {
+        const result = await this.executeNativeQueriesInTransaction(publish, {
+          isolationLevel: 'READ COMMITTED'
+        });
+        outcome = 'committed';
+        return result;
+      } finally {
+        // Include transaction finalization: logging inside publish would omit
+        // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
+        // does not claim that an unacknowledged COMMIT was rolled back.
+        const finishedAt = performance.now();
+        logger.info('[SNAPSHOT PUBLICATION]', {
           source,
           contract,
           collection_slug: collectionSlug,
-          rows: input.orders.length
-        },
-        this.lockDiagnosticsQuery,
-        () =>
-          this.executeNativeQueriesInTransaction(publish, {
-            isolationLevel: 'READ COMMITTED'
-          })
-      );
-      outcome = 'committed';
-      return result;
-    } finally {
-      // Include transaction finalization: logging inside publish would omit
-      // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
-      // does not claim that an unacknowledged COMMIT was rolled back.
-      const finishedAt = performance.now();
-      logger.info('[SNAPSHOT PUBLICATION]', {
+          snapshot_id: input.id,
+          order_count: input.orders.length,
+          outcome,
+          phase,
+          lock_acquired: lockAcquiredAt !== null,
+          lock_wait_timeout_s: lockWaitTimeoutSeconds,
+          lock_wait_ms:
+            lockRequestedAt === null
+              ? null
+              : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
+          lock_held_ms:
+            lockAcquiredAt === null
+              ? null
+              : Math.round(finishedAt - lockAcquiredAt),
+          insert_ms: insertMs === null ? null : Math.round(insertMs),
+          total_ms: Math.round(finishedAt - startedAt)
+        });
+      }
+    };
+    // Outside the timed attempt, so the timing record above never includes
+    // the lock diagnostics that run after a failed attempt.
+    return withMarketDepthLockDiagnostics(
+      {
+        operation: 'publish_snapshot',
         source,
         contract,
         collection_slug: collectionSlug,
-        snapshot_id: input.id,
-        order_count: input.orders.length,
-        outcome,
-        phase,
-        lock_acquired: lockAcquiredAt !== null,
-        lock_wait_timeout_s: lockWaitTimeoutSeconds,
-        lock_wait_ms:
-          lockRequestedAt === null
-            ? null
-            : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
-        lock_held_ms:
-          lockAcquiredAt === null
-            ? null
-            : Math.round(finishedAt - lockAcquiredAt),
-        insert_ms: insertMs === null ? null : Math.round(insertMs),
-        total_ms: Math.round(finishedAt - startedAt)
-      });
-    }
+        rows: input.orders.length
+      },
+      this.lockDiagnosticsQuery,
+      timedPublish
+    );
   }
 
   async getLatestCompletedSnapshot(
