@@ -68,7 +68,7 @@ fields @timestamp, @message
 ## Settings
 
 | Lambda variable                           | Values                | Default |
-| ----------------------------------------- | --------------------- | ------------------ |
+| ----------------------------------------- | --------------------- | ------- |
 | `OPENAPI_REQUEST_VALIDATION`              | `off`, `log`          | `off`   |
 | `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` | `0` to `1` (6 digits) | `0`     |
 | `OPENAPI_DRIFT_SENTRY`                    | `off`, `on`           | `off`   |
@@ -127,12 +127,13 @@ type and path in `REVIEWED_JOI_RULES`
 
 ## Turning it off (kill switch)
 
-To stop only the Sentry events, set `OPENAPI_DRIFT_SENTRY` to `off` the same
-way. To stop the checks altogether, change only `OPENAPI_REQUEST_VALIDATION`
-on the live function, conditional on the revision you read. The environment
+Change one key on the live function, conditional on the revision you read:
+`OPENAPI_DRIFT_SENTRY` to stop only the Sentry events, or
+`OPENAPI_REQUEST_VALIDATION` to stop the checks altogether. The environment
 holds secrets: keep it in a private temporary file and never print it.
 
 ```bash
+key=OPENAPI_DRIFT_SENTRY # or OPENAPI_REQUEST_VALIDATION
 profile=6529-prod-sso    # staging: 6529-staging-sso
 region=us-east-1         # staging: eu-west-1
 umask 077
@@ -143,7 +144,7 @@ aws lambda get-function-configuration --function-name seizeAPI \
   --query '{Variables: Environment.Variables, RevisionId: RevisionId}' \
   --output json > "$workdir/current.json"
 revision="$(jq -r '.RevisionId' "$workdir/current.json")"
-jq '{Variables: (.Variables + {OPENAPI_REQUEST_VALIDATION: "off"})}' \
+jq --arg key "$key" '{Variables: (.Variables + {($key): "off"})}' \
   "$workdir/current.json" > "$workdir/next.json"
 aws lambda update-function-configuration --function-name seizeAPI \
   --profile "$profile" --region "$region" --revision-id "$revision" \
@@ -154,12 +155,12 @@ aws lambda wait function-updated-v2 --function-name seizeAPI \
 ```
 
 If the update fails with `PreconditionFailedException`, someone else changed
-the function: run the commands again. Then make it stick for later deploys:
+the function: run the commands again. Then make it stick, or the next deploy
+puts back a non-empty repository variable:
 
 ```bash
-gh variable set OPENAPI_REQUEST_VALIDATION_PROD --body off --repo 6529-Collections/6529seize-backend
+gh variable set "${key}_PROD" --body off --repo 6529-Collections/6529seize-backend
 ```
 
-(`OPENAPI_REQUEST_VALIDATION_STAGING` for staging.) To lower response
-sampling only, use the same steps with
-`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: "0"`.
+(`"${key}_STAGING"` for staging.) To lower response sampling only, use the
+same steps with `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `"0"`.
