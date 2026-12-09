@@ -3,6 +3,7 @@ import { MEMES_CONTRACT } from '@/constants';
 import { DropForgeWorker } from '@/drop-forge/drop-forge.worker';
 import { DropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import {
+  ChainReceipt,
   claimAbi,
   encodeLaunchAction,
   LaunchChain
@@ -29,6 +30,7 @@ import {
   verifyResearchSupply
 } from '@/drop-forge/drop-forge.research';
 import { mintingClaimActionsDb } from '@/api/minting-claims/minting-claim-actions.db';
+import { FINALIZED_INDEXING_LAG_WARNING } from '@/drop-forge/drop-forge.supply';
 
 jest.mock('@/drop-forge/drop-forge.settings', () => ({
   ...jest.requireActual('@/drop-forge/drop-forge.settings'),
@@ -91,7 +93,7 @@ function setup(total = 287) {
     verify: jest.fn(async () =>
       verifyResearchSupply(data, research, total, now, false)
     ),
-    receipt: jest.fn(async () =>
+    receipt: jest.fn<Promise<ChainReceipt | null>, [string]>(async () =>
       receipt
         ? {
             status: 1,
@@ -103,6 +105,7 @@ function setup(total = 287) {
     ),
     broadcast: jest.fn().mockResolvedValue(undefined)
   };
+  const save = jest.fn().mockResolvedValue(undefined);
   const repository = {
     wallet: async (
       _: string,
@@ -111,7 +114,7 @@ function setup(total = 287) {
     active: async () => [record],
     find: async () => record,
     lockLaunch: async () => record,
-    save: jest.fn().mockResolvedValue(undefined),
+    save,
     source: async () => source
   } as unknown as DropForgeRepository;
   const signer = {
@@ -137,6 +140,7 @@ function setup(total = 287) {
     pending,
     signer,
     chain,
+    save,
     acknowledge,
     advance: (seconds: number) => {
       now += seconds;
@@ -379,16 +383,13 @@ function expiredManualResearch(total: number) {
   return { ...fixture, record };
 }
 
-const staleIndexWarning =
-  'Transaction indexing coverage is more than five minutes behind finalized chain state';
-
 it.each(['RUNNING', 'BLOCKED'] as const)(
   'completes a %s launch once the index catches up with manual Research',
   async (state) => {
     const { worker, research, record, chain, signer, advance } =
       expiredManualResearch(305);
     record.state = state;
-    if (state === 'BLOCKED') record.error = staleIndexWarning;
+    if (state === 'BLOCKED') record.error = FINALIZED_INDEXING_LAG_WARNING;
     chain.completed.mockImplementationOnce(async () => {
       const evidence = {
         status: 'WAITING' as const,
@@ -424,29 +425,32 @@ it.each(['RUNNING', 'BLOCKED'] as const)(
 );
 
 it('closes an already settled blocked launch on a targeted delivery exactly once', async () => {
-  const { worker, research, record, chain, signer } =
+  const { worker, research, record, chain, signer, save } =
     expiredManualResearch(305);
   record.state = 'BLOCKED';
-  record.error = staleIndexWarning;
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
   research.state = 'CONFIRMED';
 
   await worker.tick(record.id);
+  expect(record.state).toBe('COMPLETED');
   await worker.tick(record.id);
 
-  expect(record.state).toBe('COMPLETED');
   expect(record.error).toBeNull();
   expect(record.data.events.map(({ content }) => content)).toEqual([
     'All launch work completed, including post-mint Research reconciliation.'
   ]);
   expect(chain.receipt).toHaveBeenCalledWith('manual-research');
+  expect(chain.receipt).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledTimes(1);
   expect(signer.sign).not.toHaveBeenCalled();
   expect(chain.broadcast).not.toHaveBeenCalled();
 });
 
 it('keeps a settled blocked launch blocked while a manual proof still needs review', async () => {
-  const { worker, research, record, data, signer } = expiredManualResearch(305);
+  const { worker, research, record, data, chain, signer, save } =
+    expiredManualResearch(305);
   record.state = 'BLOCKED';
-  record.error = staleIndexWarning;
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
   research.state = 'CONFIRMED';
   data.manual_transactions!.push({
     hash: 'unverified-manual-transaction',
@@ -457,26 +461,87 @@ it('keeps a settled blocked launch blocked while a manual proof still needs revi
   await worker.tick(record.id);
 
   expect(record.state).toBe('BLOCKED');
-  expect(record.error).toBe(staleIndexWarning);
+  expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
+  expect(chain.receipt).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
   expect(signer.sign).not.toHaveBeenCalled();
 });
 
-it('keeps a settled launch blocked when a confirmed receipt is no longer canonical', async () => {
-  const { worker, research, record, data, signer } = expiredManualResearch(305);
+it('leaves other blocked reasons in place when all actions are settled', async () => {
+  const { worker, research, record, chain, save } = expiredManualResearch(305);
   record.state = 'BLOCKED';
-  record.error = staleIndexWarning;
+  record.error = 'Operator review required';
   research.state = 'CONFIRMED';
-  const initialization = data.actions.find(
-    (action) => action.kind === 'INITIALIZE'
-  )!;
-  initialization.hash = 'initialization-receipt';
-  initialization.block_hash = 'old-block';
 
   await worker.tick(record.id);
 
   expect(record.state).toBe('BLOCKED');
+  expect(record.error).toBe('Operator review required');
+  expect(chain.receipt).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('detects a removed Research receipt mined after the artist payment', async () => {
+  const { worker, research, record, data, chain, signer, save } =
+    expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
+  research.state = 'CONFIRMED';
+  research.hash = 'automated-research';
+  research.block_number = 200;
+  research.block_hash = 'research-block';
+  const payment = data.actions.find((action) => action.kind === 'PAY_ARTIST')!;
+  payment.hash = 'manual-payment';
+  payment.block_number = 100;
+  payment.block_hash = 'payment-block';
+  data.manual_transactions = [
+    {
+      action: 'PAY_ARTIST',
+      hash: payment.hash,
+      state: 'CONFIRMED',
+      block_number: payment.block_number,
+      block_hash: payment.block_hash
+    }
+  ];
+  chain.receipt.mockImplementation(async (hash) =>
+    hash === 'manual-payment'
+      ? {
+          status: 1,
+          blockNumber: 100,
+          blockHash: 'payment-block',
+          confirmations: 12
+        }
+      : null
+  );
+
+  await worker.tick(record.id);
+  await worker.tick(record.id);
+
+  expect(record.state).toBe('BLOCKED');
   expect(record.error).toContain('no longer canonical');
+  expect(chain.receipt).toHaveBeenCalledWith('automated-research');
+  expect(chain.receipt).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledTimes(1);
   expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('retains the indexing block when saving completion flags fails transiently', async () => {
+  const { worker, research, record, save } = expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
+  research.state = 'CONFIRMED';
+  jest
+    .mocked(mintingClaimActionsDb.upsertAction)
+    .mockRejectedValueOnce(new Error('Database temporarily unavailable'));
+
+  await expect(worker.tick(record.id)).rejects.toThrow(
+    'Database temporarily unavailable'
+  );
+
+  expect(record.state).toBe('BLOCKED');
+  expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
+  expect(record.data.events).toEqual([]);
+  expect(save).not.toHaveBeenCalled();
 });
 
 it('reports a real shortfall once when expired Research supply includes the manual delivery', async () => {

@@ -64,6 +64,7 @@ import {
   recordDisabledAction
 } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
+import { FINALIZED_INDEXING_LAG_WARNING } from '@/drop-forge/drop-forge.supply';
 
 const logger = Logger.get('DROP_FORGE_LAUNCH');
 const MANUAL_RESEARCH_RETRY_DELAYS = [60, 300, 900, 900, 900];
@@ -73,10 +74,27 @@ type PendingSigner = { launch_id: string | null; action_id: string | null };
 const runnable = (record: LaunchRecord) =>
   ['ARMED', 'RUNNING'].includes(record.state);
 
-const isSettledBlockedLaunch = (record: LaunchRecord) =>
+const hasSettledIndexingBlock = (record: LaunchRecord) =>
   record.state === 'BLOCKED' &&
+  record.error === FINALIZED_INDEXING_LAG_WARNING &&
   record.data.actions.length > 0 &&
   record.data.actions.every(isLaunchActionSettled);
+
+function needsInactiveReconciliation(record: LaunchRecord): boolean {
+  const proofs = record.data.manual_transactions ?? [];
+  if (hasSettledIndexingBlock(record)) {
+    return (
+      !record.data.manual_lease &&
+      !proofs.some(
+        (proof) => proof.state === 'PENDING' && proof.verification_error
+      )
+    );
+  }
+  return (
+    proofs.some((proof) => proof.state === 'PENDING') ||
+    manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS) !== undefined
+  );
+}
 
 function isTemporaryLaunchRead(error: unknown): boolean {
   return (
@@ -277,13 +295,7 @@ export class DropForgeWorker {
     record: LaunchRecord,
     ctx: RequestContext
   ): Promise<void> {
-    if (
-      !isSettledBlockedLaunch(record) &&
-      !record.data.manual_transactions?.some((it) => it.state === 'PENDING') &&
-      !manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)
-    ) {
-      return;
-    }
+    if (!needsInactiveReconciliation(record)) return;
     try {
       const ready = await reconcileManual(
         record,
@@ -299,15 +311,23 @@ export class DropForgeWorker {
       );
       await this.observeVerifiedManualConfiguration(record, ready);
       if (ready) await this.reconcileResearchAfterManual(record);
-      const canCloseLaunch = ready && isSettledBlockedLaunch(record);
+      const canCloseLaunch = ready && hasSettledIndexingBlock(record);
       if (canCloseLaunch) {
         assertPhaseScopedPlan(record.data);
-        await this.assertCanonical(record);
+        await this.assertCanonical(record, 'all');
       }
       await mirrorCompletion(record, ctx);
-      if (canCloseLaunch) completeLaunchIfSettled(record);
+      if (canCloseLaunch && hasSettledIndexingBlock(record))
+        completeLaunchIfSettled(record);
     } catch (error) {
-      if (error instanceof LaunchRpcUnavailableError) throw error;
+      if (
+        error instanceof LaunchRpcUnavailableError ||
+        (hasSettledIndexingBlock(record) &&
+          (error instanceof LaunchRpcReadError ||
+            !(error instanceof LaunchSafetyError)))
+      ) {
+        throw error;
+      }
       setLaunchState(
         record,
         'BLOCKED',
@@ -380,7 +400,10 @@ export class DropForgeWorker {
     return { record, action };
   }
 
-  private async assertCanonical(record: LaunchRecord): Promise<void> {
+  private async assertCanonical(
+    record: LaunchRecord,
+    receipts: 'latest' | 'all' = 'latest'
+  ): Promise<void> {
     for (const action of record.data.actions) {
       for (const recovery of [
         ...(action.recovery_history ?? []),
@@ -400,10 +423,10 @@ export class DropForgeWorker {
     const confirmed = record.data.actions.filter(
       (it) => it.state === 'CONFIRMED' && !!it.hash
     );
-    // Actions confirm serially on one chain. A reorg removing an earlier
-    // receipt also removes its latest confirmed descendant's block.
-    const previous = confirmed[confirmed.length - 1];
-    if (previous) {
+    // Closing an inactive launch can include receipts mined out of plan order.
+    for (const previous of receipts === 'all'
+      ? confirmed
+      : confirmed.slice(-1)) {
       const receipt = await this.chain.receipt(previous.hash!);
       if (
         !receipt ||
