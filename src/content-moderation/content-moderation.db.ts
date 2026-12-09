@@ -705,38 +705,10 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     if (!blockerIds.length || !actorIds.length) {
       return notifications;
     }
-    // Each row is one (blocker, blocked) pair: querying every pair of chunks
-    // returns exactly the single-statement rows. Usually one side is short
-    // (one recipient's page, or one actor's fan-out); it then stays whole and
-    // the other side gets the rest of the budget, so no pair product arises.
-    const [blockerBudget, actorBudget] = this.pairChunkBudgets(
-      sqlInListBytes(blockerIds),
-      sqlInListBytes(actorIds)
-    );
-    const rows = await this.inListChunks(
+    const rows = await this.findBlockedProfilePairs(
+      blockerIds,
       actorIds,
-      connection,
-      (actorChunk) =>
-        this.inListChunks(
-          blockerIds,
-          connection,
-          (blockerChunk) =>
-            this.db.execute<{
-              blocker_profile_id: string;
-              blocked_profile_id: string;
-            }>(
-              `
-                select blocker_profile_id, blocked_profile_id
-                from ${CONTENT_MODERATION_PROFILE_BLOCKS_TABLE}
-                where blocker_profile_id in (:blockerIds)
-                  and blocked_profile_id in (:actorIds)
-              `,
-              { blockerIds: blockerChunk, actorIds: actorChunk },
-              this.connectionOptions(connection)
-            ),
-          blockerBudget
-        ),
-      actorBudget
+      connection
     );
     const blockedPairs = new Set(
       rows.map((row) => `${row.blocker_profile_id}:${row.blocked_profile_id}`)
@@ -763,6 +735,48 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
           anonymousActorPairs.has(`${anonymousDropId}:${actorId}`))
       );
     });
+  }
+
+  async findBlockedProfilePairs(
+    blockerIds: readonly string[],
+    actorIds: readonly string[],
+    connection?: ConnectionWrapper<any>,
+    forcePool?: DbPoolName
+  ) {
+    if (!blockerIds.length || !actorIds.length) return [];
+    // Each row is one (blocker, blocked) pair: querying every pair of chunks
+    // returns exactly the single-statement rows. Usually one side is short
+    // (one recipient's page, or one actor's fan-out); it then stays whole and
+    // the other side gets the rest of the budget, so no pair product arises.
+    const [blockerBudget, actorBudget] = this.pairChunkBudgets(
+      sqlInListBytes(blockerIds),
+      sqlInListBytes(actorIds)
+    );
+    return await this.inListChunks(
+      actorIds,
+      connection,
+      (actorChunk) =>
+        this.inListChunks(
+          blockerIds,
+          connection,
+          (blockerChunk) =>
+            this.db.execute<{
+              blocker_profile_id: string;
+              blocked_profile_id: string;
+            }>(
+              `
+                select blocker_profile_id, blocked_profile_id
+                from ${CONTENT_MODERATION_PROFILE_BLOCKS_TABLE}
+                where blocker_profile_id in (:blockerIds)
+                  and blocked_profile_id in (:actorIds)
+              `,
+              { blockerIds: blockerChunk, actorIds: actorChunk },
+              { wrappedConnection: connection, forcePool }
+            ),
+          blockerBudget
+        ),
+      actorBudget
+    );
   }
 
   async getViewerContextsForDrop(

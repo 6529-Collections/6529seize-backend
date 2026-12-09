@@ -505,7 +505,11 @@ export class ApiDropV2Service {
     try {
       await this.findVisibleDropByIdOrThrow(id, ctx);
 
-      const rows = await this.reactionsDb.getReactionProfilesByDropId(id, ctx);
+      const rows = await this.reactionsDb.getReactionProfilesByDropId(
+        id,
+        getWaveReadContextProfileId(ctx.authenticationContext),
+        ctx
+      );
       if (!rows.length) {
         return [];
       }

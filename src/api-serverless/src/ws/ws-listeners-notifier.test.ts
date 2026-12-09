@@ -23,6 +23,8 @@ import {
   competitionAnonymityService
 } from '@/competitions/competition-anonymity';
 import { dropsDb } from '@/drops/drops.db';
+import { reactionsDb } from '@/api/drops/reactions.db';
+import { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import {
   WS_FANOUT_CONCURRENCY_DEFAULT,
   WS_FANOUT_CONCURRENCY_MAX
@@ -80,6 +82,7 @@ function findMaximumSafeAsciiContentLength(
 
 describe('WsListenersNotifier', () => {
   beforeEach(() => {
+    jest.spyOn(reactionsDb, 'getByDropIds').mockResolvedValue(new Map());
     jest
       .spyOn(competitionAnonymityService, 'hiddenDropIds')
       .mockResolvedValue(new Set());
@@ -116,6 +119,64 @@ describe('WsListenersNotifier', () => {
       expect(appWebSockets.send).not.toHaveBeenCalled();
     }
   );
+
+  it('filters live reactions per recipient from the complete snapshot', async () => {
+    const blocked = { id: 'blocked-reactor' } as ApiProfileMin;
+    const visible = { id: 'visible-reactor' } as ApiProfileMin;
+    const blockedOnly = { id: 'blocked-only' } as ApiProfileMin;
+    const thumb = { reaction: ':+1:', profiles: [visible, blocked] };
+    const fire = { reaction: ':fire:', profiles: [blockedOnly] };
+    jest
+      .mocked(reactionsDb.getByDropIds)
+      .mockResolvedValue(
+        new Map([
+          [
+            'drop-1',
+            { reactions: [thumb, fire], context_profile_reaction: null }
+          ]
+        ])
+      );
+    jest
+      .spyOn(contentModerationDb, 'findBlockedProfilePairs')
+      .mockResolvedValue([
+        { blocker_profile_id: 'viewer', blocked_profile_id: blocked.id },
+        { blocker_profile_id: 'viewer', blocked_profile_id: blockedOnly.id }
+      ]);
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'blocker', profileId: 'viewer' },
+          { connectionId: 'other', profileId: 'other-viewer' },
+          { connectionId: 'anonymous', profileId: null }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never
+    );
+    const drop = createDrop('a Wave comment');
+    drop.reactions = [{ reaction: ':+1:', profiles: [visible] }];
+
+    await notifier.notifyAboutDropReactionUpdate(drop, {});
+
+    const reactionsByConnection = Object.fromEntries(
+      appWebSockets.send.mock.calls.map(([{ connectionId, message }]) => [
+        connectionId,
+        JSON.parse(message).data.reactions
+      ])
+    );
+    expect(reactionsByConnection).toEqual({
+      blocker: [{ reaction: ':+1:', profiles: [visible] }],
+      other: [thumb, fire],
+      anonymous: [thumb, fire]
+    });
+    expect(reactionsDb.getByDropIds).toHaveBeenCalledTimes(1);
+    expect(contentModerationDb.findBlockedProfilePairs).toHaveBeenCalledTimes(
+      1
+    );
+  });
 
   it.each(['update', 'rating', 'reaction'] as const)(
     'preserves real-owner moderation while sending anonymous %s authors',
