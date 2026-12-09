@@ -238,6 +238,7 @@ import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts'
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
+import { ApiNftsPage } from '@/api/generated/models/ApiNftsPage';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
 import { ApiOgMetadata } from '@/api/generated/models/ApiOgMetadata';
@@ -3264,6 +3265,26 @@ export type GetNftOwnersByConsolidationKeyRequest = Request<
   ApiResponse<GetNftOwnersByConsolidationKeyResponse>,
   never,
   GetNftOwnersByConsolidationKeyQuery,
+  Record<string, never>
+>;
+
+export type GetNftsPathParams = Record<string, never>;
+
+export interface GetNftsQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "id"?: string;
+  "contract"?: string;
+}
+
+export type GetNftsResponse = ApiNftsPage;
+
+export type GetNftsRequest = Request<
+  GetNftsPathParams,
+  ApiResponse<GetNftsResponse>,
+  never,
+  GetNftsQuery,
   Record<string, never>
 >;
 

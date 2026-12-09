@@ -104,6 +104,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
     GENERATED_ROUTE_SOURCE
   ],
   ['/api/identity-subscriptions/outgoing/:target_type', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts', GENERATED_ROUTE_SOURCE],
   ['/api/owners-balances', GENERATED_ROUTE_SOURCE],
   [
     '/api/owners-balances/consolidation/:consolidation_key',
