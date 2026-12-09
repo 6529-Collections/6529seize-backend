@@ -9,6 +9,7 @@ examples is staging's. Run from the repository root.
 - [Setup](#setup)
 - [Metric: rank, series, compare](#metric-rank-series-compare)
 - [Records: Logs Insights queries](#records-logs-insights-queries)
+- [Callers](#callers)
 - [Alarms](#alarms)
 - [When a PR reached an environment](#when-a-pr-reached-an-environment)
 - [Routes in the code](#routes-in-the-code)
@@ -273,6 +274,56 @@ These lines have no route; a timed-out request's route cannot be known. A
 week of staging scanned 1.5 GB for the timeout query, and prod writes far
 more: start with hours, not days.
 
+## Callers
+
+The caller fields (`Ip`, `UserAgent`, `Origin`, `Referer`, `Country`) exist
+in the records only, from their deploy on (data.md, "Where it is").
+`callers` counts records per caller with Logs Insights, so it costs what a
+`logs` query over the same window costs:
+
+```bash
+node $H callers --env staging --profile <profile> --since 3h --route "GET /api/waves/:id"
+node $H callers --env staging --profile <profile> --since 3h --route "GET /api/waves/:id" --by user-agent --top 10
+node $H callers --env staging --profile <profile> --since 24h --ip 192.0.2.10
+node $H callers --env staging --profile <profile> --since 24h --ip 192.0.2.10 --by time --period 900
+```
+
+`--by` takes `ip` (the default), `user-agent`, `origin`, `referer`,
+`country`, `route` (the default with `--ip`) or `time`. `--route` can be
+given more than once. `--ip` takes one IPv4 or IPv6 address and also matches
+its compressed lowercase IPv6 form. The columns:
+
+| Column                                                      | Meaning                                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `requests`, `per_min`, `share_pct`                          | Records in the group, per minute of the window, and percent of all records the filter matched.          |
+| `ips`, `user_agents`, `routes`                              | Distinct values in the group, left out where the filter or grouping fixes them; approximate when large. |
+| `last_user_agent`, `country`                                | With `--by ip`: the address's latest user agent and country.                                            |
+| `authenticated`, `rate_limited`, `status_4xx`, `status_5xx` | Requests with a valid access token, requests answered 429, and requests per status class.               |
+| `first`, `last`                                             | The group's first and last request in the window.                                                       |
+
+Rows come most requests first, `--top` of them (20 by default, at most
+10,000), and a note says when they reach `--top`. `(none)` groups the records
+without the field: older than the caller fields, or the request had none
+(`Origin` from a script, `Country` when WAF knew no country for the address).
+With `--by time` the rows are bins of `--period` seconds, oldest first, and
+the window is cut to whole bins. The period must divide a minute, an hour or
+a day (60, 300, 900, 3600 or 86400, for example), because Logs Insights'
+`bin()` takes at most 60 s, 60 m or 24 h.
+
+The same counts as a Logs Insights query, for a slice `callers` does not
+have:
+
+```text
+filter _type = "6529.api.request.v1" and Route = "GET /api/waves/:id"
+| fields coalesce(UserAgent, "(none)") as user_agent
+| stats count(*) as requests, count_distinct(Ip) as ips, sum(Authenticated = "true") as authenticated by user_agent
+| sort requests desc
+| limit 20
+```
+
+Without `coalesce()`, records without the field form a group with an empty
+key. Keep real addresses and user agents out of anything you publish.
+
 ## Alarms
 
 ```bash
@@ -433,6 +484,10 @@ aws cloudwatch list-metrics "${P[@]}" --namespace 6529/Api --metric-name Latency
   To count matches use `sum(<condition>)` (for example `sum(Status >= 500)`,
   `sum(Level = "warn")`) or `sum(strcontains(StatusClass, "5xx"))`, which the
   saved queries use. On staging both forms gave identical counts.
+- **`bin()` takes at most 60 s, 60 m or 24 h.** `bin(600s)` fails with a
+  compile error: write `bin(10m)`. `bin(90m)` and `bin(25h)` fail too.
+- **`count_distinct()` is approximate** when a field has many distinct
+  values, as `Ip` and `UserAgent` do in prod over long windows.
 - **10,000 rows at most.** A query that returns exactly 10,000 rows is cut.
   Aggregate with `stats`, narrow the window, or split it; "every route per
   minute for a day" is too many rows.

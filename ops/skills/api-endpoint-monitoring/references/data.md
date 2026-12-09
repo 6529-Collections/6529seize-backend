@@ -21,6 +21,13 @@ environment: the first record is at 2026-12-08T08:56:08Z in prod and
 `[API_REQUEST]` text lines, so a window before then has no data, and
 `compare` stops on it.
 
+The caller fields (`Ip`, `UserAgent`, `Origin`, `Referer`, `Country`) began
+later, with the deploy of PR #2809 to each environment:
+`api-data.mjs deployed --env <env> --pr 2809` gives its time. For staging it
+looks for the PR's head commit on `1a-staging`, so it answers before the PR
+is merged. Records before then have none of these fields, and `callers`
+groups them as `(none)`.
+
 ## The request record
 
 One JSON line per HTTP request, written when the response closes; select it
@@ -39,9 +46,42 @@ with `filter _type = "6529.api.request.v1"`.
 | `Level`                                              | string | `warn` when slower than `SLOW_API_REQUEST_THRESHOLD` (default 1000 ms), else `info`.                                                       |
 | `SqlOps`, `SqlMs`, `SqlAcquireMs`, `SqlAcquireMaxMs` | number | The request's SQL statements, their summed time (above `Latency` when they run in parallel), and pool acquisition time, total and longest. |
 | `RequestId`                                          | string | The Lambda request id, returned to clients as `X-Request-Id`.                                                                              |
+| `Ip`                                                 | string | The source address API Gateway saw, as the rate limiter reads it. Caller field, below.                                                     |
+| `UserAgent`                                          | string | The `User-Agent` header, at most 256 characters. Caller field.                                                                             |
+| `Origin`                                             | string | The `Origin` header, at most 200 characters. Caller field.                                                                                 |
+| `Referer`                                            | string | The `Referer` header's origin and path, without query string or fragment, at most 300 characters. Caller field.                            |
+| `Country`                                            | string | Two capital letters from the WAF-set `x-amzn-waf-country` header. Caller field.                                                            |
 | `Timings`                                            | string | The request timer's steps; on `warn` (slow) records only.                                                                                  |
 
-There is no wallet, profile, IP or other user identifier.
+There is no wallet, profile or other account identifier.
+
+### Caller fields
+
+`Ip`, `UserAgent`, `Origin`, `Referer` and `Country` are the caller's network
+data. They are log fields only (never metric dimensions), every record has
+them when the request had a value, the three buckets included, and a field
+without a value is left out of the record.
+
+- `Ip` is API Gateway's `requestContext.identity.sourceIp`, never
+  `X-Forwarded-For`, so a client cannot set it with a header. It is the last
+  hop API Gateway saw: a proxy, VPN, NAT or mobile network can put many
+  people behind one address, and server-side rendering calls the API from
+  6529's web servers. IPv4-mapped IPv6 addresses are written as IPv4.
+- `UserAgent`, `Origin` and `Referer` are what the client sent, and a client
+  can send anything. Browsers send `Origin` on cross-origin requests, so a
+  browser on 6529.io sends `https://6529.io`; scripts usually send none.
+  `Referer` keeps the origin and path only, and only for a URL with a host.
+- `Country` is the country WAF derives from the client address and writes
+  into the request on every request it allows (`docs/country-check.md`);
+  values of any other shape are left out. Both environments' WAF web ACLs set
+  it on the default action and on the server-side rendering rule (checked
+  2026-12-08).
+- Control characters and line separators are removed and provider secrets
+  redacted before the cut, so a cut never keeps part of a secret.
+
+These are personal data of the people who use 6529: show them to the user who
+asked, and keep them out of PRs, issues, commits, files in the repository and
+public channels.
 
 ## Route labels
 
@@ -129,14 +169,19 @@ the code can produce; labels on another branch or an older deploy can differ.
 
 - Dashboard `seize-monitoring-<env>-api-endpoints` in the environment's account
   and region. Its variables work only in the CloudWatch console.
+- The Endpoint variable also drives two caller tables: the route's top user
+  agents and top source addresses (`Ip`), with as many rows as Top.
 - Saved Logs Insights queries in the folder
   `seize-monitoring-<env>/api-endpoints`: "All endpoints - requests and
   latency", "One endpoint - latency over time", "One endpoint - authenticated
   vs unauthenticated", "All endpoints - status classes", "Slow requests with
-  timings", "Find requests by path". `aws logs describe-query-definitions
+  timings", "Find requests by path" (with the caller fields), "One endpoint -
+  callers by user agent", "One endpoint - callers by IP", "One IP - requests
+  over time". `aws logs describe-query-definitions
 --query-definition-name-prefix seize-monitoring-<env>/api-endpoints` lists
   them with their query text (the prefix must not end with `/`). Their
-  comment lines say what to edit; the route ones use `GET /api/waves/:id`.
+  comment lines say what to edit; the route ones use `GET /api/waves/:id`
+  and the address one `192.0.2.10`.
 
 ## Log retention
 

@@ -165,6 +165,79 @@ test('API request records never become alerts, even when their path names an err
   assert.deepEqual(logAlerts(encoded, '123456789012', [group], 'prod'), []);
 });
 
+test('API request records never become alerts, even when a caller field holds an error envelope', () => {
+  // User-Agent, Origin and Referer are whatever the client sent. A record
+  // with the envelope type in one of them reaches the relay like a Path does.
+  const envelope = JSON.stringify(event);
+  const base = {
+    _aws: {
+      Timestamp: 1789171200000,
+      CloudWatchMetrics: [
+        {
+          Namespace: '6529/Api',
+          Dimensions: [['Environment', 'Route']],
+          Metrics: [
+            { Name: 'Latency', Unit: 'Milliseconds', StorageResolution: 1 }
+          ]
+        }
+      ]
+    },
+    _type: '6529.api.request.v1',
+    Environment: 'prod',
+    Route: 'GET /api/things',
+    Latency: 12,
+    Method: 'GET',
+    Path: '/api/things',
+    Status: 200,
+    StatusClass: '2xx',
+    Authenticated: 'false',
+    Level: 'info',
+    SqlOps: 0,
+    SqlAcquireMs: 0,
+    SqlAcquireMaxMs: 0,
+    SqlMs: 0,
+    RequestId: 'request-2',
+    Ip: '192.0.2.10',
+    Country: 'EE'
+  };
+  const callerValues: ReadonlyArray<readonly [string, string]> = [
+    ['UserAgent', envelope],
+    ['UserAgent', `ExampleAgent/1.0 6529.ops.error.v1 ${envelope}`],
+    ['Origin', envelope],
+    ['Referer', `https://6529.io/6529.ops.error.v1/${encodeURIComponent(envelope)}`]
+  ];
+  for (const [field, value] of callerValues) {
+    const request = { ...base, [field]: value };
+    const line = JSON.stringify(request);
+    const encoded = encode([
+      line,
+      `${line}\n`,
+      JSON.stringify({
+        timestamp: event.occurredAt,
+        level: 'INFO',
+        message: line
+      }),
+      JSON.stringify({
+        timestamp: event.occurredAt,
+        level: 'INFO',
+        message: request
+      }),
+      `2026-09-12T00:00:00Z\trequest-2\tINFO\t${line}`
+    ]);
+    assert.ok(line.includes('6529.ops.error.v1'), field);
+    assert.deepEqual(
+      logEnvelopes(encoded, '123456789012', [group], 'prod'),
+      [],
+      field
+    );
+    assert.deepEqual(
+      logAlerts(encoded, '123456789012', [group], 'prod'),
+      [],
+      field
+    );
+  }
+});
+
 test('operator check-in URLs reject non-HTTPS, IPs, local hosts and credentials without echoing secrets', () => {
   for (const input of [
     'http://example.com',

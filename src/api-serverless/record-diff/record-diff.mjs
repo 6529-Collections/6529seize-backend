@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* global AbortSignal, Buffer, console, fetch, URL */
 // Record-and-diff for GET API routes: replays a request set against two local
-// API builds and diffs status, headers and body. See README.md next to this
-// file, or run `node record-diff.mjs help`.
+// API builds, or one API before and after a deploy, and diffs status, headers
+// and body. See README.md next to this file, or run `node record-diff.mjs help`.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,7 +21,8 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const API_PORT = 3000;
 const LOCAL_API_URL = `http://127.0.0.1:${API_PORT}`;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
-// Headers that change on every response, or follow from the body alone.
+// Headers that change on every response, or follow from the body alone,
+// including those API Gateway and the rate limiter add on a deployed API.
 const VOLATILE_HEADERS = new Set([
   'connection',
   'content-length',
@@ -29,27 +30,55 @@ const VOLATILE_HEADERS = new Set([
   'etag',
   'keep-alive',
   'transfer-encoding',
+  'x-amz-apigw-id',
+  'x-amzn-remapped-content-length',
+  'x-amzn-requestid',
+  'x-amzn-trace-id',
+  'x-ratelimit-remaining',
+  'x-ratelimit-reset',
   'x-request-id'
 ]);
 const MAX_DIFFS_PER_REQUEST = 20;
 const REQUEST_TIMEOUT_MS = 60_000;
+const REDIS_IMAGE = 'redis:7.4.5-alpine';
+// Where docker is usually installed; it is not looked up through PATH.
+// RECORD_DIFF_DOCKER (an absolute path) points at any other install.
+const DOCKER_ENV = 'RECORD_DIFF_DOCKER';
+const DOCKER_PATHS = [
+  '/usr/local/bin/docker',
+  '/opt/homebrew/bin/docker',
+  '/usr/bin/docker',
+  '/snap/bin/docker',
+  '/Applications/Docker.app/Contents/Resources/bin/docker'
+];
+// The staging and team gate: the API reads it from x-6529-auth.
+const ACCESS_CODE_ENV = 'RECORD_DIFF_ACCESS_CODE';
 
 const USAGE = `Usage: node record-diff.mjs <command> [options]
 
   compare --base <worktree> --head <worktree> --requests <set.json>
           [--env-file <path>]... [--auth-wallet <0x...>] [--out <dir>]
-          [--start-timeout <seconds>]
+          [--start-timeout <seconds>] [--redis on|off]
       Builds each worktree's API bundle (6529 run build), runs it on port
-      ${API_PORT} with Redis off, records the request set, stops it, and diffs
-      the two recordings.
+      ${API_PORT}, records the request set, stops it, and diffs the two
+      recordings. Both builds share a throwaway Redis container (docker,
+      ${REDIS_IMAGE}) that is emptied before each build starts; --redis off
+      runs them without Redis.
       The env file defaults to the base worktree's .env.local (several
       --env-file: later files win). DB_HOST and DB_HOST_READ must be local.
 
   record --requests <set.json> [--base-url <url>] [--out <file>]
          [--env-file <path>]... [--auth-wallet <0x...>] [--replay <base.json>]
+         [--fresh] [--fresh-wait <seconds>] [--fresh-timeout <seconds>]
+         [--skip-auth]
       Records the request set against an API that is already running.
       --replay asks the exact paths of an earlier recording. Authenticated
-      requests only go to a local --base-url.
+      requests only go to a local --base-url; --skip-auth leaves them out.
+      ${ACCESS_CODE_ENV}, when set, is sent as x-6529-auth (the staging
+      access code), only to a local --base-url or over https.
+      --fresh asks again, every --fresh-wait seconds (65), any request the
+      request cache answered (X-Cache: HIT) until the API answers it itself;
+      one still cached after --fresh-timeout seconds (1000) is not run.
 
   diff <base.json> <head.json> [--requests <set.json>]
        [--ignore <pointer>]... [--ignore-header <name>]...
@@ -65,6 +94,9 @@ did not run (failed capture or request), or a usage or run error.
 
 class UsageError extends Error {}
 
+// Options that take no value.
+const FLAGS = new Set(['fresh', 'skip-auth']);
+
 function parseArgs(argv) {
   const positional = [];
   const options = {};
@@ -75,6 +107,10 @@ function parseArgs(argv) {
       continue;
     }
     const key = arg.slice(2);
+    if (FLAGS.has(key)) {
+      options[key] = true;
+      continue;
+    }
     const value = argv[i + 1];
     if (value === undefined || value.startsWith('--')) {
       throw new UsageError(`--${key} needs a value`);
@@ -90,6 +126,34 @@ function single(options, key, fallback) {
   if (value === undefined) throw new UsageError(`--${key} is required`);
   if (Array.isArray(value)) throw new UsageError(`--${key} is given twice`);
   return value;
+}
+
+function seconds(options, key, fallback) {
+  const value = Number(single(options, key, fallback));
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new UsageError(`--${key} must be a positive number of seconds`);
+  }
+  return value;
+}
+
+/** Reads the --fresh settings before anything is recorded; null without --fresh. */
+function freshOptions(options) {
+  if (!options.fresh) {
+    for (const key of ['fresh-wait', 'fresh-timeout']) {
+      if (options[key] !== undefined) {
+        throw new UsageError(`--${key} needs --fresh`);
+      }
+    }
+    return null;
+  }
+  const waitSeconds = seconds(options, 'fresh-wait', '65');
+  const timeoutSeconds = seconds(options, 'fresh-timeout', '1000');
+  if (waitSeconds > timeoutSeconds) {
+    throw new UsageError(
+      '--fresh-wait must not be longer than --fresh-timeout'
+    );
+  }
+  return { waitSeconds, timeoutSeconds };
 }
 
 function list(value) {
@@ -254,9 +318,15 @@ function parseBody(text, contentType) {
   return { body: null, bodyText: text };
 }
 
-async function fetchOne(baseUrl, requestPath, extraHeaders, token) {
+async function fetchOne(
+  baseUrl,
+  requestPath,
+  extraHeaders,
+  { token, accessCode }
+) {
   const headers = { accept: 'application/json', ...extraHeaders };
   if (token) headers.authorization = `Bearer ${token}`;
+  if (accessCode) headers['x-6529-auth'] = accessCode;
   const url = new URL(requestPath, baseUrl);
   if (url.origin !== new URL(baseUrl).origin) {
     throw new Error(`${requestPath} leaves ${baseUrl}`);
@@ -283,7 +353,7 @@ async function fetchOne(baseUrl, requestPath, extraHeaders, token) {
  * answer the same requests; otherwise `{var}` placeholders are filled from
  * values earlier responses captured.
  */
-async function recordSet(set, { baseUrl, token, replay }) {
+async function recordSet(set, { baseUrl, token, accessCode, replay }) {
   const replayPaths = new Map(
     (replay?.responses ?? []).map((r) => [r.name, r])
   );
@@ -299,12 +369,10 @@ async function recordSet(set, { baseUrl, token, replay }) {
       resolvedPath = replay
         ? replayPathFor(replayPaths, request)
         : fillPath(request, vars);
-      result = await fetchOne(
-        baseUrl,
-        resolvedPath,
-        request.headers ?? {},
-        request.auth ? token : null
-      );
+      result = await fetchOne(baseUrl, resolvedPath, request.headers ?? {}, {
+        token: request.auth ? token : null,
+        accessCode
+      });
     } catch (error) {
       responses.push({
         name: request.name,
@@ -323,14 +391,6 @@ async function recordSet(set, { baseUrl, token, replay }) {
       vars[key] = captureValue(result.body, spec) ?? vars[key];
     }
   }
-  const cached = responses.filter(
-    (r) => r.headers?.['x-cache'] === 'HIT'
-  ).length;
-  if (cached) {
-    console.warn(
-      `warning: ${cached} response(s) came from the request cache. Run the API with REDIS_URL set to an empty value so each build answers for itself.`
-    );
-  }
   return {
     tool: 'record-diff',
     version: 1,
@@ -338,6 +398,60 @@ async function recordSet(set, { baseUrl, token, replay }) {
     recordedAt: new Date().toISOString(),
     responses
   };
+}
+
+function isCached(response) {
+  return response.headers?.['x-cache'] === 'HIT';
+}
+
+/**
+ * Asks again every request the request cache answered, until the API answers
+ * it itself. Cache keys do not change with a deploy, so right after one the
+ * cache can still hold what the old code returned.
+ */
+async function askCachedAgain(set, recording, options) {
+  const { waitSeconds, timeoutSeconds } = options;
+  const requests = new Map(set.requests.map((r) => [r.name, r]));
+  const deadline = Date.now() + timeoutSeconds * 1000;
+  let cached = recording.responses.filter(isCached);
+  // The first pass always runs (the wait is never longer than the timeout);
+  // later ones only while another wait still fits before the deadline.
+  while (cached.length) {
+    console.error(
+      `${cached.length} response(s) came from the request cache; asking again in ${waitSeconds}s`
+    );
+    await sleep(waitSeconds * 1000);
+    for (const old of cached) {
+      const request = requests.get(old.name);
+      const index = recording.responses.indexOf(old);
+      try {
+        recording.responses[index] = {
+          name: old.name,
+          path: old.path,
+          auth: old.auth,
+          ...(await fetchOne(options.baseUrl, old.path, request.headers ?? {}, {
+            token: request.auth ? options.token : null,
+            accessCode: options.accessCode
+          }))
+        };
+      } catch (error) {
+        recording.responses[index] = {
+          name: old.name,
+          path: old.path,
+          error: error.message
+        };
+      }
+    }
+    cached = recording.responses.filter(isCached);
+    if (Date.now() + waitSeconds * 1000 > deadline) break;
+  }
+  for (const old of cached) {
+    recording.responses[recording.responses.indexOf(old)] = {
+      name: old.name,
+      path: old.path,
+      error: `still answered from the request cache after ${timeoutSeconds}s`
+    };
+  }
 }
 
 function replayPathFor(replayPaths, request) {
@@ -501,16 +615,24 @@ function printDiff(results) {
   return notRun.length ? 2 : 0;
 }
 
-// ---------- local API builds ----------
+// ---------- API environment ----------
 
-/** The API's environment: local database only, Redis off, no secrets download. */
-function buildApiEnv(fileEnv) {
+/**
+ * The API's environment: local database only, the tool's own Redis (or none),
+ * no rate limiting, no secrets download.
+ */
+function buildApiEnv(fileEnv, redis) {
   const env = {
     ...process.env,
     ...fileEnv,
     NODE_ENV: 'local',
-    // Empty disables Redis: no request cache, no rate limiting, nothing to flush.
-    REDIS_URL: '',
+    // REDIS_URL is the host; empty disables Redis.
+    REDIS_URL: redis ? '127.0.0.1' : '',
+    REDIS_PORT: redis ? String(redis.port) : '',
+    REDIS_PASSWORD: '',
+    REDIS_TLS: 'false',
+    // A burst limit would make runs depend on timing.
+    API_RATE_LIMIT_ENABLED: 'false',
     API_LOAD_SECRETS: 'false',
     ACTIVATE_API_PASSWORD: 'false',
     DB_IAM_HOST: '',
@@ -525,6 +647,86 @@ function buildApiEnv(fileEnv) {
   }
   return env;
 }
+
+// ---------- Redis ----------
+
+function dockerCommand() {
+  const override = process.env[DOCKER_ENV];
+  if (override) {
+    if (!path.isAbsolute(override) || !fs.existsSync(override)) {
+      throw new UsageError(
+        `${DOCKER_ENV} must be the absolute path of an existing docker CLI`
+      );
+    }
+    return override;
+  }
+  const found = DOCKER_PATHS.find((file) => fs.existsSync(file));
+  if (!found) {
+    throw new UsageError(
+      `--redis on needs docker, which is not in ${DOCKER_PATHS.join(', ')}; set ${DOCKER_ENV} to its absolute path or pass --redis off`
+    );
+  }
+  return found;
+}
+
+function docker(args) {
+  const command = dockerCommand();
+  const result = spawnSync(command, args, { encoding: 'utf8' });
+  if (result.error) {
+    throw new UsageError(
+      `--redis on needs docker (${result.error.message}); pass --redis off to run without Redis`
+    );
+  }
+  return {
+    ok: result.status === 0,
+    out: result.stdout.trim(),
+    err: result.stderr.trim()
+  };
+}
+
+/** Starts a Redis container on a free loopback port; nothing is saved to disk. */
+function runRedis() {
+  const run = docker([
+    'run',
+    '--rm',
+    '--detach',
+    '--publish',
+    '127.0.0.1::6379',
+    REDIS_IMAGE,
+    'redis-server',
+    '--save',
+    '',
+    '--appendonly',
+    'no'
+  ]);
+  if (!run.ok) throw new Error(`could not start Redis: ${run.err}`);
+  return { id: run.out, port: null };
+}
+
+/** Reads the container's port and waits until Redis answers. */
+async function waitForRedis(redis) {
+  const port = docker(['port', redis.id, '6379/tcp']);
+  redis.port = Number(port.out.split('\n')[0].split(':').pop());
+  for (let i = 0; i < 30; i++) {
+    if (docker(['exec', redis.id, 'redis-cli', 'ping']).out === 'PONG') return;
+    await sleep(500);
+  }
+  throw new Error('Redis did not answer');
+}
+
+function flushRedis(redis) {
+  const flush = docker(['exec', redis.id, 'redis-cli', 'FLUSHALL']);
+  if (flush.out !== 'OK') {
+    throw new Error(`could not empty Redis: ${flush.err || flush.out}`);
+  }
+}
+
+function stopRedis(redis) {
+  // --rm removes the container once it stops; a second call finds nothing.
+  docker(['rm', '--force', redis.id]);
+}
+
+// ---------- local API builds ----------
 
 function portIsFree() {
   return new Promise((resolve) => {
@@ -603,7 +805,7 @@ async function recordBuild(
   worktree,
   env,
   set,
-  { outDir, token, replay, timeout }
+  { outDir, token, replay, timeout, redis }
 ) {
   const root = path.resolve(worktree);
   const apiDir = path.join(root, 'src', 'api-serverless');
@@ -625,14 +827,12 @@ async function recordBuild(
   const logFile = path.join(outDir, `${label}.log`);
   const log = fs.openSync(logFile, 'w');
   let child;
-  const interrupt = () => {
-    if (child) killGroup(child, 'SIGKILL');
-    process.exit(130);
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
+  // compareCommand turns Ctrl-C into an exit; the API must not outlive it.
+  const killApi = () => child && killGroup(child, 'SIGKILL');
+  process.once('exit', killApi);
   try {
     buildApi(label, root, apiDir, log);
+    if (redis) flushRedis(redis);
     console.log(`${label}: starting the API (log: ${logFile})`);
     // The bundle reads openapi.yaml from its working directory, as in Lambda.
     child = spawn(process.execPath, ['--enable-source-maps', 'index.js'], {
@@ -646,8 +846,7 @@ async function recordBuild(
     return await recordSet(set, { baseUrl: LOCAL_API_URL, token, replay });
   } finally {
     if (child) await stopApi(child);
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', interrupt);
+    process.off('exit', killApi);
     fs.closeSync(log);
   }
 }
@@ -657,6 +856,14 @@ async function recordBuild(
 function isLocalUrl(url) {
   try {
     return LOCAL_HOSTS.has(new URL(url).hostname.replace(/^\[(.*)\]$/, '$1'));
+  } catch {
+    return false;
+  }
+}
+
+function isHttpsUrl(url) {
+  try {
+    return new URL(url).protocol === 'https:';
   } catch {
     return false;
   }
@@ -685,33 +892,59 @@ async function compareCommand(options) {
   const envFiles = options['env-file']
     ? list(options['env-file'])
     : [path.join(baseDir, '.env.local')];
-  const env = buildApiEnv(loadEnvFiles(envFiles));
-  const timeout = Number(single(options, 'start-timeout', '300'));
-  if (!Number.isFinite(timeout) || timeout <= 0) {
-    throw new UsageError(
-      '--start-timeout must be a positive number of seconds'
-    );
+  const useRedis = single(options, 'redis', 'on');
+  if (!['on', 'off'].includes(useRedis)) {
+    throw new UsageError('--redis must be on or off');
   }
+  const fileEnv = loadEnvFiles(envFiles);
+  // Checks the database settings before starting anything; the token is
+  // signed with the same merged environment the API gets.
+  const apiEnv = buildApiEnv(fileEnv, null);
+  const timeout = seconds(options, 'start-timeout', '300');
   const wallet = options['auth-wallet'];
   const token = wallet
-    ? localAccessToken(single(options, 'auth-wallet'), env.JWT_SECRET)
+    ? localAccessToken(single(options, 'auth-wallet'), apiEnv.JWT_SECRET)
     : null;
   const outDir =
     options.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'record-diff-'));
   fs.mkdirSync(outDir, { recursive: true });
-  const base = await recordBuild('base', baseDir, env, set, {
-    outDir,
-    token,
-    timeout
-  });
+  // Ctrl-C becomes an exit, so the exit hooks remove the Redis container and
+  // stop a running API at any point of the run.
+  const interrupt = () => process.exit(130);
+  let redis = null;
+  const removeRedis = () => redis && stopRedis(redis);
+  process.once('exit', removeRedis);
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    if (useRedis === 'on') {
+      redis = runRedis();
+      await waitForRedis(redis);
+    }
+    return await compareBuilds(set, baseDir, headDir, {
+      env: buildApiEnv(fileEnv, redis),
+      outDir,
+      token,
+      timeout,
+      redis
+    });
+  } finally {
+    removeRedis();
+    process.off('exit', removeRedis);
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+  }
+}
+
+async function compareBuilds(set, baseDir, headDir, options) {
+  const { env, outDir } = options;
+  const base = await recordBuild('base', baseDir, env, set, options);
   fs.writeFileSync(
     path.join(outDir, 'base.json'),
     JSON.stringify(base, null, 2)
   );
   const head = await recordBuild('head', headDir, env, set, {
-    outDir,
-    token,
-    timeout,
+    ...options,
     replay: base
   });
   fs.writeFileSync(
@@ -723,7 +956,10 @@ async function compareCommand(options) {
 }
 
 async function recordCommand(options) {
-  const set = loadRequestSet(single(options, 'requests'));
+  const fullSet = loadRequestSet(single(options, 'requests'));
+  const set = options['skip-auth']
+    ? { ...fullSet, requests: fullSet.requests.filter((r) => !r.auth) }
+    : fullSet;
   const baseUrl = single(options, 'base-url', LOCAL_API_URL);
   const wallet = options['auth-wallet'];
   if (wallet && !isLocalUrl(baseUrl)) {
@@ -737,8 +973,26 @@ async function recordCommand(options) {
         loadEnvFiles(list(options['env-file'])).JWT_SECRET
       )
     : null;
+  const accessCode = process.env[ACCESS_CODE_ENV] || null;
+  if (accessCode && !isLocalUrl(baseUrl) && !isHttpsUrl(baseUrl)) {
+    throw new UsageError(
+      `${ACCESS_CODE_ENV} only goes to a local API or over https; ${baseUrl} is neither`
+    );
+  }
+  const fresh = freshOptions(options);
   const replay = options.replay ? readJson(single(options, 'replay')) : null;
-  const recording = await recordSet(set, { baseUrl, token, replay });
+  const ask = { baseUrl, token, accessCode };
+  const recording = await recordSet(set, { ...ask, replay });
+  if (fresh) {
+    await askCachedAgain(set, recording, { ...ask, ...fresh });
+  } else {
+    const cached = recording.responses.filter(isCached).length;
+    if (cached) {
+      console.warn(
+        `warning: ${cached} response(s) came from the request cache; pass --fresh to ask them again until the API answers itself.`
+      );
+    }
+  }
   const json = JSON.stringify(recording, null, 2);
   if (options.out) fs.writeFileSync(single(options, 'out'), json);
   else console.log(json);
