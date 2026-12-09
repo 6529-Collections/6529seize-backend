@@ -4616,6 +4616,8 @@ paths:
                 $ref: "#/components/schemas/ApiCollectPlan"
         "400":
           description: Invalid collecting request
+        "401":
+          description: Authentication required
         "403":
           description: Profile not authorized
         "404":
@@ -4992,6 +4994,8 @@ paths:
                 $ref: "#/components/schemas/ApiCollectRules"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Profile or signing wallet not authorized
         "404":
@@ -5032,6 +5036,8 @@ paths:
                 $ref: "#/components/schemas/ApiCollectRule"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Profile or signing wallet not authorized
         "404":
@@ -8032,6 +8038,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationAccess"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
         "409":
@@ -8149,6 +8157,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationCheckPage"
+        "400":
+          description: Invalid query parameters or cursor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
         "409":
@@ -8193,6 +8209,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationReviewCasePage"
+        "400":
+          description: Invalid query parameters or cursor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
   /content-moderation/checks/counts:
@@ -8219,6 +8243,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationCounts"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
         "409":
@@ -8252,8 +8278,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationCheckDetail"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
+        "404":
+          description: The check does not exist or has expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
   /content-moderation/checks/{id}/actions:
@@ -8324,8 +8358,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationCheckDetail"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
+        "404":
+          description: The report does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
   /content-moderation/checks/profile/{profile_id}:
@@ -8357,8 +8399,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiModerationCheckDetail"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
+        "404":
+          description: The profile does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
   /content-moderation/blocked-profiles:
@@ -8534,6 +8584,14 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiContentModerationBlockActivityItem"
+        "400":
+          description: Invalid query parameters or cursor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
           description: Moderator access required
       x-6529-router:
@@ -10138,6 +10196,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMemeCollaborationState"
+        "403":
+          description: The drop is hidden by moderation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: The drop does not exist, or it is not visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     post:
       operationId: inviteMemeCollaborators
       tags:
@@ -10927,6 +10997,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropBookmarksStatus"
+        "400":
+          description: "Invalid `drop_id`, or an unknown query parameter."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
           description: Authentication with a profile required
   /drops-bookmarked/:
@@ -15746,6 +15824,8 @@ paths:
                 $ref: "#/components/schemas/ApiMarketMyOperations"
         "400":
           description: Invalid trade terms
+        "401":
+          description: Authentication required
         "403":
           description: Wallet is not authorized
         "404":
@@ -15809,6 +15889,8 @@ paths:
                 $ref: "#/components/schemas/ApiMarketOperationResult"
         "400":
           description: Invalid trade terms
+        "401":
+          description: Authentication required
         "403":
           description: Wallet is not authorized
         "404":
@@ -18667,6 +18749,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiNotificationsResponseV2"
+        "400":
+          description: Invalid query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or is authenticated as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/notifications/unread-count:
     get:
       tags:
@@ -18700,6 +18796,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiNotificationsUnreadCountV2"
+        "400":
+          description: Invalid query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or is authenticated as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /og-metadata/profiles/{identity}:
     get:
       tags:
@@ -19794,6 +19904,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileCmsPackage"
+        "400":
+          description: "Invalid `profile_id`, `package_id` or `version`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: CMS package not found
   /profile-cms/packages/{id}/storage/upload:
@@ -21066,6 +21182,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryOverview"
+        "400":
+          description: Invalid category.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/ratings:
     get:
       tags:
@@ -21135,6 +21257,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryRatingsPage"
+        "400":
+          description: Invalid category or query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/recipients:
     get:
       tags:
@@ -21203,6 +21331,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryRecipientsPage"
+        "400":
+          description: Invalid category or query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/givers:
     get:
       tags:
@@ -21271,6 +21405,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryGiversPage"
+        "400":
+          description: Invalid category or query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/wave-overview:
     get:
       tags:
@@ -21303,6 +21443,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryWaveOverview"
+        "400":
+          description: Invalid category.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/waves:
     get:
       tags:
@@ -21378,6 +21524,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryWavesPage"
+        "400":
+          description: Invalid category or query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories/{category}/wave-contributors:
     get:
       tags:
@@ -21440,6 +21592,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiGlobalRepCategoryWaveContributorsPage"
+        "400":
+          description: Invalid category or query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profile-logs:
     get:
       tags:
@@ -25722,6 +25880,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiUndiscoveredDrops"
+        "400":
+          description: Invalid query parameters, a chat wave, or voting has closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
           description: User is not eligible to quick vote in this wave
         "404":
@@ -27018,6 +27184,12 @@ paths:
                 $ref: "#/components/schemas/ApiWaveDropsFeedV2"
         "400":
           description: Invalid wave timeline feed query params
+        "404":
+          description: The wave does not exist, or it is not visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/waves/{id}/polls:
     get:
       tags:
@@ -27332,6 +27504,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropsLeaderboardPageV2"
+        "400":
+          description: >-
+            Invalid query parameters, `unvoted_by_me` without a profile, or a
+            chat wave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "403":
+          description: The caller is a proxy without the read-wave action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: >-
+            The wave does not exist or is not visible to the caller, or the
+            curation is unknown or belongs to another wave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/waves/mention-search:
     get:
       tags:
