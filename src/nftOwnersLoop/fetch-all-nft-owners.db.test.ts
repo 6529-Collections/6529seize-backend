@@ -110,10 +110,15 @@ describe('consolidated NFT ownership reset', () => {
       balance: 8
     };
     const replacement = { ...existing, consolidation_key: '0xbob' };
-    await repo.insert(existing);
+    // Keep expected snapshots separate from values TypeORM can hydrate on insert.
+    await repo.insert({ ...existing });
 
     await expect(
-      persistConsolidatedNftOwners([replacement, replacement], new Set(), true)
+      persistConsolidatedNftOwners(
+        [{ ...replacement }, { ...replacement }],
+        new Set(),
+        true
+      )
     ).rejects.toThrow();
     const readHoldings = async () =>
       (await repo.find()).map(
@@ -126,7 +131,7 @@ describe('consolidated NFT ownership reset', () => {
       );
     expect(await readHoldings()).toEqual([existing]);
 
-    await persistConsolidatedNftOwners([replacement], new Set(), true);
+    await persistConsolidatedNftOwners([{ ...replacement }], new Set(), true);
     expect(await readHoldings()).toEqual([replacement]);
   });
 });
