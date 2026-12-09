@@ -475,7 +475,13 @@ describe('generateOpenApiRouteFiles', () => {
     const operations = getFile(document, 'operations.ts');
 
     expect(routes).toContain('res: Response<DownloadDropV2VotersByIdResponse>');
-    expect(routes).toContain('await handleDownloadDropV2VotersById(req, res);');
+    expect(routes).toContain(
+      [
+        '    await runOpenApiRawOperation(req, res, () =>',
+        '      handleDownloadDropV2VotersById(req, res)',
+        '    );'
+      ].join('\n')
+    );
     expect(routes).not.toContain('Response<ApiResponse');
     expect(operations).toContain(
       'export type DownloadDropV2VotersByIdResponse = string;'
@@ -581,6 +587,7 @@ describe('generateOpenApiRouteFiles', () => {
     expect(routes).toContain(
       [
         "router.get(\n  '/v2/drops',",
+        "  openApiOperation('getDropsV2'),",
         '  maybeAuthenticatedUser(),',
         '  cacheRequest({ ttl: Time.seconds(900), authDependent: true }),',
         '  async ('

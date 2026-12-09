@@ -42,6 +42,11 @@
 - To answer questions about API latency, traffic, alarms, or whether a PR or
   deploy slowed the API down, follow
   `ops/skills/api-endpoint-monitoring/SKILL.md`. It reads CloudWatch only.
+- The same skill answers caller questions from the request records: who calls
+  an endpoint, whether a caller looks like a bot, and what one IP address
+  calls. The records hold the caller's IP address, user agent, origin,
+  referer and country, but no wallet or account. Keep real addresses and
+  user agents out of PRs, issues, commits and public channels.
 
 # Commiting to Git
 
