@@ -337,6 +337,7 @@ describe('generated deployment source guard', () => {
         'market-depth-publication-lock',
         'market-depth-wallet-activity-indexes',
         'market-depth-collection-activity-index',
+        'market-depth-token-kind-activity-index',
         'voting-credit-returns',
         'wave-score-input-index',
         'profile-groups-collation',
@@ -416,7 +417,8 @@ describe('generated deployment source guard', () => {
     'nft-link-page-retry',
     'market-depth-wallet-activity-indexes',
     'market-depth-collection-activity-index',
-    'competition-entry-edit-window'
+    'competition-entry-edit-window',
+    'market-depth-token-kind-activity-index'
   ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
     expect(
       validateDispatch('', 'prod', {

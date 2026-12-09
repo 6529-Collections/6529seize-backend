@@ -266,6 +266,19 @@ export const MARKET_DEPTH_TAKER_ACTIVITY_INDEX = {
   name: 'idx_market_depth_events_taker_occurred',
   columns: ['chain_id', 'contract', 'taker', 'occurred_at', 'event_id']
 };
+// The token index plus `kind`, so an action filter on token activity runs on
+// index entries instead of reading every candidate row from the table.
+export const MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX = {
+  name: 'idx_market_depth_events_token_occurred_kind',
+  columns: [
+    'chain_id',
+    'contract',
+    'token_id',
+    'occurred_at',
+    'event_id',
+    'kind'
+  ]
+};
 // Collection-wide activity: newest events of one contract in index order.
 // `kind` lets the action filter run on index entries, so only the returned
 // page is read from the table.
@@ -275,6 +288,11 @@ export const MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX = {
 };
 
 @Entity(MARKET_DEPTH_EVENTS_TABLE)
+@Index(
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name,
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.columns,
+  { synchronize: false }
+)
 @Index(
   MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.name,
   MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.columns,

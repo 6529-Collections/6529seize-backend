@@ -1970,10 +1970,13 @@ merged feed of canonical transactions and market actions. Quoted quantities can
 share inventory or funding and are not a verified executable security budget.
 The activity feed uses the API read pool, including partition discovery and
 history metadata. Token activity selects bounded token and collection-event
-pages separately through the token/time index (forced for the token's own
-page, and for the collection page when no wallet or action filter applies),
-then merges their IDs
-before fetching public event fields. Collection-level cancellations for a single
+pages separately, then merges their IDs before fetching public event fields.
+Without an action filter, the token/time index is forced for the token's own
+page, and for the collection page unless a wallet filter applies. With an action
+filter, the pages hint a token/time/kind index instead (the collection page only
+without a wallet filter), which filters the action on index entries; MySQL
+chooses while that migration-managed index is missing.
+Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
 indexes and deduplicate the IDs before fetching the final page. Other
 single-collection requests without a wallet read a contract/time/kind index in
