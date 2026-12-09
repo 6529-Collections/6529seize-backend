@@ -525,9 +525,11 @@ describe("submission edits: the edit's time, from the log or the bound", () => {
         weighted.voterVotes(ROW, EDITED_AT + 60_000, 0)
       ];
     });
+    // No point of the latest version: none from history (the board takes
+    // the chain's score), from either time.
     expect(rated).toEqual([
-      [0, new Map()],
-      [0, new Map()]
+      [null, new Map()],
+      [null, new Map()]
     ]);
   });
 
@@ -646,8 +648,19 @@ describe("submission edits: the replaced version's votes count for nothing", () 
     );
     expect(resets).toEqual(new Map([[ROW, { at: EDITED_AT, latest: E2 }]]));
     const weighted = new WeightedRatings(stored, [], resets);
-    expect(weighted.entryRating(ROW, EDITED_AT + 1, 0)).toBe(0);
+    // No point since the edit: no rating from history.
+    expect(weighted.entryRating(ROW, EDITED_AT + 1, 0)).toBeNull();
     expect(weighted.voterVotes(ROW, EDITED_AT + 1, 0)).toEqual(new Map());
+    // A point of the latest version since: it alone counts.
+    const since = new WeightedRatings(
+      [
+        ...stored,
+        { ...stored[0], value: 2, occurredAt: EDITED_AT + 1, sequence: 2 }
+      ],
+      [],
+      resets
+    );
+    expect(since.entryRating(ROW, EDITED_AT + 60_000, 60_000)).toBe(1);
     // Before the edit the old votes stood.
     const unreset = new WeightedRatings(stored, []);
     expect(unreset.entryRating(ROW, EDITED_AT + 1, 0)).toBe(5);
@@ -834,6 +847,27 @@ describe("submission edits: votes on the new version in its edit's own block", (
     expect(b.p.writes.history.map((h) => [h.occurredAt, h.value])).toEqual([
       [EDITED_AT, 7]
     ]);
+  });
+
+  it("takes the chain's score while the log has none of the latest version's votes", () => {
+    // V2 voted 3 on the new version at height 35, where the log has no
+    // events.
+    const chain = aChainDecisionState(locked, {
+      entries: [
+        edited(E1, NEXT, EDIT_HEIGHT, '7'),
+        native(NEXT, { total: '3' })
+      ],
+      votes: [aChainVote(E1, V1, 7, EDIT_HEIGHT), aChainVote(NEXT, V2, 3, 35)],
+      board: [aBoardRow(NEXT, 1, 3, 3)],
+      editTimes: new Map([[E1, EDITED_AT]])
+    });
+    const a = run(lockedEmpty(), beforeChain, [first], []);
+    const b = run(a.after, chain, [onOld], []);
+    expect(decisionRatings(b.after)).toEqual([[ROW, 3]]);
+    const c = run(b.after, chain, [], []);
+    const rebuilt = run(lockedEmpty(), chain, [first, onOld], []);
+    expect(planWrites(c.p)).toBe(0);
+    expect(rowsOf(c.after)).toEqual(rowsOf(rebuilt.after));
   });
 });
 

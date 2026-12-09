@@ -99,10 +99,15 @@ export class WeightedRatings {
     }
   }
 
-  /** An entry's rating at `time`; null when its history is not here. */
+  /**
+   * An entry's rating at `time`; null when its history is not here, as for
+   * an edited entry's row with no point after its reset's zero (its latest
+   * version's votes, if any, fell where the log has no events).
+   */
   entryRating(entryRowId: string, time: number, timeLockMs: number) {
     const points = this.aggregate.get(entryRowId);
-    return points?.length
+    const onlyReset = points?.length === 1 && this.resets.has(entryRowId);
+    return points?.length && !onlyReset
       ? flooredWeightedNativeVote(points, time, timeLockMs)
       : null;
   }
