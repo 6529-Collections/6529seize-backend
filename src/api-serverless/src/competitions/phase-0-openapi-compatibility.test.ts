@@ -139,11 +139,14 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.level.format', 'int64'],
   ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
   ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64'],
-  // NFT media ids are numbers for The Memes, gradients and Meme Lab and text
-  // for ReMemes.
+  // NFT media ids are integers for The Memes, gradients and Meme Lab and
+  // strings for ReMemes, so the field stays untyped, as in ApiNftHistoryChange.
   [
     'schema ApiNftMedia.properties.id',
-    { oneOf: [{ type: 'integer', format: 'int64' }, { type: 'string' }] }
+    {
+      description:
+        'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
   ]
 ]);
 
