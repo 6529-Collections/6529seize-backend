@@ -7,6 +7,7 @@ import {
   EthereumLaunchChain
 } from '@/drop-forge/drop-forge.chain';
 import { mapLaunch } from '@/drop-forge/drop-forge.service';
+import { canRetryWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as evidence from '@/drop-forge/drop-forge.evidence';
 import {
@@ -334,3 +335,54 @@ it.each([
     ]);
   }
 );
+
+it('maps confirmation counts and distinguishes due, signed, and completed retries', () => {
+  jest.spyOn(Date, 'now').mockReturnValue(2000);
+  const setup = record.data.actions[0];
+  setup.state = 'PENDING';
+  setup.deadline = 1000;
+  setup.retry_at = 2;
+  setup.attempt_error = 'Temporary issue';
+  record.data.manual_transactions = [
+    {
+      hash: 'manual',
+      state: 'PENDING',
+      mined: true,
+      confirmations: 8,
+      method: 'initializeClaim'
+    }
+  ];
+  expect(mapLaunch(record).actions[0]).toMatchObject({
+    retry_at: 2,
+    manual_transaction: {
+      state: 'MINED',
+      confirmations: 8,
+      required_confirmations: 12
+    }
+  });
+  setup.retry_at = 3;
+  expect(mapLaunch(record).actions[0].retry_at).toBe(3);
+  setup.state = 'SIGNED';
+  expect(mapLaunch(record).actions[0].retry_at).toBe(3);
+  setup.state = 'CONFIRMED';
+  expect(mapLaunch(record).actions[0]).toMatchObject({
+    retry_at: null,
+    attempt_error: null
+  });
+});
+
+it('does not offer a wallet retry for Research while supply still needs verification', () => {
+  const research = record.data.actions.find(
+    (action) => action.id === 'research-airdrop'
+  )!;
+  record.state = 'RUNNING';
+  research.state = 'PENDING';
+  research.due = 1000;
+  research.deadline = 4000;
+  record.data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  expect(canRetryWalletBlock(record, research, testConfig, 1100)).toBe(true);
+  research.research_recheck = { block: 100, failures: 1, retry_at: 1160 };
+  expect(canRetryWalletBlock(record, research, testConfig, 1100)).toBe(false);
+});

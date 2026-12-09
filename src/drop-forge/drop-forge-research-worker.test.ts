@@ -9,6 +9,7 @@ import {
 } from '@/drop-forge/drop-forge.chain';
 import {
   LaunchRecord,
+  LaunchRpcReadError,
   LaunchSafetyError,
   SupplyEvidenceError
 } from '@/drop-forge/drop-forge.types';
@@ -344,4 +345,346 @@ it('observes confirmed manual Research with its transaction link without signing
   acknowledge();
   await worker.tick();
   expect(record.state).toBe('COMPLETED');
+});
+
+function expiredManualResearch(total: number) {
+  const fixture = setup(total);
+  const { data, record, research, chain, advance, start } = fixture;
+  start();
+  advance(research.deadline - research.due + 3600);
+  research.manual_hashes = ['manual-research'];
+  research.credited_tokens = 127;
+  research.window_reported = true;
+  research.attempt_error = 'Safe execution window closed';
+  data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  data.manual_transactions = [
+    {
+      hash: 'manual-research',
+      action: 'RESEARCH_AIRDROP',
+      method: 'airdrop',
+      state: 'CONFIRMED',
+      block_number: 100,
+      block_hash: 'canonical'
+    }
+  ];
+  chain.receipt.mockResolvedValue({
+    status: 1,
+    blockNumber: 100,
+    blockHash: 'canonical',
+    confirmations: 12
+  });
+  return { ...fixture, record };
+}
+
+it('reconciles an expired manual Research receipt after the indexed block catches up', async () => {
+  const { worker, research, record, chain, signer, advance } =
+    expiredManualResearch(305);
+  chain.completed.mockImplementationOnce(async () => {
+    const evidence = {
+      status: 'WAITING' as const,
+      block_number: 99,
+      checked_at: 1
+    };
+    research.supply_evidence = evidence;
+    throw new SupplyEvidenceError(
+      evidence,
+      'Waiting for finalized post-mint evidence'
+    );
+  });
+  await worker.tick();
+  expect(research.state).toBe('PENDING');
+  expect(record.data.events).toEqual([]);
+  expect(record.data.wallet_blocks).toHaveProperty('post-mint');
+
+  advance(60);
+  await worker.tick();
+  expect(research).toMatchObject({
+    state: 'CONFIRMED',
+    observed: true,
+    hash: 'manual-research',
+    credited_tokens: 127
+  });
+  expect(research.attempt_error).toBeUndefined();
+  expect(record.data.wallet_blocks).toEqual({});
+  expect(record.state).toBe('COMPLETED');
+  expect(signer.sign).not.toHaveBeenCalled();
+  expect(chain.broadcast).not.toHaveBeenCalled();
+});
+
+it('reports a real shortfall once when expired Research supply includes the manual delivery', async () => {
+  const { worker, research, record, chain, acknowledge, signer } =
+    expiredManualResearch(304);
+  chain.completed.mockImplementation(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    return null;
+  });
+  await worker.tick();
+  acknowledge();
+  await worker.tick();
+  expect(research.state).toBe('PENDING');
+  expect(research.research_review_block).toBe(100);
+  expect(record.data.events.filter((event) => event.error)).toEqual([
+    expect.objectContaining({
+      content: expect.stringContaining('target is still short by 1')
+    })
+  ]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('waits for the Research due time after an early manual receipt', async () => {
+  const { record, worker, research, chain, advance } =
+    expiredManualResearch(305);
+  advance(-(research.deadline - research.due + 3601));
+  await worker.tick();
+  expect(chain.completed).not.toHaveBeenCalled();
+  expect(research.research_review_block).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+
+  advance(1);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('does not count a chain clock failure before manual Research is due', async () => {
+  const { worker, research, record, chain, advance } =
+    expiredManualResearch(305);
+  record.state = 'PAUSED';
+  advance(-(research.deadline - research.due + 3601));
+  const wallClock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue((research.due - 1) * 1000);
+  chain.now
+    .mockResolvedValueOnce(research.due - 1)
+    .mockRejectedValueOnce(new LaunchRpcReadError('Chain clock timed out'));
+
+  try {
+    await worker.tick();
+    expect(research.research_recheck).toBeUndefined();
+    expect(research.research_review_block).toBeUndefined();
+    expect(record.data.events).toEqual([]);
+    expect(chain.completed).not.toHaveBeenCalled();
+  } finally {
+    wallClock.mockRestore();
+  }
+
+  advance(1);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('alerts once during a verification outage and later settles the same Research receipt', async () => {
+  const { worker, research, record, chain, acknowledge, advance, signer } =
+    expiredManualResearch(305);
+  record.state = 'PAUSED';
+  chain.completed.mockRejectedValue(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1, block_number: 100 },
+      'RPC verification timed out'
+    )
+  );
+  for (const delay of [60, 300, 900, 900, 900]) {
+    const now = await chain.now();
+    await worker.tick();
+    expect(research.research_recheck?.retry_at).toBe(now + delay);
+    expect(record.data.events).toEqual([]);
+    advance(delay);
+  }
+  await worker.tick();
+  expect(research.research_review_block).toBeUndefined();
+  expect(research.research_recheck?.failures).toBe(6);
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining('Unable to verify finalized supply')
+    })
+  ]);
+  acknowledge();
+  advance(900);
+  await worker.tick();
+  expect(record.data.events).toHaveLength(1);
+  expect(research.research_recheck?.failures).toBe(6);
+
+  advance(900);
+  chain.completed.mockResolvedValueOnce({ total: 305 });
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+  expect(research.research_recheck).toBeUndefined();
+  expect(chain.completed).toHaveBeenCalledTimes(8);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it.each([
+  new LaunchRpcReadError('RPC verification timed out'),
+  Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+])(
+  'backs off a temporary Research RPC failure without blocking the launch (%s)',
+  async (failure) => {
+    const { worker, research, record, chain, advance } =
+      expiredManualResearch(305);
+    chain.completed.mockRejectedValueOnce(failure);
+    await worker.tick();
+    expect(record.state).toBe('RUNNING');
+    expect(research.research_review_block).toBeUndefined();
+    expect(research.research_recheck?.failures).toBe(1);
+    expect(record.data.events).toEqual([]);
+
+    advance(60);
+    await worker.tick();
+    expect(research.state).toBe('CONFIRMED');
+  }
+);
+
+it('keeps Research backoff when the chain clock is still unavailable for scheduling', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(305);
+  const now = await chain.now();
+  const wallClock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  const offline = Object.assign(new Error('socket hang up'), {
+    code: 'ECONNRESET'
+  });
+  chain.now
+    .mockResolvedValueOnce(now)
+    .mockRejectedValueOnce(offline)
+    .mockRejectedValueOnce(offline);
+
+  try {
+    await worker.tick();
+    expect(record.state).toBe('RUNNING');
+    expect(research.research_recheck).toMatchObject({
+      failures: 1,
+      retry_at: now + 60
+    });
+    expect(record.data.events).toEqual([]);
+    expect(signer.sign).not.toHaveBeenCalled();
+  } finally {
+    wallClock.mockRestore();
+  }
+
+  advance(60);
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('preserves verified Research supply when the scheduling clock fails', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(304);
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  advance(cutoff - (await chain.now()) - 1);
+  chain.completed.mockImplementationOnce(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    chain.now.mockRejectedValueOnce(
+      new LaunchRpcReadError('RPC verification timed out')
+    );
+    return null;
+  });
+
+  await worker.tick();
+  expect(record.state).toBe('RUNNING');
+  expect(research.research_recheck).toBeUndefined();
+  expect(research.research_review_block).toBeUndefined();
+  expect(research.supply_evidence?.status).toBe('VERIFIED');
+  expect(record.data.events).toEqual([]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('reports a verified shortfall when the supply check crosses the cutoff', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(304);
+  const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;
+  advance(cutoff - (await chain.now()) - 1);
+  chain.completed.mockImplementationOnce(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    advance(1);
+    return null;
+  });
+
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining('target is still short by 1')
+    })
+  ]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('flags a confirmed configuration mismatch immediately without scheduling another delivery', async () => {
+  const { worker, research, record, chain, signer } =
+    expiredManualResearch(305);
+  const reason = 'Claim configuration changed before research reconciliation';
+  chain.completed.mockRejectedValue(new LaunchSafetyError(reason));
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([
+    expect.objectContaining({
+      error: true,
+      content: expect.stringContaining(reason)
+    })
+  ]);
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('waits for other airdrops without spending the Research verification retry budget', async () => {
+  const { worker, research, record, chain } = expiredManualResearch(305);
+  record.state = 'PAUSED';
+  const prerequisite = record.data.actions.find(
+    (action) => action.kind === 'AIRDROP' && !isResearchAirdrop(action)
+  )!;
+  prerequisite.state = 'PENDING';
+  await worker.tick();
+  expect(chain.completed).not.toHaveBeenCalled();
+  expect(research.research_recheck).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+
+  prerequisite.state = 'CONFIRMED';
+  await worker.tick();
+  expect(research.state).toBe('CONFIRMED');
+});
+
+it('rechecks a paused launch at the cutoff after initially verifying a shortfall', async () => {
+  const { worker, research, record, chain, advance } =
+    expiredManualResearch(304);
+  const now = await chain.now();
+  const cutoff = research.deadline - 120;
+  advance(cutoff - now - 1);
+  record.state = 'PAUSED';
+  chain.completed.mockImplementation(async () => {
+    research.supply_evidence = {
+      status: 'VERIFIED',
+      block_number: 100,
+      checked_at: 1,
+      rpc_total: 304,
+      db_total: 304
+    };
+    return null;
+  });
+  await worker.tick();
+  expect(research.research_review_block).toBeUndefined();
+  expect(record.data.events).toEqual([]);
+  advance(1);
+  await worker.tick();
+  expect(research.research_review_block).toBe(100);
 });

@@ -16,6 +16,7 @@ import type { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
 import {
   LaunchAction,
   LaunchData,
+  LaunchRpcReadError,
   LaunchRpcUnavailableError,
   LaunchSafetyError,
   LaunchWalletBlockError,
@@ -36,7 +37,9 @@ import {
 } from '@/drop-forge/drop-forge.payment';
 import {
   assertResearchTiming,
+  hasOutstandingResearchPrerequisites,
   isResearchAirdrop,
+  manualResearchReceiptBlock,
   researchAirdropAmount,
   verifyResearchSupply
 } from '@/drop-forge/drop-forge.research';
@@ -49,7 +52,7 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
       request,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
-          () => reject(new LaunchSafetyError('RPC verification timed out')),
+          () => reject(new LaunchRpcReadError('RPC verification timed out')),
           10000
         );
       })
@@ -305,7 +308,7 @@ export class EthereumLaunchChain implements LaunchChain {
   async now(): Promise<number> {
     const block = await rpcWithDeadline(this.provider.getBlock('latest'));
     if (!block || Math.abs(Date.now() / 1000 - block.timestamp) > 120)
-      throw new LaunchSafetyError('RPC latest block is stale');
+      throw new LaunchRpcReadError('RPC latest block is stale');
     return block.timestamp;
   }
   async remainingEditions(data: LaunchData): Promise<number> {
@@ -925,14 +928,7 @@ export class EthereumLaunchChain implements LaunchChain {
     action: LaunchAction
   ): Promise<{ total: number } | null> {
     assertResearchTiming(data, action, await this.now());
-    if (
-      data.actions.some(
-        (it) =>
-          it.kind === 'AIRDROP' &&
-          !isResearchAirdrop(it) &&
-          !isLaunchActionSettled(it)
-      )
-    )
+    if (hasOutstandingResearchPrerequisites(data))
       throw new LaunchSafetyError(
         'Reconcile outstanding subscriber, artist and team deliveries before Research top-up'
       );
@@ -945,7 +941,11 @@ export class EthereumLaunchChain implements LaunchChain {
       throw new LaunchSafetyError(
         'Claim configuration changed before research reconciliation'
       );
-    const evidence = await this.verifiedSupply(data, action);
+    const evidence = await this.verifiedSupply(
+      data,
+      action,
+      manualResearchReceiptBlock(data, action)
+    );
     return researchAirdropAmount(evidence.rpc_total!, data.edition_size) === 0
       ? { total: evidence.rpc_total! }
       : null;
