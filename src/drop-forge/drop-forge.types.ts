@@ -46,6 +46,8 @@ export interface RecoveryLedger {
 export interface LaunchAction {
   supply_evidence?: SupplyEvidence;
   supply_retry_count?: number;
+  research_review_block?: number;
+  research_recheck?: { block: number; failures: number; retry_at: number };
   settlement_error?: string;
   settlement_retry_at?: number;
   disabled_revision?: number;
@@ -167,6 +169,7 @@ export interface LaunchData {
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
     submitted_at?: number;
     mined?: boolean;
+    confirmations?: number;
     reverted?: boolean;
     verification_error?: string;
     action?: string;
@@ -234,6 +237,8 @@ export class LaunchWalletBlockError extends LaunchSafetyError {
 }
 
 export class LaunchRpcUnavailableError extends LaunchSafetyError {}
+
+export class LaunchRpcReadError extends LaunchSafetyError {}
 
 export interface SupplyEvidence {
   status: 'VERIFIED' | 'WAITING';
