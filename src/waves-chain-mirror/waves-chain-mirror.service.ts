@@ -1057,7 +1057,7 @@ export class WavesChainMirror {
       );
       if (logged.length >= EDIT_BLOCK_VOTES) {
         logger.warn(
-          `[WAVES CHAIN MIRROR] decision ${chain.decision.decisionId}: over ${EDIT_BLOCK_VOTES} votes in the edit block at ${height}, rated from the first`
+          `[WAVES CHAIN MIRROR] decision ${chain.decision.decisionId}: ${EDIT_BLOCK_VOTES} or more votes in the edit block at ${height}, rated from the first ${EDIT_BLOCK_VOTES}`
         );
       }
       out.push(
