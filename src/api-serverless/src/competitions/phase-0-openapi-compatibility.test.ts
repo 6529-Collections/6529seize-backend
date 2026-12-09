@@ -54,6 +54,10 @@ const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
 const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   // Reply previews preserve authors without pictures by omitting optional pfp.
   'schema ApiReplyToDropAuthor.required': ['pfp'],
+  // Wave metrics omit the caller's latest drop time when there is none.
+  'schema ApiWaveMetrics.required': ['your_latest_drop_timestamp'],
+  // The consolidated owner balance has never carried xTDH.
+  'schema ApiOwnerBalance.required': ['xtdh', 'xtdh_rank'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
   ]
@@ -111,6 +115,47 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   [
     'GET /transactions.parameters.query:filter.schema.enum',
     ['sales', 'purchases', 'transfers', 'airdrops', 'mints', 'burns']
+  ],
+  // The waves list has always read these values in any letter case.
+  [
+    'GET /v2/waves.parameters.query:view.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Ss][Ee][Aa][Rr][Cc][Hh]|[Oo][Vv][Ee][Rr][Vv][Ii][Ee][Ww]|[Hh][Oo][Tt]|[Ff][Aa][Vv][Oo][Uu][Rr][Ii][Tt][Ee][Ss])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:overview_type.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Mm][Oo][Ss][Tt]_[Ss][Uu][Bb][Ss][Cc][Rr][Ii][Bb][Ee][Dd]|[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo]|[Ss][Cc][Oo][Rr][Ee][Dd]_[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:pinned.schema',
+    {
+      type: 'string',
+      pattern:
+        '^(|[Pp][Ii][Nn][Nn][Ee][Dd]|[Nn][Oo][Tt]_[Pp][Ii][Nn][Nn][Ee][Dd])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:score_sort.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Bb][Aa][Ll][Aa][Nn][Cc][Ee][Dd]|[Qq][Uu][Aa][Ll][Ii][Tt][Yy]|[Hh][Oo][Tt][Nn][Ee][Ss][Ss]|[Rr][Ee][Pp])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:visibility_tier.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Tt][Rr][Uu][Ss][Tt][Ee][Dd]_[Vv][Ii][Ss][Ii][Bb][Ll][Ee]|[Ee][Xx][Pp][Ll][Oo][Rr][Aa][Tt][Ii][Oo][Nn]_[Nn][Ee][Uu][Tt][Rr][Aa][Ll]|[Dd][Ee][Mm][Oo][Tt][Ee][Dd]|[Ss][Uu][Pp][Pp][Rr][Ee][Ss][Ss][Ee][Dd])$'
+    }
   ],
   // Owner pages have never capped page_size.
   [
