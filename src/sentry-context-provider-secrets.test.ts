@@ -65,7 +65,7 @@ describe('Lambda invocation errors', () => {
     const sync = wrapLambdaHandler(() => {
       throw error;
     });
-    expect(() => sync({}, context, jest.fn())).toThrow(error);
+    await expect(sync({}, context, jest.fn())).rejects.toBe(error);
     expect(runtimeLog(error)).not.toContain(SECRET);
 
     const text = wrapLambdaHandler(async () => {
@@ -79,12 +79,10 @@ describe('Lambda invocation errors', () => {
     );
   });
 
-  it('passes callback errors on without credentials', () => {
+  it('rejects with callback errors without credentials', async () => {
     const error = providerError();
-    const callback = jest.fn();
     const wrapped = wrapLambdaHandler((_event, _context, done) => done(error));
-    wrapped({}, context, callback);
-    expect(callback).toHaveBeenCalledWith(error, undefined);
+    await expect(wrapped({}, context)).rejects.toBe(error);
     expect(runtimeLog(error)).not.toContain(SECRET);
   });
 
@@ -102,12 +100,9 @@ describe('Lambda invocation errors', () => {
     const sync = wrapLambdaHandler(() => {
       throw proxy;
     });
-    let syncThrown: unknown;
-    try {
-      sync({}, context, jest.fn());
-    } catch (value) {
-      syncThrown = value;
-    }
-    expect(syncThrown).toBe(proxy);
+    const syncThrown = await Promise.resolve(sync({}, context)).catch(
+      (value: unknown) => ({ value })
+    );
+    expect(syncThrown.value).toBe(proxy);
   });
 });

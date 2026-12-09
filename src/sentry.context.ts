@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/serverless';
 import { Logger } from '@/logging';
-import type { Handler } from 'aws-lambda';
+import type { Callback, Context, Handler } from 'aws-lambda';
 import {
   isExpectedClientError,
   operationalError,
@@ -25,6 +25,26 @@ interface LambdaSentryOptions {
   ) => LambdaSentryEvent;
 }
 
+/**
+ * The Lambda Node.js 24 runtime rejects any handler that declares a third
+ * (callback) parameter, so wrapped handlers take only the event and context
+ * and always settle through a promise. Callers may still pass a callback; it
+ * is ignored.
+ */
+export type LambdaHandler = (
+  event: any,
+  context: Context,
+  callback?: Callback
+) => Promise<any>;
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as PromiseLike<unknown>).then === 'function'
+  );
+}
+
 export function isConfigured() {
   return !!process.env.SENTRY_DSN;
 }
@@ -45,8 +65,8 @@ export function captureException(error: unknown): void {
 export function wrapLambdaHandler(
   handler: Handler,
   options: LambdaSentryOptions = {}
-): Handler {
-  const capture: Handler = (event, context, callback) =>
+): LambdaHandler {
+  const capture = (event: any, context: Context): Promise<any> =>
     withOperationalContext(context?.awsRequestId, () => {
       const report = (error: unknown) => {
         let shouldCapture = true;
@@ -64,24 +84,28 @@ export function wrapLambdaHandler(
           );
         }
       };
-      // The Lambda runtime logs rethrown errors itself; RPC errors carry
+      // The Lambda runtime logs rejected errors itself; RPC errors carry
       // provider URLs, so redact them (in place) before they leave.
-      try {
-        const result = handler(event, context, (error, value) => {
-          if (error) report(error);
-          callback?.(redactErrorInPlace(error), value);
-        });
-        if (result && typeof result.then === 'function') {
-          return result.catch((error: unknown) => {
-            report(error);
-            throw redactErrorInPlace(error);
+      return new Promise((resolve, reject) => {
+        const fail = (error: unknown) => {
+          report(error);
+          reject(redactErrorInPlace(error));
+        };
+        try {
+          const result = handler(event, context, (error, value) => {
+            if (error) fail(error);
+            else resolve(value);
           });
+          if (isPromiseLike(result)) {
+            result.then(resolve, fail);
+          } else if (handler.length < 3) {
+            resolve(result);
+          }
+          // Otherwise a callback-style handler settles through its callback.
+        } catch (error) {
+          fail(error);
         }
-        return result;
-      } catch (error) {
-        report(error);
-        throw redactErrorInPlace(error);
-      }
+      });
     });
   if (isConfigured()) {
     Sentry.init({
@@ -102,7 +126,8 @@ export function wrapLambdaHandler(
         );
       }
     });
-    return Sentry.AWSLambda.wrapHandler(capture);
+    // Sentry's wrapper is itself an (event, context) async function.
+    return Sentry.AWSLambda.wrapHandler(capture) as LambdaHandler;
   }
   return capture;
 }
