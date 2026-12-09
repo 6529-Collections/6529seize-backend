@@ -269,6 +269,42 @@ describe('season rollover eligibility', () => {
     });
   });
 
+  it('runs rollover reads one at a time on the caller transaction', async () => {
+    const executor = new MockSqlExecutor(
+      18,
+      {},
+      {
+        count: 2,
+        openingSets: 5,
+        ownerBlock: 50,
+        previousSets: 10
+      }
+    );
+    const options = { wrappedConnection: { connection: {} } };
+    const execute = executor.execute.bind(executor);
+    let active = false;
+    jest.spyOn(executor, 'execute').mockImplementation(async (...args) => {
+      expect(active).toBe(false);
+      active = true;
+      try {
+        return await execute(...args);
+      } finally {
+        active = false;
+      }
+    });
+    setSqlExecutor(executor);
+
+    await expect(
+      fetchSubscriptionEligibilityForecast('0xrollover', options)
+    ).resolves.toMatchObject({
+      nextEligibility: 10,
+      rollover: { currentSeasonEligibility: 5 }
+    });
+    expect(
+      executor.queries.map(({ options: queryOptions }) => queryOptions)
+    ).toEqual([options, options, options, options]);
+  });
+
   it('uses the last verified projection until the third card ownership catches up', async () => {
     const opening = {
       count: 3,

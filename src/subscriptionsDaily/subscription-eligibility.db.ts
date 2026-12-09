@@ -305,20 +305,23 @@ export async function fetchSubscriptionEligibilityForecast(
   }
 
   const firstTokenId = Number(latest.start_index);
+  const readPrevious = () =>
+    readProfileEligibility(key, { seasonId: previous?.id ?? null }, options);
+  const readCurrent = () =>
+    projectOpeningEligibility(
+      key,
+      Number(latest.id),
+      {
+        first: firstTokenId,
+        last: firstTokenId + indexedCount - 1,
+        count: indexedCount
+      },
+      options
+    );
   const [previousSeasonEligibility, currentSeasonEligibility] =
-    await Promise.all([
-      readProfileEligibility(key, { seasonId: previous?.id ?? null }, options),
-      projectOpeningEligibility(
-        key,
-        Number(latest.id),
-        {
-          first: firstTokenId,
-          last: firstTokenId + indexedCount - 1,
-          count: indexedCount
-        },
-        options
-      )
-    ]);
+    options?.wrappedConnection
+      ? await inSequence([readPrevious, readCurrent])
+      : await Promise.all([readPrevious(), readCurrent()]);
   return {
     nextEligibility:
       indexedCount < SUBSCRIPTION_OPENING_CARDS

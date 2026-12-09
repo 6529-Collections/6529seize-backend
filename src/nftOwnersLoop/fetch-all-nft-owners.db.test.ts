@@ -115,9 +115,18 @@ describe('consolidated NFT ownership reset', () => {
     await expect(
       persistConsolidatedNftOwners([replacement, replacement], new Set(), true)
     ).rejects.toThrow();
-    expect(await repo.find()).toEqual([expect.objectContaining(existing)]);
+    const readHoldings = async () =>
+      (await repo.find()).map(
+        ({ consolidation_key, contract, token_id, balance }) => ({
+          consolidation_key,
+          contract,
+          token_id: Number(token_id),
+          balance
+        })
+      );
+    expect(await readHoldings()).toEqual([existing]);
 
     await persistConsolidatedNftOwners([replacement], new Set(), true);
-    expect(await repo.find()).toEqual([expect.objectContaining(replacement)]);
+    expect(await readHoldings()).toEqual([replacement]);
   });
 });
