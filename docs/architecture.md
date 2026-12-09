@@ -1967,9 +1967,11 @@ share inventory or funding and are not a verified executable security budget.
 The activity feed uses the API read pool, including partition discovery and
 history metadata. Token activity selects bounded token and collection-event
 pages separately through the token/time index (forced for the token's own
-page, and for the collection page when no wallet or action filter applies),
-then merges their IDs
-before fetching public event fields. Collection-level cancellations for a single
+page, and for the collection page when no wallet filter applies), then merges
+their IDs before fetching public event fields. With an action filter both pages
+name a token/time/kind index instead, which filters the action on index
+entries; MySQL chooses while that migration-managed index is missing.
+Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
 indexes and deduplicate the IDs before fetching the final page. Other
 single-collection requests without a wallet read a contract/time/kind index in

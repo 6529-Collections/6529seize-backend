@@ -38,6 +38,11 @@ jest.mock('./market-depth-collection-activity-index', () => ({
   ...jest.requireActual('./market-depth-collection-activity-index'),
   applyMarketDepthCollectionActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyMarketDepthTokenKindActivityIndex } from './market-depth-token-kind-activity-index';
+jest.mock('./market-depth-token-kind-activity-index', () => ({
+  ...jest.requireActual('./market-depth-token-kind-activity-index'),
+  applyMarketDepthTokenKindActivityIndex: jest.fn().mockResolvedValue(1)
+}));
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -240,6 +245,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     });
     expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
     expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -259,6 +265,28 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       skipRedis: true
     });
     expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('applies only the token kind activity index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'market-depth-token-kind-activity-index' })
+    ).resolves.toEqual({
+      schema_scope: 'market-depth-token-kind-activity-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [MarketDepthEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
@@ -413,6 +441,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyWaveScoreInputIndexSchema).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -589,6 +618,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-publication-lock',
     'market-depth-wallet-activity-indexes',
     'market-depth-collection-activity-index',
+    'market-depth-token-kind-activity-index',
     'voting-credit-returns',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',

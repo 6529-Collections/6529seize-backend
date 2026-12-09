@@ -79,14 +79,25 @@ token activity, token-specific and collection-wide events are selected separatel
 in descending time/ID order, each limited to the requested page size plus one.
 Wallet, action and cursor predicates apply inside both branches before their limits. At most
 two pages of candidate IDs are merged before fetching the selected public
-fields, using `idx_market_depth_events_token_occurred` without a schema change.
-The token's own branch always names that index (`FORCE INDEX`). So does the
-collection-level branch when the request has no wallet or action filter, since
-then nearly every collection-level event matches and the read stops at the
-limit. With a wallet or action filter, MySQL chooses for that branch. After
-the contract/time/kind index was added, MySQL could read a token branch
-through it instead, going through every recent event of the collection: a
-Gradient token page took 12 to 18 seconds in production.
+fields. Each branch names its index, because MySQL otherwise reads a token
+branch through the contract/time/kind index and goes through every recent event
+of the collection: a Gradient token page took 12 to 18 seconds in production.
+
+- Without an action filter, both branches force
+  `idx_market_depth_events_token_occurred` (`FORCE INDEX`). Nearly every event
+  matches, so the read stops at the limit.
+- With an action filter, both branches name
+  `idx_market_depth_events_token_occurred_kind` (token index plus `kind`) in an
+  optimizer hint. Matching events can be rare or absent: no collection-level
+  listing exists, for example. The kind runs as an index condition, so the
+  branch reads the table only for matching events. Through the token index,
+  each event of the branch in the 30-day window is read from the table to test
+  its kind. On staging, listing, expiration and revalidation token pages timed
+  out at 29 seconds. MySQL ignores the hint while the migration-managed index
+  is missing, so deploy it [before the `api`](../../docs/deployment.md#filtered-token-nft-activity).
+- With a wallet filter, MySQL chooses for the collection-level branch, because
+  neither index has the maker or taker. The token's own branch keeps its index.
+
 Request timer reports separate transaction, marketplace-event, history-start
 and activity-partition query timings.
 

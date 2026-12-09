@@ -48,6 +48,10 @@ import {
   applyMarketDepthCollectionActivityIndex,
   MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE
 } from './market-depth-collection-activity-index';
+import {
+  applyMarketDepthTokenKindActivityIndex,
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE
+} from './market-depth-token-kind-activity-index';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -131,6 +135,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'market-depth-publication-lock' &&
       scope !== MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE &&
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
+      scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
@@ -334,6 +339,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyMarketDepthTokenKindActivityIndex,
+      {
+        logger,
+        entities: [MarketDepthEventEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED MARKET DEPTH TOKEN KIND ACTIVITY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -392,6 +412,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         await applyWaveScoreInputIndexSchema();
         await applyMarketDepthWalletActivityIndexes();
         await applyMarketDepthCollectionActivityIndex();
+        await applyMarketDepthTokenKindActivityIndex();
       }
       if (
         !scheduledInvocation &&
