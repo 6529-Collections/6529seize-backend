@@ -22,7 +22,7 @@ import {
 import {
   IncomingIdentitySubscriptionsParams,
   OutgoingIdentitySubscriptionsParams
-} from './identity-subscriptions.routes';
+} from './identity-subscriptions.handlers';
 import { Timer } from '../../../time';
 import { RequestContext } from '@/request.context';
 import {
