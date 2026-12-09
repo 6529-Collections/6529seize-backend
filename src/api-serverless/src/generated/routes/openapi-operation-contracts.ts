@@ -1375,6 +1375,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "leaves",
   "left_to_vote_in_current_round",
   "legacy_index",
+  "legacy_origin",
   "legacy_primary_competition_id",
   "legs",
   "level",
