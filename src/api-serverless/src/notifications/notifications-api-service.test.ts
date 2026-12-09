@@ -544,6 +544,7 @@ describe('NotificationsApiService V2 notifications', () => {
 
     expect(reactionsDb.getReactionProfilesByDropId).toHaveBeenCalledWith(
       'drop-1',
+      'viewer-1',
       expect.objectContaining({ authenticationContext })
     );
     expect(dropsService.findDropsV2ByIds).toHaveBeenCalledWith(

@@ -2,7 +2,6 @@ import * as db from '../../db-api';
 import aggregatedActivityRoutes from './aggregated-activity/api.aggregated-activity.routes';
 import authRoutes from './auth/auth.routes';
 import attachmentsRoutes from './attachments/attachments.routes';
-import communityMembersRoutes from './community-members/community-members.routes';
 import userGroupsRoutes from './community-members/user-groups.routes';
 import distributionPhotosRoutes from './distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
@@ -20,7 +19,6 @@ import contentModerationRoutes from './content-moderation/content-moderation.rou
 import identitySubscriptionsRoutes from './identity-subscriptions/identity-subscriptions.routes';
 import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
 import nextgenRoutes from './nextgen/nextgen.routes';
-import nftOwnersRoutes from './nft-owners/api.nft-owners.routes';
 import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
@@ -37,7 +35,6 @@ import ratingsRoutes from './ratings/ratings.routes';
 import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
 import tdhRoutes from './tdh/api.tdh.routes';
-import collectedStatsRoutes from './collected-stats/api.collected-stats.routes';
 import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
@@ -567,7 +564,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/identities`, identitiesRoutes);
   apiRouter.use(`/content-moderation`, contentModerationRoutes);
   apiRouter.use(`/profiles`, profilesRoutes);
-  apiRouter.use(`/community-members`, communityMembersRoutes);
   apiRouter.use(`/groups`, userGroupsRoutes);
   apiRouter.use(`/auth`, authRoutes);
   apiRouter.use(`/rememes`, rememesRoutes);
@@ -577,7 +573,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/profile-logs`, profileActivityLogsRoutes);
   apiRouter.use(`/rep/categories`, repCategorySearchRoutes);
   apiRouter.use(`/tdh`, tdhRoutes);
-  apiRouter.use(`/collected-stats`, collectedStatsRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
   apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
   apiRouter.use(`/ratings`, ratingsRoutes);
@@ -587,7 +582,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
   apiRouter.use(`/drops`, dropsRoutes);
   apiRouter.use(`/light-drops`, lightDropsRoutes);
-  apiRouter.use(`/nft-owners`, nftOwnersRoutes);
   apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(`/wave-media`, waveMediaRoutes);

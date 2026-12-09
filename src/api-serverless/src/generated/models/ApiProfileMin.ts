@@ -105,7 +105,7 @@ export class ApiProfileMin {
             "name": "tdh_rate",
             "baseName": "tdh_rate",
             "type": "number",
-            "format": "int64"
+            "format": "double"
         },
         {
             "name": "xtdh",
@@ -117,7 +117,7 @@ export class ApiProfileMin {
             "name": "xtdh_rate",
             "baseName": "xtdh_rate",
             "type": "number",
-            "format": "int64"
+            "format": "double"
         },
         {
             "name": "level",

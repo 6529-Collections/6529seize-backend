@@ -125,6 +125,11 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ],
   ['/api/tdh-editions/identity/:identity', GENERATED_ROUTE_SOURCE],
   ['/api/tdh-editions/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/collected-stats/:identityKey', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members/top', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners/consolidation/:consolidation_key', GENERATED_ROUTE_SOURCE],
   ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.

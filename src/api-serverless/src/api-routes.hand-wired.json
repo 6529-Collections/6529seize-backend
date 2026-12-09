@@ -171,21 +171,6 @@
   },
   {
     "method": "GET",
-    "path": "/collected-stats/:identityKey",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-members",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-members/top",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/consolidated_uploads",
     "reason": "legacy, migrate"
   },
@@ -767,16 +752,6 @@
   {
     "method": "GET",
     "path": "/nft-link",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nft-owners",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nft-owners/consolidation/:consolidation_key",
     "reason": "legacy, migrate"
   },
   {
