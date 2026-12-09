@@ -143,6 +143,28 @@ the additive table but do not coordinate until updated; allow in-flight old
 invocations to settle before evaluating results. No API, stream or frontend
 rollout is needed. Rolling back application code leaves the lock table intact.
 
+## Lock-wait diagnostics
+
+When an event save, an event purge batch or a snapshot publication fails with
+`ER_LOCK_WAIT_TIMEOUT` or `ER_LOCK_DEADLOCK`, `MARKET_DEPTH_LOCKS` logs one
+`[MARKET DEPTH LOCK DIAGNOSTICS]` warning before the error propagates. It reads
+the writer's own lock tables on a fresh connection:
+
+- `transactions`: every open InnoDB transaction (oldest first, at most 20) with
+  its age, wait, rows locked and modified, and the shape of its current or
+  latest statement. Literal values are replaced with `?`.
+- `lock_waits`: writers still waiting, with the blocking transaction, table,
+  index and lock modes.
+- `locks`: lock counts per transaction, table, index, type and mode.
+- `unavailable`: the MySQL error code for any of these the database user may not
+  read. `INNODB_TRX` needs `PROCESS`; the others need `SELECT` on
+  `performance_schema`. A denied table is skipped for the rest of the process.
+
+The snapshot is taken after the failed write's own wait ended, so a holder that
+committed in that moment is missing; other writers still waiting usually name
+it. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),
+`contract`, `rows` and `elapsed_ms` to match a warning to its invocation.
+
 ## Deployment and verification
 
 Use the repository deployment skill and current service catalog. Apply the
