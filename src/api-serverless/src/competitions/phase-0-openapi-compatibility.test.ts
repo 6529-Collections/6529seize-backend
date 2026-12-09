@@ -187,6 +187,16 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'schema ApiTdhEdition.properties.hodl_rate',
     { type: 'number', format: 'double' }
   ],
+  // NFT owner pages sort by asc or desc in any letter case, and anything else
+  // sorts descending; the consolidation route has never read sort_direction.
+  [
+    'GET /nft-owners.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.parameters.query:sort_direction.schema',
+    { type: 'string' }
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],
