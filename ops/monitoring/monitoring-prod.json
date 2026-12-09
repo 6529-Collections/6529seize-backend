@@ -506,7 +506,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.collect",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -690,7 +690,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.dispatch",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -956,7 +956,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.collect",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1144,7 +1144,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.dispatch",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1444,7 +1444,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.archiveDeadLetters",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1611,7 +1611,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.ingress",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1719,7 +1719,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.health",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1774,7 +1774,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.probe",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],
@@ -1914,7 +1914,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.forwardFallback",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": [
           "arm64"
         ],

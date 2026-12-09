@@ -5,7 +5,7 @@ plugins:
   - serverless-offline
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 1024
   timeout: 30
   architecture: arm64

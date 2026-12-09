@@ -352,7 +352,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '22.17.1'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
@@ -635,7 +635,7 @@ jobs:
                 exit 1
               fi
               build_api_env_config
-              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
+              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --runtime "$API_RUNTIME" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
                 return 0
               fi
               retry_api_update "configuration update" "$attempt"
@@ -648,6 +648,7 @@ jobs:
           else
             DEPLOY_REGION=eu-west-1
           fi
+          API_RUNTIME=nodejs24.x
           API_MEMORY_SIZE=2048
           API_TIMEOUT=30
           # Resources are named after the account being deployed to, so the
@@ -679,7 +680,7 @@ jobs:
           # Update commands return the full function configuration; keep it out of the log.
           aws lambda update-function-code --function-name  mediaResizerLoop --zip-file fileb://src/mediaResizerLoop/dist/index.zip > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
-          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs22.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
+          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs24.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
           ACTUAL_MEMORY_SIZE="$(aws lambda get-function-configuration --function-name mediaResizerLoop --query MemorySize --output text)"
           if [ "$ACTUAL_MEMORY_SIZE" != "${mediaResizerMemorySize}" ]; then

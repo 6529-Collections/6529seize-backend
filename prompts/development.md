@@ -391,7 +391,7 @@ plugins:
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 1028
   timeout: 900
 

@@ -109,7 +109,7 @@
       "Properties": {
         "CodeUri": "dist/",
         "Handler": "handlers.logs",
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "FunctionName": {
           "Fn::Sub": "seize-monitoring-${Environment}-logs"
         },

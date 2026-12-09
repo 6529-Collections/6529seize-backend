@@ -77,7 +77,7 @@ it('waits for both code and configuration updates and verifies GIF-worker memory
     'lambda wait function-updated-v2 --function-name mediaResizerLoop'
   );
   expect(calls[2]).toContain(
-    'update-function-configuration --function-name mediaResizerLoop --runtime nodejs22.x --memory-size 2048'
+    'update-function-configuration --function-name mediaResizerLoop --runtime nodejs24.x --memory-size 2048'
   );
   expect(calls[3]).toBe(calls[1]);
   expect(calls[4]).toContain(
