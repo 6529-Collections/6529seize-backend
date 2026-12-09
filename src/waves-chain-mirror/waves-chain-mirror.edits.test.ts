@@ -6,6 +6,7 @@ import {
   aChainEntry,
   aChainVote,
   aCompetition,
+  anEvent,
   applyWritesInMemory,
   aTargetState,
   chainId,
@@ -26,6 +27,7 @@ import {
 } from './waves-chain-mirror.native-entries';
 import { planDecision, planWrites } from './waves-chain-mirror.plan';
 import { mapEntries } from './waves-chain-mirror.plan-support';
+import { voteEventOf } from './waves-chain-mirror.service';
 import {
   ChainDecisionState,
   ChainEntryRow,
@@ -604,6 +606,39 @@ describe("submission edits: the replaced version's votes count for nothing", () 
     // Before the edit the old votes stood.
     const unreset = new WeightedRatings(stored, []);
     expect(unreset.entryRating(ROW, EDITED_AT + 1, 0)).toBe(5);
+  });
+
+  it('writes no history for a change the log reads on the replaced version after its edit', () => {
+    // As the index logs a vote record of E1 that moved after the edit, its
+    // stored value unknown and its voter under reduction: a scan's cut.
+    const cut = voteEventOf(
+      anEvent(35, 2, {
+        kind: 'VOTE',
+        origin: 'SCAN',
+        decisionId: D,
+        entryId: E1,
+        actor: V1,
+        data: { oldValue: null, newValue: '4', entryTotalAfter: '5' }
+      })
+    )!;
+    // A change on E1 in the edit's own block, before the edit, stays.
+    const atEdit = voteEventOf(
+      anEvent(EDIT_HEIGHT, 1, {
+        kind: 'VOTE',
+        decisionId: D,
+        entryId: E1,
+        actor: V1,
+        data: { oldValue: '5', newValue: '7', entryTotalAfter: '7' }
+      })
+    )!;
+    const p = planDecision({
+      chain: afterEdit(),
+      target: shown(),
+      lookups: lookups(undefined, { voteEvents: [atEdit, cut] })
+    });
+    expect(
+      p.writes.history.map((h) => [h.height, h.seq, h.entryRowId, h.reason])
+    ).toEqual([[EDIT_HEIGHT, 1, ROW, null]]);
   });
 });
 

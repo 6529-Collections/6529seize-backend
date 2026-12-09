@@ -2,7 +2,11 @@ import {
   EditCreditRelease,
   planEditCreditReleases
 } from './waves-chain-mirror.edit-notices';
-import { isEditedEntry, ratingResets } from './waves-chain-mirror.edits';
+import {
+  editedHeightOf,
+  isEditedEntry,
+  ratingResets
+} from './waves-chain-mirror.edits';
 import {
   editedVersionRows,
   mapEntries,
@@ -131,10 +135,17 @@ export function planDecision(input: PlanInput): DecisionPlan {
     ...Array.from(entries.entries()),
     ...Array.from(editedVersionRows(chain.entries, entries).entries())
   ]);
+  const editedHeights = new Map(
+    chain.entries.flatMap((e) => {
+      const height = isEditedEntry(e) ? editedHeightOf(e) : null;
+      return height === null ? [] : [[e.entryId, height] as [string, number]];
+    })
+  );
   const history = planHistory({
     ...area,
     entries: historyEntries,
-    chainEntryOf
+    chainEntryOf,
+    editedHeights
   });
   // The latest version's votes in its edit's own block sit at the reset's
   // time, where a stored point is taken as the replaced version's: the
@@ -148,7 +159,8 @@ export function planDecision(input: PlanInput): DecisionPlan {
     },
     entries: historyEntries,
     counter: new PlanCounter(),
-    chainEntryOf
+    chainEntryOf,
+    editedHeights
   });
   const weighted = new WeightedRatings(
     target.scoreHistory,

@@ -56,11 +56,20 @@ export function planHistory(input: {
    * one row, and the weighted ratings tell a version's votes apart by it.
    */
   readonly chainEntryOf?: Map<HistoryWrite, string>;
+  /**
+   * The edit height of each replaced version. From its edit only the latest
+   * version's votes count, so a change the log reads on a replaced version
+   * after it (a scan's cut of a vote whose value the index did not know) is
+   * no vote 6529.io shows.
+   */
+  readonly editedHeights?: ReadonlyMap<string, number>;
 }): HistoryWrite[] {
   const { lookups, entries, counter } = input;
   const out: HistoryWrite[] = [];
   for (const event of lookups.voteEvents()) {
     if (event.origin === 'RELEASE') continue;
+    const editedHeight = input.editedHeights?.get(event.entryId);
+    if (editedHeight !== undefined && event.height > editedHeight) continue;
     const entry = entries.get(event.entryId);
     if (!entry) {
       counter.wait('history_entry_without_row');
