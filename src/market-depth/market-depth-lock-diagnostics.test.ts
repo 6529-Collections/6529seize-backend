@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import fc from 'fast-check';
 import { Logger } from '@/logging';
 import {
@@ -288,6 +289,47 @@ describe('withMarketDepthLockDiagnostics', () => {
         lock_waits: 'ER_TABLEACCESS_DENIED_ERROR',
         locks: 'ER_TABLEACCESS_DENIED_ERROR'
       }
+    });
+  });
+
+  it('logs later failures in the cooldown without another snapshot', async () => {
+    const query = fakeLockTables();
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        withMarketDepthLockDiagnostics(CONTEXT, query, async () => {
+          throw lockTimeout();
+        })
+      ).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+    }
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls[0][1]).toHaveProperty('transactions');
+    for (const [, logged] of warn.mock.calls.slice(1)) {
+      expect(logged).toEqual({
+        ...CONTEXT,
+        mysql_code: 'ER_LOCK_WAIT_TIMEOUT',
+        elapsed_ms: expect.any(Number),
+        snapshot_skipped: 'cooldown'
+      });
+    }
+  });
+
+  it('skips the snapshot when the caller has too little time left', async () => {
+    const query = fakeLockTables();
+    await expect(
+      withMarketDepthLockDiagnostics(
+        CONTEXT,
+        query,
+        async () => {
+          throw lockTimeout();
+        },
+        { deadlineMonotonicMillis: performance.now() + 1000 }
+      )
+    ).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+    expect(query).not.toHaveBeenCalled();
+    expect(warn.mock.calls[0][1]).toMatchObject({
+      operation: 'append_events',
+      snapshot_skipped: 'budget'
     });
   });
 

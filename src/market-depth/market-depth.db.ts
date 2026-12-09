@@ -842,7 +842,8 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         this.executeNativeQueriesInTransaction(
           append,
           executionBudget ? { executionBudget } : undefined
-        )
+        ),
+      { deadlineMonotonicMillis: executionBudget?.deadlineMonotonicMillis }
     );
   }
 

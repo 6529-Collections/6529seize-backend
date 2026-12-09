@@ -161,6 +161,13 @@ the writer's own lock tables on a fresh connection:
   read. `INNODB_TRX` needs `PROCESS`; the others need `SELECT` on
   `performance_schema`. A denied table is skipped for the rest of the process.
 
+Each process takes at most one snapshot per 30 s, and none when a budgeted
+caller has under 5 s left; those failures log `snapshot_skipped` (`cooldown` or
+`budget`) with only the operation fields. The staging and production grants
+have not been checked, and no grant change is needed before deploying: the
+first warning's `unavailable` field shows which reads the database user lacks.
+Granting them is a separate decision.
+
 The snapshot is taken after the failed write's own wait ended, so a holder that
 committed in that moment is missing; other writers still waiting usually name
 it. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),

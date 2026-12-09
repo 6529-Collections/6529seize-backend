@@ -102,6 +102,13 @@ describeWithSeed('market-depth lock diagnostics', [] as never[], () => {
       ([message]) => message === MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE
     );
     expect(logs).toHaveLength(2);
+    // One snapshot per cooldown: the second failure logs without one.
+    expect(logs[1][1]).toMatchObject({
+      operation: 'append_events',
+      mysql_code: 'ER_LOCK_WAIT_TIMEOUT',
+      snapshot_skipped: 'cooldown'
+    });
+    expect(logs[1][1]).not.toHaveProperty('transactions');
     const [, firstLog] = logs[0];
     expect(firstLog).toMatchObject({
       operation: 'append_events',

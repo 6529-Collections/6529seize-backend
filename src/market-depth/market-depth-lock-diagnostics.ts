@@ -16,6 +16,11 @@ const MAX_TRANSACTIONS = 20;
 const MAX_LOCK_WAITS = 20;
 const MAX_LOCK_GROUPS = 40;
 const SQL_SHAPE_LENGTH = 300;
+// A lock storm fails many writes at once, and their snapshots would show the
+// same state while adding reads to a contended writer.
+const SNAPSHOT_COOLDOWN_MS = 30_000;
+// Four reads capped at 1 s each, plus a pooled connection.
+const SNAPSHOT_RESERVE_MS = 5_000;
 // String, hex and number literals, so a logged statement keeps its shape only.
 // MySQL cuts INNODB_TRX.trx_query at 1024 characters, so a quoted value may
 // run to the end of the text without its closing quote.
@@ -82,6 +87,11 @@ export type MarketDepthLockDiagnosticsQuery = (
   params?: Record<string, unknown>
 ) => Promise<Row[]>;
 
+export interface MarketDepthLockOptions {
+  /** The caller's execution deadline on the performance.now() clock. */
+  readonly deadlineMonotonicMillis?: number;
+}
+
 export interface MarketDepthLockContext {
   readonly operation: 'append_events' | 'purge_events' | 'publish_snapshot';
   readonly contract: string;
@@ -95,12 +105,26 @@ const ACCESS_DENIED = new Set([
   'ER_SPECIFIC_ACCESS_DENIED_ERROR',
   'ER_DBACCESS_DENIED_ERROR'
 ]);
-// Lock tables the database user may not read, per query function. A denied
-// read is not retried in the same process: each one also logs a SQL error.
-const deniedSections = new WeakMap<
+interface SnapshotState {
+  // Lock tables the database user may not read. A denied read is not retried
+  // in the same process: each one also logs a SQL error.
+  readonly denied: Map<Section, string>;
+  lastSnapshotAt: number | null;
+}
+
+const snapshotStates = new WeakMap<
   MarketDepthLockDiagnosticsQuery,
-  Map<Section, string>
+  SnapshotState
 >();
+
+function snapshotState(query: MarketDepthLockDiagnosticsQuery): SnapshotState {
+  let state = snapshotStates.get(query);
+  if (state === undefined) {
+    state = { denied: new Map(), lastSnapshotAt: null };
+    snapshotStates.set(query, state);
+  }
+  return state;
+}
 
 function property(value: unknown, key: string): unknown {
   try {
@@ -160,13 +184,11 @@ function errorCode(error: unknown): string {
 
 class LockSnapshot {
   readonly unavailable: Partial<Record<Section, string>> = {};
-  private readonly denied: Map<Section, string>;
 
-  constructor(private readonly query: MarketDepthLockDiagnosticsQuery) {
-    const denied = deniedSections.get(query) ?? new Map<Section, string>();
-    deniedSections.set(query, denied);
-    this.denied = denied;
-  }
+  constructor(
+    private readonly query: MarketDepthLockDiagnosticsQuery,
+    private readonly denied: Map<Section, string>
+  ) {}
 
   async read(
     section: Section,
@@ -252,27 +274,57 @@ class LockSnapshot {
   }
 }
 
+function snapshotSkipReason(
+  state: SnapshotState,
+  now: number,
+  options: MarketDepthLockOptions
+): 'budget' | 'cooldown' | null {
+  if (
+    options.deadlineMonotonicMillis !== undefined &&
+    options.deadlineMonotonicMillis - now < SNAPSHOT_RESERVE_MS
+  )
+    return 'budget';
+  if (
+    state.lastSnapshotAt !== null &&
+    now - state.lastSnapshotAt < SNAPSHOT_COOLDOWN_MS
+  )
+    return 'cooldown';
+  return null;
+}
+
 async function logLockFailure(
   context: MarketDepthLockContext,
   mysqlCode: string,
   elapsedMs: number,
-  query: MarketDepthLockDiagnosticsQuery
+  query: MarketDepthLockDiagnosticsQuery,
+  options: MarketDepthLockOptions
 ): Promise<void> {
+  const failure = {
+    ...context,
+    mysql_code: mysqlCode,
+    elapsed_ms: Math.round(elapsedMs)
+  };
+  const state = snapshotState(query);
   const started = performance.now();
-  try {
-    const snapshot = await new LockSnapshot(query).capture();
+  const skipped = snapshotSkipReason(state, started, options);
+  if (skipped !== null) {
     logger.warn(MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE, {
-      ...context,
-      mysql_code: mysqlCode,
-      elapsed_ms: Math.round(elapsedMs),
+      ...failure,
+      snapshot_skipped: skipped
+    });
+    return;
+  }
+  state.lastSnapshotAt = started;
+  try {
+    const snapshot = await new LockSnapshot(query, state.denied).capture();
+    logger.warn(MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE, {
+      ...failure,
       snapshot_ms: Math.round(performance.now() - started),
       ...snapshot
     });
   } catch (error) {
     logger.warn(MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE, {
-      ...context,
-      mysql_code: mysqlCode,
-      elapsed_ms: Math.round(elapsedMs),
+      ...failure,
       snapshot_error: errorCode(error)
     });
   }
@@ -282,12 +334,15 @@ async function logLockFailure(
  * Runs a market-depth write and, when MySQL gives up on a lock, logs every
  * open transaction with its locks and latest statement before rethrowing.
  * The snapshot is taken after this write's wait ended, so it shows the
- * transactions still open then and any other writer still waiting.
+ * transactions still open then and any other writer still waiting. At most
+ * one snapshot runs per cooldown, and none when the caller's deadline is
+ * near; those failures log without one.
  */
 export async function withMarketDepthLockDiagnostics<T>(
   context: MarketDepthLockContext,
   query: MarketDepthLockDiagnosticsQuery,
-  action: () => Promise<T>
+  action: () => Promise<T>,
+  options: MarketDepthLockOptions = {}
 ): Promise<T> {
   const started = performance.now();
   try {
@@ -299,7 +354,8 @@ export async function withMarketDepthLockDiagnostics<T>(
         context,
         mysqlCode,
         performance.now() - started,
-        query
+        query,
+        options
       );
     throw error;
   }
