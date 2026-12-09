@@ -5,6 +5,9 @@ const logger = Logger.get('MARKET_DEPTH_LOCKS');
 
 export const MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE =
   '[MARKET DEPTH LOCK DIAGNOSTICS]';
+export const MARKET_DEPTH_SLOW_WRITE_MESSAGE = '[MARKET DEPTH SLOW WRITE]';
+// Writers give up after 3 s, so a holder that blocks them shows up here.
+const SLOW_WRITE_MS = 1_000;
 
 const LOCK_ERRORS = new Map<number, string>([
   [1205, 'ER_LOCK_WAIT_TIMEOUT'],
@@ -90,6 +93,69 @@ export type MarketDepthLockDiagnosticsQuery = (
 export interface MarketDepthLockOptions {
   /** The caller's execution deadline on the performance.now() clock. */
   readonly deadlineMonotonicMillis?: number;
+  /** Where the write was when it failed, read only after a lock error. */
+  readonly detail?: () => Record<string, unknown>;
+}
+
+/**
+ * Times the statements of one market-depth write by phase, so a write that
+ * held locks for long can report itself and a failed one can say where it
+ * was waiting.
+ */
+export class MarketDepthWriteTimer {
+  private readonly startedAt = Date.now();
+  private readonly started = performance.now();
+  private current: string | null = null;
+  private currentStarted = this.started;
+  private readonly durations = new Map<string, number>();
+
+  phase(next: string): void {
+    const now = performance.now();
+    if (this.current !== null)
+      this.durations.set(
+        this.current,
+        (this.durations.get(this.current) ?? 0) + now - this.currentStarted
+      );
+    this.current = next;
+    this.currentStarted = now;
+  }
+
+  get currentPhase(): string | null {
+    return this.current;
+  }
+
+  timings() {
+    const now = performance.now();
+    const phaseMs: Record<string, number> = {};
+    this.durations.forEach((ms, name) => {
+      phaseMs[name] = Math.round(ms);
+    });
+    if (this.current !== null)
+      phaseMs[this.current] = Math.round(
+        (this.durations.get(this.current) ?? 0) + now - this.currentStarted
+      );
+    return {
+      started_at: new Date(this.startedAt).toISOString(),
+      total_ms: Math.round(now - this.started),
+      phase_ms: phaseMs
+    };
+  }
+}
+
+/** Logs a write that took long enough to make another writer wait. */
+export function logSlowMarketDepthWrite(
+  context: MarketDepthLockContext,
+  timer: MarketDepthWriteTimer,
+  outcome: 'committed' | 'error'
+): void {
+  const timings = timer.timings();
+  if (timings.total_ms < SLOW_WRITE_MS) return;
+  logger.info(MARKET_DEPTH_SLOW_WRITE_MESSAGE, {
+    ...context,
+    outcome,
+    phase: timer.currentPhase,
+    ...timings
+  });
 }
 
 export interface MarketDepthLockContext {
@@ -274,6 +340,14 @@ class LockSnapshot {
   }
 }
 
+function readDetail(options: MarketDepthLockOptions): Record<string, unknown> {
+  try {
+    return options.detail?.() ?? {};
+  } catch {
+    return {};
+  }
+}
+
 function snapshotSkipReason(
   state: SnapshotState,
   now: number,
@@ -301,6 +375,7 @@ async function logLockFailure(
 ): Promise<void> {
   const failure = {
     ...context,
+    ...readDetail(options),
     mysql_code: mysqlCode,
     elapsed_ms: Math.round(elapsedMs)
   };
