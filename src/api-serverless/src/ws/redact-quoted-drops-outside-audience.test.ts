@@ -142,7 +142,10 @@ describe('WsListenersNotifier quoted drop audience', () => {
     const notifier = new WsListenersNotifier(
       appWebSockets as any,
       wsConnectionRepository as any,
-      { getViewerContextsForDrop: jest.fn().mockResolvedValue({}) }
+      {
+        getViewerContextsForDrop: jest.fn().mockResolvedValue({}),
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([])
+      }
     );
     return { notifier, appWebSockets, wsConnectionRepository };
   }

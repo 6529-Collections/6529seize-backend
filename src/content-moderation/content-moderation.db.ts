@@ -771,7 +771,9 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
                   and blocked_profile_id in (:actorIds)
               `,
               { blockerIds: blockerChunk, actorIds: actorChunk },
-              { wrappedConnection: connection, forcePool }
+              forcePool
+                ? { ...this.connectionOptions(connection), forcePool }
+                : this.connectionOptions(connection)
             ),
           blockerBudget
         ),

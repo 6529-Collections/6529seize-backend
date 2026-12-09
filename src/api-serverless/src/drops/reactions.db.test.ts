@@ -1,19 +1,36 @@
 import 'reflect-metadata';
 import {
   CONTENT_MODERATION_PROFILE_BLOCKS_TABLE,
-  DROP_REACTIONS_TABLE
+  DROP_REACTIONS_TABLE,
+  IDENTITIES_TABLE
 } from '@/constants';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { ReactionsDb } from '@/api/drops/reactions.db';
+import {
+  aRandomIdentityKey,
+  anIdentity
+} from '@/tests/fixtures/identity.fixture';
 
 describeWithSeed(
   'ReactionsDb',
-  {
-    table: DROP_REACTIONS_TABLE,
-    rows: []
-  },
+  [
+    { table: DROP_REACTIONS_TABLE, rows: [] },
+    {
+      table: IDENTITIES_TABLE,
+      rows: [
+        anIdentity(
+          {},
+          {
+            ...aRandomIdentityKey(),
+            profile_id: 'visible-reactor',
+            handle: 'visible-reactor'
+          }
+        )
+      ]
+    }
+  ],
   () => {
     const repo = new ReactionsDb(() => sqlExecutor);
     const ctx: RequestContext = { timer: undefined };

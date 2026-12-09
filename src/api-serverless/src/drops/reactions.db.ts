@@ -169,6 +169,8 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
     const result = new Map<string, DropReactionsResult>();
 
     for (const { drop_id, reaction, profile_id } of rows) {
+      const profile = profiles[profile_id];
+      if (!profile) continue;
       const entry = result.get(drop_id) ?? {
         reactions: [],
         context_profile_reaction: null
@@ -178,8 +180,6 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
         bucket = { reaction, profiles: [] };
         entry.reactions.push(bucket);
       }
-      const profile = profiles[profile_id];
-
       bucket.profiles.push(profile);
       result.set(drop_id, entry);
     }

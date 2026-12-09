@@ -120,6 +120,67 @@ describe('WsListenersNotifier', () => {
     }
   );
 
+  it('does not reload reaction data for a new plain drop', async () => {
+    const getByDropIds = jest.fn();
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'connection', profileId: 'viewer' }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never,
+      undefined,
+      { getByDropIds }
+    );
+
+    await notifier.notifyAboutDropUpdate(
+      createDrop('new message'),
+      {},
+      { newDrop: true }
+    );
+
+    expect(getByDropIds).not.toHaveBeenCalled();
+    expect(JSON.parse(appWebSockets.send.mock.calls[0][0].message).type).toBe(
+      WsMessageType.DROP_UPDATE
+    );
+  });
+
+  it('delivers an existing drop reference when the reaction read fails', async () => {
+    const getByDropIds = jest
+      .fn()
+      .mockRejectedValue(new Error('read timed out'));
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'connection', profileId: 'viewer' }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never,
+      undefined,
+      { getByDropIds }
+    );
+
+    await notifier.notifyAboutDropReactionUpdate(createDrop('reactions'), {});
+
+    const frame = JSON.parse(appWebSockets.send.mock.calls[0][0].message);
+    expect(frame).toMatchObject({
+      type: WsMessageType.DROP_UPDATE_REF,
+      data: {
+        drop_id: 'drop-1',
+        update_type: WsMessageType.DROP_REACTION_UPDATE
+      }
+    });
+    expect(frame.data).not.toHaveProperty('reactions');
+  });
+
   it('filters live reactions per recipient from the complete snapshot', async () => {
     const blocked = { id: 'blocked-reactor' } as ApiProfileMin;
     const visible = { id: 'visible-reactor' } as ApiProfileMin;
@@ -1143,6 +1204,7 @@ describe('WsListenersNotifier', () => {
         ])
     };
     const moderationDb = {
+      findBlockedProfilePairs: jest.fn().mockResolvedValue([]),
       getViewerContextsForDrop: jest.fn().mockResolvedValue({
         'viewer-1': { author_blocked: true, drop_hidden: false },
         'viewer-2': { author_blocked: false, drop_hidden: true }
@@ -1199,6 +1261,7 @@ describe('WsListenersNotifier', () => {
           ])
       };
       const moderationDb = {
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([]),
         getViewerContextsForDrop: jest.fn().mockResolvedValue({})
       };
       const notifier = new WsListenersNotifier(

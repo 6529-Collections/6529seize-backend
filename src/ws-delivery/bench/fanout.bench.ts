@@ -118,7 +118,8 @@ describeWithSeed('inline fan-out lab benchmark', [withWaves([wave])], () => {
     );
     const reads = jest.spyOn(repo, 'getByConnectionId');
     const notifier = new WsListenersNotifier(new AppWebSockets(repo), repo, {
-      getViewerContextsForDrop: async () => ({})
+      getViewerContextsForDrop: async () => ({}),
+      findBlockedProfilePairs: async () => []
     });
     const drop = {
       id: 'bench-drop',

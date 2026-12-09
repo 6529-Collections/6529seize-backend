@@ -476,6 +476,14 @@ export function serializeDropMessageForRecipient(
     return fullMessage;
   }
 
+  return serializeDropUpdateReference(inputDrop, updateType, reason);
+}
+
+function serializeDropUpdateReference(
+  inputDrop: ApiDrop,
+  updateType: DropMessageType,
+  reason?: string
+): string {
   const refData: DropUpdateRefMessageData = {
     drop_id: inputDrop.id,
     wave_id: inputDrop.wave.id,
@@ -587,6 +595,7 @@ export function createDropPayloadSerializer({
   creditLefts,
   reactionsByDropId,
   blockedReactorsByViewer,
+  useReference = false,
   updateType,
   reason,
   onSerialized
@@ -598,10 +607,20 @@ export function createDropPayloadSerializer({
   creditLefts: Readonly<Record<string, number>>;
   reactionsByDropId?: ReadonlyMap<string, DropReactionsResult>;
   blockedReactorsByViewer?: ReadonlyMap<string, readonly string[]>;
+  useReference?: boolean;
   updateType: DropMessageType;
   reason?: string;
   onSerialized?: () => void;
 }): (profileId: string | null) => string {
+  if (useReference) {
+    const payload = serializeDropUpdateReference(
+      anonymizeDropBroadcast(audienceDrop, hiddenDropIds),
+      updateType,
+      reason
+    );
+    onSerialized?.();
+    return () => payload;
+  }
   const moderationAuthors = moderationRelevantAuthorIds(
     audienceDrop,
     authorIdsByDropId
@@ -651,7 +670,7 @@ export class WsListenersNotifier {
     private readonly wsConnectionRepository: WsConnectionRepository,
     private readonly moderationDb: Pick<
       ContentModerationDb,
-      'getViewerContextsForDrop'
+      'getViewerContextsForDrop' | 'findBlockedProfilePairs'
     > = contentModerationDb,
     private readonly broadcastReactionsDb: Pick<
       ReactionsDb,
@@ -807,7 +826,11 @@ export class WsListenersNotifier {
   async notifyAboutDropUpdate(
     inputDrop: ApiDrop,
     ctx: RequestContext,
-    options: { reason?: string; useSystemBroadcastAudience?: boolean } = {}
+    options: {
+      reason?: string;
+      useSystemBroadcastAudience?: boolean;
+      newDrop?: boolean;
+    } = {}
   ): Promise<void> {
     await this.notifyDropMessage(
       inputDrop,
@@ -837,10 +860,12 @@ export class WsListenersNotifier {
     updateType: DropMessageType,
     {
       reason,
-      useSystemBroadcastAudience = false
+      useSystemBroadcastAudience = false,
+      newDrop = false
     }: {
       reason?: string;
       useSystemBroadcastAudience?: boolean;
+      newDrop?: boolean;
     } = {}
   ): Promise<void> {
     const timerName = `${this.constructor.name}->${
@@ -897,16 +922,23 @@ export class WsListenersNotifier {
         },
         ctx.connection
       );
-      const { reactionsByDropId, blockedReactorsByViewer } =
-        await this.getBroadcastReactions(audienceDrop, viewerProfileIds, ctx);
+      const reactionDropIds = getEmbeddedDropIds(audienceDrop).filter(
+        (id) =>
+          !newDrop || id !== audienceDrop.id || !!audienceDrop.reactions?.length
+      );
+      const reactionSnapshot = await this.getBroadcastReactions({
+        dropIds: reactionDropIds,
+        viewerProfileIds,
+        readFromWriter: updateType === WsMessageType.DROP_REACTION_UPDATE,
+        ctx
+      });
       const payloadFor = createDropPayloadSerializer({
         audienceDrop,
         hiddenDropIds,
         authorIdsByDropId,
         viewerContexts,
         creditLefts,
-        reactionsByDropId,
-        blockedReactorsByViewer,
+        ...(reactionSnapshot ?? { useReference: true }),
         updateType,
         reason,
         onSerialized: () => measurement.serialized()
@@ -932,32 +964,61 @@ export class WsListenersNotifier {
     }
   }
 
-  private async getBroadcastReactions(
-    drop: ApiDrop,
+  private async getBroadcastReactions({
+    dropIds,
+    viewerProfileIds,
+    readFromWriter,
+    ctx
+  }: {
+    dropIds: string[];
+    viewerProfileIds: string[];
+    readFromWriter: boolean;
+    ctx: RequestContext;
+  }) {
+    if (!dropIds.length) return {};
+    try {
+      // A mutation response can carry its author's filtered reaction list.
+      const reactionsByDropId = await this.broadcastReactionsDb.getByDropIds(
+        dropIds,
+        null,
+        { connection: ctx.connection, timer: ctx.timer },
+        readFromWriter ? DbPoolName.WRITE : undefined
+      );
+      const blockedReactorsByViewer = await this.getBlockedReactorsByViewer(
+        reactionsByDropId,
+        viewerProfileIds,
+        ctx
+      );
+      return { reactionsByDropId, blockedReactorsByViewer };
+    } catch (error) {
+      // The reference lets each recipient refetch without disclosing reactions.
+      this.logger.warn(
+        `Sending a drop reference after reaction read failed: ${normalizedErrorForLog(error)}`
+      );
+      return null;
+    }
+  }
+
+  private async getBlockedReactorsByViewer(
+    reactionsByDropId: ReadonlyMap<string, DropReactionsResult>,
     viewerProfileIds: string[],
     ctx: RequestContext
   ) {
-    // The drop passed in by a mutation can carry the writer's filtered view.
-    // Read one shared snapshot, then apply each recipient's blocks.
-    const reactionsByDropId = await reactionsDb.getByDropIds(
-      getEmbeddedDropIds(drop),
-      null,
-      { connection: ctx.connection, timer: ctx.timer },
-      DbPoolName.WRITE
-    );
+    const blockedReactorsByViewer = new Map<string, string[]>();
+    if (!viewerProfileIds.length) return blockedReactorsByViewer;
     const reactorIds = new Set<string>();
     reactionsByDropId.forEach(({ reactions }) => {
       for (const reaction of reactions) {
         for (const profile of reaction.profiles) reactorIds.add(profile.id);
       }
     });
-    const blockPairs = await contentModerationDb.findBlockedProfilePairs(
+    if (!reactorIds.size) return blockedReactorsByViewer;
+    const blockPairs = await this.moderationDb.findBlockedProfilePairs(
       viewerProfileIds,
       Array.from(reactorIds),
       ctx.connection,
       DbPoolName.WRITE
     );
-    const blockedReactorsByViewer = new Map<string, string[]>();
     for (const { blocker_profile_id, blocked_profile_id } of blockPairs) {
       const blockedReactors =
         blockedReactorsByViewer.get(blocker_profile_id) ?? [];
@@ -965,9 +1026,9 @@ export class WsListenersNotifier {
       blockedReactorsByViewer.set(blocker_profile_id, blockedReactors);
     }
     blockedReactorsByViewer.forEach((ids) => {
-      ids.sort();
+      ids.sort((left, right) => left.localeCompare(right));
     });
-    return { reactionsByDropId, blockedReactorsByViewer };
+    return blockedReactorsByViewer;
   }
 
   /**
