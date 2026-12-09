@@ -62,14 +62,17 @@ describe('Sentry context', () => {
     await expect(failure({}, context, callback)).rejects.toBe(original);
   });
 
-  it('rejects with callback errors and keeps intentional capture filtering', async () => {
+  it('rejects with handler errors and keeps intentional capture filtering', async () => {
     delete process.env.SENTRY_DSN;
     process.env.AWS_LAMBDA_FUNCTION_NAME = 'worker';
     const output = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
     const error = new Error('expected validation');
-    const wrapped = wrapLambdaHandler((_event, _context, done) => done(error), {
-      shouldCaptureException: () => false
-    });
+    const wrapped = wrapLambdaHandler(
+      async () => {
+        throw error;
+      },
+      { shouldCaptureException: () => false }
+    );
     await expect(
       wrapped({}, { awsRequestId: 'request-123' } as Context)
     ).rejects.toBe(error);

@@ -37,13 +37,12 @@ export type LambdaHandler = (
   callback?: Callback
 ) => Promise<any>;
 
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as PromiseLike<unknown>).then === 'function'
-  );
-}
+const CALLBACK_HANDLER_MESSAGE =
+  'Lambda handlers must return a promise: Node.js 24 removed callback handlers and the event-loop drain they relied on';
+
+const unsupportedCallback: Callback = () => {
+  throw new TypeError(CALLBACK_HANDLER_MESSAGE);
+};
 
 export function isConfigured() {
   return !!process.env.SENTRY_DSN;
@@ -66,9 +65,12 @@ export function wrapLambdaHandler(
   handler: Handler,
   options: LambdaSentryOptions = {}
 ): LambdaHandler {
+  if (handler.length > 2) throw new TypeError(CALLBACK_HANDLER_MESSAGE);
   const capture = (event: any, context: Context): Promise<any> =>
-    withOperationalContext(context?.awsRequestId, () => {
-      const report = (error: unknown) => {
+    withOperationalContext(context?.awsRequestId, async () => {
+      try {
+        return await handler(event, context, unsupportedCallback);
+      } catch (error) {
         let shouldCapture = true;
         try {
           shouldCapture = options.shouldCaptureException?.(error) !== false;
@@ -83,29 +85,10 @@ export function wrapLambdaHandler(
             'LAMBDA_FAILURE'
           );
         }
-      };
-      // The Lambda runtime logs rejected errors itself; RPC errors carry
-      // provider URLs, so redact them (in place) before they leave.
-      return new Promise((resolve, reject) => {
-        const fail = (error: unknown) => {
-          report(error);
-          reject(redactErrorInPlace(error));
-        };
-        try {
-          const result = handler(event, context, (error, value) => {
-            if (error) fail(error);
-            else resolve(value);
-          });
-          if (isPromiseLike(result)) {
-            result.then(resolve, fail);
-          } else if (handler.length < 3) {
-            resolve(result);
-          }
-          // Otherwise a callback-style handler settles through its callback.
-        } catch (error) {
-          fail(error);
-        }
-      });
+        // The Lambda runtime logs rejected errors itself; RPC errors carry
+        // provider URLs, so redact them (in place) before they leave.
+        throw redactErrorInPlace(error);
+      }
     });
   if (isConfigured()) {
     Sentry.init({

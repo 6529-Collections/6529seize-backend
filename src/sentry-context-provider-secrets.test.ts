@@ -79,13 +79,6 @@ describe('Lambda invocation errors', () => {
     );
   });
 
-  it('rejects with callback errors without credentials', async () => {
-    const error = providerError();
-    const wrapped = wrapLambdaHandler((_event, _context, done) => done(error));
-    await expect(wrapped({}, context)).rejects.toBe(error);
-    expect(runtimeLog(error)).not.toContain(SECRET);
-  });
-
   it('rethrows the original error when it cannot be redacted', async () => {
     const { proxy, revoke } = Proxy.revocable(providerError(), {});
     revoke();
