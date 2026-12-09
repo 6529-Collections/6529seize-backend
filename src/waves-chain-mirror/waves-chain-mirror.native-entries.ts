@@ -334,8 +334,8 @@ export function planNativeEntries(input: {
       counter.wait('native_entry_author_unmapped');
       continue;
     }
-    // The edit that made it, null for a first version. Unknown only when
-    // planned without its time (the mirror waits for it before planning).
+    // The edit that made it, null for a first version. Unknown only for an
+    // edit with no time at all: none in the log, no last change.
     const madeAt = versions.madeAt(entry.entryId);
     if (madeAt === undefined) {
       counter.wait('native_entry_edit_without_time');
