@@ -56,7 +56,10 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   'schema ApiReplyToDropAuthor.required': ['pfp'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
-  ]
+  ],
+  // NFT media rows: NextGen rows have never carried an id, and only The Memes,
+  // gradients and Meme Lab rows carry animation_compact.
+  'schema ApiNftMedia.required': ['id', 'animation_compact']
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -135,7 +138,13 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.rep.format', 'int64'],
   ['schema ApiIdentity.properties.level.format', 'int64'],
   ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
-  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64']
+  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64'],
+  // NFT media ids are numbers for The Memes, gradients and Meme Lab and text
+  // for ReMemes.
+  [
+    'schema ApiNftMedia.properties.id',
+    { oneOf: [{ type: 'integer', format: 'int64' }, { type: 'string' }] }
+  ]
 ]);
 
 // The handler has always read these query parameters under other names.
