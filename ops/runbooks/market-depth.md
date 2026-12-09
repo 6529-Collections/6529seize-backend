@@ -239,7 +239,15 @@ batches:
   regardless of age.
 
 Each table is limited to 100,000 deleted rows per run, so a backlog drains over
-several runs. The activity feed hides market events older than 30 days and
+several runs.
+
+An event batch is chosen by a non-locking read and deleted by primary key. The
+`DELETE` names the primary key in an optimizer hint: without it, a full batch of
+1,000 long event ids exceeded MySQL's `range_optimizer_max_mem_size`, and the
+`DELETE` fell back to a full table scan. Under REPEATABLE READ that scan locked
+every row it read for about two minutes per batch, so concurrent event saves
+timed out. In Performance Insights, the `DELETE`'s rows examined per call
+should stay close to the rows it deletes. The activity feed hides market events older than 30 days and
 reports `market_history_started_at` no earlier than that cutoff. On-chain sales
 and transfers come from `transactions` and are unaffected.
 

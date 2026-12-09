@@ -1344,8 +1344,12 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
       async () => {
         let outcome: 'committed' | 'error' = 'error';
         try {
+          // Without the hint, a full batch of long event ids exceeds MySQL's
+          // range_optimizer_max_mem_size, and the DELETE falls back to a full
+          // scan that locks every row it reads, blocking event saves.
           const deleted = await this.query<unknown>(
-            `DELETE FROM ${MARKET_DEPTH_EVENTS_TABLE}
+            `DELETE /*+ INDEX(${MARKET_DEPTH_EVENTS_TABLE} PRIMARY) */
+             FROM ${MARKET_DEPTH_EVENTS_TABLE}
              WHERE event_id IN (:ids) AND chain_id=:chainId AND contract=:contract
                AND observed_at<:cutoff`,
             { ...params, ids: candidates.map((event) => event.event_id) }
