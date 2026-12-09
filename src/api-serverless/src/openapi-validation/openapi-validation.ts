@@ -1,0 +1,434 @@
+import type { Request, RequestHandler, Response } from 'express';
+import { RequestValidationException } from '@/api/validation';
+import {
+  getOpenApiValidationSettings,
+  type OpenApiValidationSettings
+} from '@/api/openapi-validation/openapi-validation-config';
+import { coerceRequestParameters } from '@/api/openapi-validation/openapi-request-coercion';
+import {
+  isDocumentedStatus,
+  type OpenApiJoiRejection,
+  type OpenApiLocation,
+  type OpenApiMismatch,
+  type OpenApiReportContext,
+  OpenApiValidationReporter,
+  toMismatches
+} from '@/api/openapi-validation/openapi-validation-reporter';
+import type {
+  OpenApiOperationContract,
+  OpenApiOperationValidators,
+  OpenApiValidateFunction,
+  OpenApiValidationError,
+  OpenApiValidatorKind,
+  OpenApiValidatorName,
+  OpenApiValidatorSet
+} from '@/api/openapi-validation/openapi-validation.types';
+
+// Runtime contract checks for x-6529-router operations, log-only.
+//
+// With OPENAPI_REQUEST_VALIDATION=off (the default) nothing here runs: the
+// first middleware only calls next(), and the wrapper does exactly what the
+// generated route did before, `res.send(await handler(req))`.
+//
+// In `log` mode the first middleware (before auth and cache) attaches the
+// operation and a synchronous `finish` listener. The wrapper validates a copy
+// of the request, calls the handler, and for a sampled 200 JSON response
+// serializes it once, validates the parsed copy and sends that same string
+// with the headers `res.json` would set. The `finish` listener classifies and
+// reports. Validation never throws into the request path, never changes
+// `req`, and never changes a status code, a header or a body byte.
+//
+// The validators are loaded per operation and kind on first use, so a
+// container pays only for the operations it validates. An operation whose
+// module fails to load is reported once and then served unvalidated.
+
+/** Responses longer than this (serialized) are not validated. */
+export const MAX_VALIDATED_RESPONSE_LENGTH = 1_000_000;
+/** At most this many distinct mismatches are reported per response. */
+const MAX_RESPONSE_MISMATCHES = 10;
+const STATE = Symbol('openapiValidation');
+const NOT_MODIFIED = 304;
+
+interface OperationState {
+  readonly operationId: string;
+  readonly contract: OpenApiOperationContract;
+  request?: { valid: boolean; mismatch?: OpenApiMismatch };
+  joiRejection?: OpenApiJoiRejection;
+  response?:
+    | { kind: 'validated'; mismatches: OpenApiMismatch[] }
+    | { kind: 'skipped_size' };
+}
+
+type Locals = Record<string | symbol, unknown>;
+
+export interface OpenApiValidationDependencies {
+  readonly contracts: Readonly<Record<string, OpenApiOperationContract>>;
+  readonly propertyNames: ReadonlySet<string>;
+  readonly loadValidators: () => OpenApiValidatorSet;
+  readonly reporter?: OpenApiValidationReporter;
+  readonly settings?: () => OpenApiValidationSettings;
+  readonly random?: () => number;
+  readonly maxValidatedResponseLength?: number;
+}
+
+function isPlainJsonValue(value: unknown): value is object {
+  if (Array.isArray(value)) return true;
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** What Express's `res.json` produces for `value`, with the app's settings. */
+function stringifyLikeExpress(res: Response, value: unknown): string {
+  const app = res.app;
+  const replacer = app?.get('json replacer');
+  const spaces = app?.get('json spaces');
+  const escape = app?.get('json escape');
+  let json =
+    replacer || spaces
+      ? JSON.stringify(value, replacer, spaces)
+      : JSON.stringify(value);
+  if (escape && typeof json === 'string') {
+    json = json.replace(/[<>&]/g, (character) => {
+      switch (character) {
+        case '<':
+          return String.raw`\u003c`;
+        case '>':
+          return String.raw`\u003e`;
+        default:
+          return String.raw`\u0026`;
+      }
+    });
+  }
+  return json;
+}
+
+function hasRequestBody(req: Request): boolean {
+  return (
+    req.headers['transfer-encoding'] !== undefined ||
+    Number(req.headers['content-length'] ?? 0) > 0
+  );
+}
+
+function isEmptyObject(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
+}
+
+function stateOf(res: Response<any>): OperationState | undefined {
+  return (res.locals as Locals | undefined)?.[STATE] as
+    | OperationState
+    | undefined;
+}
+
+function reportContext(
+  state: OperationState,
+  statusCode: number
+): OpenApiReportContext {
+  return {
+    operationId: state.operationId,
+    method: state.contract.method,
+    route: state.contract.route,
+    statusCode
+  };
+}
+
+/** Splits a params validator error into its location and the path within. */
+function paramsLocation(error: OpenApiValidationError): {
+  location: OpenApiLocation;
+  instancePath: string;
+} {
+  const match = /^\/(path|query)(\/.*)?$/.exec(error.instancePath);
+  return match
+    ? {
+        location: match[1] as OpenApiLocation,
+        instancePath: match[2] ?? ''
+      }
+    : { location: 'query', instancePath: error.instancePath };
+}
+
+export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
+  const reporter = deps.reporter ?? new OpenApiValidationReporter();
+  const settings = deps.settings ?? getOpenApiValidationSettings;
+  const random = deps.random ?? Math.random;
+  const maxLength =
+    deps.maxValidatedResponseLength ?? MAX_VALIDATED_RESPONSE_LENGTH;
+  /** Operations whose response this container has validated at least once. */
+  const validatedOperations = new Set<string>();
+  let validators: OpenApiValidatorSet | null | undefined;
+  /** Each operation's module by kind; null when it failed to load. */
+  const loaded: Record<
+    OpenApiValidatorKind,
+    Map<string, OpenApiOperationValidators | null>
+  > = { request: new Map(), response: new Map() };
+
+  function getValidators(): OpenApiValidatorSet | null {
+    if (validators === undefined) {
+      try {
+        validators = deps.loadValidators();
+        reporter.reportValidatorsLoaded({
+          operations: Object.keys(deps.contracts).length,
+          requestValidators: validators.requestValidators,
+          responseValidators: validators.responseValidators
+        });
+      } catch (error) {
+        // Inert from here on: requests are served exactly as with `off`.
+        validators = null;
+        reporter.reportValidatorsUnavailable(error);
+      }
+    }
+    return validators;
+  }
+
+  function validatorOf(
+    kind: OpenApiValidatorKind,
+    operationId: string,
+    name: OpenApiValidatorName
+  ): OpenApiValidateFunction | undefined {
+    const set = getValidators();
+    if (!set) return undefined;
+    let operation = loaded[kind].get(operationId);
+    if (operation === undefined) {
+      try {
+        operation = set.load(kind, operationId);
+      } catch (error) {
+        operation = null;
+        reporter.reportInternalError(`load_${kind}`, error);
+      }
+      loaded[kind].set(operationId, operation);
+    }
+    return operation?.[name];
+  }
+
+  function onFinish(state: OperationState, res: Response): void {
+    try {
+      const context = reportContext(state, res.statusCode);
+      if (state.request) {
+        reporter.reportRequest(context, state.request, state.joiRejection);
+      }
+      if (state.response?.kind === 'validated') {
+        reporter.reportResponseMismatches(context, state.response.mismatches);
+      } else if (state.response?.kind === 'skipped_size') {
+        reporter.reportSkippedSize(context);
+      }
+      if (
+        res.statusCode !== NOT_MODIFIED &&
+        !isDocumentedStatus(state.contract.statusCodes, res.statusCode)
+      ) {
+        reporter.reportUndocumentedStatus(context);
+      }
+    } catch (error) {
+      reporter.reportInternalError('finish', error);
+    }
+  }
+
+  /**
+   * First middleware on every generated route, before auth and cache, so a
+   * 401 from auth is still checked against the documented status codes.
+   */
+  function openApiOperation(
+    operationId: string
+  ): RequestHandler<any, any, any, any> {
+    return (_req, res, next) => {
+      if (settings().mode === 'log') {
+        try {
+          const contract = deps.contracts[operationId];
+          // Without validators nothing is attached, so the route runs exactly
+          // as with `off` (no undocumented-status or size reports either).
+          if (contract && getValidators()) {
+            const state: OperationState = { operationId, contract };
+            res.locals.openapiOperationId = operationId;
+            (res.locals as Locals)[STATE] = state;
+            res.once('finish', () => onFinish(state, res));
+          }
+        } catch (error) {
+          reporter.reportInternalError('attach', error);
+        }
+      }
+      next();
+    };
+  }
+
+  function firstMismatch(
+    validate: OpenApiValidateFunction,
+    location: OpenApiLocation | typeof paramsLocation
+  ): OpenApiMismatch | undefined {
+    return toMismatches(
+      validate.errors ?? [],
+      location,
+      deps.propertyNames,
+      1
+    )[0];
+  }
+
+  function validateRequest(state: OperationState, req: Request): void {
+    try {
+      const { contract, operationId } = state;
+      if (contract.validatesParams) {
+        const validate = validatorOf('request', operationId, 'p');
+        if (!validate) return;
+        const params = coerceRequestParameters(
+          req.params,
+          req.query,
+          contract.params
+        );
+        if (!validate(params)) {
+          state.request = {
+            valid: false,
+            mismatch: firstMismatch(validate, paramsLocation)
+          };
+          return;
+        }
+      }
+      const body = req.body;
+      const skipBody =
+        !contract.body ||
+        (!contract.body.required &&
+          (body === undefined ||
+            (isEmptyObject(body) && !hasRequestBody(req))));
+      if (!skipBody) {
+        const validate = validatorOf('request', operationId, 'b');
+        if (!validate) return;
+        if (!validate(body)) {
+          state.request = {
+            valid: false,
+            mismatch: firstMismatch(validate, 'body')
+          };
+          return;
+        }
+      }
+      state.request = { valid: true };
+    } catch (error) {
+      state.request = undefined;
+      reporter.reportInternalError('request', error);
+    }
+  }
+
+  function selectResponse(state: OperationState, res: Response): boolean {
+    if (!state.contract.validatesResponse || res.statusCode !== 200) {
+      return false;
+    }
+    if (!validatedOperations.has(state.operationId)) return true;
+    const rate = settings().responseSampleRate;
+    return rate > 0 && random() < rate;
+  }
+
+  function validateResponse(state: OperationState, body: string): void {
+    try {
+      if (body.length > maxLength) {
+        // Counts as this operation's first response, so later ones are
+        // sampled like any other instead of reporting every time.
+        validatedOperations.add(state.operationId);
+        state.response = { kind: 'skipped_size' };
+        return;
+      }
+      const validate = validatorOf('response', state.operationId, 'r');
+      if (!validate) return;
+      const valid = validate(JSON.parse(body));
+      validatedOperations.add(state.operationId);
+      state.response = {
+        kind: 'validated',
+        mismatches: valid
+          ? []
+          : toMismatches(
+              validate.errors ?? [],
+              'response',
+              deps.propertyNames,
+              MAX_RESPONSE_MISMATCHES
+            )
+      };
+    } catch (error) {
+      state.response = undefined;
+      reporter.reportInternalError('response', error);
+    }
+  }
+
+  function recordRejection(state: OperationState, error: unknown): void {
+    try {
+      if (error instanceof RequestValidationException) {
+        state.joiRejection = { type: error.joiType, path: error.joiPath };
+      }
+    } catch (error_) {
+      reporter.reportInternalError('rejection', error_);
+    }
+  }
+
+  function sendResult(
+    state: OperationState,
+    res: Response,
+    result: unknown
+  ): void {
+    let selected = false;
+    try {
+      selected = isPlainJsonValue(result) && selectResponse(state, res);
+    } catch (error) {
+      reporter.reportInternalError('select', error);
+    }
+    if (!selected) {
+      res.send(result);
+      return;
+    }
+    let body: string;
+    try {
+      body = stringifyLikeExpress(res, result);
+    } catch {
+      // Express fails the same way inside res.send; let it.
+      res.send(result);
+      return;
+    }
+    validateResponse(state, body);
+    // Exactly what res.json does after serializing.
+    if (!res.get('Content-Type')) {
+      res.set('Content-Type', 'application/json');
+    }
+    res.send(body);
+  }
+
+  /** Wrapper for a generated JSON route: `res.send(await handler(req))`. */
+  async function runOpenApiOperation<ResBody>(
+    req: Request<any, any, any, any, any>,
+    res: Response<ResBody>,
+    handler: () => Promise<NoInfer<ResBody>> | NoInfer<ResBody>
+  ): Promise<void> {
+    const state = stateOf(res);
+    if (!state) {
+      res.send(await handler());
+      return;
+    }
+    validateRequest(state, req as Request);
+    let result: ResBody;
+    try {
+      result = await handler();
+    } catch (error) {
+      recordRejection(state, error);
+      throw error;
+    }
+    sendResult(state, res, result);
+  }
+
+  /** Wrapper for a generated raw route (the handler writes the response). */
+  async function runOpenApiRawOperation(
+    req: Request<any, any, any, any, any>,
+    res: Response<any>,
+    handler: () => unknown
+  ): Promise<void> {
+    const state = stateOf(res);
+    if (!state) {
+      await handler();
+      return;
+    }
+    validateRequest(state, req as Request);
+    try {
+      await handler();
+    } catch (error) {
+      recordRejection(state, error);
+      throw error;
+    }
+  }
+
+  return { openApiOperation, runOpenApiOperation, runOpenApiRawOperation };
+}

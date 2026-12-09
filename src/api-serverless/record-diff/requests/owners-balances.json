@@ -1,5 +1,5 @@
 {
-  "description": "GET routes of the owners-balances domain (owners-balances/api.owners-balances.routes.ts), with the error cases a client can hit.",
+  "description": "GET /api/owners-balances: all owners, by consolidation and by wallet, with their memes, paging and the error cases a client can hit.",
   "ignore": [],
   "requests": [
     {
@@ -12,6 +12,10 @@
           "match": "(0x[0-9a-fA-F]{40})$"
         }
       }
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/owners-balances/?page_size=2"
     },
     {
       "name": "list page 2 ascending",
@@ -53,7 +57,14 @@
       "name": "consolidation memes unknown",
       "path": "/api/owners-balances/consolidation/0x0000000000000000000000000000000000000001/memes"
     },
-    { "name": "wallet", "path": "/api/owners-balances/wallet/{wallet}" },
+    {
+      "name": "wallet",
+      "path": "/api/owners-balances/wallet/{wallet}"
+    },
+    {
+      "name": "wallet trailing slash",
+      "path": "/api/owners-balances/wallet/{wallet}/"
+    },
     {
       "name": "wallet memes",
       "path": "/api/owners-balances/wallet/{wallet}/memes"

@@ -28,9 +28,14 @@ function run(args: string[]) {
 }
 
 // For commands that talk to the test server: spawnSync would block it.
-function runAsync(args: string[]): Promise<ReturnType<typeof run>> {
+function runAsync(
+  args: string[],
+  env: Record<string, string> = {}
+): Promise<ReturnType<typeof run>> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [scriptPath, ...args]);
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      env: { ...process.env, ...env }
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -86,7 +91,13 @@ describe('record-diff', () => {
       headers: {
         ...response().headers,
         date: 'Wed, 09 Dec 2026 10:00:00 GMT',
-        etag: 'W/"2"'
+        etag: 'W/"2"',
+        'x-amz-apigw-id': 'another-gateway-id',
+        'x-amzn-remapped-content-length': '99',
+        'x-amzn-requestid': 'another-request',
+        'x-amzn-trace-id': 'Root=another-trace',
+        'x-ratelimit-remaining': '41',
+        'x-ratelimit-reset': '1796736038'
       }
     });
     const result = run(['diff', recording([response()]), recording([head])]);
@@ -273,7 +284,14 @@ describe('record-diff', () => {
       server = createServer((req, res) => {
         seen.push(req);
         res.setHeader('content-type', 'application/json; charset=utf-8');
-        if (req.url === '/api/list') {
+        const asked = seen.filter((r) => r.url === req.url).length;
+        if (req.url === '/api/cached-once') {
+          res.setHeader('x-cache', asked === 1 ? 'HIT' : 'MISS');
+          res.end(JSON.stringify({ asked }));
+        } else if (req.url === '/api/always-cached') {
+          res.setHeader('x-cache', 'HIT');
+          res.end(JSON.stringify({ asked }));
+        } else if (req.url === '/api/list') {
           res.end(
             JSON.stringify({
               data: [{ key: 'a-0x00000000000000000000000000000000000000aa' }]
@@ -391,6 +409,143 @@ describe('record-diff', () => {
         'NOT RUN one (/api/items/{key}): base: no captured value for {key}'
       );
     });
+
+    it('sends the access code as x-6529-auth, keeps it out of the recording and skips signed-in requests', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          { name: 'one', path: '/api/items/1' },
+          { name: 'mine', path: '/api/mine', auth: true }
+        ]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync(
+        [
+          'record',
+          '--requests',
+          set,
+          '--base-url',
+          baseUrl,
+          '--out',
+          file,
+          '--skip-auth'
+        ],
+        { RECORD_DIFF_ACCESS_CODE: 'test-access-code' }
+      );
+      expect(result.status).toBe(0);
+      expect(seen.map((req) => req.url)).toEqual(['/api/items/1']);
+      expect(seen[0].headers['x-6529-auth']).toBe('test-access-code');
+      expect(readFileSync(file, 'utf8')).not.toContain('test-access-code');
+    });
+
+    it('refuses to send the access code to a non-local http URL', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'one', path: '/api/items/1' }]
+      });
+      const result = await runAsync(
+        ['record', '--requests', set, '--base-url', 'http://example.invalid'],
+        { RECORD_DIFF_ACCESS_CODE: 'test-access-code' }
+      );
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(
+        'RECORD_DIFF_ACCESS_CODE only goes to a local API or over https'
+      );
+    });
+
+    it.each([
+      [
+        ['--fresh', '--fresh-wait', '65', '--fresh-timeout', '30'],
+        '--fresh-wait must not be longer than --fresh-timeout'
+      ],
+      [['--fresh', '--fresh-wait', 'abc'], '--fresh-wait must be a positive'],
+      [['--fresh-timeout', '30'], '--fresh-timeout needs --fresh']
+    ])('checks %j before recording anything', async (freshArgs, message) => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'one', path: '/api/items/1' }]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        ...freshArgs
+      ]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(message);
+      expect(seen).toEqual([]);
+    });
+
+    it('with --fresh, asks a cached response again until the API answers itself', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/cached-once' }]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        file,
+        '--fresh',
+        '--fresh-wait',
+        '0.05'
+      ]);
+      expect(result.status).toBe(0);
+      const recorded = JSON.parse(readFileSync(file, 'utf8'));
+      expect(recorded.responses[0].headers['x-cache']).toBe('MISS');
+      expect(recorded.responses[0].body).toEqual({ asked: 2 });
+    });
+
+    it('with --fresh, asks again once when the wait equals the timeout', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/cached-once' }]
+      });
+      const file = path.join(path.dirname(set), 'rec.json');
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        file,
+        '--fresh',
+        '--fresh-wait',
+        '0.05',
+        '--fresh-timeout',
+        '0.05'
+      ]);
+      expect(result.status).toBe(0);
+      const recorded = JSON.parse(readFileSync(file, 'utf8'));
+      expect(recorded.responses[0].headers['x-cache']).toBe('MISS');
+    });
+
+    it('with --fresh, records a response still cached at the timeout as not run', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'cached', path: '/api/always-cached' }]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--out',
+        path.join(path.dirname(set), 'rec.json'),
+        '--fresh',
+        '--fresh-wait',
+        '0.05',
+        '--fresh-timeout',
+        '0.2'
+      ]);
+      expect(result.status).toBe(2);
+      expect(seen.length).toBeGreaterThan(1);
+      expect(result.stderr).toContain(
+        'NOT RUN cached (/api/always-cached): still answered from the request cache after 0.2s'
+      );
+    });
   });
 
   it('refuses a start timeout that is not a positive number', () => {
@@ -416,6 +571,34 @@ describe('record-diff', () => {
     expect(result.stderr).toContain(
       '--start-timeout must be a positive number'
     );
+  });
+
+  it.each([
+    ['docker', 'RECORD_DIFF_DOCKER must be the absolute path'],
+    ['/nonexistent/docker', 'RECORD_DIFF_DOCKER must be the absolute path'],
+    [process.execPath, 'could not start Redis']
+  ])('runs docker from RECORD_DIFF_DOCKER=%s', async (docker, message) => {
+    const set = writeTemp('set.json', { requests: [{ path: '/api/a' }] });
+    const envFile = writeTemp(
+      '.env.local',
+      'DB_HOST=127.0.0.1\nDB_HOST_READ=127.0.0.1\n'
+    );
+    const result = await runAsync(
+      [
+        'compare',
+        '--base',
+        tmpdir(),
+        '--head',
+        tmpdir(),
+        '--requests',
+        set,
+        '--env-file',
+        envFile
+      ],
+      { RECORD_DIFF_DOCKER: docker }
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(message);
   });
 
   it('prints usage', () => {
