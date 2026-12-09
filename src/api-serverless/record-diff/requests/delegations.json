@@ -1,0 +1,57 @@
+{
+  "description": "GET /api/delegations: by use case, collection and wallet, with paging.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "list",
+      "path": "/api/delegations?page_size=5",
+      "capture": {
+        "wallet": "/data/0/from_address"
+      }
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/delegations/?page_size=2"
+    },
+    {
+      "name": "page 2",
+      "path": "/api/delegations?page=2&page_size=5"
+    },
+    {
+      "name": "use case",
+      "path": "/api/delegations?use_case=1&page_size=5"
+    },
+    {
+      "name": "two use cases",
+      "path": "/api/delegations?use_case=1&use_case=2&page_size=5"
+    },
+    {
+      "name": "collection",
+      "path": "/api/delegations?collection=0x33fd426905f149f8376e227d0c9d3340aad17af1&page_size=5"
+    },
+    {
+      "name": "show expired",
+      "path": "/api/delegations?show_expired=true&page_size=5"
+    },
+    {
+      "name": "show expired not true",
+      "path": "/api/delegations?show_expired=yes&page_size=5"
+    },
+    {
+      "name": "page size not a number",
+      "path": "/api/delegations?page_size=abc"
+    },
+    {
+      "name": "wallet",
+      "path": "/api/delegations/{wallet}"
+    },
+    {
+      "name": "wallet page 2",
+      "path": "/api/delegations/{wallet}?page=2&page_size=1"
+    },
+    {
+      "name": "wallet unknown",
+      "path": "/api/delegations/0x0000000000000000000000000000000000000001"
+    }
+  ]
+}

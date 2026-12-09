@@ -336,6 +336,7 @@ describe('generated deployment source guard', () => {
         'nft-link-page-retry',
         'market-depth-publication-lock',
         'market-depth-wallet-activity-indexes',
+        'market-depth-collection-activity-index',
         'voting-credit-returns',
         'wave-score-input-index',
         'profile-groups-collation',
@@ -410,23 +411,24 @@ describe('generated deployment source guard', () => {
     }
   );
 
-  it.each(['nft-link-page-retry', 'market-depth-wallet-activity-indexes'])(
-    'restricts %s to dbMigrationsLoop before credentials',
-    (scope) => {
-      expect(
-        validateDispatch('', 'prod', {
-          INPUT_SERVICE: 'dbMigrationsLoop',
-          DB_SCHEMA_SCOPE: scope
-        }).status
-      ).toBe(0);
-      expect(
-        validateDispatch('', 'prod', {
-          INPUT_SERVICE: 'api',
-          DB_SCHEMA_SCOPE: scope
-        }).status
-      ).toBe(1);
-    }
-  );
+  it.each([
+    'nft-link-page-retry',
+    'market-depth-wallet-activity-indexes',
+    'market-depth-collection-activity-index'
+  ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
+    expect(
+      validateDispatch('', 'prod', {
+        INPUT_SERVICE: 'dbMigrationsLoop',
+        DB_SCHEMA_SCOPE: scope
+      }).status
+    ).toBe(0);
+    expect(
+      validateDispatch('', 'prod', {
+        INPUT_SERVICE: 'api',
+        DB_SCHEMA_SCOPE: scope
+      }).status
+    ).toBe(1);
+  });
 
   it.each([
     {},
