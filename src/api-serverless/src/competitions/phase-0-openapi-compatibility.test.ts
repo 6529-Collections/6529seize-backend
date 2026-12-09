@@ -144,7 +144,16 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.rep.format', 'int64'],
   ['schema ApiIdentity.properties.level.format', 'int64'],
   ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
-  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64']
+  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64'],
+  // Upload dates have always been YYYYMMDD text, never date-times.
+  [
+    'schema ApiUploadItem.properties.date',
+    {
+      type: 'string',
+      pattern: '^[0-9]{8}$',
+      description: "The upload's date as YYYYMMDD text, such as 20261209"
+    }
+  ]
 ]);
 
 // The handler has always read these query parameters under other names.
