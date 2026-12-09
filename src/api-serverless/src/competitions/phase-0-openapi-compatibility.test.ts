@@ -165,6 +165,11 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /owners-balances.parameters.query:page_size.schema',
     { type: 'number', format: 'int64', minimum: 1, default: 50 }
   ],
+  // The owner balances list has always read asc or desc in any letter case.
+  [
+    'GET /owners-balances.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
   [
     'GET /nft-owners.parameters.query:page_size.schema',
     { type: 'number', format: 'int64', minimum: 1, default: 50 }

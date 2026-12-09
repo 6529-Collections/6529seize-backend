@@ -3282,7 +3282,7 @@ export type GetOwnerBalancesPathParams = Record<string, never>;
 export interface GetOwnerBalancesQuery {
   "page_size"?: number;
   "page"?: number;
-  "sort_direction"?: "ASC" | "DESC";
+  "sort_direction"?: string;
 }
 
 export type GetOwnerBalancesResponse = ApiOwnerBalancePage;
