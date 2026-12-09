@@ -2,7 +2,11 @@ import {
   recordWebSocketEvent,
   withWebSocketMutation
 } from '@/websocket-outbox/outbox.db';
-import { DROP_REACTIONS_TABLE } from '@/constants';
+import {
+  CONTENT_MODERATION_PROFILE_BLOCKS_TABLE,
+  DROP_REACTIONS_TABLE
+} from '@/constants';
+import { DbPoolName } from '@/db-query.options';
 import { RequestContext } from '../../../request.context';
 import {
   dbSupplier,
@@ -29,6 +33,15 @@ export interface DropReactionCountersResult {
 export interface DropReactionProfileRow {
   reaction: string;
   profile_id: string;
+}
+
+function visibleReactionsSql(viewerProfileId: string | null): string {
+  if (viewerProfileId === null) return '';
+  return `AND NOT EXISTS (
+    SELECT 1 FROM ${CONTENT_MODERATION_PROFILE_BLOCKS_TABLE} b
+    WHERE b.blocker_profile_id = :viewerProfileId
+      AND b.blocked_profile_id = r.profile_id
+  )`;
 }
 
 function getChangedRowsFromWriteResult(result: unknown): number {
@@ -141,7 +154,8 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
   public async getByDropIds(
     dropIds: string[],
     contextProfileId: string | null,
-    ctx: RequestContext
+    ctx: RequestContext,
+    forcePool?: DbPoolName
   ): Promise<Map<string, DropReactionsResult>> {
     if (!dropIds.length) {
       return new Map();
@@ -158,13 +172,18 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
         drop_id,
         reaction,
         profile_id
-      FROM ${DROP_REACTIONS_TABLE} 
+      FROM ${DROP_REACTIONS_TABLE} r
       WHERE drop_id IN (:dropIds)
+      ${visibleReactionsSql(contextProfileId)}
       ORDER BY drop_id ASC, created_at DESC
       `,
-      { dropIds },
-      { wrappedConnection: ctx.connection }
+      { dropIds, viewerProfileId: contextProfileId },
+      { wrappedConnection: ctx.connection, forcePool }
     );
+    if (!rows.length) {
+      ctx.timer?.stop(`${this.constructor.name}->getByDropIds`);
+      return new Map();
+    }
     const profiles = await identityFetcher.getOverviewsByIds(
       Array.from(new Set(rows.map((r) => r.profile_id))),
       ctx
@@ -173,6 +192,8 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
     const result = new Map<string, DropReactionsResult>();
 
     for (const { drop_id, reaction, profile_id } of rows) {
+      const profile = profiles[profile_id];
+      if (!profile) continue;
       const entry = result.get(drop_id) ?? {
         reactions: [],
         context_profile_reaction: null
@@ -182,8 +203,6 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
         bucket = { reaction, profiles: [] };
         entry.reactions.push(bucket);
       }
-      const profile = profiles[profile_id];
-
       bucket.profiles.push(profile);
       result.set(drop_id, entry);
     }
@@ -228,12 +247,13 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
         this.db.execute<{ drop_id: string; reaction: string; cnt: number }>(
           `
           select drop_id, reaction, count(*) as cnt
-          from ${DROP_REACTIONS_TABLE}
+          from ${DROP_REACTIONS_TABLE} r
           where drop_id in (:dropIds)
+          ${visibleReactionsSql(contextProfileId)}
           group by drop_id, reaction
           order by drop_id asc, cnt desc, reaction asc
         `,
-          { dropIds },
+          { dropIds, viewerProfileId: contextProfileId },
           { wrappedConnection: ctx.connection }
         ),
         contextProfileId
@@ -271,6 +291,7 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
 
   public async getReactionProfilesByDropId(
     dropId: string,
+    viewerProfileId: string | null,
     ctx: RequestContext
   ): Promise<DropReactionProfileRow[]> {
     const timerKey = `${this.constructor.name}->getReactionProfilesByDropId`;
@@ -279,11 +300,12 @@ export class ReactionsDb extends LazyDbAccessCompatibleService {
       return await this.db.execute<DropReactionProfileRow>(
         `
         select reaction, profile_id
-        from ${DROP_REACTIONS_TABLE}
+        from ${DROP_REACTIONS_TABLE} r
         where drop_id = :dropId
+        ${visibleReactionsSql(viewerProfileId)}
         order by created_at desc
       `,
-        { dropId },
+        { dropId, viewerProfileId },
         { wrappedConnection: ctx.connection }
       );
     } finally {

@@ -530,10 +530,12 @@ export class NotificationsApiService {
     if (!dropIds.length) {
       return new Map();
     }
+    const viewerProfileId = ctx.authenticationContext?.getActingAsId() ?? null;
     const entries = await Promise.all(
       dropIds.map(async (dropId) => {
         const rows = await this.reactionsDb.getReactionProfilesByDropId(
           dropId,
+          viewerProfileId,
           ctx
         );
         return [dropId, rows] as const;
