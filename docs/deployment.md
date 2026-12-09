@@ -187,12 +187,22 @@ indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
 definition check, and in-place adoption of a matching invisible index. Full
 manual schema synchronization also ensures the index.
 
+The build reads the whole table, like the collection index above. If the
+invocation times out, check the Lambda logs and whether the index exists, then
+rerun the scope; it changes nothing when the index is already in place. A
+successful run has checked that the index is visible on the writer.
+
 Token activity with an action filter names the index in an optimizer hint.
 MySQL ignores the hint while the index is missing, so the old `api` works with
-the index and the new `api` still works without it, but slowly. Verify that
-the index is visible on the database serving API reads before deploying `api`.
-In production, allow the schema change to reach the read replica. Retain the
-additive index during an API rollback.
+the index and the new `api` still works without it, but slowly. The fallback
+raises no error, so verify the index before deploying `api`: on the database
+serving API reads,
+`SHOW INDEX FROM market_depth_events WHERE Key_name = 'idx_market_depth_events_token_occurred_kind'`
+lists its six columns as visible. Staging reads from its single database; in
+production, wait for the schema change to reach the read replica. After the
+`api` deploy, a token page with `filter=expirations`, which has few matches,
+should answer in about a second. Retain the additive index during an API
+rollback.
 
 ### Retired membership materialisation
 
