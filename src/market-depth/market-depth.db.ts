@@ -48,6 +48,7 @@ import {
   MarketDepthArchiveKind,
   MarketDepthArchivedEvent
 } from './market-depth-archive';
+import { withMarketDepthLockDiagnostics } from './market-depth-lock-diagnostics';
 
 type DbConnection = ConnectionWrapper<unknown>;
 const logger = Logger.get('MARKET_DEPTH_DB');
@@ -337,6 +338,14 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     });
   }
 
+  // Locks live on the writer, so diagnostics read its lock tables on a fresh
+  // pooled connection, outside the failed write's transaction.
+  private readonly lockDiagnosticsQuery = (
+    sql: string,
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>[]> =>
+    this.query<Record<string, unknown>>(sql, params);
+
   async publishCompletedSnapshot(
     input: PublishMarketDepthSnapshotInput
   ): Promise<MarketDepthSnapshotMetadata> {
@@ -551,39 +560,54 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         event_count: input.event_count
       };
     };
-    try {
-      const result = await this.executeNativeQueriesInTransaction(publish, {
-        isolationLevel: 'READ COMMITTED'
-      });
-      outcome = 'committed';
-      return result;
-    } finally {
-      // Include transaction finalization: logging inside publish would omit
-      // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
-      // does not claim that an unacknowledged COMMIT was rolled back.
-      const finishedAt = performance.now();
-      logger.info('[SNAPSHOT PUBLICATION]', {
+    const timedPublish = async (): Promise<MarketDepthSnapshotMetadata> => {
+      try {
+        const result = await this.executeNativeQueriesInTransaction(publish, {
+          isolationLevel: 'READ COMMITTED'
+        });
+        outcome = 'committed';
+        return result;
+      } finally {
+        // Include transaction finalization: logging inside publish would omit
+        // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
+        // does not claim that an unacknowledged COMMIT was rolled back.
+        const finishedAt = performance.now();
+        logger.info('[SNAPSHOT PUBLICATION]', {
+          source,
+          contract,
+          collection_slug: collectionSlug,
+          snapshot_id: input.id,
+          order_count: input.orders.length,
+          outcome,
+          phase,
+          lock_acquired: lockAcquiredAt !== null,
+          lock_wait_timeout_s: lockWaitTimeoutSeconds,
+          lock_wait_ms:
+            lockRequestedAt === null
+              ? null
+              : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
+          lock_held_ms:
+            lockAcquiredAt === null
+              ? null
+              : Math.round(finishedAt - lockAcquiredAt),
+          insert_ms: insertMs === null ? null : Math.round(insertMs),
+          total_ms: Math.round(finishedAt - startedAt)
+        });
+      }
+    };
+    // Outside the timed attempt, so the timing record above never includes
+    // the lock diagnostics that run after a failed attempt.
+    return withMarketDepthLockDiagnostics(
+      {
+        operation: 'publish_snapshot',
         source,
         contract,
         collection_slug: collectionSlug,
-        snapshot_id: input.id,
-        order_count: input.orders.length,
-        outcome,
-        phase,
-        lock_acquired: lockAcquiredAt !== null,
-        lock_wait_timeout_s: lockWaitTimeoutSeconds,
-        lock_wait_ms:
-          lockRequestedAt === null
-            ? null
-            : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
-        lock_held_ms:
-          lockAcquiredAt === null
-            ? null
-            : Math.round(finishedAt - lockAcquiredAt),
-        insert_ms: insertMs === null ? null : Math.round(insertMs),
-        total_ms: Math.round(finishedAt - startedAt)
-      });
-    }
+        rows: input.orders.length
+      },
+      this.lockDiagnosticsQuery,
+      timedPublish
+    );
   }
 
   async getLatestCompletedSnapshot(
@@ -805,9 +829,21 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         }
       }
     };
-    await this.executeNativeQueriesInTransaction(
-      append,
-      executionBudget ? { executionBudget } : undefined
+    await withMarketDepthLockDiagnostics(
+      {
+        operation: 'append_events',
+        source,
+        contract,
+        collection_slug: collectionSlug,
+        rows: input.events.length
+      },
+      this.lockDiagnosticsQuery,
+      () =>
+        this.executeNativeQueriesInTransaction(
+          append,
+          executionBudget ? { executionBudget } : undefined
+        ),
+      { deadlineMonotonicMillis: executionBudget?.deadlineMonotonicMillis }
     );
   }
 
@@ -1269,11 +1305,20 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     );
     const last = candidates.at(-1);
     if (!last) return { scanned: 0, deleted: 0, last: input.after };
-    const result = await this.query<unknown>(
-      `DELETE FROM ${MARKET_DEPTH_EVENTS_TABLE}
-       WHERE event_id IN (:ids) AND chain_id=:chainId AND contract=:contract
-         AND observed_at<:cutoff`,
-      { ...params, ids: candidates.map((event) => event.event_id) }
+    const result = await withMarketDepthLockDiagnostics(
+      {
+        operation: 'purge_events',
+        contract: params.contract,
+        rows: candidates.length
+      },
+      this.lockDiagnosticsQuery,
+      () =>
+        this.query<unknown>(
+          `DELETE FROM ${MARKET_DEPTH_EVENTS_TABLE}
+           WHERE event_id IN (:ids) AND chain_id=:chainId AND contract=:contract
+             AND observed_at<:cutoff`,
+          { ...params, ids: candidates.map((event) => event.event_id) }
+        )
     );
     return {
       scanned: candidates.length,
