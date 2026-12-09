@@ -225,7 +225,9 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.tdh_rate.format', 'double'],
   ['schema ApiIdentity.properties.xtdh_rate.format', 'double'],
   ['schema ApiProfileMin.properties.tdh_rate.format', 'double'],
-  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double']
+  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double'],
+  // NFT rows carry has_distribution as 1 or 0 from a SQL CASE, never a boolean.
+  ['schema ApiNft.properties.has_distribution.type', 'integer']
 ]);
 
 // The handler has always read these query parameters under other names.
