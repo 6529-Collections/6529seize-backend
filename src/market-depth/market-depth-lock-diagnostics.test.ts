@@ -2,10 +2,13 @@ import { performance } from 'node:perf_hooks';
 import fc from 'fast-check';
 import { Logger } from '@/logging';
 import {
+  logSlowMarketDepthWrite,
   MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE,
+  MARKET_DEPTH_SLOW_WRITE_MESSAGE,
   MarketDepthLockContext,
   marketDepthLockErrorCode,
   marketDepthSqlShape,
+  MarketDepthWriteTimer,
   withMarketDepthLockDiagnostics
 } from './market-depth-lock-diagnostics';
 
@@ -333,6 +336,48 @@ describe('withMarketDepthLockDiagnostics', () => {
     });
   });
 
+  it('adds where the write was waiting to the failure', async () => {
+    const query = fakeLockTables();
+    await expect(
+      withMarketDepthLockDiagnostics(
+        CONTEXT,
+        query,
+        async () => {
+          throw lockTimeout();
+        },
+        { detail: () => ({ phase: 'cursor', phase_ms: { cursor: 3001 } }) }
+      )
+    ).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+    expect(warn.mock.calls[0][1]).toMatchObject({
+      ...CONTEXT,
+      phase: 'cursor',
+      phase_ms: { cursor: 3001 },
+      mysql_code: 'ER_LOCK_WAIT_TIMEOUT'
+    });
+  });
+
+  it('still logs the failure when the detail cannot be read', async () => {
+    const query = fakeLockTables();
+    await expect(
+      withMarketDepthLockDiagnostics(
+        CONTEXT,
+        query,
+        async () => {
+          throw lockTimeout();
+        },
+        {
+          detail: () => {
+            throw new Error('detail');
+          }
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+    expect(warn.mock.calls[0][1]).toMatchObject({
+      operation: 'append_events',
+      mysql_code: 'ER_LOCK_WAIT_TIMEOUT'
+    });
+  });
+
   it('skips per-transaction reads when no transaction is open', async () => {
     const query = fakeLockTables({ INNODB_TRX: [] });
     await expect(
@@ -345,6 +390,59 @@ describe('withMarketDepthLockDiagnostics', () => {
       transactions: [],
       locks: [],
       unavailable: {}
+    });
+  });
+});
+
+describe('MarketDepthWriteTimer', () => {
+  let now: jest.SpyInstance;
+  let clock: number;
+  let info: jest.SpyInstance;
+
+  beforeEach(() => {
+    clock = 1_000;
+    now = jest.spyOn(performance, 'now').mockImplementation(() => clock);
+    info = jest
+      .spyOn(Logger.get('MARKET_DEPTH_LOCKS'), 'info')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    now.mockRestore();
+    info.mockRestore();
+  });
+
+  it('adds up time per phase, including the one still running', () => {
+    const timer = new MarketDepthWriteTimer();
+    timer.phase('cursor');
+    clock += 40;
+    timer.phase('events');
+    clock += 1_200;
+    timer.phase('cursor');
+    clock += 10;
+    expect(timer.currentPhase).toBe('cursor');
+    expect(timer.timings()).toEqual({
+      started_at: expect.any(String),
+      total_ms: 1_250,
+      phase_ms: { cursor: 50, events: 1_200 }
+    });
+  });
+
+  it('logs only writes long enough to make another writer wait', () => {
+    const timer = new MarketDepthWriteTimer();
+    timer.phase('delete');
+    clock += 999;
+    logSlowMarketDepthWrite(CONTEXT, timer, 'committed');
+    expect(info).not.toHaveBeenCalled();
+    clock += 1;
+    logSlowMarketDepthWrite(CONTEXT, timer, 'error');
+    expect(info).toHaveBeenCalledWith(MARKET_DEPTH_SLOW_WRITE_MESSAGE, {
+      ...CONTEXT,
+      outcome: 'error',
+      phase: 'delete',
+      started_at: expect.any(String),
+      total_ms: 1_000,
+      phase_ms: { delete: 1_000 }
     });
   });
 });

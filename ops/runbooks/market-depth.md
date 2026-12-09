@@ -170,7 +170,16 @@ Granting them is a separate decision.
 
 The snapshot is taken after the failed write's own wait ended, so a holder that
 committed in that moment is missing; other writers still waiting usually name
-it. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),
+it. A failed event save or purge batch also logs `phase`, the step it was in:
+`session`, `cursor` (the partition's cursor row, shared by every writer of
+that partition), `events` (the event insert), `cursor_update` or `commit`
+for saves, and `delete` for purge batches.
+
+Writers also report themselves: every event save and purge batch that takes
+1 s or more logs `[MARKET DEPTH SLOW WRITE]` with `outcome`, `started_at`,
+`total_ms` and `phase_ms` per step, whether it committed or not. Writers give
+up after 3 s, so a slow write that overlaps a failure is a likely holder. This
+needs no extra grants. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),
 `contract`, `rows` and `elapsed_ms` to match a warning to its invocation. The
 snapshot runs after a publication's `[SNAPSHOT PUBLICATION]` record, so its
 time never counts as lock wait or hold.

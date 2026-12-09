@@ -3,7 +3,10 @@ import { Logger } from '@/logging';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { MarketDepthDb } from './market-depth.db';
-import { MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE } from './market-depth-lock-diagnostics';
+import {
+  MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE,
+  MARKET_DEPTH_SLOW_WRITE_MESSAGE
+} from './market-depth-lock-diagnostics';
 import { AppendMarketDepthEventsInput } from './market-depth.types';
 
 const CONTRACT = '0x1234567890abcdef1234567890abcdef12345678';
@@ -52,6 +55,9 @@ describeWithSeed('market-depth lock diagnostics', [] as never[], () => {
     const warn = jest
       .spyOn(Logger.get('MARKET_DEPTH_LOCKS'), 'warn')
       .mockImplementation(() => undefined);
+    const info = jest
+      .spyOn(Logger.get('MARKET_DEPTH_LOCKS'), 'info')
+      .mockImplementation(() => undefined);
     const locked = deferred();
     const release = deferred();
     let blockerThreadId = 0;
@@ -97,7 +103,22 @@ describeWithSeed('market-depth lock diagnostics', [] as never[], () => {
     }
 
     const calls = [...warn.mock.calls];
+    const infoCalls = [...info.mock.calls];
     warn.mockRestore();
+    info.mockRestore();
+    // Both blocked saves report themselves as slow writes stuck on the cursor.
+    const slow = infoCalls.filter(
+      ([message]) => message === MARKET_DEPTH_SLOW_WRITE_MESSAGE
+    );
+    expect(slow).toHaveLength(2);
+    for (const [, logged] of slow) {
+      expect(logged).toMatchObject({
+        operation: 'append_events',
+        outcome: 'error',
+        phase: 'cursor'
+      });
+      expect(logged.phase_ms.cursor).toBeGreaterThanOrEqual(2900);
+    }
     const logs = calls.filter(
       ([message]) => message === MARKET_DEPTH_LOCK_DIAGNOSTICS_MESSAGE
     );
@@ -114,6 +135,7 @@ describeWithSeed('market-depth lock diagnostics', [] as never[], () => {
       operation: 'append_events',
       contract: CONTRACT,
       collection_slug: 'project-a',
+      phase: 'cursor',
       mysql_code: 'ER_LOCK_WAIT_TIMEOUT',
       unavailable: {}
     });
