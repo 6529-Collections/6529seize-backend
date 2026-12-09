@@ -186,8 +186,11 @@ and `phase_ms` per step, whether it committed or not. Match these to failures
 by time: `started_at` plus `total_ms` is when the write ended.
 
 - A likely holder spent its time after taking its locks: mostly in `events`,
-  `cursor_update` or `commit` of a save, or `delete` of a purge batch, and
-  its run overlaps the failure.
+  `cursor_update` or `commit` of a save, and its run overlaps the failure.
+- A purge batch is one autocommit `DELETE`, so its `delete` time also covers
+  its pool wait and any lock wait. A slow purge that committed is a possible
+  holder only when no failure of its own overlaps it; check its rows examined
+  per call in Performance Insights, which should match the rows it deletes.
 - A waiter logs `outcome: error` with its time in the step named by the
   matching `[MARKET DEPTH LOCK DIAGNOSTICS]` warning, usually about 3 s in
   `cursor` or `events`.
