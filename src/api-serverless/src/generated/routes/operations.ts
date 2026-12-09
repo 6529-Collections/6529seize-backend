@@ -244,6 +244,7 @@ import { ApiOwnerBalance } from '@/api/generated/models/ApiOwnerBalance';
 import { ApiOwnerBalanceMemes } from '@/api/generated/models/ApiOwnerBalanceMemes';
 import { ApiOwnerBalancePage } from '@/api/generated/models/ApiOwnerBalancePage';
 import { ApiPinnedWaveOrder } from '@/api/generated/models/ApiPinnedWaveOrder';
+import { ApiProfileActivityLogPage } from '@/api/generated/models/ApiProfileActivityLogPage';
 import { ApiProfileCmsAgentCandidateValidation } from '@/api/generated/models/ApiProfileCmsAgentCandidateValidation';
 import { ApiProfileCmsAgentDraft } from '@/api/generated/models/ApiProfileCmsAgentDraft';
 import { ApiProfileCmsAgentGrant } from '@/api/generated/models/ApiProfileCmsAgentGrant';
@@ -3825,6 +3826,33 @@ export type CreateProfileCmsWalletGallerySnapshotRequest = Request<
   ApiResponse<CreateProfileCmsWalletGallerySnapshotResponse>,
   ApiCreateProfileCmsWalletGallerySnapshotRequest,
   CreateProfileCmsWalletGallerySnapshotQuery,
+  Record<string, never>
+>;
+
+export type GetProfileActivityLogsPathParams = Record<string, never>;
+
+export interface GetProfileActivityLogsQuery {
+  "activity_scope"?: "NIC";
+  "cursor"?: string;
+  "profile"?: string;
+  "target"?: string;
+  "include_incoming"?: string;
+  "log_type"?: string;
+  "rating_matter"?: string;
+  "category"?: string;
+  "group_id"?: string;
+  "order"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetProfileActivityLogsResponse = ApiProfileActivityLogPage;
+
+export type GetProfileActivityLogsRequest = Request<
+  GetProfileActivityLogsPathParams,
+  ApiResponse<GetProfileActivityLogsResponse>,
+  never,
+  GetProfileActivityLogsQuery,
   Record<string, never>
 >;
 

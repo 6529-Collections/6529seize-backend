@@ -131,6 +131,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh-editions/identity/:identity', GENERATED_ROUTE_SOURCE],
   ['/api/tdh-editions/wallet/:wallet', GENERATED_ROUTE_SOURCE],
   ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
+  ['/api/profile-logs', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],

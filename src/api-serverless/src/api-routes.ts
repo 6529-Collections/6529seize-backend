@@ -22,7 +22,6 @@ import nextgenRoutes from './nextgen/nextgen.routes';
 import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
-import profileActivityLogsRoutes from './profiles/profile-activity-logs.routes';
 import profilesRoutes from './profiles/profiles.routes';
 import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
@@ -570,7 +569,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/nextgen`, nextgenRoutes);
   apiRouter.use(`/gas`, gasRoutes);
   apiRouter.use(`/royalties`, royaltiesRoutes);
-  apiRouter.use(`/profile-logs`, profileActivityLogsRoutes);
   apiRouter.use(`/rep/categories`, repCategorySearchRoutes);
   apiRouter.use(`/tdh`, tdhRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
