@@ -1,48 +1,19 @@
-const mockRouterGet = jest.fn();
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => ({
-    get: mockRouterGet
-  })
-}));
-
-jest.mock('@/api/request-cache', () => ({
-  cacheRequest: () => jest.fn()
-}));
-
 jest.mock('@/db-api', () => ({
   fetchDelegations: jest.fn(),
   fetchDelegationsByUseCase: jest.fn()
 }));
 
-jest.mock('@/api/api-helpers', () => ({
-  ...jest.requireActual('@/api/api-helpers'),
-  returnPaginatedResult: jest.fn()
-}));
-
 import { fetchDelegations, fetchDelegationsByUseCase } from '@/db-api';
-import './delegations.routes';
+import {
+  handleGetDelegations,
+  handleGetWalletDelegations
+} from './delegations.handlers';
 
-type Handler = (req: any, res: any) => Promise<unknown>;
-
-function handlerFor(path: string): Handler {
-  const call = mockRouterGet.mock.calls.find(([registered]) => {
-    return registered === path;
-  });
-  if (!call) {
-    throw new Error(`no handler registered for ${path}`);
-  }
-  return call[call.length - 1];
-}
+type Handler = (req: any) => Promise<unknown>;
 
 const page = { count: 0, page: 1, next: null, data: [] };
 
-it('does not register the retired minting delegation route', () => {
-  const paths = mockRouterGet.mock.calls.map(([path]) => path);
-  expect(paths).not.toContain('/minting/:wallet');
-});
-
-describe('delegations routes pagination', () => {
+describe('delegations handlers pagination', () => {
   beforeEach(() => {
     jest.mocked(fetchDelegations).mockReset().mockResolvedValue(page);
     jest.mocked(fetchDelegationsByUseCase).mockReset().mockResolvedValue(page);
@@ -51,11 +22,13 @@ describe('delegations routes pagination', () => {
   describe.each([
     {
       route: '/:wallet',
+      handler: handleGetWalletDelegations as Handler,
       mock: () => jest.mocked(fetchDelegations),
       expectedArgs: (size: number, pageNo: number) => ['0xabc', size, pageNo]
     },
     {
       route: '/',
+      handler: handleGetDelegations as Handler,
       mock: () => jest.mocked(fetchDelegationsByUseCase),
       expectedArgs: (size: number, pageNo: number) => [
         undefined,
@@ -65,9 +38,9 @@ describe('delegations routes pagination', () => {
         pageNo
       ]
     }
-  ])('$route', ({ route, mock, expectedArgs }) => {
+  ])('$route', ({ handler, mock, expectedArgs }) => {
     async function call(query: Record<string, string>) {
-      await handlerFor(route)({ params: { wallet: '0xabc' }, query }, {});
+      await handler({ params: { wallet: '0xabc' }, query });
       return mock().mock.calls[0];
     }
 
@@ -112,4 +85,41 @@ describe('delegations routes pagination', () => {
       }
     );
   });
+});
+
+describe('delegations handlers query values', () => {
+  beforeEach(() => {
+    jest.mocked(fetchDelegationsByUseCase).mockReset().mockResolvedValue(page);
+  });
+
+  it('passes use cases and collections through and sets the next link', async () => {
+    jest
+      .mocked(fetchDelegationsByUseCase)
+      .mockResolvedValueOnce({ ...page, next: 'true' });
+    const result = await handleGetDelegations({
+      query: { use_case: ['1', '2'], collection: '0xc', show_expired: 'true' },
+      protocol: 'http',
+      get: () => 'host',
+      originalUrl: '/api/delegations?use_case=1&use_case=2'
+    } as any);
+
+    expect(jest.mocked(fetchDelegationsByUseCase).mock.calls[0]).toEqual([
+      '0xc',
+      ['1', '2'],
+      true,
+      50,
+      1
+    ]);
+    expect(result.next).toContain('page=2');
+  });
+
+  it.each(['yes', 'TRUE', ''])(
+    'treats show_expired %p as false',
+    async (value) => {
+      await handleGetDelegations({ query: { show_expired: value } } as any);
+      expect(jest.mocked(fetchDelegationsByUseCase).mock.calls[0][2]).toBe(
+        false
+      );
+    }
+  );
 });

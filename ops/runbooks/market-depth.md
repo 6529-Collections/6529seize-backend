@@ -91,6 +91,14 @@ maker/time and taker/time indexes let each scope start at the matching wallet's
 events. Deploy the [wallet activity indexes](../../docs/deployment.md#wallet-filtered-nft-cancellations)
 before the updated `api`.
 
+Collection-level requests for a single collection without a wallet read
+`idx_market_depth_events_contract_occurred_kind` (contract, time, ID, kind) in
+descending order. The action filter runs on the index entries, so only the
+returned page is read from the table. Before this index, a Memes listings page
+read about 8,000 recent events of every collection to find 101 matches (1 to
+13 seconds in production). Requests across several collections still use the
+time index. See [collection-wide NFT activity](../../docs/deployment.md#collection-wide-nft-activity).
+
 ## Snapshot publication coordination and timing
 
 All four market-stats functions acquire the same transaction-scoped row in
