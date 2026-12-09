@@ -80,6 +80,10 @@ in descending time/ID order, each limited to the requested page size plus one.
 Wallet, action and cursor predicates apply inside both branches before their limits. At most
 two pages of candidate IDs are merged before fetching the selected public
 fields, using `idx_market_depth_events_token_occurred` without a schema change.
+Both branches name that index (`FORCE INDEX`). After the contract/time/kind
+index was added, MySQL could read a token branch through it instead, going
+through every recent event of the collection: a Gradient token page took 12 to
+18 seconds in production.
 Request timer reports separate transaction, marketplace-event, history-start
 and activity-partition query timings.
 

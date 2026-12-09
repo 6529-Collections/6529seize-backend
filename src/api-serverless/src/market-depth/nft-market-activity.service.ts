@@ -16,6 +16,7 @@ import {
 } from '@/constants';
 import { resolveEns } from '@/db-api';
 import { DbPoolName } from '@/db-query.options';
+import { MARKET_DEPTH_TOKEN_ACTIVITY_INDEX } from '@/entities/IMarketDepth';
 import { BadRequestException } from '@/exceptions';
 import { marketDepthEventRetentionCutoff } from '@/market-depth/market-depth-retention';
 import { MarketDepthEventInput } from '@/market-depth/market-depth.types';
@@ -305,17 +306,24 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
           e.token_id, e.collection_slug, e.quantity, e.maker, e.taker,
           e.price_decimal, e.currency_contract, e.currency_symbol, e.currency_decimals,
           e.order_id, e.transaction_hash, e.provider_at, e.observed_at, e.occurred_at`;
-    const candidateQuery = (scope: string) =>
-      `SELECT e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e
+    const candidateQuery = (scope: string, indexHint = '') =>
+      `SELECT e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e${indexHint}
        WHERE ${conditions.join(' AND ')} AND ${scope}
        ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT :rowLimit`;
-    const scopes: [name: string, predicate: string][] = [];
+    const scopes: [name: string, predicate: string, indexHint?: string][] = [];
     if (selection.tokenId) {
-      scopes.push(['token_events', 'e.token_id=:tokenId']);
+      // Both token branches read the token index: one token's events, or the
+      // collection-level ones (`token_id IS NULL`), newest first, so each
+      // stops at its row limit. Left to choose, MySQL can take the
+      // collection's time index and read every recent event of the
+      // collection to find a few of the token's.
+      const tokenIndex = ` FORCE INDEX (\`${MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name}\`)`;
+      scopes.push(['token_events', 'e.token_id=:tokenId', tokenIndex]);
       if (selection.slugs?.length)
         scopes.push([
           'collection_events',
-          'e.token_id IS NULL AND e.collection_slug IN (:slugs)'
+          'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
+          tokenIndex
         ]);
     } else if (splitByWalletRole) {
       scopes.push(
@@ -326,7 +334,10 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
     // Apply all filters before each branch limit. The same event can match
     // both wallet roles, so deduplicate their IDs before the final limit.
     const branches = scopes
-      .map(([name, predicate]) => `${name} AS (${candidateQuery(predicate)})`)
+      .map(
+        ([name, predicate, indexHint]) =>
+          `${name} AS (${candidateQuery(predicate, indexHint)})`
+      )
       .join(', ');
     const union = splitByWalletRole ? ' UNION DISTINCT ' : ' UNION ALL ';
     const candidateIds = scopes

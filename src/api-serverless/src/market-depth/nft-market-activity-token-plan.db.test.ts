@@ -1,0 +1,128 @@
+import 'reflect-metadata';
+import { DataSource } from 'typeorm';
+import { GRADIENT_CONTRACT, MARKET_DEPTH_EVENTS_TABLE } from '@/constants';
+import {
+  MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX,
+  MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
+  MarketDepthEventEntity
+} from '@/entities/IMarketDepth';
+import { env } from '@/env';
+import { sqlExecutor, SqlExecutor } from '@/sql-executor';
+import { describeWithSeed } from '@/tests/_setup/seed';
+import { applyMarketDepthCollectionActivityIndex } from '@/dbMigrationsLoop/market-depth-collection-activity-index';
+import { marketDepthApiDb } from './market-depth-api.db';
+import { NftMarketActivityService } from './nft-market-activity.service';
+
+const gradient = GRADIENT_CONTRACT.toLowerCase();
+const slug = '6529-gradient';
+const tokenIndex = MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name;
+const collectionIndex = MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.name;
+
+interface RecordedQuery {
+  sql: string;
+  params: Record<string, any>;
+}
+
+/** Delegates to the test database and records the activity event queries. */
+function recordingExecutor(recorded: RecordedQuery[]): SqlExecutor {
+  return new Proxy(sqlExecutor, {
+    get(target, property, receiver) {
+      if (property !== 'execute')
+        return Reflect.get(target, property, receiver);
+      return (...args: Parameters<SqlExecutor['execute']>) => {
+        const [sql, params] = args;
+        if (sql.includes('ORDER BY e.occurred_at DESC'))
+          recorded.push({ sql, params: params ?? {} });
+        return target.execute(...args);
+      };
+    }
+  });
+}
+
+describeWithSeed(
+  'NFT token activity plan',
+  { table: MARKET_DEPTH_EVENTS_TABLE, rows: [] },
+  () => {
+    const source = new DataSource({
+      type: 'mysql',
+      host: env.getStringOrThrow('DB_HOST'),
+      port: env.getIntOrThrow('DB_PORT'),
+      username: env.getStringOrThrow('DB_USER'),
+      password: env.getStringOrThrow('DB_PASS'),
+      database: env.getStringOrThrow('DB_NAME'),
+      entities: [MarketDepthEventEntity],
+      synchronize: false
+    });
+    beforeAll(async () => {
+      await source.initialize();
+      // The collection index is migration-managed, and a shared test
+      // database can be missing it (see its own index test).
+      await applyMarketDepthCollectionActivityIndex(source);
+    });
+    afterAll(async () => {
+      await source.destroy();
+    });
+    beforeEach(() => {
+      jest.spyOn(marketDepthApiDb, 'getToken').mockResolvedValue({
+        contract: gradient,
+        token_id: '96',
+        collection_id: null
+      });
+      jest
+        .spyOn(marketDepthApiDb, 'getActivityPartitions')
+        .mockResolvedValue([{ source: 'opensea', collection_slug: slug }]);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('reads both token branches through the token index', async () => {
+      // One collection's events: most for other tokens, a collection-level
+      // offer every few minutes and two events of the requested token. With
+      // these statistics MySQL chose the collection index for the
+      // collection-level branch.
+      await source.query(
+        `INSERT INTO \`${MARKET_DEPTH_EVENTS_TABLE}\`
+           (event_id, kind, source, contract, collection_slug, token_id, observed_at, raw)
+         WITH RECURSIVE digit (d) AS (SELECT 0 UNION ALL SELECT d + 1 FROM digit WHERE d < 63),
+           seq (n) AS (SELECT high.d * 64 + low.d + 1 FROM digit high CROSS JOIN digit low)
+         SELECT CONCAT('token-plan-', n),
+                IF(n % 4 = 0, 'collection_offer', 'item_listed'),
+                'opensea_stream',
+                ?,
+                ?,
+                CASE WHEN n IN (4000, 4001) THEN '96'
+                     WHEN n % 4 = 0 THEN NULL
+                     ELSE CAST(n % 95 + 1 AS CHAR) END,
+                TIMESTAMP('2026-12-08 12:00:00') - INTERVAL n MINUTE,
+                '{}'
+         FROM seq`,
+        [gradient, slug]
+      );
+      await source.query(`ANALYZE TABLE \`${MARKET_DEPTH_EVENTS_TABLE}\``);
+
+      const recorded: RecordedQuery[] = [];
+      const page = await new NftMarketActivityService(
+        () => recordingExecutor(recorded),
+        () => new Date('2026-12-08T12:00:00.000Z')
+      ).getActivity({
+        contract: GRADIENT_CONTRACT,
+        token_id: '96',
+        filter: 'all',
+        page_size: 25
+      });
+      expect(page.data).toHaveLength(25);
+      expect(
+        page.data.every(
+          (event) => event.token_id === null || event.token_id === '96'
+        )
+      ).toBe(true);
+      expect(recorded).toHaveLength(1);
+
+      const [{ sql, params }] = recorded;
+      const [{ EXPLAIN: plan }] = await sqlExecutor.execute<{
+        EXPLAIN: string;
+      }>(`EXPLAIN FORMAT=TREE ${sql}`, params);
+      expect(plan.split(`using ${tokenIndex} `)).toHaveLength(3);
+      expect(plan).not.toContain(collectionIndex);
+    });
+  }
+);
