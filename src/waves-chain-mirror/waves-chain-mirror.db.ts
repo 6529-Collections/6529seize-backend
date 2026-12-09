@@ -42,6 +42,7 @@ import {
 } from './waves-chain-mirror.apply';
 import { CompetitionCapability } from '@/entities/ICompetition';
 import { freezeMemeCollaborationForNativeDecision } from '@/meme-collaborations/meme-collaboration-mint-selection';
+import { votingCreditReturnsDb } from '@/notifications/voting-credit-returns.db';
 import { DocumentCache } from './waves-chain-mirror.docs';
 import { importedDecisionRows } from './waves-chain-mirror.legacy-rows';
 import { HistoryRead, PlanCounter } from './waves-chain-mirror.plan-support';
@@ -1135,6 +1136,22 @@ export class WavesChainMirrorDb
       !rebuild
     );
     await applyEntryRemovals(plan.writes.entryRemovals, connection);
+    // The voters an edit reset get their notice once, live only: the drop
+    // shows the edited title by now (unless its content is held).
+    if (!rebuild) {
+      for (const release of plan.writes.creditReleases ?? []) {
+        await votingCreditReturnsDb.captureChainEdit(
+          {
+            competitionId: plan.competitionId,
+            entryId: release.entryRowId,
+            replacedEntryId: release.replacedEntryId,
+            occurredAt: release.occurredAt,
+            recipients: release.recipients
+          },
+          { connection }
+        );
+      }
+    }
     await applyHistoryWrites(
       this.db,
       plan.network ?? '',

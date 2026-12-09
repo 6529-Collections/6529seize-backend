@@ -1,3 +1,7 @@
+import {
+  EditCreditRelease,
+  planEditCreditReleases
+} from './waves-chain-mirror.edit-notices';
 import { isEditedEntry, ratingResets } from './waves-chain-mirror.edits';
 import {
   editedVersionRows,
@@ -42,6 +46,11 @@ export type MirrorWrites = VoteWrites & {
   readonly results: ResultWrites;
   /** Vote and score history of the VOTE events this run read. */
   readonly history: HistoryWrite[];
+  /**
+   * The notices of the voters an edit reset: written live only, once each
+   * (absent: none).
+   */
+  readonly creditReleases?: EditCreditRelease[];
 };
 
 export interface DecisionPlan {
@@ -147,6 +156,8 @@ export function planDecision(input: PlanInput): DecisionPlan {
     ratingResets(chain, entries),
     chainEntryOf
   );
+  // The notices of the edits whose reset this plan writes.
+  const creditReleases = planEditCreditReleases(area);
   const votes = planVoteWrites({ ...area, weighted });
   const results = planResults({ ...area, weighted });
   // Winners leave the board once, with the board's own removals.
@@ -173,7 +184,8 @@ export function planDecision(input: PlanInput): DecisionPlan {
       nativeEntries,
       entryRemovals,
       history,
-      results: { ...results, boardRemove: [] }
+      results: { ...results, boardRemove: [] },
+      creditReleases
     },
     changes: counter.changes,
     waiting: counter.waiting

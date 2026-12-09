@@ -164,7 +164,11 @@ const lookups = (
     [E2]: contentOf('Second'),
     [E3]: contentOf('Third')
   },
-  events: { voteEvents?: VoteEvent[]; editBlockVotes?: VoteEvent[] } = {}
+  events: {
+    voteEvents?: VoteEvent[];
+    editBlockVotes?: VoteEvent[];
+    releasedVotes?: Record<string, Record<string, string>>;
+  } = {}
 ) =>
   someLookups({
     ...events,
@@ -749,6 +753,140 @@ describe("submission edits: votes on the new version in its edit's own block", (
     // Its history keeps it, before the edit.
     expect(b.p.writes.history.map((h) => [h.occurredAt, h.value])).toEqual([
       [EDITED_AT, 7]
+    ]);
+  });
+});
+
+describe('submission edits: the notice to the voters an edit reset', () => {
+  /** A voter 6529.io has no profile of. */
+  const V3 = chainId('b3');
+  const onFirst = [
+    aChainVote(E1, V1, 100),
+    aChainVote(E1, V2, -1),
+    aChainVote(E1, AUTHOR, 7),
+    aChainVote(E1, V3, 4)
+  ];
+  const voted = aChainDecisionState(decision, {
+    entries: [native(E1, { total: '110' })],
+    votes: onFirst,
+    board: [aBoardRow(E1, 1, 110, 110)]
+  });
+  /** 6529.io showing the first version and its mapped voters' votes. */
+  function shownVoted(): TargetCompetitionState {
+    const target = empty();
+    return applyWritesInMemory(
+      target,
+      planDecision({ chain: voted, target, lookups: lookups() }).writes
+    );
+  }
+  const editedVoted = (votes = onFirst) =>
+    afterEdit({
+      entries: [edited(E1, E2, EDIT_HEIGHT, '110'), native(E2)],
+      votes
+    });
+
+  it("plans one notice per voter it reset, with the voter's own number, the author and unmapped voters left out", () => {
+    const target = shownVoted();
+    expect(target.entries[0].submitterId).toBe('author');
+    expect(target.votes.map((v) => v.voterProfileId).sort()).toEqual([
+      'author',
+      'p1',
+      'p2'
+    ]);
+    const p = planDecision({
+      chain: editedVoted(),
+      target,
+      lookups: lookups()
+    });
+    expect(p.writes.creditReleases).toEqual([
+      {
+        entryRowId: ROW,
+        replacedEntryId: E1,
+        occurredAt: EDITED_AT,
+        recipients: [
+          { voterProfileId: 'p1', amount: 100 },
+          { voterProfileId: 'p2', amount: 1 }
+        ]
+      }
+    ]);
+    expect(p.changes.voting_credit_releases).toEqual({
+      insert: 1,
+      update: 0,
+      delete: 0
+    });
+  });
+
+  it('plans it once: the run after the reset plans none, and nor does a rebuild', () => {
+    const chain = editedVoted();
+    const target = shownVoted();
+    const first = planDecision({ chain, target, lookups: lookups() });
+    const after = applyWritesInMemory(target, first.writes);
+    const again = planDecision({ chain, target: after, lookups: lookups() });
+    expect(again.writes.creditReleases).toEqual([]);
+    expect(planWrites(again)).toBe(0);
+    const rebuilt = planDecision({
+      chain,
+      target: empty(),
+      lookups: lookups()
+    });
+    expect(rebuilt.writes.creditReleases).toEqual([]);
+  });
+
+  it('counts a vote a release took off since, at the value it had', () => {
+    const p = planDecision({
+      chain: editedVoted(onFirst.filter((v) => v.voter !== V1)),
+      target: shownVoted(),
+      lookups: lookups(undefined, { releasedVotes: { [E1]: { [V1]: '100' } } })
+    });
+    expect(p.writes.creditReleases?.[0].recipients).toEqual([
+      { voterProfileId: 'p1', amount: 100 },
+      { voterProfileId: 'p2', amount: 1 }
+    ]);
+  });
+
+  it('plans none for an edit with no vote to reset', () => {
+    const p = planDecision({
+      chain: editedVoted([aChainVote(E1, AUTHOR, 7)]),
+      target: shownVoted(),
+      lookups: lookups()
+    });
+    expect(p.writes.creditReleases).toEqual([]);
+  });
+
+  it('gives each edit of a chain of edits its own notice, at its own time', () => {
+    const p = planDecision({
+      chain: afterEdit({
+        entries: [
+          edited(E1, E2, EDIT_HEIGHT, '110'),
+          edited(E2, E3, EDIT2_HEIGHT, '3'),
+          native(E3)
+        ],
+        votes: [...onFirst, aChainVote(E2, V2, 3, 35)],
+        board: [aBoardRow(E3, 1, 0, 0)],
+        editTimes: new Map([
+          [E1, EDITED_AT],
+          [E2, EDITED2_AT]
+        ])
+      }),
+      target: shownVoted(),
+      lookups: lookups()
+    });
+    expect(
+      p.writes.creditReleases?.map((r) => [
+        r.replacedEntryId,
+        r.occurredAt,
+        r.recipients
+      ])
+    ).toEqual([
+      [
+        E1,
+        EDITED_AT,
+        [
+          { voterProfileId: 'p1', amount: 100 },
+          { voterProfileId: 'p2', amount: 1 }
+        ]
+      ],
+      [E2, EDITED2_AT, [{ voterProfileId: 'p2', amount: 3 }]]
     ]);
   });
 });

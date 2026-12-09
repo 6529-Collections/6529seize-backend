@@ -965,9 +965,16 @@ export class WavesChainMirror {
       resultFinalTimes: chain.results.length
         ? await this.store.resultFinalTimes(chain.decision.decisionId)
         : new Map(),
-      releasedVotes: winners.length
-        ? await this.store.releasedVotes(winners)
-        : new Map(),
+      // The votes releases took off the winners (what each had when it
+      // won) and off the replaced versions (the votes an edit reset, for
+      // their voters' notice).
+      releasedVotes:
+        winners.length || edits.times.size
+          ? await this.store.releasedVotes([
+              ...winners,
+              ...Array.from(edits.times.keys())
+            ])
+          : new Map(),
       nativeEntries: await this.nativeEntries(timed, competitionId, run),
       skippedClaimBuilds: await this.store.skippedClaimBuilds(
         chain.decision.decisionId
