@@ -142,7 +142,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.rep.format', 'int64'],
   ['schema ApiIdentity.properties.level.format', 'int64'],
   ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
-  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64']
+  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64'],
+  // TDH and xTDH rates come from double columns and are served as decimals.
+  ['schema ApiIdentity.properties.tdh_rate.format', 'double'],
+  ['schema ApiIdentity.properties.xtdh_rate.format', 'double'],
+  ['schema ApiProfileMin.properties.tdh_rate.format', 'double'],
+  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double']
 ]);
 
 // The handler has always read these query parameters under other names.
