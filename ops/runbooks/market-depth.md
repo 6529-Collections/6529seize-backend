@@ -171,18 +171,27 @@ Granting them is a separate decision.
 The snapshot is taken after the failed write's own wait ended, so a holder that
 committed in that moment is missing; other writers still waiting usually name
 it. A failed event save or purge batch also logs `phase`, the step it was in:
+`connection` (getting a pooled connection and starting the transaction),
 `session`, `cursor` (the partition's cursor row, shared by every writer of
 that partition), `events` (the event insert), `cursor_update` or `commit`
-for saves, and `delete` for purge batches.
+for saves, and `delete` for purge batches. Use `operation` (`append_events`,
+`purge_events`, `publish_snapshot`), `contract`, `rows` and `elapsed_ms` to
+match a warning to its invocation. The snapshot runs after a publication's
+`[SNAPSHOT PUBLICATION]` record, so its time never counts as lock wait or hold.
 
-Writers also report themselves: every event save and purge batch that takes
-1 s or more logs `[MARKET DEPTH SLOW WRITE]` with `outcome`, `started_at`,
-`total_ms` and `phase_ms` per step, whether it committed or not. Writers give
-up after 3 s, so a slow write that overlaps a failure is a likely holder. This
-needs no extra grants. Use `operation` (`append_events`, `purge_events`, `publish_snapshot`),
-`contract`, `rows` and `elapsed_ms` to match a warning to its invocation. The
-snapshot runs after a publication's `[SNAPSHOT PUBLICATION]` record, so its
-time never counts as lock wait or hold.
+Writers also report themselves, which needs no extra grants: every event save
+and purge batch that takes 1 s or more logs `[MARKET DEPTH SLOW WRITE]` with
+`operation`, `contract`, `rows`, `outcome`, `phase`, `started_at`, `total_ms`
+and `phase_ms` per step, whether it committed or not. Match these to failures
+by time: `started_at` plus `total_ms` is when the write ended.
+
+- A likely holder spent its time after taking its locks: mostly in `events`,
+  `cursor_update` or `commit` of a save, or `delete` of a purge batch, and
+  its run overlaps the failure.
+- A waiter logs `outcome: error` with its time in the step named by the
+  matching `[MARKET DEPTH LOCK DIAGNOSTICS]` warning, usually about 3 s in
+  `cursor` or `events`.
+- Time in `connection` is pool or transaction start-up, not lock holding.
 
 ## Deployment and verification
 

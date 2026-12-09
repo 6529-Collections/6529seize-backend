@@ -735,6 +735,8 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     const contract = normalizeContract(input.contract);
     const collectionSlug = normalizePartition(input.collection_slug);
     const timer = new MarketDepthWriteTimer();
+    // Until the transaction callback runs: pool wait and BEGIN, no row locks.
+    timer.phase('connection');
 
     const append = async (connection: DbConnection) => {
       timer.phase('session');
