@@ -1,3 +1,4 @@
+import { DbPoolName } from '@/db-query.options';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
 import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
@@ -148,6 +149,64 @@ describe('WsListenersNotifier', () => {
       WsMessageType.DROP_UPDATE
     );
   });
+
+  it.each(['edit', 'rating'] as const)(
+    'reads current reactions from the writer for a full %s update',
+    async (kind) => {
+      const currentReaction = {
+        reaction: ':+1:',
+        profiles: [{ id: 'reactor' } as ApiProfileMin]
+      };
+      const getByDropIds = jest.fn<
+        ReturnType<typeof reactionsDb.getByDropIds>,
+        Parameters<typeof reactionsDb.getByDropIds>
+      >(async (_ids, _viewer, _ctx, pool) =>
+        pool === DbPoolName.WRITE
+          ? new Map([
+              [
+                'drop-1',
+                {
+                  reactions: [currentReaction],
+                  context_profile_reaction: null
+                }
+              ]
+            ])
+          : new Map()
+      );
+      const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+      const connections = {
+        getCurrentlyOnlineCommunityMemberConnectionIds: jest
+          .fn()
+          .mockResolvedValue([
+            { connectionId: 'connection', profileId: 'viewer' }
+          ])
+      };
+      const moderationDb = {
+        getViewerContextsForDrop: jest.fn().mockResolvedValue({}),
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([])
+      };
+      const notifier = new WsListenersNotifier(
+        appWebSockets as never,
+        connections as never,
+        moderationDb,
+        { getByDropIds }
+      );
+      const drop = createDrop('existing message');
+      drop.reactions = [currentReaction];
+
+      if (kind === 'edit') await notifier.notifyAboutDropUpdate(drop, {});
+      else await notifier.notifyAboutDropRatingUpdate(drop, {});
+
+      const frame = JSON.parse(appWebSockets.send.mock.calls[0][0].message);
+      expect(frame.data.reactions).toEqual([currentReaction]);
+      expect(getByDropIds).toHaveBeenCalledWith(
+        ['drop-1'],
+        null,
+        expect.anything(),
+        DbPoolName.WRITE
+      );
+    }
+  );
 
   it('delivers an existing drop reference when the reaction read fails', async () => {
     const getByDropIds = jest

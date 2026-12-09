@@ -929,7 +929,6 @@ export class WsListenersNotifier {
       const reactionSnapshot = await this.getBroadcastReactions({
         dropIds: reactionDropIds,
         viewerProfileIds,
-        readFromWriter: updateType === WsMessageType.DROP_REACTION_UPDATE,
         ctx
       });
       const payloadFor = createDropPayloadSerializer({
@@ -967,22 +966,21 @@ export class WsListenersNotifier {
   private async getBroadcastReactions({
     dropIds,
     viewerProfileIds,
-    readFromWriter,
     ctx
   }: {
     dropIds: string[];
     viewerProfileIds: string[];
-    readFromWriter: boolean;
     ctx: RequestContext;
   }) {
     if (!dropIds.length) return {};
     try {
-      // A mutation response can carry its author's filtered reaction list.
+      // Edits and votes also send full drop snapshots. A replica can replace
+      // newer reactions with stale ones, and the author's list may be filtered.
       const reactionsByDropId = await this.broadcastReactionsDb.getByDropIds(
         dropIds,
         null,
         { connection: ctx.connection, timer: ctx.timer },
-        readFromWriter ? DbPoolName.WRITE : undefined
+        DbPoolName.WRITE
       );
       const blockedReactorsByViewer = await this.getBlockedReactorsByViewer(
         reactionsByDropId,
