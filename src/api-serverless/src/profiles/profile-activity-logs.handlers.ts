@@ -1,44 +1,40 @@
-import { asyncRouter } from '../async.router';
-import { ApiResponse } from '../api-response';
 import {
   profileActivityLogsApiService,
   ProfileActivityLogsSearchRequest
 } from './profile-activity-logs-api.service';
-import { Request, Response } from 'express';
 import { ProfileActivityLogType } from '../../../entities/IProfileActivityLog';
-import { ApiProfileActivityLogPage } from '@/api/generated/models/ApiProfileActivityLogPage';
-import { getAuthenticationContext, maybeAuthenticatedUser } from '../auth/auth';
+import type {
+  GetProfileActivityLogsRequest,
+  GetProfileActivityLogsResponse
+} from '@/api/generated/routes/operations';
+import { getAuthenticationContext } from '../auth/auth';
 import { Timer } from '../../../time';
 import { identitiesDb } from '@/identities/identities.db';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { getNicActivityPageRequest } from './profile-nic-activity.cursor';
 
-const router = asyncRouter();
+// The raw query strings, as Express parses them: the handler reads them as
+// before, so values the spec does not describe behave as they always have.
+type ProfileActivityLogsQuery = {
+  order?: string;
+  activity_scope?: string;
+  cursor?: string;
+  profile?: string;
+  target?: string;
+  log_type?: ProfileActivityLogType;
+  group_id?: string;
+  page?: string;
+  page_size?: string;
+  rating_matter?: string;
+  include_incoming?: string;
+  category?: string;
+};
 
 async function getBaseSearchRequest(
-  req: Request<
-    any,
-    any,
-    any,
-    {
-      order?: string;
-      activity_scope?: string;
-      cursor?: string;
-      profile?: string;
-      target?: string;
-      log_type?: ProfileActivityLogType;
-      group_id?: string;
-      page?: string;
-      page_size?: string;
-      rating_matter?: string;
-      include_incoming?: string;
-      category?: string;
-    },
-    any
-  >
+  req: GetProfileActivityLogsRequest
 ): Promise<ProfileActivityLogsSearchRequest> {
   const timer = Timer.getFromRequest(req);
-  const queryParams = req.query;
+  const queryParams = req.query as unknown as ProfileActivityLogsQuery;
   const nicPaging = getNicActivityPageRequest(queryParams);
   const order = queryParams.order?.toLowerCase() === 'asc' ? 'asc' : 'desc';
   const profile = queryParams.profile;
@@ -107,7 +103,7 @@ async function getBaseSearchRequest(
   return {
     activityScope: queryParams.activity_scope,
     cursor: queryParams.cursor,
-    group_id: req.query.group_id ?? null,
+    group_id: queryParams.group_id ?? null,
     profileId,
     order,
     includeProfileIdToIncoming,
@@ -122,42 +118,14 @@ async function getBaseSearchRequest(
   };
 }
 
-router.get(
-  `/`,
-  maybeAuthenticatedUser(),
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        group_id?: string;
-        order?: string;
-        activity_scope?: string;
-        cursor?: string;
-        profile?: string;
-        target?: string;
-        log_type?: ProfileActivityLogType;
-        page?: string;
-        page_size?: string;
-        rating_matter?: string;
-        include_incoming?: string;
-        category?: string;
-      },
-      any
-    >,
-    res: Response<ApiResponse<ApiProfileActivityLogPage>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const profileActivityLogsSearchRequest = await getBaseSearchRequest(req);
-    const results =
-      await profileActivityLogsApiService.getProfileActivityLogsFiltered(
-        profileActivityLogsSearchRequest,
-        { timer, authenticationContext }
-      );
-    res.status(200).send(results);
-  }
-);
-
-export default router;
+export async function handleGetProfileActivityLogs(
+  req: GetProfileActivityLogsRequest
+): Promise<GetProfileActivityLogsResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const profileActivityLogsSearchRequest = await getBaseSearchRequest(req);
+  return await profileActivityLogsApiService.getProfileActivityLogsFiltered(
+    profileActivityLogsSearchRequest,
+    { timer, authenticationContext }
+  );
+}

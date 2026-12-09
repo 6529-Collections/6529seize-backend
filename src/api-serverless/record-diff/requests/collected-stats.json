@@ -1,0 +1,34 @@
+{
+  "description": "GET /api/collected-stats/{identityKey}: by handle and wallet, unknown identity.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: top member",
+      "path": "/api/community-members/top?page_size=1",
+      "capture": {
+        "handle": "/data/0/display",
+        "wallet": "/data/0/detail_view_key"
+      }
+    },
+    {
+      "name": "by handle",
+      "path": "/api/collected-stats/{handle}"
+    },
+    {
+      "name": "by wallet",
+      "path": "/api/collected-stats/{wallet}"
+    },
+    {
+      "name": "trailing slash",
+      "path": "/api/collected-stats/{handle}/"
+    },
+    {
+      "name": "unknown wallet",
+      "path": "/api/collected-stats/0x0000000000000000000000000000000000000001"
+    },
+    {
+      "name": "unknown handle",
+      "path": "/api/collected-stats/no-such-identity-xyz"
+    }
+  ]
+}
