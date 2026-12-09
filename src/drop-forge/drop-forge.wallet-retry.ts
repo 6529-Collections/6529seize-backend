@@ -1,12 +1,28 @@
 import type { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import { launchPreparationSeconds } from '@/drop-forge/drop-forge.plan';
+import { blocksResearchDelivery } from '@/drop-forge/drop-forge.research';
 import {
   LaunchAction,
   LaunchRecord,
   WalletBlockReason,
   isLaunchActionSettled
 } from '@/drop-forge/drop-forge.types';
+
+export function clearSettledLaunchRetries(record: LaunchRecord): void {
+  const outstanding = new Set<string>();
+  for (const action of record.data.actions) {
+    if (isLaunchActionSettled(action)) {
+      delete action.retry_at;
+      delete action.attempt_error;
+    } else {
+      outstanding.add(launchGroup(action));
+    }
+  }
+  for (const group of Object.keys(record.data.wallet_blocks ?? {})) {
+    if (!outstanding.has(group)) delete record.data.wallet_blocks?.[group];
+  }
+}
 
 export function latestWalletRetry(
   record: LaunchRecord,
@@ -56,6 +72,7 @@ export function canRetryWalletBlock(
   return (
     ['ARMED', 'RUNNING'].includes(record.state) &&
     ['PENDING', 'SIGNED'].includes(action.state) &&
+    !blocksResearchDelivery(record.data, action) &&
     action.due <= now &&
     !!record.data.wallet_blocks?.[launchGroup(action)] &&
     latestWalletRetry(record, action, config) + 60 > now

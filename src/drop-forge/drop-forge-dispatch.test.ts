@@ -177,3 +177,69 @@ it('rejects malformed queue payloads rather than scanning unrelated jobs', () =>
     revision: 2
   });
 });
+
+it('keeps checking finalized manual Research supply with automation paused and the wallet retry exhausted', async () => {
+  const launch = record();
+  const research = launch.data.actions.find(
+    (action) => action.id === 'research-airdrop'
+  )!;
+  launch.state = 'PAUSED';
+  for (const action of launch.data.actions) {
+    if (action !== research) action.state = 'CONFIRMED';
+  }
+  research.window_reported = true;
+  research.manual_hashes = ['manual'];
+  launch.data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  launch.data.manual_transactions = [
+    {
+      hash: 'manual',
+      state: 'CONFIRMED',
+      action: 'RESEARCH_AIRDROP',
+      block_number: 100
+    }
+  ];
+  await continueLaunch(launch, research.deadline + 1, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 60 })
+    })
+  );
+  expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
+    true
+  );
+  research.supply_evidence = {
+    status: 'VERIFIED',
+    block_number: 100,
+    checked_at: 1
+  };
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, research.deadline - 300, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 180 })
+    })
+  );
+  launch.state = 'RUNNING';
+  research.window_reported = false;
+  delete launch.data.wallet_blocks;
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, research.deadline - 300, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 15 })
+    })
+  );
+  for (const state of ['COMPLETED', 'CANCELLED'] as const) {
+    launch.state = state;
+    expect(launchNeedsContinuation(launch, research.deadline, false)).toBe(
+      false
+    );
+  }
+  launch.state = 'PAUSED';
+  research.research_review_block = 100;
+  expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
+    false
+  );
+});
