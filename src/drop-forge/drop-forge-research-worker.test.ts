@@ -569,14 +569,70 @@ it('continues a wallet sweep after a settled indexing block hits a transient rec
   expect(save).toHaveBeenCalledWith(next.record, {});
 });
 
+it('preserves the indexing block and retries after a database deadlock reading the source', async () => {
+  const { worker, research, record, repository, save } =
+    expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
+  research.state = 'CONFIRMED';
+  const deadlock = Object.assign(new Error('Source read failed'), {
+    driverError: { errno: 1213 }
+  });
+  repository.source = jest
+    .fn(repository.source)
+    .mockRejectedValueOnce(deadlock);
+
+  await expect(worker.tick(record.id)).rejects.toBe(deadlock);
+  expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
+  expect(save).not.toHaveBeenCalled();
+
+  await worker.tick(record.id);
+  expect(record.state).toBe('COMPLETED');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { code: 'ER_LOCK_WAIT_TIMEOUT', targeted: true },
+  { code: 'PROTOCOL_CONNECTION_LOST', targeted: false }
+])(
+  'rolls back a $code while writing completion flags',
+  async ({ code, targeted }) => {
+    const { worker, research, record, save } = expiredManualResearch(305);
+    record.state = 'BLOCKED';
+    record.error = FINALIZED_INDEXING_LAG_WARNING;
+    research.state = 'CONFIRMED';
+    const unavailable = Object.assign(
+      new Error('Completion flag write failed'),
+      { code }
+    );
+    jest
+      .mocked(mintingClaimActionsDb.upsertAction)
+      .mockRejectedValueOnce(unavailable);
+
+    await expect(worker.tick(targeted ? record.id : undefined)).rejects.toBe(
+      unavailable
+    );
+    expect(record.state).toBe('BLOCKED');
+    expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
+    expect(record.data.events).toEqual([]);
+    expect(save).not.toHaveBeenCalled();
+
+    await worker.tick(record.id);
+    expect(record.state).toBe('COMPLETED');
+    expect(save).toHaveBeenCalledTimes(1);
+  }
+);
+
 it('records a permanent completion failure and stops treating it as indexing lag', async () => {
   const { worker, research, record, chain, save } = expiredManualResearch(305);
   record.state = 'BLOCKED';
   record.error = FINALIZED_INDEXING_LAG_WARNING;
   research.state = 'CONFIRMED';
-  jest
-    .mocked(mintingClaimActionsDb.upsertAction)
-    .mockRejectedValueOnce(new Error('Invalid completion data'));
+  const invalid = Object.assign(new Error('Invalid completion data'), {
+    code: 'ER_DUP_ENTRY'
+  });
+  const upsertAction = jest.mocked(mintingClaimActionsDb.upsertAction);
+  upsertAction.mockRejectedValueOnce(invalid);
 
   await worker.tick(record.id);
   await worker.tick(record.id);

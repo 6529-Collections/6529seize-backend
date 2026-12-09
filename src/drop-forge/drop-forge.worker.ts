@@ -104,6 +104,79 @@ function isTemporaryLaunchRead(error: unknown): boolean {
   );
 }
 
+const RETRYABLE_RECONCILIATION_SQL_CODES = new Set([
+  'ER_LOCK_DEADLOCK',
+  'ER_LOCK_WAIT_TIMEOUT',
+  'ER_CON_COUNT_ERROR',
+  'ER_TOO_MANY_USER_CONNECTIONS',
+  'PROTOCOL_CONNECTION_LOST',
+  'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR',
+  'PROTOCOL_SEQUENCE_TIMEOUT',
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+]);
+
+type MysqlErrorDetails = { code?: string; errno?: number };
+
+function isRetryableReconciliationSqlError(error: unknown): boolean {
+  const details = error as
+    | (MysqlErrorDetails & {
+        cause?: MysqlErrorDetails;
+        driverError?: MysqlErrorDetails;
+      })
+    | null
+    | undefined;
+  return [details, details?.driverError, details?.cause].some(
+    (candidate) =>
+      RETRYABLE_RECONCILIATION_SQL_CODES.has(candidate?.code ?? '') ||
+      candidate?.errno === 1205 ||
+      candidate?.errno === 1213
+  );
+}
+
+function handleInactiveReconciliationError(
+  record: LaunchRecord,
+  error: unknown,
+  targeted: boolean,
+  checkingReceipts: boolean
+): boolean {
+  const settledIndexingBlock = hasSettledIndexingBlock(record);
+  if (
+    settledIndexingBlock &&
+    !checkingReceipts &&
+    isRetryableReconciliationSqlError(error)
+  ) {
+    // Let the wallet transaction roll back before retrying, including when
+    // MySQL already aborted it or completion flags were partially written.
+    throw error;
+  }
+  if (
+    settledIndexingBlock &&
+    checkingReceipts &&
+    isTemporaryLaunchRead(error)
+  ) {
+    if (targeted) throw error;
+    logger.warn(
+      `Claim #${record.data.claim_id}: settled launch verification deferred after a temporary RPC read failure`
+    );
+    return false;
+  }
+  if (error instanceof LaunchRpcUnavailableError) throw error;
+  setLaunchState(
+    record,
+    'BLOCKED',
+    error instanceof LaunchSafetyError
+      ? error.message
+      : 'Manual transaction reconciliation failed'
+  );
+  return true;
+}
+
 export function waitingForPhaseAirdrops(
   record: LaunchRecord,
   action: LaunchAction
@@ -299,19 +372,19 @@ export class DropForgeWorker {
     targeted: boolean
   ): Promise<void> {
     if (!needsInactiveReconciliation(record)) return;
-    let writingCompletion = false;
+    let checkingReceipts = false;
     try {
+      const { metadata } = await this.repository.source(
+        record.data.contract,
+        record.data.claim_id,
+        ctx
+      );
+      checkingReceipts = true;
       const ready = await reconcileManual(
         record,
         this.chain,
         this.config,
-        (
-          await this.repository.source(
-            record.data.contract,
-            record.data.claim_id,
-            ctx
-          )
-        ).metadata
+        metadata
       );
       await this.observeVerifiedManualConfiguration(record, ready);
       if (ready) await this.reconcileResearchAfterManual(record);
@@ -320,29 +393,20 @@ export class DropForgeWorker {
         assertPhaseScopedPlan(record.data);
         await this.assertCanonical(record, 'all');
       }
-      writingCompletion = true;
+      checkingReceipts = false;
       await mirrorCompletion(record, ctx);
       if (canCloseLaunch && hasSettledIndexingBlock(record))
         completeLaunchIfSettled(record);
     } catch (error) {
       if (
-        !writingCompletion &&
-        hasSettledIndexingBlock(record) &&
-        isTemporaryLaunchRead(error)
-      ) {
-        // Targeted deliveries can retry independently. A sweep can continue
-        // with the other launches on this wallet while this one stays blocked.
-        if (targeted) throw error;
+        !handleInactiveReconciliationError(
+          record,
+          error,
+          targeted,
+          checkingReceipts
+        )
+      )
         return;
-      }
-      if (error instanceof LaunchRpcUnavailableError) throw error;
-      setLaunchState(
-        record,
-        'BLOCKED',
-        error instanceof LaunchSafetyError
-          ? error.message
-          : 'Manual transaction reconciliation failed'
-      );
     }
     await this.repository.save(record, ctx);
   }
