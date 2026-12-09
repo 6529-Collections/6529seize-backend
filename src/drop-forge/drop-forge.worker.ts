@@ -186,6 +186,7 @@ export class DropForgeWorker {
 
   async tick(target?: string): Promise<void> {
     const walletId = `${this.config.chainId}:${this.config.signer.toLowerCase()}`;
+    const targeted = !!target;
     const work = await this.repository.wallet(
       walletId,
       async (pending, ctx): Promise<Work | null> => {
@@ -201,9 +202,10 @@ export class DropForgeWorker {
           : await this.repository.active(await this.chain.now(), ctx);
         for (const candidate of candidates) {
           const record = await this.repository.lockLaunch(candidate.id, ctx);
-          if (await this.reconcileDisabled(record, ctx, settings)) continue;
+          if (await this.reconcileDisabled(record, ctx, settings, targeted))
+            continue;
           if (!runnable(record)) {
-            await this.reconcileInactive(record, ctx);
+            await this.reconcileInactive(record, ctx, targeted);
             continue;
           }
           if (record.data.events.some(isPendingLaunchReport)) continue;
@@ -239,7 +241,8 @@ export class DropForgeWorker {
   private async reconcileDisabled(
     record: LaunchRecord,
     ctx: RequestContext,
-    settings: DropForgeSettingsEntity
+    settings: DropForgeSettingsEntity,
+    targeted: boolean
   ): Promise<boolean> {
     if (
       settings.automation_enabled ||
@@ -247,8 +250,7 @@ export class DropForgeWorker {
     )
       return false;
     await this.reportDisabledPending(record, settings, ctx);
-    await this.reconcileInactive(record, ctx);
-    await this.repository.save(record, ctx);
+    await this.reconcileInactive(record, ctx, targeted);
     return true;
   }
 
@@ -293,9 +295,11 @@ export class DropForgeWorker {
 
   private async reconcileInactive(
     record: LaunchRecord,
-    ctx: RequestContext
+    ctx: RequestContext,
+    targeted: boolean
   ): Promise<void> {
     if (!needsInactiveReconciliation(record)) return;
+    let writingCompletion = false;
     try {
       const ready = await reconcileManual(
         record,
@@ -316,18 +320,22 @@ export class DropForgeWorker {
         assertPhaseScopedPlan(record.data);
         await this.assertCanonical(record, 'all');
       }
+      writingCompletion = true;
       await mirrorCompletion(record, ctx);
       if (canCloseLaunch && hasSettledIndexingBlock(record))
         completeLaunchIfSettled(record);
     } catch (error) {
       if (
-        error instanceof LaunchRpcUnavailableError ||
-        (hasSettledIndexingBlock(record) &&
-          (error instanceof LaunchRpcReadError ||
-            !(error instanceof LaunchSafetyError)))
+        !writingCompletion &&
+        hasSettledIndexingBlock(record) &&
+        isTemporaryLaunchRead(error)
       ) {
-        throw error;
+        // Targeted deliveries can retry independently. A sweep can continue
+        // with the other launches on this wallet while this one stays blocked.
+        if (targeted) throw error;
+        return;
       }
+      if (error instanceof LaunchRpcUnavailableError) throw error;
       setLaunchState(
         record,
         'BLOCKED',

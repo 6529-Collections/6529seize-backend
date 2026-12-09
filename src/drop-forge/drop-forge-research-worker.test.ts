@@ -140,6 +140,7 @@ function setup(total = 287) {
     pending,
     signer,
     chain,
+    repository,
     save,
     acknowledge,
     advance: (seconds: number) => {
@@ -525,23 +526,68 @@ it('detects a removed Research receipt mined after the artist payment', async ()
   expect(signer.sign).not.toHaveBeenCalled();
 });
 
-it('retains the indexing block when saving completion flags fails transiently', async () => {
-  const { worker, research, record, save } = expiredManualResearch(305);
+it('retains the indexing block and retries a targeted receipt read failure', async () => {
+  const { worker, research, record, chain, save } = expiredManualResearch(305);
   record.state = 'BLOCKED';
   record.error = FINALIZED_INDEXING_LAG_WARNING;
   research.state = 'CONFIRMED';
-  jest
-    .mocked(mintingClaimActionsDb.upsertAction)
-    .mockRejectedValueOnce(new Error('Database temporarily unavailable'));
+  const unavailable = new LaunchRpcReadError('Receipt temporarily unavailable');
+  chain.receipt.mockRejectedValueOnce(unavailable);
 
-  await expect(worker.tick(record.id)).rejects.toThrow(
-    'Database temporarily unavailable'
-  );
+  await expect(worker.tick(record.id)).rejects.toBe(unavailable);
 
   expect(record.state).toBe('BLOCKED');
   expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
   expect(record.data.events).toEqual([]);
   expect(save).not.toHaveBeenCalled();
+});
+
+it('continues a wallet sweep after a settled indexing block hits a transient receipt error', async () => {
+  const { worker, research, record, data, chain, repository, save } =
+    expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
+  research.state = 'CONFIRMED';
+  data.manual_transactions!.push({ hash: 'unmined', state: 'PENDING' });
+  chain.receipt.mockRejectedValueOnce(
+    new LaunchRpcReadError('Receipt temporarily unavailable')
+  );
+  const next = setup(305);
+  next.record.id = 'next-launch';
+  next.research.state = 'CONFIRMED';
+  repository.active = async () => [record, next.record];
+  repository.lockLaunch = async (id) =>
+    id === record.id ? record : next.record;
+
+  await worker.tick();
+
+  expect(record.state).toBe('BLOCKED');
+  expect(record.error).toBe(FINALIZED_INDEXING_LAG_WARNING);
+  expect(record.data.events).toEqual([]);
+  expect(next.record.state).toBe('COMPLETED');
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledWith(next.record, {});
+});
+
+it('records a permanent completion failure and stops treating it as indexing lag', async () => {
+  const { worker, research, record, chain, save } = expiredManualResearch(305);
+  record.state = 'BLOCKED';
+  record.error = FINALIZED_INDEXING_LAG_WARNING;
+  research.state = 'CONFIRMED';
+  jest
+    .mocked(mintingClaimActionsDb.upsertAction)
+    .mockRejectedValueOnce(new Error('Invalid completion data'));
+
+  await worker.tick(record.id);
+  await worker.tick(record.id);
+
+  expect(record.state).toBe('BLOCKED');
+  expect(record.error).toBe('Manual transaction reconciliation failed');
+  expect(record.data.events.map(({ content }) => content)).toEqual([
+    'Manual transaction reconciliation failed'
+  ]);
+  expect(chain.receipt).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledTimes(1);
 });
 
 it('reports a real shortfall once when expired Research supply includes the manual delivery', async () => {
