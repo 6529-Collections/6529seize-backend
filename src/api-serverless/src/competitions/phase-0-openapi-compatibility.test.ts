@@ -56,6 +56,8 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   'schema ApiReplyToDropAuthor.required': ['pfp'],
   // Wave metrics omit the caller's latest drop time when there is none.
   'schema ApiWaveMetrics.required': ['your_latest_drop_timestamp'],
+  // The consolidated owner balance has never carried xTDH.
+  'schema ApiOwnerBalance.required': ['xtdh', 'xtdh_rank'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
   ]
