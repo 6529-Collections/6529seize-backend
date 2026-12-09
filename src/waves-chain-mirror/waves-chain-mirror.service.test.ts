@@ -1372,11 +1372,51 @@ describe('WavesChainMirror: entries made on the chain', () => {
       expect.objectContaining({
         dropId: EN,
         authorProfileId: 'author',
-        waveId: WAVE
+        waveId: WAVE,
+        operation: 'CREATE'
       })
     );
     expect(store.docs.get(doc.contentCid)).toEqual(doc.bytes);
     expect(store.applied[0].writes.nativeEntries).toHaveLength(1);
+  });
+
+  it('treats an edit as 6529.io treats an edit of a drop: UPDATE, with the drop as subject', async () => {
+    const { store, gate, make } = nativeWorld();
+    // EV, which its drop shows, was edited at height 30 into EN.
+    const EV = chainId('e8');
+    const state = store.chain.get(D1)!;
+    store.chain.set(D1, {
+      ...state,
+      entries: [
+        aChainEntry({
+          entryId: EV,
+          decisionId: D1,
+          legacyId: null,
+          origin: 'native',
+          author: AUTHOR,
+          status: 'edited',
+          data: { createdMs: 5, entryEditedTo: EN, editedHeight: 30 }
+        }),
+        ...state.entries
+      ]
+    });
+    store.blockTimesAt.set(30, 9_000);
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(gate.check).toHaveBeenCalledTimes(1);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dropId: EV,
+        authorProfileId: 'author',
+        waveId: WAVE,
+        operation: 'UPDATE'
+      })
+    );
   });
 
   it('holds one the collaboration write would refuse, and the decision still goes through', async () => {

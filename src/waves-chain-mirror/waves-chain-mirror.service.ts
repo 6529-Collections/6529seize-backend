@@ -1208,12 +1208,15 @@ export class WavesChainMirror {
         }
       }
       if (found.ok && run.write) {
-        // Checked as the drop people see: the first version's.
+        // Checked as the drop people see: the first version's. An edit is
+        // checked as 6529.io checks an edit of a drop: UPDATE, the drop as
+        // the subject.
         const verdict = await this.gate.check({
           dropId: versions.rootOf(entry.entryId),
           authorProfileId,
           waveId: context.waveId,
-          content: found.content
+          content: found.content,
+          operation: isEdit(entry) ? 'UPDATE' : 'CREATE'
         });
         if (verdict.kind !== 'allowed') {
           const reason =
