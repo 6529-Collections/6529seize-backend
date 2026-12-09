@@ -104,8 +104,20 @@ it('credits a verified Team airdrop while Artist is still confirming', async () 
       .actions.slice(1, 3)
       .map((action) => action.manual_transaction)
   ).toEqual([
-    { hash: 'artist-hash', state: 'MINED', error: undefined },
-    { hash: 'team-hash', state: 'CONFIRMED', error: undefined }
+    {
+      hash: 'artist-hash',
+      state: 'MINED',
+      error: undefined,
+      confirmations: 1,
+      required_confirmations: 12
+    },
+    {
+      hash: 'team-hash',
+      state: 'CONFIRMED',
+      error: undefined,
+      confirmations: 12,
+      required_confirmations: 12
+    }
   ]);
   expect(artist.state).toBe('PENDING');
   expect(team.credited_tokens).toBe(1);

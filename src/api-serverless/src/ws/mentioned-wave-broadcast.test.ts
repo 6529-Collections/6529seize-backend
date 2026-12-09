@@ -1,3 +1,4 @@
+import { reactionsDb } from '@/api/drops/reactions.db';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import {
@@ -144,6 +145,7 @@ describe('mentioned wave broadcast details', () => {
           .fn()
           .mockResolvedValue(new Set(showable))
       };
+      jest.spyOn(reactionsDb, 'getByDropIds').mockResolvedValue(new Map());
       const notifier = new WsListenersNotifier(
         appWebSockets as never,
         connections as never
