@@ -647,7 +647,10 @@ export class DropCreationApiService {
         )
       ),
       hops.time('post_commit_fanout_ms', () =>
-        this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx, gapMarker)
+        this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx, {
+          ...gapMarker,
+          newDrop: true
+        })
       )
     ]);
     if (collaboratorIds.length) {
@@ -693,7 +696,10 @@ export class DropCreationApiService {
     void this.ensureNftLinkTrackingForDrop(drop.id, ctx);
     const [, notAccepted] = await Promise.all([
       hops.time('post_commit_fanout_ms', () =>
-        this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx, gapMarker)
+        this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx, {
+          ...gapMarker,
+          newDrop: true
+        })
       ),
       hops.time('post_commit_hand_off_ms', () =>
         this.fanoutQueue.enqueue([effects])

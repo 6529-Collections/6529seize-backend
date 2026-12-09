@@ -206,8 +206,7 @@ describe('DropCreationApiService.createDrop with client_drop_id (R11-5)', () => 
         client_drop_id: CLIENT_DROP_ID
       }),
       expect.anything(),
-      // The 1.5 gap marker options (#2338).
-      expect.anything()
+      expect.objectContaining({ newDrop: true })
     );
   });
 

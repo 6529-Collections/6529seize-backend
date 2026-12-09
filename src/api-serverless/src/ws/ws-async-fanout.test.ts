@@ -1,5 +1,7 @@
+import { reactionsDb } from '@/api/drops/reactions.db';
 import { WsListenersNotifier } from '@/api/ws/ws-listeners-notifier';
 import { WsMessageType } from '@/api/ws/ws-message';
+import { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import { ApiWaveCreditType } from '@/api/generated/models/ApiWaveCreditType';
 import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
@@ -54,11 +56,12 @@ function harness({
     findProfileIdsViewingWave: jest.fn().mockResolvedValue(new Set(viewing))
   };
   const viewerContexts = jest.fn().mockResolvedValue({});
+  const findBlockedProfilePairs = jest.fn().mockResolvedValue([]);
   const queue = { enqueue: jest.fn(enqueue) };
   const notifier = new WsListenersNotifier(
     appWebSockets as never,
     connections as never,
-    { getViewerContextsForDrop: viewerContexts },
+    { getViewerContextsForDrop: viewerContexts, findBlockedProfilePairs },
     // Staging (#2111): no outbox wakeup in these unit tests.
     undefined,
     queue
@@ -71,6 +74,7 @@ function harness({
     connections,
     queue,
     viewerContexts,
+    findBlockedProfilePairs,
     sentTo
   };
 }
@@ -79,6 +83,7 @@ describe('reply after commit (waves 1.1)', () => {
   const env = { ...process.env };
 
   beforeEach(() => {
+    jest.spyOn(reactionsDb, 'getByDropIds').mockResolvedValue(new Map());
     jest
       .spyOn(competitionAnonymityService, 'hiddenDropIds')
       .mockResolvedValue(new Set());
@@ -163,6 +168,37 @@ describe('reply after commit (waves 1.1)', () => {
         frameBody(inlineCall.message)
       );
     });
+  });
+
+  it('filters queued reactions using each recipient’s block state at delivery', async () => {
+    const clients = Array.from({ length: 5 }, (_, i) => recipient(i));
+    const producer = harness({ recipients: clients });
+    await producer.notifier.notifyAboutDropReactionUpdate(createDrop(), {});
+    const [job] = producer.queue.enqueue.mock.calls[0][0] as DropFramesJob[];
+
+    const worker = harness({ recipients: [] });
+    const reactor = { id: 'reactor' } as ApiProfileMin;
+    const reactions = [{ reaction: ':fire:', profiles: [reactor] }];
+    jest
+      .mocked(reactionsDb.getByDropIds)
+      .mockResolvedValue(
+        new Map([['drop-1', { reactions, context_profile_reaction: null }]])
+      );
+    worker.findBlockedProfilePairs.mockResolvedValue([
+      { blocker_profile_id: 'p-3', blocked_profile_id: reactor.id }
+    ]);
+
+    await worker.notifier.deliverQueuedDropFrames(job);
+
+    const sentReactions = Object.fromEntries(
+      worker.appWebSockets.send.mock.calls.map(
+        ([{ connectionId, message }]) => [
+          connectionId,
+          JSON.parse(message).data.reactions
+        ]
+      )
+    );
+    expect(sentReactions).toEqual({ 'c-3': [], 'c-4': reactions });
   });
 
   it('sends open-wave viewers inline and queues the rest in ordered chunks', async () => {
