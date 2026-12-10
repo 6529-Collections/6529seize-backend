@@ -43,7 +43,10 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site'],
+  // Every NFT row has always carried edition_size_floor (an int column of the
+  // nfts table); the spec now lists it.
+  'schema ApiNft.required': ['edition_size_floor']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
@@ -215,6 +218,15 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'schema ApiMemesExtendedData.allOf',
     [{ $ref: '#/components/schemas/ApiMemesExtendedDataNft' }]
   ],
+  // The uploads date filter has always taken YYYYMMDD; a date-time is a 400.
+  [
+    'GET /uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
+  [
+    'GET /consolidated_uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],
@@ -235,6 +247,15 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     {
       description:
         'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
+  ],
+  // Upload dates have always been YYYYMMDD text, never date-times.
+  [
+    'schema ApiUploadItem.properties.date',
+    {
+      type: 'string',
+      pattern: '^[0-9]{8}$',
+      description: "The upload's date as YYYYMMDD text, such as 20261209"
     }
   ]
 ]);

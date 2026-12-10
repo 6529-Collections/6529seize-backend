@@ -73,6 +73,15 @@ import {
   PINNED_WAVE_ORDER_BACKFILL_SCOPE,
   PINNED_WAVE_ORDER_SCHEMA_SCOPE
 } from './pinned-wave-order-backfill';
+import {
+  backfillDeadlineMs,
+  backfillGroupChainLegacyUuids,
+  DEPLOY_BACKFILL_DEADLINE_MS,
+  DEPLOY_BACKFILL_RESERVE_MS,
+  GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE,
+  SCOPE_BACKFILL_DEADLINE_MS,
+  SCOPE_BACKFILL_RESERVE_MS
+} from './group-chain-legacy-uuid-backfill';
 const DBMigrate = require('db-migrate');
 
 const logger = Logger.get('DB_MIGRATIONS_LOOP');
@@ -147,7 +156,8 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'wave-score-input-index' &&
       scope !== E2EE_BLOB_MIGRATION_SCOPE &&
       scope !== PINNED_WAVE_ORDER_SCHEMA_SCOPE &&
-      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE)
+      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE &&
+      scope !== GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE)
   ) {
     throw new Error('Unsupported database schema scope for this invocation');
   }
@@ -187,7 +197,8 @@ export function destructivePlanAcknowledgement(
   return value as string;
 }
 
-export const handler = sentryContext.wrapLambdaHandler(async (event) => {
+export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
+  const remainingMs = () => aws?.getRemainingTimeInMillis?.();
   const scheduledInvocation = isScheduledInvocation(event);
   const scope = schemaScope(event, scheduledInvocation);
   const acknowledgedDestructivePlanSha256 = destructivePlanAcknowledgement(
@@ -231,6 +242,20 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
       logger,
       syncEntities: false
     });
+    return { schema_scope: scope, ...report };
+  }
+  if (scope === GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE) {
+    const report = await doInDbContext(
+      () =>
+        backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            SCOPE_BACKFILL_DEADLINE_MS,
+            SCOPE_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        ),
+      { logger, syncEntities: false, skipRedis: true }
+    );
     return { schema_scope: scope, ...report };
   }
   if (scope === 'competition-lifecycle-events') {
@@ -434,6 +459,18 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+      }
+      if (scope === 'full') {
+        // After the schema sync adds the column. Scheduled runs pick up
+        // groups an older API inserted without it. Leaves the later steps
+        // their time; whatever it doesn't reach, the scope run fills.
+        await backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            DEPLOY_BACKFILL_DEADLINE_MS,
+            DEPLOY_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        );
       }
       if (
         !scheduledInvocation &&
