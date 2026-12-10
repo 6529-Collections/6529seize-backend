@@ -68,10 +68,8 @@ import {
   wavesScopeService,
   WavesScopeService
 } from '@/waves-scope/waves-scope.service';
-import {
-  chainIdResolver,
-  ChainIdResolver
-} from '@/chain-ids/chain-id.resolver';
+import { ChainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { chainIdOutputs } from '@/chain-ids/chain-id-output';
 
 export interface ApiWaveOverviewMapperOptions {
   readonly groupIdsUserIsEligibleFor?: string[];
@@ -699,5 +697,5 @@ export const apiWaveOverviewMapper = new ApiWaveOverviewMapper(
   directMessageWaveDisplayService,
   identityFetcher,
   wavesScopeService,
-  chainIdResolver
+  chainIdOutputs
 );

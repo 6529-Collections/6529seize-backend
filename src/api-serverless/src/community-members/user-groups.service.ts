@@ -63,7 +63,7 @@ import {
   WAVES_ON_CHAIN_GROUP_VISIBILITY_MESSAGE
 } from '@/waves-freeze/waves-freeze';
 import { groupStays } from '@/waves-scope/waves-scope';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { isAnyGroupFrozen } from '@/waves-freeze/waves-freeze-scope';
 import {
   CatalogueRead,
@@ -3148,7 +3148,7 @@ export class UserGroupsService {
     ctx.timer?.start('userGroupsService->mapForApi');
     const [displayNames, chainIds] = await Promise.all([
       moderationPresentationService.groupNames(groups, ctx),
-      chainIdResolver.toChainIds(
+      toChainIdsForOutput(
         'group',
         groups.map((it) => it.id),
         ctx

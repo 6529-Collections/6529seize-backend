@@ -99,6 +99,16 @@ describe('Native private hub creation', () => {
     expect(mockGetHub).toHaveBeenCalledTimes(1);
   });
 
+  it('returns the committed hub with no chain id when the lookup fails', async () => {
+    jest
+      .mocked(chainIdResolver.toChainIds)
+      .mockRejectedValue(new Error('chain tables unavailable'));
+    await expect(
+      new WaveHubCreationService().create(request, ctx)
+    ).resolves.toEqual({ ...hub, chain_id: null });
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
   it('gives the created hub its chain id from one lookup', async () => {
     await new WaveHubCreationService().create(request, ctx);
     expect(chainIdResolver.toChainIds).toHaveBeenCalledTimes(1);
