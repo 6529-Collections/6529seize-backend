@@ -6,7 +6,6 @@ import {
   EntryChainIdLookup,
   findEntryChainIds
 } from '@/api/drops/drop-entry-chain-ids';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import {
   anonymousCompetitionAuthor,
   competitionAnonymityService
