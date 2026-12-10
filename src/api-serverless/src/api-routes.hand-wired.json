@@ -100,11 +100,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/blocks",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/bulk-rep",
     "reason": "legacy, migrate"
@@ -167,21 +162,6 @@
   {
     "method": "POST",
     "path": "/cms/sites/:site_id/published-packages",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/consolidated_uploads",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/consolidations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/consolidations/:wallet",
     "reason": "legacy, migrate"
   },
   {
@@ -966,11 +946,6 @@
   },
   {
     "method": "GET",
-    "path": "/recent_tdh_history/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/rememes",
     "reason": "legacy, migrate"
   },
@@ -982,11 +957,6 @@
   {
     "method": "POST",
     "path": "/rememes/validate",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/rememes_uploads",
     "reason": "legacy, migrate"
   },
   {
@@ -1012,11 +982,6 @@
   {
     "method": "GET",
     "path": "/royalties/uploads",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/settings",
     "reason": "legacy, migrate"
   },
   {
@@ -1132,26 +1097,6 @@
   {
     "method": "GET",
     "path": "/tdh/nft/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh_global_history",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/transactions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/transactions_memelab",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/uploads",
     "reason": "legacy, migrate"
   },
   {
