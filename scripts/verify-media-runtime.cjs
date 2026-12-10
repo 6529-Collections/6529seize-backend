@@ -233,7 +233,7 @@ async function main() {
   if (process.argv.includes('--lambda')) {
     assert.equal(process.platform, 'linux');
     assert.equal(process.arch, 'x64');
-    assert.equal(process.versions.node.split('.')[0], '22');
+    assert.equal(process.versions.node.split('.')[0], '24');
     assert.ok(process.report.getReport().header.glibcVersionRuntime);
     assert.equal(
       load('@img/sharp-linux-x64/package').version,
