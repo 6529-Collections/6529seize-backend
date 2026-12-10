@@ -60,7 +60,9 @@ describe('drop media sanitizer deployment', () => {
 
   it('keeps the resource limits the decode budgets were measured for', () => {
     expect(config.provider.memorySize).toBe(2048);
-    expect(fn.ephemeralStorageSize).toBe(1024);
+    // At least the temp space the image budgets assume; chat video
+    // sanitizing may raise it for a source plus its stripped copy.
+    expect(fn.ephemeralStorageSize).toBeGreaterThanOrEqual(1024);
     expect(fn.reservedConcurrency).toBe(2);
     expect(fn.events).toEqual([
       {
