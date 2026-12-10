@@ -4,6 +4,10 @@ import { AuthenticationContext } from '@/auth-context';
 import { DropEntity, DropPartEntity, DropType } from '@/entities/IDrop';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { directMessageWaveDisplayService } from '@/api/waves/direct-message-wave-display.service';
+import {
+  ChainIdOutputContext,
+  ChainIdOutputs
+} from '@/chain-ids/chain-id-output';
 import { DropsMappers } from './drops.mappers';
 
 function aDropEntity(
@@ -140,15 +144,21 @@ function createMapper() {
     { findPollsByDropIds: jest.fn().mockResolvedValue({}) } as any,
     moderationDb as any,
     authorSignaturesDb,
-    entryChainIds
+    // As in production: the lenient output lookup around the resolver.
+    new ChainIdOutputs(entryChainIds)
   );
   return { mapper, dropsDb, entryChainIds, moderationDb };
 }
 
-function mapRoots(mapper: DropsMappers) {
+function mapRoots(
+  mapper: DropsMappers,
+  ctx: ChainIdOutputContext = {
+    authenticationContext: AuthenticationContext.notAuthenticated()
+  }
+) {
   return mapper.convertToDropsWithoutWaves(
     ENTITIES.filter((it) => it.id.startsWith('root') || it.id === 'parent'),
-    { authenticationContext: AuthenticationContext.notAuthenticated() }
+    ctx
   );
 }
 
@@ -215,11 +225,27 @@ describe('DropsMappers chain ids', () => {
     expect(entryChainIds.toChainIds).not.toHaveBeenCalled();
   });
 
-  it('fails the response when the chain id lookup fails', async () => {
+  it('answers chain_id null when the chain id lookup fails', async () => {
     const { mapper, entryChainIds } = createMapper();
     entryChainIds.toChainIds.mockRejectedValue(new Error('lookup failed'));
 
-    await expect(mapRoots(mapper)).rejects.toThrow('lookup failed');
+    const [rootReply, parent] = await mapRoots(mapper);
+
+    expect(parent.chain_id).toBeNull();
+    expect(rootReply.reply_to?.drop?.chain_id).toBeNull();
+    expect(rootReply.parts[0].quoted_drop?.drop?.chain_id).toBeNull();
+  });
+
+  it('fails the response when the lookup fails under a strict context', async () => {
+    const { mapper, entryChainIds } = createMapper();
+    entryChainIds.toChainIds.mockRejectedValue(new Error('lookup failed'));
+
+    await expect(
+      mapRoots(mapper, {
+        authenticationContext: AuthenticationContext.notAuthenticated(),
+        strictChainIdOutputs: true
+      })
+    ).rejects.toThrow('lookup failed');
   });
 
   it('hides the chain id of an entry the viewer may not see', async () => {

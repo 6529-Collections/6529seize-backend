@@ -33,7 +33,7 @@ import {
   EntryChainIdLookup,
   findEntryChainIds
 } from '@/api/drops/drop-entry-chain-ids';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { chainIdOutputs } from '@/chain-ids/chain-id-output';
 import { dropNftLinksDb, DropNftLinksDb } from '@/drops/drop-nft-links.db';
 import { attachmentsDb, AttachmentsDb } from '@/attachments/attachments.db';
 import { mapAttachmentToApiAttachment } from '@/api/attachments/attachments.mappers';
@@ -170,7 +170,7 @@ export class ApiDropMapper {
       DeviceSigningDb,
       'findAuthorSignedDropIds'
     > = deviceSigningDb,
-    private readonly entryChainIds: EntryChainIdLookup = chainIdResolver
+    private readonly entryChainIds: EntryChainIdLookup = chainIdOutputs
   ) {}
 
   public async mapDrops(

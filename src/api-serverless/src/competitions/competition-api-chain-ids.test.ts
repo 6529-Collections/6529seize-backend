@@ -1,6 +1,7 @@
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { ChainIdOutputContext } from '@/chain-ids/chain-id-output';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import {
   CompetitionEntry,
@@ -150,5 +151,30 @@ describe('competition leaderboard chain ids', () => {
 
     expect(result.data).toEqual([]);
     expect(toChainIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('when the entry chain id lookup fails', () => {
+  beforeEach(() => {
+    toChainIds.mockRejectedValue(new Error('lookup failed'));
+  });
+
+  it('answers chain_id null on an entry and a leaderboard row', async () => {
+    const single = await toApiEntry(entry('a'), {});
+    const leaderboard = await toApiLeaderboardPage(
+      page([leaderboardEntry('a')]),
+      {}
+    );
+
+    expect(single.chain_id).toBeNull();
+    expect(leaderboard.data[0].chain_id).toBeNull();
+  });
+
+  it('fails the read under a strict context', async () => {
+    const strict: ChainIdOutputContext = { strictChainIdOutputs: true };
+
+    await expect(toApiEntry(entry('a'), strict)).rejects.toThrow(
+      'lookup failed'
+    );
   });
 });

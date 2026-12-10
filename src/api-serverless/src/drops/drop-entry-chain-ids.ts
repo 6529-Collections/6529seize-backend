@@ -1,7 +1,5 @@
-import {
-  ChainIdResolver,
-  chainIdResolver
-} from '@/chain-ids/chain-id.resolver';
+import { chainIdOutputs } from '@/chain-ids/chain-id-output';
+import { ChainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { collections } from '@/collections';
 import { DropType } from '@/entities/IDrop';
 import { RequestContext } from '@/request.context';
@@ -16,12 +14,14 @@ export function isEntryDropType(dropType: DropType): boolean {
 /**
  * Drop id -> the chain id of that drop's competition entry, in one query.
  * Chat drops are never entries, so they are left out of the lookup and a
- * response of only chat drops makes no query.
+ * response of only chat drops makes no query. By default a failed lookup
+ * gives an empty map (`chain_id: null`), unless the context is strict
+ * (see `chainIdOutputs`).
  */
 export async function findEntryChainIds(
   drops: readonly { readonly id: string; readonly drop_type: DropType }[],
   ctx: RequestContext,
-  lookup: EntryChainIdLookup = chainIdResolver
+  lookup: EntryChainIdLookup = chainIdOutputs
 ): Promise<Map<string, string>> {
   const ids = collections.distinct(
     drops.filter((drop) => isEntryDropType(drop.drop_type)).map((d) => d.id)
@@ -36,7 +36,7 @@ export async function findEntryChainIds(
 export async function findChainIdsOfEntryDropIds(
   dropIds: readonly string[],
   ctx: RequestContext,
-  lookup: EntryChainIdLookup = chainIdResolver
+  lookup: EntryChainIdLookup = chainIdOutputs
 ): Promise<Map<string, string>> {
   const ids = collections.distinct([...dropIds]);
   if (!ids.length) {

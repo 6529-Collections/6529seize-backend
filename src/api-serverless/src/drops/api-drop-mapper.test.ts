@@ -13,6 +13,7 @@ import { ApiDropMainType } from '@/api/generated/models/ApiDropMainType';
 import { ApiProfileClassification } from '@/api/generated/models/ApiProfileClassification';
 import { ApiSubmissionDropStatus } from '@/api/generated/models/ApiSubmissionDropStatus';
 import { ApiDropMapper } from './api-drop.mapper';
+import { ChainIdOutputs } from '@/chain-ids/chain-id-output';
 import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
@@ -177,7 +178,8 @@ function createMapper(mainStageWaveId: string | null = 'main-stage-wave') {
       () => configuredMainStageWaveId,
       moderationDb as any,
       authorSignaturesDb,
-      entryChainIds
+      // As in production: the lenient output lookup around the resolver.
+      new ChainIdOutputs(entryChainIds)
     ),
     setMainStageWaveId: (waveId: string | null) => {
       configuredMainStageWaveId = waveId;
@@ -1344,6 +1346,45 @@ describe('entry chain ids', () => {
     expect(result['entry-1'].chain_id).toBeNull();
     expect(result['chat-1'].reply_to_drop?.moderation?.can_view).toBe(false);
     expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
+  });
+
+  describe('when the chain id lookup fails', () => {
+    function mapEntryAndReply(ctx: Parameters<ApiDropMapper['mapDrops']>[1]) {
+      const { mapper, deps } = createMapper(null);
+      deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+        'replied-entry': replyPreview('replied-entry', DropType.PARTICIPATORY)
+      });
+      deps.entryChainIds.toChainIds.mockRejectedValue(
+        new Error('lookup failed')
+      );
+      return mapper.mapDrops(
+        [
+          makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+          makeDrop({
+            id: 'chat-1',
+            serial_no: 2,
+            reply_to_drop_id: 'replied-entry',
+            reply_to_part_id: 1
+          })
+        ],
+        ctx
+      );
+    }
+
+    it('answers chain_id null on drops and reply previews', async () => {
+      const result = await mapEntryAndReply({});
+
+      expect(result['entry-1'].chain_id).toBeNull();
+      expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
+    });
+
+    it('fails the read under a strict context', async () => {
+      await expect(
+        mapEntryAndReply({ strictChainIdOutputs: true } as Parameters<
+          ApiDropMapper['mapDrops']
+        >[1])
+      ).rejects.toThrow('lookup failed');
+    });
   });
 
   it('makes no lookup when no drop is an entry', async () => {

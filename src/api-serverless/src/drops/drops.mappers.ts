@@ -1,6 +1,9 @@
 import { mapDropMedia } from '@/api/drops/drop-media.mapper';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
-import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
+import {
+  chainIdOutputs,
+  toChainIdsForOutput
+} from '@/chain-ids/chain-id-output';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import {
   EntryChainIdLookup,
@@ -160,7 +163,7 @@ export class DropsMappers {
       DeviceSigningDb,
       'findAuthorSignedDropIds'
     > = deviceSigningDb,
-    private readonly entryChainIds: EntryChainIdLookup = chainIdResolver
+    private readonly entryChainIds: EntryChainIdLookup = chainIdOutputs
   ) {}
 
   public createDropApiToUseCaseModel({
