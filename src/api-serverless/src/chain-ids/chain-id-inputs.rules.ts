@@ -174,6 +174,12 @@ const COMPETITION_RULES: readonly ChainIdInputRule[] = [
   {
     path: '/v3/waves/{wave}/competitions/{competition}/entries/{entry}/**'
   },
+  // The entry edit of PR 2703, which only 1a-staging has so far: this rule
+  // belongs to that PR and goes to main with it.
+  {
+    path: '/v3/waves/{wave}/competitions/{competition}/entries/{entry}/content',
+    body: under('drop', DROP_CREATE_BODY)
+  },
   {
     path: '/v3/waves/{wave}/competitions/{competition}/credits/me',
     query: { entry_id: 'entry' }
