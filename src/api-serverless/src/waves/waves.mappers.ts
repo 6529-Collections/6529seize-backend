@@ -3,7 +3,7 @@ import {
   ActivityEventTargetType
 } from '../../../entities/IActivityEvent';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { mapWaveCurationGroups } from '@/api/waves/wave-curation-groups.mapper';
 import {
   ParticipationRequiredMedia,
@@ -814,7 +814,7 @@ export class WavesMappers {
       );
     const [curationDisplayNames, groupChainIds] = await Promise.all([
       moderationPresentationService.groupNames(curationEntities, ctx),
-      chainIdResolver.toChainIds(
+      toChainIdsForOutput(
         'group',
         curationEntities.map((it) => it.id),
         ctx

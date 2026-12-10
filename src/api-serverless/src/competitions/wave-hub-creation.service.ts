@@ -6,7 +6,7 @@ import { ApiWaveType } from '@/api/generated/models/ApiWaveType';
 import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
 import { waveApiService } from '@/api/waves/wave.api.service';
 import { competitionCommandRepository } from '@/competitions/competition-command.repository';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   competitionService,
   WaveHub
@@ -121,11 +121,15 @@ export class WaveHubCreationService {
     );
   }
 
+  /**
+   * The hub is committed by now, so a failed chain id lookup gives
+   * `chain_id: null` rather than an error a retry would hit again.
+   */
   private async withChainId(
     hub: WaveHub,
     ctx: RequestContext
   ): Promise<ApiWaveV3> {
-    const chainIds = await chainIdResolver.toChainIds('wave', [hub.id], ctx);
+    const chainIds = await toChainIdsForOutput('wave', [hub.id], ctx);
     return { ...hub, chain_id: chainIds.get(hub.id) ?? null };
   }
 }

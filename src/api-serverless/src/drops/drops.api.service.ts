@@ -8,7 +8,7 @@ import {
 } from '@/drops/drops.db';
 import { ConnectionWrapper } from '@/sql-executor';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   BadRequestException,
   ForbiddenException,
@@ -757,7 +757,7 @@ export class DropsApiService {
       );
     const [staysOnSite, waveChainIds] = await Promise.all([
       wavesScopeService.staysForDisplay([visibleWave.id], ctx),
-      chainIdResolver.toChainIds('wave', [visibleWave.id], ctx)
+      toChainIdsForOutput('wave', [visibleWave.id], ctx)
     ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
@@ -1091,7 +1091,7 @@ export class DropsApiService {
     const votingPeriodEnd = visibleWaveEntity.voting_period_end;
     const [staysOnSite, waveChainIds] = await Promise.all([
       wavesScopeService.staysForDisplay([visibleWaveEntity.id], ctx),
-      chainIdResolver.toChainIds('wave', [visibleWaveEntity.id], ctx)
+      toChainIdsForOutput('wave', [visibleWaveEntity.id], ctx)
     ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {

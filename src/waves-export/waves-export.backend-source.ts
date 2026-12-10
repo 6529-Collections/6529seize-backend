@@ -48,7 +48,7 @@ import { dropsDb } from '@/drops/drops.db';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { DropType } from '@/entities/IDrop';
 import { RateMatter } from '@/entities/IRating';
-import { RequestContext } from '@/request.context';
+import { ChainIdOutputContext } from '@/chain-ids/chain-id-output';
 import { sqlExecutor } from '@/sql-executor';
 import { isMissingTableError } from '@/waves-chain-index/waves-chain-mapping';
 import {
@@ -203,8 +203,12 @@ const RULE_BEFORE_SWITCH_ON: ChainStateSql = { switchedOn: false };
  * configuration, decisions or drops.
  */
 export class BackendWavesExportSource implements WavesExportSource {
-  private readonly ctx: RequestContext = {
-    authenticationContext: AuthenticationContext.notAuthenticated()
+  // Strict chain id outputs: a wave configuration's chain_id goes into the
+  // file the chain imports, so a failed lookup fails the export instead of
+  // writing null.
+  private readonly ctx: ChainIdOutputContext = {
+    authenticationContext: AuthenticationContext.notAuthenticated(),
+    strictChainIdOutputs: true
   };
   private useVoteHistory?: Promise<boolean>;
 
