@@ -48912,8 +48912,8 @@ components:
           type: string
           nullable: true
           description: >-
-            The URL of a smaller version of the animation, or null when there
-            is none
+            The URL of a smaller version of the animation, or null when there is
+            none
     ApiNftOwner:
       type: object
       required:
