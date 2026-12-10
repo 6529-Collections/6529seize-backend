@@ -7,10 +7,12 @@ custom:
   # Instances kept initialised per stage, so an upload does not wait for a
   # cold start (about 22 USD a month each at 2048 MB). Serverless then
   # publishes the function behind a `provisioned` alias and points the queue's
-  # event source at that alias. 0 turns it off for that stage.
+  # event source at that alias. 0 turns it off for that stage. Production
+  # stays 0 until its deploy role may manage the alias (see
+  # docs/drop-media-sanitizer-performance.md).
   provisionedConcurrency:
     staging: 1
-    prod: 1
+    prod: 0
 
 package:
   artifact: dist/index.zip

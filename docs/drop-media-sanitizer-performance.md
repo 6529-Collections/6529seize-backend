@@ -9,7 +9,9 @@ upload time users see.
 ## Warm instance
 
 `src/dropMediaSanitizer/serverless.yaml` keeps `custom.provisionedConcurrency`
-instances initialised per stage (1 in staging and production). Serverless
+instances initialised per stage: 1 in staging, and 0 in production until the
+production deploy role may manage the alias (see "Deploy permissions" below).
+Serverless
 then publishes the function as a version, creates the alias `provisioned` with
 that provisioned concurrency, and points the SQS event source mapping at the
 alias instead of the unqualified function. The mapping keeps its CloudFormation
@@ -33,8 +35,9 @@ stage to `0` removes the alias and points the mapping back at the function.
 - Deploy permissions: the deploy role needs alias and provisioned-concurrency
   actions on this function, and mapping updates targeting the
   `dropMediaSanitizer:provisioned` alias. The staging role has them. The
-  production role (`ops/iam/backend-production/`) must be granted them before
-  a production deploy with a non-zero value.
+  production role (`ops/iam/backend-production/`) does not yet: it must be
+  granted them by an administrator before production is set to a non-zero
+  value, or the stack update fails and rolls back.
 - Verification: the deploy workflow compares the unqualified function's code
   digest with the artifact. The alias runs the version CloudFormation
   published from that code in the same stack update; to check it directly,
