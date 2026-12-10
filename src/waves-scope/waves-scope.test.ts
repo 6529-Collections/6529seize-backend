@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   COMPETITIONS_TABLE,
   USER_GROUPS_TABLE,
@@ -9,6 +10,7 @@ import {
   chainWaveIdSql,
   groupStays,
   groupStaysSql,
+  HELD_BEFORE_READY_COLUMN,
   isChainWaveId,
   MAX_WAVE_DEPTH,
   MOVED_ON_CHAIN_COLUMN,
@@ -432,6 +434,155 @@ describe('after the switch-on', () => {
   });
 });
 
+describe('a wave the chain holds, while the rule decides', () => {
+  const lookup = groups({ late: LATE, public: PUBLIC });
+  // The chain mirror made an imported wave members-only, with a group made
+  // on the chain (its created_at is chain time, after the freeze).
+  const policied = wave({
+    id: 'policied',
+    visibility_group_id: 'late',
+    admin_group_id: 'late'
+  });
+  // The chain mirror closed an imported wave: chat off, no admin group.
+  const closed = wave({ id: 'closed', chat_enabled: false });
+
+  it('moves an imported wave the chain made members-only, before the switch-on', () => {
+    expect(staysOnSite(policied, lookup, NO_RECORDS).reasons).toEqual([
+      StayReason.MEMBERS_ONLY,
+      StayReason.GROUP_CREATED_AFTER_FREEZE
+    ]);
+    const scope = staysOnSite(
+      { ...policied, chain_held: true },
+      lookup,
+      NO_RECORDS
+    );
+    expect(scope.stays).toBe(false);
+    expect(scope).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: false,
+      movedOnChain: false
+    });
+  });
+
+  it('moves an imported wave the chain closed, before the switch-on', () => {
+    expect(staysOnSite(closed, lookup, NO_RECORDS).reasons).toEqual([
+      StayReason.CHAT_DISABLED_NO_ADMIN_GROUP
+    ]);
+    const scope = staysOnSite(
+      { ...closed, chain_held: true },
+      lookup,
+      NO_RECORDS
+    );
+    expect(scope.stays).toBe(false);
+    expect(scope.reasons).toEqual([]);
+  });
+
+  it('after the switch-on, keeps such a wave frozen until the index is ready', () => {
+    const scope = staysOnSite(
+      { ...policied, chain_held: true },
+      lookup,
+      after(null)
+    );
+    expect(scope.stays).toBe(false);
+    expect(scope).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: true,
+      movedOnChain: false
+    });
+  });
+
+  it('reads chain_held no more once the index is ready', () => {
+    const held = { ...policied, chain_held: true };
+    expect(staysOnSite(held, lookup, after(true)).movedOnChain).toBe(true);
+    expect(staysOnSite(held, lookup, after(false)).reasons).toEqual([
+      StayReason.MEMBERS_ONLY,
+      StayReason.GROUP_CREATED_AFTER_FREEZE,
+      StayReason.NOT_ON_CHAIN
+    ]);
+  });
+
+  it('keeps a direct message and the records wave', () => {
+    expect(
+      staysOnSite(
+        wave({
+          is_direct_message: true,
+          visibility_group_id: 'late',
+          chain_held: true
+        }),
+        lookup,
+        NO_RECORDS
+      ).reasons
+    ).toEqual([StayReason.DIRECT_MESSAGE]);
+    expect(
+      staysOnSite(
+        wave({ id: 'records', chat_enabled: false, chain_held: true }),
+        lookup,
+        { recordsWaveId: 'records', freezeAtMs: FREEZE }
+      ).reasons
+    ).toEqual([StayReason.RECORDS_WAVE]);
+  });
+
+  it('moves an untouched subwave of such a wave, and keeps one with a reason of its own', () => {
+    const parent = { ...policied, chain_held: true };
+    const child = wave({
+      id: 'child',
+      parent_wave_id: parent.id,
+      parent
+    });
+    expect(
+      staysOnSite({ ...child, parent: policied }, lookup, NO_RECORDS).reasons
+    ).toEqual([StayReason.PARENT_STAYS]);
+    expect(staysOnSite(child, lookup, NO_RECORDS).stays).toBe(false);
+    const grandchild = wave({
+      id: 'grandchild',
+      parent_wave_id: child.id,
+      parent: child
+    });
+    expect(staysOnSite(grandchild, lookup, NO_RECORDS).stays).toBe(false);
+    expect(
+      staysOnSite(
+        { ...child, visibility_group_id: 'members' },
+        lookup,
+        NO_RECORDS
+      ).reasons
+    ).toEqual([StayReason.MEMBERS_ONLY]);
+  });
+
+  it('counts such a wave above only by direct_message or records_wave, and not its missing parent', () => {
+    const orphan = wave({
+      id: 'orphan',
+      parent_wave_id: 'gone',
+      parent: null,
+      chain_held: true
+    });
+    const below = (parent: ScopeWave) =>
+      wave({ id: 'below', parent_wave_id: parent.id, parent });
+    expect(staysOnSite(below(orphan), lookup, NO_RECORDS).stays).toBe(false);
+    expect(
+      staysOnSite(below({ ...orphan, chain_held: false }), lookup, NO_RECORDS)
+        .reasons
+    ).toEqual([StayReason.PARENT_STAYS]);
+    expect(
+      staysOnSite(
+        below(wave({ id: 'dm', is_direct_message: true, chain_held: true })),
+        lookup,
+        NO_RECORDS
+      ).reasons
+    ).toEqual([StayReason.PARENT_STAYS]);
+    // Its own missing parent gives such a wave no parent_stays either.
+    expect(staysOnSite(orphan, lookup, NO_RECORDS).stays).toBe(false);
+  });
+
+  it('keeps a wave made on the chain as before: made after the freeze', () => {
+    expect(
+      staysOnSite(wave({ id: CHAIN_ID, created_at: AFTER }), lookup, NO_RECORDS)
+        .reasons
+    ).toEqual([StayReason.CREATED_AFTER_FREEZE]);
+  });
+});
+
 describe('walkedGroupIds', () => {
   it('lists each used group once, without the visibility group, nulls or empty ids', () => {
     expect(
@@ -580,13 +731,103 @@ describe('the SQL form', () => {
     );
   });
 
+  it('keeps a wave the chain holds only by direct_message or records_wave while the rule decides', () => {
+    const early = (id: string) => `early(${id})`;
+    const rule = wavesScopeSql('w');
+    const sql = wavesScopeSql('w', {
+      switchedOn: false,
+      heldBeforeReadySql: early
+    });
+    const own = rule.reasons;
+    expect(sql.stays).toContain(
+      `(${own.direct_message} or ${own.records_wave} or (not early(w.id) and (${own.members_only} or ${own.hidden_or_private_group} or `
+    );
+    expect(sql.reasons[StayReason.PARENT_STAYS]).toContain(
+      ':recordsWaveId) or (not early(w_aw.id) and ((coalesce(w_aw.visibility_group_id'
+    );
+    expect(sql.select).toContain(
+      `, early(w.id) as ${HELD_BEFORE_READY_COLUMN}, (0 = 1) as ${MOVED_ON_CHAIN_COLUMN} from waves w`
+    );
+    // The reason columns are the rule's, and nothing moves.
+    for (const reason of STAY_REASONS) {
+      if (reason === StayReason.NOT_ON_CHAIN) continue;
+      if (reason === StayReason.PARENT_STAYS) continue;
+      expect(sql.reasons[reason]).toBe(rule.reasons[reason]);
+    }
+    expect(sql.moved).toBe(rule.moved);
+    // After the switch-on, until the index is ready: the same, beside the
+    // move of a wave made on the chain.
+    const notReady = wavesScopeSql('w', {
+      switchedOn: true,
+      heldSql: null,
+      heldBeforeReadySql: early
+    });
+    expect(notReady.moved).toBe(
+      wavesScopeSql('w', { switchedOn: true, heldSql: null }).moved
+    );
+    expect(notReady.stays).toBe(`(not ${notReady.moved} and ${sql.stays})`);
+    expect(
+      movingWaveUsesGroupsSql('w', 'ids', {
+        switchedOn: false,
+        heldBeforeReadySql: early
+      })
+    ).toBe(`(${waveUsesGroupsSql('w', 'ids')} and not ${sql.stays})`);
+  });
+
+  it('reads no heldBeforeReadySql once the index is ready', () => {
+    const held = (id: string) => `held(${id})`;
+    const early = (id: string) => `early(${id})`;
+    const ready = { switchedOn: true as const, heldSql: held };
+    expect(wavesScopeSql('w', { ...ready, heldBeforeReadySql: early })).toEqual(
+      wavesScopeSql('w', ready)
+    );
+    expect(
+      movingWaveUsesGroupsSql('w', 'ids', {
+        ...ready,
+        heldBeforeReadySql: early
+      })
+    ).toBe(movingWaveUsesGroupsSql('w', 'ids', ready));
+  });
+
+  it('without heldBeforeReadySql, gives the statements byte for byte as before (the export reads them)', () => {
+    const sha256 = (sql: string) =>
+      createHash('sha256').update(sql).digest('hex');
+    const held = (id: string) => `held(${id})`;
+    expect(sha256(wavesScopeSql('sw', { switchedOn: false }).select)).toBe(
+      '3d4824770ae5ea9ebd1f3b7bebb34c3da30d3da87b70706df5e6fb5ddbe2eb7c'
+    );
+    expect(sha256(wavesScopeSql('w').select)).toBe(
+      'af84829a0d982a2a9267ea83a0f88f04df04d969ee906ae39cdcf0c457cbed06'
+    );
+    expect(sha256(wavesScopeSql('w').stays)).toBe(
+      'f361b30d6e352714024d1500a41f040ba313447aec77cfeb40bb7aed64e7f114'
+    );
+    expect(sha256(movingWaveUsesGroupsSql('w', 'groupIds'))).toBe(
+      '7f26c2868756bb3af0c838a67ba928c3996680c8c7cb6e31d4b34a352594a7a4'
+    );
+    expect(
+      sha256(wavesScopeSql('w', { switchedOn: true, heldSql: null }).stays)
+    ).toBe('7e57c844c2ade4465a5c5bcb33fc8267ab8a66b012cd9fc825be1c7f402f9bf0');
+    expect(
+      sha256(wavesScopeSql('w', { switchedOn: true, heldSql: held }).select)
+    ).toBe('ff1242e21d115a857686571e2c395f381a0d1787c8642717095938919d6a7814');
+    expect(
+      wavesScopeSql('w', { switchedOn: false, heldBeforeReadySql: null })
+    ).toEqual(wavesScopeSql('w'));
+  });
+
   it('keeps every statement under the 16,000 bytes past which RDS Proxy pins a session', () => {
     const held = (id: string) =>
       `(exists (select 1 from chain_waves cwm_legacy where cwm_legacy.legacy_id = ${id}) or exists (select 1 from chain_waves cwm_chain where cwm_chain.wave_id = ${id}))`;
+    // As long as 6529.io's own tables make it (all three terms).
+    const early = (id: string) =>
+      `(not ${chainWaveIdSql(id)} and (exists (select 1 from chain_waves cwh_l where cwh_l.origin = 'legacy' and cwh_l.legacy_id = ${id}) or exists (select 1 from waves_chain_mirror_waves cwh_m where cwh_m.wave_id = ${id}) or exists (select 1 from competitions cwh_d where cwh_d.wave_id = ${id} and cwh_d.chain_id is not null)))`;
     for (const chain of [
       undefined,
       { switchedOn: true as const, heldSql: held },
-      { switchedOn: true as const, heldSql: null }
+      { switchedOn: true as const, heldSql: null },
+      { switchedOn: false as const, heldBeforeReadySql: early },
+      { switchedOn: true as const, heldSql: null, heldBeforeReadySql: early }
     ]) {
       const sql = wavesScopeSql('w', chain);
       expect(
@@ -666,5 +907,63 @@ describe('scopeFromRow', () => {
       scopeFromRow(row({ members_only: 1, moved_on_chain: 0 }), notReady)
         .reasons
     ).toEqual([StayReason.MEMBERS_ONLY]);
+  });
+
+  it('while the rule decides, keeps only direct_message and records_wave of a wave the chain holds', () => {
+    const early = (id: string) => id;
+    const held = row({
+      members_only: 1,
+      chat_disabled_no_admin_group: '1',
+      parent_stays: 1,
+      [HELD_BEFORE_READY_COLUMN]: 1,
+      moved_on_chain: 0
+    });
+    const before = {
+      chain: { switchedOn: false as const, heldBeforeReadySql: early },
+      recordsWaveConfigured: true
+    };
+    expect(scopeFromRow(held, before).stays).toBe(false);
+    expect(scopeFromRow(held, before)).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: true,
+      movedOnChain: false
+    });
+    expect(
+      scopeFromRow(row({ ...held, direct_message: 1 }), before).reasons
+    ).toEqual([StayReason.DIRECT_MESSAGE]);
+    expect(
+      scopeFromRow(row({ ...held, records_wave: '1' }), before).reasons
+    ).toEqual([StayReason.RECORDS_WAVE]);
+    const notReady = {
+      chain: { ...NOT_READY, heldBeforeReadySql: early },
+      recordsWaveConfigured: true
+    };
+    expect(scopeFromRow(held, notReady)).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: true,
+      movedOnChain: false
+    });
+    // Without heldBeforeReadySql, or once the index is ready, the column
+    // is not read.
+    expect(
+      scopeFromRow(held, { chain: BEFORE, recordsWaveConfigured: true }).reasons
+    ).toEqual([
+      StayReason.MEMBERS_ONLY,
+      StayReason.CHAT_DISABLED_NO_ADMIN_GROUP,
+      StayReason.PARENT_STAYS
+    ]);
+    expect(
+      scopeFromRow(held, {
+        chain: { ...READY, heldBeforeReadySql: early },
+        recordsWaveConfigured: true
+      }).reasons
+    ).toEqual([
+      StayReason.MEMBERS_ONLY,
+      StayReason.CHAT_DISABLED_NO_ADMIN_GROUP,
+      StayReason.PARENT_STAYS,
+      StayReason.NOT_ON_CHAIN
+    ]);
   });
 });
