@@ -3716,6 +3716,31 @@ manifest. Backups and the rest of the procedure:
 `dbDumpsDaily` dumps a reviewed allowlist of public chain tables
 (`src/dbDumpsDaily/db-dumps-daily-tables.ts`).
 
+From 11 December 2026 up to 14 December, the day xTDH ends, the daily dump
+also writes every xTDH grant to
+`db-dumps/<NODE_ENV>/xtdh-grants-<YYYY-MM-DD>.csv`
+(`src/dbDumpsDaily/xtdh-grants-file.ts`), after the table dumps. The grant
+columns are read live. The xTDH columns come from the xTDH stats in force,
+normally the nightly run's, and `xtdh_stats_activated_at` says when those
+stats were activated. When they weren't activated on the current UTC day,
+the run throws and writes no file. A stats rebuild that starts before
+midnight and is activated after it passes that check with the earlier
+day's xTDH; that window is accepted for these four days. Nothing checks
+that the stats are in force by 01:00 UTC. Each file's
+`xtdh_stats_activated_at` column shows when they were activated, so that's
+where to read it. Times are ISO UTC, apart from a time beyond Date's range,
+which is written as its raw milliseconds, and an activation time that can't
+be read, which is written as it is. When a grantor's profile is gone, the
+file leaves `grantor_handle` and `grantor_primary_wallet` empty, where the
+API shows the archived profile's last handle and wallet.
+
+The schedule invokes the Lambda asynchronously, so a throw gets two more
+tries a few minutes apart, and each try reruns the table dumps. After the
+third failure there is no file that day. A run by hand would be a
+production action, so the next file comes from the next day's run. If the
+deploy lands after 01:00 UTC on 11 December, the first file is 12
+December's.
+
 ### Private artwork documentation archive
 
 The dedicated processor also exposes closed IAM-only invocation actions for release
