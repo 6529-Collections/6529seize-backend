@@ -62,7 +62,10 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   'schema ApiOwnerBalance.required': ['xtdh', 'xtdh_rank'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
-  ]
+  ],
+  // NFT media rows: NextGen rows have never carried an id, and only The Memes,
+  // gradients and Meme Lab rows carry animation_compact.
+  'schema ApiNftMedia.required': ['id', 'animation_compact']
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -226,7 +229,16 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiProfileMin.properties.tdh_rate.format', 'double'],
   ['schema ApiProfileMin.properties.xtdh_rate.format', 'double'],
   // NFT rows carry has_distribution as 1 or 0 from a SQL CASE, never a boolean.
-  ['schema ApiNft.properties.has_distribution.type', 'integer']
+  ['schema ApiNft.properties.has_distribution.type', 'integer'],
+  // NFT media ids are integers for The Memes, gradients and Meme Lab and
+  // strings for ReMemes, so the field stays untyped, as in ApiNftHistoryChange.
+  [
+    'schema ApiNftMedia.properties.id',
+    {
+      description:
+        'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
+  ]
 ]);
 
 // The handler has always read these query parameters under other names.
