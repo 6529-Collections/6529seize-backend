@@ -235,6 +235,17 @@ the backfill if it reaches its time limit. The job updates only null positions
 and takes the same per-profile lock as the API. Release the frontend after the
 backfill succeeds. Retain the position column and values during a rollback.
 
+### Group chain legacy UUIDs
+
+`community_groups.chain_legacy_uuid` links a 6529.io group to its copy on the
+6529 chain (`chain_groups.legacy_id`). Deploy `dbMigrationsLoop` before `api`:
+the `full` run adds the column and fills it, and the API writes it on every new
+group. Once `api` is out, run `dbMigrationsLoop` with
+`db_schema_scope=group-chain-legacy-uuid-backfill` to fill the groups an older
+API created meanwhile. The run prints `completed`, `filled`, `remaining` and
+`shared_uuid_groups`, and fails until `remaining` is 0. Rerun it if it reaches
+its time limit. The daily scheduled run fills any stragglers too.
+
 ### Operational failures
 
 #### Transaction ingestion without traces
