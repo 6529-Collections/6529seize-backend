@@ -42360,8 +42360,8 @@ components:
     ApiGroup:
       type: object
       required:
-        - chain_id
         - is_hidden
+        - chain_id
       properties:
         id:
           type: string
@@ -42468,7 +42468,6 @@ components:
       description: The full response from looking up one saved group by ID.
       required:
         - id
-        - chain_id
         - name
         - group
         - created_at
@@ -42476,6 +42475,7 @@ components:
         - visible
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -42521,7 +42521,6 @@ components:
       type: object
       required:
         - id
-        - chain_id
         - name
         - group
         - created_at
@@ -42529,6 +42528,7 @@ components:
         - visible
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -54420,7 +54420,6 @@ components:
       type: object
       required:
         - id
-        - chain_id
         - serial_no
         - author
         - name
@@ -54440,6 +54439,7 @@ components:
         - pinned
         - identity_wave
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -55138,7 +55138,6 @@ components:
     ApiWaveMin:
       required:
         - id
-        - chain_id
         - name
         - picture
         - description_drop_id
@@ -55163,6 +55162,7 @@ components:
         - pinned
         - identity_wave
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -55352,7 +55352,6 @@ components:
       type: object
       required:
         - id
-        - chain_id
         - name
         - creator
         - last_drop_time
@@ -55365,6 +55364,7 @@ components:
         - total_drops_count
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         id:
           type: string
@@ -56142,12 +56142,12 @@ components:
       additionalProperties: false
       required:
         - id
-        - chain_id
         - name
         - picture
         - created_at
         - capabilities
         - permissions
+        - chain_id
       properties:
         configuration:
           description: Shared wave settings independent of the original competition.
