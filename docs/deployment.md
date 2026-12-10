@@ -246,6 +246,14 @@ API created meanwhile. The run prints `completed`, `filled`, `remaining` and
 `shared_uuid_groups`, and fails until `remaining` is 0. Rerun it if it reaches
 its time limit. The daily scheduled run fills any stragglers too.
 
+The API's chain ids (`chainIdResolver`) read the chain index's tables only
+while `waves_chain_index_state` (`name = 'waves'`) has `last_full_at` set and
+its `network` matches `WAVES_SETTLEMENT_NETWORK_ID`. Before a release, and
+after a chain relaunch, check that row: until it is ready, imported waves,
+drops, groups and competitions have no chain id in responses, and a request
+that names an imported competition by its chain id finds none. Objects made on
+the chain still resolve.
+
 ### Operational failures
 
 #### Transaction ingestion without traces

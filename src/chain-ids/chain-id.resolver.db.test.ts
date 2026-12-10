@@ -107,6 +107,7 @@ function mirrorState(
     id: 'identity',
     placeholders_at: 1,
     chain_id: NETWORK,
+    updated_at: 1,
     ...overrides
   };
 }
@@ -357,6 +358,9 @@ describeWithSeed(
       ] as const) {
         expect(await resolver.toSiteIds(kind, [], ctx)).toEqual(new Map());
         expect(await resolver.toChainIds(kind, [], ctx)).toEqual(new Map());
+        expect(await resolver.toChainIds(kind, ['  '], ctx)).toEqual(
+          new Map()
+        );
       }
     });
 
@@ -457,18 +461,19 @@ describeWithSeed(
     });
 
     describe('competitions', () => {
-      it('maps every decision id: imported to its own id, else the native UUIDv5', async () => {
+      it('maps every decision id: its own row, imported to its own id, else the native UUIDv5', async () => {
         const unknown = cid('96');
         expect(
           await resolver.toSiteIds(
             'competition',
-            [upper(D_IMPORTED), D_NATIVE, unknown],
+            [upper(D_IMPORTED), D_NATIVE, D_OWN, unknown],
             ctx
           )
         ).toEqual(
           new Map([
             [D_IMPORTED, COMP_IMPORTED],
             [D_NATIVE, COMP_NATIVE],
+            [D_OWN, COMP_WITH_OWN_CHAIN_ID],
             [unknown, nativeCompetitionId(unknown)]
           ])
         );
@@ -535,6 +540,17 @@ describeWithSeed(
         );
       });
 
+      it('maps no group of a batch whose ids derive one UUID', async () => {
+        const sameUuid = `other-${groupShortIdOf(U_UNFILLED)}`;
+        expect(
+          await resolver.toChainIds(
+            'group',
+            [G_UNFILLED_SITE, sameUuid, G_ONE_SITE],
+            ctx
+          )
+        ).toEqual(new Map([[G_ONE_SITE, G_ONE]]));
+      });
+
       it('ignores direct message groups', async () => {
         await sqlExecutor.execute(
           `update ${USER_GROUPS_TABLE} set is_direct_message = true where id = :id`,
@@ -591,6 +607,8 @@ describeWithSeed(
             [P_MERGED_TWICE, survivorKey.profile_id]
           ])
         );
+        // Each principal on the way is asked once.
+        expect(getIdentityByPrincipal).toHaveBeenCalledTimes(3);
       });
 
       it('leaves out a closed principal', async () => {
@@ -629,9 +647,9 @@ describeWithSeed(
       expect(await other.toChainIds('group', [G_ONE_SITE], ctx)).toEqual(
         new Map()
       );
-      expect(await other.toSiteIds('competition', [D_IMPORTED], ctx)).toEqual(
-        new Map([[D_IMPORTED, nativeCompetitionId(D_IMPORTED)]])
-      );
+      expect(
+        await other.toSiteIds('competition', [D_IMPORTED, D_NATIVE], ctx)
+      ).toEqual(new Map([[D_NATIVE, COMP_NATIVE]]));
       expect(
         await other.competitionEntryIds(COMP_IMPORTED, [E_IMPORTED], ctx)
       ).toEqual(new Map());
@@ -696,6 +714,21 @@ describeWithSeed(
       ).toEqual(new Map([[COMP_NATIVE, D_NATIVE]]));
       expect(await resolver.toSiteIds('identity', [P_LIVE], ctx)).toEqual(
         new Map()
+      );
+    });
+
+    it('knows only the competitions whose row carries the chain id, guessing none', async () => {
+      expect(
+        await resolver.toSiteIds(
+          'competition',
+          [D_IMPORTED, D_NATIVE, D_OWN, cid('93')],
+          ctx
+        )
+      ).toEqual(
+        new Map([
+          [D_NATIVE, COMP_NATIVE],
+          [D_OWN, COMP_WITH_OWN_CHAIN_ID]
+        ])
       );
     });
   }
