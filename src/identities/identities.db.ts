@@ -123,12 +123,17 @@ function groupDropIdsByProfile(
 export class IdentitiesDb extends LazyDbAccessCompatibleService {
   constructor(
     supplyDb: () => SqlExecutor,
-    private readonly chainIds: Pick<
-      ChainIdResolver,
-      'toSiteIds'
-    > = chainIdResolver
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
   ) {
     super(supplyDb);
+  }
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
   }
 
   async getEverythingRelatedToIdentitiesByAddresses(
@@ -1078,7 +1083,7 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       }
       if (chainIdOf(key)) {
         const profileId = (
-          await this.chainIds.toSiteIds('identity', [key], ctx)
+          await this.chainIdLookup.toSiteIds('identity', [key], ctx)
         ).get(key);
         return profileId
           ? await this.db

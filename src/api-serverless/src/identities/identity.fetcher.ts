@@ -59,11 +59,16 @@ export class IdentityFetcher {
     private readonly cicDb: CicDb,
     private readonly ratingsDb: RatingsDb,
     private readonly supplyRpc: () => Pick<EthereumRpcClient, 'resolveName'>,
-    private readonly chainIds: Pick<
-      ChainIdResolver,
-      'toSiteIds'
-    > = chainIdResolver
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
   ) {}
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
+  }
 
   private resolveApiProfileClassification(
     classification: string | null
@@ -129,7 +134,7 @@ export class IdentityFetcher {
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
     const profileId = (
-      await this.chainIds.toSiteIds('identity', [chainId], ctx)
+      await this.chainIdLookup.toSiteIds('identity', [chainId], ctx)
     ).get(chainId);
     return profileId
       ? this.getIdentityAndConsolidationsByProfileId(profileId, ctx)

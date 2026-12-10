@@ -290,6 +290,30 @@ async function translationsOf(
   return translations;
 }
 
+/**
+ * What a read can still use when the lookup fails: a decision made on the
+ * chain is stored under the UUIDv5 of its chain id, which needs no lookup.
+ * Every other chain id stays as sent.
+ */
+function translationsWithoutLookup(
+  found: Map<ChainIdInputKind, Set<string>>
+): Translations {
+  const translations: Translations = new Map();
+  const competitionIds = found.get('competition');
+  if (competitionIds?.size) {
+    translations.set(
+      'competition',
+      new Map(
+        Array.from(competitionIds, (id): [string, string] => [
+          id,
+          nativeCompetitionId(id)
+        ])
+      )
+    );
+  }
+  return translations;
+}
+
 function competitionSegmentOf(
   rawPath: readonly string[],
   slots: RequestSlots
@@ -317,7 +341,8 @@ function competitionSegmentOf(
  *
  * When the lookup fails, a write fails with the error, so a chain id can't
  * slip past the freeze checks. A read goes on with the ids as sent, which
- * still finds an object made on the chain.
+ * still finds an object made on the chain, except that a competition's
+ * chain id becomes the UUIDv5 a decision made on the chain is stored under.
  *
  * Mount it on the API router before the freeze middleware.
  */
@@ -351,15 +376,14 @@ export function chainIdInputs(
         { timer }
       );
     } catch (error) {
-      if (READ_METHODS.has(req.method)) {
-        logger.warn(
-          `[LOOKUP FAILED] [READING WITH THE IDS AS SENT] ${String(error)}`
-        );
-        next();
-      } else {
+      if (!READ_METHODS.has(req.method)) {
         next(error);
+        return;
       }
-      return;
+      logger.warn(
+        `[LOOKUP FAILED] [READING WITHOUT THE LOOKUP] ${String(error)}`
+      );
+      translations = translationsWithoutLookup(found);
     } finally {
       timer?.stop('chainIdInputs');
     }

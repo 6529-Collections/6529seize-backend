@@ -1,4 +1,5 @@
 import fc from 'fast-check';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { IdentitiesDb } from '@/identities/identities.db';
 import { SqlExecutor } from '@/sql-executor';
 
@@ -84,6 +85,24 @@ describe('getProfileIdByIdentityKeyFast with an identity chain id', () => {
     await expect(
       repo.getProfileIdByIdentityKeyFast({ identityKey: CHAIN_ID }, {})
     ).resolves.toBeNull();
+  });
+
+  it('asks the shared resolver when it is given none, when the lookup runs', async () => {
+    const oneOrNull = jest.fn(async () => ({ profile_id: PROFILE_ID }));
+    const repo = new IdentitiesDb(
+      () => ({ oneOrNull }) as unknown as SqlExecutor
+    );
+    const toSiteIds = jest
+      .spyOn(chainIdResolver, 'toSiteIds')
+      .mockResolvedValue(new Map([[CHAIN_ID, PROFILE_ID]]));
+    try {
+      await expect(
+        repo.getProfileIdByIdentityKeyFast({ identityKey: CHAIN_ID }, {})
+      ).resolves.toBe(PROFILE_ID);
+      expect(toSiteIds).toHaveBeenCalledWith('identity', [CHAIN_ID], {});
+    } finally {
+      toSiteIds.mockRestore();
+    }
   });
 
   it('does not ask the resolver about a wallet', async () => {

@@ -329,6 +329,26 @@ describe('chainIdInputs', () => {
       expect(req.query).toEqual({ drop_id: ENTRY });
     }
   );
+
+  it.each(['GET', 'HEAD', 'OPTIONS'])(
+    "still maps a decision's chain id for a %s when the lookup fails",
+    async (method) => {
+      const next = jest.fn();
+      const req = {
+        url: `/v3/waves/${WAVE}/competitions/${DECISION}/entries?limit=5`,
+        method,
+        query: { limit: '5' }
+      };
+      await chainIdInputs({
+        toSiteIds: jest.fn().mockRejectedValue(new Error('down')),
+        competitionEntryIds: jest.fn()
+      })(req as any, {} as any, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(req.url).toBe(
+        `/v3/waves/${WAVE}/competitions/${nativeCompetitionId(DECISION)}/entries?limit=5`
+      );
+    }
+  );
 });
 
 describe('chainIdInputs in an Express app', () => {
