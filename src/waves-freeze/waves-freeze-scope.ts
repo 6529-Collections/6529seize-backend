@@ -32,9 +32,12 @@ import { wavesScopeService } from '@/waves-scope/waves-scope.service';
  * freeze's refusal, and the decision loop leaves its decisions to the
  * chain: one writer for each decision. A wave made on the chain, which the
  * mirror writes with its chain id as its id and a created_at after the
- * freeze, reads as moving the same way, so its wave edits, metadata, polls
- * and wave REP are refused here too. Its chat is not: chat is no waves
- * write (src/api-serverless/src/waves-freeze/waves-freeze.middleware.ts).
+ * freeze, reads as moving the same way, so its writes are refused here too:
+ * a new decision, entries and votes in its decisions (the freeze's refusal
+ * comes before a DISABLED decision's own), its description drop, changes
+ * to the groups it uses, wave edits, metadata, polls and wave REP. Its chat
+ * is not: chat is no waves write
+ * (src/api-serverless/src/waves-freeze/waves-freeze.middleware.ts).
  */
 
 /** The wave a decision belongs to (a migrated one also names its legacy wave). */
