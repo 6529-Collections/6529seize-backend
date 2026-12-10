@@ -405,6 +405,11 @@ it.each(['RUNNING', 'BLOCKED'] as const)(
     });
     await worker.tick();
     expect(research.state).toBe('PENDING');
+    expect(record.state).toBe(state);
+    expect(record.error).toBe(
+      state === 'BLOCKED' ? FINALIZED_INDEXING_LAG_WARNING : null
+    );
+    expect(research.research_recheck?.failures).toBe(1);
     expect(record.data.events).toEqual([]);
     expect(record.data.wallet_blocks).toHaveProperty('post-mint');
 
@@ -442,6 +447,7 @@ it('closes an already settled blocked launch on a targeted delivery exactly once
   ]);
   expect(chain.receipt).toHaveBeenCalledWith('manual-research');
   expect(chain.receipt).toHaveBeenCalledTimes(1);
+  expect(chain.completed).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledTimes(1);
   expect(signer.sign).not.toHaveBeenCalled();
   expect(chain.broadcast).not.toHaveBeenCalled();
