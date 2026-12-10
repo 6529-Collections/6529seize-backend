@@ -5,6 +5,7 @@ import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVote
 import { ApiAllWavesPage } from '@/api/generated/models/ApiAllWavesPage';
 import { ApiArchiveProfileCmsPackageRequest } from '@/api/generated/models/ApiArchiveProfileCmsPackageRequest';
 import { ApiArtistArtworkAlert } from '@/api/generated/models/ApiArtistArtworkAlert';
+import { ApiArtistNameItem } from '@/api/generated/models/ApiArtistNameItem';
 import { ApiArtworkDocumentationAssetLinkRequest } from '@/api/generated/models/ApiArtworkDocumentationAssetLinkRequest';
 import { ApiArtworkDocumentationAssetResponse } from '@/api/generated/models/ApiArtworkDocumentationAssetResponse';
 import { ApiArtworkDocumentationAvailableArtistRecord } from '@/api/generated/models/ApiArtworkDocumentationAvailableArtistRecord';
@@ -200,6 +201,7 @@ import { ApiGlobalRepCategoryRecipientsPage } from '@/api/generated/models/ApiGl
 import { ApiGlobalRepCategoryWaveContributorsPage } from '@/api/generated/models/ApiGlobalRepCategoryWaveContributorsPage';
 import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlobalRepCategoryWaveOverview';
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
+import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
@@ -226,10 +228,13 @@ import { ApiMemeCollaborationResponseRequest } from '@/api/generated/models/ApiM
 import { ApiMemeCollaborationState } from '@/api/generated/models/ApiMemeCollaborationState';
 import { ApiMemeLabPage } from '@/api/generated/models/ApiMemeLabPage';
 import { ApiMemesExtendedDataPage } from '@/api/generated/models/ApiMemesExtendedDataPage';
+import { ApiMemesLatest } from '@/api/generated/models/ApiMemesLatest';
+import { ApiMemesLitePage } from '@/api/generated/models/ApiMemesLitePage';
 import { ApiMemesMintStat } from '@/api/generated/models/ApiMemesMintStat';
 import { ApiMemesMintStatsPage } from '@/api/generated/models/ApiMemesMintStatsPage';
 import { ApiMemesMintStatsTotals } from '@/api/generated/models/ApiMemesMintStatsTotals';
 import { ApiMemesMintStatsYearly } from '@/api/generated/models/ApiMemesMintStatsYearly';
+import { ApiMemesSeason } from '@/api/generated/models/ApiMemesSeason';
 import { ApiMintMetricsPage } from '@/api/generated/models/ApiMintMetricsPage';
 import { ApiModerationAccess } from '@/api/generated/models/ApiModerationAccess';
 import { ApiModerationActionRequest } from '@/api/generated/models/ApiModerationActionRequest';
@@ -238,7 +243,10 @@ import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationChec
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
+import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
+import { ApiNftMedia } from '@/api/generated/models/ApiNftMedia';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
+import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
 import { ApiNftsPage } from '@/api/generated/models/ApiNftsPage';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
@@ -3147,6 +3155,20 @@ export type GetMemeLabsRequest = Request<
   Record<string, never>
 >;
 
+export type GetMemelabArtistsNamesPathParams = Record<string, never>;
+
+export type GetMemelabArtistsNamesQuery = Record<string, never>;
+
+export type GetMemelabArtistsNamesResponse = ApiArtistNameItem[];
+
+export type GetMemelabArtistsNamesRequest = Request<
+  GetMemelabArtistsNamesPathParams,
+  ApiResponse<GetMemelabArtistsNamesResponse>,
+  never,
+  GetMemelabArtistsNamesQuery,
+  Record<string, never>
+>;
+
 export type GetMemesExtendedDataPathParams = Record<string, never>;
 
 export interface GetMemesExtendedDataQuery {
@@ -3165,6 +3187,36 @@ export type GetMemesExtendedDataRequest = Request<
   ApiResponse<GetMemesExtendedDataResponse>,
   never,
   GetMemesExtendedDataQuery,
+  Record<string, never>
+>;
+
+export type GetMemesLatestPathParams = Record<string, never>;
+
+export type GetMemesLatestQuery = Record<string, never>;
+
+export type GetMemesLatestResponse = ApiMemesLatest;
+
+export type GetMemesLatestRequest = Request<
+  GetMemesLatestPathParams,
+  ApiResponse<GetMemesLatestResponse>,
+  never,
+  GetMemesLatestQuery,
+  Record<string, never>
+>;
+
+export type GetMemesLitePathParams = Record<string, never>;
+
+export interface GetMemesLiteQuery {
+  "sort_direction"?: string;
+}
+
+export type GetMemesLiteResponse = ApiMemesLitePage;
+
+export type GetMemesLiteRequest = Request<
+  GetMemesLitePathParams,
+  ApiResponse<GetMemesLiteResponse>,
+  never,
+  GetMemesLiteQuery,
   Record<string, never>
 >;
 
@@ -3227,6 +3279,54 @@ export type GetMemesMintStatsYearlyRequest = Request<
   ApiResponse<GetMemesMintStatsYearlyResponse>,
   never,
   GetMemesMintStatsYearlyQuery,
+  Record<string, never>
+>;
+
+export type GetMemeArtistsNamesPathParams = Record<string, never>;
+
+export type GetMemeArtistsNamesQuery = Record<string, never>;
+
+export type GetMemeArtistsNamesResponse = ApiArtistNameItem[];
+
+export type GetMemeArtistsNamesRequest = Request<
+  GetMemeArtistsNamesPathParams,
+  ApiResponse<GetMemeArtistsNamesResponse>,
+  never,
+  GetMemeArtistsNamesQuery,
+  Record<string, never>
+>;
+
+export type GetNewMemesSeasonsPathParams = Record<string, never>;
+
+export type GetNewMemesSeasonsQuery = Record<string, never>;
+
+export type GetNewMemesSeasonsResponse = ApiMemesSeason[];
+
+export type GetNewMemesSeasonsRequest = Request<
+  GetNewMemesSeasonsPathParams,
+  ApiResponse<GetNewMemesSeasonsResponse>,
+  never,
+  GetNewMemesSeasonsQuery,
+  Record<string, never>
+>;
+
+export interface GetNftHistoryPathParams {
+  "contract": string;
+  "nft_id": number;
+}
+
+export interface GetNftHistoryQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNftHistoryResponse = ApiNftHistoryPage;
+
+export type GetNftHistoryRequest = Request<
+  GetNftHistoryPathParams,
+  ApiResponse<GetNftHistoryResponse>,
+  never,
+  GetNftHistoryQuery,
   Record<string, never>
 >;
 
@@ -3293,6 +3393,23 @@ export type GetNftOwnersByConsolidationKeyRequest = Request<
   Record<string, never>
 >;
 
+export type SearchNftsPathParams = Record<string, never>;
+
+export interface SearchNftsQuery {
+  "search"?: string;
+  "page_size"?: number;
+}
+
+export type SearchNftsResponse = ApiNftSearchResult[];
+
+export type SearchNftsRequest = Request<
+  SearchNftsPathParams,
+  ApiResponse<SearchNftsResponse>,
+  never,
+  SearchNftsQuery,
+  Record<string, never>
+>;
+
 export type GetNftsPathParams = Record<string, never>;
 
 export interface GetNftsQuery {
@@ -3310,6 +3427,42 @@ export type GetNftsRequest = Request<
   ApiResponse<GetNftsResponse>,
   never,
   GetNftsQuery,
+  Record<string, never>
+>;
+
+export interface GetNftMediaByContractPathParams {
+  "contract": string;
+}
+
+export type GetNftMediaByContractQuery = Record<string, never>;
+
+export type GetNftMediaByContractResponse = ApiNftMedia[];
+
+export type GetNftMediaByContractRequest = Request<
+  GetNftMediaByContractPathParams,
+  ApiResponse<GetNftMediaByContractResponse>,
+  never,
+  GetNftMediaByContractQuery,
+  Record<string, never>
+>;
+
+export type GetGradientsPathParams = Record<string, never>;
+
+export interface GetGradientsQuery {
+  "id"?: string;
+  "page_size"?: number;
+  "page"?: number;
+  "sort"?: "id" | "tdh";
+  "sort_direction"?: string;
+}
+
+export type GetGradientsResponse = ApiGradientsPage;
+
+export type GetGradientsRequest = Request<
+  GetGradientsPathParams,
+  ApiResponse<GetGradientsResponse>,
+  never,
+  GetGradientsQuery,
   Record<string, never>
 >;
 
