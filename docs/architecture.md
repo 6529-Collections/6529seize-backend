@@ -1969,9 +1969,11 @@ history metadata. Token activity selects bounded token and collection-event
 pages separately, then merges their IDs before fetching public event fields.
 Without an action filter, the token/time index is forced for the token's own
 page, and for the collection page unless a wallet filter applies. With an action
-filter, the pages hint a token/time/kind index instead (the collection page only
-without a wallet filter), which filters the action on index entries; MySQL
-chooses while that migration-managed index is missing.
+filter, the token's page hints a token/time/kind index instead, which filters
+the action on index entries. Without a wallet filter, the collection page is
+then read once per kind of the action through a token/kind/time index, so each
+read stops at the page limit; with one, MySQL chooses. MySQL also chooses while
+a migration-managed index is missing.
 Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
 indexes and deduplicate the IDs before fetching the final page. Other
