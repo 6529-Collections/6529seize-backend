@@ -448,6 +448,86 @@ describe('submission edits: one drop per entry', () => {
   });
 });
 
+describe('submission edits: an index row behind the chain', () => {
+  /** An entry's row with its place in the decision's list. */
+  const placed = (entry: ChainEntryRow, place: number): ChainEntryRow => ({
+    ...entry,
+    data: { ...entry.data, listIndex: place }
+  });
+
+  it('makes no second drop while the new version shares its place with the entry it replaced, not yet read as edited', () => {
+    const target = shown();
+    // The new version's row is in; the replaced entry's is not read again.
+    const behind = afterEdit({
+      entries: [placed(native(E1, { total: '5' }), 0), placed(native(E2), 0)],
+      board: [aBoardRow(E1, 1, 5, 5)],
+      editTimes: null
+    });
+    const p = planDecision({ chain: behind, target, lookups: lookups() });
+    expect(p.writes.nativeEntries).toEqual([]);
+    expect(p.changes.drops?.insert ?? 0).toBe(0);
+    expect(p.changes.competition_entries).toBeUndefined();
+    expect(p.waiting).toMatchObject({ native_entry_place_shared: 1 });
+    // Once it is, the edit goes into the first version's drop.
+    const next = planDecision({
+      chain: afterEdit({
+        entries: [
+          placed(edited(E1, E2, EDIT_HEIGHT, '5'), 0),
+          placed(native(E2), 0)
+        ]
+      }),
+      target: applyWritesInMemory(target, p.writes),
+      lookups: lookups()
+    });
+    expect(next.writes.nativeEntries).toEqual([
+      expect.objectContaining({ edit: true, entryRowId: ROW, dropId: E1 })
+    ]);
+    expect(next.waiting.native_entry_place_shared).toBeUndefined();
+  });
+
+  it('goes on with an edit whose drop exists while its new version shares its place', () => {
+    // N, with a drop of its own, left the list in a block the index has not
+    // read again; E1 had taken N's place before its edit.
+    const N = chainId('e4');
+    const contents = {
+      [E1]: contentOf('First'),
+      [E2]: contentOf('Second'),
+      [N]: contentOf('Other')
+    };
+    const start = aChainDecisionState(decision, {
+      entries: [native(E1, { total: '5' }), native(N)],
+      votes: [aChainVote(E1, V1, 5)],
+      board: [aBoardRow(E1, 1, 5, 5)]
+    });
+    const base = empty();
+    const target = applyWritesInMemory(
+      base,
+      planDecision({ chain: start, target: base, lookups: lookups(contents) })
+        .writes
+    );
+    const p = planDecision({
+      chain: afterEdit({
+        entries: [
+          placed(edited(E1, E2, EDIT_HEIGHT, '5'), 0),
+          placed(native(E2), 0),
+          placed(native(N), 0)
+        ]
+      }),
+      target,
+      lookups: lookups(contents)
+    });
+    expect(p.writes.nativeEntries).toEqual([
+      expect.objectContaining({
+        edit: true,
+        entryRowId: ROW,
+        dropId: E1,
+        content: expect.objectContaining({ title: 'Second' })
+      })
+    ]);
+    expect(p.waiting.native_entry_place_shared).toBeUndefined();
+  });
+});
+
 describe("submission edits: the edit's time, from the log or the bound", () => {
   /** E1's last vote change, before its edit. */
   const LAST_CHANGE = EDITED_AT - 100_000;

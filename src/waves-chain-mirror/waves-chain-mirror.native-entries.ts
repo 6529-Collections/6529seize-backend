@@ -312,6 +312,32 @@ function showsOlderVersion(
 }
 
 /**
+ * The active entries that share their place in the decision's list with
+ * another active entry. On the chain no two do: a new entry takes the next
+ * place, an edit's new version the place of the entry it replaced, and an
+ * entry leaving the list gives its place to the last one. So a shared place
+ * means one of the index's rows is behind the chain, such as an entry an
+ * edit replaced, not yet read as edited, beside its new version. An entry
+ * with no place in its row (one read before the node gave it) takes no
+ * part.
+ */
+function entriesSharingAPlace(chain: ChainDecisionState): Set<string> {
+  const byPlace = new Map<number, string[]>();
+  for (const entry of chain.entries) {
+    const place = entry.data.listIndex;
+    if (entry.status !== 'active' || !Number.isSafeInteger(place)) continue;
+    const ids = byPlace.get(place as number) ?? [];
+    ids.push(entry.entryId.toLowerCase());
+    byPlace.set(place as number, ids);
+  }
+  const shared = new Set<string>();
+  for (const ids of Array.from(byPlace.values())) {
+    if (ids.length > 1) ids.forEach((id) => shared.add(id));
+  }
+  return shared;
+}
+
+/**
  * The drops and entries of entries made on the chain. Each written entry
  * joins `entries`, so the plan's votes, board and results take it in the
  * same run.
@@ -328,7 +354,16 @@ export function planNativeEntries(input: {
   const configVersion = Number(chain.decision.data.configVersion ?? 1) || 1;
   const versions = entryVersions(chain);
   const rows = new Map(target.entries.map((e) => [e.dropId.toLowerCase(), e]));
+  const sharing = entriesSharingAPlace(chain);
   for (const entry of nativeEntriesToWrite(chain, target)) {
+    const dropId = versions.rootOf(entry.entryId);
+    // A new drop waits while its entry shares its place: the index has yet
+    // to read the rest of the change (an edit's link, say), and a drop made
+    // now would stay. An entry whose drop exists goes on.
+    if (!rows.has(dropId) && sharing.has(entry.entryId.toLowerCase())) {
+      counter.wait('native_entry_place_shared');
+      continue;
+    }
     const authorId = lookups.profileOf(entry.author);
     if (!authorId) {
       counter.wait('native_entry_author_unmapped');
@@ -358,7 +393,6 @@ export function planNativeEntries(input: {
       counter.wait('native_entry_without_time');
       continue;
     }
-    const dropId = versions.rootOf(entry.entryId);
     const row = rows.get(dropId);
     if (row) {
       out.push({
