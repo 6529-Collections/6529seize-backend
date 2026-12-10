@@ -33,7 +33,8 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
   // fields and older clients remain compatible with this additive field.
-  'schema ApiWaveMentionSearchResult.required': ['level'],
+  // They also gain the identity's chain_id (see the identity schemas below).
+  'schema ApiWaveMentionSearchResult.required': ['level', 'chain_id'],
   // Settings responses gain the four-wallet consolidation policy; existing
   // fields are unchanged, so older clients keep working.
   'schema ApiSeizeSettings.required': ['consolidation'],
@@ -43,7 +44,13 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site'],
+  // Identity objects gain chain_id, the identity's id on the 6529 chain: a
+  // response field added, so existing clients are unaffected.
+  'schema ApiIdentity.required': ['chain_id'],
+  'schema ApiIdentityOverview.required': ['chain_id'],
+  'schema ApiProfileMin.required': ['chain_id'],
+  'schema ApiCommunityMemberMinimal.required': ['chain_id']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
