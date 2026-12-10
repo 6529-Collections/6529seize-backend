@@ -1198,6 +1198,113 @@ describe('UploadMediaService', () => {
       );
     }
   );
+
+  describe('part 1 URL in the start response', () => {
+    /** Signs with a URL naming the bucket, key, part and upload it was signed for. */
+    function signingEcho() {
+      getSignedUrlMock.mockImplementation(async (client, command, options) => {
+        const input = (command as any).input;
+        return `https://signed.example/${String((client as any).name)}/${input.Bucket}/${input.Key}?part=${input.PartNumber}&upload=${input.UploadId}&expires=${(options as any)?.expiresIn}`;
+      });
+    }
+
+    function trackingService() {
+      const publicS3 = {
+        name: 'public',
+        send: jest.fn().mockResolvedValue({ UploadId: 'public-session' })
+      };
+      const ingestS3 = {
+        name: 'ingest',
+        send: jest.fn().mockResolvedValue({ UploadId: 'ingest-session' })
+      };
+      const records: DropMediaUploadEntity[] = [];
+      const uploadsDb = {
+        createUpload: jest.fn(async (value: DropMediaUploadEntity) => {
+          records.push(value);
+        }),
+        findByPublicKeyAndS3UploadId: jest.fn(
+          async ({
+            publicKey,
+            s3UploadId
+          }: {
+            publicKey: string;
+            s3UploadId: string;
+          }) =>
+            records.find(
+              (record) =>
+                record.public_key === publicKey &&
+                record.s3_upload_id === s3UploadId
+            ) ?? null
+        )
+      };
+      return {
+        service: new UploadMediaService(
+          () => publicS3 as unknown as S3Client,
+          () => ingestS3 as unknown as S3Client,
+          uploadsDb as unknown as DropMediaUploadsDb,
+          jest.fn()
+        ),
+        uploadsDb
+      };
+    }
+
+    it.each([
+      ['a drop image', 'drop', 'image/jpeg', 'photo.jpg', 'ingest'],
+      ['a drop video', 'drop', 'video/mp4', 'clip.mp4', 'public'],
+      ['a wave picture', 'wave', 'image/png', 'banner.png', 'ingest']
+    ])(
+      'gives %s the URL the part endpoint signs for part 1',
+      async (_name, path, contentType, fileName, client) => {
+        signingEcho();
+        const { service } = trackingService();
+        const request = {
+          content_type: contentType,
+          file_name: fileName,
+          author_id: 'author-123'
+        };
+
+        const started =
+          path === 'wave'
+            ? await service.getWaveMediaMultipartUploadKeyAndUploadId(request)
+            : await service.getDropMediaMultipartUploadKeyAndUploadId(request);
+        const fromPartEndpoint =
+          await service.getSignedUrlForPartOfMultipartUpload({
+            key: started.key,
+            upload_id: started.upload_id,
+            part_no: 1,
+            authenticatedProfileId: 'author-123'
+          });
+
+        expect(started.first_part_upload_url).toBe(fromPartEndpoint);
+        expect(started.first_part_upload_url).toContain(
+          `https://signed.example/${client}/`
+        );
+        expect(started.first_part_upload_url).toContain(
+          `?part=1&upload=${started.upload_id}&expires=3600`
+        );
+      }
+    );
+
+    it('starts the upload without the URL when signing it fails', async () => {
+      getSignedUrlMock.mockRejectedValue(new Error('no credentials'));
+      const { service, uploadsDb } = trackingService();
+
+      const started = await service.getDropMediaMultipartUploadKeyAndUploadId({
+        content_type: 'image/jpeg',
+        file_name: 'photo.jpg',
+        author_id: 'author-123'
+      });
+
+      expect(started).not.toHaveProperty('first_part_upload_url');
+      expect(started.upload_id).toBe('ingest-session');
+      expect(uploadsDb.createUpload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: started.media_upload_id,
+          status: 'uploading'
+        })
+      );
+    });
+  });
 });
 
 describe('mandatory image validation gate', () => {
