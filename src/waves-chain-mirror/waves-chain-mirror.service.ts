@@ -410,8 +410,13 @@ export class WavesChainMirror {
     }
     // A block too large for one batch is applied in parts, over runs: until
     // its last part, some of its rows are read and others not yet (an edit's
-    // new entry, say, without the link on the entry it replaced).
-    if (index.feedPart > 0) return skip('index_mid_block');
+    // new entry, say, without the link on the entry it replaced). The index
+    // logs a batch's events before it applies the batch, and moves feedNext
+    // past it only after: a batch logged and not applied (a run that failed
+    // or was stopped in between) leaves its rows the same way.
+    if (index.feedPart > 0 || (index.eventsNext ?? 0) > index.feedNext) {
+      return skip('index_mid_block');
+    }
     if (!(await this.store.hasPrincipalMap())) return skip('no_principal_map');
     report.height = index.feedNext - 1;
     report.network = index.network;
