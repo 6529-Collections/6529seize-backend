@@ -61,6 +61,9 @@ describe('ChainIdResolver', () => {
         new Map()
       );
       expect(await resolver.toChainIds(kind, [], {})).toEqual(new Map());
+      expect(await resolver.toChainIds(kind, ['', '  ', '\t'], {})).toEqual(
+        new Map()
+      );
     }
     expect(
       await resolver.competitionEntryIds('competition', ['nope'], {})
@@ -98,6 +101,75 @@ describe('ChainIdResolver', () => {
     await expect(
       resolver.toSiteIds('identity', [`0x${'cd'.repeat(32)}`], {})
     ).rejects.toThrow('boom');
+  });
+
+  it('asks the chain about a bounded number of unwritten principals, a few at a time', async () => {
+    const principals = Array.from(
+      { length: 30 },
+      (_, i) => `0x${i.toString(16).padStart(64, '0')}`
+    );
+    const execute = jest.fn().mockResolvedValue(
+      principals.map((principal_id, i) => ({
+        principal_id,
+        profile_id: `profile-${i}`,
+        written: 0
+      }))
+    );
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const getIdentityByPrincipal = jest.fn(async () => {
+      inFlight++;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight--;
+      return null;
+    });
+    const resolver = new ChainIdResolver(
+      () => ({ execute }) as unknown as SqlExecutor,
+      {
+        ...deps,
+        gateway: () => ({ getIdentityByPrincipal, lastSeenNetwork: () => null })
+      }
+    );
+    const out = await resolver.toSiteIds('identity', principals, {});
+    expect(getIdentityByPrincipal).toHaveBeenCalledTimes(25);
+    expect(mostInFlight).toBeLessThanOrEqual(5);
+    // The 25 asked are closed on the chain; the 5 not asked keep their profile.
+    expect(Array.from(out.keys())).toEqual(principals.slice(25));
+  });
+
+  it('reads the gateway a bounded number of times per call, merge hops included', async () => {
+    const principals = Array.from(
+      { length: 25 },
+      (_, i) => `0x${i.toString(16).padStart(64, '0')}`
+    );
+    const execute = jest.fn().mockResolvedValue(
+      principals.map((principal_id, i) => ({
+        principal_id,
+        profile_id: `profile-${i}`,
+        written: 0
+      }))
+    );
+    let next = 1000;
+    // Every identity was merged into a new one: each principal could take
+    // every merge hop.
+    const getIdentityByPrincipal = jest.fn(async () => ({
+      mergedInto: `0x${(next++).toString(16).padStart(64, '0')}`,
+      status: 'active',
+      wallets: []
+    }));
+    const resolver = new ChainIdResolver(
+      () => ({ execute }) as unknown as SqlExecutor,
+      {
+        ...deps,
+        gateway: () =>
+          ({ getIdentityByPrincipal, lastSeenNetwork: () => null }) as never
+      }
+    );
+    const out = await resolver.toSiteIds('identity', principals, {});
+    expect(getIdentityByPrincipal).toHaveBeenCalledTimes(50);
+    // Those cut short keep their mapped profile.
+    expect(out.size).toBeGreaterThan(0);
   });
 
   it('uses the context connection and times each call', async () => {

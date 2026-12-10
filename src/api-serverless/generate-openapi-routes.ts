@@ -30,6 +30,10 @@ type OpenApiParameter = {
   schema?: OpenApiSchema;
 };
 
+type OpenApiParameterRef = { $ref: string };
+
+type OpenApiParameterOrRef = OpenApiParameter | OpenApiParameterRef;
+
 type OpenApiResponse = {
   content?: Record<string, { schema?: OpenApiSchema }>;
 };
@@ -66,7 +70,7 @@ type RouterAuth = 'optional' | 'required' | 'none';
 
 type OpenApiOperation = {
   operationId?: string;
-  parameters?: OpenApiParameter[];
+  parameters?: OpenApiParameterOrRef[];
   requestBody?: OpenApiRequestBody;
   responses?: Record<string, OpenApiResponse>;
   security?: SecurityRequirement[];
@@ -76,7 +80,10 @@ type OpenApiOperation = {
 export type OpenApiDocument = {
   paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
   security?: SecurityRequirement[];
-  components?: { schemas?: Record<string, unknown> };
+  components?: {
+    schemas?: Record<string, unknown>;
+    parameters?: Record<string, OpenApiParameterOrRef>;
+  };
 };
 
 export type GeneratedOpenApiRouteFile = {
@@ -179,6 +186,7 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
         continue;
       }
       const generated = toGeneratedOperation({
+        componentParameters: document.components?.parameters ?? {},
         config,
         method,
         openApiPath,
@@ -255,13 +263,40 @@ function describeAuthDisagreement(
   }`;
 }
 
+const COMPONENT_PARAMETER_REF_PREFIX = '#/components/parameters/';
+
+/** The operation's parameters, with `#/components/parameters` refs resolved. */
+function resolveParameters(
+  operation: OpenApiOperation,
+  componentParameters: Record<string, OpenApiParameterOrRef>
+): OpenApiParameter[] {
+  return (operation.parameters ?? []).map((param) => {
+    if (!('$ref' in param)) {
+      return param;
+    }
+    const resolved = param.$ref.startsWith(COMPONENT_PARAMETER_REF_PREFIX)
+      ? componentParameters[
+          param.$ref.substring(COMPONENT_PARAMETER_REF_PREFIX.length)
+        ]
+      : undefined;
+    if (!resolved || '$ref' in resolved) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: parameter $ref ${param.$ref} does not resolve to a parameter`
+      );
+    }
+    return resolved;
+  });
+}
+
 function toGeneratedOperation({
+  componentParameters,
   config,
   method,
   openApiPath,
   operation,
   seenRoutes
 }: {
+  componentParameters: Record<string, OpenApiParameterOrRef>;
   config: RouteGenerationConfig;
   method: HttpMethod;
   openApiPath: string;
@@ -303,7 +338,7 @@ function toGeneratedOperation({
   const responseType = getResponseType(operation);
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
-  const parameters = operation.parameters ?? [];
+  const parameters = resolveParameters(operation, componentParameters);
   const unsupportedParameters = parameters.filter(
     // Header parameters remain on Express Request.headers/get; handlers validate
     // their values (including content-version and idempotency requirements).

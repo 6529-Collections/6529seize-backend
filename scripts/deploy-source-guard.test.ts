@@ -180,12 +180,19 @@ function validateDispatch(
   });
 }
 
+/** A finished run's response, as the Lambda returns it for `scope`. */
+function completedResponseOf(scope: string): unknown {
+  if (scope === 'full') return null;
+  if (scope === 'group-chain-legacy-uuid-backfill') {
+    return { schema_scope: scope, completed: true, filled: 0, remaining: 0 };
+  }
+  return { schema_scope: scope, completed: true };
+}
+
 function invokeMigrationScope(
   scope: string,
   metadata: unknown = { StatusCode: 200 },
-  response: unknown = scope !== 'full'
-    ? { schema_scope: scope, completed: true }
-    : null,
+  response: unknown = completedResponseOf(scope),
   invocationExitCode = 0
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), '6529-schema-scope-'));
@@ -543,7 +550,8 @@ describe('generated deployment source guard', () => {
     'competition-lifecycle-events',
     'competition-score-resets',
     'pinned-wave-order-schema',
-    'pinned-wave-order-backfill'
+    'pinned-wave-order-backfill',
+    'group-chain-legacy-uuid-backfill'
   ])('forwards validated %s as one JSON invocation payload', (scope) => {
     const result = invokeMigrationScope(scope);
     expect(result.error).toBeUndefined();
