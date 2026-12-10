@@ -69,6 +69,11 @@ import {
   PINNED_WAVE_ORDER_BACKFILL_SCOPE,
   PINNED_WAVE_ORDER_SCHEMA_SCOPE
 } from './pinned-wave-order-backfill';
+import {
+  backfillGroupChainLegacyUuids,
+  DEPLOY_BACKFILL_DEADLINE_MS,
+  GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE
+} from './group-chain-legacy-uuid-backfill';
 const DBMigrate = require('db-migrate');
 
 const logger = Logger.get('DB_MIGRATIONS_LOOP');
@@ -142,7 +147,8 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'wave-score-input-index' &&
       scope !== E2EE_BLOB_MIGRATION_SCOPE &&
       scope !== PINNED_WAVE_ORDER_SCHEMA_SCOPE &&
-      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE)
+      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE &&
+      scope !== GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE)
   ) {
     throw new Error('Unsupported database schema scope for this invocation');
   }
@@ -225,6 +231,14 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     const report = await doInDbContext(backfillPinnedWaveOrder, {
       logger,
       syncEntities: false
+    });
+    return { schema_scope: scope, ...report };
+  }
+  if (scope === GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE) {
+    const report = await doInDbContext(() => backfillGroupChainLegacyUuids(), {
+      logger,
+      syncEntities: false,
+      skipRedis: true
     });
     return { schema_scope: scope, ...report };
   }
@@ -413,6 +427,11 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         await applyMarketDepthWalletActivityIndexes();
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
+      }
+      if (scope === 'full') {
+        // After the schema sync adds the column. Scheduled runs pick up
+        // groups an older API inserted without it.
+        await backfillGroupChainLegacyUuids(DEPLOY_BACKFILL_DEADLINE_MS);
       }
       if (
         !scheduledInvocation &&
