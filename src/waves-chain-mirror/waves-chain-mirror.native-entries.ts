@@ -357,6 +357,12 @@ export function planNativeEntries(input: {
   const sharing = entriesSharingAPlace(chain);
   for (const entry of nativeEntriesToWrite(chain, target)) {
     const dropId = versions.rootOf(entry.entryId);
+    // A new drop waits while a full read after a feed gap is under way: the
+    // row of a version it replaced may not be in yet. An edit goes on.
+    if (!rows.has(dropId) && lookups.newDropsHeld) {
+      counter.wait('native_entry_full_read_after_gap');
+      continue;
+    }
     // A new drop waits while its entry shares its place: the index has yet
     // to read the rest of the change (an edit's link, say), and a drop made
     // now would stay. An entry whose drop exists goes on.

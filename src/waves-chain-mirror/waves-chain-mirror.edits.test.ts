@@ -526,6 +526,23 @@ describe('submission edits: an index row behind the chain', () => {
     ]);
     expect(p.waiting.native_entry_place_shared).toBeUndefined();
   });
+
+  it('holds a new drop, and not an edit, while new drops are held', () => {
+    const held = { ...lookups(), newDropsHeld: true };
+    const fresh = empty();
+    const p = planDecision({ chain: before, target: fresh, lookups: held });
+    expect(p.writes.nativeEntries).toEqual([]);
+    expect(p.waiting).toMatchObject({ native_entry_full_read_after_gap: 1 });
+    const edit = planDecision({
+      chain: afterEdit(),
+      target: shown(),
+      lookups: held
+    });
+    expect(edit.writes.nativeEntries).toEqual([
+      expect.objectContaining({ edit: true, entryRowId: ROW, dropId: E1 })
+    ]);
+    expect(edit.waiting.native_entry_full_read_after_gap).toBeUndefined();
+  });
 });
 
 describe("submission edits: the edit's time, from the log or the bound", () => {

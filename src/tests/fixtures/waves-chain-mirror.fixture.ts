@@ -7,6 +7,7 @@ import {
 import {
   EMPTY_MIRROR_STATE,
   EntryHold,
+  MirrorMode,
   WavesChainMirrorState
 } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { DecisionPlan } from '@/waves-chain-mirror/waves-chain-mirror.plan';
@@ -350,6 +351,7 @@ export function anEvent(
 
 /** The mirror's store over in-memory chain and 6529.io rows. */
 export class FakeMirrorStore implements MirrorStore {
+  mode: MirrorMode = 'live';
   state: WavesChainMirrorState = EMPTY_MIRROR_STATE;
   savedStates: WavesChainMirrorState[] = [];
   principalMap = true;
