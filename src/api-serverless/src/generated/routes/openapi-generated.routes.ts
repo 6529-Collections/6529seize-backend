@@ -19,6 +19,7 @@ import { GetSignedRecordsAnchorRequest, GetSignedRecordsAnchorResponse, GetSigne
 import { GetTelemetryDiagnosticsBundleRequest, GetTelemetryDiagnosticsBundleResponse, ListTelemetryDiagnosticsRequest, ListTelemetryDiagnosticsResponse } from './operations';
 import { handleAppendMuseumRecord, handleCreateArtworkDossierExport, handleGetArtworkArtistRecord, handleGetArtworkDossier, handleGetArtworkDossierExport, handleListMuseumRecords } from '@/api/artwork-documentation/artwork-documentation-museum.handlers';
 import { handleCancelDocumentationUpload, handleCommentDocumentationThread, handleCompleteDocumentationUpload, handleConfirmDocumentation, handleCreateDocumentationContext, handleCreateDocumentationThread, handleCreateDocumentationWork, handleDownloadDocumentationAsset, handleGetDocumentationContext, handleGetDocumentationProfiles, handleGetDocumentationPublicPreview, handleGetDocumentationRevision, handleGetDocumentationUpload, handleGetDocumentationWork, handleGrantDocumentationAccess, handleImportDocumentationSource, handleLinkDocumentationAsset, handleLinkDocumentationSource, handleListDocumentationGrants, handleListDocumentationProgram, handleListDocumentationRevisions, handleListDocumentationThreads, handleListDocumentationWorks, handlePatchDocumentationAssetLink, handlePatchDocumentationContext, handlePatchDocumentationModule, handlePatchDocumentationThread, handlePinDocumentationArtist, handlePreviewDocumentationSource, handlePreviewDocumentationUpgrade, handleReviewDocumentation, handleRevokeDocumentationAccess, handleSignDocumentationParts, handleStartDocumentationUpload, handleUnlinkDocumentationAsset, handleUpgradeDocumentationProfile } from '@/api/artwork-documentation/artwork-documentation.handlers';
+import { handleGetBlocks, handleGetConsolidatedUploads, handleGetConsolidations, handleGetConsolidationsForWallet, handleGetGlobalTdhHistory, handleGetMemeLabTransactions, handleGetRecentTdhHistory, handleGetRememesUploads, handleGetSettings, handleGetTransactions, handleGetUploads } from '@/api/chain-data/chain-data.handlers';
 import { handleCreateCollectDailyTdhPlan } from '@/api/collect/collect-daily-tdh.handlers';
 import { handleGetMarketListings, handleRankCollectTdhPurchases } from '@/api/collect/collect-discovery.handlers';
 import { handleAnalyzeCollectOffers } from '@/api/collect/collect-offer-analysis.handlers';
@@ -97,7 +98,7 @@ import { handleUpdateWaveHubV3 } from '@/api/waves/wave-hub.handlers';
 import { handleSearchDraftWaveMentions, handleSearchWaveMentions } from '@/api/waves/wave-mention-search.handler';
 import { handleGetWaveUndiscoveredDrops } from '@/api/waves/wave-quick-vote.handler';
 import { handleCreateWaveMetadata, handleDeleteWaveMetadata, handleGetDropRepliesV2, handleGetOfficialWaves, handleGetWaveCompetitionDropsV2, handleGetWaveDecisionsV2, handleGetWaveDropsV2, handleGetWaveLeaderboardV2, handleGetWaveMetadata, handleGetWavesV2, handleListWaveCurationDropsV2, handleListWaveSubwaves, handleSearchDropsInWaveV2, handleSearchDropsV2, handleSearchWaveAuthorsV2 } from '@/api/waves/waves-v2.handlers';
-import { ArchiveProfileCmsPackageRequest, ArchiveProfileCmsPackageResponse, ControlDropForgeLaunchRequest, ControlDropForgeLaunchResponse, CoordinateDropForgeManualActionRequest, CoordinateDropForgeManualActionResponse, CreateCompetitionEntryV3Request, CreateCompetitionEntryV3Response, CreateCompetitionV3Request, CreateCompetitionV3Response, CreateDropForgeDistributionJobRequest, CreateDropForgeDistributionJobResponse, CreateProfileCmsAgentGrantRequest, CreateProfileCmsAgentGrantResponse, CreateProfileCmsWalletGallerySnapshotRequest, CreateProfileCmsWalletGallerySnapshotResponse, CreateProposalFrameRequest, CreateProposalFrameResponse, CreateWaveHubV3Request, CreateWaveHubV3Response, CreateWaveMetadataRequest, CreateWaveMetadataResponse, DeleteEulaConsentRequest, DeleteEulaConsentResponse, DeleteMyWaveChatHistoryRequest, DeleteMyWaveChatHistoryResponse, DeleteWaveMetadataRequest, DeleteWaveMetadataResponse, DownloadDropV2VotersByIdRequest, DownloadDropV2VotersByIdResponse, ExecuteCompetitionActionV3Request, ExecuteCompetitionActionV3Response, ExportProfileCmsPackageRequest, ExportProfileCmsPackageResponse, GetActiveWaveVotesRequest, GetActiveWaveVotesResponse, GetAllWavesRequest, GetAllWavesResponse, GetBoostedDropsV2Request, GetBoostedDropsV2Response, GetCollectedStatsRequest, GetCollectedStatsResponse, GetCommunityMembersRequest, GetCommunityMembersResponse, GetCommunityMetricsRequest, GetCommunityMetricsResponse, GetCommunityMetricsSeriesRequest, GetCommunityMetricsSeriesResponse, GetCommunityMintMetricsRequest, GetCommunityMintMetricsResponse, GetCompetitionConfigurationV3Request, GetCompetitionConfigurationV3Response, GetCompetitionCreditBudgetV3Request, GetCompetitionCreditBudgetV3Response, GetCompetitionEntryContentV3Request, GetCompetitionEntryContentV3Response, GetContentModerationBlockActivityRequest, GetContentModerationBlockActivityResponse, GetCuratedProfileWaveDropsV2Request, GetCuratedProfileWaveDropsV2Response, GetDefaultWaveCompetitionV3Request, GetDefaultWaveCompetitionV3Response, GetDelegationsRequest, GetDelegationsResponse, GetDmDropsUnreadRequest, GetDmDropsUnreadResponse, GetDmUnreadSnapshotRequest, GetDmUnreadSnapshotResponse, GetDropBookmarksStatusRequest, GetDropBookmarksStatusResponse, GetDropForgeCompletedListRequest, GetDropForgeCompletedListResponse, GetDropForgeDistributionJobRequest, GetDropForgeDistributionJobResponse, GetDropForgeLaunchRequest, GetDropForgeLaunchResponse, GetDropForgePreparationRequest, GetDropForgePreparationResponse, GetDropForgeSettingsRequest, GetDropForgeSettingsResponse, GetDropPollOptionVotersV2Request, GetDropPollOptionVotersV2Response, GetDropRepliesV2Request, GetDropRepliesV2Response, GetDropsV2Request, GetDropsV2Response, GetDropV2BoostsByIdRequest, GetDropV2BoostsByIdResponse, GetDropV2ByIdRequest, GetDropV2ByIdResponse, GetDropV2MetadataByIdRequest, GetDropV2MetadataByIdResponse, GetDropV2PartByIdRequest, GetDropV2PartByIdResponse, GetDropV2ReactionsByIdRequest, GetDropV2ReactionsByIdResponse, GetDropV2VoteEditLogsByIdRequest, GetDropV2VoteEditLogsByIdResponse, GetDropV2VotersByIdRequest, GetDropV2VotersByIdResponse, GetDropV2VoteSummaryByIdRequest, GetDropV2VoteSummaryByIdResponse, GetEulaConsentRequest, GetEulaConsentResponse, GetGlobalRepCategoryGiversRequest, GetGlobalRepCategoryGiversResponse, GetGlobalRepCategoryOverviewRequest, GetGlobalRepCategoryOverviewResponse, GetGlobalRepCategoryRatingsRequest, GetGlobalRepCategoryRatingsResponse, GetGlobalRepCategoryRecipientsRequest, GetGlobalRepCategoryRecipientsResponse, GetGlobalRepCategoryWaveContributorsRequest, GetGlobalRepCategoryWaveContributorsResponse, GetGlobalRepCategoryWaveOverviewRequest, GetGlobalRepCategoryWaveOverviewResponse, GetGlobalRepCategoryWavesRequest, GetGlobalRepCategoryWavesResponse, GetGradientsRequest, GetGradientsResponse, GetIncomingSubscriptionsForTargetRequest, GetIncomingSubscriptionsForTargetResponse, GetJoinedWavesRequest, GetJoinedWavesResponse, GetLatestDropForgeProcessRequest, GetLatestDropForgeProcessResponse, GetMemeArtistsNamesRequest, GetMemeArtistsNamesResponse, GetMemeCardDropMappingRequest, GetMemeCardDropMappingResponse, GetMemeCollaborationStateRequest, GetMemeCollaborationStateResponse, GetMemelabArtistsNamesRequest, GetMemelabArtistsNamesResponse, GetMemeLabsRequest, GetMemeLabsResponse, GetMemesExtendedDataRequest, GetMemesExtendedDataResponse, GetMemesLatestRequest, GetMemesLatestResponse, GetMemesLiteRequest, GetMemesLiteResponse, GetMemesMintStatsByIdRequest, GetMemesMintStatsByIdResponse, GetMemesMintStatsRequest, GetMemesMintStatsResponse, GetMemesMintStatsTotalRequest, GetMemesMintStatsTotalResponse, GetMemesMintStatsYearlyRequest, GetMemesMintStatsYearlyResponse, GetMemesOwnerBalanceByConsolidationKeyRequest, GetMemesOwnerBalanceByConsolidationKeyResponse, GetMemesOwnerBalanceByWalletRequest, GetMemesOwnerBalanceByWalletResponse, GetNewMemesSeasonsRequest, GetNewMemesSeasonsResponse, GetNftHistoryRequest, GetNftHistoryResponse, GetNftMarketActivityRequest, GetNftMarketActivityResponse, GetNftMarketDepthRequest, GetNftMarketDepthResponse, GetNftMediaByContractRequest, GetNftMediaByContractResponse, GetNftOwnersByConsolidationKeyRequest, GetNftOwnersByConsolidationKeyResponse, GetNftOwnersRequest, GetNftOwnersResponse, GetNftsRequest, GetNftsResponse, GetNotificationsUnreadCountV2Request, GetNotificationsUnreadCountV2Response, GetNotificationsV2Request, GetNotificationsV2Response, GetOfficialWavesRequest, GetOfficialWavesResponse, GetOgMetadataDropRequest, GetOgMetadataDropResponse, GetOgMetadataProfileRequest, GetOgMetadataProfileResponse, GetOgMetadataWaveRequest, GetOgMetadataWaveResponse, GetOutgoingSubscriptionsRequest, GetOutgoingSubscriptionsResponse, GetOwnerBalanceByConsolidationKeyRequest, GetOwnerBalanceByConsolidationKeyResponse, GetOwnerBalanceByWalletRequest, GetOwnerBalanceByWalletResponse, GetOwnerBalancesRequest, GetOwnerBalancesResponse, GetOwnerProfileCmsAgentProposalRequest, GetOwnerProfileCmsAgentProposalResponse, GetPinnedWavesRequest, GetPinnedWavesResponse, GetPrimaryProfileCmsPackageRequest, GetPrimaryProfileCmsPackageResponse, GetProfileActivityLogsRequest, GetProfileActivityLogsResponse, GetProfileCmsAgentDraftRequest, GetProfileCmsAgentDraftResponse, GetProfileCmsAgentProposalRequest, GetProfileCmsAgentProposalResponse, GetProfileCmsAgentSchemaBundleRequest, GetProfileCmsAgentSchemaBundleResponse, GetProfileCmsAgentSourcePacketRequest, GetProfileCmsAgentSourcePacketResponse, GetProfileCmsPackageByHashRequest, GetProfileCmsPackageByHashResponse, GetProfileCmsPackageByIdRequest, GetProfileCmsPackageByIdResponse, GetProfileCmsPackageByVersionRequest, GetProfileCmsPackageByVersionResponse, GetProfileWaveActivityRequest, GetProfileWaveActivityResponse, GetPublicContentModerationProfileStatusRequest, GetPublicContentModerationProfileStatusResponse, GetSubscriptionCoverageRequest, GetSubscriptionCoverageResponse, GetTdhEditionsByConsolidationKeyRequest, GetTdhEditionsByConsolidationKeyResponse, GetTdhEditionsByIdentityRequest, GetTdhEditionsByIdentityResponse, GetTdhEditionsByWalletRequest, GetTdhEditionsByWalletResponse, GetTdhRulesRequest, GetTdhRulesResponse, GetTopCommunityMembersRequest, GetTopCommunityMembersResponse, GetWalletDelegationsRequest, GetWalletDelegationsResponse, GetWalletDistributionAllocationsRequest, GetWalletDistributionAllocationsResponse, GetWaveAllMentionCountRequest, GetWaveAllMentionCountResponse, GetWaveCompetitionDropsV2Request, GetWaveCompetitionDropsV2Response, GetWaveDecisionsV2Request, GetWaveDecisionsV2Response, GetWaveDropsV2Request, GetWaveDropsV2Response, GetWaveLeaderboardV2Request, GetWaveLeaderboardV2Response, GetWaveMetadataRequest, GetWaveMetadataResponse, GetWavePollsV2Request, GetWavePollsV2Response, GetWavesV2Request, GetWavesV2Response, GetWaveUndiscoveredDropsRequest, GetWaveUndiscoveredDropsResponse, InviteMemeCollaboratorsRequest, InviteMemeCollaboratorsResponse, ListCompetitionAwardsV3Request, ListCompetitionAwardsV3Response, ListCompetitionMyVotesV3Request, ListCompetitionMyVotesV3Response, ListProfileCmsAgentGrantsRequest, ListProfileCmsAgentGrantsResponse, ListProfileCmsAgentProposalsRequest, ListProfileCmsAgentProposalsResponse, ListProfileCmsPackagesRequest, ListProfileCmsPackagesResponse, ListWaveCurationDropsV2Request, ListWaveCurationDropsV2Response, ListWaveSubwavesRequest, ListWaveSubwavesResponse, PostDropForgeFundingRequest, PostDropForgeFundingResponse, PrepareMyWaveChatHistoryPurgeRequest, PrepareMyWaveChatHistoryPurgeResponse, PreviewGroupMembersRequest, PreviewGroupMembersResponse, PublishProfileCmsPackageRequest, PublishProfileCmsPackageResponse, PutDropForgeLaunchRequest, PutDropForgeLaunchResponse, PutDropForgeSettingsRequest, PutDropForgeSettingsResponse, ReadyDropForgeLaunchRequest, ReadyDropForgeLaunchResponse, RecoverDropForgeLaunchRequest, RecoverDropForgeLaunchResponse, RefreshPushInstallationBadgeRequest, RefreshPushInstallationBadgeResponse, ResolveDecentralizedMediaRequest, ResolveDecentralizedMediaResponse, RespondToMemeCollaborationRequest, RespondToMemeCollaborationResponse, ReviewProfileCmsAgentProposalRequest, ReviewProfileCmsAgentProposalResponse, RevokeProfileCmsAgentGrantRequest, RevokeProfileCmsAgentGrantResponse, RevokePushInstallationRequest, RevokePushInstallationResponse, RollbackProfileCmsPackageRequest, RollbackProfileCmsPackageResponse, SaveEulaConsentRequest, SaveEulaConsentResponse, SaveProfileCmsPackageDraftRequest, SaveProfileCmsPackageDraftResponse, SearchDraftWaveMentionsRequest, SearchDraftWaveMentionsResponse, SearchDropsInWaveV2Request, SearchDropsInWaveV2Response, SearchDropsV2Request, SearchDropsV2Response, SearchNftsRequest, SearchNftsResponse, SearchWaveAuthorsV2Request, SearchWaveAuthorsV2Response, SearchWaveMentionsRequest, SearchWaveMentionsResponse, SetCompetitionVoteV3Request, SetCompetitionVoteV3Response, SetDropReplyCollapseRequest, SetDropReplyCollapseResponse, SubmitProfileCmsAgentProposalRequest, SubmitProfileCmsAgentProposalResponse, UnpublishProfileCmsPackageRequest, UnpublishProfileCmsPackageResponse, UpdateCompetitionEntryContentV3Request, UpdateCompetitionEntryContentV3Response, UpdateCompetitionV3Request, UpdateCompetitionV3Response, UpdateDropForgeMetadataRequest, UpdateDropForgeMetadataResponse, UpdatePinnedWaveOrderRequest, UpdatePinnedWaveOrderResponse, UploadProfileCmsPackageStorageRequest, UploadProfileCmsPackageStorageResponse, ValidateMainStageTraitsV3Request, ValidateMainStageTraitsV3Response, ValidateProfileCmsAgentCandidateRequest, ValidateProfileCmsAgentCandidateResponse, ValidateProfileCmsAgentPatchRequest, ValidateProfileCmsAgentPatchResponse, ValidateProfileCmsPackageRequest, ValidateProfileCmsPackageResponse, ValidateWaveGroupsRequest, ValidateWaveGroupsResponse, VoteDropPollV2Request, VoteDropPollV2Response } from './operations';
+import { ArchiveProfileCmsPackageRequest, ArchiveProfileCmsPackageResponse, ControlDropForgeLaunchRequest, ControlDropForgeLaunchResponse, CoordinateDropForgeManualActionRequest, CoordinateDropForgeManualActionResponse, CreateCompetitionEntryV3Request, CreateCompetitionEntryV3Response, CreateCompetitionV3Request, CreateCompetitionV3Response, CreateDropForgeDistributionJobRequest, CreateDropForgeDistributionJobResponse, CreateProfileCmsAgentGrantRequest, CreateProfileCmsAgentGrantResponse, CreateProfileCmsWalletGallerySnapshotRequest, CreateProfileCmsWalletGallerySnapshotResponse, CreateProposalFrameRequest, CreateProposalFrameResponse, CreateWaveHubV3Request, CreateWaveHubV3Response, CreateWaveMetadataRequest, CreateWaveMetadataResponse, DeleteEulaConsentRequest, DeleteEulaConsentResponse, DeleteMyWaveChatHistoryRequest, DeleteMyWaveChatHistoryResponse, DeleteWaveMetadataRequest, DeleteWaveMetadataResponse, DownloadDropV2VotersByIdRequest, DownloadDropV2VotersByIdResponse, ExecuteCompetitionActionV3Request, ExecuteCompetitionActionV3Response, ExportProfileCmsPackageRequest, ExportProfileCmsPackageResponse, GetActiveWaveVotesRequest, GetActiveWaveVotesResponse, GetAllWavesRequest, GetAllWavesResponse, GetBlocksRequest, GetBlocksResponse, GetBoostedDropsV2Request, GetBoostedDropsV2Response, GetCollectedStatsRequest, GetCollectedStatsResponse, GetCommunityMembersRequest, GetCommunityMembersResponse, GetCommunityMetricsRequest, GetCommunityMetricsResponse, GetCommunityMetricsSeriesRequest, GetCommunityMetricsSeriesResponse, GetCommunityMintMetricsRequest, GetCommunityMintMetricsResponse, GetCompetitionConfigurationV3Request, GetCompetitionConfigurationV3Response, GetCompetitionCreditBudgetV3Request, GetCompetitionCreditBudgetV3Response, GetCompetitionEntryContentV3Request, GetCompetitionEntryContentV3Response, GetConsolidatedUploadsRequest, GetConsolidatedUploadsResponse, GetConsolidationsForWalletRequest, GetConsolidationsForWalletResponse, GetConsolidationsRequest, GetConsolidationsResponse, GetContentModerationBlockActivityRequest, GetContentModerationBlockActivityResponse, GetCuratedProfileWaveDropsV2Request, GetCuratedProfileWaveDropsV2Response, GetDefaultWaveCompetitionV3Request, GetDefaultWaveCompetitionV3Response, GetDelegationsRequest, GetDelegationsResponse, GetDmDropsUnreadRequest, GetDmDropsUnreadResponse, GetDmUnreadSnapshotRequest, GetDmUnreadSnapshotResponse, GetDropBookmarksStatusRequest, GetDropBookmarksStatusResponse, GetDropForgeCompletedListRequest, GetDropForgeCompletedListResponse, GetDropForgeDistributionJobRequest, GetDropForgeDistributionJobResponse, GetDropForgeLaunchRequest, GetDropForgeLaunchResponse, GetDropForgePreparationRequest, GetDropForgePreparationResponse, GetDropForgeSettingsRequest, GetDropForgeSettingsResponse, GetDropPollOptionVotersV2Request, GetDropPollOptionVotersV2Response, GetDropRepliesV2Request, GetDropRepliesV2Response, GetDropsV2Request, GetDropsV2Response, GetDropV2BoostsByIdRequest, GetDropV2BoostsByIdResponse, GetDropV2ByIdRequest, GetDropV2ByIdResponse, GetDropV2MetadataByIdRequest, GetDropV2MetadataByIdResponse, GetDropV2PartByIdRequest, GetDropV2PartByIdResponse, GetDropV2ReactionsByIdRequest, GetDropV2ReactionsByIdResponse, GetDropV2VoteEditLogsByIdRequest, GetDropV2VoteEditLogsByIdResponse, GetDropV2VotersByIdRequest, GetDropV2VotersByIdResponse, GetDropV2VoteSummaryByIdRequest, GetDropV2VoteSummaryByIdResponse, GetEulaConsentRequest, GetEulaConsentResponse, GetGlobalRepCategoryGiversRequest, GetGlobalRepCategoryGiversResponse, GetGlobalRepCategoryOverviewRequest, GetGlobalRepCategoryOverviewResponse, GetGlobalRepCategoryRatingsRequest, GetGlobalRepCategoryRatingsResponse, GetGlobalRepCategoryRecipientsRequest, GetGlobalRepCategoryRecipientsResponse, GetGlobalRepCategoryWaveContributorsRequest, GetGlobalRepCategoryWaveContributorsResponse, GetGlobalRepCategoryWaveOverviewRequest, GetGlobalRepCategoryWaveOverviewResponse, GetGlobalRepCategoryWavesRequest, GetGlobalRepCategoryWavesResponse, GetGlobalTdhHistoryRequest, GetGlobalTdhHistoryResponse, GetGradientsRequest, GetGradientsResponse, GetIncomingSubscriptionsForTargetRequest, GetIncomingSubscriptionsForTargetResponse, GetJoinedWavesRequest, GetJoinedWavesResponse, GetLatestDropForgeProcessRequest, GetLatestDropForgeProcessResponse, GetMemeArtistsNamesRequest, GetMemeArtistsNamesResponse, GetMemeCardDropMappingRequest, GetMemeCardDropMappingResponse, GetMemeCollaborationStateRequest, GetMemeCollaborationStateResponse, GetMemelabArtistsNamesRequest, GetMemelabArtistsNamesResponse, GetMemeLabsRequest, GetMemeLabsResponse, GetMemeLabTransactionsRequest, GetMemeLabTransactionsResponse, GetMemesExtendedDataRequest, GetMemesExtendedDataResponse, GetMemesLatestRequest, GetMemesLatestResponse, GetMemesLiteRequest, GetMemesLiteResponse, GetMemesMintStatsByIdRequest, GetMemesMintStatsByIdResponse, GetMemesMintStatsRequest, GetMemesMintStatsResponse, GetMemesMintStatsTotalRequest, GetMemesMintStatsTotalResponse, GetMemesMintStatsYearlyRequest, GetMemesMintStatsYearlyResponse, GetMemesOwnerBalanceByConsolidationKeyRequest, GetMemesOwnerBalanceByConsolidationKeyResponse, GetMemesOwnerBalanceByWalletRequest, GetMemesOwnerBalanceByWalletResponse, GetNewMemesSeasonsRequest, GetNewMemesSeasonsResponse, GetNftHistoryRequest, GetNftHistoryResponse, GetNftMarketActivityRequest, GetNftMarketActivityResponse, GetNftMarketDepthRequest, GetNftMarketDepthResponse, GetNftMediaByContractRequest, GetNftMediaByContractResponse, GetNftOwnersByConsolidationKeyRequest, GetNftOwnersByConsolidationKeyResponse, GetNftOwnersRequest, GetNftOwnersResponse, GetNftsRequest, GetNftsResponse, GetNotificationsUnreadCountV2Request, GetNotificationsUnreadCountV2Response, GetNotificationsV2Request, GetNotificationsV2Response, GetOfficialWavesRequest, GetOfficialWavesResponse, GetOgMetadataDropRequest, GetOgMetadataDropResponse, GetOgMetadataProfileRequest, GetOgMetadataProfileResponse, GetOgMetadataWaveRequest, GetOgMetadataWaveResponse, GetOutgoingSubscriptionsRequest, GetOutgoingSubscriptionsResponse, GetOwnerBalanceByConsolidationKeyRequest, GetOwnerBalanceByConsolidationKeyResponse, GetOwnerBalanceByWalletRequest, GetOwnerBalanceByWalletResponse, GetOwnerBalancesRequest, GetOwnerBalancesResponse, GetOwnerProfileCmsAgentProposalRequest, GetOwnerProfileCmsAgentProposalResponse, GetPinnedWavesRequest, GetPinnedWavesResponse, GetPrimaryProfileCmsPackageRequest, GetPrimaryProfileCmsPackageResponse, GetProfileActivityLogsRequest, GetProfileActivityLogsResponse, GetProfileCmsAgentDraftRequest, GetProfileCmsAgentDraftResponse, GetProfileCmsAgentProposalRequest, GetProfileCmsAgentProposalResponse, GetProfileCmsAgentSchemaBundleRequest, GetProfileCmsAgentSchemaBundleResponse, GetProfileCmsAgentSourcePacketRequest, GetProfileCmsAgentSourcePacketResponse, GetProfileCmsPackageByHashRequest, GetProfileCmsPackageByHashResponse, GetProfileCmsPackageByIdRequest, GetProfileCmsPackageByIdResponse, GetProfileCmsPackageByVersionRequest, GetProfileCmsPackageByVersionResponse, GetProfileWaveActivityRequest, GetProfileWaveActivityResponse, GetPublicContentModerationProfileStatusRequest, GetPublicContentModerationProfileStatusResponse, GetRecentTdhHistoryRequest, GetRecentTdhHistoryResponse, GetRememesUploadsRequest, GetRememesUploadsResponse, GetSettingsRequest, GetSettingsResponse, GetSubscriptionCoverageRequest, GetSubscriptionCoverageResponse, GetTdhEditionsByConsolidationKeyRequest, GetTdhEditionsByConsolidationKeyResponse, GetTdhEditionsByIdentityRequest, GetTdhEditionsByIdentityResponse, GetTdhEditionsByWalletRequest, GetTdhEditionsByWalletResponse, GetTdhRulesRequest, GetTdhRulesResponse, GetTopCommunityMembersRequest, GetTopCommunityMembersResponse, GetTransactionsRequest, GetTransactionsResponse, GetUploadsRequest, GetUploadsResponse, GetWalletDelegationsRequest, GetWalletDelegationsResponse, GetWalletDistributionAllocationsRequest, GetWalletDistributionAllocationsResponse, GetWaveAllMentionCountRequest, GetWaveAllMentionCountResponse, GetWaveCompetitionDropsV2Request, GetWaveCompetitionDropsV2Response, GetWaveDecisionsV2Request, GetWaveDecisionsV2Response, GetWaveDropsV2Request, GetWaveDropsV2Response, GetWaveLeaderboardV2Request, GetWaveLeaderboardV2Response, GetWaveMetadataRequest, GetWaveMetadataResponse, GetWavePollsV2Request, GetWavePollsV2Response, GetWavesV2Request, GetWavesV2Response, GetWaveUndiscoveredDropsRequest, GetWaveUndiscoveredDropsResponse, InviteMemeCollaboratorsRequest, InviteMemeCollaboratorsResponse, ListCompetitionAwardsV3Request, ListCompetitionAwardsV3Response, ListCompetitionMyVotesV3Request, ListCompetitionMyVotesV3Response, ListProfileCmsAgentGrantsRequest, ListProfileCmsAgentGrantsResponse, ListProfileCmsAgentProposalsRequest, ListProfileCmsAgentProposalsResponse, ListProfileCmsPackagesRequest, ListProfileCmsPackagesResponse, ListWaveCurationDropsV2Request, ListWaveCurationDropsV2Response, ListWaveSubwavesRequest, ListWaveSubwavesResponse, PostDropForgeFundingRequest, PostDropForgeFundingResponse, PrepareMyWaveChatHistoryPurgeRequest, PrepareMyWaveChatHistoryPurgeResponse, PreviewGroupMembersRequest, PreviewGroupMembersResponse, PublishProfileCmsPackageRequest, PublishProfileCmsPackageResponse, PutDropForgeLaunchRequest, PutDropForgeLaunchResponse, PutDropForgeSettingsRequest, PutDropForgeSettingsResponse, ReadyDropForgeLaunchRequest, ReadyDropForgeLaunchResponse, RecoverDropForgeLaunchRequest, RecoverDropForgeLaunchResponse, RefreshPushInstallationBadgeRequest, RefreshPushInstallationBadgeResponse, ResolveDecentralizedMediaRequest, ResolveDecentralizedMediaResponse, RespondToMemeCollaborationRequest, RespondToMemeCollaborationResponse, ReviewProfileCmsAgentProposalRequest, ReviewProfileCmsAgentProposalResponse, RevokeProfileCmsAgentGrantRequest, RevokeProfileCmsAgentGrantResponse, RevokePushInstallationRequest, RevokePushInstallationResponse, RollbackProfileCmsPackageRequest, RollbackProfileCmsPackageResponse, SaveEulaConsentRequest, SaveEulaConsentResponse, SaveProfileCmsPackageDraftRequest, SaveProfileCmsPackageDraftResponse, SearchDraftWaveMentionsRequest, SearchDraftWaveMentionsResponse, SearchDropsInWaveV2Request, SearchDropsInWaveV2Response, SearchDropsV2Request, SearchDropsV2Response, SearchNftsRequest, SearchNftsResponse, SearchWaveAuthorsV2Request, SearchWaveAuthorsV2Response, SearchWaveMentionsRequest, SearchWaveMentionsResponse, SetCompetitionVoteV3Request, SetCompetitionVoteV3Response, SetDropReplyCollapseRequest, SetDropReplyCollapseResponse, SubmitProfileCmsAgentProposalRequest, SubmitProfileCmsAgentProposalResponse, UnpublishProfileCmsPackageRequest, UnpublishProfileCmsPackageResponse, UpdateCompetitionEntryContentV3Request, UpdateCompetitionEntryContentV3Response, UpdateCompetitionV3Request, UpdateCompetitionV3Response, UpdateDropForgeMetadataRequest, UpdateDropForgeMetadataResponse, UpdatePinnedWaveOrderRequest, UpdatePinnedWaveOrderResponse, UploadProfileCmsPackageStorageRequest, UploadProfileCmsPackageStorageResponse, ValidateMainStageTraitsV3Request, ValidateMainStageTraitsV3Response, ValidateProfileCmsAgentCandidateRequest, ValidateProfileCmsAgentCandidateResponse, ValidateProfileCmsAgentPatchRequest, ValidateProfileCmsAgentPatchResponse, ValidateProfileCmsPackageRequest, ValidateProfileCmsPackageResponse, ValidateWaveGroupsRequest, ValidateWaveGroupsResponse, VoteDropPollV2Request, VoteDropPollV2Response } from './operations';
 const router = asyncRouter();
 router.get(
   '/artwork-documentation/contexts/:id',
@@ -603,6 +604,18 @@ router.post(
   }
 );
 
+router.get(
+  '/blocks',
+  openApiOperation('getBlocks'),
+  cacheRequest(),
+  async (
+    req: GetBlocksRequest,
+    res: Response<ApiResponse<GetBlocksResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetBlocks(req));
+  }
+);
+
 router.post(
   '/collect/analyses',
   openApiOperation('analyzeCollectGoal'),
@@ -894,6 +907,42 @@ router.get(
     res: Response<ApiResponse<GetCommunityMetricsSeriesResponse>>
   ) => {
     await runOpenApiOperation(req, res, () => handleGetCommunityMetricsSeries(req));
+  }
+);
+
+router.get(
+  '/consolidated_uploads',
+  openApiOperation('getConsolidatedUploads'),
+  cacheRequest(),
+  async (
+    req: GetConsolidatedUploadsRequest,
+    res: Response<ApiResponse<GetConsolidatedUploadsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetConsolidatedUploads(req));
+  }
+);
+
+router.get(
+  '/consolidations',
+  openApiOperation('getConsolidations'),
+  cacheRequest(),
+  async (
+    req: GetConsolidationsRequest,
+    res: Response<ApiResponse<GetConsolidationsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetConsolidations(req));
+  }
+);
+
+router.get(
+  '/consolidations/:wallet',
+  openApiOperation('getConsolidationsForWallet'),
+  cacheRequest(),
+  async (
+    req: GetConsolidationsForWalletRequest,
+    res: Response<ApiResponse<GetConsolidationsForWalletResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetConsolidationsForWallet(req));
   }
 );
 
@@ -2886,6 +2935,30 @@ router.post(
 );
 
 router.get(
+  '/recent_tdh_history/:consolidation_key',
+  openApiOperation('getRecentTdhHistory'),
+  cacheRequest(),
+  async (
+    req: GetRecentTdhHistoryRequest,
+    res: Response<ApiResponse<GetRecentTdhHistoryResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetRecentTdhHistory(req));
+  }
+);
+
+router.get(
+  '/rememes_uploads',
+  openApiOperation('getRememesUploads'),
+  cacheRequest(),
+  async (
+    req: GetRememesUploadsRequest,
+    res: Response<ApiResponse<GetRememesUploadsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetRememesUploads(req));
+  }
+);
+
+router.get(
   '/rep/categories/:category/givers',
   openApiOperation('getGlobalRepCategoryGivers'),
   maybeAuthenticatedUser(),
@@ -2970,6 +3043,17 @@ router.get(
 );
 
 router.get(
+  '/settings',
+  openApiOperation('getSettings'),
+  async (
+    req: GetSettingsRequest,
+    res: Response<ApiResponse<GetSettingsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetSettings(req));
+  }
+);
+
+router.get(
   '/signed-records/anchor',
   openApiOperation('getSignedRecordsAnchor'),
   async (
@@ -3011,6 +3095,18 @@ router.get(
     res: Response<ApiResponse<GetTdhRulesResponse>>
   ) => {
     await runOpenApiOperation(req, res, () => handleGetTdhRules(req));
+  }
+);
+
+router.get(
+  '/tdh_global_history',
+  openApiOperation('getGlobalTdhHistory'),
+  cacheRequest(),
+  async (
+    req: GetGlobalTdhHistoryRequest,
+    res: Response<ApiResponse<GetGlobalTdhHistoryResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetGlobalTdhHistory(req));
   }
 );
 
@@ -3071,6 +3167,42 @@ router.get(
     res: Response<ApiResponse<GetTelemetryDiagnosticsBundleResponse>>
   ) => {
     await runOpenApiOperation(req, res, () => handleGetTelemetryDiagnosticsBundle(req));
+  }
+);
+
+router.get(
+  '/transactions',
+  openApiOperation('getTransactions'),
+  cacheRequest(),
+  async (
+    req: GetTransactionsRequest,
+    res: Response<ApiResponse<GetTransactionsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetTransactions(req));
+  }
+);
+
+router.get(
+  '/transactions_memelab',
+  openApiOperation('getMemeLabTransactions'),
+  cacheRequest(),
+  async (
+    req: GetMemeLabTransactionsRequest,
+    res: Response<ApiResponse<GetMemeLabTransactionsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetMemeLabTransactions(req));
+  }
+);
+
+router.get(
+  '/uploads',
+  openApiOperation('getUploads'),
+  cacheRequest(),
+  async (
+    req: GetUploadsRequest,
+    res: Response<ApiResponse<GetUploadsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetUploads(req));
   }
 );
 
