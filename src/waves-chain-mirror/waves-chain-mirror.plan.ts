@@ -16,7 +16,8 @@ import {
 import {
   ChainDecisionState,
   MirrorLookups,
-  TargetCompetitionState
+  TargetCompetitionState,
+  TargetScorePoint
 } from './waves-chain-mirror.types';
 import { planVoteWrites, VoteWrites } from './waves-chain-mirror.votes';
 import {
@@ -151,17 +152,21 @@ export function planDecision(input: PlanInput): DecisionPlan {
   // time, where a stored point is taken as the replaced version's: the
   // ratings take them from the log every run, and the history (written
   // once) does not.
-  const editBlock = planHistory({
-    ...area,
-    lookups: {
-      ...area.lookups,
-      voteEvents: () => area.lookups.editBlockVotes?.() ?? []
-    },
-    entries: historyEntries,
-    counter: new PlanCounter(),
-    chainEntryOf,
-    editedHeights
-  });
+  const editBlock = withStoredVoters(
+    planHistory({
+      ...area,
+      lookups: {
+        ...area.lookups,
+        voteEvents: () => area.lookups.editBlockVotes?.() ?? []
+      },
+      entries: historyEntries,
+      counter: new PlanCounter(),
+      chainEntryOf,
+      editedHeights
+    }),
+    target.scoreHistory,
+    chainEntryOf
+  );
   const weighted = new WeightedRatings(
     target.scoreHistory,
     [...history, ...editBlock],
@@ -202,4 +207,42 @@ export function planDecision(input: PlanInput): DecisionPlan {
     changes: counter.changes,
     waiting: counter.waiting
   };
+}
+
+/**
+ * The edit block's writes, each naming its voter only if 6529.io stored
+ * that voter's point of the block on the row: the voter was mapped when
+ * the event was read, and so for its changes after it. A voter mapped only
+ * later has the entry's total alone stored for all of them (a vote taken
+ * back since, say): its vote of the block would stand with nothing after
+ * it. It counts as any voter unmapped when voting, by its vote on the
+ * chain (planResults). A stored point the read leaves out has a later one
+ * of the voter's read, which holds from the read's start.
+ */
+function withStoredVoters(
+  writes: readonly HistoryWrite[],
+  stored: readonly TargetScorePoint[],
+  chainEntryOf: Map<HistoryWrite, string>
+): HistoryWrite[] {
+  const key = (entryRowId: string, voter: string, at: number) =>
+    `${entryRowId}|${voter}|${at}`;
+  const storedVoters = new Set(
+    stored
+      .filter((p) => p.kind === 'VOTER')
+      .map((p) => key(p.entryId, p.voterProfileId, p.occurredAt))
+  );
+  return writes.map((write) => {
+    if (
+      write.voterProfileId === null ||
+      storedVoters.has(
+        key(write.entryRowId, write.voterProfileId, write.occurredAt)
+      )
+    ) {
+      return write;
+    }
+    const totalOnly = { ...write, voterProfileId: null };
+    const chainEntry = chainEntryOf.get(write);
+    if (chainEntry !== undefined) chainEntryOf.set(totalOnly, chainEntry);
+    return totalOnly;
+  });
 }

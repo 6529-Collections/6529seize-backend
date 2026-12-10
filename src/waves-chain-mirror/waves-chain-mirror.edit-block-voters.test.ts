@@ -82,9 +82,13 @@ const point = (
  * E1 is edited at height 30 into E2. In that block V votes 10 on E2, and
  * takes it back at height 31. E2 wins the result after that: V has no vote
  * on the chain, and no release took one off it. Both of V's events are
- * behind the mirror's cursor, so a run reads no event of V.
+ * behind the mirror's cursor, so a run reads no event of V. 6529.io stored
+ * V's points as a voter's if V had its profile when they were read.
  */
-function world(voterProfile: string | null) {
+function world(
+  voterProfile: string | null,
+  readWithProfile = voterProfile !== null
+) {
   const store = new FakeMirrorStore();
   const index = new FakeMirrorIndex();
   store.chain.set(
@@ -153,7 +157,7 @@ function world(voterProfile: string | null) {
             dropUpdatedAt: EDIT_AT
           })
         ],
-        scoreHistory: voterProfile
+        scoreHistory: readWithProfile
           ? [
               point('AGGREGATE', 10, EDIT_AT, 1),
               point('VOTER', 10, EDIT_AT, 1),
@@ -229,6 +233,19 @@ describe('WavesChainMirror: a vote in the block of an edit', () => {
 
   it('writes the result with no winner vote for a voter there with no profile', async () => {
     const { store, index } = world(null);
+    const { report, results } = await run(store, index);
+    expect(report.decisions.failed).toBe(0);
+    expect(results.flatMap((r) => r.decisions.map((d) => d.id))).toEqual([
+      resultDecisionId(C, RESULT)
+    ]);
+    expect(results.flatMap((r) => r.winnerVotes)).toEqual([]);
+  });
+
+  it('writes no winner vote from the block of the edit for a voter given its profile after both its events were read', async () => {
+    // 6529.io stored the entry's total alone for both: V's vote of the
+    // block, read again, would stand without its taking back. V counts as
+    // a voter without a profile when voting: by its vote on the chain, none.
+    const { store, index } = world(PROFILE, false);
     const { report, results } = await run(store, index);
     expect(report.decisions.failed).toBe(0);
     expect(results.flatMap((r) => r.decisions.map((d) => d.id))).toEqual([
