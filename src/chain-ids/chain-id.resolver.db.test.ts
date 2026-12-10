@@ -358,9 +358,7 @@ describeWithSeed(
       ] as const) {
         expect(await resolver.toSiteIds(kind, [], ctx)).toEqual(new Map());
         expect(await resolver.toChainIds(kind, [], ctx)).toEqual(new Map());
-        expect(await resolver.toChainIds(kind, ['  '], ctx)).toEqual(
-          new Map()
-        );
+        expect(await resolver.toChainIds(kind, ['  '], ctx)).toEqual(new Map());
       }
     });
 
