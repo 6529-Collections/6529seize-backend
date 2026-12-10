@@ -13,6 +13,9 @@ import {
   SupplyEvidenceError
 } from './drop-forge.types';
 
+export const FINALIZED_INDEXING_LAG_WARNING =
+  'Transaction indexing coverage is more than five minutes behind finalized chain state';
+
 export interface ClaimSupply {
   total: number;
   edition: number;
@@ -76,9 +79,7 @@ async function finalizedSupplyBlock(
   if (block.timestamp <= data.phases.at(-1)!.end || block.number < minimumBlock)
     throw new LaunchSafetyError('Waiting for finalized post-mint evidence');
   if (finalized.timestamp - block.timestamp > 300)
-    throw new LaunchSafetyError(
-      'Transaction indexing coverage is more than five minutes behind finalized chain state'
-    );
+    throw new LaunchSafetyError(FINALIZED_INDEXING_LAG_WARNING);
   return { number: block.number, hash: block.hash, timestamp: block.timestamp };
 }
 
