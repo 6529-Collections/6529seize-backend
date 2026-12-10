@@ -543,6 +543,52 @@ describe('submission edits: an index row behind the chain', () => {
     ]);
     expect(edit.waiting.native_entry_full_read_after_gap).toBeUndefined();
   });
+
+  it("writes a new entry's drop after a withdrawal moved the last entry into the freed place", () => {
+    // A and B have drops. A is withdrawn, and in the same block the chain
+    // moves B, the last, into A's place; X then takes the next place.
+    const A = chainId('e5');
+    const B = chainId('e6');
+    const X = chainId('e7');
+    const contents = {
+      [A]: contentOf('A'),
+      [B]: contentOf('B'),
+      [X]: contentOf('X')
+    };
+    const start = aChainDecisionState(decision, {
+      entries: [placed(native(A), 0), placed(native(B), 1)]
+    });
+    const base = empty();
+    const target = applyWritesInMemory(
+      base,
+      planDecision({ chain: start, target: base, lookups: lookups(contents) })
+        .writes
+    );
+    const withdrawn = placed(native(A, { status: 'withdrawn' }), 0);
+    const moved = aChainDecisionState(decision, {
+      entries: [withdrawn, placed(native(B), 0), placed(native(X), 1)]
+    });
+    const p = planDecision({
+      chain: moved,
+      target,
+      lookups: lookups(contents)
+    });
+    expect(p.writes.nativeEntries).toEqual([
+      expect.objectContaining({ edit: false, dropId: X })
+    ]);
+    expect(p.waiting.native_entry_place_shared).toBeUndefined();
+    // Had the index not read B's move yet, X would wait for it.
+    const behind = aChainDecisionState(decision, {
+      entries: [withdrawn, placed(native(B), 1), placed(native(X), 1)]
+    });
+    const q = planDecision({
+      chain: behind,
+      target,
+      lookups: lookups(contents)
+    });
+    expect(q.writes.nativeEntries).toEqual([]);
+    expect(q.waiting).toMatchObject({ native_entry_place_shared: 1 });
+  });
 });
 
 describe("submission edits: the edit's time, from the log or the bound", () => {
@@ -847,6 +893,69 @@ describe("submission edits: the replaced version's votes count for nothing", () 
       planDecision({ chain, target: empty(), lookups: lookups() }).writes
     );
     expect(increasedAt(rebuilt)).toEqual([[ROW, null]]);
+    expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
+  });
+
+  it("gives the row the latest version's last increase when its id sorts before the version it replaced", () => {
+    // F, the first version, sorts after E2, its edit: the order of the
+    // ids does not choose the version the row follows.
+    const F = chainId('f1');
+    expect(E2 < F).toBe(true);
+    const ROW_F = nativeEntryRowId(C, F);
+    const OLD = CREATED + 60_000;
+    const INCREASED = EDITED_AT + 10_000;
+    const contents = { [F]: contentOf('First'), [E2]: contentOf('Second') };
+    const first = aChainDecisionState(decision, {
+      entries: [
+        native(F, {
+          total: '5',
+          data: { createdMs: CREATED, lastIncrease: { time: OLD } }
+        })
+      ],
+      votes: [aChainVote(F, V1, 5)],
+      board: [aBoardRow(F, 1, 5, 5)]
+    });
+    const fresh = empty();
+    const target = applyWritesInMemory(
+      fresh,
+      planDecision({ chain: first, target: fresh, lookups: lookups(contents) })
+        .writes
+    );
+    const increasedAt = (t: TargetCompetitionState) =>
+      t.runtime.map((r) => [r.entryId, r.lastIncreasedAt]);
+    expect(increasedAt(target)).toEqual([[ROW_F, OLD]]);
+    const chain = afterEdit({
+      entries: [
+        native(F, {
+          status: 'edited',
+          total: '5',
+          data: {
+            createdMs: CREATED,
+            lastIncrease: { time: OLD },
+            entryEditedTo: E2,
+            editedHeight: EDIT_HEIGHT
+          }
+        }),
+        native(E2, {
+          total: '3',
+          data: { createdMs: CREATED, lastIncrease: { time: INCREASED } }
+        })
+      ],
+      votes: [aChainVote(F, V1, 5), aChainVote(E2, V2, 3, 35)],
+      board: [aBoardRow(E2, 1, 3, 3)],
+      editTimes: new Map([[F, EDITED_AT]])
+    });
+    const live = applyWritesInMemory(
+      target,
+      planDecision({ chain, target, lookups: lookups(contents) }).writes
+    );
+    expect(increasedAt(live)).toEqual([[ROW_F, INCREASED]]);
+    const rebuilt = applyWritesInMemory(
+      empty(),
+      planDecision({ chain, target: empty(), lookups: lookups(contents) })
+        .writes
+    );
+    expect(increasedAt(rebuilt)).toEqual([[ROW_F, INCREASED]]);
     expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
   });
 
