@@ -27409,7 +27409,7 @@ paths:
         - xTDH
       summary: Create xTDH grant
       description: >-
-        New xTDH grants have stopped, and xTDH ends on 17 December 2026. Every
+        New xTDH grants have stopped, and xTDH ends on 14 December 2026. Every
         signed-in request gets 403.
       deprecated: true
       operationId: grantXTdh
@@ -27458,7 +27458,7 @@ paths:
       description: >-
         Stops or revokes a grant. valid_to must be earlier than the grant's
         current end; no end date, the same end or a later one gets 403, since
-        xTDH ends on 17 December 2026.
+        xTDH ends on 14 December 2026.
       operationId: updateXTdhGrant
       parameters:
         - name: id
