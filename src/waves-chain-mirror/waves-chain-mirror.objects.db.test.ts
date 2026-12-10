@@ -25,7 +25,7 @@ import {
 import { rawCidHexOf } from '@/chain-gateway/chain-gateway.client';
 import { WavesApiDb } from '@/api/waves/waves.api.db';
 import { UserGroupsDb } from '@/user-groups/user-groups.db';
-import { sqlExecutor } from '@/sql-executor';
+import { dbSupplier, sqlExecutor } from '@/sql-executor';
 import {
   clearMirrorTables,
   dumpTables,
@@ -68,6 +68,7 @@ import { WavesChainObjectsDb } from './waves-chain-mirror.objects.db';
 import { defaultObjectEffects } from './waves-chain-mirror.objects.effects';
 import { groupRowOf, NO_CRITERIA } from './waves-chain-mirror.groups';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
+import { WavesScopeService } from '@/waves-scope/waves-scope.service';
 
 const NOW = 1_765_000_000_000;
 const CREATED_AT = 1_764_500_000_000;
@@ -446,6 +447,73 @@ describe('WavesChainObjectsMirror in the database', () => {
     const again = await run();
     expect(again.report.waves).toMatchObject({ mirrored: 0, unchanged: 1 });
     expect(await dumpTables(sqlExecutor, TABLES)).toEqual(first);
+  });
+
+  it('before the switch-on, an imported wave it re-policied or closed reads as moving', async () => {
+    const CLOSED_WAVE = '0b1c2d3e-0000-4000-8000-0000000000ab';
+    await ensurePrincipalMap(sqlExecutor);
+    // The identity mirror stands at the group's height (the index's 20).
+    await identityMirrorAt(sqlExecutor, 20);
+    await mapPrincipals(sqlExecutor, { [P1]: 'profile-1' });
+    // Two waves as imported: chat on, no groups.
+    for (const [id, serial, name] of [
+      [LEGACY_WAVE, 1, 'Imported'],
+      [CLOSED_WAVE, 2, 'Closed']
+    ] as const) {
+      await sqlExecutor.executeNativeQueriesInTransaction(async (connection) =>
+        waves.insertWave(
+          {
+            ...aWave(
+              { created_by: 'profile-1', visibility_group_id: null },
+              { id, serial_no: serial, name }
+            ),
+            participation_required_metadata: [],
+            participation_required_media: [],
+            is_direct_message: false,
+            voting_credit_nfts: []
+          },
+          { connection }
+        )
+      );
+    }
+    // The chain made a group and made the first wave members-only with it,
+    // and it closed the second.
+    await seedGroup(
+      aChainGroupRow(G, { includes: [{ kind: 'principal', value: P1 }] })
+    );
+    await seedWave(
+      aChainWaveRow(W_IMPORTED, {
+        origin: 'legacy',
+        legacyId: LEGACY_WAVE,
+        policyVersion: 2,
+        read: G
+      })
+    );
+    await seedWave(
+      aChainWaveRow(chainWord('0d'), {
+        origin: 'legacy',
+        legacyId: CLOSED_WAVE,
+        status: 'closed'
+      })
+    );
+
+    const { report } = await run();
+    expect(report.groups).toMatchObject({ mirrored: 1, failed: 0 });
+    expect(report.waves).toMatchObject({ mirrored: 2, failed: 0 });
+    // By the rule alone, each wave now has a reason to stay on 6529.io.
+    expect(await waves.findWaveById(LEGACY_WAVE)).toMatchObject({
+      visibility_group_id: G
+    });
+    expect(await waves.findWaveById(CLOSED_WAVE)).toMatchObject({
+      chat_enabled: false,
+      admin_group_id: null
+    });
+    // The chain holds both, so they read as moving: the freeze holds them,
+    // and only the chain changes them.
+    const scope = new WavesScopeService(dbSupplier, () => false);
+    for (const id of [LEGACY_WAVE, CLOSED_WAVE]) {
+      expect(await scope.waveStays(id, {})).toBe(false);
+    }
   });
 
   it("keeps a wave description's moderation hold in chain_entry_holds, and reads it from there", async () => {

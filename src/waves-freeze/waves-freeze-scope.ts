@@ -22,6 +22,15 @@ import { wavesScopeService } from '@/waves-scope/waves-scope.service';
  * same check sees the write, so it also refuses a write that would make a
  * staying wave move, or make a group a moving wave uses: such a wave would
  * have changed after the freeze, and the chain does not hold it.
+ *
+ * Before the switch-on, and after it until the chain index is ready, the
+ * chain may already hold an imported wave the rule alone would keep here:
+ * the chain mirror copies the chain's groups for it, or its closing of it,
+ * onto the wave's row, and a decision made on the chain joins it. The scope
+ * reads such a wave as moving (src/waves-scope/waves-scope-held.ts), so
+ * these checks refuse its entries, votes and other writes with the
+ * freeze's refusal, and the decision loop leaves its decisions to the
+ * chain: one writer for each decision.
  */
 
 /** The wave a decision belongs to (a migrated one also names its legacy wave). */
