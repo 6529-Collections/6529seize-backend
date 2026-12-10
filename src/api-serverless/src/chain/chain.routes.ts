@@ -20,7 +20,8 @@ import { assertRelayedPollCreationOpen } from '@/waves-freeze/waves-chain-polls'
  * lists to also sign) have signed. Drafts come from the chain
  * gateway (POST /v1/draft); the wallet signs its typed data; the signatures
  * come here. POST /submit also takes what a session key may sign (profile
- * edits, votes, poll ballots, ratings) for the signed-in wallet's identity.
+ * edits, votes, poll ballots, ratings, and proxy TDH revokes and ratings)
+ * for the signed-in wallet's identity.
  */
 const router = asyncRouter();
 

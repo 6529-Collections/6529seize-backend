@@ -26,6 +26,8 @@ const VOTE_SET = 0x0606;
 const POLL_CREATE = 0x0607;
 const POLL_BALLOT_SET = 0x0608;
 const DECISION_CREATE = 0x0610;
+const PTDH_REVOKE = 0x0802;
+const PTDH_RATE = 0x0804;
 
 const TX = '0x' + 'f0'.repeat(32);
 const WALLET = '0x' + '1a'.repeat(20);
@@ -142,7 +144,9 @@ describe('the operation relay before the waves switch-on', () => {
     ['PROFILE_REPLACE', PROFILE_REPLACE],
     ['CAPABILITY_GRANT', CAPABILITY_GRANT],
     ['RATING_SET', RATING_SET],
-    ['BALANCE_TRANSFER', BALANCE_TRANSFER]
+    ['BALANCE_TRANSFER', BALANCE_TRANSFER],
+    ['PTDH_REVOKE', PTDH_REVOKE],
+    ['PTDH_RATE', PTDH_RATE]
   ];
 
   it('counts modules 0x04, 0x05 and 0x06 as waves operations, and no other', () => {
@@ -175,6 +179,28 @@ describe('the operation relay before the waves switch-on', () => {
       })
     ).rejects.toBeInstanceOf(WavesNotSwitchedOnException);
     expect(gateway.submit).not.toHaveBeenCalled();
+  });
+
+  it("relays a session key's proxy TDH revoke and rating before the switch-on", async () => {
+    const { service, gateway, limiter } = setup(SWITCH_ON - 1);
+    limiter.checkRateLimit.mockResolvedValue({ allowed: true });
+    gateway.getIdentityByWallet.mockResolvedValue({
+      principalId: '0x' + 'a1'.repeat(32)
+    });
+    for (const opType of [PTDH_REVOKE, PTDH_RATE]) {
+      await expect(
+        service.submit(
+          {
+            txId: TX,
+            unsigned: envelope(opType, true),
+            signatures: [{ role: 0, keyType: 2, sig: '0x' + 'e5'.repeat(64) }]
+          },
+          WALLET
+        )
+      ).resolves.toEqual(expect.objectContaining({ outcome: 'accepted' }));
+    }
+    expect(gateway.submit).toHaveBeenCalledTimes(2);
+    expect(gateway.getIdentityByWallet).toHaveBeenCalledWith(WALLET);
   });
 
   it('relays the same waves operation once the switch-on time comes, in the same process', async () => {
