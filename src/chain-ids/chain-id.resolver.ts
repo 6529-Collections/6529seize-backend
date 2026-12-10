@@ -54,6 +54,8 @@ const MAX_MERGE_HOPS = 8;
  */
 const MAX_UNWRITTEN_ASKED = 25;
 const UNWRITTEN_ASK_CONCURRENCY = 5;
+/** Gateway reads per call, merge hops included; past it the mapping stands. */
+const MAX_GATEWAY_READS = 50;
 
 type Gateway = Pick<
   typeof identityReadsGatewayClient,
@@ -662,7 +664,10 @@ type IdentityFate =
   | { readonly kind: 'closed' }
   | { readonly kind: 'merged'; readonly into: string };
 
-/** One call's gateway reads: each principal is asked once. */
+/**
+ * One call's gateway reads: each principal is asked once, and at most
+ * MAX_GATEWAY_READS principals in all.
+ */
 class IdentityLookups {
   private readonly asked = new Map<string, Promise<ChainIdentity | null>>();
 
@@ -671,6 +676,11 @@ class IdentityLookups {
   get(principal: string): Promise<ChainIdentity | null> {
     let identity = this.asked.get(principal);
     if (!identity) {
+      if (this.asked.size >= MAX_GATEWAY_READS) {
+        return Promise.reject(
+          new Error(`${MAX_GATEWAY_READS} gateway reads this call`)
+        );
+      }
       identity = this.gateway.getIdentityByPrincipal(principal);
       this.asked.set(principal, identity);
     }
