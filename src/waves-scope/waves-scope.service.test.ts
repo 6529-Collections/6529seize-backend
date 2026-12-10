@@ -459,20 +459,33 @@ describe('statement sizes', () => {
   });
 
   // Before the switch-on and while the index isn't ready, the statements
-  // carry what the chain already holds, from every chain table.
+  // carry what the chain already holds, from every chain table; once it is
+  // ready, the index's mapping in its place. Each state by its name, then
+  // whether it is switched on and the index's readiness.
   const STATES = [
-    [false, 'ready'],
-    [true, 'ready'],
-    [true, 'not ready']
+    ['before the switch-on', false, 'ready'],
+    ['switched on, index not ready', true, 'not ready'],
+    ['switched on, index ready', true, 'ready']
   ] as const;
   const fakeIn = (
-    readiness: (typeof STATES)[number][1],
+    readiness: (typeof STATES)[number][2],
     options: Parameters<typeof fakeDb>[0] = {}
   ) => fakeDb(readiness === 'ready' ? options : { ...options, state: null });
+  // How close a full statement comes to the pin size, in the test output:
+  // one line for each statement in each state.
+  const writeSize = (
+    statement: string,
+    ids: number,
+    state: string,
+    bytes: number
+  ) =>
+    process.stdout.write(
+      `[SCOPE STATEMENT BYTES] ${statement}, ${ids} chain ids, ${state}: ${bytes} of ${PROXY_PIN_STATEMENT_BYTES}\n`
+    );
 
   it.each(STATES)(
-    'reads wave scopes in statements of at most 80 chain ids, each under the pin size (switched on: %s, index %s)',
-    async (switchedOn, readiness) => {
+    'reads wave scopes in statements of at most 80 chain ids, each under the pin size (%s)',
+    async (state, switchedOn, readiness) => {
       const fake = fakeIn(readiness);
       const { scope } = service(fake.db, switchedOn);
       const waveIds = ids(200);
@@ -487,16 +500,18 @@ describe('statement sizes', () => {
       ]);
       for (const read of reads)
         expect(formattedBytes(read)).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
-      // How close a full statement comes to the pin size, in the output.
-      process.stdout.write(
-        `[SCOPE STATEMENT BYTES] ${SCOPE_WAVE_IDS_PER_STATEMENT} chain ids, switched on: ${switchedOn}, index ${readiness}: ${formattedBytes(reads[0])} of ${PROXY_PIN_STATEMENT_BYTES}\n`
+      writeSize(
+        'wave statement',
+        SCOPE_WAVE_IDS_PER_STATEMENT,
+        state,
+        formattedBytes(reads[0])
       );
     }
   );
 
   it.each(STATES)(
-    'asks about groups in statements of at most 10 chain ids, each under the pin size (switched on: %s, index %s)',
-    async (switchedOn, readiness) => {
+    'asks about groups in statements of at most 10 chain ids, each under the pin size (%s)',
+    async (state, switchedOn, readiness) => {
       const groupIds = ids(25);
       const fake = fakeIn(readiness, { usedIn: [groupIds[24]] });
       const { scope } = service(fake.db, switchedOn);
@@ -509,6 +524,12 @@ describe('statement sizes', () => {
       ]);
       for (const ask of asks)
         expect(formattedBytes(ask)).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+      writeSize(
+        'group statement',
+        SCOPE_GROUP_IDS_PER_STATEMENT,
+        state,
+        formattedBytes(asks[0])
+      );
     }
   );
 });
