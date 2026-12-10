@@ -16,7 +16,10 @@ import {
 } from '@/constants';
 import { resolveEns } from '@/db-api';
 import { DbPoolName } from '@/db-query.options';
-import { MARKET_DEPTH_TOKEN_ACTIVITY_INDEX } from '@/entities/IMarketDepth';
+import {
+  MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX
+} from '@/entities/IMarketDepth';
 import { BadRequestException } from '@/exceptions';
 import { marketDepthEventRetentionCutoff } from '@/market-depth/market-depth-retention';
 import { MarketDepthEventInput } from '@/market-depth/market-depth.types';
@@ -89,6 +92,23 @@ interface TransactionRow extends ApiTransaction {
 
 interface MarketEventRow extends MarketDepthEventInput {
   occurred_at: Date;
+}
+
+interface IndexChoice {
+  /** Goes after `SELECT`: an optimizer hint, ignored if the index is missing. */
+  select: string;
+  /** Goes after the table alias: `FORCE INDEX`, an error if it is missing. */
+  table: string;
+}
+
+const NO_INDEX_CHOICE: IndexChoice = { select: '', table: '' };
+
+function forceIndex(name: string): IndexChoice {
+  return { select: '', table: ` FORCE INDEX (\`${name}\`)` };
+}
+
+function indexHint(name: string): IndexChoice {
+  return { select: `/*+ INDEX(e \`${name}\`) */ `, table: '' };
 }
 
 interface ActivitySelection {
@@ -225,6 +245,49 @@ function transactionTypePredicate(filter: string): string | null {
   }
 }
 
+type MarketEventScope = [name: string, predicate: string, index?: IndexChoice];
+
+/** The branches selected separately before their IDs are merged. */
+function marketEventScopes(
+  selection: ActivitySelection,
+  kinds: string[] | null,
+  splitByWalletRole: boolean
+): MarketEventScope[] {
+  if (selection.tokenId) {
+    // Both token indexes read one token's events, or with `token_id IS NULL`
+    // the collection-level ones, newest first. Left to choose, MySQL can
+    // take the contract/time/kind index instead and read every recent event
+    // of the collection to find a few of the branch's.
+    // Without an action filter nearly every event matches, so the token
+    // index stops at the row limit. With one, matches can be rare or
+    // absent: the token index would read each event of the 30-day window
+    // from the table to test its kind, while the kind index tests it on
+    // index entries. The kind index is migration-managed, so an optimizer
+    // hint names it; MySQL ignores the hint while the index is missing.
+    // Neither index has the maker or taker, so with a wallet filter MySQL
+    // chooses for the collection-level branch.
+    const tokenIndex = kinds
+      ? indexHint(MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name)
+      : forceIndex(MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name);
+    const scopes: MarketEventScope[] = [
+      ['token_events', 'e.token_id=:tokenId', tokenIndex]
+    ];
+    if (selection.slugs?.length)
+      scopes.push([
+        'collection_events',
+        'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
+        selection.walletRequested ? NO_INDEX_CHOICE : tokenIndex
+      ]);
+    return scopes;
+  }
+  if (splitByWalletRole)
+    return [
+      ['maker_events', 'e.maker IN (:wallets)'],
+      ['taker_events', 'e.taker IN (:wallets)']
+    ];
+  return [];
+}
+
 export class NftMarketActivityService extends LazyDbAccessCompatibleService {
   constructor(
     supplyDb: () => SqlExecutor,
@@ -306,44 +369,17 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
           e.token_id, e.collection_slug, e.quantity, e.maker, e.taker,
           e.price_decimal, e.currency_contract, e.currency_symbol, e.currency_decimals,
           e.order_id, e.transaction_hash, e.provider_at, e.observed_at, e.occurred_at`;
-    const candidateQuery = (scope: string, indexHint = '') =>
-      `SELECT e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e${indexHint}
+    const candidateQuery = (scope: string, index = NO_INDEX_CHOICE) =>
+      `SELECT ${index.select}e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e${index.table}
        WHERE ${conditions.join(' AND ')} AND ${scope}
        ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT :rowLimit`;
-    const scopes: [name: string, predicate: string, indexHint?: string][] = [];
-    if (selection.tokenId) {
-      // The token index reads one token's events, or with `token_id IS NULL`
-      // the collection-level ones, newest first. Left to choose, MySQL can
-      // take the collection's time index instead and read every recent event
-      // of the collection to find a few of the token's.
-      const tokenIndex = ` FORCE INDEX (\`${MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name}\`)`;
-      // One token's events are few, so this branch stays small whatever
-      // else filters it.
-      scopes.push(['token_events', 'e.token_id=:tokenId', tokenIndex]);
-      // Collection-level events are many, and the token index has no wallet
-      // or action. It stops at the row limit only when almost every
-      // collection-level event matches, so with a wallet or action filter
-      // MySQL chooses.
-      const collectionIndex =
-        kinds || selection.walletRequested ? '' : tokenIndex;
-      if (selection.slugs?.length)
-        scopes.push([
-          'collection_events',
-          'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
-          collectionIndex
-        ]);
-    } else if (splitByWalletRole) {
-      scopes.push(
-        ['maker_events', 'e.maker IN (:wallets)'],
-        ['taker_events', 'e.taker IN (:wallets)']
-      );
-    }
+    const scopes = marketEventScopes(selection, kinds, splitByWalletRole);
     // Apply all filters before each branch limit. The same event can match
     // both wallet roles, so deduplicate their IDs before the final limit.
     const branches = scopes
       .map(
-        ([name, predicate, indexHint]) =>
-          `${name} AS (${candidateQuery(predicate, indexHint)})`
+        ([name, predicate, index]) =>
+          `${name} AS (${candidateQuery(predicate, index)})`
       )
       .join(', ');
     const union = splitByWalletRole ? ' UNION DISTINCT ' : ' UNION ALL ';

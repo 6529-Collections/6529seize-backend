@@ -93,6 +93,92 @@ describe('generateOpenApiRouteFiles', () => {
     );
     expect(getFile(document, 'operations.ts')).not.toContain('"If-Match"');
   });
+
+  it('resolves component parameter refs', () => {
+    const document: OpenApiDocument = {
+      components: {
+        parameters: {
+          PasswordHeader: {
+            name: 'x-6529-auth',
+            in: 'header',
+            schema: { type: 'string' }
+          },
+          PageParam: {
+            name: 'page',
+            in: 'query',
+            schema: { type: 'integer' }
+          }
+        }
+      },
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [
+              { $ref: '#/components/parameters/PasswordHeader' },
+              { $ref: '#/components/parameters/PageParam' }
+            ],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'handleGetMemesLite(req)'
+    );
+    const operations = getFile(document, 'operations.ts');
+    expect(operations).toContain('"page"?: number;');
+    expect(operations).not.toContain('"x-6529-auth"');
+  });
+
+  it('fails when a parameter ref does not resolve to a parameter', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [{ $ref: '#/components/parameters/Missing' }],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for getMemesLite: parameter $ref #/components/parameters/Missing does not resolve to a parameter'
+    );
+  });
   it('generates typed route wiring only for opted-in operations', () => {
     const document: OpenApiDocument = {
       paths: {

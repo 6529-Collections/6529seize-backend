@@ -60,7 +60,10 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   'schema ApiOwnerBalance.required': ['xtdh', 'xtdh_rank'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
-  ]
+  ],
+  // NFT media rows: NextGen rows have never carried an id, and only The Memes,
+  // gradients and Meme Lab rows carry animation_compact.
+  'schema ApiNftMedia.required': ['id', 'animation_compact']
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -206,6 +209,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /identity-subscriptions/incoming/{target_type}/{target_id}.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiIncomingIdentitySubscriptionsPage' }
   ],
+  // Meme Card rows from /memes_extended_data have never carried
+  // has_distribution and have always served metadata as JSON text.
+  [
+    'schema ApiMemesExtendedData.allOf',
+    [{ $ref: '#/components/schemas/ApiMemesExtendedDataNft' }]
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],
@@ -216,7 +225,18 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ['schema ApiIdentity.properties.tdh_rate.format', 'double'],
   ['schema ApiIdentity.properties.xtdh_rate.format', 'double'],
   ['schema ApiProfileMin.properties.tdh_rate.format', 'double'],
-  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double']
+  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double'],
+  // NFT rows carry has_distribution as 1 or 0 from a SQL CASE, never a boolean.
+  ['schema ApiNft.properties.has_distribution.type', 'integer'],
+  // NFT media ids are integers for The Memes, gradients and Meme Lab and
+  // strings for ReMemes, so the field stays untyped, as in ApiNftHistoryChange.
+  [
+    'schema ApiNftMedia.properties.id',
+    {
+      description:
+        'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
+  ]
 ]);
 
 // The handler has always read these query parameters under other names.
@@ -441,6 +461,23 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
       expect(currentSchemas).toHaveProperty(name);
       assertSchemaCompatible(schema, currentSchemas[name], `schema ${name}`);
     }
+  });
+
+  it('keeps ApiMemesExtendedDataNft in step with ApiNft', () => {
+    const { ApiNft: nft, ApiMemesExtendedDataNft: memeNft } =
+      current.components.schemas;
+    const {
+      has_distribution: _hasDistribution,
+      metadata: _metadata,
+      ...sharedProperties
+    } = nft.properties;
+    const { metadata, ...memeSharedProperties } = memeNft.properties;
+    expect(memeNft.type).toEqual(nft.type);
+    expect(memeNft.required).toEqual(
+      nft.required.filter((field: string) => field !== 'has_distribution')
+    );
+    expect(memeSharedProperties).toEqual(sharedProperties);
+    expect(metadata.type).toEqual('string');
   });
 
   it('declares an integer display level on mention search results', () => {
