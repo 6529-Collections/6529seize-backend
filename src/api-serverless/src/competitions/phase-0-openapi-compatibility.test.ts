@@ -43,7 +43,13 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site'],
+  // Drops and reply previews gain chain_id, the entry's id on the 6529 chain
+  // (null for a drop that isn't one): a response field added.
+  'schema ApiDrop.required': ['chain_id'],
+  'schema ApiDropV2.required': ['chain_id'],
+  'schema ApiDropWithoutWave.required': ['chain_id'],
+  'schema ApiReplyToDropV2.required': ['chain_id']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([

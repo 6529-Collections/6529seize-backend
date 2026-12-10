@@ -29,6 +29,11 @@ import { enums } from '@/enums';
 import { env } from '@/env';
 import { numbers } from '@/numbers';
 import { DropReplyPreview, dropsDb, DropsDb } from '@/drops/drops.db';
+import {
+  EntryChainIdLookup,
+  findEntryChainIds
+} from '@/api/drops/drop-entry-chain-ids';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { dropNftLinksDb, DropNftLinksDb } from '@/drops/drop-nft-links.db';
 import { attachmentsDb, AttachmentsDb } from '@/attachments/attachments.db';
 import { mapAttachmentToApiAttachment } from '@/api/attachments/attachments.mappers';
@@ -164,7 +169,8 @@ export class ApiDropMapper {
     private readonly authorSignaturesDb: Pick<
       DeviceSigningDb,
       'findAuthorSignedDropIds'
-    > = deviceSigningDb
+    > = deviceSigningDb,
+    private readonly entryChainIds: EntryChainIdLookup = chainIdResolver
   ) {}
 
   public async mapDrops(
@@ -252,6 +258,18 @@ export class ApiDropMapper {
         dropIds,
         ctx.connection
       );
+      const replyPreviewsPromise = this.dropsDb.getReplyPreviewsByDropIds(
+        replyDropIds,
+        ctx
+      );
+      // The drops and the drops they reply to: one query for all.
+      const entryChainIdsPromise = replyPreviewsPromise.then((previews) =>
+        findEntryChainIds(
+          [...entities, ...Object.values(previews)],
+          ctx,
+          this.entryChainIds
+        )
+      );
       const mentionedWaveOverviewsPromise = mentionedWavesPromise.then(
         (mentionedWaves) =>
           this.getMentionedWaveOverviews(
@@ -294,7 +312,8 @@ export class ApiDropMapper {
         moderationPresentations,
         repliesCountByDropId,
         collapsedReplyRoots,
-        authorSignedDropIds
+        authorSignedDropIds,
+        entryChainIds
       ] = await Promise.all([
         this.identityFetcher.getApiIdentityOverviewsByIds(authorIds, ctx),
         this.dropsDb.findAuthorWaveParticipationByDropContexts(
@@ -346,7 +365,7 @@ export class ApiDropMapper {
               ctx.connection
             )
           : Promise.resolve({} as Record<string, ActivityEventAction[]>),
-        this.dropsDb.getReplyPreviewsByDropIds(replyDropIds, ctx),
+        replyPreviewsPromise,
         this.submissionVotingSummaries(submissionDropIds, ctx),
         contextProfileId && participatoryDropEntities.length
           ? this.dropVotingService.findCreditLeftForVotingForDrops(
@@ -382,7 +401,8 @@ export class ApiDropMapper {
           ctx,
           options.includeWaveWideReplyRoots
         ),
-        this.authorSignaturesDb.findAuthorSignedDropIds(dropIds, ctx)
+        this.authorSignaturesDb.findAuthorSignedDropIds(dropIds, ctx),
+        entryChainIdsPromise
       ]);
 
       const referencedNftsByDropId = this.groupByDropId(referencedNfts);
@@ -418,6 +438,7 @@ export class ApiDropMapper {
           const author = authorsById[drop.author_id];
           acc[drop.id] = this.mapDrop({
             drop,
+            entryChainIds,
             author:
               mainStageWaveId && drop.wave_id === mainStageWaveId
                 ? author
@@ -471,10 +492,15 @@ export class ApiDropMapper {
             );
             // Signed events name the author's wallet.
             acc[drop.id].is_author_signed = false;
+            // So does the entry on the chain.
+            acc[drop.id].chain_id = null;
           }
           const reply = acc[drop.id].reply_to_drop;
-          if (reply && hiddenDropIds.has(reply.id) && reply.author) {
-            reply.author = { handle: 'Anonymous', is_anonymous: true };
+          if (reply && hiddenDropIds.has(reply.id)) {
+            reply.chain_id = null;
+            if (reply.author) {
+              reply.author = { handle: 'Anonymous', is_anonymous: true };
+            }
           }
           acc[drop.id].collaborators = anonymous
             ? []
@@ -559,6 +585,7 @@ export class ApiDropMapper {
 
   private mapDrop({
     drop,
+    entryChainIds,
     author,
     partOne,
     partOneMedia,
@@ -592,6 +619,7 @@ export class ApiDropMapper {
     replyModerationPresentation
   }: {
     drop: DropEntity;
+    entryChainIds: ReadonlyMap<string, string>;
     author: ApiDropV2['author'];
     partOne?: { content: string | null };
     partOneMedia: DropMediaEntity[];
@@ -626,6 +654,7 @@ export class ApiDropMapper {
   }): ApiDropV2 {
     const apiDrop: ApiDropV2 = {
       id: drop.id,
+      chain_id: entryChainIds.get(drop.id) ?? null,
       serial_no: drop.serial_no,
       created_at: drop.created_at,
       is_signed: !!drop.signature,
@@ -659,6 +688,7 @@ export class ApiDropMapper {
     if (drop.reply_to_drop_id) {
       apiDrop.reply_to_drop = this.mapReplyToDrop(
         drop.reply_to_drop_id,
+        entryChainIds.get(drop.reply_to_drop_id) ?? null,
         replyPreview,
         replyModerationPresentation
       );
@@ -776,6 +806,7 @@ export class ApiDropMapper {
 
   private mapReplyToDrop(
     dropId: string,
+    chainId: string | null,
     replyPreview?: DropReplyPreview,
     presentation?: ContentModerationPresentation
   ): ApiReplyToDropV2 {
@@ -783,6 +814,7 @@ export class ApiDropMapper {
       presentation ?? this.getDefaultModerationPresentation();
     const apiReply: ApiReplyToDropV2 = {
       id: dropId,
+      chain_id: chainId,
       viewer_context: resolvedPresentation.viewer,
       moderation: {
         status: resolvedPresentation.moderation
