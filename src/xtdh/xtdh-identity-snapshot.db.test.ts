@@ -32,6 +32,20 @@ it('publishes all xTDH fields together using current REP and TDH', async () => {
   expect(execute.mock.calls[2][2]).toEqual({ wrappedConnection: connection });
 });
 
+it('leaves levels alone once identities are on the chain', async () => {
+  const original = process.env.FEATURE_IDENTITY_ON_CHAIN;
+  process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+  try {
+    const { repo, execute } = fixture();
+    await repo.publish({ connection });
+    expect(execute.mock.calls[2][0]).toContain('i.xtdh_rate = w.xtdh_rate');
+    expect(execute.mock.calls[2][0]).not.toContain('level_raw');
+  } finally {
+    if (original === undefined) delete process.env.FEATURE_IDENTITY_ON_CHAIN;
+    else process.env.FEATURE_IDENTITY_ON_CHAIN = original;
+  }
+});
+
 it.each(
   [
     [],

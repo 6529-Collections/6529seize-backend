@@ -1,4 +1,5 @@
 import { IDENTITIES_TABLE } from '@/constants';
+import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { RequestContext } from '@/request.context';
 import { LazyDbAccessCompatibleService } from '@/sql-executor';
 import { XTdhIdentitySnapshotChangedError } from '@/xtdh/xtdh-identity-snapshot-changed-error';
@@ -113,14 +114,19 @@ export class XTdhIdentitySnapshotDb extends LazyDbAccessCompatibleService {
       ) {
         throw new XTdhIdentitySnapshotChangedError();
       }
+      // From switch-on the identity mirror writes levels from the chain,
+      // REP + TDH: xTDH stays out of them.
+      const level = isIdentityOnChain()
+        ? ''
+        : `,
+             i.level_raw = i.rep + i.tdh + w.xtdh`;
       await this.db.execute(
         `UPDATE ${IDENTITIES_TABLE} i JOIN ${WORK_TABLE} w
            ON w.consolidation_key = i.consolidation_key
          SET i.produced_xtdh = w.produced_xtdh,
              i.granted_xtdh = w.granted_xtdh,
              i.xtdh = w.xtdh,
-             i.xtdh_rate = w.xtdh_rate,
-             i.level_raw = i.rep + i.tdh + w.xtdh`,
+             i.xtdh_rate = w.xtdh_rate${level}`,
         undefined,
         { wrappedConnection: ctx.connection }
       );

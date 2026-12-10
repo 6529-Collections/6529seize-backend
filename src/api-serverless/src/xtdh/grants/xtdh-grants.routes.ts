@@ -7,12 +7,9 @@ import {
 import { Request, Response } from 'express';
 import { ApiResponse } from '../../api-response';
 import { getValidatedByJoiOrThrow } from '../../validation';
-import { ApiXTdhCreateGrantSchema } from './xtdh-grants.validator';
 import { ForbiddenException } from '../../../../exceptions';
 import { Time, Timer } from '../../../../time';
-import { createXTdhGrantUseCase } from '../../../../xtdh/create-xtdh-grant.use-case';
 import { xTdhGrantApiConverter } from './xtdh-grant.api-converter';
-import { appFeatures } from '../../../../app-features';
 import {
   ApiXTdhGrantUpdateRequestSchema,
   XTdhGrantSearchRequestApiModel,
@@ -27,6 +24,10 @@ import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
 import { ApiXTdhGrantUpdateRequest } from '../../generated/models/ApiXTdhGrantUpdateRequest';
 import { ApiXTdhGrantTokensPage } from '../../generated/models/ApiXTdhGrantTokensPage';
 import { ApiXTdhCreateGrant } from '../../generated/models/ApiXTdhCreateGrant';
+
+/** xTDH ends on 17 December 2026; no grant is made from now on. */
+export const XTDH_GRANTS_STOPPED_MESSAGE =
+  'New xTDH grants have stopped. xTDH ends on 17 December.';
 
 const router = asyncRouter();
 
@@ -145,43 +146,10 @@ router.post(
   '/',
   needsAuthenticatedUser(),
   async (
-    req: Request<any, any, ApiXTdhCreateGrant, any, any>,
-    res: Response<ApiResponse<ApiXTdhGrant>>
+    _req: Request<any, any, ApiXTdhCreateGrant, any, any>,
+    _res: Response<ApiResponse<ApiXTdhGrant>>
   ) => {
-    if (!appFeatures.isXTdhEnabled()) {
-      throw new ForbiddenException(
-        `This endpoint is part of an ongoing development and is not yet enabled`
-      );
-    }
-    const apiCreateXTdhGrant = getValidatedByJoiOrThrow(
-      req.body,
-      ApiXTdhCreateGrantSchema
-    );
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const grantorId = authenticationContext.getActingAsId();
-    if (!grantorId) {
-      throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
-      );
-    }
-    if (authenticationContext.isAuthenticatedAsProxy()) {
-      throw new ForbiddenException(`Proxies can't create xTDH grants`);
-    }
-
-    const createCommand = xTdhGrantApiConverter.fromApiCreateXTdhGrantToModel({
-      apiCreateXTdhGrant,
-      grantorId
-    });
-    const model = await createXTdhGrantUseCase.handle(createCommand, {
-      timer
-    });
-    const apiResponse =
-      await xTdhGrantApiConverter.fromXTdhGrantModelToApiXTdhGrant(model, {
-        authenticationContext,
-        timer
-      });
-    res.send(apiResponse);
+    throw new ForbiddenException(XTDH_GRANTS_STOPPED_MESSAGE);
   }
 );
 
