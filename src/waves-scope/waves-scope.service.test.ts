@@ -487,6 +487,10 @@ describe('statement sizes', () => {
       ]);
       for (const read of reads)
         expect(formattedBytes(read)).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+      // How close a full statement comes to the pin size, in the output.
+      process.stdout.write(
+        `[SCOPE STATEMENT BYTES] ${SCOPE_WAVE_IDS_PER_STATEMENT} chain ids, switched on: ${switchedOn}, index ${readiness}: ${formattedBytes(reads[0])} of ${PROXY_PIN_STATEMENT_BYTES}\n`
+      );
     }
   );
 
