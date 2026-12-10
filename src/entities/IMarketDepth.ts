@@ -279,6 +279,20 @@ export const MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX = {
     'kind'
   ]
 };
+// One action kind of a token's events, or with `token_id IS NULL` of the
+// collection-level ones, newest first. A kind with no recent events is a
+// single lookup, where the time-ordered indexes read the whole 30-day window.
+export const MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX = {
+  name: 'idx_market_depth_events_token_kind_occurred',
+  columns: [
+    'chain_id',
+    'contract',
+    'token_id',
+    'kind',
+    'occurred_at',
+    'event_id'
+  ]
+};
 // Collection-wide activity: newest events of one contract in index order.
 // `kind` lets the action filter run on index entries, so only the returned
 // page is read from the table.
@@ -288,6 +302,11 @@ export const MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX = {
 };
 
 @Entity(MARKET_DEPTH_EVENTS_TABLE)
+@Index(
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX.name,
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX.columns,
+  { synchronize: false }
+)
 @Index(
   MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name,
   MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.columns,
