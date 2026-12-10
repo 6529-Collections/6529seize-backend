@@ -78,6 +78,10 @@ interface ChainState {
   votes: Map<string, Map<string, ChainObject>>;
   /** pollId -> cluster -> { selection, version } */
   ballots: Map<string, Map<string, ChainObject>>;
+  /** EntryEditedTo: an edited entry -> the entry that replaced it */
+  edits: Map<string, string>;
+  /** An entry an edit made -> its block's height (IdToNumber) */
+  numberHeights: Map<string, number>;
 }
 
 function emptyState(): ChainState {
@@ -91,7 +95,9 @@ function emptyState(): ChainState {
     entries: new Map(),
     results: new Map(),
     votes: new Map(),
-    ballots: new Map()
+    ballots: new Map(),
+    edits: new Map(),
+    numberHeights: new Map()
   };
 }
 
@@ -99,7 +105,7 @@ function emptyState(): ChainState {
 // fake's objects: enumerations as codes, 64-bit values as decimal text.
 const CODES = {
   origin: { native: 1, legacy: 2 },
-  entry: { active: 1, winner: 2, withdrawn: 3, disqualified: 4 },
+  entry: { active: 1, winner: 2, withdrawn: 3, disqualified: 4, edited: 5 },
   result: { counting: 0, skipped: 1, decided: 2, cancelled: 3 },
   stage: { none: 0, scoring: 1, final: 3 },
   decision: { draft: 1, published: 2, ended: 3, archived: 4 },
@@ -694,6 +700,58 @@ export class FakeChain implements WavesChainApi {
     if (!old && entry.status === 'active') list.push(entryId);
     this.live.entries.set(entryId, entry);
     this.commit([this.entryRecord(entryId)]);
+  }
+
+  /**
+   * SUBMISSION_EDIT (rule version 16): `entryId` becomes edited in place
+   * (its version up by one, its total kept) and `nextId` takes its list
+   * place: ACTIVE, no votes, the old entry's createdMs and listIndex, with
+   * EntryEditedTo[entryId] = nextId. The block's records come in family and
+   * key order, as the node gives them.
+   */
+  edit(entryId: string, nextId: string, fields: ChainObject = {}) {
+    const old = this.live.entries.get(entryId) as ChainObject;
+    const decisionId = old.decisionId as string;
+    const list = this.activeList(decisionId);
+    const i = list.indexOf(entryId);
+    if (i >= 0) list[i] = nextId;
+    this.live.entries.set(entryId, {
+      ...old,
+      status: 'edited',
+      version: Number(old.version ?? 1) + 1
+    });
+    this.live.entries.set(nextId, {
+      entryId: nextId,
+      decisionId,
+      author: old.author,
+      status: 'active',
+      total: '0',
+      tLast: this.nextTime,
+      origin: 'native',
+      createdMs: old.createdMs,
+      manifestHash: id(`fe${nextId.slice(-8)}`),
+      version: 1,
+      listIndex: old.listIndex,
+      ...fields
+    });
+    this.live.edits.set(entryId, nextId);
+    // The edit's block, the one commit() below makes.
+    this.live.numberHeights.set(nextId, this.height + 1);
+    this.commit([
+      this.entryRecord(entryId),
+      this.entryRecord(nextId),
+      {
+        family: '0x0610',
+        keyFields: { decisionId, i: Number(old.listIndex ?? 0) },
+        valueFields: { entryId: nextId }
+      },
+      {
+        family: '0x0617',
+        keyFields: { entryId },
+        valueFields: { next: nextId }
+      },
+      this.decisionRecord(decisionId)
+    ]);
   }
 
   // ---------------------------------------------------- votes and the scan
@@ -1394,8 +1452,33 @@ export class FakeChain implements WavesChainApi {
     );
   }
 
-  async feed(from: number): Promise<ChainFeedPage> {
+  /** The EntryEditedTo records read by key. */
+  editReads: string[] = [];
+
+  async entryEditedTo(entryId: string, at: number) {
+    this.call('entryEditedTo');
+    this.editReads.push(entryId);
+    return this.stateAt(at).edits.get(entryId) ?? null;
+  }
+
+  /** The IdToNumber records read by key. */
+  numberReads: string[] = [];
+
+  async entryNumberHeight(entryId: string, at: number) {
+    this.call('entryNumberHeight');
+    this.numberReads.push(entryId);
+    return this.stateAt(at).numberHeights.get(entryId) ?? null;
+  }
+
+  /** The families the last feed read asked for. */
+  feedFamilies: readonly string[] = [];
+
+  async feed(
+    from: number,
+    families: readonly string[] = []
+  ): Promise<ChainFeedPage> {
     this.call('feed');
+    this.feedFamilies = families;
     if (from < this.goneBelow || this.goneTimes > 0) {
       if (this.goneTimes > 0) this.goneTimes--;
       throw new ChainGatewayError('/v1/feed: gone', 410, 'gone', '/v1/feed');

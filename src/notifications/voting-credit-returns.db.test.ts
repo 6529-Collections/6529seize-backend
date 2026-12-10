@@ -485,5 +485,89 @@ describeWithSeed(
         )
       ).toHaveLength(1);
     });
+
+    describe('an edit made on the chain', () => {
+      const captureEdit = (
+        replacedEntryId = '0xe1',
+        recipients = [
+          { voterProfileId: 'many', amount: 100 },
+          { voterProfileId: 'one', amount: 1 }
+        ]
+      ) =>
+        sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+          repo.captureChainEdit(
+            {
+              competitionId,
+              entryId,
+              replacedEntryId,
+              occurredAt: now,
+              recipients
+            },
+            { connection }
+          )
+        );
+
+      it('captures each edit once, with the voters and amounts given: a replay adds nothing', async () => {
+        expect(await captureEdit()).toBe(true);
+        expect(await captureEdit()).toBe(false);
+        const deliver = jest.fn().mockResolvedValue(undefined);
+        expect(await repo.processBatch(deliver, now)).toBe(true);
+        expect(deliver.mock.calls[0][0]).toEqual([
+          {
+            recipientId: 'many',
+            data: expect.objectContaining({
+              reason: 'AUTHOR_EDITED',
+              entry_id: entryId,
+              drop_id: 'artwork',
+              submission_title: 'Freedom To Transcend',
+              competition_title: 'The Memes - Main Stage',
+              amount: 100,
+              released_at: now
+            })
+          },
+          {
+            recipientId: 'one',
+            data: expect.objectContaining({ amount: 1 })
+          }
+        ]);
+        expect(await repo.processBatch(deliver, now)).toBe(false);
+        expect(deliver).toHaveBeenCalledTimes(1);
+        // The same edit again, after delivery: still nothing.
+        expect(await captureEdit()).toBe(false);
+        expect(await repo.processBatch(deliver, now)).toBe(false);
+      });
+
+      it('gives a later edit of the same entry its own release', async () => {
+        expect(await captureEdit('0xe1')).toBe(true);
+        expect(await captureEdit('0xe2')).toBe(true);
+        expect(
+          await sqlExecutor.execute(
+            `select * from ${VOTING_CREDIT_RELEASES_TABLE}`
+          )
+        ).toHaveLength(2);
+      });
+
+      it.each(['NO_VOTERS', 'DROP', 'WINNER'])(
+        'captures nothing when no credit is released (%s)',
+        async (kind) => {
+          if (kind === 'DROP')
+            await sqlExecutor.execute(
+              `update ${COMPETITIONS_TABLE} set voting_config=json_set(voting_config,'$.credit_scope','DROP')`
+            );
+          if (kind === 'WINNER')
+            await sqlExecutor.execute(
+              `update ${COMPETITION_ENTRIES_TABLE} set status='WINNER'`
+            );
+          expect(
+            await captureEdit('0xe1', kind === 'NO_VOTERS' ? [] : undefined)
+          ).toBe(false);
+          expect(
+            await sqlExecutor.execute(
+              `select * from ${VOTING_CREDIT_RELEASES_TABLE}`
+            )
+          ).toEqual([]);
+        }
+      );
+    });
   }
 );

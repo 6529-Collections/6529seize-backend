@@ -76,3 +76,25 @@ it('respects vote settings and requires native-competition support on the device
     )
   ).toBe(false);
 });
+it('gives each voter of an edited entry their own number of credits back and links the entry', () => {
+  const many = buildVotingCreditReturnPushNotification({
+    ...data,
+    reason: 'AUTHOR_EDITED',
+    amount: 100
+  });
+  expect(many.body).toBe(
+    'Submission “Freedom To Transcend” in “The Memes - Main Stage” was edited by its author, so your vote was reset. 100 voting credits were returned to you.'
+  );
+  expect(many.data).toMatchObject({
+    competition_entry_id: 'entry',
+    competition_id: 'competition'
+  });
+  const one = buildVotingCreditReturnPushNotification({
+    ...data,
+    reason: 'AUTHOR_EDITED',
+    amount: 1
+  });
+  expect(one.body).toBe(
+    'Submission “Freedom To Transcend” in “The Memes - Main Stage” was edited by its author, so your vote was reset. 1 voting credit was returned to you.'
+  );
+});
