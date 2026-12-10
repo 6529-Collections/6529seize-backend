@@ -58,36 +58,24 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   ApiOgMetadataWave:
     'Open Graph data for a link preview card, not an API object of the wave.',
   ApiOgMetadataProfile:
-    'Open Graph data for a link preview card, not an API object of the identity.'
+    'Open Graph data for a link preview card, not an API object of the identity.',
+  ApiBlockedProfile:
+    "A row of the caller's block list: it points at a profile by profile_id and handle, not an identity object.",
+  ApiContentModerationProfileListItem:
+    'A row of the moderation list: it points at a profile by profile_id and handle, not an identity object.',
+  ApiMentionAliasMember:
+    'A member of a mention alias: it points at a profile by profile_id and handle, not an identity object.',
+  ApiNextgenTraitSet:
+    'A trait-set ownership row keyed by consolidation, not one profile.',
+  ApiRatingWithProfileInfoAndLevel:
+    'A rating row: it points at a profile by profile_id and handle, not an identity object.'
 };
 
 /**
  * Chain-object schemas that other open changes give `chain_id`. Remove each
  * entry once its change is on main, or move it to EXCLUDED with a reason.
  */
-const PENDING: Readonly<Record<string, string>> = {
-  ApiIdentity: 'Stage 2B (identity outputs)',
-  ApiIdentityOverview: 'Stage 2B (identity outputs)',
-  ApiProfileMin: 'Stage 2B (identity outputs)',
-  ApiCommunityMemberMinimal: 'Stage 2B (identity outputs)',
-  ApiDropResolvedIdentityProfile: 'Stage 2B (identity outputs)',
-  ApiDropResolvedIdentityProfileV2: 'Stage 2B (identity outputs)',
-  ApiWaveMentionSearchResult: 'Stage 2B (identity outputs)',
-  ApiWaveSearchAuthor: 'Stage 2B (identity outputs)',
-  ApiBlockedProfile: 'Stage 2B (identity outputs) decides',
-  ApiContentModerationProfileListItem: 'Stage 2B (identity outputs) decides',
-  ApiMentionAliasMember: 'Stage 2B (identity outputs) decides',
-  ApiNextgenTraitSet: 'Stage 2B (identity outputs) decides',
-  ApiRatingWithProfileInfoAndLevel: 'Stage 2B (identity outputs) decides',
-  ApiWave:
-    'Stage 2C (wave and group outputs) makes its existing chain_id required',
-  ApiWaveMin: 'Stage 2C (wave and group outputs)',
-  ApiWaveOverview: 'Stage 2C (wave and group outputs)',
-  ApiWaveV3: 'Stage 2C (wave and group outputs)',
-  ApiGroup: 'Stage 2C (wave and group outputs)',
-  ApiGroupFull: 'Stage 2C (wave and group outputs)',
-  ApiGroupDetails: 'Stage 2C (wave and group outputs)'
-};
+const PENDING: Readonly<Record<string, string>> = {};
 
 function refName(ref: string): string {
   return ref.slice(ref.lastIndexOf('/') + 1);

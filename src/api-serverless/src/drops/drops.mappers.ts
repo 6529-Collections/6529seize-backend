@@ -1,5 +1,6 @@
 import { mapDropMedia } from '@/api/drops/drop-media.mapper';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import {
   EntryChainIdLookup,
@@ -349,9 +350,14 @@ export class DropsMappers {
     const { noRightToVote, noRightToParticipate } = getWaveMinPermissionMask(
       effectiveAuthenticationContext
     );
-    const staysOnSiteByWaveId = await timed('wavesStaysOnSite', () =>
-      wavesScopeService.staysForDisplay(waveIds, { connection, timer })
-    );
+    const [staysOnSiteByWaveId, waveChainIds] = await Promise.all([
+      timed('wavesStaysOnSite', () =>
+        wavesScopeService.staysForDisplay(waveIds, { connection, timer })
+      ),
+      timed('waveChainIds', () =>
+        chainIdResolver.toChainIds('wave', waveIds, { connection, timer })
+      )
+    ]);
     return dWoW.map<ApiDrop>((d) => {
       const wave = waveOverviews[d.id];
       const waveMin: ApiWaveMin | null = wave
@@ -367,7 +373,8 @@ export class DropsMappers {
             pinned: pinnedWaveIds.has(wave.id),
             identityWave: identityWaveIds.has(wave.id),
             authenticatedProfileId: readContextProfileId,
-            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false
+            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false,
+            chainId: waveChainIds.get(wave.id) ?? null
           })
         : null;
       return {
@@ -841,12 +848,15 @@ export class DropsMappers {
           ctx.connection
         )
     );
-    const mentionedStaysOnSite = await timed('mentionedWavesStaysOnSite', () =>
-      wavesScopeService.staysForDisplay(
-        mentionedWaveEntities.map((wave) => wave.id),
-        ctx
+    const mentionedWaveEntityIds = mentionedWaveEntities.map((wave) => wave.id);
+    const [mentionedStaysOnSite, mentionedWaveChainIds] = await Promise.all([
+      timed('mentionedWavesStaysOnSite', () =>
+        wavesScopeService.staysForDisplay(mentionedWaveEntityIds, ctx)
+      ),
+      timed('mentionedWaveChainIds', () =>
+        chainIdResolver.toChainIds('wave', mentionedWaveEntityIds, ctx)
       )
-    );
+    ]);
     const mentionedWavesById = mentionedWaveEntities.reduce(
       (acc, wave) => {
         acc[wave.id] = mapWaveToApiWaveMin({
@@ -861,7 +871,8 @@ export class DropsMappers {
           pinned: pinnedMentionedWaveIds.has(wave.id),
           identityWave: identityWaveIds.has(wave.id),
           authenticatedProfileId: contextProfileId,
-          staysOnSite: mentionedStaysOnSite.get(wave.id) ?? false
+          staysOnSite: mentionedStaysOnSite.get(wave.id) ?? false,
+          chainId: mentionedWaveChainIds.get(wave.id) ?? null
         });
         return acc;
       },
@@ -982,6 +993,7 @@ export class DropsMappers {
     );
     const UNKNOWN_PROFILE: ApiProfileMin = {
       id: 'an-unknown-profile',
+      chain_id: null,
       handle: 'An unknown profile',
       banner1_color: null,
       banner2_color: null,

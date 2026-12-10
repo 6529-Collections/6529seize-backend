@@ -9,7 +9,7 @@ jest.mock('@/api/auth/auth', () => ({
 
 import 'reflect-metadata';
 import { getAuthenticationContext } from '@/api/auth/auth';
-import { competitionChainIdPaths } from '@/api/competitions/competition-chain-id.middleware';
+import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
 import { handleGetWaveCompetitionV3 } from '@/api/competitions/competitions-v3.handlers';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { AuthenticationContext } from '@/auth-context';
@@ -346,7 +346,7 @@ describe('a decision made on the chain, in the database', () => {
     const req = {
       url: `/v3/waves/${W}/competitions/${D}`
     } as { url: string };
-    await competitionChainIdPaths()(req as any, {} as any, jest.fn());
+    await chainIdInputs()(req as any, {} as any, jest.fn());
     expect(req.url).toBe(`/v3/waves/${W}/competitions/${id}`);
     const competition = await handleGetWaveCompetitionV3({
       params: { wave_id: W, competition_id: id },

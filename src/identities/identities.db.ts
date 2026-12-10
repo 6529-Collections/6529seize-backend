@@ -3,7 +3,8 @@ import { competitionAnonymityService } from '@/competitions/competition-anonymit
 import {
   ConnectionWrapper,
   dbSupplier,
-  LazyDbAccessCompatibleService
+  LazyDbAccessCompatibleService,
+  SqlExecutor
 } from '../sql-executor';
 import { IdentityEntity } from '../entities/IIdentity';
 import {
@@ -55,6 +56,11 @@ import {
 } from '@/waves/wave-voting-credit-nfts';
 
 import { creditTdhSql } from '@/rates/rating-credit';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 import {
   addressIdentityId,
   addressIdentityIdsFrom,
@@ -115,6 +121,21 @@ function groupDropIdsByProfile(
 }
 
 export class IdentitiesDb extends LazyDbAccessCompatibleService {
+  constructor(
+    supplyDb: () => SqlExecutor,
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
+  ) {
+    super(supplyDb);
+  }
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
+  }
+
   async getEverythingRelatedToIdentitiesByAddresses(
     addresses: string[],
     connection: ConnectionWrapper<any>
@@ -1059,6 +1080,22 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
             { wrappedConnection: ctx.connection }
           )
           .then((it) => it?.profile_id ?? null);
+      }
+      if (chainIdOf(key)) {
+        const profileId = (
+          await this.chainIdLookup.toSiteIds('identity', [key], ctx)
+        ).get(key);
+        return profileId
+          ? await this.db
+              .oneOrNull<{
+                profile_id: string;
+              }>(
+                `select profile_id from ${IDENTITIES_TABLE} where profile_id = :profileId`,
+                { profileId },
+                { wrappedConnection: ctx.connection }
+              )
+              .then((it) => it?.profile_id ?? null)
+          : null;
       }
       if (WALLET_REGEX.exec(key)) {
         return await this.db

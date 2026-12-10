@@ -3,9 +3,14 @@ import { ApiCreateWaveHubRequest } from '@/api/generated/models/ApiCreateWaveHub
 import { ApiWaveCreditType } from '@/api/generated/models/ApiWaveCreditType';
 import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
 import { ApiWaveType } from '@/api/generated/models/ApiWaveType';
+import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
 import { waveApiService } from '@/api/waves/wave.api.service';
 import { competitionCommandRepository } from '@/competitions/competition-command.repository';
-import { competitionService } from '@/competitions/competition.service';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import {
+  competitionService,
+  WaveHub
+} from '@/competitions/competition.service';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { ForbiddenException } from '@/exceptions';
 import { Logger } from '@/logging';
@@ -16,7 +21,10 @@ import { competitionActor } from './competition-command-access';
 export class WaveHubCreationService {
   private readonly logger = Logger.get(this.constructor.name);
 
-  public async create(request: ApiCreateWaveHubRequest, ctx: RequestContext) {
+  public async create(
+    request: ApiCreateWaveHubRequest,
+    ctx: RequestContext
+  ): Promise<ApiWaveV3> {
     const actor = competitionActor(ctx);
     if (
       !ctx.authenticationContext?.hasRightsTo(
@@ -28,7 +36,12 @@ export class WaveHubCreationService {
     const saved = await competitionCommandRepository.findSavedCommand<{
       id: string;
     }>(actor, request.idempotency_key, payload, ctx);
-    if (saved) return competitionService.getHub(saved.id, ctx);
+    if (saved) {
+      return this.withChainId(
+        await competitionService.getHub(saved.id, ctx),
+        ctx
+      );
+    }
     // No new waves while waves are frozen; createWave checks again inside
     // the transaction.
     assertWaveCreationOpen();
@@ -101,10 +114,19 @@ export class WaveHubCreationService {
         });
       }
     }
-    return competitionService.getHub(result.id, {
-      ...ctx,
-      connection: undefined
-    });
+    const readCtx = { ...ctx, connection: undefined };
+    return this.withChainId(
+      await competitionService.getHub(result.id, readCtx),
+      readCtx
+    );
+  }
+
+  private async withChainId(
+    hub: WaveHub,
+    ctx: RequestContext
+  ): Promise<ApiWaveV3> {
+    const chainIds = await chainIdResolver.toChainIds('wave', [hub.id], ctx);
+    return { ...hub, chain_id: chainIds.get(hub.id) ?? null };
   }
 }
 

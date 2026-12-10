@@ -20,6 +20,8 @@ import {
   ApiUploadPartOfMultipartUploadRequestSchema,
   createMediaPrepRequestSchema
 } from '../media/media-uplodad.validators';
+import { mediaUploadReadyWait } from '@/api/media/media-upload-ready-wait';
+import { Timer } from '@/time';
 
 const router = asyncRouter();
 
@@ -129,7 +131,13 @@ router.post(
       ...validatedRequest,
       authenticatedProfileId
     });
-    res.send(response);
+    // Wave pictures are images: hold for the outcome as drop media does.
+    res.send(
+      await mediaUploadReadyWait.settleCompletion(
+        response,
+        Timer.getFromRequest(req)
+      )
+    );
   }
 );
 
