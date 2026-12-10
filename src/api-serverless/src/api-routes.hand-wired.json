@@ -171,21 +171,6 @@
   },
   {
     "method": "GET",
-    "path": "/collected-stats/:identityKey",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-members",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/community-members/top",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/consolidated_uploads",
     "reason": "legacy, migrate"
   },
@@ -551,16 +536,6 @@
   },
   {
     "method": "GET",
-    "path": "/identity-subscriptions/incoming/:target_type/:target_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identity-subscriptions/outgoing/:target_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/light-drops",
     "reason": "legacy, migrate"
   },
@@ -771,22 +746,7 @@
   },
   {
     "method": "GET",
-    "path": "/nft-owners",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nft-owners/consolidation/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/nft_history/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nfts",
     "reason": "legacy, migrate"
   },
   {
@@ -852,11 +812,6 @@
   {
     "method": "GET",
     "path": "/policies/country-check",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profile-logs",
     "reason": "legacy, migrate"
   },
   {

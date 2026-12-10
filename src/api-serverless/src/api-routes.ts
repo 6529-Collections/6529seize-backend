@@ -2,7 +2,6 @@ import * as db from '../../db-api';
 import aggregatedActivityRoutes from './aggregated-activity/api.aggregated-activity.routes';
 import authRoutes from './auth/auth.routes';
 import attachmentsRoutes from './attachments/attachments.routes';
-import communityMembersRoutes from './community-members/community-members.routes';
 import userGroupsRoutes from './community-members/user-groups.routes';
 import distributionPhotosRoutes from './distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
@@ -17,14 +16,11 @@ import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes'
 import { competitionChainIdPaths } from './competitions/competition-chain-id.middleware';
 import identitiesRoutes from './identities/identities.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
-import identitySubscriptionsRoutes from './identity-subscriptions/identity-subscriptions.routes';
 import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
 import nextgenRoutes from './nextgen/nextgen.routes';
-import nftOwnersRoutes from './nft-owners/api.nft-owners.routes';
 import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
-import profileActivityLogsRoutes from './profiles/profile-activity-logs.routes';
 import profilesRoutes from './profiles/profiles.routes';
 import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
@@ -37,7 +33,6 @@ import ratingsRoutes from './ratings/ratings.routes';
 import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
 import tdhRoutes from './tdh/api.tdh.routes';
-import collectedStatsRoutes from './collected-stats/api.collected-stats.routes';
 import cmsRoutes from './cms/cms.routes';
 import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
@@ -49,7 +44,6 @@ import nftLinksRoutes from './nft-links/nft-links.routes';
 import { Request, Response, Router } from 'express';
 import * as Joi from 'joi';
 import { optionalQueryString } from '@/api/query-values';
-import { NFT } from '@/entities/INFT';
 import { TDHBlock } from '@/entities/ITDH';
 import { Upload } from '@/entities/IUpload';
 import {
@@ -70,8 +64,6 @@ import { ApiResponse } from './api-response';
 import { ApiArtistNameItem } from './generated/models/ApiArtistNameItem';
 import { ApiBlockItem } from './generated/models/ApiBlockItem';
 import { ApiBlocksPage } from './generated/models/ApiBlocksPage';
-import { ApiNft } from './generated/models/ApiNft';
-import { ApiNftsPage } from './generated/models/ApiNftsPage';
 import { ApiSeizeSettings } from './generated/models/ApiSeizeSettings';
 import { ApiTransactionPage } from './generated/models/ApiTransactionPage';
 import { ApiUploadItem } from './generated/models/ApiUploadItem';
@@ -205,58 +197,6 @@ export function registerApiRoutes(apiRouter: Router): void {
       await db.fetchArtistsNamesMemeLab().then((result) => {
         return res.json(result);
       });
-    }
-  );
-
-  apiRouter.get(
-    `/nfts`,
-    cacheRequest(),
-    async function (req: any, res: Response<ApiNftsPage>) {
-      const pageSize = getPageSize(req, NFTS_PAGE_SIZE);
-      const page = getPage(req);
-
-      const sortDir =
-        req.query.sort_direction &&
-        SORT_DIRECTIONS.includes(req.query.sort_direction.toUpperCase())
-          ? req.query.sort_direction
-          : 'desc';
-
-      const contracts = optionalQueryString(req.query, 'contract');
-      const nfts = optionalQueryString(req.query, 'id');
-      await db
-        .fetchNFTs(pageSize, page, contracts, nfts, sortDir)
-        .then((result) => {
-          return returnPaginatedResult(
-            transformPaginatedResponse(
-              (orig: NFT & { has_distribution: boolean }): ApiNft => {
-                const metadata = JSON.parse(orig.metadata!);
-                return {
-                  ...orig,
-                  name: orig.name!,
-                  token_type: orig.token_type as any,
-                  uri: orig.uri ?? null,
-                  thumbnail: orig.thumbnail!,
-                  image: orig.image ?? null,
-                  animation: orig.animation ?? null,
-                  metadata: {
-                    ...metadata,
-                    animation_details:
-                      typeof metadata.animation_details === 'string'
-                        ? JSON.parse(metadata.animation_details)
-                        : metadata.animation_details
-                  },
-                  scaled: orig.scaled!,
-                  compressed_animation: orig.compressed_animation ?? null,
-                  icon: orig.icon!,
-                  mint_date: orig.mint_date ?? null
-                };
-              },
-              result
-            ),
-            req,
-            res
-          );
-        });
     }
   );
 
@@ -562,22 +502,18 @@ export function registerApiRoutes(apiRouter: Router): void {
   });
   apiRouter.use(`/notifications`, notificationsRoutes);
   apiRouter.use(`/mention-aliases`, mentionAliasesRoutes);
-  apiRouter.use(`/identity-subscriptions`, identitySubscriptionsRoutes);
   apiRouter.use(`/waves-overview`, wavesOverviewRoutes);
   apiRouter.use(`/identities`, identitiesRoutes);
   apiRouter.use(`/content-moderation`, contentModerationRoutes);
   apiRouter.use(`/profiles`, profilesRoutes);
-  apiRouter.use(`/community-members`, communityMembersRoutes);
   apiRouter.use(`/groups`, userGroupsRoutes);
   apiRouter.use(`/auth`, authRoutes);
   apiRouter.use(`/rememes`, rememesRoutes);
   apiRouter.use(`/nextgen`, nextgenRoutes);
   apiRouter.use(`/gas`, gasRoutes);
   apiRouter.use(`/royalties`, royaltiesRoutes);
-  apiRouter.use(`/profile-logs`, profileActivityLogsRoutes);
   apiRouter.use(`/rep/categories`, repCategorySearchRoutes);
   apiRouter.use(`/tdh`, tdhRoutes);
-  apiRouter.use(`/collected-stats`, collectedStatsRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
   apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
   apiRouter.use(`/ratings`, ratingsRoutes);
@@ -587,7 +523,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
   apiRouter.use(`/drops`, dropsRoutes);
   apiRouter.use(`/light-drops`, lightDropsRoutes);
-  apiRouter.use(`/nft-owners`, nftOwnersRoutes);
   apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(`/wave-media`, waveMediaRoutes);
