@@ -1,6 +1,8 @@
 import { ChainGatewayClient } from '@/chain-gateway/chain-gateway.client';
 import { ChainAnswer } from '@/chain-gateway/chain-gateway.types';
 import {
+  entryEditedToKey,
+  entryNumberKey,
   GatewayWavesChainApi,
   LEADERBOARD_LIMIT
 } from './waves-chain-index.api';
@@ -588,5 +590,76 @@ describe('GatewayWavesChainApi', () => {
       expect(page).toMatchObject({ blocks: [], atHead: true });
       expect(Number(page.next)).toBe(120);
     });
+  });
+});
+
+describe('GatewayWavesChainApi: submission edits (rule version 16)', () => {
+  const E1 = `0x${'Ab'.repeat(32)}`;
+  const E2 = `0x${'cd'.repeat(32)}`;
+  const linkKey = `0x0617${'ab'.repeat(32)}`;
+  const numberKey = `0x00050a${'0'.repeat(64)}${'cd'.repeat(32)}`;
+
+  it('keys EntryEditedTo by family and entry, IdToNumber by family, ENTRY kind, zero scope and entry', () => {
+    expect(entryEditedToKey(E1)).toBe(linkKey);
+    expect(entryNumberKey(E2)).toBe(numberKey);
+  });
+
+  it("reads an edited entry's next one and the block that made it, at the run's height", async () => {
+    const { client, reads } = aClient({
+      [`/v1/state/${linkKey}`]: [
+        answer({
+          family: '0x0617',
+          key: linkKey,
+          value: '0x01',
+          name: 'EntryEditedTo',
+          keyFields: { entryId: E1.toLowerCase() },
+          valueFields: { next: E2.toUpperCase().replace('0X', '0x') }
+        })
+      ],
+      [`/v1/state/${numberKey}`]: [
+        answer({
+          family: '0x0005',
+          key: numberKey,
+          value: '0x01',
+          name: 'IdToNumber',
+          keyFields: { kind: 10, scope: `0x${'0'.repeat(64)}`, id: E2 },
+          valueFields: { number: '7', assignedHeight: '1234' }
+        })
+      ]
+    });
+    const api = new GatewayWavesChainApi(client);
+    expect(await api.entryEditedTo(E1, 42)).toBe(E2);
+    expect(await api.entryNumberHeight(E2, 42)).toBe(1234);
+    expect(reads.map((r) => [r.path, r.opts])).toEqual([
+      [`/v1/state/${linkKey}`, { height: 42 }],
+      [`/v1/state/${numberKey}`, { height: 42 }]
+    ]);
+  });
+
+  it('reads an absent record as no link and no height', async () => {
+    const { client } = aClient({
+      [`/v1/state/${linkKey}`]: [
+        answer({
+          family: '0x0617',
+          key: linkKey,
+          value: null,
+          valueFields: null
+        })
+      ]
+    });
+    const api = new GatewayWavesChainApi(client);
+    expect(await api.entryEditedTo(E1, 42)).toBeNull();
+    expect(await api.entryNumberHeight(E2, 42)).toBeNull();
+  });
+
+  it('refuses an answer for another key', async () => {
+    const { client } = aClient({
+      [`/v1/state/${linkKey}`]: [
+        answer({ key: numberKey, value: '0x01', valueFields: { next: E2 } })
+      ]
+    });
+    await expect(
+      new GatewayWavesChainApi(client).entryEditedTo(E1, 42)
+    ).rejects.toThrow('an answer for another key');
   });
 });

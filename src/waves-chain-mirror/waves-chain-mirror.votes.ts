@@ -1,3 +1,4 @@
+import { entryVersions } from './waves-chain-mirror.edits';
 import { voteRowId } from './waves-chain-mirror.ids';
 import { WeightedRatings } from './waves-chain-mirror.weighted';
 import {
@@ -211,6 +212,7 @@ export function planVotes(input: Input): VoteWrites['votes'] {
 export function planRuntime(input: Input): VoteWrites['runtime'] {
   const { chain, target, lookups, entries, counter } = input;
   const existing = new Map(target.runtime.map((r) => [r.entryId, r]));
+  const versions = entryVersions(chain);
   const upsert: RuntimeWrite[] = [];
   for (const entry of chain.entries) {
     const row = entries.get(entry.entryId);
@@ -221,8 +223,13 @@ export function planRuntime(input: Input): VoteWrites['runtime'] {
       continue;
     }
     const stored = existing.get(row.id);
+    // A version an edit made shares the first version's row: its own last
+    // increase, none before its first, never the replaced version's.
+    const own = lastIncreaseOf(entry.data);
     const lastIncreasedAt =
-      lastIncreaseOf(entry.data) ?? stored?.lastIncreasedAt ?? null;
+      versions.previousOf(entry.entryId) === undefined
+        ? (own ?? stored?.lastIncreasedAt ?? null)
+        : own;
     if (
       stored &&
       stored.realTimeRating === total &&

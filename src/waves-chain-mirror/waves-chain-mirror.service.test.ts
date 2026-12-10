@@ -20,6 +20,7 @@ import { StoredDocuments } from './waves-chain-mirror.docs';
 import { GateVerdict } from './waves-chain-mirror.gate';
 import { NativeEntryContent } from './waves-chain-mirror.native-entries';
 import { emptyObjectsReport } from './waves-chain-mirror.objects';
+import { nativeCompetitionId } from './waves-chain-mirror.ids';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
 import {
   chainReadHeight,
@@ -216,6 +217,100 @@ describe('WavesChainMirror: when it runs', () => {
     expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
       skipped: 'no_principal_map'
     });
+  });
+
+  it('waits, writing nothing, while the index is inside a block it applies in parts', async () => {
+    const { store, index } = world();
+    index.state = { ...index.state, feedNext: 101, feedPart: 1 };
+    const read = jest.spyOn(store, 'chainDecision');
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: null, feedPart: 1 }
+    });
+    // As the index leaves it: the block's events logged before its parts.
+    index.state = { ...index.state, eventsNext: 102 };
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 1 }
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(store.transactions).toBe(0);
+    expect(store.applied).toEqual([]);
+    expect(store.savedStates).toEqual([]);
+    // Once the block's last part is in, it runs.
+    index.state = { ...index.state, feedNext: 102, feedPart: 0 };
+    const report = await mirror(store, index).run({ budgetMs: 10_000 });
+    expect(report.mode).toBe('write');
+    expect(read).toHaveBeenCalled();
+    expect(store.savedStates.length).toBeGreaterThan(0);
+  });
+
+  it('waits, writing nothing, while the index has logged a batch it has not applied', async () => {
+    const { store, index } = world();
+    // A run that failed between logging the batch and applying it.
+    index.state = {
+      ...index.state,
+      feedNext: 101,
+      feedPart: 0,
+      eventsNext: 102
+    };
+    const read = jest.spyOn(store, 'chainDecision');
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 0 }
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(index.reads).toEqual([]);
+    expect(store.transactions).toBe(0);
+    expect(store.applied).toEqual([]);
+    expect(store.savedStates).toEqual([]);
+    // Once the index has applied it, it runs.
+    index.state = { ...index.state, feedNext: 102, eventsNext: 102 };
+    const report = await mirror(store, index).run({ budgetMs: 10_000 });
+    expect(report.mode).toBe('write');
+    expect(read).toHaveBeenCalled();
+    expect(store.savedStates.length).toBeGreaterThan(0);
+  });
+
+  it('in a rebuild, waits, writing nothing, while a full read after a feed gap runs', async () => {
+    const { store, index } = world();
+    store.mode = 'rebuild';
+    index.state = {
+      ...index.state,
+      generation: 2,
+      trustFrom: 2,
+      fullPhase: 'decisions'
+    };
+    const read = jest.spyOn(store, 'chainDecision');
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_full_read_after_gap'
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(index.reads).toEqual([]);
+    expect(store.transactions).toBe(0);
+    expect(store.applied).toEqual([]);
+    expect(store.savedStates).toEqual([]);
+    // A timed (daily) full read checks no row again: the rebuild runs.
+    index.state = { ...index.state, trustFrom: 1 };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
+    expect(read).toHaveBeenCalled();
+    // So it does once the full read after the gap ends.
+    index.state = { ...index.state, trustFrom: 2, fullPhase: null };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
+    // A live run under the full read runs, holding only new drops.
+    store.mode = 'live';
+    index.state = { ...index.state, fullPhase: 'decisions' };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
   });
 
   it('mirrors groups and waves before decisions, only once the index read in full, in either mode', async () => {
@@ -1371,11 +1466,209 @@ describe('WavesChainMirror: entries made on the chain', () => {
       expect.objectContaining({
         dropId: EN,
         authorProfileId: 'author',
-        waveId: WAVE
+        waveId: WAVE,
+        operation: 'CREATE'
       })
     );
     expect(store.docs.get(doc.contentCid)).toEqual(doc.bytes);
     expect(store.applied[0].writes.nativeEntries).toHaveLength(1);
+  });
+
+  it('treats an edit as 6529.io treats an edit of a drop: UPDATE, with the drop as subject', async () => {
+    const { store, gate, make } = nativeWorld();
+    // EV, which its drop shows, was edited at height 30 into EN.
+    const EV = chainId('e8');
+    const state = store.chain.get(D1)!;
+    store.chain.set(D1, {
+      ...state,
+      entries: [
+        aChainEntry({
+          entryId: EV,
+          decisionId: D1,
+          legacyId: null,
+          origin: 'native',
+          author: AUTHOR,
+          status: 'edited',
+          data: { createdMs: 5, entryEditedTo: EN, editedHeight: 30 }
+        }),
+        ...state.entries
+      ]
+    });
+    store.blockTimesAt.set(30, 9_000);
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(gate.check).toHaveBeenCalledTimes(1);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dropId: EV,
+        authorProfileId: 'author',
+        waveId: WAVE,
+        operation: 'UPDATE'
+      })
+    );
+  });
+
+  it('reads, checks, gates and holds nothing for a new entry that shares its place, and gates it as an edit once linked', async () => {
+    const { store, gateway, gate, checker, make } = nativeWorld();
+    // EV, which its drop shows, was edited into EN, which took EV's place.
+    // The index has read EN's row and not yet EV's link.
+    const EV = chainId('e8');
+    const state = store.chain.get(D1)!;
+    const en = {
+      ...state.entries[0],
+      data: { ...state.entries[0].data, listIndex: 0 }
+    };
+    const ev = (status: 'active' | 'edited', data: Record<string, unknown>) =>
+      aChainEntry({
+        entryId: EV,
+        decisionId: D1,
+        legacyId: null,
+        origin: 'native',
+        author: AUTHOR,
+        status,
+        data: { createdMs: 5, listIndex: 0, ...data }
+      });
+    store.chain.set(D1, { ...state, entries: [ev('active', {}), en] });
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    const report = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(report.waiting).toMatchObject({ native_entry_place_shared: 1 });
+    expect(gateway.getDocument).not.toHaveBeenCalled();
+    expect(checker.check).not.toHaveBeenCalled();
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(store.held.size).toBe(0);
+    expect(store.applied.flatMap((a) => a.writes.nativeEntries)).toEqual([]);
+    // Once the index reads EV as edited into EN, EN is EV's edit.
+    store.chain.set(D1, {
+      ...state,
+      entries: [ev('edited', { entryEditedTo: EN, editedHeight: 30 }), en]
+    });
+    store.blockTimesAt.set(30, 9_000);
+    store.state = { ...store.state, lastFullAt: 1 };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(gate.check).toHaveBeenCalledTimes(1);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EV, operation: 'UPDATE' })
+    );
+  });
+
+  it('holds a new drop, and not an edit, while a full read after a feed gap runs', async () => {
+    const afterGap = { generation: 2, trustFrom: 2, fullPhase: 'decisions' };
+    const nativeWrites = (store: FakeMirrorStore) =>
+      store.applied.flatMap((a) => a.writes.nativeEntries);
+    const held = nativeWorld();
+    held.index.state = { ...held.index.state, ...afterGap };
+    const report = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(report.waiting).toMatchObject({
+      native_entry_full_read_after_gap: 1
+    });
+    expect(held.gateway.getDocument).not.toHaveBeenCalled();
+    expect(held.checker.check).not.toHaveBeenCalled();
+    expect(held.gate.check).not.toHaveBeenCalled();
+    expect(nativeWrites(held.store)).toEqual([]);
+    // The read's generation is not recorded meanwhile, and no pass starts
+    // for it while it runs.
+    expect(held.store.state.indexGeneration).toBe(0);
+    const during = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(during.full.started).toBeNull();
+    expect(held.store.state.indexGeneration).toBe(0);
+    // A timed (daily) full read checks no row again: nothing waits.
+    const daily = nativeWorld();
+    daily.index.state = { ...daily.index.state, ...afterGap, trustFrom: 1 };
+    await daily.make(WRITE).run({ budgetMs: 10_000 });
+    expect(daily.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites(daily.store)).toHaveLength(1);
+    // Once the full read ends, its pass starts and writes the drop.
+    held.index.state = { ...held.index.state, fullPhase: null };
+    const after = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(after.full.started).toBe('index_full_read');
+    expect(held.store.state.indexGeneration).toBe(2);
+    expect(held.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites(held.store)).toHaveLength(1);
+    // An edit goes on meanwhile: EV, which its drop shows, edited into EN.
+    const edit = nativeWorld();
+    edit.index.state = { ...edit.index.state, ...afterGap };
+    const EV = chainId('e8');
+    const state = edit.store.chain.get(D1)!;
+    edit.store.chain.set(D1, {
+      ...state,
+      entries: [
+        aChainEntry({
+          entryId: EV,
+          decisionId: D1,
+          legacyId: null,
+          origin: 'native',
+          author: AUTHOR,
+          status: 'edited',
+          data: { createdMs: 5, entryEditedTo: EN, editedHeight: 30 }
+        }),
+        ...state.entries
+      ]
+    });
+    edit.store.blockTimesAt.set(30, 9_000);
+    edit.store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    await edit.make(WRITE).run({ budgetMs: 10_000 });
+    expect(edit.gate.check).toHaveBeenCalledTimes(1);
+    expect(edit.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EV, operation: 'UPDATE' })
+    );
+    expect(nativeWrites(edit.store)).toEqual([
+      expect.objectContaining({ edit: true, dropId: EV })
+    ]);
+  });
+
+  it('starts the pass for a full read after a feed gap once a pass still running at its end is over', async () => {
+    const { store, index, gate, make } = nativeWorld();
+    const nativeWrites = () =>
+      store.applied.flatMap((a) => a.writes.nativeEntries);
+    // D1 is not live: only a full pass plans it.
+    expect(store.live).toEqual([]);
+    index.state = {
+      ...index.state,
+      generation: 2,
+      trustFrom: 2,
+      fullPhase: 'decisions'
+    };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(nativeWrites()).toEqual([]);
+    // A pass that began in the hold (hourly, say) has gone past D1 and still
+    // runs when the read ends: it starts nothing, and the generation waits.
+    store.state = { ...store.state, fullRunning: true, fullAfter: D1 };
+    index.state = { ...index.state, fullPhase: null };
+    const release = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(release.full.started).toBeNull();
+    expect(release.full.completed).toBe(true);
+    expect(store.state.indexGeneration).toBe(0);
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(nativeWrites()).toEqual([]);
+    // That pass over, the run after starts the read's own, which writes it.
+    const after = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(after.full.started).toBe('index_full_read');
+    expect(store.state.indexGeneration).toBe(2);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites()).toEqual([
+      expect.objectContaining({ edit: false, dropId: EN })
+    ]);
   });
 
   it('holds one the collaboration write would refuse, and the decision still goes through', async () => {
@@ -1500,5 +1793,190 @@ describe('WavesChainMirror: entries made on the chain', () => {
       attempts: 1
     });
     expect(gate.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('WavesChainMirror: submission edits', () => {
+  const E1 = chainId('e1');
+  const E2 = chainId('e2');
+
+  /** D3 (made on the chain) with E1 edited at height 30 into E2. */
+  function editedWorld() {
+    const { store, index } = world();
+    store.chain.set(
+      D3,
+      aChainDecisionState(
+        aChainDecision({ decisionId: D3, legacyId: null, origin: 'native' }),
+        {
+          entries: [
+            aChainEntry({
+              entryId: E1,
+              decisionId: D3,
+              origin: 'native',
+              status: 'edited',
+              data: { createdMs: 1, entryEditedTo: E2, editedHeight: 30 }
+            }),
+            aChainEntry({ entryId: E2, decisionId: D3, origin: 'native' })
+          ]
+        }
+      )
+    );
+    return { store, index };
+  }
+
+  const runWith = (
+    store: FakeMirrorStore,
+    index: FakeMirrorIndex,
+    blockTime: (height: number) => Promise<number | null>
+  ) =>
+    new WavesChainMirror(
+      store,
+      index,
+      () => WRITE,
+      () => NOW,
+      undefined,
+      undefined,
+      undefined,
+      blockTime
+    ).run({ budgetMs: 10_000 });
+
+  /** The mirror's warnings that carry `tag`. */
+  function warnings(tag: string) {
+    const spy = jest
+      .spyOn(Logger.get('WAVES_CHAIN_MIRROR'), 'warn')
+      .mockImplementation(() => undefined);
+    return () =>
+      spy.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes(tag));
+  }
+  const BOUND = "the replaced entry's last change";
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("takes an edit's time from the log's event at its block, asking the gateway for none", async () => {
+    const { store, index } = editedWorld();
+    store.blockTimesAt.set(30, 9_000);
+    const blockTime = jest.fn().mockResolvedValue(9_500);
+    const bounded = warnings(BOUND);
+    const report = await runWith(store, index, blockTime);
+    expect(report.decisions.failed).toBe(0);
+    expect(blockTime).not.toHaveBeenCalledWith(30);
+    expect(bounded()).toEqual([]);
+  });
+
+  it("takes the replaced entry's last change when the log has no event at the edit's block, says so, and still plans the decision", async () => {
+    const { store, index } = editedWorld();
+    store.target.set(
+      nativeCompetitionId(D3),
+      aTargetState(aCompetition({ id: nativeCompetitionId(D3) }))
+    );
+    const blockTime = jest.fn().mockResolvedValue(9_500);
+    const bounded = warnings(BOUND);
+    const report = await runWith(store, index, blockTime);
+    expect(report.decisions.failed).toBe(0);
+    expect(report.decisions.skipped).toEqual({});
+    expect(report.decisions.mirrored + report.decisions.unchanged).toBe(3);
+    expect(blockTime).not.toHaveBeenCalledWith(30);
+    expect(bounded()).toEqual([expect.stringContaining(D3)]);
+  });
+
+  describe("the new version's votes in its edit's own block", () => {
+    const vote = (height: number, seq: number, entryId: string, b: string) =>
+      anEvent(height, seq, {
+        kind: 'VOTE',
+        decisionId: D3,
+        entryId,
+        actor: chainId(b),
+        data: { oldValue: '0', newValue: '3', entryTotalAfter: '3' }
+      });
+    /** The reads of the latest version alone (a replay reads every entry). */
+    const editBlockReads = (store: FakeMirrorStore) =>
+      jest.spyOn(store, 'decisionVoteEvents');
+    const ofLatest = (reads: ReturnType<typeof editBlockReads>) =>
+      reads.mock.calls
+        .map((call, i) => ({ call, result: reads.mock.results[i] }))
+        .filter(({ call }) => call[1].length === 1 && call[1][0] === E2);
+
+    it("reads them from the log every run, at the edit's height, and only the latest version's", async () => {
+      const { store, index } = editedWorld();
+      store.blockTimesAt.set(30, 9_000);
+      // E1's vote in the block, before its edit; E2's after it; E2's next.
+      index.events = [
+        vote(30, 1, E1, 'b1'),
+        vote(30, 3, E2, 'b2'),
+        vote(31, 0, E2, 'b3')
+      ];
+      store.live = [D3];
+      const reads = editBlockReads(store);
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      const once = ofLatest(reads).length;
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      const latest = ofLatest(reads);
+      expect(once).toBeGreaterThan(0);
+      expect(latest.length).toBeGreaterThan(once);
+      for (const { call, result } of latest) {
+        expect(call.slice(0, 4)).toEqual([
+          D3,
+          [E2],
+          { height: 29, seq: Number.MAX_SAFE_INTEGER },
+          { height: 30, seq: Number.MAX_SAFE_INTEGER }
+        ]);
+        const read: { height: number; seq: number; entryId: string }[] =
+          await result.value;
+        expect(read.map((e) => [e.height, e.seq, e.entryId])).toEqual([
+          [30, 3, E2]
+        ]);
+      }
+    });
+
+    it('looks up the profile of a voter there with no vote left and no event this run', async () => {
+      const { store, index } = editedWorld();
+      store.target.set(
+        nativeCompetitionId(D3),
+        aTargetState(aCompetition({ id: nativeCompetitionId(D3) }))
+      );
+      store.blockTimesAt.set(30, 9_000);
+      // b2 votes on E2 in the edit's block and takes it back at 31; both
+      // events are behind the cursor, and b2 has no vote on the chain.
+      const V = chainId('b2');
+      index.events = [
+        vote(30, 3, E2, 'b2'),
+        anEvent(31, 0, {
+          kind: 'VOTE',
+          decisionId: D3,
+          entryId: E2,
+          actor: V,
+          data: { oldValue: '3', newValue: '0', entryTotalAfter: '0' }
+        })
+      ];
+      store.state = {
+        ...store.state,
+        network: 'net-1',
+        eventsCursor: '31:0@net-1',
+        indexGeneration: 1,
+        indexHeight: 100,
+        lastFullAt: NOW - 1000
+      };
+      store.live = [D3];
+      store.profiles.set(V, 'profile-b2');
+      const asked = jest.spyOn(store, 'profilesOfPrincipals');
+      const report = await runWith(
+        store,
+        index,
+        jest.fn().mockResolvedValue(null)
+      );
+      expect(report.decisions.failed).toBe(0);
+      const principals = asked.mock.calls.flatMap(([list]) => [...list]);
+      expect(principals).toContain(V);
+    });
+
+    it('reads none when the edit took the bound, which sits before the block', async () => {
+      const { store, index } = editedWorld();
+      index.events = [vote(30, 3, E2, 'b2')];
+      const reads = editBlockReads(store);
+      await runWith(store, index, jest.fn().mockResolvedValue(null));
+      expect(ofLatest(reads)).toEqual([]);
+    });
   });
 });
