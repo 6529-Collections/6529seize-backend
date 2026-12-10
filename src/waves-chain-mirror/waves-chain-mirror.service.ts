@@ -1252,6 +1252,11 @@ export class WavesChainMirror {
     for (const entry of chain.entries) principals.add(entry.author);
     // A vote event's voter may have no vote left (one taken back to 0).
     for (const event of chainLookups.voteEvents) principals.add(event.voter);
+    // The edit block's votes, read again every run: their voter may have
+    // no vote left and no event this run.
+    for (const event of chainLookups.editBlockVotes) {
+      principals.add(event.voter);
+    }
     Array.from(chainLookups.releasedVotes.values()).forEach((votes) =>
       Array.from(votes.keys()).forEach((voter) => principals.add(voter))
     );

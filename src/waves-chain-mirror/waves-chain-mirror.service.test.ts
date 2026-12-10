@@ -1698,6 +1698,47 @@ describe('WavesChainMirror: submission edits', () => {
       }
     });
 
+    it('looks up the profile of a voter there with no vote left and no event this run', async () => {
+      const { store, index } = editedWorld();
+      store.target.set(
+        nativeCompetitionId(D3),
+        aTargetState(aCompetition({ id: nativeCompetitionId(D3) }))
+      );
+      store.blockTimesAt.set(30, 9_000);
+      // b2 votes on E2 in the edit's block and takes it back at 31; both
+      // events are behind the cursor, and b2 has no vote on the chain.
+      const V = chainId('b2');
+      index.events = [
+        vote(30, 3, E2, 'b2'),
+        anEvent(31, 0, {
+          kind: 'VOTE',
+          decisionId: D3,
+          entryId: E2,
+          actor: V,
+          data: { oldValue: '3', newValue: '0', entryTotalAfter: '0' }
+        })
+      ];
+      store.state = {
+        ...store.state,
+        network: 'net-1',
+        eventsCursor: '31:0@net-1',
+        indexGeneration: 1,
+        indexHeight: 100,
+        lastFullAt: NOW - 1000
+      };
+      store.live = [D3];
+      store.profiles.set(V, 'profile-b2');
+      const asked = jest.spyOn(store, 'profilesOfPrincipals');
+      const report = await runWith(
+        store,
+        index,
+        jest.fn().mockResolvedValue(null)
+      );
+      expect(report.decisions.failed).toBe(0);
+      const principals = asked.mock.calls.flatMap(([list]) => [...list]);
+      expect(principals).toContain(V);
+    });
+
     it('reads none when the edit took the bound, which sits before the block', async () => {
       const { store, index } = editedWorld();
       index.events = [vote(30, 3, E2, 'b2')];
