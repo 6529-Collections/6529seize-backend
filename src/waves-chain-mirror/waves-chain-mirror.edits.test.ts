@@ -717,6 +717,42 @@ describe("submission edits: the replaced version's votes count for nothing", () 
     expect(p.waiting.vote_entry_without_row).toBeUndefined();
   });
 
+  it("gives the row the latest version's last increase, none while it has none, and a rebuild agrees", () => {
+    const INCREASED = CREATED + 60_000;
+    const increased = aChainDecisionState(decision, {
+      entries: [
+        native(E1, {
+          total: '5',
+          data: { createdMs: CREATED, lastIncrease: { time: INCREASED } }
+        })
+      ],
+      votes: [aChainVote(E1, V1, 5)],
+      board: [aBoardRow(E1, 1, 5, 5)]
+    });
+    const fresh = empty();
+    const target = applyWritesInMemory(
+      fresh,
+      planDecision({ chain: increased, target: fresh, lookups: lookups() })
+        .writes
+    );
+    const increasedAt = (t: TargetCompetitionState) =>
+      t.runtime.map((r) => [r.entryId, r.lastIncreasedAt]);
+    expect(increasedAt(target)).toEqual([[ROW, INCREASED]]);
+    // E2 has no vote yet.
+    const chain = afterEdit();
+    const live = applyWritesInMemory(
+      target,
+      planDecision({ chain, target, lookups: lookups() }).writes
+    );
+    expect(increasedAt(live)).toEqual([[ROW, null]]);
+    const rebuilt = applyWritesInMemory(
+      empty(),
+      planDecision({ chain, target: empty(), lookups: lookups() }).writes
+    );
+    expect(increasedAt(rebuilt)).toEqual([[ROW, null]]);
+    expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
+  });
+
   it('credits a vote on the latest version to the one row', () => {
     const target = shown();
     const p = planDecision({
