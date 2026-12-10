@@ -109,9 +109,7 @@ describe('UserGroupsService group chain ids', () => {
       ctx
     );
 
-    expect(
-      result.map(({ id, chain_id }) => ({ id, chain_id }))
-    ).toEqual([
+    expect(result.map(({ id, chain_id }) => ({ id, chain_id }))).toEqual([
       { id: IMPORTED_GROUP_ID, chain_id: IMPORTED_GROUP_CHAIN_ID },
       { id: SITE_ONLY_GROUP_ID, chain_id: null }
     ]);

@@ -68,7 +68,10 @@ import {
   wavesScopeService,
   WavesScopeService
 } from '@/waves-scope/waves-scope.service';
-import { chainIdResolver, ChainIdResolver } from '@/chain-ids/chain-id.resolver';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
 
 export interface ApiWaveOverviewMapperOptions {
   readonly groupIdsUserIsEligibleFor?: string[];
