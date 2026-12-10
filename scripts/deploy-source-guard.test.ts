@@ -348,7 +348,8 @@ describe('generated deployment source guard', () => {
         'competition-lifecycle-events',
         'competition-score-resets',
         'pinned-wave-order-schema',
-        'pinned-wave-order-backfill'
+        'pinned-wave-order-backfill',
+        'group-chain-legacy-uuid-backfill'
       ]
     });
     expect(job.env.DB_SCHEMA_SCOPE).toBe(
@@ -482,6 +483,50 @@ describe('generated deployment source guard', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('Pinned wave backfill paused');
   });
+
+  it('reports the group chain UUID backfill and passes once no row remains', () => {
+    const scope = 'group-chain-legacy-uuid-backfill';
+    const result = invokeMigrationScope(
+      scope,
+      { StatusCode: 200 },
+      {
+        schema_scope: scope,
+        completed: true,
+        filled: 12,
+        remaining: 0,
+        shared_uuid_groups: 2
+      }
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      'Group chain legacy UUIDs: {"completed":true,"filled":12,"remaining":0,"shared_uuid_groups":2}'
+    );
+  });
+
+  it.each([
+    { completed: false, remaining: 0 },
+    { completed: true, remaining: 3 }
+  ])(
+    'blocks deployment while groups lack a chain UUID (%o)',
+    ({ completed, remaining }) => {
+      const scope = 'group-chain-legacy-uuid-backfill';
+      const result = invokeMigrationScope(
+        scope,
+        { StatusCode: 200 },
+        {
+          schema_scope: scope,
+          completed,
+          filled: 0,
+          remaining,
+          shared_uuid_groups: 0
+        }
+      );
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(
+        'Groups without chain_legacy_uuid remain'
+      );
+    }
+  );
 
   it.each([
     'full',
