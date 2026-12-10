@@ -1,6 +1,6 @@
 import { mapDropMedia } from '@/api/drops/drop-media.mapper';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import {
   EntryChainIdLookup,
@@ -354,7 +354,7 @@ export class DropsMappers {
         wavesScopeService.staysForDisplay(waveIds, { connection, timer })
       ),
       timed('waveChainIds', () =>
-        chainIdResolver.toChainIds('wave', waveIds, { connection, timer })
+        toChainIdsForOutput('wave', waveIds, { connection, timer })
       )
     ]);
     return dWoW.map<ApiDrop>((d) => {
@@ -853,7 +853,7 @@ export class DropsMappers {
         wavesScopeService.staysForDisplay(mentionedWaveEntityIds, ctx)
       ),
       timed('mentionedWaveChainIds', () =>
-        chainIdResolver.toChainIds('wave', mentionedWaveEntityIds, ctx)
+        toChainIdsForOutput('wave', mentionedWaveEntityIds, ctx)
       )
     ]);
     const mentionedWavesById = mentionedWaveEntities.reduce(

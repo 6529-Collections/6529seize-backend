@@ -461,6 +461,21 @@ describeWithSeed(
       expect(await source.competition('no-such-decision')).toBeNull();
     });
 
+    it('fails a wave configuration rather than write a null chain_id when the lookup fails', async () => {
+      const members = (
+        await source.listWaves({
+          recordsWaveId: RECORDS_WAVE.id,
+          freezeMs: FREEZE_MS
+        })
+      ).find((wave) => wave.id === MEMBERS_WAVE.id)!;
+      jest
+        .mocked(chainIdResolver.toChainIds)
+        .mockRejectedValue(new Error('chain tables unavailable'));
+      await expect(
+        source.waveConfiguration(members, [PRIVATE_GROUP.id])
+      ).rejects.toThrow('chain tables unavailable');
+    });
+
     it("reads a members-only wave's configuration and drops", async () => {
       const members = (
         await source.listWaves({
