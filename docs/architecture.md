@@ -1615,9 +1615,10 @@ reads the chain index's tables (`chain_waves`, `chain_groups`,
 `chain_decisions`, `chain_entries`) only after the index's first full read
 on `WAVES_SETTLEMENT_NETWORK_ID`, counting a legacy id only on a row the
 import made, and `identity_chain_principals` only once the identity mirror
-has listed its placeholders on that network. A principal merged on the
-chain resolves to the identity it was merged into (asked of the gateway only
-when its profile has no identity row); a closed one is unknown. A group is
+has listed its placeholders on that network. Before that an imported object
+is unknown, never guessed. A principal merged on the chain resolves to the
+identity it was merged into (asked of the gateway, a bounded number per
+call, only when its profile has no identity row); a closed one is unknown. A group is
 linked through `community_groups.chain_legacy_uuid`, the UUID the import
 derives from the group id (`legacyUuidOfGroupId`), written on insert and
 filled by `dbMigrationsLoop`; a UUID two groups share is unknown.

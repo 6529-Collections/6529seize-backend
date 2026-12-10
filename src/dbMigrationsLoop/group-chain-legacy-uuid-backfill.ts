@@ -12,6 +12,26 @@ const PAGE_SIZE = 1000;
 export const DEPLOY_BACKFILL_DEADLINE_MS = 5 * 60_000;
 /** On its own scope. */
 export const SCOPE_BACKFILL_DEADLINE_MS = 12 * 60_000;
+/** Lambda time the full run keeps for its steps after the backfill. */
+export const DEPLOY_BACKFILL_RESERVE_MS = 4 * 60_000;
+/** Lambda time its own scope keeps for the counts and the reply. */
+export const SCOPE_BACKFILL_RESERVE_MS = 60_000;
+
+/**
+ * How long the backfill may run: `limitMs`, cut so that `reserveMs` of
+ * the invocation's remaining time is left (none left: 0, and the run
+ * reports itself incomplete). Without a Lambda context, `limitMs`.
+ */
+export function backfillDeadlineMs(
+  limitMs: number,
+  reserveMs: number,
+  remainingMs: number | undefined
+): number {
+  if (remainingMs === undefined || !Number.isFinite(remainingMs)) {
+    return limitMs;
+  }
+  return Math.max(0, Math.min(limitMs, remainingMs - reserveMs));
+}
 /** The ids of groups made on the chain, which keep a null UUID. */
 const CHAIN_ID_REGEXP = '^0x[0-9a-fA-F]{64}$';
 
