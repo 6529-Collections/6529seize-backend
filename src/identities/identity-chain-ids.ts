@@ -1,4 +1,7 @@
-import { chainIdResolver, ChainIdResolver } from '@/chain-ids/chain-id.resolver';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
 import { RequestContext } from '@/request.context';
 
 /** Profile id -> chain id, for the profiles whose identity is on the chain. */
@@ -19,9 +22,7 @@ export class IdentityChainIds {
     ctx: RequestContext
   ): Promise<IdentityChainIdsById> {
     const ids = Array.from(
-      new Set(
-        Array.from(profileIds).filter((id): id is string => !!id)
-      )
+      new Set(Array.from(profileIds).filter((id): id is string => !!id))
     );
     if (!ids.length) {
       return NO_CHAIN_IDS;

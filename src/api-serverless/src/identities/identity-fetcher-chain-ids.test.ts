@@ -122,7 +122,10 @@ describe('IdentityFetcher chain ids', () => {
   it('keeps the chain ids when drop-resolved profiles reuse the batch', async () => {
     const { fetcher, findByProfileIds } = createFetcher();
     const ctx = {};
-    const profiles = await fetcher.getOverviewsByIds([ON_CHAIN, OFF_CHAIN], ctx);
+    const profiles = await fetcher.getOverviewsByIds(
+      [ON_CHAIN, OFF_CHAIN],
+      ctx
+    );
     (fetcher as any).cicDb = {
       getLatestBiosByProfileIds: jest.fn().mockResolvedValue([])
     };
