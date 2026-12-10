@@ -1,0 +1,310 @@
+import fc from 'fast-check';
+import { ChainKind } from '@/chain-ids/chain-id.resolver';
+import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
+import { nativeCompetitionId } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+
+const chainId = (byte: string) => `0x${byte.repeat(32)}`;
+
+const WAVE = chainId('a1');
+const WAVE_ID = '842962c6-1996-4e1e-816b-033c6b562205';
+const IDENTITY = chainId('b2');
+const PROFILE_ID = '0f82f1bb-87b4-11ee-9d82-029a0e4b6159';
+const GROUP = chainId('c3');
+const GROUP_ID = 'bd2e87b2-91c6-4f55-8437-712df53e4194';
+const ENTRY = chainId('d4');
+const DROP_ID = '11111111-2222-4333-8444-555555555555';
+const DECISION = chainId('3c');
+const COMPETITION_ID = '9a404fbe-be9b-5cbb-a70b-872173014744';
+const COMPETITION_ENTRY_ID = '7e1d2c3b-4a59-4687-8a9b-0c1d2e3f4a5b';
+const UNKNOWN = chainId('ee');
+const WALLET = `0x${'ab'.repeat(20)}`;
+
+const KNOWN: Record<ChainKind, Record<string, string>> = {
+  wave: { [WAVE]: WAVE_ID },
+  identity: { [IDENTITY]: PROFILE_ID },
+  group: { [GROUP]: GROUP_ID },
+  entry: { [ENTRY]: DROP_ID },
+  competition: { [DECISION]: COMPETITION_ID }
+};
+
+function fakeResolver() {
+  return {
+    toSiteIds: jest.fn(async (kind: ChainKind, ids: string[]) => {
+      const known = KNOWN[kind];
+      return new Map(
+        ids.filter((id) => known[id]).map((id) => [id, known[id]])
+      );
+    }),
+    competitionEntryIds: jest.fn(
+      async (competitionId: string, ids: string[]) =>
+        new Map(
+          competitionId === COMPETITION_ID
+            ? ids
+                .filter((id) => id === ENTRY)
+                .map((id) => [id, COMPETITION_ENTRY_ID])
+            : []
+        )
+    )
+  };
+}
+
+interface FakeRequest {
+  url: string;
+  originalUrl: string;
+  method: string;
+  query: Record<string, unknown>;
+  body?: unknown;
+}
+
+async function send(
+  resolver: ReturnType<typeof fakeResolver>,
+  url: string,
+  { query = {}, body, method = 'GET' }: Partial<FakeRequest> = {}
+): Promise<FakeRequest> {
+  const req: FakeRequest = {
+    url,
+    originalUrl: `/api${url}`,
+    method,
+    query,
+    body
+  };
+  const next = jest.fn();
+  await chainIdInputs(resolver)(req as any, {} as any, next);
+  expect(next).toHaveBeenCalledWith();
+  return req;
+}
+
+describe('chainIdInputs', () => {
+  let resolver: ReturnType<typeof fakeResolver>;
+
+  beforeEach(() => {
+    resolver = fakeResolver();
+  });
+
+  it("rewrites a path's chain ids to 6529.io ids and keeps the query string", async () => {
+    const req = await send(resolver, `/waves/${WAVE}/drops?limit=5`);
+    expect(req.url).toBe(`/waves/${WAVE_ID}/drops?limit=5`);
+    expect(req.originalUrl).toBe(`/api/waves/${WAVE}/drops?limit=5`);
+    expect((await send(resolver, `/identities/${IDENTITY}`)).url).toBe(
+      `/identities/${PROFILE_ID}`
+    );
+    expect(
+      (await send(resolver, `/profiles/${IDENTITY}/cic/rating/${IDENTITY}`)).url
+    ).toBe(`/profiles/${PROFILE_ID}/cic/rating/${PROFILE_ID}`);
+    expect((await send(resolver, `/groups/${GROUP}`)).url).toBe(
+      `/groups/${GROUP_ID}`
+    );
+    expect((await send(resolver, `/v2/drops/${ENTRY}/replies`)).url).toBe(
+      `/v2/drops/${DROP_ID}/replies`
+    );
+  });
+
+  it('matches literal segments in any letter case, and an uppercase chain id', async () => {
+    const upper = WAVE.toUpperCase().replace('0X', '0x');
+    expect((await send(resolver, `/V2/Waves/${upper}/drops`)).url).toBe(
+      `/V2/Waves/${WAVE_ID}/drops`
+    );
+  });
+
+  it("rewrites a competition path's wave, decision and entry", async () => {
+    const req = await send(
+      resolver,
+      `/v3/waves/${WAVE}/competitions/${DECISION}/entries/${ENTRY}/votes/me`,
+      { method: 'PUT' }
+    );
+    expect(req.url).toBe(
+      `/v3/waves/${WAVE_ID}/competitions/${COMPETITION_ID}/entries/${COMPETITION_ENTRY_ID}/votes/me`
+    );
+    expect(resolver.competitionEntryIds).toHaveBeenCalledWith(
+      COMPETITION_ID,
+      [ENTRY],
+      expect.anything()
+    );
+  });
+
+  it('maps a decision the tables do not know to its native competition id', async () => {
+    const req = await send(
+      resolver,
+      `/v3/waves/w-1/competitions/${UNKNOWN}?limit=5`
+    );
+    expect(req.url).toBe(
+      `/v3/waves/w-1/competitions/${nativeCompetitionId(UNKNOWN)}?limit=5`
+    );
+  });
+
+  it("rewrites a competition's entry query values, inside the competition", async () => {
+    const req = await send(
+      resolver,
+      `/v3/waves/w-1/competitions/${COMPETITION_ID}/entry-contexts`,
+      { query: { entry_ids: `${ENTRY},${COMPETITION_ENTRY_ID}` } }
+    );
+    expect(req.query.entry_ids).toBe(
+      `${COMPETITION_ENTRY_ID},${COMPETITION_ENTRY_ID}`
+    );
+    expect(req.url).toBe(
+      `/v3/waves/w-1/competitions/${COMPETITION_ID}/entry-contexts`
+    );
+  });
+
+  it('rewrites query values: one id, a list, a repeated parameter', async () => {
+    const req = await send(resolver, '/drops', {
+      query: {
+        wave_id: WAVE,
+        author: IDENTITY,
+        group_id: GROUP,
+        ids: `${ENTRY},${UNKNOWN},plain`,
+        limit: '10'
+      }
+    });
+    expect(req.query).toEqual({
+      wave_id: WAVE_ID,
+      author: PROFILE_ID,
+      group_id: GROUP_ID,
+      ids: `${DROP_ID},${UNKNOWN},plain`,
+      limit: '10'
+    });
+    const repeated = await send(resolver, '/drops', {
+      query: { wave_id: [WAVE, 'w-2'] }
+    });
+    expect(repeated.query.wave_id).toEqual([WAVE_ID, 'w-2']);
+  });
+
+  it("rewrites a new drop's body fields, nested and in arrays", async () => {
+    const body = {
+      wave_id: WAVE,
+      reply_to: { drop_id: ENTRY, drop_part_id: 1 },
+      parts: [
+        { content: WAVE, quoted_drop: { drop_id: ENTRY, drop_part_id: 1 } },
+        { content: 'no quote' }
+      ],
+      mentioned_users: [
+        { mentioned_profile_id: IDENTITY, handle_in_content: 'x' }
+      ],
+      mentioned_waves: [{ wave_id: WAVE, wave_name_in_content: 'w' }],
+      collaborator_ids: [IDENTITY, UNKNOWN, 'p-1'],
+      signer_address: WALLET,
+      title: IDENTITY
+    };
+    const req = await send(resolver, '/drops', { method: 'POST', body });
+    expect(req.body).toEqual({
+      wave_id: WAVE_ID,
+      reply_to: { drop_id: DROP_ID, drop_part_id: 1 },
+      parts: [
+        { content: WAVE, quoted_drop: { drop_id: DROP_ID, drop_part_id: 1 } },
+        { content: 'no quote' }
+      ],
+      mentioned_users: [
+        { mentioned_profile_id: PROFILE_ID, handle_in_content: 'x' }
+      ],
+      mentioned_waves: [{ wave_id: WAVE_ID, wave_name_in_content: 'w' }],
+      collaborator_ids: [PROFILE_ID, UNKNOWN, 'p-1'],
+      signer_address: WALLET,
+      title: IDENTITY
+    });
+  });
+
+  it('asks the resolver once per kind', async () => {
+    await send(resolver, `/v3/waves/${WAVE}/competitions/${DECISION}/entries`, {
+      method: 'POST',
+      body: {
+        drop: {
+          wave_id: WAVE,
+          mentioned_waves: [{ wave_id: UNKNOWN }],
+          parts: [{ quoted_drop: { drop_id: ENTRY } }],
+          mentioned_users: [{ mentioned_profile_id: IDENTITY }],
+          collaborator_ids: [IDENTITY]
+        }
+      }
+    });
+    const calls = resolver.toSiteIds.mock.calls.map(([kind, ids]) => [
+      kind,
+      [...ids].sort((a, b) => a.localeCompare(b))
+    ]);
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        ['wave', [WAVE, UNKNOWN]],
+        ['competition', [DECISION]],
+        ['entry', [ENTRY]],
+        ['identity', [IDENTITY]]
+      ])
+    );
+    expect(calls).toHaveLength(4);
+  });
+
+  it('routes the identity subscription target by its type', async () => {
+    for (const [type, id, siteId] of [
+      ['IDENTITY', IDENTITY, PROFILE_ID],
+      ['WAVE', WAVE, WAVE_ID],
+      ['DROP', ENTRY, DROP_ID]
+    ]) {
+      expect(
+        (await send(resolver, `/identity-subscriptions/incoming/${type}/${id}`))
+          .url
+      ).toBe(`/identity-subscriptions/incoming/${type}/${siteId}`);
+    }
+  });
+
+  it('leaves unknown chain ids, other ids and other places alone', async () => {
+    for (const url of [
+      `/waves/${UNKNOWN}`,
+      `/waves/${WAVE_ID}`,
+      `/waves/${WAVE}0`,
+      `/identities/${WALLET}`,
+      `/e2ee/groups/${GROUP}`,
+      `/nfts/${WAVE}`,
+      `/v3/drops/${DECISION}`
+    ]) {
+      expect((await send(resolver, url)).url).toBe(url);
+    }
+    const req = await send(resolver, '/e2ee/groups/x/entries', {
+      method: 'POST',
+      body: { group_id: GROUP, wave_id: WAVE }
+    });
+    expect(req.body).toEqual({ group_id: GROUP, wave_id: WAVE });
+  });
+
+  it('never calls the resolver for a request without chain ids', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.oneof(
+            fc.constantFrom(
+              'waves',
+              'drops',
+              'v3',
+              'competitions',
+              'identities'
+            ),
+            fc.uuid(),
+            fc.stringMatching(/^0x[0-9a-f]{40}$/),
+            fc.stringMatching(/^[a-z0-9-]{1,20}$/)
+          ),
+          { maxLength: 8 }
+        ),
+        fc.dictionary(
+          fc.constantFrom('wave_id', 'author', 'ids', 'group_id'),
+          fc.oneof(fc.uuid(), fc.stringMatching(/^0x[0-9a-f]{40}$/))
+        ),
+        async (segments, query) => {
+          const url = `/${segments.join('/')}`;
+          const req = await send(resolver, url, { query: { ...query } });
+          expect(req.url).toBe(url);
+          expect(req.query).toEqual(query);
+          expect(resolver.toSiteIds).not.toHaveBeenCalled();
+        }
+      )
+    );
+  });
+
+  it('passes a lookup failure on', async () => {
+    const error = new Error('down');
+    const next = jest.fn();
+    const req = { url: `/waves/${WAVE}`, query: {} };
+    await chainIdInputs({
+      toSiteIds: jest.fn().mockRejectedValue(error),
+      competitionEntryIds: jest.fn()
+    })(req as any, {} as any, next);
+    expect(next).toHaveBeenCalledWith(error);
+    expect(req.url).toBe(`/waves/${WAVE}`);
+  });
+});

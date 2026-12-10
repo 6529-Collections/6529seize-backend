@@ -55,6 +55,8 @@ import {
 } from '@/waves/wave-voting-credit-nfts';
 
 import { creditTdhSql } from '@/rates/rating-credit';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 import {
   addressIdentityId,
   addressIdentityIdsFrom,
@@ -1059,6 +1061,22 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
             { wrappedConnection: ctx.connection }
           )
           .then((it) => it?.profile_id ?? null);
+      }
+      if (chainIdOf(key)) {
+        const profileId = (
+          await chainIdResolver.toSiteIds('identity', [key], ctx)
+        ).get(key);
+        return profileId
+          ? await this.db
+              .oneOrNull<{
+                profile_id: string;
+              }>(
+                `select profile_id from ${IDENTITIES_TABLE} where profile_id = :profileId`,
+                { profileId },
+                { wrappedConnection: ctx.connection }
+              )
+              .then((it) => it?.profile_id ?? null)
+          : null;
       }
       if (WALLET_REGEX.exec(key)) {
         return await this.db
