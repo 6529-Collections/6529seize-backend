@@ -109,6 +109,16 @@ describe('chainIdInputs', () => {
     );
   });
 
+  it('takes a 0X prefix, as the spec patterns do', async () => {
+    const req = await send(
+      resolver,
+      `/v3/waves/${WAVE.toUpperCase()}/competitions/${DECISION.toUpperCase()}/entries/${ENTRY.toUpperCase()}`
+    );
+    expect(req.url).toBe(
+      `/v3/waves/${WAVE_ID}/competitions/${COMPETITION_ID}/entries/${COMPETITION_ENTRY_ID}`
+    );
+  });
+
   it("rewrites a competition path's wave, decision and entry", async () => {
     const req = await send(
       resolver,
