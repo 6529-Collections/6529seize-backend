@@ -61,6 +61,13 @@ export async function scopeChainTables(
  * 2. the chain mirror has a record of it (waves_chain_mirror_waves): it
  *    wrote, or holds back, the chain's policy for the wave;
  * 3. a decision made on the chain is in it (competitions.chain_id is set).
+ *    Only the chain mirror sets that column, when it writes such a
+ *    decision (nativeCompetitionRecord, src/waves-chain-mirror). Nothing
+ *    sets it on an imported decision: the live mirror writes no imported
+ *    decision's row, a rebuild writes one without it, 6529.io's own
+ *    create leaves it null and its edits write back the value they read.
+ *    The chain names an imported decision in chain_decisions.legacy_id
+ *    instead, and the wave it is in by term 1.
  * Terms 1 and 2 only when their tables exist (`tables`). The chain id
  * needs no table: a wave the mirror made from the chain has its chain id
  * as its id, and its created_at is the chain's, after the freeze, so
