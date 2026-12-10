@@ -73,6 +73,7 @@ export interface DistributionPhotoScope {
 }
 
 export const SINGLE_PUT_UPLOAD_URL_EXPIRY = Time.minutes(15);
+export const MULTIPART_PART_UPLOAD_URL_EXPIRY = Time.hours(1);
 /** A sanitizer claim this old, on an upload still processing, may be sent again. */
 export const SANITIZER_ENQUEUE_RECLAIM_MS = Time.minutes(5).toMillis();
 
@@ -246,22 +247,62 @@ export class UploadMediaService {
       distributionPhoto
     });
     this.assertImageUploadIsTracked(key, upload);
-    const bucket = upload?.ingest_bucket ?? this.getS3Bucket();
-    const objectKey = upload?.ingest_key ?? key;
-    const s3 =
-      upload && this.isPrivateIngestUpload(upload)
-        ? this.getIngestS3()
-        : this.getS3();
+    return await this.signUploadPartUrl({
+      s3:
+        upload && this.isPrivateIngestUpload(upload)
+          ? this.getIngestS3()
+          : this.getS3(),
+      bucket: upload?.ingest_bucket ?? this.getS3Bucket(),
+      key: upload?.ingest_key ?? key,
+      uploadId: upload_id,
+      partNo: part_no
+    });
+  }
+
+  /** The presigned PUT for one part of a multipart upload, valid for an hour. */
+  private async signUploadPartUrl({
+    s3,
+    bucket,
+    key,
+    uploadId,
+    partNo
+  }: {
+    s3: S3Client;
+    bucket: string;
+    key: string;
+    uploadId: string;
+    partNo: number;
+  }): Promise<string> {
     const command = new UploadPartCommand({
       Bucket: bucket,
-      Key: objectKey,
-      PartNumber: part_no,
-      UploadId: upload_id
+      Key: key,
+      PartNumber: partNo,
+      UploadId: uploadId
     });
-
     return await getSignedUrl(s3, command, {
-      expiresIn: Time.hours(1).toSeconds()
+      expiresIn: MULTIPART_PART_UPLOAD_URL_EXPIRY.toSeconds()
     });
+  }
+
+  /**
+   * Part 1's URL for the start response, signed as the part endpoint signs
+   * it, so the client saves that request. Best effort: without it the client
+   * asks the part endpoint, as it does for every other part.
+   */
+  private async signFirstPartUrl(target: {
+    s3: S3Client;
+    bucket: string;
+    key: string;
+    uploadId: string;
+  }): Promise<string | undefined> {
+    try {
+      return await this.signUploadPartUrl({ ...target, partNo: 1 });
+    } catch (error) {
+      this.logger.warn(
+        `Could not sign part 1 of multipart upload ${target.uploadId}: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return undefined;
+    }
   }
 
   async completeMultipartUpload({
@@ -565,12 +606,19 @@ export class UploadMediaService {
       !isImage &&
       !shouldSanitizeVideoUpload({ contentType: content_type, source, purpose })
     ) {
+      const bucket = this.getS3Bucket();
       const uploadId = await this.createMultipartUploadId({
         key,
         content_type,
-        bucket: this.getS3Bucket(),
+        bucket,
         s3: this.getS3(),
         cacheControl: IMMUTABLE_MEDIA_CACHE_CONTROL
+      });
+      const firstPartUploadUrl = await this.signFirstPartUrl({
+        s3: this.getS3(),
+        bucket,
+        key,
+        uploadId
       });
       if (source === DropMediaUploadSource.DROP) {
         await this.recordPublicUploadOwner({
@@ -584,7 +632,8 @@ export class UploadMediaService {
       }
       return {
         key,
-        upload_id: uploadId
+        upload_id: uploadId,
+        ...withFirstPartUploadUrl(firstPartUploadUrl)
       };
     }
 
@@ -607,6 +656,12 @@ export class UploadMediaService {
               isDropMediaSanitizationEnabled())
         )
       }
+    });
+    const firstPartUploadUrl = await this.signFirstPartUrl({
+      s3: this.getIngestS3(),
+      bucket: ingestBucket,
+      key: ingestKey,
+      uploadId
     });
     const now = Time.currentMillis();
     await this.dropMediaUploadsDb.createUpload({
@@ -633,7 +688,8 @@ export class UploadMediaService {
       key,
       upload_id: uploadId,
       media_upload_id: mediaUploadId,
-      media_status: ApiDropMediaStatus.Uploading
+      media_status: ApiDropMediaStatus.Uploading,
+      ...withFirstPartUploadUrl(firstPartUploadUrl)
     };
   }
 
@@ -1099,6 +1155,12 @@ export class UploadMediaService {
     }
     return bucket;
   }
+}
+
+function withFirstPartUploadUrl(
+  url: string | undefined
+): Pick<ApiStartMultipartMediaUploadResponse, 'first_part_upload_url'> {
+  return url ? { first_part_upload_url: url } : {};
 }
 
 /** `<uploadId>.<ext>`: keeps the (lower-cased) extension, drops the name. */
