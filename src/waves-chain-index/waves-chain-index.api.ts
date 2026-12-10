@@ -81,7 +81,42 @@ export interface WavesChainApi {
     at: number
   ): Promise<ChainObject[] | null>;
   entryVotes(entryId: string, at: number): Promise<ChainObject[] | null>;
+  /**
+   * The entry that replaced an edited one (EntryEditedTo's `next`, rule
+   * version 16); null when the chain has no such record.
+   */
+  entryEditedTo(entryId: string, at: number): Promise<string | null>;
+  /**
+   * The height of the block that gave an entry its ENTRY number (IdToNumber's
+   * `assignedHeight`): the block that made it. Null when it has none.
+   */
+  entryNumberHeight(entryId: string, at: number): Promise<number | null>;
   feed(from: number, families: readonly string[]): Promise<ChainFeedPage>;
+}
+
+/** EntryEditedTo's family: its key is the family, then the entry id. */
+const ENTRY_EDITED_TO_FAMILY = '0617';
+
+/** The state key of an entry's EntryEditedTo record. */
+export function entryEditedToKey(entryId: string): string {
+  return `0x${ENTRY_EDITED_TO_FAMILY}${entryId.toLowerCase().replace(/^0x/, '')}`;
+}
+
+/** IdToNumber's family, and the ENTRY kind (1.6): scope zero. */
+const ID_TO_NUMBER_FAMILY = '0005';
+const ENTRY_NUMBER_KIND = '0a';
+
+/** The state key of an entry's IdToNumber record: family, kind, scope, id. */
+export function entryNumberKey(entryId: string): string {
+  const id = entryId.toLowerCase().replace(/^0x/, '');
+  return `0x${ID_TO_NUMBER_FAMILY}${ENTRY_NUMBER_KIND}${'0'.repeat(64)}${id}`;
+}
+
+/** A 32-byte id as the index keeps it, or null. */
+function wordOf(value: unknown): string | null {
+  return typeof value === 'string' && /^0x[0-9a-fA-F]{64}$/.test(value)
+    ? value.toLowerCase()
+    : null;
 }
 
 const LIST_LIMIT = 500;
@@ -340,6 +375,47 @@ export class GatewayWavesChainApi implements WavesChainApi {
 
   entryVotes(entryId: string, at: number) {
     return this.all(`/v1/entries/${entryId}/votes`, at);
+  }
+
+  /**
+   * A record's value fields by its key (`/v1/state/{key}`): the node
+   * decodes any record through its family table; null when absent.
+   */
+  private async stateFields(
+    key: string,
+    at: number
+  ): Promise<Record<string, unknown> | null> {
+    const answer = await this.client.read<{
+      key?: unknown;
+      value?: unknown;
+      valueFields?: Record<string, unknown> | null;
+    }>(`/v1/state/${key}`, {}, { height: at });
+    const data = answer?.data;
+    if (!data || data.value === null || data.value === undefined) return null;
+    if (String(data.key ?? '').toLowerCase() !== key) {
+      throw new ChainGatewayError(
+        `/v1/state/${key}: an answer for another key`,
+        502,
+        'bad_answer',
+        `/v1/state/${key}`
+      );
+    }
+    return data.valueFields ?? {};
+  }
+
+  /** EntryEditedTo[entryId].next, read by its key. */
+  async entryEditedTo(entryId: string, at: number): Promise<string | null> {
+    const fields = await this.stateFields(entryEditedToKey(entryId), at);
+    return fields ? wordOf(fields.next) : null;
+  }
+
+  /** IdToNumber[(ENTRY, 0, entryId)].assignedHeight (a uint64 as text). */
+  async entryNumberHeight(entryId: string, at: number): Promise<number | null> {
+    const fields = await this.stateFields(entryNumberKey(entryId), at);
+    const height = Number(fields?.assignedHeight);
+    return fields && Number.isSafeInteger(height) && height >= 0
+      ? height
+      : null;
   }
 
   /**
