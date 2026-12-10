@@ -34,6 +34,11 @@ import {
   identityReadsFromChain
 } from '@/identity-chain-mirror/chain-identity-reads';
 import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
 
 export type CommunityMemberMinimalSearchSort = 'level';
 
@@ -53,7 +58,11 @@ export class IdentityFetcher {
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly cicDb: CicDb,
     private readonly ratingsDb: RatingsDb,
-    private readonly supplyRpc: () => Pick<EthereumRpcClient, 'resolveName'>
+    private readonly supplyRpc: () => Pick<EthereumRpcClient, 'resolveName'>,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >
   ) {}
 
   private resolveApiProfileClassification(
@@ -124,7 +133,8 @@ export class IdentityFetcher {
         mainStageSubmissions,
         mainStageWins,
         artistOfPrevoteCards,
-        profileWaves
+        profileWaves,
+        chainIds
       ] = await Promise.all([
         this.identitiesDb.getIdentitiesForOverviewsByIds(ids, ctx),
         this.getSubscribedActions({
@@ -134,7 +144,8 @@ export class IdentityFetcher {
         this.identitiesDb.getActiveMainStageDropIds(ids, ctx),
         this.identitiesDb.getMainStageWinnerDropIds(ids, ctx),
         this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
-        profileWavesDb.findProfileWaveMinsByProfileIds(ids, ctx)
+        profileWavesDb.findProfileWaveMinsByProfileIds(ids, ctx),
+        this.identityChainIds.findByProfileIds(ids, ctx)
       ]);
       return ids.reduce(
         (acc, id) => {
@@ -142,6 +153,7 @@ export class IdentityFetcher {
           if (!identity) {
             acc[id] = {
               id,
+              chain_id: identityChainIdOf(chainIds, id),
               primary_address: 'UNKNOWN',
               level: 0,
               classification: ApiProfileClassification.Pseudonym,
@@ -153,6 +165,7 @@ export class IdentityFetcher {
           } else {
             acc[id] = {
               id,
+              chain_id: identityChainIdOf(chainIds, id),
               primary_address: identity.primary_address,
               handle: identity.handle,
               pfp: identity.pfp,
@@ -203,7 +216,8 @@ export class IdentityFetcher {
       mainStageWins,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds
     ] = await Promise.all([
       this.identitiesDb.getIdentitiesByIds(ids, ctx.connection),
       this.getSubscribedActions({
@@ -214,7 +228,8 @@ export class IdentityFetcher {
       this.identitiesDb.getMainStageWinnerDropIds(ids, ctx),
       this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(ids, ctx.connection),
-      profileWavesDb.findProfileWaveIdsByProfileIds(ids, ctx)
+      profileWavesDb.findProfileWaveIdsByProfileIds(ids, ctx),
+      this.identityChainIds.findByProfileIds(ids, ctx)
     ]);
     const identitiesWithProfileId = identities.filter(
       (p): p is IdentityEntity & { profile_id: string } => p.profile_id !== null
@@ -225,6 +240,7 @@ export class IdentityFetcher {
     const notArchivedProfiles = identitiesWithProfileId.map<ApiProfileMin>(
       (p) => ({
         id: p.profile_id,
+        chain_id: identityChainIdOf(chainIds, p.profile_id),
         handle: p.handle,
         banner1_color: p.banner1,
         banner2_color: p.banner2,
@@ -259,6 +275,7 @@ export class IdentityFetcher {
       .then((it) =>
         it.map<ApiProfileMin>((p) => ({
           id: p.external_id,
+          chain_id: identityChainIdOf(chainIds, p.external_id),
           handle: p.handle,
           banner1_color: p.banner1,
           banner2_color: p.banner2,
@@ -563,6 +580,7 @@ export class IdentityFetcher {
     if (!identity) {
       return {
         id: null,
+        chain_id: null,
         handle: null,
         normalised_handle: null,
         cic: 0,
@@ -661,7 +679,8 @@ export class IdentityFetcher {
       mainStageWinnerDrops,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds
     ] = await Promise.all([
       this.identitiesDb.getPrediscoveredEnsNames(consolidatedWallets, ctx),
       this.identitiesDb
@@ -695,10 +714,12 @@ export class IdentityFetcher {
       profileWavesDb.findProfileWaveIdsByProfileIds(
         identity.profile_id ? [identity.profile_id] : [],
         ctx
-      )
+      ),
+      this.identityChainIds.findByProfileIds([identity.profile_id], ctx)
     ]);
     return {
       id: identity.profile_id,
+      chain_id: identityChainIdOf(chainIds, identity.profile_id),
       handle: identity.handle,
       normalised_handle: identity.normalised_handle,
       cic: identity.cic,
@@ -800,9 +821,14 @@ export class IdentityFetcher {
         )
         .slice(0, limit)
         .map(({ member }) => member);
+      const chainIds = await this.identityChainIds.findByProfileIds(
+        members.map((member) => member.profile_id),
+        {}
+      );
       return members.map((member) => {
         return {
           profile_id: member.profile_id,
+          chain_id: identityChainIdOf(chainIds, member.profile_id),
           handle: member.handle,
           normalised_handle: member.normalised_handle,
           primary_wallet: member.primary_address,
@@ -1021,6 +1047,7 @@ export class IdentityFetcher {
     }
     return {
       profile_id: identity.id,
+      chain_id: identity.chain_id,
       handle: identity.handle,
       normalised_handle: identity.normalised_handle,
       primary_wallet: identity.primary_wallet,
@@ -1039,5 +1066,6 @@ export const identityFetcher = new IdentityFetcher(
   identitySubscriptionsDb,
   cicDb,
   ratingsDb,
-  getEthereumRpcClient
+  getEthereumRpcClient,
+  identityChainIds
 );

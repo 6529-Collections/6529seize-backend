@@ -29,6 +29,7 @@ const createIdentity = ({
 describe('IdentityFetcher community-member search', () => {
   const searchCommunityMembersWhereHandleLike = jest.fn();
   const searchCommunityMembersWhereEnsLike = jest.fn();
+  const findByProfileIds = jest.fn();
   const identityFetcher = new IdentityFetcher(
     {
       searchCommunityMembersWhereHandleLike,
@@ -37,12 +38,40 @@ describe('IdentityFetcher community-member search', () => {
     {} as never,
     {} as never,
     {} as never,
-    jest.fn()
+    jest.fn(),
+    { findByProfileIds }
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
     searchCommunityMembersWhereEnsLike.mockResolvedValue([]);
+    findByProfileIds.mockResolvedValue(new Map());
+  });
+
+  it('gives each member its chain id from one lookup for the whole page', async () => {
+    const chainId = `0x${'cd'.repeat(32)}`;
+    searchCommunityMembersWhereHandleLike.mockResolvedValue([
+      createIdentity({ handle: 'gelon', levelRaw: 1, profileId: 'on-chain' }),
+      createIdentity({ handle: 'geloff', levelRaw: 1, profileId: 'off-chain' })
+    ]);
+    findByProfileIds.mockResolvedValue(new Map([['on-chain', chainId]]));
+
+    const results =
+      await identityFetcher.searchCommunityMemberMinimalsOfClosestMatches({
+        param: 'gel',
+        onlyProfileOwners: true,
+        limit: 10
+      });
+
+    expect(
+      results.map(({ profile_id, chain_id }) => ({ profile_id, chain_id }))
+    ).toEqual(
+      expect.arrayContaining([
+        { profile_id: 'on-chain', chain_id: chainId },
+        { profile_id: 'off-chain', chain_id: null }
+      ])
+    );
+    expect(findByProfileIds).toHaveBeenCalledTimes(1);
   });
 
   it('orders real handles by exact, prefix, and substring buckets before ENS and auto-wallet matches', async () => {

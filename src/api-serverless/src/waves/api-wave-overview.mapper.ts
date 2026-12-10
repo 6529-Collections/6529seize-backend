@@ -82,6 +82,7 @@ export function createUnknownWaveCreatorProfile({
 }): ApiProfileMin {
   return {
     id: profileId ?? `unknown-wave-creator-${waveId}`,
+    chain_id: null,
     handle: 'Unknown profile',
     banner1_color: null,
     banner2_color: null,
