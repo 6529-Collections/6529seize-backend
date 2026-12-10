@@ -29,9 +29,11 @@ import {
   DROP_MEDIA_ALLOWED_MIME_TYPES
 } from '@/api/media/media-mime-types';
 import {
+  isMediaUploadFinished,
   mediaUploadReadyWait,
   toMediaUploadStatusResponse
 } from '@/api/media/media-upload-ready-wait';
+import { DropMediaUploadEntity } from '@/entities/IDropMediaUpload';
 import { Timer } from '@/time';
 
 const router = asyncRouter();
@@ -55,9 +57,7 @@ router.get(
       req.params,
       GetDropMediaUploadStatusParamsSchema
     );
-    // The replica is enough to authorize the read and to answer a ready,
-    // failed or uploading upload; the hold reads the primary.
-    const upload = await dropMediaUploadsDb.findById(media_upload_id);
+    const upload = await findUploadForStatusRead(media_upload_id);
     if (!upload) {
       throw new NotFoundException('Media upload not found');
     }
@@ -196,6 +196,21 @@ router.post(
     );
   }
 );
+
+/**
+ * A ready or failed upload never changes again, so the replica may answer
+ * it. A missing or unfinished row may only be replica lag (an upload just
+ * started or completed), so it is read again on the primary.
+ */
+async function findUploadForStatusRead(
+  id: string
+): Promise<DropMediaUploadEntity | null> {
+  const replicaRow = await dropMediaUploadsDb.findById(id);
+  if (replicaRow && isMediaUploadFinished(replicaRow.status)) {
+    return replicaRow;
+  }
+  return await dropMediaUploadsDb.findByIdOnPrimary(id);
+}
 
 const MediaPrepRequestSchema = createMediaPrepRequestSchema({
   allowedMimeTypes: [...DROP_MEDIA_ALLOWED_MIME_TYPES],
