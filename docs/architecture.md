@@ -1631,7 +1631,9 @@ a path segment, query value or body field that its rules
 (`chain-id-inputs.rules.ts`) name to the object's 6529.io id: a drop by its
 entry, a v3 `entry_id` within the decision of the path. It makes one resolver
 call per kind per request, and none when the request holds no chain id. A
-chain id the resolver does not know stays as sent. Spec validation, the freeze
+chain id the resolver does not know stays as sent. When the lookup fails, a
+write fails with the error and a read goes on with the ids as sent (an object
+made on the chain is stored under its chain id). Spec validation, the freeze
 checks and signature checks see the 6529.io ids, so clients sign 6529.io ids.
 `chain-id-inputs-coverage.test.ts` fails when an id slot in `openapi.yaml` is
 neither covered by a rule nor excluded with a reason. The identity key lookups

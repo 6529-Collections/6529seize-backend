@@ -8,6 +8,7 @@ import {
   chainIdOf,
   nativeCompetitionId
 } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 import {
@@ -17,6 +18,11 @@ import {
 } from '@/api/chain-ids/chain-id-inputs.rules';
 
 type Resolver = Pick<ChainIdResolver, 'toSiteIds' | 'competitionEntryIds'>;
+
+const logger = Logger.get('CHAIN_ID_INPUTS');
+
+/** Methods that only read: no freeze check runs on them. */
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Each kind but `entry` is one `toSiteIds` call; a drop id is an entry's. */
 const RESOLVER_KIND: Record<Exclude<ChainIdInputKind, 'entry'>, ChainKind> = {
@@ -309,6 +315,10 @@ function competitionSegmentOf(
  * and `req.body` in place, and leaves `req.originalUrl` as sent. A signed
  * request is checked after this, against 6529.io ids: clients sign those.
  *
+ * When the lookup fails, a write fails with the error, so a chain id can't
+ * slip past the freeze checks. A read goes on with the ids as sent, which
+ * still finds an object made on the chain.
+ *
  * Mount it on the API router before the freeze middleware.
  */
 export function chainIdInputs(
@@ -341,7 +351,14 @@ export function chainIdInputs(
         { timer }
       );
     } catch (error) {
-      next(error);
+      if (READ_METHODS.has(req.method)) {
+        logger.warn(
+          `[LOOKUP FAILED] [READING WITH THE IDS AS SENT] ${String(error)}`
+        );
+        next();
+      } else {
+        next(error);
+      }
       return;
     } finally {
       timer?.stop('chainIdInputs');

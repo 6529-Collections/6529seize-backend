@@ -1,4 +1,7 @@
+import express from 'express';
 import fc from 'fast-check';
+import * as http from 'node:http';
+import { AddressInfo } from 'node:net';
 import { ChainKind } from '@/chain-ids/chain-id.resolver';
 import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
 import { nativeCompetitionId } from '@/waves-chain-mirror/waves-chain-mirror.ids';
@@ -296,15 +299,114 @@ describe('chainIdInputs', () => {
     );
   });
 
-  it('passes a lookup failure on', async () => {
+  it('fails a write when the lookup fails', async () => {
     const error = new Error('down');
     const next = jest.fn();
-    const req = { url: `/waves/${WAVE}`, query: {} };
+    const req = { url: `/waves/${WAVE}`, method: 'POST', query: {} };
     await chainIdInputs({
       toSiteIds: jest.fn().mockRejectedValue(error),
       competitionEntryIds: jest.fn()
     })(req as any, {} as any, next);
     expect(next).toHaveBeenCalledWith(error);
     expect(req.url).toBe(`/waves/${WAVE}`);
+  });
+
+  it.each(['GET', 'HEAD', 'OPTIONS'])(
+    'goes on with the ids as sent for a %s when the lookup fails',
+    async (method) => {
+      const next = jest.fn();
+      const req = {
+        url: `/waves/${WAVE}/drops?drop_id=${ENTRY}`,
+        method,
+        query: { drop_id: ENTRY }
+      };
+      await chainIdInputs({
+        toSiteIds: jest.fn().mockRejectedValue(new Error('down')),
+        competitionEntryIds: jest.fn()
+      })(req as any, {} as any, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(req.url).toBe(`/waves/${WAVE}/drops?drop_id=${ENTRY}`);
+      expect(req.query).toEqual({ drop_id: ENTRY });
+    }
+  );
+});
+
+describe('chainIdInputs in an Express app', () => {
+  let server: http.Server;
+  let port: number;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(express.json());
+    const router = express.Router();
+    router.use(chainIdInputs(fakeResolver()));
+    const echo: express.RequestHandler = (req, res) => {
+      res.json({ url: req.url, query: req.query, body: req.body });
+    };
+    router.get('/drops', echo);
+    router.post('/drops', echo);
+    router.get('/waves/:id', echo);
+    app.use('/api', router);
+    server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  function call(method: string, path: string, body?: unknown) {
+    return new Promise<any>((resolve, reject) => {
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method,
+          path,
+          headers: payload
+            ? {
+                'content-type': 'application/json',
+                'content-length': Buffer.byteLength(payload)
+              }
+            : {}
+        },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => (data += chunk));
+          res.on('end', () => resolve(JSON.parse(data)));
+        }
+      );
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+  }
+
+  it('hands the next handler the parsed query with 6529.io ids', async () => {
+    const seen = await call(
+      'GET',
+      `/api/drops?wave_id=${WAVE}&author=${IDENTITY}&ids=${ENTRY},${UNKNOWN}`
+    );
+    expect(seen.query).toEqual({
+      wave_id: WAVE_ID,
+      author: PROFILE_ID,
+      ids: `${DROP_ID},${UNKNOWN}`
+    });
+  });
+
+  it('hands the next handler the path and body with 6529.io ids', async () => {
+    expect((await call('GET', `/api/waves/${WAVE}?x=1`)).url).toBe(
+      `/waves/${WAVE_ID}?x=1`
+    );
+    const seen = await call('POST', '/api/drops', {
+      wave_id: WAVE,
+      reply_to: { drop_id: ENTRY }
+    });
+    expect(seen.body).toEqual({
+      wave_id: WAVE_ID,
+      reply_to: { drop_id: DROP_ID }
+    });
   });
 });

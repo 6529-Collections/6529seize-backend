@@ -3,7 +3,8 @@ import { competitionAnonymityService } from '@/competitions/competition-anonymit
 import {
   ConnectionWrapper,
   dbSupplier,
-  LazyDbAccessCompatibleService
+  LazyDbAccessCompatibleService,
+  SqlExecutor
 } from '../sql-executor';
 import { IdentityEntity } from '../entities/IIdentity';
 import {
@@ -55,7 +56,10 @@ import {
 } from '@/waves/wave-voting-credit-nfts';
 
 import { creditTdhSql } from '@/rates/rating-credit';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
 import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 import {
   addressIdentityId,
@@ -117,6 +121,16 @@ function groupDropIdsByProfile(
 }
 
 export class IdentitiesDb extends LazyDbAccessCompatibleService {
+  constructor(
+    supplyDb: () => SqlExecutor,
+    private readonly chainIds: Pick<
+      ChainIdResolver,
+      'toSiteIds'
+    > = chainIdResolver
+  ) {
+    super(supplyDb);
+  }
+
   async getEverythingRelatedToIdentitiesByAddresses(
     addresses: string[],
     connection: ConnectionWrapper<any>
@@ -1064,7 +1078,7 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       }
       if (chainIdOf(key)) {
         const profileId = (
-          await chainIdResolver.toSiteIds('identity', [key], ctx)
+          await this.chainIds.toSiteIds('identity', [key], ctx)
         ).get(key);
         return profileId
           ? await this.db
