@@ -44,6 +44,7 @@ import {
   resultDecisionId
 } from './waves-chain-mirror.ids';
 import {
+  entriesSharingAPlace,
   NativeEntryLookup,
   nativeEntryContent,
   participationRulesOf
@@ -1108,8 +1109,12 @@ export class WavesChainMirror {
     // A new entry's, and an edit's whose drop shows an older version.
     const isEdit = (e: ChainEntryRow) =>
       context.existing.has(versions.rootOf(e.entryId));
+    // A new entry that shares its place waits in the plan: the index has yet
+    // to read the rest of the change (an edit's link, say). Nothing is read,
+    // checked, gated or held for it meanwhile.
+    const sharing = entriesSharingAPlace(chain);
     const needed = candidates.filter((e) => {
-      if (!isEdit(e)) return true;
+      if (!isEdit(e)) return !sharing.has(e.entryId.toLowerCase());
       const madeAt = versions.madeAt(e.entryId);
       return (
         typeof madeAt === 'number' &&

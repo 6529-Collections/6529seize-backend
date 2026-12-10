@@ -321,7 +321,7 @@ function showsOlderVersion(
  * with no place in its row (one read before the node gave it) takes no
  * part.
  */
-function entriesSharingAPlace(chain: ChainDecisionState): Set<string> {
+export function entriesSharingAPlace(chain: ChainDecisionState): Set<string> {
   const byPlace = new Map<number, string[]>();
   for (const entry of chain.entries) {
     const place = entry.data.listIndex;

@@ -1466,6 +1466,54 @@ describe('WavesChainMirror: entries made on the chain', () => {
     );
   });
 
+  it('reads, checks, gates and holds nothing for a new entry that shares its place, and gates it as an edit once linked', async () => {
+    const { store, gateway, gate, checker, make } = nativeWorld();
+    // EV, which its drop shows, was edited into EN, which took EV's place.
+    // The index has read EN's row and not yet EV's link.
+    const EV = chainId('e8');
+    const state = store.chain.get(D1)!;
+    const en = {
+      ...state.entries[0],
+      data: { ...state.entries[0].data, listIndex: 0 }
+    };
+    const ev = (status: 'active' | 'edited', data: Record<string, unknown>) =>
+      aChainEntry({
+        entryId: EV,
+        decisionId: D1,
+        legacyId: null,
+        origin: 'native',
+        author: AUTHOR,
+        status,
+        data: { createdMs: 5, listIndex: 0, ...data }
+      });
+    store.chain.set(D1, { ...state, entries: [ev('active', {}), en] });
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    const report = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(report.waiting).toMatchObject({ native_entry_place_shared: 1 });
+    expect(gateway.getDocument).not.toHaveBeenCalled();
+    expect(checker.check).not.toHaveBeenCalled();
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(store.held.size).toBe(0);
+    expect(store.applied.flatMap((a) => a.writes.nativeEntries)).toEqual([]);
+    // Once the index reads EV as edited into EN, EN is EV's edit.
+    store.chain.set(D1, {
+      ...state,
+      entries: [ev('edited', { entryEditedTo: EN, editedHeight: 30 }), en]
+    });
+    store.blockTimesAt.set(30, 9_000);
+    store.state = { ...store.state, lastFullAt: 1 };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(gate.check).toHaveBeenCalledTimes(1);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EV, operation: 'UPDATE' })
+    );
+  });
+
   it('holds one the collaboration write would refuse, and the decision still goes through', async () => {
     const { store, checker, gate } = nativeWorld();
     // Collaborators on an entry that isn't an artwork (no memeName).
