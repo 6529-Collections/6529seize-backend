@@ -654,7 +654,10 @@ export class ApiDropMapper {
   }): ApiDropV2 {
     const apiDrop: ApiDropV2 = {
       id: drop.id,
-      chain_id: entryChainIds.get(drop.id) ?? null,
+      // The entry on the chain shows its content: only for viewers who may.
+      chain_id: moderationPresentation.moderation.can_view
+        ? (entryChainIds.get(drop.id) ?? null)
+        : null,
       serial_no: drop.serial_no,
       created_at: drop.created_at,
       is_signed: !!drop.signature,
@@ -814,7 +817,7 @@ export class ApiDropMapper {
       presentation ?? this.getDefaultModerationPresentation();
     const apiReply: ApiReplyToDropV2 = {
       id: dropId,
-      chain_id: chainId,
+      chain_id: resolvedPresentation.moderation.can_view ? chainId : null,
       viewer_context: resolvedPresentation.viewer,
       moderation: {
         status: resolvedPresentation.moderation

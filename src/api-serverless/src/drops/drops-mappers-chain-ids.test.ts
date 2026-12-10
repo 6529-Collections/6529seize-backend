@@ -142,7 +142,7 @@ function createMapper() {
     authorSignaturesDb,
     entryChainIds
   );
-  return { mapper, dropsDb, entryChainIds };
+  return { mapper, dropsDb, entryChainIds, moderationDb };
 }
 
 function mapRoots(mapper: DropsMappers) {
@@ -220,6 +220,25 @@ describe('DropsMappers chain ids', () => {
     entryChainIds.toChainIds.mockRejectedValue(new Error('lookup failed'));
 
     await expect(mapRoots(mapper)).rejects.toThrow('lookup failed');
+  });
+
+  it('hides the chain id of an entry the viewer may not see', async () => {
+    const { mapper, moderationDb } = createMapper();
+    moderationDb.getPresentations.mockResolvedValue({
+      parent: {
+        viewer: { author_blocked: false, drop_hidden: false },
+        moderation: { status: 'MODERATOR_REMOVED', can_view: false }
+      }
+    });
+
+    const [rootReply, parent] = await mapRoots(mapper);
+
+    expect(parent.moderation).toMatchObject({ can_view: false });
+    expect(parent.chain_id).toBeNull();
+    expect(rootReply.reply_to?.drop?.chain_id).toBeNull();
+    expect(rootReply.parts[0].quoted_drop?.drop?.chain_id).toBe(
+      QUOTED_CHAIN_ID
+    );
   });
 
   it('hides the chain id of an entry whose author is anonymous', async () => {

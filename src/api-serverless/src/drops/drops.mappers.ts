@@ -1247,6 +1247,8 @@ export class DropsMappers {
     if (!presentation.moderation.can_view) {
       delete drop.submission_artist;
       drop.is_author_signed = false;
+      // The entry on the chain shows the content this hides.
+      drop.chain_id = null;
       drop.title = null;
       drop.referenced_nfts = [];
       drop.mentioned_users = [];

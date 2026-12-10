@@ -1307,6 +1307,45 @@ describe('entry chain ids', () => {
     );
   });
 
+  it('hides the chain id of an entry the viewer may not see', async () => {
+    const { mapper, deps } = createMapper(null);
+    deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+      'replied-entry': replyPreview('replied-entry', DropType.PARTICIPATORY)
+    });
+    deps.entryChainIds.toChainIds.mockResolvedValue(
+      new Map([
+        ['entry-1', ENTRY_CHAIN_ID],
+        ['replied-entry', REPLIED_CHAIN_ID]
+      ])
+    );
+    const removed = {
+      viewer: { author_blocked: false, drop_hidden: false },
+      moderation: { status: 'MODERATOR_REMOVED', can_view: false }
+    };
+    deps.moderationDb.getPresentations.mockResolvedValue({
+      'entry-1': removed,
+      'replied-entry': removed
+    });
+
+    const result = await mapper.mapDrops(
+      [
+        makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+        makeDrop({
+          id: 'chat-1',
+          serial_no: 2,
+          reply_to_drop_id: 'replied-entry',
+          reply_to_part_id: 1
+        })
+      ],
+      {}
+    );
+
+    expect(result['entry-1'].moderation.can_view).toBe(false);
+    expect(result['entry-1'].chain_id).toBeNull();
+    expect(result['chat-1'].reply_to_drop?.moderation.can_view).toBe(false);
+    expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
+  });
+
   it('makes no lookup when no drop is an entry', async () => {
     const { mapper, deps } = createMapper(null);
 
