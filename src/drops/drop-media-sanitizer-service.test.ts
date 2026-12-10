@@ -390,8 +390,21 @@ describe('image format validation before publication', () => {
         retryFailed,
         approximateReceiveCount
       });
+    // The original and its previews are written in parallel, so find each
+    // write by its key rather than by call order.
+    const writes = () =>
+      publicSend.mock.calls.map(([command]) => command.input);
+    const original = () => {
+      const found = writes().filter((input) => input.Key === upload.public_key);
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    const previewWrites = () =>
+      writes().filter((input) => input.Key !== upload.public_key);
     return {
       process,
+      original,
+      previewWrites,
       publicSend,
       ingestSend,
       uploadsDb,
@@ -408,15 +421,13 @@ describe('image format validation before publication', () => {
       const input = fixture(format);
       const p = pipeline(input, `image/${format}`);
       await p.process();
-      expect(p.publicSend.mock.calls[0][0].input).toMatchObject({
+      expect(p.original()).toMatchObject({
         Body: input,
         ContentType: `image/${format}`,
         Metadata: { 'format-validated': 'true' },
         CacheControl: 'public, max-age=31536000, immutable'
       });
-      expect(p.publicSend.mock.calls[0][0].input.Metadata).not.toHaveProperty(
-        'privacy-sanitized'
-      );
+      expect(p.original().Metadata).not.toHaveProperty('privacy-sanitized');
       expect(p.body.transformToByteArray).not.toHaveBeenCalled();
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
@@ -486,7 +497,7 @@ describe('image format validation before publication', () => {
       // The default argument models new uploads; remove metadata to model legacy.
       if (policy === 'legacy') p.object.Metadata = {};
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Body).not.toEqual(input);
       expect(published.Metadata).toEqual({
         'privacy-sanitized': 'true',
@@ -511,7 +522,7 @@ describe('image format validation before publication', () => {
       const { jpeg } = await identifyingJpeg();
       const p = pipeline(jpeg, 'image/jpeg', policy, purpose);
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Metadata).toEqual({
         'privacy-sanitized': 'true',
         'format-validated': 'true'
@@ -544,7 +555,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.CHAT
       );
       await p.process();
-      const body = p.publicSend.mock.calls[0][0].input.Body as Buffer;
+      const body = p.original().Body as Buffer;
       expectNoIdentifyingStrings(body);
       const [before, after] = await Promise.all([
         Sharp(input, { animated: true }).metadata(),
@@ -582,7 +593,7 @@ describe('image format validation before publication', () => {
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
       );
-      const body = p.publicSend.mock.calls[0][0].input.Body as Buffer;
+      const body = p.original().Body as Buffer;
       expect(body).toEqual(stripMetadataLosslessly(input, format).output);
       expectNoIdentifyingStrings(body);
     },
@@ -612,7 +623,7 @@ describe('image format validation before publication', () => {
       });
     const p = pipeline(jpeg, 'image/jpeg', 'true', DropMediaUploadPurpose.CHAT);
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(output);
+    expect(p.original().Body).toEqual(output);
     expect(lengthsAtPreview).toEqual([0, 0]);
   });
 
@@ -627,7 +638,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.DECISION_ENTRY
       );
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Body).toEqual(jpeg);
       expect(published.Metadata).toEqual({ 'format-validated': 'true' });
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
@@ -645,7 +656,7 @@ describe('image format validation before publication', () => {
       DropMediaUploadPurpose.CHAT
     );
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(jpeg);
+    expect(p.original().Body).toEqual(jpeg);
   });
 
   it('re-encodes, without loading it, a source above the lossless size limit', async () => {
@@ -666,7 +677,7 @@ describe('image format validation before publication', () => {
     expect(warning).toHaveBeenCalledWith(
       expect.stringContaining('source is larger than the lossless strip limit')
     );
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect((await Sharp(published.Body).metadata()).exif).toBeUndefined();
     expectNoIdentifyingStrings(published.Body);
   });
@@ -679,7 +690,7 @@ describe('image format validation before publication', () => {
     const { jpeg } = await identifyingJpeg();
     const p = pipeline(jpeg, 'image/jpeg', 'true', DropMediaUploadPurpose.CHAT);
     await p.process();
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect((await Sharp(published.Body).metadata()).exif).toBeUndefined();
     expectNoIdentifyingStrings(published.Body);
     expect(warning).toHaveBeenCalledWith(
@@ -763,8 +774,8 @@ describe('image format validation before publication', () => {
     expect((await Sharp(input).metadata()).exif).toBeDefined();
     const p = pipeline(input, 'image/jpg');
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(input);
-    expect(p.publicSend.mock.calls[0][0].input.ContentType).toBe('image/jpeg');
+    expect(p.original().Body).toEqual(input);
+    expect(p.original().ContentType).toBe('image/jpeg');
   });
 
   it.each(['true', 'false'])(
@@ -820,7 +831,7 @@ describe('image format validation before publication', () => {
   it('continues converting AVIF when privacy stripping is disabled', async () => {
     const p = pipeline(fixture('avif'), 'image/avif');
     await p.process();
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect(published.ContentType).toBe('image/webp');
     expect(published.Metadata['privacy-sanitized']).toBe('true');
     expect((await Sharp(published.Body).metadata()).format).toBe('webp');
@@ -897,22 +908,29 @@ describe('image format validation before publication', () => {
       );
       release();
       await processing;
-      const keys = p.publicSend.mock.calls.map(
-        ([command]) => command.input.Key
+      // The three writes run in parallel, so their call order is not fixed.
+      const bodies = new Map<string, Buffer>(
+        p.publicSend.mock.calls.map(([command]) => [
+          command.input.Key,
+          command.input.Body
+        ])
       );
-      expect(keys).toEqual([
-        'drops/author/image.jpg',
-        'drops/author/AUTOx450/image.jpg',
-        'drops/author/AUTOx1080/image.jpg'
-      ]);
-      for (const [command] of p.publicSend.mock.calls.slice(1)) {
-        expect(await Sharp(command.input.Body).metadata()).toMatchObject({
-          format
-        });
+      expect(p.publicSend).toHaveBeenCalledTimes(3);
+      expect(Array.from(bodies.keys())).toEqual(
+        expect.arrayContaining([
+          'drops/author/image.jpg',
+          'drops/author/AUTOx450/image.jpg',
+          'drops/author/AUTOx1080/image.jpg'
+        ])
+      );
+      for (const option of ['AUTOx450', 'AUTOx1080']) {
+        expect(
+          await Sharp(bodies.get(`drops/author/${option}/image.jpg`)).metadata()
+        ).toMatchObject({ format });
       }
       if (format === 'gif') {
-        expect(p.publicSend.mock.calls[2][0].input.Body).toEqual(
-          p.publicSend.mock.calls[1][0].input.Body
+        expect(bodies.get('drops/author/AUTOx1080/image.jpg')).toEqual(
+          bodies.get('drops/author/AUTOx450/image.jpg')
         );
       }
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
@@ -937,6 +955,207 @@ describe('image format validation before publication', () => {
       expect(p.notifier.notifyStatusTransition).not.toHaveBeenCalled();
     }
   );
+
+  it('stores the original and both previews in parallel', async () => {
+    const p = pipeline(fixture('jpeg'));
+    const write = p.publicSend.getMockImplementation()!;
+    let inFlight = 0;
+    let mostInFlight = 0;
+    let releaseAll!: () => void;
+    const allStarted = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    p.publicSend.mockImplementation(async (command) => {
+      inFlight += 1;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      if (inFlight === 3) releaseAll();
+      // Serial writes would never reach three; the timer keeps such a
+      // regression a failed assertion rather than a hung test.
+      await Promise.race([allStarted, Time.millis(2000).sleep()]);
+      try {
+        return await write(command);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+    await p.process();
+    expect(mostInFlight).toBe(3);
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+    );
+  });
+
+  it('lets every write settle before a failed write fails the attempt', async () => {
+    const p = pipeline(fixture('jpeg'));
+    const write = p.publicSend.getMockImplementation()!;
+    const error = new Error('preview storage unavailable');
+    const finished: string[] = [];
+    p.publicSend.mockImplementation(async (command) => {
+      const key: string = command.input.Key;
+      if (key.includes('/AUTOx450/')) throw error;
+      // The other writes are still running when the first one fails.
+      await Time.millis(50).sleep();
+      const result = await write(command);
+      finished.push(key);
+      return result;
+    });
+    await expect(p.process()).rejects.toBe(error);
+    expect(finished).toEqual(
+      expect.arrayContaining([
+        'drops/author/image.jpg',
+        'drops/author/AUTOx1080/image.jpg'
+      ])
+    );
+    expect(p.uploadsDb.transitionStatus).toHaveBeenCalledTimes(1);
+    expect(p.ingestSend).toHaveBeenCalledTimes(1);
+  });
+
+  describe('timing line', () => {
+    function timingLine(info: jest.SpyInstance): Record<string, string> {
+      const lines = info.mock.calls
+        .map(([message]) => message)
+        .filter(
+          (message): message is string =>
+            typeof message === 'string' &&
+            message.startsWith('drop_media_sanitizer_timing ')
+        );
+      expect(lines).toHaveLength(1);
+      return Object.fromEntries(
+        lines[0]
+          .split(' ')
+          .slice(1)
+          .map((pair) => pair.split('=') as [string, string])
+      );
+    }
+
+    it('reports every step of a ready upload with its image facts', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = fixture('jpeg');
+      const metadata = await Sharp(input).metadata();
+      const p = pipeline(input, 'image/jpeg', 'true');
+      await p.process(2);
+      const line = timingLine(info);
+      expect(line).toMatchObject({
+        v: '1',
+        upload: 'upload',
+        outcome: 'ready',
+        reached: 'notify',
+        failed_in: '-',
+        error: '-',
+        receive_count: '2',
+        declared_type: 'image/jpeg',
+        input_bytes: String(input.length),
+        output_bytes: String(p.original().Body.length),
+        width: String(metadata.width),
+        height: String(metadata.height),
+        frames: '1',
+        animated: 'false',
+        strip: 'lossless',
+        handle_error_ms: '-'
+      });
+      for (const phase of [
+        'total',
+        'find',
+        'claim',
+        'ingest_fetch',
+        'prepare',
+        'previews',
+        'publish',
+        'describe',
+        'temp_cleanup',
+        'mark_ready',
+        'ingest_delete',
+        'notify'
+      ]) {
+        expect(line[`${phase}_ms`]).toMatch(/^\d+$/);
+      }
+    });
+
+    it.each([
+      ['png', 'kept'],
+      ['webp', 'kept'],
+      ['gif', 'kept']
+    ])('reports %s dimensions and frames', async (format, strip) => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = fixture(format);
+      const metadata = await Sharp(input, { animated: true }).metadata();
+      const p = pipeline(input, `image/${format}`);
+      await p.process();
+      const frames = metadata.pages ?? 1;
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'ready',
+        width: String(metadata.width),
+        height: String(metadata.pageHeight ?? metadata.height),
+        frames: String(format === 'png' ? 1 : frames),
+        animated: String(format !== 'png' && frames > 1),
+        strip
+      });
+    });
+
+    it('reports a still AVIF converted to WebP', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = await Sharp({
+        create: { width: 24, height: 16, channels: 3, background: '#336699' }
+      })
+        .avif()
+        .toBuffer();
+      const p = pipeline(input, 'image/avif');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'ready',
+        width: '24',
+        height: '16',
+        frames: '1',
+        strip: 'avif_to_webp'
+      });
+    });
+
+    it('names the step a retried attempt stopped in', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const p = pipeline(fixture('jpeg'));
+      const write = p.publicSend.getMockImplementation()!;
+      const error = new Error('storage unavailable');
+      p.publicSend.mockImplementation(async (command) => {
+        if (command.input.Key.includes('/AUTOx1080/')) throw error;
+        return write(command);
+      });
+      await expect(p.process()).rejects.toBe(error);
+      const line = timingLine(info);
+      expect(line).toMatchObject({
+        outcome: 'retry',
+        reached: 'handle_error',
+        failed_in: 'publish',
+        error: 'Error',
+        mark_ready_ms: '-'
+      });
+      expect(line.publish_ms).toMatch(/^\d+$/);
+    });
+
+    it('names the step that rejected an image permanently', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const p = pipeline(fixture('png'), 'image/jpeg');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'failed',
+        failed_in: 'prepare',
+        error: 'PermanentMediaSanitizationError',
+        previews_ms: '-'
+      });
+    });
+
+    it('reports a ready redelivery as skipped', async () => {
+      const p = pipeline(fixture('jpeg'));
+      await p.process();
+      const info = jest.spyOn(Logger.prototype, 'info');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'skipped',
+        reached: 'ingest_delete',
+        prepare_ms: '-'
+      });
+    });
+  });
 
   it('rejects corrupt PNG pixel data before publishing the original', async () => {
     const valid = fixture('png');
@@ -973,7 +1192,7 @@ describe('image format validation before publication', () => {
       const p = pipeline(input, 'image/png', policy);
       await p.process();
       expect(p.publicSend).toHaveBeenCalledTimes(3);
-      const original = p.publicSend.mock.calls[0][0].input;
+      const original = p.original();
       if (policy === 'false') expect(original.Body).toEqual(input);
       else {
         // Stored pixels are untouched; Orientation 6 still shows it upright.
@@ -990,16 +1209,14 @@ describe('image format validation before publication', () => {
           await orientedPixels(input)
         );
       }
-      for (const [command] of p.publicSend.mock.calls.slice(1)) {
-        expect(await Sharp(command.input.Body).metadata()).toMatchObject({
+      for (const preview of p.previewWrites()) {
+        expect(await Sharp(preview.Body).metadata()).toMatchObject({
           format: 'png',
           hasAlpha: true,
           width: 20,
           height: 40
         });
-        expect(
-          (await Sharp(command.input.Body).metadata()).exif
-        ).toBeUndefined();
+        expect((await Sharp(preview.Body).metadata()).exif).toBeUndefined();
       }
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
@@ -1113,13 +1330,13 @@ describe('image format validation before publication', () => {
     });
     const p = pipeline(input, 'image/png');
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(input);
-    for (const [command] of p.publicSend.mock.calls.slice(1)) {
-      expect(await Sharp(command.input.Body).metadata()).toMatchObject({
+    expect(p.original().Body).toEqual(input);
+    for (const preview of p.previewWrites()) {
+      expect(await Sharp(preview.Body).metadata()).toMatchObject({
         format: 'png',
         hasAlpha: true
       });
-      expect(command.input.CacheControl).toBe('public, max-age=86400');
+      expect(preview.CacheControl).toBe('public, max-age=86400');
     }
   });
   it.each(['jpeg', 'webp', 'gif'])(
@@ -1131,7 +1348,7 @@ describe('image format validation before publication', () => {
       ).sanitizeBuffer({ input, declaredMimeType: `image/${format}` });
       const p = pipeline(input, `image/${format}`, 'true');
       await p.process();
-      expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(expected.buffer);
+      expect(p.original().Body).toEqual(expected.buffer);
       expect(p.body.transformToByteArray).not.toHaveBeenCalled();
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
@@ -1203,7 +1420,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.CHAT
       );
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input.Body;
+      const published = p.original().Body;
       const after = await Sharp(published, { animated: true }).metadata();
       expect(after).toMatchObject({
         format: 'webp',
@@ -1237,7 +1454,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.CHAT
       );
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input.Body;
+      const published = p.original().Body;
       const after = await Sharp(published, { animated: true }).metadata();
       expect(after).toMatchObject({
         width: 8,
