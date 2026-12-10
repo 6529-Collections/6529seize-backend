@@ -43,7 +43,10 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiWaveMin.required': ['stays_on_site'],
   'schema ApiGroupFull.required': ['stays_on_site'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site'],
+  // Every NFT row has always carried edition_size_floor (an int column of the
+  // nfts table); the spec now lists it.
+  'schema ApiNft.required': ['edition_size_floor']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
