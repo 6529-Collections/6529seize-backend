@@ -834,6 +834,51 @@ describe("submission edits: votes on the new version in its edit's own block", (
     expect(decisionRatings(c.after)).toEqual([[ROW, 3]]);
   });
 
+  it('takes them from the log in every run when the latest version also has votes in a later block', () => {
+    // V2 votes 3 in the edit's block, then raises it to 5 at height 40, a
+    // later block at EDITED2_AT (no second edit here). The next result is
+    // 30 s after that, so its 60 s window holds 30 s at 3 and 30 s at 5:
+    // (3 * 30_000 + 5 * 30_000) / 60_000 = 4. Without the edit block's vote
+    // the row stays at 0 until the raise: 5 * 30_000 / 60_000 = 2.5, which
+    // floors to 2. The chain's score, the rating now, is 5.
+    const due = { ...locked, nextResultTime: EDITED2_AT + LOCK / 2 };
+    const raised = vote(EDIT2_HEIGHT, 0, EDITED2_AT, NEXT, V2, '3', '5');
+    const editBlock = [onNew];
+    const start = aChainDecisionState(due, {
+      entries: [native(E1, { total: '5' })],
+      votes: [aChainVote(E1, V1, 5)],
+      board: [aBoardRow(E1, 1, 5, 5)]
+    });
+    const edit = (total: number, height: number) =>
+      aChainDecisionState(due, {
+        entries: [
+          edited(E1, NEXT, EDIT_HEIGHT, '7'),
+          native(NEXT, { total: String(total) })
+        ],
+        votes: [
+          aChainVote(E1, V1, 7, EDIT_HEIGHT),
+          aChainVote(NEXT, V2, total, height)
+        ],
+        board: [aBoardRow(NEXT, 1, total, total)],
+        editTimes: new Map([[E1, EDITED_AT]])
+      });
+    const atRaise = edit(5, EDIT2_HEIGHT);
+    const a = run(lockedEmpty(), start, [first], []);
+    const b = run(a.after, edit(3, EDIT_HEIGHT), [onOld, onNew], editBlock);
+    const c = run(b.after, atRaise, [raised], editBlock);
+    expect(decisionRatings(c.after)).toEqual([[ROW, 4]]);
+    const d = run(c.after, atRaise, [], editBlock);
+    expect(planWrites(d.p)).toBe(0);
+    expect(decisionRatings(d.after)).toEqual([[ROW, 4]]);
+    const rebuilt = run(
+      lockedEmpty(),
+      atRaise,
+      [first, onOld, onNew, raised],
+      editBlock
+    );
+    expect(decisionRatings(rebuilt.after)).toEqual([[ROW, 4]]);
+  });
+
   it("still counts nothing of the replaced version's votes from earlier in that block", () => {
     const chain = afterChain(false);
     const a = run(lockedEmpty(), beforeChain, [first], []);
