@@ -507,6 +507,54 @@ describeWithSeed('MarketDepthDb', [] as never[], () => {
     }
   });
 
+  it('logs lock diagnostics after the publication timing record of a lock timeout', async () => {
+    await withObservedDb('api', async (db, observed) => {
+      observed.beforeQuery = async (sql) => {
+        if (sql.startsWith('INSERT INTO market_depth_publication_locks')) {
+          throw Object.assign(new Error('Lock wait timeout exceeded'), {
+            code: 'ER_LOCK_WAIT_TIMEOUT',
+            errno: 1205
+          });
+        }
+        // Slow diagnostics must not show up as lock wait in the timing record.
+        if (sql.includes('information_schema.INNODB_TRX')) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      };
+      const input = snapshot('00000000-0000-4000-8000-000000000151');
+      const info = jest.spyOn(Logger.get('MARKET_DEPTH_DB'), 'info');
+      const warn = jest
+        .spyOn(Logger.get('MARKET_DEPTH_LOCKS'), 'warn')
+        .mockImplementation(() => undefined);
+      try {
+        await expect(db.publishCompletedSnapshot(input)).rejects.toMatchObject({
+          code: 'ER_LOCK_WAIT_TIMEOUT'
+        });
+        const timingCall = info.mock.calls.findIndex(
+          ([message]) => message === '[SNAPSHOT PUBLICATION]'
+        );
+        expect(info.mock.calls[timingCall][1]).toMatchObject({
+          outcome: 'error',
+          phase: 'lock',
+          lock_acquired: false
+        });
+        expect(info.mock.calls[timingCall][1].lock_wait_ms).toBeLessThan(300);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toMatchObject({
+          operation: 'publish_snapshot',
+          rows: input.orders.length,
+          mysql_code: 'ER_LOCK_WAIT_TIMEOUT'
+        });
+        expect(warn.mock.invocationCallOrder[0]).toBeGreaterThan(
+          info.mock.invocationCallOrder[timingCall]
+        );
+      } finally {
+        info.mockRestore();
+        warn.mockRestore();
+      }
+    });
+  });
+
   it.each(['api', 'loop'] as const)(
     'logs a lock-acquisition failure and rolls back the staged archive through the %s adapter',
     async (adapter) => {

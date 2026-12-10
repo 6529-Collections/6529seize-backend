@@ -15,7 +15,7 @@ custom:
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 1024
   timeout: 900
   architecture: arm64
