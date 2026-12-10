@@ -25,7 +25,7 @@ function sortKeyword(direction: unknown): 'ASC' | 'DESC' {
     : 'DESC';
 }
 
-function toApiNft(orig: NFT & { has_distribution: boolean }): ApiNft {
+function toApiNft(orig: NFT & { has_distribution: number }): ApiNft {
   const metadata = JSON.parse(orig.metadata!);
   return {
     ...orig,
