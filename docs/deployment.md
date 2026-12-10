@@ -204,6 +204,26 @@ production, wait for the schema change to reach the read replica. After the
 should answer in about a second. Retain the additive index during an API
 rollback.
 
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=market-depth-kind-first-activity-index` before `api` as well.
+Filtered token pages hint both indexes: the token/time/kind index above for the
+token's own events and this one for collection-level events, so both must be
+visible before `api`; either order works.
+It creates `idx_market_depth_events_token_kind_occurred` (`chain_id`,
+`contract`, `token_id`, `kind`, `occurred_at`, `event_id`) through the same
+helper, with the same rerun guidance. Filtered token pages read their
+collection-level events once per kind through this index. Without it, each of
+those reads falls back to MySQL's choice and scans the collection-level window,
+so check it on the database serving API reads in the same way before `api`, and
+retain it during an API rollback. After the `api` deploy, a Gradient token page
+with `filter=listings`, which has no collection-level matches, should answer in
+about a second.
+
+Full manual schema synchronization ensures all four migration-managed
+`market_depth_events` indexes, each a whole-table build of up to several
+minutes. On an environment missing more than one, run their dedicated scopes
+first; otherwise a `full` run can reach the 900-second limit and need reruns.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
