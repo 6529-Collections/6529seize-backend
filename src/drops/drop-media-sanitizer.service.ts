@@ -58,6 +58,11 @@ import {
   dropMediaUploadStatusNotifier,
   DropMediaUploadStatusNotifier
 } from '@/drops/drop-media-upload-status-notifier';
+import {
+  DropMediaSanitizerRunTiming,
+  SanitizerOutcome,
+  SanitizerRunObserver
+} from '@/drops/drop-media-sanitizer-timing';
 
 const ALLOWED_FORMAT_MIME_TYPES = {
   jpeg: 'image/jpeg',
@@ -110,81 +115,151 @@ export class DropMediaSanitizerService {
     private readonly notifier: DropMediaUploadStatusNotifier = dropMediaUploadStatusNotifier
   ) {}
 
-  async processUpload({
-    mediaUploadId,
-    approximateReceiveCount,
-    retryFailed = false
-  }: {
+  /** Processes one upload and logs one timing line for it, whatever happens. */
+  async processUpload(params: {
     mediaUploadId: string;
     approximateReceiveCount: number;
     retryFailed?: boolean;
   }): Promise<void> {
-    let upload = await this.dropMediaUploadsDb.findById(mediaUploadId);
-    if (!upload) {
-      throw new PermanentMediaSanitizationError(
-        `Drop media upload ${mediaUploadId} not found`
-      );
+    const timing = new DropMediaSanitizerRunTiming(
+      params.mediaUploadId,
+      params.approximateReceiveCount
+    );
+    try {
+      timing.finish(await this.processUploadTimed(params, timing));
+    } catch (error) {
+      timing.recordError(error);
+      timing.finish('retry');
+      throw error;
+    } finally {
+      this.logger.info(timing.toLogLine());
     }
-    if (upload.status === DropMediaUploadStatus.READY) {
-      await this.deleteIngestObject(upload);
-      return;
-    }
-    if (upload.status === DropMediaUploadStatus.FAILED) {
-      if (!retryFailed) return;
-      const reset = await this.dropMediaUploadsDb.transitionStatus({
-        id: upload.id,
-        fromStatuses: [DropMediaUploadStatus.FAILED],
-        toStatus: DropMediaUploadStatus.PROCESSING,
-        patch: { error_reason: null, completed_at: null }
-      });
-      if (!reset) return;
-      upload = { ...upload, status: DropMediaUploadStatus.PROCESSING };
-    }
-    if (!(await this.claimUploadForSanitizing(upload, approximateReceiveCount)))
-      return;
+  }
+
+  private async processUploadTimed(
+    {
+      mediaUploadId,
+      approximateReceiveCount,
+      retryFailed = false
+    }: {
+      mediaUploadId: string;
+      approximateReceiveCount: number;
+      retryFailed?: boolean;
+    },
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<SanitizerOutcome> {
+    timing.enter('find');
+    const upload = await this.findUploadToProcess(
+      mediaUploadId,
+      retryFailed,
+      timing
+    );
+    if (!upload) return 'skipped';
+    timing.enter('claim');
+    const claim = await this.claimUploadForSanitizing(
+      upload,
+      approximateReceiveCount
+    );
+    if (claim !== 'claimed') return claim;
 
     try {
-      const hints = await this.sanitizeAndPublish(upload);
-      const markedReady = await this.dropMediaUploadsDb.transitionStatus({
-        id: upload.id,
-        fromStatuses: [DropMediaUploadStatus.SANITIZING],
-        toStatus: DropMediaUploadStatus.READY,
-        patch: {
-          error_reason: null,
-          completed_at: Time.currentMillis(),
-          ...(hints
-            ? {
-                width: hints.width,
-                height: hints.height,
-                thumbhash: hints.thumbhash
-              }
-            : {})
-        }
-      });
-      if (!markedReady) {
-        return;
-      }
-      await this.deleteIngestObject(upload);
-      await this.notifier.notifyStatusTransition(upload.id);
+      return await this.publishAndMarkReady(upload, timing);
     } catch (error) {
+      timing.recordError(error);
+      timing.enter('handle_error');
       await this.handleProcessingError({
         upload,
         error,
         approximateReceiveCount
       });
+      return 'failed';
     }
+  }
+
+  /**
+   * The upload this delivery should sanitize, or null when there is nothing
+   * to do: a ready upload only retries its ingest cleanup, and a failed one
+   * runs again only on an explicit retry that wins the reset.
+   */
+  private async findUploadToProcess(
+    mediaUploadId: string,
+    retryFailed: boolean,
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<DropMediaUploadEntity | null> {
+    const upload = await this.dropMediaUploadsDb.findById(mediaUploadId);
+    if (!upload) {
+      throw new PermanentMediaSanitizationError(
+        `Drop media upload ${mediaUploadId} not found`
+      );
+    }
+    timing.note({ declaredType: upload.declared_mime_type });
+    if (upload.status === DropMediaUploadStatus.READY) {
+      timing.enter('ingest_delete');
+      await this.deleteIngestObject(upload);
+      return null;
+    }
+    if (upload.status !== DropMediaUploadStatus.FAILED) return upload;
+    if (!retryFailed) return null;
+    const reset = await this.dropMediaUploadsDb.transitionStatus({
+      id: upload.id,
+      fromStatuses: [DropMediaUploadStatus.FAILED],
+      toStatus: DropMediaUploadStatus.PROCESSING,
+      patch: { error_reason: null, completed_at: null }
+    });
+    return reset
+      ? { ...upload, status: DropMediaUploadStatus.PROCESSING }
+      : null;
+  }
+
+  /**
+   * Ready is committed only after the original and both previews are stored;
+   * the private ingest source is deleted only after that commit, so a failed
+   * attempt can retry from it.
+   */
+  private async publishAndMarkReady(
+    upload: DropMediaUploadEntity,
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<SanitizerOutcome> {
+    const hints = await this.sanitizeAndPublish(upload, timing);
+    timing.enter('mark_ready');
+    const markedReady = await this.dropMediaUploadsDb.transitionStatus({
+      id: upload.id,
+      fromStatuses: [DropMediaUploadStatus.SANITIZING],
+      toStatus: DropMediaUploadStatus.READY,
+      patch: {
+        error_reason: null,
+        completed_at: Time.currentMillis(),
+        ...(hints
+          ? {
+              width: hints.width,
+              height: hints.height,
+              thumbhash: hints.thumbhash
+            }
+          : {})
+      }
+    });
+    if (!markedReady) {
+      return 'skipped';
+    }
+    timing.enter('ingest_delete');
+    await this.deleteIngestObject(upload);
+    timing.enter('notify');
+    await this.notifier.notifyStatusTransition(upload.id);
+    return 'ready';
   }
 
   private async claimUploadForSanitizing(
     upload: DropMediaUploadEntity,
     approximateReceiveCount: number
-  ): Promise<boolean> {
+  ): Promise<'claimed' | 'skipped' | 'failed'> {
     if (upload.status === DropMediaUploadStatus.PROCESSING) {
-      return await this.dropMediaUploadsDb.transitionStatus({
+      return (await this.dropMediaUploadsDb.transitionStatus({
         id: upload.id,
         fromStatuses: [DropMediaUploadStatus.PROCESSING],
         toStatus: DropMediaUploadStatus.SANITIZING
-      });
+      }))
+        ? 'claimed'
+        : 'skipped';
     }
 
     if (upload.status !== DropMediaUploadStatus.SANITIZING) {
@@ -199,11 +274,12 @@ export class DropMediaSanitizerService {
       lastDelivery: approximateReceiveCount >= sanitizerMaxReceiveCount()
     });
     if (isFinalSanitizerAttempt(approximateReceiveCount) && claim.abandoned) {
-      await this.failAbandonedSanitization(
+      return (await this.failAbandonedSanitization(
         upload,
         claim.now - PRIOR_ATTEMPT_CLAIM_MS
-      );
-      return false;
+      ))
+        ? 'failed'
+        : 'skipped';
     }
 
     const staleBefore = claim.now - SANITIZER_CLAIM_STALE_MS;
@@ -211,12 +287,14 @@ export class DropMediaSanitizerService {
       throw new Error(`Drop media upload ${upload.id} is already sanitizing`);
     }
 
-    return await this.dropMediaUploadsDb.transitionStatus({
+    return (await this.dropMediaUploadsDb.transitionStatus({
       id: upload.id,
       fromStatuses: [DropMediaUploadStatus.SANITIZING],
       toStatus: DropMediaUploadStatus.SANITIZING,
       updatedBefore: staleBefore
-    });
+    }))
+      ? 'claimed'
+      : 'skipped';
   }
 
   /**
@@ -230,7 +308,7 @@ export class DropMediaSanitizerService {
   private async failAbandonedSanitization(
     upload: DropMediaUploadEntity,
     claimedBefore: number
-  ): Promise<void> {
+  ): Promise<boolean> {
     const failed = await this.dropMediaUploadsDb.transitionStatus({
       id: upload.id,
       fromStatuses: [DropMediaUploadStatus.SANITIZING],
@@ -241,11 +319,12 @@ export class DropMediaSanitizerService {
         completed_at: Time.currentMillis()
       }
     });
-    if (!failed) return;
+    if (!failed) return false;
     await this.notifier.notifyStatusTransition(upload.id);
     this.logger.error(
       `Drop media upload ${upload.id} failed: an earlier attempt stopped without finishing`
     );
+    return true;
   }
 
   /**
@@ -291,9 +370,11 @@ export class DropMediaSanitizerService {
   }
 
   private async sanitizeAndPublish(
-    upload: DropMediaUploadEntity
+    upload: DropMediaUploadEntity,
+    timing: DropMediaSanitizerRunTiming
   ): Promise<MediaLayoutHints | null> {
     this.logger.info(`Validating drop media upload ${upload.id}`);
+    timing.enter('ingest_fetch');
     const rawObject = await this.ingestS3().send(
       new GetObjectCommand({
         Bucket: upload.ingest_bucket,
@@ -311,24 +392,31 @@ export class DropMediaSanitizerService {
       source.destroy();
       throw new Error('Image ingest source length is unavailable');
     }
+    timing.note({ inputBytes: contentLength });
     const stripMetadata = shouldStripImageMetadata(
       upload,
       rawObject.Metadata?.[DROP_MEDIA_SANITIZE_UPLOAD_METADATA_KEY]
     );
     let hints: MediaLayoutHints | null = null;
     await withResizeSourceFile(source, contentLength, async (path) => {
+      timing.enter('prepare');
       const published = await preparePublishedImageFile(
         path,
         upload.declared_mime_type,
         stripMetadata,
-        this.reportLosslessFallback(`drop media upload ${upload.id}`)
+        this.reportLosslessFallback(`drop media upload ${upload.id}`),
+        timing
       );
-      if ((await stat(published.path)).size > DROP_MEDIA_MAX_IMAGE_BYTES)
+      const outputBytes = (await stat(published.path)).size;
+      timing.note({ outputBytes });
+      if (outputBytes > DROP_MEDIA_MAX_IMAGE_BYTES)
         throw new UnprocessableResizeInput('OUTPUT_TOO_LARGE');
+      timing.enter('previews');
       const previews = await prepareUploadImagePreviews(
         published.path,
         published.contentType
       );
+      timing.enter('publish');
       await this.publishImageAndPreviews(
         upload,
         published.path,
@@ -336,7 +424,9 @@ export class DropMediaSanitizerService {
         stripMetadata,
         previews
       );
+      timing.enter('describe');
       hints = await this.describePublishedImage(upload.id, published.path);
+      timing.enter('temp_cleanup');
     });
     return hints;
   }
@@ -408,6 +498,13 @@ export class DropMediaSanitizerService {
     }
   }
 
+  /**
+   * Stores the original and both previews in parallel. Every write settles
+   * before this returns or throws, so none is still reading the temporary
+   * files when their directory is removed, and none lands after a failure was
+   * handled. Any failed write fails the attempt (nothing is ready yet) and a
+   * retry overwrites the same keys.
+   */
   private async publishImageAndPreviews(
     upload: DropMediaUploadEntity,
     body: string,
@@ -424,15 +521,18 @@ export class DropMediaSanitizerService {
           }
         : {})
     };
-    await this.putImageFile(upload.public_key, body, contentType, metadata);
-    for (const preview of previews)
-      await this.putImageFile(
-        previewObjectKey(upload.public_key, preview.option),
-        preview.path,
-        preview.contentType,
-        undefined,
-        'public, max-age=86400'
-      );
+    await settleAllOrThrowFirst([
+      this.putImageFile(upload.public_key, body, contentType, metadata),
+      ...previews.map((preview) =>
+        this.putImageFile(
+          previewObjectKey(upload.public_key, preview.option),
+          preview.path,
+          preview.contentType,
+          undefined,
+          'public, max-age=86400'
+        )
+      )
+    ]);
   }
 
   private async handleProcessingError({
@@ -490,6 +590,15 @@ export class DropMediaSanitizerService {
     }
     return bucket;
   }
+}
+
+/** Waits for every promise, then rethrows the first failure in list order. */
+async function settleAllOrThrowFirst(promises: Promise<void>[]): Promise<void> {
+  const results = await Promise.allSettled(promises);
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected'
+  );
+  if (failure) throw failure.reason;
 }
 
 /**
@@ -636,43 +745,91 @@ async function preparePublishedImageFile(
   input: string,
   declaredMimeType: string,
   stripMetadata: boolean,
-  reportFallback: LosslessFallbackReporter
+  reportFallback: LosslessFallbackReporter,
+  observer: SanitizerRunObserver
 ): Promise<{ path: string; contentType: string }> {
   const output = join(dirname(input), 'sanitized');
   if (declaredMimeType.toLowerCase() === 'image/avif') {
-    await withAvifImage(input, async (image) => {
+    await withAvifImage(input, async (image, metadata) => {
+      observer.note({
+        width: metadata.width,
+        height: metadata.height,
+        frames: 1,
+        strip: 'avif_to_webp'
+      });
       await image.rotate().webp({ quality: 95 }).toFile(output);
     });
     return { path: output, contentType: 'image/webp' };
   }
-  // Verify the declared PNG signature before invoking its isolated native parser.
   if (declaredMimeType.toLowerCase() === 'image/png') {
-    const header = await imageHeader(input);
-    if (!header.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
-      throw new PermanentMediaSanitizationError(
-        'Declared PNG does not match the uploaded image. Export a complete PNG and try again.'
-      );
-    if (!stripMetadata) return { path: input, contentType: 'image/png' };
-    if (await stripFileLosslessly(input, output, 'png', reportFallback)) {
-      return { path: output, contentType: 'image/png' };
-    }
-    return { path: await sanitizePngFile(input), contentType: 'image/png' };
+    return await preparePublishedPngFile(
+      input,
+      output,
+      stripMetadata,
+      reportFallback,
+      observer
+    );
   }
   const { image, format, contentType, metadata } = await inspectImageFormat(
     input,
     declaredMimeType
   );
+  observer.note({
+    width: metadata.width,
+    height: metadata.pageHeight ?? metadata.height,
+    frames: metadata.pages ?? 1
+  });
   await assertImageUploadFits(input, metadata, stripMetadata);
-  if (!stripMetadata) return { path: input, contentType };
+  if (!stripMetadata) {
+    observer.note({ strip: 'kept' });
+    return { path: input, contentType };
+  }
   if (await stripFileLosslessly(input, output, format, reportFallback)) {
+    observer.note({ strip: 'lossless' });
     return { path: output, contentType };
   }
   // Original re-encoding cannot use preview shrink or still-frame fallback.
   assertDecodedWorkBudget(metadata, isAnimatedFormat(format));
+  observer.note({ strip: 'reencoded' });
   await reencodeImage(image, format, metadata)
     .timeout({ seconds: 30 })
     .toFile(output);
   return { path: output, contentType };
+}
+
+const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
+
+/** Verify the declared PNG signature before invoking its isolated native parser. */
+async function preparePublishedPngFile(
+  input: string,
+  output: string,
+  stripMetadata: boolean,
+  reportFallback: LosslessFallbackReporter,
+  observer: SanitizerRunObserver
+): Promise<{ path: string; contentType: string }> {
+  const header = await imageHeader(input);
+  if (!header.subarray(0, 8).equals(PNG_SIGNATURE))
+    throw new PermanentMediaSanitizationError(
+      'Declared PNG does not match the uploaded image. Export a complete PNG and try again.'
+    );
+  observer.note({ ...pngHeaderSize(header), frames: 1 });
+  if (!stripMetadata) {
+    observer.note({ strip: 'kept' });
+    return { path: input, contentType: 'image/png' };
+  }
+  if (await stripFileLosslessly(input, output, 'png', reportFallback)) {
+    observer.note({ strip: 'lossless' });
+    return { path: output, contentType: 'image/png' };
+  }
+  observer.note({ strip: 'png_isolated' });
+  return { path: await sanitizePngFile(input), contentType: 'image/png' };
+}
+
+/** The size in a PNG's leading IHDR chunk, read without decoding. */
+function pngHeaderSize(header: Buffer): { width?: number; height?: number } {
+  if (header.length < 24 || header.toString('ascii', 12, 16) !== 'IHDR')
+    return {};
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 }
 
 /** Reject known budget failures from metadata before stripping or decoding. */
@@ -710,7 +867,7 @@ async function assertImageUploadFits(
 /** Decode a bounded still AVIF and publish an oriented, metadata-free WebP. */
 async function withAvifImage<T>(
   input: Buffer | string,
-  useImage: (image: SharpInstance) => Promise<T>
+  useImage: (image: SharpInstance, metadata: Metadata) => Promise<T>
 ): Promise<T> {
   const bytes = Buffer.isBuffer(input)
     ? input.length
@@ -750,7 +907,7 @@ async function withAvifImage<T>(
         'AVIF images must be no more than 16,383 pixels on either side.'
       );
     }
-    return await useImage(image);
+    return await useImage(image, metadata);
   } catch (error) {
     // File I/O is operational; it must not classify a valid image as invalid.
     if (

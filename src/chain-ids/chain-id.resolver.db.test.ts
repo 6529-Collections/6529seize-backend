@@ -459,20 +459,18 @@ describeWithSeed(
     });
 
     describe('competitions', () => {
-      it('maps every decision id: its own row, imported to its own id, else the native UUIDv5', async () => {
-        const unknown = cid('96');
+      it('maps decision ids: its own row, imported to its own id; an unknown one to none', async () => {
         expect(
           await resolver.toSiteIds(
             'competition',
-            [upper(D_IMPORTED), D_NATIVE, D_OWN, unknown],
+            [upper(D_IMPORTED), D_NATIVE, D_OWN, cid('96')],
             ctx
           )
         ).toEqual(
           new Map([
             [D_IMPORTED, COMP_IMPORTED],
             [D_NATIVE, COMP_NATIVE],
-            [D_OWN, COMP_WITH_OWN_CHAIN_ID],
-            [unknown, nativeCompetitionId(unknown)]
+            [D_OWN, COMP_WITH_OWN_CHAIN_ID]
           ])
         );
       });
@@ -675,7 +673,7 @@ describeWithSeed(
 );
 
 describeWithSeed(
-  'ChainIdResolver before the chain index and identity mirror are ready',
+  'ChainIdResolver before the chain index has read in full, and before the identity mirror listed its placeholders',
   [
     {
       table: WAVES_CHAIN_INDEX_STATE_TABLE,
@@ -689,6 +687,41 @@ describeWithSeed(
   ],
   () => {
     const { resolver } = aResolver();
+
+    it('counts the chain index rows already read', async () => {
+      expect(await resolver.toSiteIds('wave', [W_IMPORTED], ctx)).toEqual(
+        new Map([[W_IMPORTED, W_IMPORTED_SITE]])
+      );
+      expect(
+        await resolver.toChainIds('entry', [E_IMPORTED_DROP], ctx)
+      ).toEqual(new Map([[E_IMPORTED_DROP, E_IMPORTED]]));
+      expect(await resolver.toChainIds('group', [G_ONE_SITE], ctx)).toEqual(
+        new Map([[G_ONE_SITE, G_ONE]])
+      );
+      expect(
+        await resolver.toSiteIds('competition', [D_IMPORTED], ctx)
+      ).toEqual(new Map([[D_IMPORTED, COMP_IMPORTED]]));
+    });
+
+    it('counts no identity row', async () => {
+      expect(await resolver.toSiteIds('identity', [P_LIVE], ctx)).toEqual(
+        new Map()
+      );
+      expect(
+        await resolver.toChainIds('identity', [liveKey.profile_id], ctx)
+      ).toEqual(new Map());
+    });
+  }
+);
+
+describeWithSeed(
+  'ChainIdResolver without the chain state rows',
+  chainSeeds,
+  () => {
+    const { resolver } = aResolver({
+      wavesNetwork: null,
+      identityNetwork: null
+    });
 
     it('finds no import rows, and gives native ids back as they are', async () => {
       expect(await resolver.toSiteIds('wave', [W_IMPORTED], ctx)).toEqual(
@@ -704,15 +737,11 @@ describeWithSeed(
         await resolver.toChainIds('group', [G_ONE_SITE, G_NATIVE], ctx)
       ).toEqual(new Map([[G_NATIVE, G_NATIVE]]));
       expect(
-        await resolver.toChainIds(
-          'competition',
-          [COMP_IMPORTED, COMP_NATIVE],
-          ctx
-        )
-      ).toEqual(new Map([[COMP_NATIVE, D_NATIVE]]));
-      expect(await resolver.toSiteIds('identity', [P_LIVE], ctx)).toEqual(
-        new Map()
-      );
+        await resolver.competitionEntryIds(COMP_IMPORTED, [E_IMPORTED], ctx)
+      ).toEqual(new Map());
+      expect(
+        await resolver.toChainIds('identity', [liveKey.profile_id], ctx)
+      ).toEqual(new Map());
     });
 
     it('knows only the competitions whose row carries the chain id, guessing none', async () => {
@@ -728,26 +757,13 @@ describeWithSeed(
           [D_OWN, COMP_WITH_OWN_CHAIN_ID]
         ])
       );
-    });
-  }
-);
-
-describeWithSeed(
-  'ChainIdResolver without the chain state rows',
-  chainSeeds,
-  () => {
-    const { resolver } = aResolver({
-      wavesNetwork: null,
-      identityNetwork: null
-    });
-
-    it('reads as not ready', async () => {
-      expect(await resolver.toSiteIds('wave', [W_IMPORTED], ctx)).toEqual(
-        new Map()
-      );
       expect(
-        await resolver.toChainIds('identity', [liveKey.profile_id], ctx)
-      ).toEqual(new Map());
+        await resolver.toChainIds(
+          'competition',
+          [COMP_IMPORTED, COMP_NATIVE],
+          ctx
+        )
+      ).toEqual(new Map([[COMP_NATIVE, D_NATIVE]]));
     });
   }
 );
