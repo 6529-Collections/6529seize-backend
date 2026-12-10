@@ -55,7 +55,9 @@ router.get(
       req.params,
       GetDropMediaUploadStatusParamsSchema
     );
-    const upload = await dropMediaUploadsDb.findByIdOnPrimary(media_upload_id);
+    // The replica is enough to authorize the read and to answer a ready,
+    // failed or uploading upload; the hold reads the primary.
+    const upload = await dropMediaUploadsDb.findById(media_upload_id);
     if (!upload) {
       throw new NotFoundException('Media upload not found');
     }
