@@ -230,6 +230,72 @@ export class VotingCreditReturnsDb extends LazyDbAccessCompatibleService {
       failed_releases: Number(row?.failed_releases ?? 0)
     };
   }
+
+  /** A submission edit made on the chain reset the votes on the version it
+   * replaced, so their credit is free: one release per edit, named by the
+   * entry and the replaced version, with the voters and amounts the chain
+   * mirror read (the author left out). Written once: a replay adds nothing.
+   * Like capture, only for an ACTIVE entry whose credit is the wave's.
+   * Caller holds the decision's transaction. Never hydrate or publish here. */
+  public async captureChainEdit(
+    params: {
+      competitionId: string;
+      entryId: string;
+      replacedEntryId: string;
+      occurredAt: number;
+      recipients: readonly { voterProfileId: string; amount: number }[];
+    },
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!ctx.connection)
+      throw new Error('Credit release requires a transaction');
+    const recipients = params.recipients.filter((r) => r.amount > 0);
+    if (!recipients.length) return false;
+    const releaseId = stableUuid(
+      params.competitionId,
+      `credit-release:${params.entryId}:chain-edit:${params.replacedEntryId}`
+    );
+    const inserted = await this.query(
+      'captureChainEditRelease',
+      `insert ignore into ${VOTING_CREDIT_RELEASES_TABLE}
+       (id,context,after_profile_id,created_at,next_attempt_at,attempts,completed_at)
+       select :releaseId,json_object('event_id',:releaseId,'reason','AUTHOR_EDITED',
+         'wave_id',e.wave_id,'competition_id',c.id,'competition_title',c.title,
+         'entry_id',e.id,'drop_id',e.drop_id,
+         'submission_title',coalesce(nullif(trim(d.title),''),concat('Submission #',d.serial_no)),
+         'credit_type',json_unquote(json_extract(c.voting_config,'$.credit_type')),
+         'released_at',:occurredAt),'',:occurredAt,:occurredAt,0,null
+       from ${COMPETITION_ENTRIES_TABLE} e
+       join ${COMPETITIONS_TABLE} c on c.id=e.competition_id
+       join ${DROPS_TABLE} d on d.id=e.drop_id
+       where e.id=:entryId and e.competition_id=:competitionId and e.status='ACTIVE'
+         and json_unquote(json_extract(c.voting_config,'$.credit_scope'))='WAVE'`,
+      {
+        releaseId,
+        competitionId: params.competitionId,
+        entryId: params.entryId,
+        occurredAt: params.occurredAt
+      },
+      ctx
+    );
+    if (this.db.getAffectedRows(inserted) === 0) return false;
+    await this.query(
+      'captureChainEditRecipients',
+      `insert ignore into ${VOTING_CREDIT_RELEASE_RECIPIENTS_TABLE}
+       (release_id,voter_profile_id,amount) values ${recipients
+         .map((_, i) => `(:releaseId,:voter${i},:amount${i})`)
+         .join(',')}`,
+      Object.fromEntries([
+        ['releaseId', releaseId],
+        ...recipients.flatMap((r, i) => [
+          [`voter${i}`, r.voterProfileId],
+          [`amount${i}`, r.amount]
+        ])
+      ]),
+      ctx
+    );
+    return true;
+  }
 }
 
 export const votingCreditReturnsDb = new VotingCreditReturnsDb(dbSupplier);
