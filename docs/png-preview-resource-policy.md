@@ -84,7 +84,8 @@ and retryable; retry re-renders both previews and overwrites the same task-owned
 keys, including an already-written original. This deliberately accepts repeated
 work rather than trusting a bare HEAD/exists result that cannot prove the source
 revision and rendering policy match. Permanent failure can leave partial public
-objects; readiness remains gated on all three successful writes. No global cleanup
+objects; readiness remains gated on all three successful writes. The three
+writes run in parallel, and all of them settle before a failed attempt ends. No global cleanup
 deletes other requests' files. Metadata-disabled originals retain their exact bytes,
 including interlaced 16-bit PNGs; derivative encodings are not canonical originals.
 Originals retain immutable caching. Previews use the on-demand resizer's one-day
