@@ -239,20 +239,25 @@ backfill succeeds. Retain the position column and values during a rollback.
 
 `community_groups.chain_legacy_uuid` links a 6529.io group to its copy on the
 6529 chain (`chain_groups.legacy_id`). Deploy `dbMigrationsLoop` before `api`:
-the `full` run adds the column and fills it, and the API writes it on every new
-group. Once `api` is out, run `dbMigrationsLoop` with
-`db_schema_scope=group-chain-legacy-uuid-backfill` to fill the groups an older
-API created meanwhile. The run prints `completed`, `filled`, `remaining` and
-`shared_uuid_groups`, and fails until `remaining` is 0. Rerun it if it reaches
-its time limit. The daily scheduled run fills any stragglers too.
+the `full` run adds the column and fills what it reaches in the time it keeps
+for the backfill (it may fill none), and the API writes it on every new group.
+The required completion step comes after `api` is out: run `dbMigrationsLoop`
+with `db_schema_scope=group-chain-legacy-uuid-backfill`. It fills the rest,
+including groups an older API created meanwhile. The run prints `completed`,
+`filled`, `remaining` and `shared_uuid_groups`, and fails until `remaining` is 0.
+Rerun it until it passes. Until then, a chain id of an imported group without a
+stored UUID resolves to no 6529.io group, and two groups that derive one UUID
+are not yet told apart. The daily scheduled run fills any stragglers too.
 
-The API's chain ids (`chainIdResolver`) read the chain index's tables only
-while `waves_chain_index_state` (`name = 'waves'`) has `last_full_at` set and
-its `network` matches `WAVES_SETTLEMENT_NETWORK_ID`. Before a release, and
-after a chain relaunch, check that row: until it is ready, imported waves,
-drops, groups and competitions have no chain id in responses, and a request
-that names an imported competition by its chain id finds none. Objects made on
-the chain still resolve.
+The API's chain ids (`chainIdResolver`) read the chain index's tables while
+`waves_chain_index_state` has its `waves` row and, when
+`WAVES_SETTLEMENT_NETWORK_ID` is set, that row's `network` matches it. A full
+read is not needed: the index empties its tables before it takes a new network.
+A read in progress leaves some ids unknown, and an id that two rows will claim
+resolves until the second is read. With another network, or no
+state row, imported waves, drops, groups and competitions have no chain id in
+responses, and a request that names an imported competition by its chain id
+finds none. A competition made on the chain still resolves from its own row.
 
 ### Operational failures
 

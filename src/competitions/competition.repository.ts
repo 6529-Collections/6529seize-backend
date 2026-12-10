@@ -212,9 +212,10 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
   /**
    * The chain's id of a competition: the one the mirror wrote on it, else
    * its import row's (the chain id resolver's); null when it has none, or
-   * before the chain index is ready. Its caller (NativeCompetitionReader)
-   * asks only for a competition with no chain id of its own, so what it
-   * gets is the import row's.
+   * when the chain index's tables don't count (no state row, or another
+   * network than WAVES_SETTLEMENT_NETWORK_ID). Its caller
+   * (NativeCompetitionReader) asks only for a competition with no chain id
+   * of its own, so what it gets is the import row's.
    */
   public async findImportedChainDecisionId(
     competitionId: string,
@@ -231,9 +232,9 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
   /**
    * 6529.io's id of a competition named by its chain id (the chain id
    * resolver's): an imported decision's own id, else the id a decision
-   * made on the chain is stored under. Before the chain index is ready an
-   * imported decision is unknown and gets the latter, which names no
-   * competition, so the request finds none.
+   * made on the chain is stored under. When the chain index's tables
+   * don't count, an imported decision is unknown and gets the latter,
+   * which names no competition, so the request finds none.
    */
   public async findCompetitionIdOfChainId(
     chainId: string,
