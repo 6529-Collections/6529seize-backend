@@ -7,6 +7,7 @@ import {
 import {
   EMPTY_MIRROR_STATE,
   EntryHold,
+  MirrorMode,
   WavesChainMirrorState
 } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { DecisionPlan } from '@/waves-chain-mirror/waves-chain-mirror.plan';
@@ -257,6 +258,7 @@ export function someLookups(
     nativeEntries?: Record<string, NativeEntryLookup>;
     skippedClaimBuilds?: SkippedClaimBuild[];
     voteEvents?: VoteEvent[];
+    editBlockVotes?: VoteEvent[];
   } = {}
 ): MirrorLookups {
   const profiles = fields.profiles ?? {};
@@ -270,6 +272,7 @@ export function someLookups(
     resultFinalTime: (t) => fields.resultFinalTimes?.[t] ?? null,
     skippedClaimBuilds: () => fields.skippedClaimBuilds ?? [],
     voteEvents: () => fields.voteEvents ?? [],
+    editBlockVotes: () => fields.editBlockVotes ?? [],
     releasedVotes: (e) =>
       new Map(Object.entries(fields.releasedVotes?.[e] ?? {})),
     nativeEntry: (e) => fields.nativeEntries?.[e] ?? null
@@ -348,6 +351,7 @@ export function anEvent(
 
 /** The mirror's store over in-memory chain and 6529.io rows. */
 export class FakeMirrorStore implements MirrorStore {
+  mode: MirrorMode = 'live';
   state: WavesChainMirrorState = EMPTY_MIRROR_STATE;
   savedStates: WavesChainMirrorState[] = [];
   principalMap = true;
@@ -439,7 +443,10 @@ export class FakeMirrorStore implements MirrorStore {
       terms: null,
       signatureRequired: false,
       mainStage: target.competition.capabilities.includes('MAIN_STAGE'),
-      existing: new Set(dropIds.filter((id) => drops.has(id)))
+      existing: new Set(dropIds.filter((id) => drops.has(id))),
+      dropUpdatedAt: new Map(
+        target.entries.map((e) => [e.dropId, e.dropUpdatedAt ?? null])
+      )
     };
   }
   held = new Map<string, EntryHold>();
@@ -493,7 +500,11 @@ export class FakeMirrorStore implements MirrorStore {
       after: after ? `${after.height}:${after.seq}` : null
     });
     const entries = new Set(entryIds);
-    const at = (e: ChainEvent) => e.height * 2 ** 20 + e.seq;
+    // Log order, as the SQL compares (height, seq).
+    const order = (
+      a: { readonly height: number; readonly seq: number },
+      b: { readonly height: number; readonly seq: number }
+    ) => a.height - b.height || a.seq - b.seq;
     return this.logged()
       .filter(
         (e) =>
@@ -501,10 +512,10 @@ export class FakeMirrorStore implements MirrorStore {
           e.decisionId === decisionId &&
           e.entryId !== null &&
           entries.has(e.entryId) &&
-          (!after || at(e) > at(after as ChainEvent)) &&
-          at(e) <= at(upTo as ChainEvent)
+          (!after || order(e, after) > 0) &&
+          order(e, upTo) <= 0
       )
-      .sort((a, b) => at(a) - at(b))
+      .sort(order)
       .slice(0, limit);
   }
   async profilesOfPrincipals(principals: readonly string[]) {
@@ -578,20 +589,33 @@ export function applyWritesInMemory(
         }
       : target.competition,
     entries: [
-      ...target.entries.filter((e) => !gone.has(e.id)),
-      ...writes.nativeEntries.map((w) => ({
-        id: w.entryRowId,
-        dropId: w.dropId,
-        submitterId: w.authorId,
-        status: 'ACTIVE',
-        configVersion: w.configVersion,
-        submittedAt: w.createdAt,
-        withdrawnAt: null,
-        disqualifiedAt: null,
-        wonAt: null,
-        rank: null,
-        decisionId: null
-      }))
+      ...target.entries
+        .filter((e) => !gone.has(e.id))
+        .map((e) => {
+          // An edit shows its version in the drop: its updated_at moves.
+          const edit = writes.nativeEntries.find(
+            (w) => w.edit && w.entryRowId === e.id
+          );
+          return edit ? { ...e, dropUpdatedAt: edit.updatedAt ?? null } : e;
+        }),
+      ...writes.nativeEntries
+        .filter((w) => !w.edit)
+        .map(
+          (w): TargetEntry => ({
+            id: w.entryRowId,
+            dropId: w.dropId,
+            submitterId: w.authorId,
+            status: 'ACTIVE',
+            configVersion: w.configVersion,
+            submittedAt: w.createdAt,
+            withdrawnAt: null,
+            disqualifiedAt: null,
+            wonAt: null,
+            rank: null,
+            decisionId: null,
+            ...(w.updatedAt ? { dropUpdatedAt: w.updatedAt } : {})
+          })
+        )
     ].map((e) => {
       const win = won.get(e.id);
       if (win && (e.status === 'ACTIVE' || e.status === 'WINNER')) {
