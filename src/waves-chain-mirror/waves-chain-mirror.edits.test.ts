@@ -577,6 +577,125 @@ describe("submission edits: the edit's time, from the log or the bound", () => {
     // Without the edit the replaced version's vote would count.
     expect(new WeightedRatings(stored, []).entryRating(ROW, at, LOCK)).toBe(5);
   });
+
+  describe('a second edit', () => {
+    /** E2 unvoted since the edit that made it: its tLast is that edit's. */
+    const twice = [
+      edited(E1, E2, EDIT_HEIGHT, '5'),
+      lastChanged(edited(E2, E3, EDIT2_HEIGHT), EDITED_AT),
+      native(E3)
+    ];
+    const afterTwo = (times: Map<string, number>) =>
+      afterEdit({
+        entries: twice,
+        board: [aBoardRow(E3, 1, 0, 0)],
+        editTimes: times
+      });
+    /** 6529.io showing E2, the first edit's time from the log. */
+    function showingSecond(): TargetCompetitionState {
+      const target = shown();
+      return applyWritesInMemory(
+        target,
+        planDecision({ chain: afterEdit(), target, lookups: lookups() }).writes
+      );
+    }
+
+    it("shows the latest version when the log lacks its edit's block and the bound would equal the drop's time, and a rebuild agrees", () => {
+      const target = showingSecond();
+      expect(target.entries.map((e) => e.dropUpdatedAt)).toEqual([EDITED_AT]);
+      const logged: Record<number, number> = { [EDIT_HEIGHT]: EDITED_AT };
+      const found = editTimesOf(twice, (h) => logged[h] ?? null);
+      // Later than the first edit, so not the time the drop shows.
+      expect(found.times).toEqual(
+        new Map([
+          [E1, EDITED_AT],
+          [E2, EDITED_AT + 1]
+        ])
+      );
+      expect(found.bounded).toEqual([E2]);
+      // The same in either order of the entries.
+      expect(
+        editTimesOf([...twice].reverse(), (h) => logged[h] ?? null).times
+      ).toEqual(found.times);
+      const chain = afterTwo(found.times);
+      const p = planDecision({ chain, target, lookups: lookups() });
+      expect(p.writes.nativeEntries).toEqual([
+        expect.objectContaining({
+          edit: true,
+          entryRowId: ROW,
+          dropId: E1,
+          updatedAt: EDITED_AT + 1,
+          content: expect.objectContaining({ title: 'Third' })
+        })
+      ]);
+      const live = applyWritesInMemory(target, p.writes);
+      expect(
+        planWrites(planDecision({ chain, target: live, lookups: lookups() }))
+      ).toBe(0);
+      const rebuilt = applyWritesInMemory(
+        empty(),
+        planDecision({ chain, target: empty(), lookups: lookups() }).writes
+      );
+      expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
+    });
+
+    it('takes the log time of both edits when the log has both blocks', () => {
+      const logged: Record<number, number> = {
+        [EDIT_HEIGHT]: EDITED_AT,
+        [EDIT2_HEIGHT]: EDITED2_AT
+      };
+      const found = editTimesOf(twice, (h) => logged[h] ?? null);
+      expect(found).toEqual({
+        times: new Map([
+          [E1, EDITED_AT],
+          [E2, EDITED2_AT]
+        ]),
+        bounded: []
+      });
+      const p = planDecision({
+        chain: afterTwo(found.times),
+        target: showingSecond(),
+        lookups: lookups()
+      });
+      expect(p.writes.nativeEntries).toEqual([
+        expect.objectContaining({
+          edit: true,
+          dropId: E1,
+          updatedAt: EDITED2_AT,
+          content: expect.objectContaining({ title: 'Third' })
+        })
+      ]);
+    });
+
+    it("takes the replaced version's last change alone when the blocks are the same or one is unknown", () => {
+      const logged: Record<number, number> = { [EDIT_HEIGHT]: EDITED_AT };
+      const sameBlock = [
+        edited(E1, E2, EDIT_HEIGHT, '5'),
+        lastChanged(edited(E2, E3, EDIT_HEIGHT), EDITED_AT),
+        native(E3)
+      ];
+      // Neither block in the log: both bounds.
+      expect(editTimesOf(sameBlock, () => null).times.get(E2)).toBe(EDITED_AT);
+      const unknownBlock = [
+        edited(E1, E2, EDIT_HEIGHT, '5'),
+        lastChanged(
+          native(E2, {
+            status: 'edited',
+            data: {
+              createdMs: CREATED,
+              lastIncrease: { time: 0 },
+              entryEditedTo: E3
+            }
+          }),
+          EDITED_AT
+        ),
+        native(E3)
+      ];
+      expect(
+        editTimesOf(unknownBlock, (h) => logged[h] ?? null).times.get(E2)
+      ).toBe(EDITED_AT);
+    });
+  });
 });
 
 describe("submission edits: the replaced version's votes count for nothing", () => {

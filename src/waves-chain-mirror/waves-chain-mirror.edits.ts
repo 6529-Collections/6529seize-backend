@@ -61,29 +61,69 @@ function msOf(value: unknown): number | null {
  * fresh index, or a feed gap it read past), the replaced version's last
  * change (its tLast): every vote change sets tLast and its record is not
  * rewritten once it leaves ACTIVE, so it is no later than the edit, and
- * less than the 15-minute edit window before it. Both come from stored
- * state, so a rebuild takes the time a live run took. Which ones are the
- * bound is in `bounded`; an entry with neither has none (it waits alone).
+ * less than the 15-minute edit window before it. A version an edit made
+ * was created at that edit's time (its tLast then), so for a version
+ * edited again in a later block the bound is at least the earlier edit's
+ * time plus 1 ms: block times rise with every block (a block's slot is
+ * above its parent's), so the edit is still no earlier, and no two edits
+ * of an entry in different blocks take the same time. When either block
+ * is unknown, or both edits are in one block, the bound is tLast alone.
+ * The log's times are taken first, then the bounds in version order. Both
+ * come from stored state, so a rebuild takes the time a live run took.
+ * Which ones are the bound is in `bounded`; an entry with neither has none
+ * (it waits alone).
  */
 export function editTimesOf(
   entries: readonly ChainEntryRow[],
   logTime: (height: number) => number | null
 ): { times: Map<string, number>; bounded: string[] } {
-  const times = new Map<string, number>();
-  const bounded: string[] = [];
-  for (const entry of entries) {
-    if (!isEditedEntry(entry) || !editedToOf(entry)) continue;
-    const entryId = entry.entryId.toLowerCase();
+  const edited = entries.filter((e) => isEditedEntry(e) && editedToOf(e));
+  // The edited entry whose edit made each version, by the version's id.
+  const madeBy = new Map<string, ChainEntryRow>();
+  for (const entry of edited) {
+    const next = editedToOf(entry);
+    if (next) madeBy.set(next, entry);
+  }
+  const found = new Map<string, number>();
+  for (const entry of edited) {
     const height = editedHeightOf(entry);
     const logged = height === null ? null : logTime(height);
-    if (logged !== null) {
-      times.set(entryId, logged);
-      continue;
+    if (logged !== null) found.set(entry.entryId.toLowerCase(), logged);
+  }
+  const bounds = new Set<string>();
+  const timeOf = (entry: ChainEntryRow, seen: Set<string>): number | null => {
+    const entryId = entry.entryId.toLowerCase();
+    const known = found.get(entryId);
+    if (known !== undefined) return known;
+    // A loop, which the chain can't make, stops where it closes.
+    if (seen.has(entryId)) return null;
+    seen.add(entryId);
+    let bound = msOf(entry.data.tLast) ?? msOf(entry.data.createdMs);
+    if (bound === null) return null;
+    const previous = madeBy.get(entryId);
+    const height = editedHeightOf(entry);
+    const previousHeight = previous ? editedHeightOf(previous) : null;
+    if (
+      previous &&
+      height !== null &&
+      previousHeight !== null &&
+      height > previousHeight
+    ) {
+      const madeAt = timeOf(previous, seen);
+      if (madeAt !== null) bound = Math.max(bound, madeAt + 1);
     }
-    const bound = msOf(entry.data.tLast) ?? msOf(entry.data.createdMs);
-    if (bound === null) continue;
-    times.set(entryId, bound);
-    bounded.push(entryId);
+    found.set(entryId, bound);
+    bounds.add(entryId);
+    return bound;
+  };
+  const times = new Map<string, number>();
+  const bounded: string[] = [];
+  for (const entry of edited) {
+    const entryId = entry.entryId.toLowerCase();
+    const time = timeOf(entry, new Set());
+    if (time === null) continue;
+    times.set(entryId, time);
+    if (bounds.has(entryId)) bounded.push(entryId);
   }
   return { times, bounded };
 }
