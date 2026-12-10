@@ -212,6 +212,24 @@ describeWithSeed(
       }
     );
 
+    it('matches a collection-level kind stored in another case', async () => {
+      // `e.kind=:kindN` relies on the column's case-insensitive collation to
+      // match what `LOWER(e.kind) IN` matches.
+      await source.query(
+        `INSERT INTO \`${MARKET_DEPTH_EVENTS_TABLE}\`
+           (event_id, kind, source, contract, collection_slug, token_id, observed_at, raw)
+         VALUES ('token-plan-mixed-case', 'Collection_Offer', 'opensea_stream', ?, ?, NULL,
+                 TIMESTAMP('2026-12-08 11:59:30'), '{}')`,
+        [gradient, slug]
+      );
+      const { page } = await tokenActivity({ filter: 'offers', page_size: 25 });
+      expect(page.data[0]).toMatchObject({
+        event_id: 'm:token-plan-mixed-case',
+        token_id: null,
+        action: 'offer'
+      });
+    });
+
     it.each([
       {
         name: 'without an action filter',
