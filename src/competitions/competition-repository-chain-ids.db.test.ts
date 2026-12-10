@@ -5,6 +5,7 @@ import {
   WAVES_CHAIN_INDEX_STATE_TABLE
 } from '@/constants';
 import { describeWithSeed, Seed } from '@/tests/_setup/seed';
+import { CHAIN_NETWORK_ID_ENV } from '@/waves-chain-index/waves-chain-mapping';
 import { nativeCompetitionId } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 import { competitionRepository } from './competition.repository';
 
@@ -62,14 +63,17 @@ const seeds: Seed[] = [
   }
 ];
 
-const indexState = (last_full_at: number | null) => ({
+// Not read in full yet: the rows read so far count all the same.
+const indexState = {
   table: WAVES_CHAIN_INDEX_STATE_TABLE,
-  rows: [{ name: 'waves', last_full_at, network: cid('beef'), updated_at: 1 }]
-});
+  rows: [
+    { name: 'waves', last_full_at: null, network: cid('beef'), updated_at: 1 }
+  ]
+};
 
 describeWithSeed(
-  'CompetitionRepository chain ids, the chain index ready',
-  [indexState(1), ...seeds],
+  'CompetitionRepository chain ids, the chain index of any network',
+  [indexState, ...seeds],
   () => {
     it('finds a competition by its chain id: imported, native, unknown', async () => {
       const unknown = cid('3d');
@@ -108,9 +112,16 @@ describeWithSeed(
 );
 
 describeWithSeed(
-  'CompetitionRepository chain ids, the chain index not ready',
-  [indexState(null), ...seeds],
+  'CompetitionRepository chain ids, the chain index of another network',
+  [indexState, ...seeds],
   () => {
+    beforeAll(() => {
+      process.env[CHAIN_NETWORK_ID_ENV] = cid('dead');
+    });
+    afterAll(() => {
+      delete process.env[CHAIN_NETWORK_ID_ENV];
+    });
+
     it('finds a native competition, and no imported one', async () => {
       expect(
         await competitionRepository.findCompetitionIdOfChainId(D_NATIVE, {})

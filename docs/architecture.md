@@ -1619,11 +1619,12 @@ group, entry (drop), competition or identity between its chain id (`0x` and
 64 hex digits) and its 6529.io id, one indexed query per call, by the
 mirror's id rules (`src/waves-chain-mirror/waves-chain-mirror.ids.ts`). It
 reads the chain index's tables (`chain_waves`, `chain_groups`,
-`chain_decisions`, `chain_entries`) only after the index's first full read
-on `WAVES_SETTLEMENT_NETWORK_ID`, counting a legacy id only on a row the
-import made, and `identity_chain_principals` only once the identity mirror
-has listed its placeholders on that network. Before that an imported object
-is unknown, never guessed. A principal merged on the chain resolves to the
+`chain_decisions`, `chain_entries`) while the index's state row is of
+`WAVES_SETTLEMENT_NETWORK_ID` (any network when that is unset; no full read
+needed), counting a legacy id only on a row the import made, and
+`identity_chain_principals` only once the identity mirror has listed its
+placeholders on that network. An object they don't name is unknown, never
+guessed. A principal merged on the chain resolves to the
 identity it was merged into (asked of the gateway, a bounded number per
 call, only when its profile has no identity row); a closed one is unknown. A group is
 linked through `community_groups.chain_legacy_uuid`, the UUID the import

@@ -254,13 +254,15 @@ Rerun it until it passes. Until then, a chain id of an imported group without a
 stored UUID resolves to no 6529.io group, and two groups that derive one UUID
 are not yet told apart. The daily scheduled run fills any stragglers too.
 
-The API's chain ids (`chainIdResolver`) read the chain index's tables only
-while `waves_chain_index_state` (`name = 'waves'`) has `last_full_at` set and
-its `network` matches `WAVES_SETTLEMENT_NETWORK_ID`. Before a release, and
-after a chain relaunch, check that row: until it is ready, imported waves,
-drops, groups and competitions have no chain id in responses, and a request
-that names an imported competition by its chain id finds none. Objects made on
-the chain still resolve.
+The API's chain ids (`chainIdResolver`) read the chain index's tables while
+`waves_chain_index_state` has its `waves` row and, when
+`WAVES_SETTLEMENT_NETWORK_ID` is set, that row's `network` matches it. A full
+read is not needed: the index empties its tables before it takes a new network.
+A read in progress leaves some ids unknown, and an id that two rows will claim
+resolves until the second is read. With another network, or no
+state row, imported waves, drops, groups and competitions have no chain id in
+responses, and a request that names an imported competition by its chain id
+finds none. A competition made on the chain still resolves from its own row.
 
 ### Operational failures
 
