@@ -551,11 +551,6 @@
   },
   {
     "method": "GET",
-    "path": "/memes_extended_data",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/memes_latest",
     "reason": "legacy, migrate"
   },
