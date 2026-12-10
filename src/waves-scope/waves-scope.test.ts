@@ -31,6 +31,7 @@ import {
   waveUsesGroupsSql,
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
+import { chainHeld } from '@/waves-scope/waves-scope-held';
 
 const FREEZE = Date.UTC(2026, 10, 25);
 const BEFORE = FREEZE - 1;
@@ -576,9 +577,11 @@ describe('a wave the chain holds, while the rule decides', () => {
   });
 
   // A wave made on the chain has its chain id as its id and the chain's
-  // created_at, after the freeze. Its callers count it as held by its id
-  // (heldBeforeReadySql in the SQL form, src/waves-scope/waves-scope-held.ts).
+  // created_at, after the freeze. Its callers count it as held by its id:
+  // chainHeld, with no table term holding, and heldBeforeReadySql in the
+  // SQL form (src/waves-scope/waves-scope-held.ts).
   const chainMade = wave({ id: CHAIN_ID, created_at: AFTER });
+  const chainMadeHeld = chainHeld(CHAIN_ID, false);
 
   it('keeps a wave made on the chain by the rule alone: made after the freeze', () => {
     expect(staysOnSite(chainMade, lookup, NO_RECORDS).reasons).toEqual([
@@ -587,7 +590,7 @@ describe('a wave the chain holds, while the rule decides', () => {
   });
 
   it('moves a wave made on the chain, counted as held, before the switch-on and until the index is ready', () => {
-    const held = { ...chainMade, chain_held: true };
+    const held = { ...chainMade, chain_held: chainMadeHeld };
     expect(staysOnSite(held, lookup, NO_RECORDS)).toEqual({
       stays: false,
       reasons: [],
@@ -603,14 +606,18 @@ describe('a wave the chain holds, while the rule decides', () => {
   });
 
   it('keeps a direct message or the records wave made on the chain, counted as held', () => {
-    const dm = { ...chainMade, is_direct_message: true, chain_held: true };
+    const dm = {
+      ...chainMade,
+      is_direct_message: true,
+      chain_held: chainMadeHeld
+    };
     expect(staysOnSite(dm, lookup, NO_RECORDS).reasons).toEqual([
       StayReason.DIRECT_MESSAGE
     ]);
     expect(staysOnSite(dm, lookup, after(null)).reasons).toEqual([
       StayReason.DIRECT_MESSAGE
     ]);
-    const records = { ...chainMade, chain_held: true };
+    const records = { ...chainMade, chain_held: chainMadeHeld };
     const recordsOptions = { recordsWaveId: CHAIN_ID, freezeAtMs: FREEZE };
     expect(staysOnSite(records, lookup, recordsOptions).reasons).toEqual([
       StayReason.RECORDS_WAVE

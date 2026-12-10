@@ -82,10 +82,18 @@ const groups = {
 };
 
 const STUB = {} as never;
+/**
+ * What a new pinned drop calls after its write: the wave's answer and the
+ * identity metrics. Neither matters here; with them, a write the freeze
+ * let through reads as taken.
+ */
+const waveMappers = { waveEntityToApiWave: async () => ({}) };
+const metricsRecorder = { recordActiveIdentity: async () => undefined };
 const wavesApiDb = new WavesApiDb(() => sqlExecutor);
 const waves = new WaveApiService(
   wavesApiDb,
   groups as never,
+  waveMappers as never,
   STUB,
   STUB,
   STUB,
@@ -94,8 +102,7 @@ const waves = new WaveApiService(
   STUB,
   STUB,
   STUB,
-  STUB,
-  STUB,
+  metricsRecorder as never,
   STUB,
   // A new pinned drop is read from the drops table.
   dropsDb,

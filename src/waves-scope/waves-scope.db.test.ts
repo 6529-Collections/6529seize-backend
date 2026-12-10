@@ -27,7 +27,6 @@ import { WAVES_FREEZE_AT_ENV } from '@/waves-freeze/waves-freeze';
 import {
   ChainState,
   ChainStateSql,
-  isChainWaveId,
   RECORDS_WAVE_ID_ENV,
   scopeFromRow,
   ScopeWave,
@@ -36,6 +35,7 @@ import {
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
 import {
+  chainHeld,
   heldBeforeReadySql,
   scopeChainTables
 } from '@/waves-scope/waves-scope-held';
@@ -187,12 +187,10 @@ const HELD_IMPORTED = new Set(
 /**
  * The waves the chain holds while the rule decides, as heldBeforeReadySql
  * reads them with the chain index's rows written: the imported ones it
- * names, and every wave made on the chain, by its id alone.
+ * names, and every wave made on the chain, by its id alone (chainHeld).
  */
 const HELD_BEFORE_READY = new Set(
-  WAVES.map((it) => it.id).filter(
-    (id) => HELD_IMPORTED.has(id) || isChainWaveId(id)
-  )
+  WAVES.map((it) => it.id).filter((id) => chainHeld(id, HELD_IMPORTED.has(id)))
 );
 
 /**

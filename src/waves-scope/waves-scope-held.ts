@@ -9,7 +9,7 @@ import {
   CHAIN_WAVES_TABLE_NAME,
   IMPORTED_ORIGIN
 } from '@/waves-chain-index/waves-chain-mapping';
-import { chainWaveIdSql } from '@/waves-scope/waves-scope';
+import { chainWaveIdSql, isChainWaveId } from '@/waves-scope/waves-scope';
 
 /**
  * The tables the waves scope reads besides 6529.io's own: the chain index's
@@ -77,8 +77,8 @@ export async function scopeChainTables(
  * and a wave the import named, the mirror wrote or the chain made did
  * move. Each term has subquery aliases of its own (cwh_*), so the
  * condition nests in the rule's walk up the parents. In the TypeScript
- * form, a caller sets ScopeWave.chain_held the same way: true for a chain
- * id, whatever the tables say.
+ * form, chainHeld below gives ScopeWave.chain_held the same way: true for
+ * a chain id, whatever the tables say.
  */
 export function heldBeforeReadySql(
   tables: Pick<ScopeChainTables, 'chainWaves' | 'mirrorWaves'>
@@ -99,4 +99,15 @@ export function heldBeforeReadySql(
     ];
     return `(${chainWaveIdSql(idSql)} or (${terms.join(' or ')}))`;
   };
+}
+
+/**
+ * ScopeWave.chain_held for the wave `waveId` in the TypeScript form, as
+ * heldBeforeReadySql reads it: true for a chain id, whatever the tables
+ * say; otherwise `heldByTables`, whether one of its table terms holds.
+ * The one place the TypeScript form counts a wave made on the chain as
+ * held, so a caller can't leave the chain id out.
+ */
+export function chainHeld(waveId: string, heldByTables: boolean): boolean {
+  return isChainWaveId(waveId) || heldByTables;
 }

@@ -13,6 +13,7 @@ import {
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
 import {
+  chainHeld,
   heldBeforeReadySql,
   SCOPE_CHAIN_TABLE_NAMES,
   scopeChainTables
@@ -77,6 +78,20 @@ describe('heldBeforeReadySql', () => {
       expect(sql.stays).toContain(all('w_aw.id'));
     }
   );
+});
+
+describe('chainHeld', () => {
+  it('counts a chain id as held whatever the tables say, and any other id as the tables do', () => {
+    const chainIds = ['0x' + 'ab'.repeat(32), '0x' + 'AB'.repeat(32)];
+    const otherIds = [
+      '8d5e0ac5-4b3e-4f7c-9a77-1f0c2a6e8b11',
+      '0x' + 'ab'.repeat(31)
+    ];
+    const read = (ids: string[]) =>
+      ids.flatMap((id) => [chainHeld(id, false), chainHeld(id, true)]);
+    expect(read(chainIds)).toEqual([true, true, true, true]);
+    expect(read(otherIds)).toEqual([false, true, false, true]);
+  });
 });
 
 describe('scopeChainTables', () => {
