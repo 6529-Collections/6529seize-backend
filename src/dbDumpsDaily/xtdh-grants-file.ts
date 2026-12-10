@@ -226,7 +226,8 @@ async function readStatsInForce(
 /**
  * Writes the day's file and returns its key, or returns null outside 11 to
  * 14 December. Times are ISO UTC, apart from a time beyond Date's range,
- * which is written as its raw milliseconds. Throws, and writes nothing,
+ * which is written as its raw milliseconds, and an unreadable activation
+ * time, which is written as it is. Throws, and writes nothing,
  * when the xTDH stats in force weren't activated on the current UTC day.
  * So a day with no stats rebuild yet doesn't publish the day before's
  * xTDH under today's date.

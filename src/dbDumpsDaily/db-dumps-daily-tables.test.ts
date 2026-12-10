@@ -15,14 +15,15 @@ const ALLOWED = ['transactions', 'delegations', 'consolidations'];
 // The xTDH grants file, written in the days up to the end of xTDH, was
 // reviewed under the same rule. Its grant columns are public through
 // GET /xtdh/grants, where xtdh_total is a grant's total_granted. A grant's
-// token list there shows only the declared tokens in the indexed ownership
-// history, and the file writes the whole declared set. xtdh_rate_daily is
-// public per token as ApiXTdhContribution.xtdh_rate, and the file sums it
-// per grant. xtdh_stats_activated_at, when the stats rebuild was
-// activated, is in no API. Those other tokens and these two columns are
-// published under the decision to publish this file at a fixed public
-// link, next to the table dumps. A new import, query, table name or column
-// needs a new review, so it fails here.
+// token list, GET /xtdh/grants/{id}/tokens, shows only the declared tokens
+// in the indexed ownership history, and the file writes the whole declared
+// set. xtdh_rate_daily is public per token as
+// ApiXTdhContribution.xtdh_rate, and the file sums it per grant.
+// xtdh_stats_activated_at, when the stats rebuild was activated, is in no
+// API. Those other tokens and these two columns are published under the
+// decision to publish the grants file at a fixed public link, next to the
+// table dumps. A new import, query, table name or column needs a new
+// review, so it fails here.
 
 const INDEX_IMPORTS = [
   "'../logging' { Logger }",
