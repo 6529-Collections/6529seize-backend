@@ -18823,7 +18823,7 @@ paths:
             400.
           schema:
             type: string
-            pattern: '\d{8}'
+            pattern: \d{8}
             example: "20240101"
       responses:
         "200":
@@ -18896,7 +18896,7 @@ paths:
             400.
           schema:
             type: string
-            pattern: '\d{8}'
+            pattern: \d{8}
             example: "20240101"
       responses:
         "200":
@@ -54447,7 +54447,7 @@ components:
       properties:
         date:
           type: string
-          pattern: "^[0-9]{8}$"
+          pattern: ^[0-9]{8}$
           description: The upload's date as YYYYMMDD text, such as 20261209
         block:
           type: integer
