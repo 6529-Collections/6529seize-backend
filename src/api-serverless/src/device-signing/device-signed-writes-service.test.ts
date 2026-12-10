@@ -15,6 +15,7 @@ import {
 } from './device-event';
 import { DeviceSigningDb } from './device-signing.db';
 import {
+  DeviceSignatureRequiredException,
   DeviceSignedWritesService,
   InvalidDeviceSignatureException,
   RELAY_EVENT_MAX_AGE_MS,
@@ -1151,6 +1152,109 @@ describe('DeviceSignedWritesService', () => {
       expect(
         jest.mocked(db.deleteDropAuthorSignature).mock.invocationCallOrder[0]
       ).toBeGreaterThan(write.mock.invocationCallOrder[0]);
+    });
+  });
+
+  describe('signed writes in a wave that moves, as the relays, the bots and the records poster send them', () => {
+    const FLAG = 'FEATURE_WAVES_DEVICE_SIGNATURE_REQUIRED';
+    const SWITCH_ON_AT = 'WAVES_SWITCH_ON_AT';
+    const ON_CHAIN = 'FEATURE_WAVES_ON_CHAIN';
+    const original = Object.fromEntries(
+      [FLAG, SWITCH_ON_AT, ON_CHAIN].map((name) => [name, process.env[name]])
+    );
+    // The scope says the wave moves to the 6529 chain: it doesn't stay.
+    const waveScope = {
+      staysOnSite: jest.fn(async (_waveId: string) => false)
+    };
+    let scoped: DeviceSignedWritesService;
+
+    beforeEach(() => {
+      // Signatures required, switched on a minute before the clock.
+      process.env[FLAG] = 'true';
+      process.env[SWITCH_ON_AT] = String(NOW - 60_000);
+      delete process.env[ON_CHAIN];
+      waveScope.staysOnSite.mockClear();
+      jest
+        .mocked(drops.findWaveByIdOrNull)
+        .mockResolvedValue({ id: WAVE_ID, is_direct_message: false } as never);
+      scoped = new DeviceSignedWritesService(
+        db,
+        identities,
+        drops,
+        () => NOW,
+        waveScope
+      );
+    });
+    afterEach(() => {
+      for (const [name, value] of Object.entries(original)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    const BODIES: Record<DeviceEventKind, unknown> = {
+      [DeviceEventKind.POST]: {
+        wave_id: WAVE_ID,
+        parts: [{ content: 'gm', media: [] }]
+      },
+      [DeviceEventKind.EDIT]: { parts: [] },
+      [DeviceEventKind.TOMBSTONE]: null,
+      [DeviceEventKind.REACT]: { on: true, reaction: ':+1:' }
+    };
+
+    // The write with its envelope, or unsigned with none.
+    function send(kind: DeviceEventKind, envelope: unknown, write: jest.Mock) {
+      if (kind === DeviceEventKind.POST) {
+        return scoped.createDrop(
+          {
+            envelope,
+            waveId: WAVE_ID,
+            replyToDropId: null,
+            body: BODIES[kind]
+          },
+          write,
+          ctx()
+        );
+      }
+      return scoped.mutateDrop(
+        {
+          envelope,
+          kind,
+          dropId: DROP_ID,
+          waveId: WAVE_ID,
+          body: BODIES[kind]
+        },
+        write,
+        ctx()
+      );
+    }
+
+    it.each([
+      ['post', DeviceEventKind.POST],
+      ['edit', DeviceEventKind.EDIT],
+      ['delete', DeviceEventKind.TOMBSTONE],
+      ['reaction', DeviceEventKind.REACT]
+    ] as const)('takes a signed %s and asks no scope', async (_name, kind) => {
+      const { envelope } = signedEnvelope({
+        kind,
+        seq: 30,
+        refs: kind === DeviceEventKind.POST ? [] : [DROP_ID],
+        ...canonicalizeEventBody(BODIES[kind])
+      });
+      const write = jest.fn().mockResolvedValue({ id: DROP_ID });
+
+      await expect(send(kind, envelope, write)).resolves.toEqual({
+        id: DROP_ID
+      });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(waveScope.staysOnSite).not.toHaveBeenCalled();
+
+      // The same write unsigned is refused: the wave moves.
+      await expect(send(kind, undefined, write)).rejects.toBeInstanceOf(
+        DeviceSignatureRequiredException
+      );
+      expect(waveScope.staysOnSite).toHaveBeenCalledWith(WAVE_ID);
+      expect(write).toHaveBeenCalledTimes(1);
     });
   });
 });
