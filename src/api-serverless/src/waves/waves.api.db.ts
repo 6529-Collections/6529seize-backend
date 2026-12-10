@@ -126,7 +126,7 @@ import {
   viewerGroupsWorthSharing
 } from '@/waves/viewer-groups-cte';
 import { viewerGroupSets } from '@/waves/viewer-group-sets';
-import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 
 const logger = Logger.get('WAVES_API_DB');
@@ -1906,9 +1906,7 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
   ): Promise<Record<string, string>> {
     const ids = waveIds.filter((id) => !chainIdOf(id));
     if (!ids.length) return {};
-    return Object.fromEntries(
-      await chainIdResolver.toChainIds('wave', ids, ctx)
-    );
+    return Object.fromEntries(await toChainIdsForOutput('wave', ids, ctx));
   }
 
   async findVisibleParentWavesByChildWaveIds(

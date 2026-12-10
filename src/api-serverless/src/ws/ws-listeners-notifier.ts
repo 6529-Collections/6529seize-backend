@@ -40,6 +40,11 @@ import { identitiesDb } from '@/identities/identities.db';
 import { enums } from '@/enums';
 import { getLevelFromScore } from '@/profiles/profile-level';
 import { ApiProfileMin } from '../generated/models/ApiProfileMin';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { ApiNftLinkData } from '@/api/generated/models/ApiNftLinkData';
@@ -738,7 +743,11 @@ export class WsListenersNotifier {
     private readonly broadcastReactionsDb: Pick<
       ReactionsDb,
       'getByDropIds'
-    > = reactionsDb
+    > = reactionsDb,
+    private readonly identityChainIdsFinder: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    > = identityChainIds
   ) {}
 
   private get usesOutbox(): boolean {
@@ -1488,16 +1497,19 @@ export class WsListenersNotifier {
         mainStageWins,
         artistOfPrevoteCards,
         waveCreatorIds,
-        profileWaveIds
+        profileWaveIds,
+        chainIds
       ] = await Promise.all([
         identitiesDb.getActiveMainStageDropIds([identityId], {}),
         identitiesDb.getMainStageWinnerDropIds([identityId], {}),
         identitiesDb.getArtistOfPrevoteCards([identityId], {}),
         identitiesDb.getWaveCreatorProfileIds([identityId]),
-        profileWavesDb.findProfileWaveIdsByProfileIds([identityId], {})
+        profileWavesDb.findProfileWaveIdsByProfileIds([identityId], {}),
+        this.identityChainIdsFinder.findByProfileIds([identityId], {})
       ]);
       const profile: Omit<ApiProfileMin, 'subscribed_actions'> = {
         id: identityId,
+        chain_id: identityChainIdOf(chainIds, identityId),
         handle: identityEntity.handle!,
         pfp: identityEntity.pfp,
         banner1_color: identityEntity.banner1,

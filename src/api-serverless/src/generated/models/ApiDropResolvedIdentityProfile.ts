@@ -21,6 +21,10 @@ export class ApiDropResolvedIdentityProfile {
     */
     'is_anonymous'?: boolean;
     'id': string;
+    /**
+    * The object\'s id on the 6529 chain; null while it is not on the chain.
+    */
+    'chain_id': string | null;
     'handle': string | null;
     'pfp': string | null;
     'banner1_color': string | null;
@@ -61,6 +65,12 @@ export class ApiDropResolvedIdentityProfile {
             "baseName": "id",
             "type": "string",
             "format": "uuid"
+        },
+        {
+            "name": "chain_id",
+            "baseName": "chain_id",
+            "type": "string",
+            "format": ""
         },
         {
             "name": "handle",

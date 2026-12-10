@@ -12,7 +12,13 @@ import { enums } from '@/enums';
 import { BadRequestException, NotFoundException } from '@/exceptions';
 import { RequestContext } from '@/request.context';
 import { Time, Timer } from '@/time';
-import { dropsDb, DropsDb, WaveSearchAuthor } from '@/drops/drops.db';
+import { dropsDb, DropsDb } from '@/drops/drops.db';
+import { ApiWaveSearchAuthor } from '@/api/generated/models/ApiWaveSearchAuthor';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
 import { curationsDb, CurationsDb } from '@/api/curations/curations.db';
 import {
   userGroupsService,
@@ -126,7 +132,11 @@ export class ApiWaveV2Service {
     private readonly wavesApiDb: WavesApiDb,
     private readonly identityFetcher: IdentityFetcher,
     private readonly apiDropMapper: ApiDropMapper,
-    private readonly apiWaveOverviewMapper: ApiWaveOverviewMapper
+    private readonly apiWaveOverviewMapper: ApiWaveOverviewMapper,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >
   ) {}
 
   public async findWaves(
@@ -517,7 +527,7 @@ export class ApiWaveV2Service {
   public async searchWaveAuthors(
     request: { wave_id: string; handle: string; limit: number },
     ctx: RequestContext
-  ): Promise<WaveSearchAuthor[]> {
+  ): Promise<ApiWaveSearchAuthor[]> {
     const timerKey = `${this.constructor.name}->searchWaveAuthors`;
     ctx.timer?.start(timerKey);
     try {
@@ -540,7 +550,17 @@ export class ApiWaveV2Service {
         wavesApiDb: this.wavesApiDb,
         ctx
       });
-      return this.dropsDb.searchWaveAuthors(request, ctx);
+      const authors = await this.dropsDb.searchWaveAuthors(request, ctx);
+      const chainIds = await this.identityChainIds.findByProfileIds(
+        authors.map((author) => author.id),
+        ctx
+      );
+      return authors.map((author) => ({
+        id: author.id,
+        chain_id: identityChainIdOf(chainIds, author.id),
+        handle: author.handle,
+        pfp: author.pfp
+      }));
     } finally {
       ctx.timer?.stop(timerKey);
     }
@@ -1061,5 +1081,6 @@ export const apiWaveV2Service = new ApiWaveV2Service(
   wavesApiDb,
   identityFetcher,
   apiDropMapper,
-  apiWaveOverviewMapper
+  apiWaveOverviewMapper,
+  identityChainIds
 );

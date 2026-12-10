@@ -50,6 +50,11 @@ import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { NULL_ADDRESS } from '@/constants';
 import { findEnsForAddress } from '@/ens-lookup';
 import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
+import {
   ContentModerationDb,
   contentModerationDb
 } from '@/content-moderation/content-moderation.db';
@@ -60,7 +65,11 @@ export class IdentitiesService {
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly userNotifier: UserNotifier,
     private readonly identityFetcher: IdentityFetcher,
-    private readonly contentModerationDb: ContentModerationDb
+    private readonly contentModerationDb: ContentModerationDb,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >
   ) {}
 
   async addIdentitySubscriptionActions({
@@ -329,13 +338,15 @@ export class IdentitiesService {
       mainStageWins,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds
     ] = await Promise.all([
       this.identitiesDb.getActiveMainStageDropIds(identityIds, ctx),
       this.identitiesDb.getMainStageWinnerDropIds(identityIds, ctx),
       this.identitiesDb.getArtistOfPrevoteCards(identityIds, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(identityIds, ctx.connection),
-      profileWavesDb.findProfileWaveIdsByProfileIds(identityIds, ctx)
+      profileWavesDb.findProfileWaveIdsByProfileIds(identityIds, ctx),
+      this.identityChainIds.findByProfileIds(identityIds, ctx)
     ]);
     return identityEntities.map<ApiIdentity>((it) => {
       const classification = it.classification
@@ -346,6 +357,7 @@ export class IdentitiesService {
         : ApiProfileClassification.Pseudonym;
       return {
         id: it.profile_id,
+        chain_id: identityChainIdOf(chainIds, it.profile_id),
         handle: it.handle,
         normalised_handle: it.normalised_handle,
         pfp: it.pfp,
@@ -529,5 +541,6 @@ export const identitiesService = new IdentitiesService(
   identitySubscriptionsDb,
   userNotifier,
   identityFetcher,
-  contentModerationDb
+  contentModerationDb,
+  identityChainIds
 );

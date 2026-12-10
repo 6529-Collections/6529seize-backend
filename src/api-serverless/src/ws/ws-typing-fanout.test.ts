@@ -1,11 +1,14 @@
 import { mock } from 'ts-jest-mocker';
 import { identitiesDb } from '@/identities/identities.db';
+import { identityChainIds } from '@/identities/identity-chain-ids';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { AppWebSockets } from './ws';
 import { WsConnectionRepository } from './ws-connection.repository';
 import { WsListenersNotifier } from './ws-listeners-notifier';
 import { WS_SEND_CONCURRENCY } from './ws-send-scheduler';
+
+const SENDER_CHAIN_ID = `0x${'5e'.repeat(32)}`;
 
 describe('typing fan-out', () => {
   beforeEach(() => {
@@ -23,6 +26,9 @@ describe('typing fan-out', () => {
     jest
       .spyOn(profileWavesDb, 'findProfileWaveIdsByProfileIds')
       .mockResolvedValue({});
+    jest
+      .spyOn(identityChainIds, 'findByProfileIds')
+      .mockResolvedValue(new Map([['sender', SENDER_CHAIN_ID]]));
   });
 
   afterEach(() => {
@@ -105,6 +111,8 @@ describe('typing fan-out', () => {
     expect(frame.type).toBe('USER_IS_TYPING');
     expect(frame.data.wave_id).toBe('wave');
     expect(frame.data.profile.id).toBe('sender');
+    expect(frame.data.profile.chain_id).toBe(SENDER_CHAIN_ID);
+    expect(identityChainIds.findByProfileIds).toHaveBeenCalledTimes(1);
   });
 
   it('reports a delivered typing frame', async () => {
