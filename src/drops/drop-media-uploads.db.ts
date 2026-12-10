@@ -14,6 +14,7 @@ import {
 } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
 import { Time, Timer } from '@/time';
+import { DbPoolName } from '@/db-query.options';
 
 const hasOwn = (
   Object as ObjectConstructor & {
@@ -77,6 +78,20 @@ export class DropMediaUploadsDb extends LazyDbAccessCompatibleService {
       `select * from ${DROP_MEDIA_UPLOADS_TABLE} where id = :id`,
       { id },
       connection ? { wrappedConnection: connection } : undefined
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * findById on the primary: for status reads that must see the latest
+   * write (the sanitizer's ready or failed) without read-replica lag. A
+   * primary-key lookup.
+   */
+  async findByIdOnPrimary(id: string): Promise<DropMediaUploadEntity | null> {
+    const rows = await this.db.execute<DropMediaUploadEntity>(
+      `select * from ${DROP_MEDIA_UPLOADS_TABLE} where id = :id`,
+      { id },
+      { forcePool: DbPoolName.WRITE }
     );
     return rows[0] ?? null;
   }

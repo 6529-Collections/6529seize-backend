@@ -1129,6 +1129,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "finalized_time",
   "first_decision_time",
   "first_hidden_followed_subwave_unread_drop_serial_no",
+  "first_part_upload_url",
   "first_set_bonus",
   "first_unread_drop_serial_no",
   "fixed_artwork_license",

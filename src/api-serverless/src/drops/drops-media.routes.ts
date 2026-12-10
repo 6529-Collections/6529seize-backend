@@ -1,4 +1,3 @@
-import { getPublishedDropMediaMimeType } from '@/drops/drop-media-upload.config';
 import { asyncRouter } from '../async.router';
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
@@ -12,8 +11,6 @@ import { NotFoundException } from '@/exceptions';
 import { uploadMediaService } from '../media/upload-media.service';
 import { multipartCompletionClientError } from '../media/multipart-completion-errors';
 import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
-import { redactStoredText } from '@/provider-secret-redaction';
-import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { ApiCreateMediaUrlResponse } from '../generated/models/ApiCreateMediaUrlResponse';
 import { ApiCreateMediaUploadUrlRequest } from '../generated/models/ApiCreateMediaUploadUrlRequest';
@@ -31,7 +28,11 @@ import {
   DROP_MEDIA_ALLOWED_EXTENSIONS_BY_MIME_TYPE,
   DROP_MEDIA_ALLOWED_MIME_TYPES
 } from '@/api/media/media-mime-types';
-import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
+import {
+  mediaUploadReadyWait,
+  toMediaUploadStatusResponse
+} from '@/api/media/media-upload-ready-wait';
+import { Timer } from '@/time';
 
 const router = asyncRouter();
 
@@ -54,20 +55,20 @@ router.get(
       req.params,
       GetDropMediaUploadStatusParamsSchema
     );
-    const upload = await dropMediaUploadsDb.findById(media_upload_id);
+    const upload = await dropMediaUploadsDb.findByIdOnPrimary(media_upload_id);
     if (!upload) {
       throw new NotFoundException('Media upload not found');
     }
     if (upload.profile_id !== authenticatedProfileId) {
       throw new ForbiddenException('Cannot read this media upload');
     }
-    res.send({
-      media_url: upload.public_url,
-      mime_type: getPublishedDropMediaMimeType(upload.declared_mime_type),
-      media_upload_id: upload.id,
-      media_status: mapDropMediaStatus(upload.status),
-      media_error: redactStoredText(upload.error_reason)
-    });
+    // A completed image is held until it is ready or failed, up to
+    // MEDIA_READY_WAIT, so a polling client learns it at once.
+    const settled = await mediaUploadReadyWait.untilSettled(
+      upload,
+      Timer.getFromRequest(req)
+    );
+    res.send(toMediaUploadStatusResponse(settled));
   }
 );
 
@@ -185,7 +186,12 @@ router.post(
       // the client's error (400), as on the attachments route.
       throw multipartCompletionClientError(error) ?? error;
     }
-    res.send(response);
+    res.send(
+      await mediaUploadReadyWait.settleCompletion(
+        response,
+        Timer.getFromRequest(req)
+      )
+    );
   }
 );
 
@@ -193,21 +199,5 @@ const MediaPrepRequestSchema = createMediaPrepRequestSchema({
   allowedMimeTypes: [...DROP_MEDIA_ALLOWED_MIME_TYPES],
   allowedExtensionsByMimeType: DROP_MEDIA_ALLOWED_EXTENSIONS_BY_MIME_TYPE
 });
-
-function mapDropMediaStatus(status: string): ApiDropMediaStatus {
-  switch (status) {
-    case ApiDropMediaStatus.Uploading:
-      return ApiDropMediaStatus.Uploading;
-    case ApiDropMediaStatus.Processing:
-    case DropMediaUploadStatus.COMPLETING:
-    case DropMediaUploadStatus.SANITIZING:
-      return ApiDropMediaStatus.Processing;
-    case ApiDropMediaStatus.Failed:
-      return ApiDropMediaStatus.Failed;
-    case ApiDropMediaStatus.Ready:
-    default:
-      return ApiDropMediaStatus.Ready;
-  }
-}
 
 export default router;
