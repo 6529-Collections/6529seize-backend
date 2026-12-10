@@ -57,18 +57,26 @@ describe('WavesIndexNetworkGate', () => {
     expect(await gate().isOpen(aDb({ network: null }), NETWORK)).toBe(false);
   });
 
-  it('keeps a reading for its time, and for its expected network only', async () => {
+  it('keeps a reading for its time, open briefly and closed longer, and for its expected network only', async () => {
     let now = 1_000;
-    const gate = new WavesIndexNetworkGate(30_000, () => now);
+    const gate = new WavesIndexNetworkGate(5_000, 30_000, () => now);
     const db = aDb();
+    const other = `0x${'de'.repeat(32)}`;
     expect(await gate.isOpen(db, NETWORK)).toBe(true);
+    now += 4_999;
     expect(await gate.isOpen(db, NETWORK)).toBe(true);
     expect(db.execute).toHaveBeenCalledTimes(2);
-    expect(await gate.isOpen(db, `0x${'de'.repeat(32)}`)).toBe(false);
+    now += 1;
+    expect(await gate.isOpen(db, NETWORK)).toBe(true);
     expect(db.execute).toHaveBeenCalledTimes(4);
-    now += 30_000;
-    expect(await gate.isOpen(db, `0x${'de'.repeat(32)}`)).toBe(false);
+    expect(await gate.isOpen(db, other)).toBe(false);
     expect(db.execute).toHaveBeenCalledTimes(6);
+    now += 29_999;
+    expect(await gate.isOpen(db, other)).toBe(false);
+    expect(db.execute).toHaveBeenCalledTimes(6);
+    now += 1;
+    expect(await gate.isOpen(db, other)).toBe(false);
+    expect(db.execute).toHaveBeenCalledTimes(8);
   });
 
   it('reads a missing table as closed, and passes other errors on', async () => {

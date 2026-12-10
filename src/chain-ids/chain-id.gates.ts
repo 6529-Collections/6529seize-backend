@@ -10,8 +10,10 @@ import {
 /** identity_chain_mirror_state's one row. */
 export const IDENTITY_MIRROR_STATE_ID = 'identity';
 
-/** How long a reading of the waves chain index's network is kept. */
-export const WAVES_INDEX_NETWORK_READING_MS = 30_000;
+/** How long an "open" reading of the waves chain index's network is kept. */
+export const WAVES_INDEX_OPEN_READING_MS = 5_000;
+/** How long a "closed" one is. */
+export const WAVES_INDEX_CLOSED_READING_MS = 30_000;
 
 /**
  * Whether the waves chain index's tables (chain_waves, chain_groups,
@@ -23,14 +25,19 @@ export const WAVES_INDEX_NETWORK_READING_MS = 30_000;
  * 4. a finished full read (`last_full_at`) is not needed.
  *
  * The index empties its tables before it takes a new network, so every
- * row is of the state row's network; a read in progress only leaves some
- * ids unknown, the same answer as "not on the chain". (Which waves moved
- * is the waves scope's question, which needs the full read:
- * chainIndexReady.)
+ * row is of the state row's network. A read in progress leaves some ids
+ * unknown, the same answer as "not on the chain"; and an id that two rows
+ * will claim resolves until the second is read. (Which waves moved is the
+ * waves scope's question, which needs the full read: chainIndexReady.)
  *
  * The state table is looked up in the data dictionary first, so a missing
- * one is no failed statement. A reading is kept per process for
- * WAVES_INDEX_NETWORK_READING_MS, so a lookup adds no query per request.
+ * one is no failed statement. A reading is kept per process, an "open"
+ * one briefly and a "closed" one longer (as the waves scope keeps its
+ * readiness), so a lookup adds no query per request. So for up to
+ * WAVES_INDEX_OPEN_READING_MS after the index takes another network, a
+ * process may still count the rows it writes. A reading is shared by the
+ * requests and transactions of the process; none of them writes the
+ * state row.
  */
 export class WavesIndexNetworkGate {
   private reading: {
@@ -40,7 +47,8 @@ export class WavesIndexNetworkGate {
   } | null = null;
 
   constructor(
-    private readonly readingMs: number = WAVES_INDEX_NETWORK_READING_MS,
+    private readonly openMs: number = WAVES_INDEX_OPEN_READING_MS,
+    private readonly closedMs: number = WAVES_INDEX_CLOSED_READING_MS,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -55,7 +63,11 @@ export class WavesIndexNetworkGate {
       return cached.open;
     }
     const open = await readIsOpen(db, expected, options);
-    this.reading = { expected, open, until: this.now() + this.readingMs };
+    this.reading = {
+      expected,
+      open,
+      until: this.now() + (open ? this.openMs : this.closedMs)
+    };
     return open;
   }
 }
