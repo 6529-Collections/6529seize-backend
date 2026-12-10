@@ -1,15 +1,12 @@
 import { INDEFINITE_COMPETITION_PAUSE_END } from './competition-phase';
-import {
-  chainIdOf,
-  nativeCompetitionId
-} from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import { nativeCompetitionId } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { competitionEntryVisibleSql } from '@/competitions/competition-entry-visibility';
 import {
   anonymousCompetitionEntrySql,
   competitionAnonymityViewerId
 } from '@/competitions/competition-anonymity';
 import {
-  CHAIN_DECISIONS_TABLE,
   COMPETITION_CAPABILITIES_TABLE,
   COMPETITION_CONFIG_VERSIONS_TABLE,
   COMPETITION_DECISIONS_TABLE,
@@ -213,43 +210,43 @@ export class CompetitionRepository extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * The chain's id of an imported competition, from the chain index's
-   * row; null when the index has none.
+   * The chain's id of a competition: the one the mirror wrote on it, else
+   * its import row's (the chain id resolver's); null when it has none, or
+   * when the chain index's tables don't count (no state row, or another
+   * network than WAVES_SETTLEMENT_NETWORK_ID). Its caller
+   * (NativeCompetitionReader) asks only for a competition with no chain id
+   * of its own, so what it gets is the import row's.
    */
   public async findImportedChainDecisionId(
     competitionId: string,
     ctx: RequestContext
   ): Promise<string | null> {
-    const row = await this.timed(ctx, 'findImportedChainDecisionId', () =>
-      this.db.oneOrNull<{ decision_id: string }>(
-        `select decision_id from ${CHAIN_DECISIONS_TABLE}
-          where legacy_id = :competitionId limit 1`,
-        { competitionId },
-        dbOptions(ctx)
-      )
+    const ids = await chainIdResolver.toChainIds(
+      'competition',
+      [competitionId],
+      ctx
     );
-    return chainIdOf(row?.decision_id);
+    return ids.get(competitionId) ?? null;
   }
 
   /**
-   * 6529.io's id of a competition named by its chain id: an imported
-   * decision's own id, else the id a decision made on the chain is stored
-   * under.
+   * 6529.io's id of a competition named by its chain id (the chain id
+   * resolver's): an imported decision's own id, else the id a decision
+   * made on the chain is stored under. When the chain index's tables
+   * don't count, an imported decision is unknown and gets the latter,
+   * which names no competition, so the request finds none.
    */
   public async findCompetitionIdOfChainId(
     chainId: string,
     ctx: RequestContext
   ): Promise<string> {
     const decisionId = chainId.toLowerCase();
-    const row = await this.timed(ctx, 'findCompetitionIdOfChainId', () =>
-      this.db.oneOrNull<{ legacy_id: string | null }>(
-        `select legacy_id from ${CHAIN_DECISIONS_TABLE}
-          where decision_id = :decisionId`,
-        { decisionId },
-        dbOptions(ctx)
-      )
+    const ids = await chainIdResolver.toSiteIds(
+      'competition',
+      [decisionId],
+      ctx
     );
-    return row?.legacy_id ?? nativeCompetitionId(decisionId);
+    return ids.get(decisionId) ?? nativeCompetitionId(decisionId);
   }
 
   public async findCompetitionRecordById(
