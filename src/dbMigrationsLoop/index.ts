@@ -70,9 +70,13 @@ import {
   PINNED_WAVE_ORDER_SCHEMA_SCOPE
 } from './pinned-wave-order-backfill';
 import {
+  backfillDeadlineMs,
   backfillGroupChainLegacyUuids,
   DEPLOY_BACKFILL_DEADLINE_MS,
-  GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE
+  DEPLOY_BACKFILL_RESERVE_MS,
+  GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE,
+  SCOPE_BACKFILL_DEADLINE_MS,
+  SCOPE_BACKFILL_RESERVE_MS
 } from './group-chain-legacy-uuid-backfill';
 const DBMigrate = require('db-migrate');
 
@@ -188,7 +192,8 @@ export function destructivePlanAcknowledgement(
   return value as string;
 }
 
-export const handler = sentryContext.wrapLambdaHandler(async (event) => {
+export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
+  const remainingMs = () => aws?.getRemainingTimeInMillis?.();
   const scheduledInvocation = isScheduledInvocation(event);
   const scope = schemaScope(event, scheduledInvocation);
   const acknowledgedDestructivePlanSha256 = destructivePlanAcknowledgement(
@@ -235,11 +240,17 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     return { schema_scope: scope, ...report };
   }
   if (scope === GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE) {
-    const report = await doInDbContext(() => backfillGroupChainLegacyUuids(), {
-      logger,
-      syncEntities: false,
-      skipRedis: true
-    });
+    const report = await doInDbContext(
+      () =>
+        backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            SCOPE_BACKFILL_DEADLINE_MS,
+            SCOPE_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        ),
+      { logger, syncEntities: false, skipRedis: true }
+    );
     return { schema_scope: scope, ...report };
   }
   if (scope === 'competition-lifecycle-events') {
@@ -430,8 +441,15 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up
-        // groups an older API inserted without it.
-        await backfillGroupChainLegacyUuids(DEPLOY_BACKFILL_DEADLINE_MS);
+        // groups an older API inserted without it. Leaves the later steps
+        // their time; whatever it doesn't reach, the scope run fills.
+        await backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            DEPLOY_BACKFILL_DEADLINE_MS,
+            DEPLOY_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        );
       }
       if (
         !scheduledInvocation &&

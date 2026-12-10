@@ -12,6 +12,7 @@ import {
   USER_GROUPS_TABLE
 } from '@/constants';
 import { DbQueryOptions } from '@/db-query.options';
+import { forEachConcurrent } from '@/for-each-concurrent';
 import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
 import {
@@ -45,6 +46,16 @@ export const CHAIN_KINDS: readonly ChainKind[] = [
 
 /** How far a merged identity is followed to the one it was merged into. */
 const MAX_MERGE_HOPS = 8;
+
+/**
+ * Of a call's principals whose profile has no identity row, how many the
+ * chain is asked about, and how many of those at once. The rest keep their
+ * mapped profile.
+ */
+const MAX_UNWRITTEN_ASKED = 25;
+const UNWRITTEN_ASK_CONCURRENCY = 5;
+/** Gateway reads per call, merge hops included; past it the mapping stands. */
+const MAX_GATEWAY_READS = 50;
 
 type Gateway = Pick<
   typeof identityReadsGatewayClient,
@@ -109,15 +120,19 @@ const legacySiteKey = (id: string) => (chainIdOf(id) ? null : lower(id));
  * - The waves-side tables (chain_waves, chain_groups, chain_decisions,
  *   chain_entries) count only after the chain index's first full read, on
  *   the expected network (chainIndexReady), and a legacy id only on a row
- *   the import made (origin `legacy`). Before that a lookup finds nothing.
+ *   the import made (origin `legacy`). Before that an imported object is
+ *   unknown: its id is left out, never guessed.
  * - identity_chain_principals counts once the identity mirror has listed
  *   its placeholders on the expected network (as mirroredNetwork does).
  * - A wave, entry or group made on the chain has its chain id as its
  *   6529.io id, so toChainIds gives such an id back as it is.
- * - A competition's 6529.io id is always known: an imported decision's own
- *   id, else the UUIDv5 a decision made on the chain is stored under.
+ * - A competition's 6529.io id: an imported decision's own id, else the
+ *   UUIDv5 a decision made on the chain is stored under. Before the index
+ *   is ready, only a competition whose row carries the chain id is known.
  * - A principal merged into another resolves to the identity it was merged
- *   into, as a consolidated wallet does; a closed one is unknown.
+ *   into, as a consolidated wallet does; a closed one is unknown. When the
+ *   chain can't be asked, the mapped profile stands (it has no identity
+ *   row, so it reads as no identity).
  * - A group chain id that more than one 6529.io group derives
  *   (legacyUuidOfGroupId) is unknown, as the mirror's importedGroupId
  *   treats it; such groups get no chain id either.
@@ -162,7 +177,9 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
     siteIds: string[],
     ctx: RequestContext
   ): Promise<Map<string, string>> {
-    const ids = siteIds.filter((id) => typeof id === 'string' && id !== '');
+    const ids = siteIds.filter(
+      (id) => typeof id === 'string' && id.trim() !== ''
+    );
     if (!ids.length) return new Map();
     return this.timed(ctx, `toChainIds(${kind})`, () => {
       switch (kind) {
@@ -306,20 +323,50 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
     return out;
   }
 
+  /**
+   * The competition whose row carries the chain id (one made on the
+   * chain, once the mirror has written it); else, once the chain index is
+   * ready, the import row's legacy id, else the UUIDv5 a decision made on
+   * the chain is stored under. Before the index is ready, an imported
+   * decision is unknown rather than given a made-up id.
+   */
   private async competitionSiteIds(
     ids: string[],
     ctx: RequestContext
   ): Promise<Map<string, string>> {
-    const out = new Map(ids.map((id) => [id, nativeCompetitionId(id)]));
-    const rows = await this.read<{ decision_id: string; legacy_id: string }>(
-      `select decision_id, legacy_id from ${CHAIN_DECISIONS_TABLE}
-        where decision_id in (:ids) and origin = '${IMPORTED_ORIGIN}'
-          and legacy_id is not null and ${chainIndexReadySql()}`,
+    const rows = await this.read<{
+      chain_id: string | null;
+      site_id: string | null;
+      source: 'own' | 'import' | 'ready';
+    }>(
+      `select c.chain_id, c.id as site_id, 'own' as source
+         from ${COMPETITIONS_TABLE} c
+        where c.chain_id in (:ids)
+       union all
+       select d.decision_id, d.legacy_id, 'import'
+         from ${CHAIN_DECISIONS_TABLE} d
+        where d.decision_id in (:ids) and d.origin = '${IMPORTED_ORIGIN}'
+          and d.legacy_id is not null and ${chainIndexReadySql()}
+       union all
+       select null, null, 'ready' from dual where ${chainIndexReadySql()}`,
       { ids, ...this.wavesGate() },
       ctx
     );
+    const ready = rows.some((row) => row.source === 'ready');
+    const own = new Map<string, string>();
+    const imported = new Map<string, string>();
     for (const row of rows) {
-      out.set(row.decision_id.toLowerCase(), row.legacy_id);
+      const chainId = chainIdOf(row.chain_id);
+      if (!chainId || !row.site_id) continue;
+      (row.source === 'own' ? own : imported).set(chainId, row.site_id);
+    }
+    const out = new Map<string, string>();
+    for (const id of ids) {
+      const site =
+        own.get(id) ??
+        imported.get(id) ??
+        (ready ? nativeCompetitionId(id) : undefined);
+      if (site) out.set(id, site);
     }
     return out;
   }
@@ -333,6 +380,7 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<Map<string, string>> {
     const given = new IdsByKey(siteIds, lower);
+    if (!given.keys.length) return new Map();
     const rows = await this.read<{
       site_id: string;
       chain_id: string;
@@ -373,8 +421,8 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
   /**
    * A native group's id is its chain id. An imported one is the chain
    * group whose legacy id is the UUID derived from its id, computed here
-   * so it doesn't wait for the stored column; the stored column only
-   * rules out a UUID more than one group derives.
+   * so it doesn't wait for the stored column; the stored column, and the
+   * ids given, rule out a UUID more than one group derives.
    */
   private async groupChainIds(
     siteIds: string[],
@@ -404,7 +452,10 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
         rows.map((row) => [row.legacy_id.toLowerCase(), row.group_id])
       )
     )) {
-      for (const id of byUuid.given(uuid)) out.set(id, chainId);
+      const sites = byUuid.given(uuid);
+      // Group ids compare case-insensitively: two spellings are one group.
+      if (new Set(sites.map((id) => id.toLowerCase())).size > 1) continue;
+      for (const id of sites) out.set(id, chainId);
     }
     return out;
   }
@@ -456,6 +507,7 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<Map<string, string>> {
     const given = new IdsByKey(siteIds, lower);
+    if (!given.keys.length) return new Map();
     const rows = await this.read<{ profile_id: string; principal_id: string }>(
       `select profile_id, principal_id from ${IDENTITY_CHAIN_PRINCIPALS_TABLE}
         where profile_id in (:ids) and ${identityMirrorReadySql()}`,
@@ -524,21 +576,31 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
     out: Map<string, string>,
     ctx: RequestContext
   ): Promise<void> {
-    const survivors = new Map<string, string>();
-    for (const principal of principals) {
-      let fate: IdentityFate;
-      try {
-        fate = await this.fateOf(principal);
-      } catch (error) {
-        // The mapping stands: as good an answer as before the chain moved.
-        this.logger.warn(
-          `[PRINCIPAL ${principal} HAS NO IDENTITY ROW AND THE CHAIN COULD NOT SAY WHY] ${String(error)}`
-        );
-        continue;
-      }
-      if (fate.kind === 'closed') out.delete(principal);
-      else if (fate.kind === 'merged') survivors.set(principal, fate.into);
+    if (principals.length > MAX_UNWRITTEN_ASKED) {
+      this.logger.warn(
+        `[${principals.length} PRINCIPALS HAVE NO IDENTITY ROW] [ASKING THE CHAIN ABOUT ${MAX_UNWRITTEN_ASKED}]`
+      );
     }
+    const identities = new IdentityLookups(this.deps.gateway());
+    const survivors = new Map<string, string>();
+    await forEachConcurrent(
+      principals.slice(0, MAX_UNWRITTEN_ASKED),
+      async (principal) => {
+        let fate: IdentityFate;
+        try {
+          fate = await fateOf(principal, identities);
+        } catch (error) {
+          // The mapping stands: as good an answer as before the chain moved.
+          this.logger.warn(
+            `[PRINCIPAL ${principal} HAS NO IDENTITY ROW AND THE CHAIN COULD NOT SAY WHY] ${String(error)}`
+          );
+          return;
+        }
+        if (fate.kind === 'closed') out.delete(principal);
+        else if (fate.kind === 'merged') survivors.set(principal, fate.into);
+      },
+      { concurrency: UNWRITTEN_ASK_CONCURRENCY }
+    );
     if (!survivors.size) return;
     const rows = await this.principalRows(
       Array.from(new Set(survivors.values())),
@@ -553,27 +615,6 @@ export class ChainIdResolver extends LazyDbAccessCompatibleService {
       if (profileId) out.set(principal, profileId);
       else out.delete(principal);
     }
-  }
-
-  /** What the chain says of a principal: live, closed, or merged into one. */
-  private async fateOf(principal: string): Promise<IdentityFate> {
-    const gateway = this.deps.gateway();
-    let current = principal;
-    for (let hop = 0; hop <= MAX_MERGE_HOPS; hop++) {
-      const identity: ChainIdentity | null =
-        await gateway.getIdentityByPrincipal(current);
-      if (!identity) return { kind: 'closed' };
-      const into = chainIdOf(identity.mergedInto);
-      if (into) {
-        current = into;
-        continue;
-      }
-      if (!isActive(identity)) return { kind: 'closed' };
-      return current === principal
-        ? { kind: 'live' }
-        : { kind: 'merged', into: current };
-    }
-    return { kind: 'closed' };
   }
 
   // --------------------------------------------------------------- helpers
@@ -622,6 +663,52 @@ type IdentityFate =
   | { readonly kind: 'live' }
   | { readonly kind: 'closed' }
   | { readonly kind: 'merged'; readonly into: string };
+
+/**
+ * One call's gateway reads: each principal is asked once, and at most
+ * MAX_GATEWAY_READS principals in all.
+ */
+class IdentityLookups {
+  private readonly asked = new Map<string, Promise<ChainIdentity | null>>();
+
+  constructor(private readonly gateway: Gateway) {}
+
+  get(principal: string): Promise<ChainIdentity | null> {
+    let identity = this.asked.get(principal);
+    if (!identity) {
+      if (this.asked.size >= MAX_GATEWAY_READS) {
+        return Promise.reject(
+          new Error(`${MAX_GATEWAY_READS} gateway reads this call`)
+        );
+      }
+      identity = this.gateway.getIdentityByPrincipal(principal);
+      this.asked.set(principal, identity);
+    }
+    return identity;
+  }
+}
+
+/** What the chain says of a principal: live, closed, or merged into one. */
+async function fateOf(
+  principal: string,
+  identities: IdentityLookups
+): Promise<IdentityFate> {
+  let current = principal;
+  for (let hop = 0; hop <= MAX_MERGE_HOPS; hop++) {
+    const identity = await identities.get(current);
+    if (!identity) return { kind: 'closed' };
+    const into = chainIdOf(identity.mergedInto);
+    if (into) {
+      current = into;
+      continue;
+    }
+    if (!isActive(identity)) return { kind: 'closed' };
+    return current === principal
+      ? { kind: 'live' }
+      : { kind: 'merged', into: current };
+  }
+  return { kind: 'closed' };
+}
 
 function isActive(identity: ChainIdentity): boolean {
   return (

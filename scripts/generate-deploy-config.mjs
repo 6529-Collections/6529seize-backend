@@ -133,6 +133,7 @@ ${indent(yamlList(serviceNames))}
           - competition-score-resets
           - pinned-wave-order-schema
           - pinned-wave-order-backfill
+          - group-chain-legacy-uuid-backfill
       release_pull_request:
         type: string
         description: 'Merged PR represented by this production release'
@@ -224,7 +225,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -742,6 +743,13 @@ jobs:
           if [ "$DB_SCHEMA_SCOPE" = pinned-wave-order-backfill ] && ! jq -e '.completed == true' response.json > /dev/null; then
             echo "Pinned wave backfill paused. Rerun this scope before deploying the frontend."
             exit 1
+          fi
+          if [ "$DB_SCHEMA_SCOPE" = group-chain-legacy-uuid-backfill ]; then
+            printf 'Group chain legacy UUIDs: %s\\n' "$(jq -c '{completed, filled, remaining, shared_uuid_groups}' response.json)"
+            if ! jq -e '.completed == true and .remaining == 0' response.json > /dev/null; then
+              echo "Groups without chain_legacy_uuid remain. Rerun this scope."
+              exit 1
+            fi
           fi
       - name: Verify resources-only CloudFormation stack
         if: (${cloudFormationStackCondition})
