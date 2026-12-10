@@ -307,41 +307,48 @@ describe('device signatures required from switch-on', () => {
     expect(waveScope.staysOnSite).not.toHaveBeenCalled();
   });
 
-  it('never asks the scope about a signed write, as the relays, the bots and the records poster send', async () => {
+  it('refuses a malformed envelope with its own error, and never asks the scope', async () => {
     process.env[FLAG] = 'true';
     // The wave moves: unsigned, each of these would be refused.
     const { service: s, waveScope } = service(
       { w: { is_direct_message: false } },
       chatDrops
     );
-    // A RelayEnvelope (relay-drop-applier.ts). The relay writes, the bot
-    // signer and the records poster always pass one; this fake database
-    // can't verify it, so each write stops in its checks.
+    // grant_id is not 0x and 64 hex digits, so the envelope fails its own
+    // check before any grant is read or signature verified. A valid
+    // envelope in a wave that moves: device-signed-writes-service.test.ts.
     const envelope = {
       grant_id: 'grant',
       seq: 1,
       claimed_time: clock.now,
       signature: `0x${'00'.repeat(64)}`
     };
-    await s
-      .createDrop(
+    const malformed = {
+      name: 'InvalidDeviceSignatureException',
+      code: 'INVALID_DEVICE_SIGNATURE',
+      message: expect.stringMatching(
+        /^Invalid device signature: malformed envelope \("grant_id" /
+      )
+    };
+    await expect(
+      s.createDrop(
         { envelope, waveId: 'w', replyToDropId: null, body: {} },
         write,
         ctx()
       )
-      .catch(() => undefined);
+    ).rejects.toMatchObject(malformed);
     for (const kind of [
       DeviceEventKind.EDIT,
       DeviceEventKind.TOMBSTONE,
       DeviceEventKind.REACT
     ] as const) {
-      await s
-        .mutateDrop(
+      await expect(
+        s.mutateDrop(
           { envelope, kind, dropId: 'd', waveId: 'w', body: {} },
           write,
           ctx()
         )
-        .catch(() => undefined);
+      ).rejects.toMatchObject(malformed);
     }
     expect(waveScope.staysOnSite).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
