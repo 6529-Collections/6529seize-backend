@@ -1624,6 +1624,20 @@ linked through `community_groups.chain_legacy_uuid`, the UUID the import
 derives from the group id (`legacyUuidOfGroupId`), written on insert and
 filled by `dbMigrationsLoop`; a UUID two groups share is unknown.
 
+The API takes these chain ids wherever it takes a 6529.io id.
+`chainIdInputs()` (`src/api-serverless/src/chain-ids/chain-id-inputs.middleware.ts`),
+mounted on `apiRouter` before the freeze middlewares, rewrites a chain id in
+a path segment, query value or body field that its rules
+(`chain-id-inputs.rules.ts`) name to the object's 6529.io id: a drop by its
+entry, a v3 `entry_id` within the decision of the path. It makes one resolver
+call per kind per request, and none when the request holds no chain id. A
+chain id the resolver does not know stays as sent. Spec validation, the freeze
+checks and signature checks see the 6529.io ids, so clients sign 6529.io ids.
+`chain-id-inputs-coverage.test.ts` fails when an id slot in `openapi.yaml` is
+neither covered by a rule nor excluded with a reason. The identity key lookups
+(`getIdentityAndConsolidationsByIdentityKey`, `getProfileIdByIdentityKeyFast`)
+also take an identity's chain id.
+
 ### Ordinary Ethereum RPC boundary
 
 The shared provider in `src/ethereum-rpc/` reads the server-only
