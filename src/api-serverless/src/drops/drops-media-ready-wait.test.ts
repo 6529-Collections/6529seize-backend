@@ -91,8 +91,8 @@ describe('drop media routes hold a processing image', () => {
   const status = () =>
     fetch(`${url}/uploads/7d3f0c55-7b6f-4a3e-9d55-3c0b6a1a2f10`);
 
-  it('reads the status on the primary and answers with the settled state', async () => {
-    findOnPrimary.mockResolvedValue(upload(DropMediaUploadStatus.PROCESSING));
+  it('looks the upload up on the replica and answers with the settled state', async () => {
+    findOnReplica.mockResolvedValue(upload(DropMediaUploadStatus.PROCESSING));
     untilSettled.mockResolvedValue(
       upload(DropMediaUploadStatus.FAILED, {
         error_reason: 'This image file is damaged'
@@ -109,10 +109,11 @@ describe('drop media routes hold a processing image', () => {
       media_status: ApiDropMediaStatus.Failed,
       media_error: 'This image file is damaged'
     });
-    expect(findOnPrimary).toHaveBeenCalledWith(
+    expect(findOnReplica).toHaveBeenCalledWith(
       '7d3f0c55-7b6f-4a3e-9d55-3c0b6a1a2f10'
     );
-    expect(findOnReplica).not.toHaveBeenCalled();
+    // Only the hold reads the primary.
+    expect(findOnPrimary).not.toHaveBeenCalled();
     expect(untilSettled).toHaveBeenCalledWith(
       expect.objectContaining({ status: DropMediaUploadStatus.PROCESSING }),
       expect.any(Timer)
@@ -120,14 +121,14 @@ describe('drop media routes hold a processing image', () => {
   });
 
   it('answers 404 without holding when the upload does not exist', async () => {
-    findOnPrimary.mockResolvedValue(null);
+    findOnReplica.mockResolvedValue(null);
 
     expect((await status()).status).toBe(404);
     expect(untilSettled).not.toHaveBeenCalled();
   });
 
   it("answers 403 without holding for another profile's upload", async () => {
-    findOnPrimary.mockResolvedValue(
+    findOnReplica.mockResolvedValue(
       upload(DropMediaUploadStatus.PROCESSING, { profile_id: 'profile-2' })
     );
 
