@@ -37,8 +37,20 @@ import { collections } from '../collections';
 import { Time } from '../time';
 import { DbPoolName } from '../db-query.options';
 import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
+import {
+  chainIdOf,
+  legacyUuidOfGroupId
+} from '@/waves-chain-mirror/waves-chain-mirror.ids';
 
 const mysql = require('mysql2');
+
+/**
+ * community_groups.chain_legacy_uuid of a group id: the UUID the 6529
+ * chain's import names it by; null for a group made on the chain.
+ */
+export function chainLegacyUuidOf(groupId: string): string | null {
+  return chainIdOf(groupId) ? null : legacyUuidOfGroupId(groupId);
+}
 
 export interface BeneficiaryGrantGroupCriteria {
   readonly groupId: string;
@@ -252,7 +264,8 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
                                             is_private,
                                             is_direct_message,
                                             is_beneficiary_of_grant_id,
-                                            is_beneficiary_of_grant_match_mode)
+                                            is_beneficiary_of_grant_match_mode,
+                                            chain_legacy_uuid)
           values (:id,
                   :name,
                   :cic_min,
@@ -289,9 +302,10 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
                   :is_private,
                   :is_direct_message,
                   :is_beneficiary_of_grant_id,
-                  :is_beneficiary_of_grant_match_mode)
+                  :is_beneficiary_of_grant_match_mode,
+                  :chain_legacy_uuid)
     `,
-      { ...entity },
+      { ...entity, chain_legacy_uuid: chainLegacyUuidOf(entity.id) },
       { wrappedConnection: connection }
     );
   }

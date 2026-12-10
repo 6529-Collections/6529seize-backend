@@ -1,4 +1,8 @@
-import { COMPETITIONS_TABLE, WAVE_CURATIONS_TABLE } from '@/constants';
+import {
+  COMPETITIONS_TABLE,
+  WAVE_CURATIONS_TABLE,
+  WAVES_CHAIN_MIRROR_WAVES_TABLE
+} from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import { UserGroupEntity } from '@/entities/IUserGroup';
 import { WaveEntity } from '@/entities/IWave';
@@ -30,6 +34,11 @@ import {
   staysOnSite,
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
+import {
+  chainHeld,
+  heldBeforeReadySql,
+  scopeChainTables
+} from '@/waves-scope/waves-scope-held';
 import { WavesScopeService } from '@/waves-scope/waves-scope.service';
 
 const FREEZE = Date.UTC(2026, 10, 25);
@@ -61,6 +70,8 @@ const wave = (id: string, props: Partial<WaveEntity> = {}) =>
   aWave(props, { id, name: id });
 
 const CHAIN_MADE = '0x' + 'cd'.repeat(32);
+/** A direct message with a chain id. */
+const CHAIN_DM = '0x' + 'dc'.repeat(32);
 /** The network the test's chain index has read. */
 const NETWORK = '0x' + 'ee'.repeat(32);
 
@@ -114,8 +125,10 @@ const WAVES = [
     parent_wave_id: 'self-parent',
     admin_group_id: 'hidden'
   }),
-  // A wave made on the chain keeps its chain id.
-  wave(CHAIN_MADE)
+  // A wave made on the chain keeps its chain id, and its created_at is the
+  // chain's, after the freeze.
+  wave(CHAIN_MADE, { created_at: AFTER }),
+  wave(CHAIN_DM, { is_direct_message: true, created_at: AFTER })
 ];
 
 const CURATIONS = [
@@ -166,14 +179,33 @@ const DECISIONS = [
 /** What the chain holds after the switch-on, in these tests. */
 const HELD = new Set(['moving', 'members-only', 'dm', CHAIN_MADE]);
 
-/** The TypeScript form's view of the seeded rows. */
+/** Of HELD, the imported waves: those a chain_waves legacy row names. */
+const HELD_IMPORTED = new Set(
+  Array.from(HELD).filter((id) => !id.startsWith('0x'))
+);
+
+/**
+ * The waves the chain holds while the rule decides, as heldBeforeReadySql
+ * reads them with the chain index's rows written: the imported ones it
+ * names, and every wave made on the chain, by its id alone (chainHeld).
+ */
+const HELD_BEFORE_READY = new Set(
+  WAVES.map((it) => it.id).filter((id) => chainHeld(id, HELD_IMPORTED.has(id)))
+);
+
+/**
+ * The TypeScript form's view of the seeded rows; with `held`, the waves the
+ * chain already holds (chain_held) while the rule decides.
+ */
 function scopeWave(
   entity: WaveEntity,
-  seen: ReadonlySet<string> | null = new Set<string>()
+  seen: ReadonlySet<string> | null = new Set<string>(),
+  held: ReadonlySet<string> = new Set<string>()
 ): ScopeWave {
   const parent = WAVES.find((it) => it.id === entity.parent_wave_id);
   const below = new Set(seen ?? []).add(entity.id);
   return {
+    chain_held: held.has(entity.id),
     id: entity.id,
     is_direct_message: entity.is_direct_message,
     visibility_group_id: entity.visibility_group_id,
@@ -197,7 +229,7 @@ function scopeWave(
     parent:
       !parent || seen === null
         ? null
-        : scopeWave(parent, below.has(parent.id) ? null : below)
+        : scopeWave(parent, below.has(parent.id) ? null : below, held)
   };
 }
 
@@ -412,6 +444,150 @@ describeWithSeed(
       }
     );
 
+    it.each([
+      ['before the switch-on', BEFORE],
+      ['before the index has read the chain', NOT_READY]
+    ] as const)(
+      'the SQL form agrees with the TypeScript form on the waves the chain index names (%s)',
+      async (_name, [chainSql, chainOf]) => {
+        await withChainIndex(false, async () => {
+          const tables = await scopeChainTables(sqlExecutor, {
+            forcePool: DbPoolName.WRITE
+          });
+          const sql = await sqlScopes('records', {
+            ...chainSql,
+            heldBeforeReadySql: heldBeforeReadySql(tables)
+          });
+          for (const entity of WAVES) {
+            const ts = staysOnSite(
+              scopeWave(entity, new Set<string>(), HELD_BEFORE_READY),
+              GROUPS_BY_ID,
+              {
+                recordsWaveId: 'records',
+                freezeAtMs: FREEZE,
+                chain: chainOf(entity.id)
+              }
+            );
+            expect({ id: entity.id, ...sql.get(entity.id) }).toEqual({
+              id: entity.id,
+              stays: ts.stays,
+              reasons: ts.reasons
+            });
+          }
+          // A members-only wave the index names keeps no reason, and the
+          // untouched subwaves under it move with it; a direct message
+          // stays.
+          expect(sql.get('members-only')).toEqual({
+            stays: false,
+            reasons: []
+          });
+          expect(sql.get('subwave')?.stays).toBe(false);
+          expect(sql.get('sub-subwave')?.stays).toBe(false);
+          expect(sql.get('dm')?.reasons).toEqual([StayReason.DIRECT_MESSAGE]);
+          // A wave made on the chain, made after the freeze, moves too; a
+          // direct message made there stays.
+          expect(sql.get(CHAIN_MADE)).toEqual({ stays: false, reasons: [] });
+          expect(sql.get(CHAIN_DM)?.reasons).toEqual([
+            StayReason.DIRECT_MESSAGE
+          ]);
+        });
+      }
+    );
+
+    it.each([
+      'the index',
+      'the mirror',
+      'a decision made on the chain'
+    ] as const)(
+      'while the rule decides, a wave the chain holds reads as moving, read from %s',
+      async (way) => {
+        process.env[RECORDS_WAVE_ID_ENV] = 'records';
+        delete process.env[CHAIN_NETWORK_ID_ENV];
+        const opts = { forcePool: DbPoolName.WRITE };
+        expect(await scopeChainTables(sqlExecutor, opts)).toEqual({
+          indexState: true,
+          chainWaves: true,
+          mirrorWaves: true
+        });
+        // Before the switch-on, and after it while the index isn't ready
+        // (here: no expected network).
+        const services = [
+          new WavesScopeService(dbSupplier, () => false, NO_CACHE),
+          new WavesScopeService(dbSupplier, () => true, NO_CACHE)
+        ];
+        const policied =
+          way === 'a decision made on the chain'
+            ? ['decision-submit-hidden']
+            : ['members-only', 'chat-off', 'late-group-user'];
+        const kept = ['dm', 'records'];
+        for (const service of services)
+          for (const id of policied)
+            expect(await service.waveStays(id, {})).toBe(true);
+        const chainId = (id: string) => '0x' + Buffer.from(id).toString('hex');
+        if (way === 'a decision made on the chain') {
+          await sqlExecutor.execute(
+            `update ${COMPETITIONS_TABLE} set chain_id = :chainId where id = 'd-submit'`,
+            { chainId: chainId('d-submit') },
+            opts
+          );
+        } else {
+          for (const id of [...policied, ...kept]) {
+            await sqlExecutor.execute(
+              way === 'the index'
+                ? `insert into ${CHAIN_WAVES_TABLE_NAME} (wave_id, legacy_id, status, members_only, origin, height, generation, data) values (:chainId, :id, 'open', false, :origin, 1, 1, '{}')`
+                : `insert into ${WAVES_CHAIN_MIRROR_WAVES_TABLE} (chain_wave_id, wave_id, updated_at) values (:chainId, :id, 1)`,
+              { chainId: chainId(id), id, origin: IMPORTED_ORIGIN },
+              opts
+            );
+          }
+        }
+        for (const service of services) {
+          for (const id of policied) {
+            expect(await service.waveStays(id, {})).toBe(false);
+            // Frozen, not moved: the freeze's refusal, not the chain's.
+            expect(
+              (await service.waveScopes([id], {})).get(id)?.movedOnChain
+            ).toBe(false);
+          }
+          for (const id of kept)
+            expect(await service.waveStays(id, {})).toBe(true);
+        }
+        if (way === 'a decision made on the chain') {
+          // The decision's groups are held with its wave.
+          expect(await services[0].usedByMovingWave(['hidden'], {})).toBe(true);
+        } else {
+          // An untouched subwave moves with its held parent.
+          expect(await services[0].waveStays('subwave', {})).toBe(false);
+          expect(await services[0].waveStays('sub-subwave', {})).toBe(false);
+          // A group only held waves use is held by the freeze.
+          expect(await services[0].usedByMovingWave(['members'], {})).toBe(
+            true
+          );
+        }
+      }
+    );
+
+    it('counts a wave made on the chain as held by its id alone, whichever tables exist', async () => {
+      const opts = { forcePool: DbPoolName.WRITE };
+      const tables = await scopeChainTables(sqlExecutor, opts);
+      for (const held of [
+        heldBeforeReadySql(tables),
+        heldBeforeReadySql({ chainWaves: false, mirrorWaves: false })
+      ]) {
+        const rows = await sqlExecutor.execute<{ id: string; held: number }>(
+          `select w.id, ${held('w.id')} as held from waves w where w.id in (:ids) order by w.id`,
+          { ids: [CHAIN_MADE, CHAIN_DM, 'moving'] },
+          opts
+        );
+        // No row names any of them: only the chain ids are held.
+        expect(rows.map((row) => [row.id, Number(row.held)])).toEqual([
+          [CHAIN_MADE, 1],
+          [CHAIN_DM, 1],
+          ['moving', 0]
+        ]);
+      }
+    });
+
     it('keeps the waves the rule keeps, for the reasons it gives', async () => {
       const sql = await sqlScopes('records', { switchedOn: false });
       const reasons = Object.fromEntries(
@@ -445,7 +621,10 @@ describeWithSeed(
         'under-orphan': parent,
         'sub-of-moving': [],
         'self-parent': hidden,
-        [CHAIN_MADE]: []
+        // The rule alone keeps a wave made on the chain: made after the
+        // freeze. Its callers count it as held (heldBeforeReadySql).
+        [CHAIN_MADE]: [StayReason.CREATED_AFTER_FREEZE],
+        [CHAIN_DM]: [StayReason.DIRECT_MESSAGE, StayReason.CREATED_AFTER_FREEZE]
       });
     });
 
@@ -518,10 +697,12 @@ describeWithSeed(
       });
       // Until the index has read the chain, the rule decides: an imported
       // wave stays frozen (neither moved nor open), a staying one stays
-      // open, and only a chain-made wave has moved.
-      const frozenUntilReady = async () => {
+      // open, and only a chain-made wave has moved. A staying wave the
+      // index already names (members-only here) keeps no reason, so it is
+      // frozen too.
+      const frozenUntilReady = (named: boolean) => async () => {
         const scopes = await service.waveScopes(
-          ['moving', 'members-only', CHAIN_MADE],
+          ['moving', 'members-only', 'admin-hidden', CHAIN_MADE],
           {}
         );
         expect(scopes.get('moving')).toEqual({
@@ -530,19 +711,25 @@ describeWithSeed(
           recordsWaveConfigured: true,
           movedOnChain: false
         });
-        expect(scopes.get('members-only')?.reasons).toEqual([
-          StayReason.MEMBERS_ONLY
+        expect(scopes.get('members-only')).toEqual({
+          stays: !named,
+          reasons: named ? [] : [StayReason.MEMBERS_ONLY],
+          recordsWaveConfigured: true,
+          movedOnChain: false
+        });
+        expect(scopes.get('admin-hidden')?.reasons).toEqual([
+          StayReason.HIDDEN_OR_PRIVATE_GROUP
         ]);
         expect(scopes.get(CHAIN_MADE)?.movedOnChain).toBe(true);
         expect(await service.usedByMovingWave(['shared'], {})).toBe(true);
       };
-      await withChainIndex(false, frozenUntilReady);
+      await withChainIndex(false, frozenUntilReady(true));
       // Ready, but on another chain than the one expected: not ready.
       process.env[CHAIN_NETWORK_ID_ENV] = '0x' + 'ff'.repeat(32);
-      await withChainIndex(true, frozenUntilReady);
+      await withChainIndex(true, frozenUntilReady(true));
       // With no expected network, no chain's read counts.
       delete process.env[CHAIN_NETWORK_ID_ENV];
-      await withChainIndex(true, frozenUntilReady);
+      await withChainIndex(true, frozenUntilReady(true));
       process.env[CHAIN_NETWORK_ID_ENV] = NETWORK;
       await withChainIndex(true, async () => {
         expect(await service.waveStays('moving', {})).toBe(false);
@@ -550,7 +737,7 @@ describeWithSeed(
       });
       // Switched on before the chain's tables are there (a switch-on time
       // set too early): everything frozen stays frozen.
-      await frozenUntilReady();
+      await frozenUntilReady(false)();
     });
 
     it('holds a group only a moving subwave uses, and frees one only a staying subwave uses', async () => {

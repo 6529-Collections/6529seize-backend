@@ -16,9 +16,7 @@ import {
   SqlTransactionOptions
 } from '@/sql-executor';
 import {
-  CHAIN_INDEX_STATE_TABLE_NAME,
   CHAIN_NETWORK_ID_ENV,
-  CHAIN_WAVES_TABLE_NAME,
   chainIndexReady,
   expectedChainNetwork,
   waveOnChainSql
@@ -38,6 +36,11 @@ import {
   WaveScope,
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
+import {
+  heldBeforeReadySql,
+  ScopeChainTables,
+  scopeChainTables
+} from '@/waves-scope/waves-scope-held';
 
 const logger = Logger.get('WAVES_SCOPE');
 
@@ -196,6 +199,13 @@ export interface DecisionRef {
  * statement. A process reuses a "not ready" reading for up to
  * CHAIN_NOT_READY_CACHE_MS and a "ready" one for CHAIN_READY_CACHE_MS, so a
  * reset index reads as not ready again within the shorter time.
+ *
+ * While the rule decides (before the switch-on, and after it until the
+ * index is ready), a wave the chain already holds, as 6529.io's own tables
+ * show it (heldBeforeReadySql, src/waves-scope/waves-scope-held.ts), keeps
+ * only direct_message and records_wave, so it reads as moving and the
+ * freeze holds it. Which of the chain tables exist is read from the data
+ * dictionary, kept for the process once all are there.
  */
 export class WavesScopeService extends LazyDbAccessCompatibleService {
   private readonly mapperCache = new Map<
@@ -206,6 +216,10 @@ export class WavesScopeService extends LazyDbAccessCompatibleService {
   private readiness: {
     readonly network: string;
     readonly ready: boolean;
+    readonly until: number;
+  } | null = null;
+  private tablesReading: {
+    readonly tables: ScopeChainTables;
     readonly until: number;
   } | null = null;
   private reportedMissingTables = false;
@@ -246,18 +260,58 @@ export class WavesScopeService extends LazyDbAccessCompatibleService {
     return replica ? {} : { forcePool: DbPoolName.WRITE };
   }
 
-  /** The chain's state, for the SQL form. */
+  /**
+   * The chain's state, for the SQL form. While the rule decides, it carries
+   * heldBeforeReadySql (src/waves-scope/waves-scope-held.ts): a wave the
+   * chain already holds, as 6529.io's own tables show it, reads as moving.
+   */
   private async chainStateSql(options: DbQueryOptions): Promise<ChainStateSql> {
     this.reportSettings(process.env);
-    if (!this.switchedOn()) return { switchedOn: false };
+    if (!this.switchedOn()) {
+      return {
+        switchedOn: false,
+        heldBeforeReadySql: await this.heldBeforeReady(options)
+      };
+    }
     // Ready: the index has finished a full read on the expected network
     // (WAVES_SETTLEMENT_NETWORK_ID). It starts one only after the chain's
     // waves import completed, so before that the rule still decides. With
     // no expected network, no chain's read counts.
     const network = expectedChainNetwork();
-    if (network === null) return { switchedOn: true, heldSql: null };
-    const ready = await this.chainIndexReady(network, options);
-    return { switchedOn: true, heldSql: ready ? waveOnChainSql : null };
+    if (network !== null && (await this.chainIndexReady(network, options)))
+      return { switchedOn: true, heldSql: waveOnChainSql };
+    return {
+      switchedOn: true,
+      heldSql: null,
+      heldBeforeReadySql: await this.heldBeforeReady(options)
+    };
+  }
+
+  /** heldBeforeReadySql over the chain tables that exist. */
+  private async heldBeforeReady(
+    options: DbQueryOptions
+  ): Promise<(idSql: string) => string> {
+    return heldBeforeReadySql(await this.chainTables(options));
+  }
+
+  /**
+   * Which of the scope's chain tables exist (scopeChainTables). With all of
+   * them there, the reading is kept for the process, since tables don't go
+   * away; with any missing, for CHAIN_NOT_READY_CACHE_MS.
+   */
+  private async chainTables(
+    options: DbQueryOptions
+  ): Promise<ScopeChainTables> {
+    const now = Date.now();
+    const cached = this.tablesReading;
+    if (cached && cached.until > now) return cached.tables;
+    const tables = await scopeChainTables(this.db, options);
+    const all = tables.indexState && tables.chainWaves && tables.mirrorWaves;
+    this.tablesReading = {
+      tables,
+      until: all ? Number.POSITIVE_INFINITY : now + this.notReadyCacheMs
+    };
+    return tables;
   }
 
   /**
@@ -286,18 +340,14 @@ export class WavesScopeService extends LazyDbAccessCompatibleService {
 
   /**
    * Whether the chain index's two tables exist, asked of the data
-   * dictionary, so a missing table is no failed statement (which the
-   * executor would log on every scope read).
+   * dictionary (chainTables), so a missing table is no failed statement
+   * (which the executor would log on every scope read).
    */
   private async chainIndexTablesExist(
     options: DbQueryOptions
   ): Promise<boolean> {
-    const row = await this.db.oneOrNull<{ tables: number | string }>(
-      `select count(*) as tables from information_schema.tables where table_schema = database() and table_name in (:names)`,
-      { names: [CHAIN_INDEX_STATE_TABLE_NAME, CHAIN_WAVES_TABLE_NAME] },
-      options
-    );
-    const exist = Number(row?.tables ?? 0) === 2;
+    const tables = await this.chainTables(options);
+    const exist = tables.indexState && tables.chainWaves;
     if (!exist && !this.reportedMissingTables) {
       this.reportedMissingTables = true;
       this.log.error(CHAIN_TABLES_MISSING_MESSAGE);

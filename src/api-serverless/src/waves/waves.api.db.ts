@@ -6,7 +6,6 @@ import {
 import { PushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import {
   ACTIVITY_EVENTS_TABLE,
-  CHAIN_WAVES_TABLE,
   DROP_BOOSTS_TABLE,
   DROP_MEDIA_TABLE,
   DROP_MENTIONED_WAVES_TABLE,
@@ -127,6 +126,8 @@ import {
   viewerGroupsWorthSharing
 } from '@/waves/viewer-groups-cte';
 import { viewerGroupSets } from '@/waves/viewer-group-sets';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 
 const logger = Logger.get('WAVES_API_DB');
 
@@ -1895,26 +1896,18 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * The chain ids of imported waves, by 6529.io wave id, from the chain
-   * index's rows; a wave the index has no row of is left out.
+   * The chain ids of imported waves, by 6529.io wave id (the chain id
+   * resolver's); a wave the chain index has no import row of is left out,
+   * and so is a wave made on the chain.
    */
   async findChainIdsOfImportedWaves(
     waveIds: string[],
     ctx: RequestContext
   ): Promise<Record<string, string>> {
-    const ids = waveIds.filter((id) => !/^0x[0-9a-fA-F]{64}$/.test(id));
+    const ids = waveIds.filter((id) => !chainIdOf(id));
     if (!ids.length) return {};
-    const rows = await this.db.execute<{
-      legacy_id: string;
-      wave_id: string;
-    }>(
-      `select legacy_id, wave_id from ${CHAIN_WAVES_TABLE}
-        where legacy_id in (:ids)`,
-      { ids },
-      ctx.connection ? { wrappedConnection: ctx.connection } : undefined
-    );
     return Object.fromEntries(
-      rows.map((row) => [row.legacy_id, row.wave_id.toLowerCase()])
+      await chainIdResolver.toChainIds('wave', ids, ctx)
     );
   }
 

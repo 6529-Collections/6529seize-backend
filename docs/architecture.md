@@ -1612,6 +1612,24 @@ the console refuses the two `stats` commands, run the query without the
 second `stats` over the day, export it, and take the median, p95 and max of
 `sends` from the export.
 
+#### Chain ids of 6529.io objects
+
+`chainIdResolver` (`src/chain-ids/chain-id.resolver.ts`) maps a wave,
+group, entry (drop), competition or identity between its chain id (`0x` and
+64 hex digits) and its 6529.io id, one indexed query per call, by the
+mirror's id rules (`src/waves-chain-mirror/waves-chain-mirror.ids.ts`). It
+reads the chain index's tables (`chain_waves`, `chain_groups`,
+`chain_decisions`, `chain_entries`) only after the index's first full read
+on `WAVES_SETTLEMENT_NETWORK_ID`, counting a legacy id only on a row the
+import made, and `identity_chain_principals` only once the identity mirror
+has listed its placeholders on that network. Before that an imported object
+is unknown, never guessed. A principal merged on the chain resolves to the
+identity it was merged into (asked of the gateway, a bounded number per
+call, only when its profile has no identity row); a closed one is unknown. A group is
+linked through `community_groups.chain_legacy_uuid`, the UUID the import
+derives from the group id (`legacyUuidOfGroupId`), written on insert and
+filled by `dbMigrationsLoop`; a UUID two groups share is unknown.
+
 ### Ordinary Ethereum RPC boundary
 
 The shared provider in `src/ethereum-rpc/` reads the server-only
