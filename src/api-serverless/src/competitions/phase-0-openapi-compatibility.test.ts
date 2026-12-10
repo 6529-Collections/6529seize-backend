@@ -206,6 +206,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /identity-subscriptions/incoming/{target_type}/{target_id}.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiIncomingIdentitySubscriptionsPage' }
   ],
+  // Meme Card rows from /memes_extended_data have never carried
+  // has_distribution and have always served metadata as JSON text.
+  [
+    'schema ApiMemesExtendedData.allOf',
+    [{ $ref: '#/components/schemas/ApiMemesExtendedDataNft' }]
+  ],
   // int62 and int65 were typos for int64; the values were always 64-bit.
   ['schema ApiIdentity.properties.cic.format', 'int64'],
   ['schema ApiIdentity.properties.rep.format', 'int64'],
@@ -443,6 +449,23 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
       expect(currentSchemas).toHaveProperty(name);
       assertSchemaCompatible(schema, currentSchemas[name], `schema ${name}`);
     }
+  });
+
+  it('keeps ApiMemesExtendedDataNft in step with ApiNft', () => {
+    const { ApiNft: nft, ApiMemesExtendedDataNft: memeNft } =
+      current.components.schemas;
+    const {
+      has_distribution: _hasDistribution,
+      metadata: _metadata,
+      ...sharedProperties
+    } = nft.properties;
+    const { metadata, ...memeSharedProperties } = memeNft.properties;
+    expect(memeNft.type).toEqual(nft.type);
+    expect(memeNft.required).toEqual(
+      nft.required.filter((field: string) => field !== 'has_distribution')
+    );
+    expect(memeSharedProperties).toEqual(sharedProperties);
+    expect(metadata.type).toEqual('string');
   });
 
   it('declares an integer display level on mention search results', () => {
