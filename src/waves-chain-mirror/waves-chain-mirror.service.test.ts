@@ -225,7 +225,15 @@ describe('WavesChainMirror: when it runs', () => {
     const read = jest.spyOn(store, 'chainDecision');
     expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
       mode: 'skipped',
-      skipped: 'index_mid_block'
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: null, feedPart: 1 }
+    });
+    // As the index leaves it: the block's events logged before its parts.
+    index.state = { ...index.state, eventsNext: 102 };
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 1 }
     });
     expect(read).not.toHaveBeenCalled();
     expect(store.transactions).toBe(0);
@@ -251,7 +259,8 @@ describe('WavesChainMirror: when it runs', () => {
     const read = jest.spyOn(store, 'chainDecision');
     expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
       mode: 'skipped',
-      skipped: 'index_mid_block'
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 0 }
     });
     expect(read).not.toHaveBeenCalled();
     expect(index.reads).toEqual([]);
@@ -1623,6 +1632,42 @@ describe('WavesChainMirror: entries made on the chain', () => {
     );
     expect(nativeWrites(edit.store)).toEqual([
       expect.objectContaining({ edit: true, dropId: EV })
+    ]);
+  });
+
+  it('starts the pass for a full read after a feed gap once a pass still running at its end is over', async () => {
+    const { store, index, gate, make } = nativeWorld();
+    const nativeWrites = () =>
+      store.applied.flatMap((a) => a.writes.nativeEntries);
+    // D1 is not live: only a full pass plans it.
+    expect(store.live).toEqual([]);
+    index.state = {
+      ...index.state,
+      generation: 2,
+      trustFrom: 2,
+      fullPhase: 'decisions'
+    };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(nativeWrites()).toEqual([]);
+    // A pass that began in the hold (hourly, say) has gone past D1 and still
+    // runs when the read ends: it starts nothing, and the generation waits.
+    store.state = { ...store.state, fullRunning: true, fullAfter: D1 };
+    index.state = { ...index.state, fullPhase: null };
+    const release = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(release.full.started).toBeNull();
+    expect(release.full.completed).toBe(true);
+    expect(store.state.indexGeneration).toBe(0);
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(nativeWrites()).toEqual([]);
+    // That pass over, the run after starts the read's own, which writes it.
+    const after = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(after.full.started).toBe('index_full_read');
+    expect(store.state.indexGeneration).toBe(2);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites()).toEqual([
+      expect.objectContaining({ edit: false, dropId: EN })
     ]);
   });
 

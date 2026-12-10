@@ -252,5 +252,7 @@ describe('WavesChainMirror: a vote in the block of an edit', () => {
       resultDecisionId(C, RESULT)
     ]);
     expect(results.flatMap((r) => r.winnerVotes)).toEqual([]);
+    // The run says so.
+    expect(report.waiting.edit_block_voter_not_stored).toBe(1);
   });
 });

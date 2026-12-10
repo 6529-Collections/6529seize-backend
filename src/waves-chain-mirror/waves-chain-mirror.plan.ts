@@ -165,7 +165,8 @@ export function planDecision(input: PlanInput): DecisionPlan {
       editedHeights
     }),
     target.scoreHistory,
-    chainEntryOf
+    chainEntryOf,
+    counter
   );
   const weighted = new WeightedRatings(
     target.scoreHistory,
@@ -217,12 +218,14 @@ export function planDecision(input: PlanInput): DecisionPlan {
  * back since, say): its vote of the block would stand with nothing after
  * it. It counts as any voter unmapped when voting, by its vote on the
  * chain (planResults). A stored point the read leaves out has a later one
- * of the voter's read, which holds from the read's start.
+ * of the voter's read, which holds from the read's start. Each write left
+ * with the total alone counts as edit_block_voter_not_stored.
  */
 function withStoredVoters(
   writes: readonly HistoryWrite[],
   stored: readonly TargetScorePoint[],
-  chainEntryOf: Map<HistoryWrite, string>
+  chainEntryOf: Map<HistoryWrite, string>,
+  counter: PlanCounter
 ): HistoryWrite[] {
   const key = (entryRowId: string, voter: string, at: number) =>
     `${entryRowId}|${voter}|${at}`;
@@ -240,6 +243,7 @@ function withStoredVoters(
     ) {
       return write;
     }
+    counter.wait('edit_block_voter_not_stored');
     const totalOnly = { ...write, voterProfileId: null };
     const chainEntry = chainEntryOf.get(write);
     if (chainEntry !== undefined) chainEntryOf.set(totalOnly, chainEntry);

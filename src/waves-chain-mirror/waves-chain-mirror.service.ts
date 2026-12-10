@@ -201,6 +201,15 @@ export type MirrorSkip =
 export interface WavesChainMirrorReport {
   mode: 'skipped' | 'report' | 'write';
   skipped?: MirrorSkip;
+  /**
+   * Skipped as index_mid_block: where the index stands, its next block to
+   * apply, the next block its log has not written and the parts done.
+   */
+  indexBehind?: {
+    feedNext: number;
+    eventsNext: number | null;
+    feedPart: number;
+  };
   /** The index's applied height the run read. */
   height: number | null;
   network: string | null;
@@ -433,8 +442,15 @@ export class WavesChainMirror {
     // new entry, say, without the link on the entry it replaced). The index
     // logs a batch's events before it applies the batch, and moves feedNext
     // past it only after: a batch logged and not applied (a run that failed
-    // or was stopped in between) leaves its rows the same way.
+    // or was stopped in between) leaves its rows the same way. A block's
+    // events are logged before its first part, so the log's check covers a
+    // block in parts too; the part counter is a second guard.
     if (index.feedPart > 0 || (index.eventsNext ?? 0) > index.feedNext) {
+      report.indexBehind = {
+        feedNext: index.feedNext,
+        eventsNext: index.eventsNext,
+        feedPart: index.feedPart
+      };
       return skip('index_mid_block');
     }
     const newDropsHeld = newDropsHeldBy(index);
@@ -600,7 +616,7 @@ export class WavesChainMirror {
       startReason ??= 'hourly';
     // The pass for a full read after a feed gap waits for that read's end,
     // so it writes the new drops held meanwhile (the generation is recorded
-    // only then).
+    // only once it starts: see gapPassWaits).
     if (index.generation !== state.indexGeneration && !newDropsHeld)
       startReason ??= 'index_full_read';
     if (startReason && !state.fullRunning) {
@@ -728,10 +744,18 @@ export class WavesChainMirror {
         `[EVENT CURSOR] ${replayNext.size} decision(s) read their VOTE events again when next tried`
       );
     }
+    // A full read after a feed gap keeps its pass due until one starts after
+    // the read: while new drops are held, and then while a pass that began
+    // before the read ended still runs (it went past decisions in the hold).
+    const gapPassWaits =
+      newDropsHeld ||
+      (index.trustFrom === index.generation &&
+        index.generation !== state.indexGeneration &&
+        report.full.started === null);
     state = {
       ...state,
       network: index.network,
-      indexGeneration: newDropsHeld ? state.indexGeneration : index.generation,
+      indexGeneration: gapPassWaits ? state.indexGeneration : index.generation,
       // Not all done: the same events and rows are read again next run.
       eventsCursor: incrementalDone ? cursor : state.eventsCursor,
       indexHeight: incrementalDone ? report.height : state.indexHeight,
