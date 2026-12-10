@@ -19,15 +19,12 @@ import {
 } from './xtdh-grant-search-request.api-model';
 import { RequestContext } from '../../../../request.context';
 import { xTdhGrantsFinder } from '../../../../xtdh/xtdh-grants.finder';
+import { XTDH_GRANTS_STOPPED_MESSAGE } from '../../../../xtdh/xtdh-ending';
 import { ApiXTdhGrantsPage } from '../../generated/models/ApiXTdhGrantsPage';
 import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
 import { ApiXTdhGrantUpdateRequest } from '../../generated/models/ApiXTdhGrantUpdateRequest';
 import { ApiXTdhGrantTokensPage } from '../../generated/models/ApiXTdhGrantTokensPage';
 import { ApiXTdhCreateGrant } from '../../generated/models/ApiXTdhCreateGrant';
-
-/** xTDH ends on 17 December 2026; no grant is made from now on. */
-export const XTDH_GRANTS_STOPPED_MESSAGE =
-  'New xTDH grants have stopped. xTDH ends on 17 December.';
 
 const router = asyncRouter();
 

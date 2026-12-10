@@ -27408,6 +27408,10 @@ paths:
       tags:
         - xTDH
       summary: Create xTDH grant
+      description: >-
+        New xTDH grants have stopped, and xTDH ends on 17 December 2026. Every
+        signed-in request gets 403.
+      deprecated: true
       operationId: grantXTdh
       requestBody:
         required: true
@@ -27424,6 +27428,8 @@ paths:
                 $ref: "#/components/schemas/ApiXTdhGrant"
         "400":
           description: Invalid request
+        "403":
+          description: New xTDH grants have stopped.
   /xtdh/grants/{id}:
     get:
       tags:
@@ -27449,6 +27455,10 @@ paths:
       tags:
         - xTDH
       summary: Update xTDH grant
+      description: >-
+        Stops or revokes a grant. valid_to must be earlier than the grant's
+        current end; no end date, the same end or a later one gets 403, since
+        xTDH ends on 17 December 2026.
       operationId: updateXTdhGrant
       parameters:
         - name: id
@@ -27470,7 +27480,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiXTdhGrant"
         "403":
-          description: Invalid input
+          description: Not the grantor, or the end date is not earlier
         "404":
           description: Not Found
   /xtdh/grants/{id}/tokens:
