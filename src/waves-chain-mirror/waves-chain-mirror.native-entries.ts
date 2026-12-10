@@ -321,7 +321,7 @@ function showsOlderVersion(
  * with no place in its row (one read before the node gave it) takes no
  * part.
  */
-function entriesSharingAPlace(chain: ChainDecisionState): Set<string> {
+export function entriesSharingAPlace(chain: ChainDecisionState): Set<string> {
   const byPlace = new Map<number, string[]>();
   for (const entry of chain.entries) {
     const place = entry.data.listIndex;
@@ -357,6 +357,15 @@ export function planNativeEntries(input: {
   const sharing = entriesSharingAPlace(chain);
   for (const entry of nativeEntriesToWrite(chain, target)) {
     const dropId = versions.rootOf(entry.entryId);
+    // A new drop waits while a full read after a feed gap is under way: the
+    // row of a version it replaced may not be in yet. An edit goes on.
+    // Known gap: votes on the entry while it waits get no history row and
+    // are not read again, so its board takes the chain's score until its
+    // next logged vote (as for any wait on an entry's first drop).
+    if (!rows.has(dropId) && lookups.newDropsHeld) {
+      counter.wait('native_entry_full_read_after_gap');
+      continue;
+    }
     // A new drop waits while its entry shares its place: the index has yet
     // to read the rest of the change (an edit's link, say), and a drop made
     // now would stay. An entry whose drop exists goes on.

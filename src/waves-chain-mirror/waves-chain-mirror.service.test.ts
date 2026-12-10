@@ -225,7 +225,15 @@ describe('WavesChainMirror: when it runs', () => {
     const read = jest.spyOn(store, 'chainDecision');
     expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
       mode: 'skipped',
-      skipped: 'index_mid_block'
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: null, feedPart: 1 }
+    });
+    // As the index leaves it: the block's events logged before its parts.
+    index.state = { ...index.state, eventsNext: 102 };
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 1 }
     });
     expect(read).not.toHaveBeenCalled();
     expect(store.transactions).toBe(0);
@@ -251,7 +259,8 @@ describe('WavesChainMirror: when it runs', () => {
     const read = jest.spyOn(store, 'chainDecision');
     expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
       mode: 'skipped',
-      skipped: 'index_mid_block'
+      skipped: 'index_mid_block',
+      indexBehind: { feedNext: 101, eventsNext: 102, feedPart: 0 }
     });
     expect(read).not.toHaveBeenCalled();
     expect(index.reads).toEqual([]);
@@ -264,6 +273,44 @@ describe('WavesChainMirror: when it runs', () => {
     expect(report.mode).toBe('write');
     expect(read).toHaveBeenCalled();
     expect(store.savedStates.length).toBeGreaterThan(0);
+  });
+
+  it('in a rebuild, waits, writing nothing, while a full read after a feed gap runs', async () => {
+    const { store, index } = world();
+    store.mode = 'rebuild';
+    index.state = {
+      ...index.state,
+      generation: 2,
+      trustFrom: 2,
+      fullPhase: 'decisions'
+    };
+    const read = jest.spyOn(store, 'chainDecision');
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_full_read_after_gap'
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(index.reads).toEqual([]);
+    expect(store.transactions).toBe(0);
+    expect(store.applied).toEqual([]);
+    expect(store.savedStates).toEqual([]);
+    // A timed (daily) full read checks no row again: the rebuild runs.
+    index.state = { ...index.state, trustFrom: 1 };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
+    expect(read).toHaveBeenCalled();
+    // So it does once the full read after the gap ends.
+    index.state = { ...index.state, trustFrom: 2, fullPhase: null };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
+    // A live run under the full read runs, holding only new drops.
+    store.mode = 'live';
+    index.state = { ...index.state, fullPhase: 'decisions' };
+    expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
+      'write'
+    );
   });
 
   it('mirrors groups and waves before decisions, only once the index read in full, in either mode', async () => {
@@ -1464,6 +1511,164 @@ describe('WavesChainMirror: entries made on the chain', () => {
         operation: 'UPDATE'
       })
     );
+  });
+
+  it('reads, checks, gates and holds nothing for a new entry that shares its place, and gates it as an edit once linked', async () => {
+    const { store, gateway, gate, checker, make } = nativeWorld();
+    // EV, which its drop shows, was edited into EN, which took EV's place.
+    // The index has read EN's row and not yet EV's link.
+    const EV = chainId('e8');
+    const state = store.chain.get(D1)!;
+    const en = {
+      ...state.entries[0],
+      data: { ...state.entries[0].data, listIndex: 0 }
+    };
+    const ev = (status: 'active' | 'edited', data: Record<string, unknown>) =>
+      aChainEntry({
+        entryId: EV,
+        decisionId: D1,
+        legacyId: null,
+        origin: 'native',
+        author: AUTHOR,
+        status,
+        data: { createdMs: 5, listIndex: 0, ...data }
+      });
+    store.chain.set(D1, { ...state, entries: [ev('active', {}), en] });
+    store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    const report = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(report.waiting).toMatchObject({ native_entry_place_shared: 1 });
+    expect(gateway.getDocument).not.toHaveBeenCalled();
+    expect(checker.check).not.toHaveBeenCalled();
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(store.held.size).toBe(0);
+    expect(store.applied.flatMap((a) => a.writes.nativeEntries)).toEqual([]);
+    // Once the index reads EV as edited into EN, EN is EV's edit.
+    store.chain.set(D1, {
+      ...state,
+      entries: [ev('edited', { entryEditedTo: EN, editedHeight: 30 }), en]
+    });
+    store.blockTimesAt.set(30, 9_000);
+    store.state = { ...store.state, lastFullAt: 1 };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(gate.check).toHaveBeenCalledTimes(1);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EV, operation: 'UPDATE' })
+    );
+  });
+
+  it('holds a new drop, and not an edit, while a full read after a feed gap runs', async () => {
+    const afterGap = { generation: 2, trustFrom: 2, fullPhase: 'decisions' };
+    const nativeWrites = (store: FakeMirrorStore) =>
+      store.applied.flatMap((a) => a.writes.nativeEntries);
+    const held = nativeWorld();
+    held.index.state = { ...held.index.state, ...afterGap };
+    const report = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(report.waiting).toMatchObject({
+      native_entry_full_read_after_gap: 1
+    });
+    expect(held.gateway.getDocument).not.toHaveBeenCalled();
+    expect(held.checker.check).not.toHaveBeenCalled();
+    expect(held.gate.check).not.toHaveBeenCalled();
+    expect(nativeWrites(held.store)).toEqual([]);
+    // The read's generation is not recorded meanwhile, and no pass starts
+    // for it while it runs.
+    expect(held.store.state.indexGeneration).toBe(0);
+    const during = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(during.full.started).toBeNull();
+    expect(held.store.state.indexGeneration).toBe(0);
+    // A timed (daily) full read checks no row again: nothing waits.
+    const daily = nativeWorld();
+    daily.index.state = { ...daily.index.state, ...afterGap, trustFrom: 1 };
+    await daily.make(WRITE).run({ budgetMs: 10_000 });
+    expect(daily.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites(daily.store)).toHaveLength(1);
+    // Once the full read ends, its pass starts and writes the drop.
+    held.index.state = { ...held.index.state, fullPhase: null };
+    const after = await held.make(WRITE).run({ budgetMs: 10_000 });
+    expect(after.full.started).toBe('index_full_read');
+    expect(held.store.state.indexGeneration).toBe(2);
+    expect(held.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites(held.store)).toHaveLength(1);
+    // An edit goes on meanwhile: EV, which its drop shows, edited into EN.
+    const edit = nativeWorld();
+    edit.index.state = { ...edit.index.state, ...afterGap };
+    const EV = chainId('e8');
+    const state = edit.store.chain.get(D1)!;
+    edit.store.chain.set(D1, {
+      ...state,
+      entries: [
+        aChainEntry({
+          entryId: EV,
+          decisionId: D1,
+          legacyId: null,
+          origin: 'native',
+          author: AUTHOR,
+          status: 'edited',
+          data: { createdMs: 5, entryEditedTo: EN, editedHeight: 30 }
+        }),
+        ...state.entries
+      ]
+    });
+    edit.store.blockTimesAt.set(30, 9_000);
+    edit.store.target.set(
+      C1,
+      aTargetState(aCompetition({ id: C1 }), {
+        entries: [aTargetEntry({ id: uuid(12), dropId: EV, dropUpdatedAt: 5 })]
+      })
+    );
+    await edit.make(WRITE).run({ budgetMs: 10_000 });
+    expect(edit.gate.check).toHaveBeenCalledTimes(1);
+    expect(edit.gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EV, operation: 'UPDATE' })
+    );
+    expect(nativeWrites(edit.store)).toEqual([
+      expect.objectContaining({ edit: true, dropId: EV })
+    ]);
+  });
+
+  it('starts the pass for a full read after a feed gap once a pass still running at its end is over', async () => {
+    const { store, index, gate, make } = nativeWorld();
+    const nativeWrites = () =>
+      store.applied.flatMap((a) => a.writes.nativeEntries);
+    // D1 is not live: only a full pass plans it.
+    expect(store.live).toEqual([]);
+    index.state = {
+      ...index.state,
+      generation: 2,
+      trustFrom: 2,
+      fullPhase: 'decisions'
+    };
+    await make(WRITE).run({ budgetMs: 10_000 });
+    expect(nativeWrites()).toEqual([]);
+    // A pass that began in the hold (hourly, say) has gone past D1 and still
+    // runs when the read ends: it starts nothing, and the generation waits.
+    store.state = { ...store.state, fullRunning: true, fullAfter: D1 };
+    index.state = { ...index.state, fullPhase: null };
+    const release = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(release.full.started).toBeNull();
+    expect(release.full.completed).toBe(true);
+    expect(store.state.indexGeneration).toBe(0);
+    expect(gate.check).not.toHaveBeenCalled();
+    expect(nativeWrites()).toEqual([]);
+    // That pass over, the run after starts the read's own, which writes it.
+    const after = await make(WRITE).run({ budgetMs: 10_000 });
+    expect(after.full.started).toBe('index_full_read');
+    expect(store.state.indexGeneration).toBe(2);
+    expect(gate.check).toHaveBeenCalledWith(
+      expect.objectContaining({ dropId: EN, operation: 'CREATE' })
+    );
+    expect(nativeWrites()).toEqual([
+      expect.objectContaining({ edit: false, dropId: EN })
+    ]);
   });
 
   it('holds one the collaboration write would refuse, and the decision still goes through', async () => {

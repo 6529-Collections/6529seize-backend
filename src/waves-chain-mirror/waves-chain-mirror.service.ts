@@ -44,6 +44,7 @@ import {
   resultDecisionId
 } from './waves-chain-mirror.ids';
 import {
+  entriesSharingAPlace,
   NativeEntryLookup,
   nativeEntryContent,
   participationRulesOf
@@ -194,11 +195,21 @@ export type MirrorSkip =
   | 'not_frozen'
   | 'index_not_ready'
   | 'index_mid_block'
+  | 'index_full_read_after_gap'
   | 'no_principal_map';
 
 export interface WavesChainMirrorReport {
   mode: 'skipped' | 'report' | 'write';
   skipped?: MirrorSkip;
+  /**
+   * Skipped as index_mid_block: where the index stands, its next block to
+   * apply, the next block its log has not written and the parts done.
+   */
+  indexBehind?: {
+    feedNext: number;
+    eventsNext: number | null;
+    feedPart: number;
+  };
   /** The index's applied height the run read. */
   height: number | null;
   network: string | null;
@@ -258,6 +269,8 @@ interface MirrorRun {
    * index's height at the last run, 0 in a full pass, a retry or a report.
    */
   readonly timesFrom: number;
+  /** New drops wait: a full read after a feed gap is under way. */
+  readonly newDropsHeld: boolean;
 }
 
 /** The VOTE events of decisions that failed after the cursor passed them. */
@@ -315,6 +328,7 @@ export type MirrorStore = Pick<
   | 'releaseChainMadeEntries'
   | 'decisionVoteEvents'
   | 'writeImportedDecisionRows'
+  | 'mode'
 >;
 
 export type MirrorIndex = Pick<WavesChainIndexDb, 'loadState' | 'readEvents'>;
@@ -333,6 +347,21 @@ export function chainReadHeight(index: {
 }): number | null {
   if (index.readHeight !== null) return index.readHeight;
   return index.feedNext === null ? null : index.feedNext - 1;
+}
+
+/**
+ * Whether new drops wait: the index is in a full read that checks every
+ * row again (after a feed gap, or taking over such a read that did not
+ * end). Until it ends, an entry made and edited inside the gap can have no
+ * row of the version it replaced, so a drop made now could stay beside its
+ * edit's. Edits, votes and every other write go on.
+ */
+export function newDropsHeldBy(index: {
+  readonly fullPhase: string | null;
+  readonly trustFrom: number;
+  readonly generation: number;
+}): boolean {
+  return index.fullPhase !== null && index.trustFrom === index.generation;
 }
 
 export function isDeadlock(error: unknown): boolean {
@@ -413,17 +442,37 @@ export class WavesChainMirror {
     // new entry, say, without the link on the entry it replaced). The index
     // logs a batch's events before it applies the batch, and moves feedNext
     // past it only after: a batch logged and not applied (a run that failed
-    // or was stopped in between) leaves its rows the same way.
+    // or was stopped in between) leaves its rows the same way. A block's
+    // events are logged before its first part, so the log's check covers a
+    // block in parts too; the part counter is a second guard.
     if (index.feedPart > 0 || (index.eventsNext ?? 0) > index.feedNext) {
+      report.indexBehind = {
+        feedNext: index.feedNext,
+        eventsNext: index.eventsNext,
+        feedPart: index.feedPart
+      };
       return skip('index_mid_block');
+    }
+    const newDropsHeld = newDropsHeldBy(index);
+    // A rebuild writes its rows once, from the index as it stands: holding
+    // new drops it would leave out ones a live run writes when the full read
+    // ends. It waits for that instead.
+    if (newDropsHeld && this.store.mode === 'rebuild') {
+      return skip('index_full_read_after_gap');
     }
     if (!(await this.store.hasPrincipalMap())) return skip('no_principal_map');
     report.height = index.feedNext - 1;
     report.network = index.network;
     if (settings.write) {
-      await this.writeRun(report, index, settings, deadline);
+      await this.writeRun(report, index, settings, deadline, newDropsHeld);
     } else {
-      await this.reportAll(report, settings, deadline, chainReadHeight(index));
+      await this.reportAll(
+        report,
+        settings,
+        deadline,
+        chainReadHeight(index),
+        newDropsHeld
+      );
     }
     report.invalidLegacyIds = this.legacyIds.count;
     return report;
@@ -439,7 +488,8 @@ export class WavesChainMirror {
     report: WavesChainMirrorReport,
     settings: WavesChainMirrorSettings,
     deadline: number,
-    readHeight: number | null
+    readHeight: number | null,
+    newDropsHeld: boolean
   ) {
     await this.mirrorObjects(false, report, deadline, readHeight, settings);
     // A pass that didn't finish goes on where it stopped, in the next run.
@@ -470,7 +520,8 @@ export class WavesChainMirror {
             mainStageWaveId: settings.mainStageWaveId,
             voteEvents: new Map(),
             replay: NO_REPLAY,
-            timesFrom: 0
+            timesFrom: 0,
+            newDropsHeld
           },
           report
         );
@@ -490,7 +541,8 @@ export class WavesChainMirror {
     report: WavesChainMirrorReport,
     index: Awaited<ReturnType<MirrorIndex['loadState']>>,
     settings: WavesChainMirrorSettings,
-    deadline: number
+    deadline: number,
+    newDropsHeld: boolean
   ) {
     const now = this.clock();
     let state: WavesChainMirrorState = await this.store.loadState();
@@ -562,7 +614,10 @@ export class WavesChainMirror {
     if (state.lastFullAt === null) startReason ??= 'first';
     else if (now - state.lastFullAt >= FULL_PASS_EVERY_MS)
       startReason ??= 'hourly';
-    if (index.generation !== state.indexGeneration)
+    // The pass for a full read after a feed gap waits for that read's end,
+    // so it writes the new drops held meanwhile (the generation is recorded
+    // only once it starts: see gapPassWaits).
+    if (index.generation !== state.indexGeneration && !newDropsHeld)
       startReason ??= 'index_full_read';
     if (startReason && !state.fullRunning) {
       state = { ...state, fullRunning: true, fullAfter: null };
@@ -586,7 +641,8 @@ export class WavesChainMirror {
       mainStageWaveId: settings.mainStageWaveId,
       voteEvents,
       replay: { from: replayFrom, upTo: replayUpTo, behind: new Map() },
-      timesFrom: state.indexHeight ?? 0
+      timesFrom: state.indexHeight ?? 0,
+      newDropsHeld
     };
     const done = new Set<string>();
     const changed =
@@ -688,10 +744,18 @@ export class WavesChainMirror {
         `[EVENT CURSOR] ${replayNext.size} decision(s) read their VOTE events again when next tried`
       );
     }
+    // A full read after a feed gap keeps its pass due until one starts after
+    // the read: while new drops are held, and then while a pass that began
+    // before the read ended still runs (it went past decisions in the hold).
+    const gapPassWaits =
+      newDropsHeld ||
+      (index.trustFrom === index.generation &&
+        index.generation !== state.indexGeneration &&
+        report.full.started === null);
     state = {
       ...state,
       network: index.network,
-      indexGeneration: index.generation,
+      indexGeneration: gapPassWaits ? state.indexGeneration : index.generation,
       // Not all done: the same events and rows are read again next run.
       eventsCursor: incrementalDone ? cursor : state.eventsCursor,
       indexHeight: incrementalDone ? report.height : state.indexHeight,
@@ -1108,8 +1172,15 @@ export class WavesChainMirror {
     // A new entry's, and an edit's whose drop shows an older version.
     const isEdit = (e: ChainEntryRow) =>
       context.existing.has(versions.rootOf(e.entryId));
+    // A new entry that shares its place waits in the plan: the index has yet
+    // to read the rest of the change (an edit's link, say). So does every
+    // new entry while new drops are held (newDropsHeldBy). Nothing is read,
+    // checked, gated or held for it meanwhile.
+    const sharing = entriesSharingAPlace(chain);
     const needed = candidates.filter((e) => {
-      if (!isEdit(e)) return true;
+      if (!isEdit(e)) {
+        return !run.newDropsHeld && !sharing.has(e.entryId.toLowerCase());
+      }
       const madeAt = versions.madeAt(e.entryId);
       return (
         typeof madeAt === 'number' &&
@@ -1287,6 +1358,7 @@ export class WavesChainMirror {
       nativeEntry: (entryId) => chainLookups.nativeEntries.get(entryId) ?? null,
       voteEvents: () => chainLookups.voteEvents,
       editBlockVotes: () => chainLookups.editBlockVotes,
+      newDropsHeld: run.newDropsHeld,
       skippedClaimBuilds: () => chainLookups.skippedClaimBuilds
     };
   }

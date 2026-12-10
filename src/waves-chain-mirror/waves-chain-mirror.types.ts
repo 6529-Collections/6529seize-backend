@@ -254,6 +254,11 @@ export interface MirrorLookups {
    */
   editBlockVotes?(): readonly VoteEvent[];
   /**
+   * New drops wait (newDropsHeldBy): a full read after a feed gap is under
+   * way. Absent: none wait.
+   */
+  readonly newDropsHeld?: boolean;
+  /**
    * The votes an entry's RELEASE events took away, by voter: what a winner
    * had at its result when the chain has released them since.
    */

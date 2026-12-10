@@ -526,6 +526,111 @@ describe('submission edits: an index row behind the chain', () => {
     ]);
     expect(p.waiting.native_entry_place_shared).toBeUndefined();
   });
+
+  it('holds a new drop, and not an edit, while new drops are held', () => {
+    const held = { ...lookups(), newDropsHeld: true };
+    const fresh = empty();
+    const p = planDecision({ chain: before, target: fresh, lookups: held });
+    expect(p.writes.nativeEntries).toEqual([]);
+    expect(p.waiting).toMatchObject({ native_entry_full_read_after_gap: 1 });
+    const edit = planDecision({
+      chain: afterEdit(),
+      target: shown(),
+      lookups: held
+    });
+    expect(edit.writes.nativeEntries).toEqual([
+      expect.objectContaining({ edit: true, entryRowId: ROW, dropId: E1 })
+    ]);
+    expect(edit.waiting.native_entry_full_read_after_gap).toBeUndefined();
+  });
+
+  it("makes one drop, under the first version's id, for an entry made and edited inside a feed gap", () => {
+    // While the full read after the gap runs, the index has E2's row and
+    // not yet E1's: E2 looks new, and waits.
+    const fresh = empty();
+    const during = planDecision({
+      chain: aChainDecisionState(decision, { entries: [native(E2)] }),
+      target: fresh,
+      lookups: { ...lookups(), newDropsHeld: true }
+    });
+    expect(during.writes.nativeEntries).toEqual([]);
+    expect(during.waiting).toMatchObject({
+      native_entry_full_read_after_gap: 1
+    });
+    const target = applyWritesInMemory(fresh, during.writes);
+    // Once the read ends, E1 is in, edited into E2: one drop, E1's.
+    const after = planDecision({
+      chain: afterEdit(),
+      target,
+      lookups: lookups()
+    });
+    expect(after.writes.nativeEntries).toEqual([
+      expect.objectContaining({
+        edit: false,
+        entryRowId: ROW,
+        dropId: E1,
+        content: expect.objectContaining({ title: 'Second' })
+      })
+    ]);
+    const written = applyWritesInMemory(target, after.writes);
+    expect(written.entries.map((e) => e.dropId)).toEqual([E1]);
+    // And no second drop after it.
+    const again = planDecision({
+      chain: afterEdit(),
+      target: written,
+      lookups: lookups()
+    });
+    expect(again.writes.nativeEntries.filter((w) => !w.edit)).toEqual([]);
+    expect(
+      applyWritesInMemory(written, again.writes).entries.map((e) => e.dropId)
+    ).toEqual([E1]);
+  });
+
+  it("writes a new entry's drop after a withdrawal moved the last entry into the freed place", () => {
+    // A and B have drops. A is withdrawn, and in the same block the chain
+    // moves B, the last, into A's place; X then takes the next place.
+    const A = chainId('e5');
+    const B = chainId('e6');
+    const X = chainId('e7');
+    const contents = {
+      [A]: contentOf('A'),
+      [B]: contentOf('B'),
+      [X]: contentOf('X')
+    };
+    const start = aChainDecisionState(decision, {
+      entries: [placed(native(A), 0), placed(native(B), 1)]
+    });
+    const base = empty();
+    const target = applyWritesInMemory(
+      base,
+      planDecision({ chain: start, target: base, lookups: lookups(contents) })
+        .writes
+    );
+    const withdrawn = placed(native(A, { status: 'withdrawn' }), 0);
+    const moved = aChainDecisionState(decision, {
+      entries: [withdrawn, placed(native(B), 0), placed(native(X), 1)]
+    });
+    const p = planDecision({
+      chain: moved,
+      target,
+      lookups: lookups(contents)
+    });
+    expect(p.writes.nativeEntries).toEqual([
+      expect.objectContaining({ edit: false, dropId: X })
+    ]);
+    expect(p.waiting.native_entry_place_shared).toBeUndefined();
+    // Had the index not read B's move yet, X would wait for it.
+    const behind = aChainDecisionState(decision, {
+      entries: [withdrawn, placed(native(B), 1), placed(native(X), 1)]
+    });
+    const q = planDecision({
+      chain: behind,
+      target,
+      lookups: lookups(contents)
+    });
+    expect(q.writes.nativeEntries).toEqual([]);
+    expect(q.waiting).toMatchObject({ native_entry_place_shared: 1 });
+  });
 });
 
 describe("submission edits: the edit's time, from the log or the bound", () => {
@@ -832,6 +937,80 @@ describe("submission edits: the replaced version's votes count for nothing", () 
     expect(increasedAt(rebuilt)).toEqual([[ROW, null]]);
     expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
   });
+
+  // The store reads a decision's entries ordered by id; the other order
+  // shows the result does not hang on it.
+  for (const byIdOrder of [true, false]) {
+    const order = byIdOrder
+      ? "in the store's order (by id)"
+      : 'in the reverse order';
+    it(`gives the row the latest version's last increase when its id sorts before the version it replaced, with the entries ${order}`, () => {
+      // F, the first version, sorts after E2, its edit: the order of the
+      // ids does not choose the version the row follows.
+      const F = chainId('f1');
+      expect(E2 < F).toBe(true);
+      const ROW_F = nativeEntryRowId(C, F);
+      const OLD = CREATED + 60_000;
+      const INCREASED = EDITED_AT + 10_000;
+      const contents = { [F]: contentOf('First'), [E2]: contentOf('Second') };
+      const first = aChainDecisionState(decision, {
+        entries: [
+          native(F, {
+            total: '5',
+            data: { createdMs: CREATED, lastIncrease: { time: OLD } }
+          })
+        ],
+        votes: [aChainVote(F, V1, 5)],
+        board: [aBoardRow(F, 1, 5, 5)]
+      });
+      const fresh = empty();
+      const target = applyWritesInMemory(
+        fresh,
+        planDecision({
+          chain: first,
+          target: fresh,
+          lookups: lookups(contents)
+        }).writes
+      );
+      const increasedAt = (t: TargetCompetitionState) =>
+        t.runtime.map((r) => [r.entryId, r.lastIncreasedAt]);
+      expect(increasedAt(target)).toEqual([[ROW_F, OLD]]);
+      const byId = [
+        native(F, {
+          status: 'edited',
+          total: '5',
+          data: {
+            createdMs: CREATED,
+            lastIncrease: { time: OLD },
+            entryEditedTo: E2,
+            editedHeight: EDIT_HEIGHT
+          }
+        }),
+        native(E2, {
+          total: '3',
+          data: { createdMs: CREATED, lastIncrease: { time: INCREASED } }
+        })
+      ].sort((a, b) => (a.entryId < b.entryId ? -1 : 1));
+      const chain = afterEdit({
+        entries: byIdOrder ? byId : byId.reverse(),
+        votes: [aChainVote(F, V1, 5), aChainVote(E2, V2, 3, 35)],
+        board: [aBoardRow(E2, 1, 3, 3)],
+        editTimes: new Map([[F, EDITED_AT]])
+      });
+      const live = applyWritesInMemory(
+        target,
+        planDecision({ chain, target, lookups: lookups(contents) }).writes
+      );
+      expect(increasedAt(live)).toEqual([[ROW_F, INCREASED]]);
+      const rebuilt = applyWritesInMemory(
+        empty(),
+        planDecision({ chain, target: empty(), lookups: lookups(contents) })
+          .writes
+      );
+      expect(increasedAt(rebuilt)).toEqual([[ROW_F, INCREASED]]);
+      expect(rowsOf(rebuilt)).toEqual(rowsOf(live));
+    });
+  }
 
   it('credits a vote on the latest version to the one row', () => {
     const target = shown();
