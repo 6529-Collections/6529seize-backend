@@ -1,4 +1,4 @@
-# Drop media sanitizer: warm instance and timing
+# Drop media sanitizer: timing and publishing
 
 `dropMediaSanitizer` validates, strips and publishes drop/wave image uploads
 (see [image upload format validation](image-upload-format-validation.md) and
@@ -6,44 +6,13 @@ the [PNG preview resource policy](png-preview-resource-policy.md)). The client
 polls until the upload is ready, so the sanitizer's run time is part of the
 upload time users see.
 
-## Warm instance
+## Publishing
 
-`src/dropMediaSanitizer/serverless.yaml` keeps `custom.provisionedConcurrency`
-instances initialised per stage: 1 in staging, and 0 in production until the
-production deploy role may manage the alias (see "Deploy permissions" below).
-Serverless
-then publishes the function as a version, creates the alias `provisioned` with
-that provisioned concurrency, and points the SQS event source mapping at the
-alias instead of the unqualified function. The mapping keeps its CloudFormation
-logical ID, so a deploy updates it in place (same mapping UUID). Setting a
-stage to `0` removes the alias and points the mapping back at the function.
-
-- Cost: about 22 USD a month per environment for one 2048 MB instance in
-  `us-east-1`/`eu-west-1`, plus the usual per-request and duration charges.
-- Limits: reserved concurrency (2) and the mapping's maximum concurrency (2)
-  are unchanged. The warm instance takes the first upload; a second
-  concurrent upload runs on an on-demand instance within the same reserved
-  limit.
-- Versions: Serverless already published a version on every deploy before
-  this change and retains them (`DeletionPolicy: Retain`). Only the version
-  behind the alias holds provisioned concurrency; older versions cost nothing
-  but their stored code.
-- Messages: they wait in SQS while the mapping switches target. The database
-  claim (a conditional `processing` to `sanitizing` update, re-claimable only
-  after 20 minutes) keeps a redelivered message from processing an upload a
-  second time, and a ready upload only retries its ingest cleanup.
-- Deploy permissions: the deploy role needs alias and provisioned-concurrency
-  actions on this function, and mapping updates targeting the
-  `dropMediaSanitizer:provisioned` alias. The staging role has them. The
-  production role (`ops/iam/backend-production/`) does not yet: it must be
-  granted them by an administrator before production is set to a non-zero
-  value, or the stack update fails and rolls back.
-- Verification: the deploy workflow compares the unqualified function's code
-  digest with the artifact. The alias runs the version CloudFormation
-  published from that code in the same stack update; to check it directly,
-  compare `aws lambda get-function-configuration --function-name
-  dropMediaSanitizer --qualifier provisioned --query CodeSha256` with the
-  unqualified digest.
+The sanitized original and both previews are stored with three parallel
+`PutObject` calls. The upload is marked ready only after all three are stored,
+and the private ingest object is deleted only after that. If any write fails,
+the attempt waits until every write has settled, then fails as one retryable
+attempt, as it did when the writes ran one after another.
 
 ## Timing line
 
@@ -57,20 +26,20 @@ drop_media_sanitizer_timing v=1 upload=<id> outcome=<ready|failed|retry|skipped>
 Fields keep this order and every field is always present; `-` means unknown or
 not reached. Each `*_ms` phase lasts until the next phase starts:
 
-| Phase           | Work                                                                                  |
-| --------------- | ------------------------------------------------------------------------------------- |
-| `find`          | Read the upload row (and reset it on an explicit failed-upload retry).               |
-| `claim`         | Claim the upload for this delivery.                                                   |
-| `ingest_fetch`  | Read the private ingest object and stream it to the temporary file.                  |
-| `prepare`       | Validate the format and produce the published original (`strip` says how).           |
-| `previews`      | Render `AUTOx450` and `AUTOx1080`.                                                    |
-| `publish`       | Store the original and both previews (in parallel).                                  |
-| `describe`      | Compute layout hints (size and ThumbHash).                                            |
-| `temp_cleanup`  | Remove the temporary directory.                                                       |
-| `mark_ready`    | Commit the ready state.                                                               |
-| `ingest_delete` | Delete the private ingest object.                                                     |
+| Phase           | Work                                                                                |
+| --------------- | ----------------------------------------------------------------------------------- |
+| `find`          | Read the upload row (and reset it on an explicit failed-upload retry).              |
+| `claim`         | Claim the upload for this delivery.                                                 |
+| `ingest_fetch`  | Read the private ingest object and stream it to the temporary file.                 |
+| `prepare`       | Validate the format and produce the published original (`strip` says how).          |
+| `previews`      | Render `AUTOx450` and `AUTOx1080`.                                                  |
+| `publish`       | Store the original and both previews (in parallel).                                 |
+| `describe`      | Compute layout hints (size and ThumbHash).                                          |
+| `temp_cleanup`  | Remove the temporary directory.                                                     |
+| `mark_ready`    | Commit the ready state.                                                             |
+| `ingest_delete` | Delete the private ingest object.                                                   |
 | `notify`        | Broadcast the drop update (waits briefly for the read replica when a drop uses it). |
-| `handle_error`  | Record a failure, or decide to let SQS retry.                                         |
+| `handle_error`  | Record a failure, or decide to let SQS retry.                                       |
 
 `failed_in` is the phase an error stopped and `error` its kind: an exception
 class name, `input:<code>` for a rejected input, `sharp_timeout` for a libvips
@@ -98,6 +67,8 @@ filter @message like /drop_media_sanitizer_timing v=1 /
 
 Replace the `filter outcome` and `stats` lines to group by `strip`,
 `animated` or `first_run`, or to list failures by `failed_in` and `error`.
+`first_run=true` lines are the runs that paid for a cold start; the `REPORT`
+line of the same invocation has its `Init Duration`.
 
 ## Decode work stays serial
 

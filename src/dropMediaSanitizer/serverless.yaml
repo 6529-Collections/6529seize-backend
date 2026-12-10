@@ -4,15 +4,6 @@ custom:
   # The worker records a failure for an upload whose earlier attempt stopped
   # without finishing on its last deliveries, so it reads this limit too.
   maxReceiveCount: 5
-  # Instances kept initialised per stage, so an upload does not wait for a
-  # cold start (about 22 USD a month each at 2048 MB). Serverless then
-  # publishes the function behind a `provisioned` alias and points the queue's
-  # event source at that alias. 0 turns it off for that stage. Production
-  # stays 0 until its deploy role may manage the alias (see
-  # docs/drop-media-sanitizer-performance.md).
-  provisionedConcurrency:
-    staging: 1
-    prod: 0
 
 package:
   artifact: dist/index.zip
@@ -36,7 +27,6 @@ functions:
     description: ${env:VERSION_DESCRIPTION, ''}
     role: arn:aws:iam::${aws:accountId}:role/lambda-vpc-role
     reservedConcurrency: 2
-    provisionedConcurrency: ${self:custom.provisionedConcurrency.${opt:stage, self:provider.stage}, 0}
     events:
       - sqs:
           arn:

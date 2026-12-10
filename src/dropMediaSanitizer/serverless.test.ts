@@ -41,23 +41,6 @@ describe('drop media sanitizer deployment', () => {
     expect(queue.VisibilityTimeout).toBeGreaterThan(config.provider.timeout);
   });
 
-  it('keeps at most one warm instance per stage, within the reserved limit', () => {
-    expect(fn.provisionedConcurrency).toBe(
-      '${self:custom.provisionedConcurrency.${opt:stage, self:provider.stage}, 0}'
-    );
-    expect(
-      Object.keys(config.custom.provisionedConcurrency).sort((a, b) =>
-        a.localeCompare(b)
-      )
-    ).toEqual(['prod', 'staging']);
-    for (const instances of Object.values<number>(
-      config.custom.provisionedConcurrency
-    )) {
-      expect([0, 1]).toContain(instances);
-      expect(instances).toBeLessThan(fn.reservedConcurrency);
-    }
-  });
-
   it('keeps the resource limits the decode budgets were measured for', () => {
     expect(config.provider.memorySize).toBe(2048);
     // At least the temp space the image budgets assume; chat video
