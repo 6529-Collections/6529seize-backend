@@ -346,26 +346,7 @@ describe('a decision made on the chain, in the database', () => {
     const req = {
       url: `/v3/waves/${W}/competitions/${D}`
     } as { url: string };
-    await chainIdInputs({
-      toSiteIds: async (kind, ids, ctx) =>
-        new Map(
-          kind === 'competition'
-            ? await Promise.all(
-                ids.map(
-                  async (it) =>
-                    [
-                      it,
-                      await competitionRepository.findCompetitionIdOfChainId(
-                        it,
-                        ctx
-                      )
-                    ] as const
-                )
-              )
-            : []
-        ),
-      competitionEntryIds: async () => new Map()
-    })(req as any, {} as any, jest.fn());
+    await chainIdInputs()(req as any, {} as any, jest.fn());
     expect(req.url).toBe(`/v3/waves/${W}/competitions/${id}`);
     const competition = await handleGetWaveCompetitionV3({
       params: { wave_id: W, competition_id: id },
