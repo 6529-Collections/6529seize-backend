@@ -55,14 +55,17 @@ describe('IdentityFetcher community-member search', () => {
       createIdentity({ handle: 'geloff', levelRaw: 1, profileId: 'off-chain' })
     ]);
     findByProfileIds.mockResolvedValue(new Map([['on-chain', chainId]]));
+    const ctx = {};
 
     const results =
       await identityFetcher.searchCommunityMemberMinimalsOfClosestMatches({
         param: 'gel',
         onlyProfileOwners: true,
-        limit: 10
+        limit: 10,
+        ctx
       });
 
+    expect(results).toHaveLength(2);
     expect(
       results.map(({ profile_id, chain_id }) => ({ profile_id, chain_id }))
     ).toEqual(
@@ -72,6 +75,7 @@ describe('IdentityFetcher community-member search', () => {
       ])
     );
     expect(findByProfileIds).toHaveBeenCalledTimes(1);
+    expect(findByProfileIds.mock.calls[0][1]).toBe(ctx);
   });
 
   it('orders real handles by exact, prefix, and substring buckets before ENS and auto-wallet matches', async () => {

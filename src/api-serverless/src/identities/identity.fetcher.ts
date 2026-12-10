@@ -761,12 +761,14 @@ export class IdentityFetcher {
     param,
     onlyProfileOwners,
     limit,
-    sort
+    sort,
+    ctx = {}
   }: {
     param: string;
     onlyProfileOwners: boolean;
     limit: number;
     sort?: CommunityMemberMinimalSearchSort;
+    ctx?: RequestContext;
   }): Promise<ApiCommunityMemberMinimal[]> {
     if (param.length < 3 || param.length > 100) {
       return [];
@@ -774,7 +776,8 @@ export class IdentityFetcher {
     if (WALLET_REGEX.exec(param)) {
       const communityMember = await this.searchCommunityMemberByWallet(
         param,
-        onlyProfileOwners
+        onlyProfileOwners,
+        ctx
       );
       return communityMember ? [communityMember] : [];
     } else {
@@ -823,7 +826,7 @@ export class IdentityFetcher {
         .map(({ member }) => member);
       const chainIds = await this.identityChainIds.findByProfileIds(
         members.map((member) => member.profile_id),
-        {}
+        ctx
       );
       return members.map((member) => {
         return {
@@ -1023,12 +1026,13 @@ export class IdentityFetcher {
 
   private async searchCommunityMemberByWallet(
     wallet: string,
-    onlyProfileOwners: boolean
+    onlyProfileOwners: boolean,
+    ctx: RequestContext
   ): Promise<ApiCommunityMemberMinimal | null> {
     const identity =
       await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
         { identityKey: wallet },
-        {}
+        ctx
       );
     if (!identity || (onlyProfileOwners && !identity.id)) {
       return null;
@@ -1040,7 +1044,7 @@ export class IdentityFetcher {
     if (!display) {
       const wallets = await this.identitiesDb.getPrediscoveredEnsNames(
         [identity.primary_wallet],
-        {}
+        ctx
       );
       const walletResp = wallets.at(0);
       display = walletResp?.ens ?? wallet;
