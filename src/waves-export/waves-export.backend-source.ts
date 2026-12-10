@@ -115,6 +115,7 @@ function toMillis(value: unknown): number | null {
 }
 
 const API_STAYS_ON_SITE = 'stays_on_site';
+const API_CHAIN_ID = 'chain_id';
 
 /**
  * A JSON round trip: what the API's response body holds, without the API's
@@ -123,12 +124,28 @@ const API_STAYS_ON_SITE = 'stays_on_site';
  * field on objects nested in what the export reads (a wave's description
  * drop's wave, a drop's mentioned waves), so the strip goes to every depth,
  * and the documents read as they did before the field.
+ *
+ * The API's chain_id goes the same way. A wave's configuration and a
+ * decision had it before the API gave it to every chain object: those keep
+ * theirs at the top (asJsonWithChainId); every other copy is left out.
  */
 function asJson<T>(value: T): Json {
+  return withoutApiFields(value, false);
+}
+
+function asJsonWithChainId<T>(value: T): Json {
+  return withoutApiFields(value, true);
+}
+
+function withoutApiFields<T>(value: T, keepTopChainId: boolean): Json {
   return JSON.parse(
-    JSON.stringify(value, (key, field) =>
-      key === API_STAYS_ON_SITE ? undefined : field
-    )
+    JSON.stringify(value, function (this: unknown, key: string, field) {
+      if (key === API_STAYS_ON_SITE) return undefined;
+      if (key === API_CHAIN_ID && !(keepTopChainId && this === value)) {
+        return undefined;
+      }
+      return field;
+    })
   ) as Json;
 }
 
@@ -293,7 +310,7 @@ export class BackendWavesExportSource implements WavesExportSource {
   ): Promise<Json> {
     // The /v3/waves/{id} configuration: the wave hub's shared configuration,
     // with the wave's own groups eligible so a private group shows its id.
-    return asJson(
+    return asJsonWithChainId(
       await waveApiService.findWaveByIdOrThrow(
         wave.id,
         eligibleGroupIds,
@@ -357,7 +374,7 @@ export class BackendWavesExportSource implements WavesExportSource {
       this.ctx
     );
     return {
-      competition: asJson(api),
+      competition: asJsonWithChainId(api),
       details: {
         // The API names an entry's submitter by its profile object; the
         // export by its id, the one field the import reads.

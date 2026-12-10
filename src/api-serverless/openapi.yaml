@@ -42360,10 +42360,16 @@ components:
     ApiGroup:
       type: object
       required:
+        - chain_id
         - is_hidden
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         author:
@@ -42462,6 +42468,7 @@ components:
       description: The full response from looking up one saved group by ID.
       required:
         - id
+        - chain_id
         - name
         - group
         - created_at
@@ -42478,6 +42485,11 @@ components:
             it moves to the 6529 chain.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -42509,6 +42521,7 @@ components:
       type: object
       required:
         - id
+        - chain_id
         - name
         - group
         - created_at
@@ -42525,6 +42538,11 @@ components:
             it moves to the 6529 chain.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -54402,6 +54420,7 @@ components:
       type: object
       required:
         - id
+        - chain_id
         - serial_no
         - author
         - name
@@ -55119,6 +55138,7 @@ components:
     ApiWaveMin:
       required:
         - id
+        - chain_id
         - name
         - picture
         - description_drop_id
@@ -55161,6 +55181,11 @@ components:
           description: Whether conversation links should open in Messages.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
@@ -55327,6 +55352,7 @@ components:
       type: object
       required:
         - id
+        - chain_id
         - name
         - creator
         - last_drop_time
@@ -55342,6 +55368,11 @@ components:
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         pfp:
@@ -56111,6 +56142,7 @@ components:
       additionalProperties: false
       required:
         - id
+        - chain_id
         - name
         - picture
         - created_at
@@ -56128,6 +56160,11 @@ components:
             for chat hubs.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
