@@ -7,6 +7,7 @@ import { json2csv } from 'json-2-csv';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { doInDbContext } from '../secrets';
 import type { Context } from 'aws-lambda';
+import { writeXTdhGrantsFile } from './xtdh-grants-file';
 
 const logger = Logger.get('DB_DUMPS_DAILY');
 const s3 = new S3Client({ region: 'eu-west-1' });
@@ -82,6 +83,19 @@ async function dumpDaily() {
         `SELECT * FROM ${NFTDELEGATION_BLOCKS_TABLE} ORDER BY block DESC LIMIT 1`
       );
       await dumpData(NFTDELEGATION_BLOCKS_TABLE, nftDelData);
+
+      // Last, so a late xTDH calculation, which throws here, never stops
+      // the table dumps.
+      const xTdhGrantsKey = await writeXTdhGrantsFile({
+        db: sqlExecutor,
+        s3,
+        bucket: process.env.AWS_6529_IMAGES_BUCKET_NAME,
+        nodeEnv: process.env.NODE_ENV,
+        now: new Date()
+      });
+      if (xTdhGrantsKey) {
+        logger.info(`[XTDH GRANTS FILE] : [UPLOADED ${xTdhGrantsKey}]`);
+      }
     },
     { logger }
   );

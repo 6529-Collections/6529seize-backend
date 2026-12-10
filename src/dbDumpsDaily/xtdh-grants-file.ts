@@ -1,0 +1,308 @@
+import { PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+  IDENTITIES_TABLE,
+  XTDH_GRANT_TOKENS_TABLE,
+  XTDH_GRANTS_TABLE,
+  XTDH_STATS_META_TABLE,
+  XTDH_TOKEN_GRANT_STATS_TABLE_PREFIX
+} from '@/constants';
+import { XTdhGrantTokenMode } from '@/entities/IXTdhGrant';
+
+/**
+ * xTDH ends on 14 December 2026. From 11 December up to the day it ends,
+ * the daily dump writes one dated file of every xTDH grant, so the grants
+ * stay public after the xTDH tables go. The file is public at the media
+ * host, under the same db-dumps/ prefix as the table dumps.
+ *
+ * The grant columns are read live when the file is written. The xTDH
+ * columns come from the xTDH stats in force: the last stats rebuild
+ * activated, normally the nightly run that follows the TDH loop. A partial
+ * rebuild can activate in between, and then the file carries that one.
+ * xtdh_stats_activated_at says when the stats in force were activated.
+ */
+export const XTDH_GRANTS_FILE_FIRST_DAY = '2026-12-11';
+export const XTDH_GRANTS_FILE_LAST_DAY = '2026-12-14';
+
+export const XTDH_GRANTS_FILE_COLUMNS = [
+  'grant_id',
+  'grantor_handle',
+  'grantor_primary_wallet',
+  'target_chain',
+  'target_contract',
+  'token_mode',
+  'token_ids',
+  'rate',
+  'valid_from',
+  'valid_to',
+  'status',
+  'is_irrevocable',
+  'created_at',
+  'xtdh_total',
+  'xtdh_rate_daily',
+  'xtdh_stats_activated_at'
+] as const;
+
+export interface XTdhGrantsFileDb {
+  execute<T = any>(sql: string, params?: Record<string, any>): Promise<T[]>;
+}
+
+export interface XTdhGrantsFileS3 {
+  send(command: PutObjectCommand): Promise<unknown>;
+}
+
+interface GrantRow {
+  readonly grant_id: string;
+  readonly grantor_handle: string | null;
+  readonly grantor_primary_wallet: string | null;
+  readonly target_chain: number | string;
+  readonly target_contract: string;
+  readonly token_mode: string;
+  readonly tokenset_id: string | null;
+  readonly rate: number | string;
+  readonly valid_from: number | string | null;
+  readonly valid_to: number | string | null;
+  readonly status: string;
+  readonly is_irrevocable: boolean | number | string;
+  readonly created_at: number | string;
+  readonly xtdh_total: number | string | null;
+  readonly xtdh_rate_daily: number | string | null;
+}
+
+interface TokenRow {
+  readonly tokenset_id: string;
+  readonly token_id: string;
+}
+
+type XTdhGrantsFileColumn = (typeof XTDH_GRANTS_FILE_COLUMNS)[number];
+
+interface StatsInForce {
+  readonly slot: 'a' | 'b';
+  readonly activatedAt: string;
+}
+
+export function xTdhGrantsFileKey(nodeEnv: string, day: string): string {
+  return `db-dumps/${nodeEnv}/xtdh-grants-${day}.csv`;
+}
+
+const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+// Date's range: a millisecond time beyond it has no ISO form.
+const MAX_DATE_MS = 8.64e15;
+
+// An ISO UTC time, or the raw milliseconds when they are out of Date's
+// range, so one odd end time can't stop the file.
+function isoOrRaw(ms: number | string | null): string {
+  if (ms === null) {
+    return '';
+  }
+  const value = Number(ms);
+  return Number.isFinite(value) && Math.abs(value) <= MAX_DATE_MS
+    ? new Date(value).toISOString()
+    : String(ms);
+}
+
+const PLAIN_UTC = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+// A MySQL DATETIME in UTC as ISO time. The query gives plain UTC text
+// ('YYYY-MM-DD HH:MM:SS'). A Date, or ISO text with a Z, as another
+// executor could give it, reads the same. Any other value is written as it
+// is, so one odd value can't stop the file.
+function datetimeIso(value: Date | string): string {
+  let ms = NaN;
+  if (value instanceof Date) {
+    ms = value.getTime();
+  } else if (PLAIN_UTC.test(value)) {
+    ms = Date.parse(`${value.replace(' ', 'T')}Z`);
+  } else if (ISO_UTC.test(value)) {
+    ms = Date.parse(value);
+  }
+  return Number.isNaN(ms) ? String(value) : new Date(ms).toISOString();
+}
+
+const isTrue = (value: boolean | number | string): boolean =>
+  value === true || Number(value) === 1;
+
+function csvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+function csvLine(cells: readonly string[]): string {
+  return cells.map(csvCell).join(',');
+}
+
+// Token ids are unsigned integers read as decimal text, so the largest keep
+// every digit. Of two ids, the shorter is the smaller.
+const byTokenId = (a: string, b: string): number =>
+  a.length - b.length || (a < b ? -1 : Number(a > b));
+
+function tokenIdsBySet(tokens: readonly TokenRow[]): Map<string, string> {
+  const bySet = new Map<string, string[]>();
+  for (const { tokenset_id, token_id } of tokens) {
+    const ids = bySet.get(tokenset_id) ?? [];
+    ids.push(String(token_id));
+    bySet.set(tokenset_id, ids);
+  }
+  const joined = new Map<string, string>();
+  bySet.forEach((ids, set) => joined.set(set, ids.sort(byTokenId).join(' ')));
+  return joined;
+}
+
+function grantLine(
+  row: GrantRow,
+  tokenIds: Map<string, string>,
+  stats: StatsInForce
+): string {
+  const isInclude = row.token_mode === XTdhGrantTokenMode.INCLUDE;
+  // Each cell by its column's name, so no column takes its neighbour's
+  // value.
+  const cells: Record<XTdhGrantsFileColumn, string> = {
+    grant_id: row.grant_id,
+    grantor_handle: row.grantor_handle ?? '',
+    grantor_primary_wallet: (row.grantor_primary_wallet ?? '').toLowerCase(),
+    target_chain: String(row.target_chain),
+    target_contract: row.target_contract.toLowerCase(),
+    token_mode: row.token_mode,
+    token_ids:
+      isInclude && row.tokenset_id ? (tokenIds.get(row.tokenset_id) ?? '') : '',
+    rate: String(Number(row.rate)),
+    valid_from: isoOrRaw(row.valid_from),
+    valid_to: isoOrRaw(row.valid_to),
+    status: row.status,
+    is_irrevocable: String(isTrue(row.is_irrevocable)),
+    created_at: isoOrRaw(row.created_at),
+    xtdh_total: String(Number(row.xtdh_total ?? 0)),
+    xtdh_rate_daily: String(Number(row.xtdh_rate_daily ?? 0)),
+    xtdh_stats_activated_at: stats.activatedAt
+  };
+  return csvLine(XTDH_GRANTS_FILE_COLUMNS.map((column) => cells[column]));
+}
+
+// as_of_midnight_ms is the UTC midnight before the stats were activated,
+// stamped at activation. A rebuild that starts before midnight and is
+// activated after it carries the earlier day's xTDH under the later day.
+// That window is the length of one rebuild, and is accepted for these
+// days. So the check proves only that the stats in force were activated
+// on the current UTC day.
+async function readStatsInForce(
+  db: XTdhGrantsFileDb,
+  today: string
+): Promise<StatsInForce> {
+  // date_format gives the activation time as plain UTC text whatever the
+  // executor, since a driver can otherwise turn a DATETIME into a Date.
+  const [meta] = await db.execute<{
+    active_slot: string;
+    as_of_midnight_ms: number | string;
+    last_updated_at: Date | string;
+  }>(
+    `select active_slot,
+            as_of_midnight_ms,
+            date_format(last_updated_at, '%Y-%m-%d %H:%i:%s') as last_updated_at
+     from ${XTDH_STATS_META_TABLE}
+     where id = 1`
+  );
+  if (!meta) {
+    throw new Error(
+      `xTDH grants file for ${today} not written: ${XTDH_STATS_META_TABLE} has no row`
+    );
+  }
+  const activatedDay = utcDay(Number(meta.as_of_midnight_ms));
+  if (activatedDay !== today) {
+    throw new Error(
+      `xTDH grants file for ${today} not written: the xTDH stats in force were activated on ${activatedDay}`
+    );
+  }
+  if (meta.active_slot !== 'a' && meta.active_slot !== 'b') {
+    throw new Error(
+      `xTDH grants file for ${today} not written: unknown stats slot ${meta.active_slot}`
+    );
+  }
+  return {
+    slot: meta.active_slot,
+    activatedAt: datetimeIso(meta.last_updated_at)
+  };
+}
+
+/**
+ * Writes the day's file and returns its key, or returns null outside 11 to
+ * 14 December. Times are ISO UTC, apart from a time beyond Date's range,
+ * which is written as its raw milliseconds. Throws, and writes nothing,
+ * when the xTDH stats in force weren't activated on the current UTC day.
+ * So a day with no stats rebuild yet doesn't publish the day before's
+ * xTDH under today's date.
+ */
+export async function writeXTdhGrantsFile({
+  db,
+  s3,
+  bucket,
+  nodeEnv,
+  now
+}: {
+  readonly db: XTdhGrantsFileDb;
+  readonly s3: XTdhGrantsFileS3;
+  readonly bucket: string | undefined;
+  readonly nodeEnv: string | undefined;
+  readonly now: Date;
+}): Promise<string | null> {
+  const today = utcDay(now.getTime());
+  if (today < XTDH_GRANTS_FILE_FIRST_DAY || today > XTDH_GRANTS_FILE_LAST_DAY) {
+    return null;
+  }
+  if (!bucket || !nodeEnv) {
+    throw new Error(
+      `xTDH grants file for ${today} not written: the bucket or NODE_ENV is unset`
+    );
+  }
+  const stats = await readStatsInForce(db, today);
+  const grants = await db.execute<GrantRow>(
+    `select g.id as grant_id,
+            i.handle as grantor_handle,
+            i.primary_address as grantor_primary_wallet,
+            g.target_chain,
+            g.target_contract,
+            g.token_mode,
+            g.tokenset_id,
+            g.rate,
+            g.valid_from,
+            g.valid_to,
+            g.status,
+            g.is_irrevocable,
+            g.created_at,
+            s.xtdh_total,
+            s.xtdh_rate_daily
+     from ${XTDH_GRANTS_TABLE} g
+     left join ${IDENTITIES_TABLE} i on i.profile_id = g.grantor_id
+     left join (
+       select grant_id,
+              sum(xtdh_total) as xtdh_total,
+              sum(xtdh_rate_daily) as xtdh_rate_daily
+       from ${XTDH_TOKEN_GRANT_STATS_TABLE_PREFIX}${stats.slot}
+       group by grant_id
+     ) s on s.grant_id = g.id
+     order by g.created_at, g.id`
+  );
+  const tokens = await db.execute<TokenRow>(
+    `select t.tokenset_id, cast(t.token_id as char) as token_id
+     from ${XTDH_GRANT_TOKENS_TABLE} t
+     where t.tokenset_id in (
+       select g.tokenset_id from ${XTDH_GRANTS_TABLE} g
+       where g.token_mode = :include and g.tokenset_id is not null
+     )`,
+    { include: XTdhGrantTokenMode.INCLUDE }
+  );
+  const tokenIds = tokenIdsBySet(tokens);
+  const body = [
+    csvLine(XTDH_GRANTS_FILE_COLUMNS),
+    ...grants.map((row) => grantLine(row, tokenIds, stats))
+  ].join('\n');
+  const key = xTdhGrantsFileKey(nodeEnv, today);
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: `${body}\n`,
+      ContentType: 'text/csv'
+    })
+  );
+  return key;
+}
