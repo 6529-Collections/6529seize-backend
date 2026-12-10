@@ -575,11 +575,46 @@ describe('a wave the chain holds, while the rule decides', () => {
     expect(staysOnSite(orphan, lookup, NO_RECORDS).stays).toBe(false);
   });
 
-  it('keeps a wave made on the chain as before: made after the freeze', () => {
-    expect(
-      staysOnSite(wave({ id: CHAIN_ID, created_at: AFTER }), lookup, NO_RECORDS)
-        .reasons
-    ).toEqual([StayReason.CREATED_AFTER_FREEZE]);
+  // A wave made on the chain has its chain id as its id and the chain's
+  // created_at, after the freeze. Its callers count it as held by its id
+  // (heldBeforeReadySql in the SQL form, src/waves-scope/waves-scope-held.ts).
+  const chainMade = wave({ id: CHAIN_ID, created_at: AFTER });
+
+  it('keeps a wave made on the chain by the rule alone: made after the freeze', () => {
+    expect(staysOnSite(chainMade, lookup, NO_RECORDS).reasons).toEqual([
+      StayReason.CREATED_AFTER_FREEZE
+    ]);
+  });
+
+  it('moves a wave made on the chain, counted as held, before the switch-on and until the index is ready', () => {
+    const held = { ...chainMade, chain_held: true };
+    expect(staysOnSite(held, lookup, NO_RECORDS)).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: false,
+      movedOnChain: false
+    });
+    expect(staysOnSite(held, lookup, after(null))).toEqual({
+      stays: false,
+      reasons: [],
+      recordsWaveConfigured: true,
+      movedOnChain: true
+    });
+  });
+
+  it('keeps a direct message or the records wave made on the chain, counted as held', () => {
+    const dm = { ...chainMade, is_direct_message: true, chain_held: true };
+    expect(staysOnSite(dm, lookup, NO_RECORDS).reasons).toEqual([
+      StayReason.DIRECT_MESSAGE
+    ]);
+    expect(staysOnSite(dm, lookup, after(null)).reasons).toEqual([
+      StayReason.DIRECT_MESSAGE
+    ]);
+    const records = { ...chainMade, chain_held: true };
+    const recordsOptions = { recordsWaveId: CHAIN_ID, freezeAtMs: FREEZE };
+    expect(staysOnSite(records, lookup, recordsOptions).reasons).toEqual([
+      StayReason.RECORDS_WAVE
+    ]);
   });
 });
 
@@ -821,7 +856,7 @@ describe('the SQL form', () => {
       `(exists (select 1 from chain_waves cwm_legacy where cwm_legacy.legacy_id = ${id}) or exists (select 1 from chain_waves cwm_chain where cwm_chain.wave_id = ${id}))`;
     // As long as 6529.io's own tables make it (all three terms).
     const early = (id: string) =>
-      `(not ${chainWaveIdSql(id)} and (exists (select 1 from chain_waves cwh_l where cwh_l.origin = 'legacy' and cwh_l.legacy_id = ${id}) or exists (select 1 from waves_chain_mirror_waves cwh_m where cwh_m.wave_id = ${id}) or exists (select 1 from competitions cwh_d where cwh_d.wave_id = ${id} and cwh_d.chain_id is not null)))`;
+      `(${chainWaveIdSql(id)} or (exists (select 1 from chain_waves cwh_l where cwh_l.origin = 'legacy' and cwh_l.legacy_id = ${id}) or exists (select 1 from waves_chain_mirror_waves cwh_m where cwh_m.wave_id = ${id}) or exists (select 1 from competitions cwh_d where cwh_d.wave_id = ${id} and cwh_d.chain_id is not null)))`;
     for (const chain of [
       undefined,
       { switchedOn: true as const, heldSql: held },

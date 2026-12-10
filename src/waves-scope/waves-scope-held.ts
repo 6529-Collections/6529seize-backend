@@ -54,18 +54,24 @@ export async function scopeChainTables(
  * The SQL condition "the chain already holds the 6529.io wave whose id is
  * idSql", as 6529.io's own tables show it, for the waves scope while its
  * rule decides (ChainStateSql.heldBeforeReadySql): before the switch-on,
- * and after it until the chain index is ready. The id is not a chain id
- * (a wave made on the chain keeps its own answer), and one of these holds:
+ * and after it until the chain index is ready. The id is a chain id (the
+ * wave was made on the chain), or one of these holds:
  * 1. a chain_waves row names it as imported (origin legacy, legacy_id), on
  *    any network: the index's reading, whole or not yet;
  * 2. the chain mirror has a record of it (waves_chain_mirror_waves): it
  *    wrote, or holds back, the chain's policy for the wave;
  * 3. a decision made on the chain is in it (competitions.chain_id is set).
- * Terms 1 and 2 only when their tables exist (`tables`). None of the three
- * needs the index to be ready: while the rule decides, a held wave can
- * only read as moving, never as open, and a wave the import named, or the
- * mirror wrote, did move. Each term has subquery aliases of its own
- * (cwh_*), so the condition nests in the rule's walk up the parents.
+ * Terms 1 and 2 only when their tables exist (`tables`). The chain id
+ * needs no table: a wave the mirror made from the chain has its chain id
+ * as its id, and its created_at is the chain's, after the freeze, so
+ * without this it would read as staying and take 6529.io's own writes
+ * before the switch-on. None of these needs the index to be ready: while
+ * the rule decides, a held wave can only read as moving, never as open,
+ * and a wave the import named, the mirror wrote or the chain made did
+ * move. Each term has subquery aliases of its own (cwh_*), so the
+ * condition nests in the rule's walk up the parents. In the TypeScript
+ * form, a caller sets ScopeWave.chain_held the same way: true for a chain
+ * id, whatever the tables say.
  */
 export function heldBeforeReadySql(
   tables: Pick<ScopeChainTables, 'chainWaves' | 'mirrorWaves'>
@@ -84,6 +90,6 @@ export function heldBeforeReadySql(
         : []),
       `exists (select 1 from ${COMPETITIONS_TABLE} cwh_d where cwh_d.wave_id = ${idSql} and cwh_d.chain_id is not null)`
     ];
-    return `(not ${chainWaveIdSql(idSql)} and (${terms.join(' or ')}))`;
+    return `(${chainWaveIdSql(idSql)} or (${terms.join(' or ')}))`;
   };
 }

@@ -7,7 +7,11 @@ import {
   CHAIN_WAVES_TABLE_NAME,
   IMPORTED_ORIGIN
 } from '@/waves-chain-index/waves-chain-mapping';
-import { chainWaveIdSql } from '@/waves-scope/waves-scope';
+import {
+  chainWaveIdSql,
+  HELD_BEFORE_READY_COLUMN,
+  wavesScopeSql
+} from '@/waves-scope/waves-scope';
 import {
   heldBeforeReadySql,
   SCOPE_CHAIN_TABLE_NAMES,
@@ -17,9 +21,9 @@ import {
 describe('heldBeforeReadySql', () => {
   const all = heldBeforeReadySql({ chainWaves: true, mirrorWaves: true });
 
-  it('reads an imported wave from the index, the mirror and decisions made on the chain', () => {
+  it('reads a chain id, and an imported wave from the index, the mirror and decisions made on the chain', () => {
     expect(all('w.id')).toBe(
-      `(not ${chainWaveIdSql('w.id')} and (` +
+      `(${chainWaveIdSql('w.id')} or (` +
         `exists (select 1 from ${CHAIN_WAVES_TABLE_NAME} cwh_l where cwh_l.legacy_id = w.id and cwh_l.origin = '${IMPORTED_ORIGIN}') or ` +
         `exists (select 1 from ${WAVES_CHAIN_MIRROR_WAVES_TABLE} cwh_m where cwh_m.wave_id = w.id) or ` +
         `exists (select 1 from ${COMPETITIONS_TABLE} cwh_d where cwh_d.wave_id = w.id and cwh_d.chain_id is not null)))`
@@ -42,9 +46,37 @@ describe('heldBeforeReadySql', () => {
       mirrorWaves: false
     })('x.id');
     expect(neither).toBe(
-      `(not ${chainWaveIdSql('x.id')} and (exists (select 1 from ${COMPETITIONS_TABLE} cwh_d where cwh_d.wave_id = x.id and cwh_d.chain_id is not null)))`
+      `(${chainWaveIdSql('x.id')} or (exists (select 1 from ${COMPETITIONS_TABLE} cwh_d where cwh_d.wave_id = x.id and cwh_d.chain_id is not null)))`
     );
   });
+
+  it('counts a chain id as held whichever tables exist, none included', () => {
+    for (const chainWaves of [true, false]) {
+      for (const mirrorWaves of [true, false]) {
+        const held = heldBeforeReadySql({ chainWaves, mirrorWaves })('y.id');
+        expect(held.startsWith(`(${chainWaveIdSql('y.id')} or (`)).toBe(true);
+        expect(held).not.toContain(`not ${chainWaveIdSql('y.id')}`);
+      }
+    }
+  });
+
+  it.each([
+    ['before the switch-on', { switchedOn: false as const }],
+    [
+      'after it, until the index is ready',
+      { switchedOn: true as const, heldSql: null }
+    ]
+  ])(
+    'reads a wave made on the chain as held, %s: on the wave and in the walk up',
+    (_name, chain) => {
+      const sql = wavesScopeSql('w', { ...chain, heldBeforeReadySql: all });
+      expect(sql.select).toContain(
+        `${all('w.id')} as ${HELD_BEFORE_READY_COLUMN}`
+      );
+      expect(sql.stays).toContain(all('w.id'));
+      expect(sql.stays).toContain(all('w_aw.id'));
+    }
+  );
 });
 
 describe('scopeChainTables', () => {

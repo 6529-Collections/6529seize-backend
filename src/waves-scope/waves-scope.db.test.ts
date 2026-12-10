@@ -27,6 +27,7 @@ import { WAVES_FREEZE_AT_ENV } from '@/waves-freeze/waves-freeze';
 import {
   ChainState,
   ChainStateSql,
+  isChainWaveId,
   RECORDS_WAVE_ID_ENV,
   scopeFromRow,
   ScopeWave,
@@ -69,6 +70,8 @@ const wave = (id: string, props: Partial<WaveEntity> = {}) =>
   aWave(props, { id, name: id });
 
 const CHAIN_MADE = '0x' + 'cd'.repeat(32);
+/** A direct message with a chain id. */
+const CHAIN_DM = '0x' + 'dc'.repeat(32);
 /** The network the test's chain index has read. */
 const NETWORK = '0x' + 'ee'.repeat(32);
 
@@ -122,8 +125,10 @@ const WAVES = [
     parent_wave_id: 'self-parent',
     admin_group_id: 'hidden'
   }),
-  // A wave made on the chain keeps its chain id.
-  wave(CHAIN_MADE)
+  // A wave made on the chain keeps its chain id, and its created_at is the
+  // chain's, after the freeze.
+  wave(CHAIN_MADE, { created_at: AFTER }),
+  wave(CHAIN_DM, { is_direct_message: true, created_at: AFTER })
 ];
 
 const CURATIONS = [
@@ -177,6 +182,17 @@ const HELD = new Set(['moving', 'members-only', 'dm', CHAIN_MADE]);
 /** Of HELD, the imported waves: those a chain_waves legacy row names. */
 const HELD_IMPORTED = new Set(
   Array.from(HELD).filter((id) => !id.startsWith('0x'))
+);
+
+/**
+ * The waves the chain holds while the rule decides, as heldBeforeReadySql
+ * reads them with the chain index's rows written: the imported ones it
+ * names, and every wave made on the chain, by its id alone.
+ */
+const HELD_BEFORE_READY = new Set(
+  WAVES.map((it) => it.id).filter(
+    (id) => HELD_IMPORTED.has(id) || isChainWaveId(id)
+  )
 );
 
 /**
@@ -446,7 +462,7 @@ describeWithSeed(
           });
           for (const entity of WAVES) {
             const ts = staysOnSite(
-              scopeWave(entity, new Set<string>(), HELD_IMPORTED),
+              scopeWave(entity, new Set<string>(), HELD_BEFORE_READY),
               GROUPS_BY_ID,
               {
                 recordsWaveId: 'records',
@@ -470,6 +486,12 @@ describeWithSeed(
           expect(sql.get('subwave')?.stays).toBe(false);
           expect(sql.get('sub-subwave')?.stays).toBe(false);
           expect(sql.get('dm')?.reasons).toEqual([StayReason.DIRECT_MESSAGE]);
+          // A wave made on the chain, made after the freeze, moves too; a
+          // direct message made there stays.
+          expect(sql.get(CHAIN_MADE)).toEqual({ stays: false, reasons: [] });
+          expect(sql.get(CHAIN_DM)?.reasons).toEqual([
+            StayReason.DIRECT_MESSAGE
+          ]);
         });
       }
     );
@@ -547,25 +569,25 @@ describeWithSeed(
       }
     );
 
-    it('never counts a wave made on the chain as held: it keeps its own answer', async () => {
+    it('counts a wave made on the chain as held by its id alone, whichever tables exist', async () => {
       const opts = { forcePool: DbPoolName.WRITE };
-      await sqlExecutor.execute(
-        `insert into ${WAVES_CHAIN_MIRROR_WAVES_TABLE} (chain_wave_id, wave_id, updated_at) values (:id, :id, 1)`,
-        { id: CHAIN_MADE },
-        opts
-      );
-      const held = heldBeforeReadySql(
-        await scopeChainTables(sqlExecutor, opts)
-      );
-      const rows = await sqlExecutor.execute<{ id: string; held: number }>(
-        `select w.id, ${held('w.id')} as held from waves w where w.id in (:ids) order by w.id`,
-        { ids: [CHAIN_MADE, 'moving'] },
-        opts
-      );
-      expect(rows.map((row) => [row.id, Number(row.held)])).toEqual([
-        [CHAIN_MADE, 0],
-        ['moving', 0]
-      ]);
+      const tables = await scopeChainTables(sqlExecutor, opts);
+      for (const held of [
+        heldBeforeReadySql(tables),
+        heldBeforeReadySql({ chainWaves: false, mirrorWaves: false })
+      ]) {
+        const rows = await sqlExecutor.execute<{ id: string; held: number }>(
+          `select w.id, ${held('w.id')} as held from waves w where w.id in (:ids) order by w.id`,
+          { ids: [CHAIN_MADE, CHAIN_DM, 'moving'] },
+          opts
+        );
+        // No row names any of them: only the chain ids are held.
+        expect(rows.map((row) => [row.id, Number(row.held)])).toEqual([
+          [CHAIN_MADE, 1],
+          [CHAIN_DM, 1],
+          ['moving', 0]
+        ]);
+      }
     });
 
     it('keeps the waves the rule keeps, for the reasons it gives', async () => {
@@ -601,7 +623,10 @@ describeWithSeed(
         'under-orphan': parent,
         'sub-of-moving': [],
         'self-parent': hidden,
-        [CHAIN_MADE]: []
+        // The rule alone keeps a wave made on the chain: made after the
+        // freeze. Its callers count it as held (heldBeforeReadySql).
+        [CHAIN_MADE]: [StayReason.CREATED_AFTER_FREEZE],
+        [CHAIN_DM]: [StayReason.DIRECT_MESSAGE, StayReason.CREATED_AFTER_FREEZE]
       });
     });
 
