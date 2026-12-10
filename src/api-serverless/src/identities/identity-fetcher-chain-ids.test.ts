@@ -1,5 +1,8 @@
+import { ChainIdOutputContext } from '@/chain-ids/chain-id-output';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
+import { IdentityChainIds } from '@/identities/identity-chain-ids';
 import { IdentityFetcher } from './identity.fetcher';
 
 jest.mock('@/identity-chain-mirror/chain-identity-reads', () => ({
@@ -37,7 +40,9 @@ function identity(profileId: string): IdentityEntity {
   } as unknown as IdentityEntity;
 }
 
-function createFetcher() {
+function createFetcher(
+  chainIdsFinder?: ConstructorParameters<typeof IdentityFetcher>[5]
+) {
   const identitiesDb = {
     getIdentitiesByIds: jest
       .fn()
@@ -85,7 +90,7 @@ function createFetcher() {
     {} as never,
     {} as never,
     () => ({ resolveName: jest.fn() }),
-    { findByProfileIds }
+    chainIdsFinder ?? { findByProfileIds }
   );
   return { fetcher, findByProfileIds, identitiesDb };
 }
@@ -167,5 +172,88 @@ describe('IdentityFetcher chain ids', () => {
     expect(found?.chain_id).toBe(ON_CHAIN_ID);
     expect(findByProfileIds).toHaveBeenCalledTimes(1);
     expect(findByProfileIds).toHaveBeenCalledWith([ON_CHAIN], {});
+  });
+});
+
+describe('IdentityFetcher when the chain id lookup fails', () => {
+  const failure = new Error('resolver down');
+
+  function createFailingFetcher() {
+    jest.spyOn(chainIdResolver, 'toChainIds').mockRejectedValue(failure);
+    const created = createFetcher(new IdentityChainIds());
+    (created.fetcher as any).cicDb = {
+      getLatestBiosByProfileIds: jest.fn().mockResolvedValue([])
+    };
+    (created.fetcher as any).ratingsDb = {
+      getTopAbsoluteRepCategoriesByTargetIds: jest.fn().mockResolvedValue([])
+    };
+    return created;
+  }
+
+  beforeEach(() => {
+    jest
+      .spyOn(profileWavesDb, 'findProfileWaveIdsByProfileIds')
+      .mockResolvedValue({});
+    jest
+      .spyOn(profileWavesDb, 'findProfileWaveMinsByProfileIds')
+      .mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('still reads an identity, with a null chain id', async () => {
+    const { fetcher } = createFailingFetcher();
+
+    const found = await fetcher.getIdentityAndConsolidationsByIdentityKey(
+      { identityKey: ON_CHAIN },
+      {}
+    );
+
+    expect(found?.id).toBe(ON_CHAIN);
+    expect(found?.chain_id).toBeNull();
+  });
+
+  it('still reads profiles, with null chain ids', async () => {
+    const { fetcher } = createFailingFetcher();
+
+    const profiles = await fetcher.getOverviewsByIds([ON_CHAIN, ARCHIVED], {});
+
+    expect(profiles[ON_CHAIN].chain_id).toBeNull();
+    expect(profiles[ARCHIVED].chain_id).toBeNull();
+  });
+
+  it('still reads drop authors, v1 and v2, with null chain ids', async () => {
+    const { fetcher } = createFailingFetcher();
+
+    const authors = await fetcher.getDropResolvedIdentitiesByIds(
+      { ids: [ON_CHAIN] },
+      {}
+    );
+    const authorsV2 = await fetcher.getDropResolvedIdentityProfilesV2ByIds(
+      { ids: [ON_CHAIN] },
+      {}
+    );
+
+    expect(authors[ON_CHAIN].handle).toBe('handle-1');
+    expect(authors[ON_CHAIN].chain_id).toBeNull();
+    expect(authorsV2[ON_CHAIN].handle).toBe('on');
+    expect(authorsV2[ON_CHAIN].chain_id).toBeNull();
+  });
+
+  it('fails the read under a strict context', async () => {
+    const { fetcher } = createFailingFetcher();
+    const strict: ChainIdOutputContext = { strictChainIdOutputs: true };
+
+    await expect(fetcher.getOverviewsByIds([ON_CHAIN], strict)).rejects.toBe(
+      failure
+    );
+    await expect(
+      fetcher.getIdentityAndConsolidationsByIdentityKey(
+        { identityKey: ON_CHAIN },
+        strict
+      )
+    ).rejects.toBe(failure);
   });
 });

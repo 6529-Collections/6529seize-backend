@@ -1,4 +1,5 @@
 import fc from 'fast-check';
+import { ChainIdOutputContext } from '@/chain-ids/chain-id-output';
 import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { IdentityChainIds, identityChainIdOf } from './identity-chain-ids';
 
@@ -37,6 +38,39 @@ describe('IdentityChainIds', () => {
       ['profile-1', 'profile-2'],
       ctx
     );
+  });
+
+  it('gives no chain ids when the shared resolver fails', async () => {
+    const toChainIds = jest
+      .spyOn(chainIdResolver, 'toChainIds')
+      .mockRejectedValue(new Error('resolver down'));
+    try {
+      await expect(
+        new IdentityChainIds().findByProfileIds(['profile-1'], {})
+      ).resolves.toEqual(new Map());
+    } finally {
+      toChainIds.mockRestore();
+    }
+  });
+
+  it('still throws when the shared resolver fails under a strict context', async () => {
+    const failure = new Error('resolver down');
+    const toChainIds = jest
+      .spyOn(chainIdResolver, 'toChainIds')
+      .mockRejectedValue(failure);
+    const strict: ChainIdOutputContext = { strictChainIdOutputs: true };
+    try {
+      await expect(
+        new IdentityChainIds().findByProfileIds(['profile-1'], strict)
+      ).rejects.toBe(failure);
+      expect(toChainIds).toHaveBeenCalledWith(
+        'identity',
+        ['profile-1'],
+        strict
+      );
+    } finally {
+      toChainIds.mockRestore();
+    }
   });
 
   it('uses the shared resolver, read when used, when none is given', async () => {
