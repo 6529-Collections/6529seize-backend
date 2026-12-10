@@ -359,6 +359,9 @@ export function planNativeEntries(input: {
     const dropId = versions.rootOf(entry.entryId);
     // A new drop waits while a full read after a feed gap is under way: the
     // row of a version it replaced may not be in yet. An edit goes on.
+    // Known gap: votes on the entry while it waits get no history row and
+    // are not read again, so its board takes the chain's score until its
+    // next logged vote (as for any wait on an entry's first drop).
     if (!rows.has(dropId) && lookups.newDropsHeld) {
       counter.wait('native_entry_full_read_after_gap');
       continue;

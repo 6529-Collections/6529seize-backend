@@ -294,7 +294,7 @@ describe('WavesChainMirror: when it runs', () => {
     expect(store.transactions).toBe(0);
     expect(store.applied).toEqual([]);
     expect(store.savedStates).toEqual([]);
-    // An hourly full read checks no row again: the rebuild runs.
+    // A timed (daily) full read checks no row again: the rebuild runs.
     index.state = { ...index.state, trustFrom: 1 };
     expect((await mirror(store, index).run({ budgetMs: 10_000 })).mode).toBe(
       'write'
@@ -1581,14 +1581,14 @@ describe('WavesChainMirror: entries made on the chain', () => {
     const during = await held.make(WRITE).run({ budgetMs: 10_000 });
     expect(during.full.started).toBeNull();
     expect(held.store.state.indexGeneration).toBe(0);
-    // An hourly full read checks no row again: nothing waits.
-    const hourly = nativeWorld();
-    hourly.index.state = { ...hourly.index.state, ...afterGap, trustFrom: 1 };
-    await hourly.make(WRITE).run({ budgetMs: 10_000 });
-    expect(hourly.gate.check).toHaveBeenCalledWith(
+    // A timed (daily) full read checks no row again: nothing waits.
+    const daily = nativeWorld();
+    daily.index.state = { ...daily.index.state, ...afterGap, trustFrom: 1 };
+    await daily.make(WRITE).run({ budgetMs: 10_000 });
+    expect(daily.gate.check).toHaveBeenCalledWith(
       expect.objectContaining({ dropId: EN, operation: 'CREATE' })
     );
-    expect(nativeWrites(hourly.store)).toHaveLength(1);
+    expect(nativeWrites(daily.store)).toHaveLength(1);
     // Once the full read ends, its pass starts and writes the drop.
     held.index.state = { ...held.index.state, fullPhase: null };
     const after = await held.make(WRITE).run({ budgetMs: 10_000 });
