@@ -87,14 +87,22 @@ const chainMembers = aUserGroup(
   },
   { id: 'chain-members', name: 'Chain members' }
 );
-const ctx = {
-  authenticationContext: new AuthenticationContext({
-    authenticatedWallet: wallet.address,
-    authenticatedProfileId: actor,
-    roleProfileId: null,
-    activeProxyActions: []
-  })
-};
+/**
+ * A new context for each test, made in the first beforeEach below. A
+ * context keeps some reads for its life, as one request does, so one
+ * context for the whole file would give a test an earlier test's reads.
+ */
+function newContext() {
+  return {
+    authenticationContext: new AuthenticationContext({
+      authenticatedWallet: wallet.address,
+      authenticatedProfileId: actor,
+      roleProfileId: null,
+      activeProxyActions: []
+    })
+  };
+}
+let ctx = newContext();
 const participation = {
   group_id: null,
   signature_required: false,
@@ -268,6 +276,7 @@ describeWithSeed(
   () => {
     let originalApiBaseUrl: string | undefined;
     beforeEach(() => {
+      ctx = newContext();
       requestMetadata = [];
       originalApiBaseUrl = process.env.API_BASE_URL;
       process.env.API_BASE_URL = 'https://api.6529.io/api';
