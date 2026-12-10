@@ -1340,9 +1340,9 @@ describe('entry chain ids', () => {
       {}
     );
 
-    expect(result['entry-1'].moderation.can_view).toBe(false);
+    expect(result['entry-1'].moderation?.can_view).toBe(false);
     expect(result['entry-1'].chain_id).toBeNull();
-    expect(result['chat-1'].reply_to_drop?.moderation.can_view).toBe(false);
+    expect(result['chat-1'].reply_to_drop?.moderation?.can_view).toBe(false);
     expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
   });
 
