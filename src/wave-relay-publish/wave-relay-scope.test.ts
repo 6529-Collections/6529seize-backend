@@ -344,7 +344,7 @@ describe('stayingWaveSql', () => {
     expect(stayingWaveSql('w', 'not_ready', null)).toContain("regexp '^0x");
   });
 
-  it('keeps of a wave the chain already holds only direct_message and records_wave, until the index\x27s full read', () => {
+  it("keeps of a wave the chain already holds only direct_message and records_wave, until the index's full read", () => {
     const held = heldBeforeReadySql({ chainWaves: true, mirrorWaves: true });
     const sql = stayingWaveSql('w', 'not_ready', held);
     expect(sql).toBe(
