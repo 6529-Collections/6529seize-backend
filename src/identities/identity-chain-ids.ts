@@ -15,7 +15,17 @@ const NO_CHAIN_IDS: IdentityChainIdsById = new Map();
  * once per object.
  */
 export class IdentityChainIds {
-  constructor(private readonly resolver: Pick<ChainIdResolver, 'toChainIds'>) {}
+  constructor(
+    private readonly resolver?: Pick<ChainIdResolver, 'toChainIds'>
+  ) {}
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toChainIds'> {
+    return this.resolver ?? chainIdResolver;
+  }
 
   async findByProfileIds(
     profileIds: Iterable<string | null | undefined>,
@@ -27,7 +37,7 @@ export class IdentityChainIds {
     if (!ids.length) {
       return NO_CHAIN_IDS;
     }
-    return this.resolver.toChainIds('identity', ids, ctx);
+    return this.chainIdLookup.toChainIds('identity', ids, ctx);
   }
 }
 
@@ -39,4 +49,4 @@ export function identityChainIdOf(
   return profileId ? (chainIds.get(profileId) ?? null) : null;
 }
 
-export const identityChainIds = new IdentityChainIds(chainIdResolver);
+export const identityChainIds = new IdentityChainIds();

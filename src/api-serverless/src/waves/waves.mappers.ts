@@ -3,6 +3,8 @@ import {
   ActivityEventTargetType
 } from '../../../entities/IActivityEvent';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { mapWaveCurationGroups } from '@/api/waves/wave-curation-groups.mapper';
 import {
   ParticipationRequiredMedia,
   WaveCreditScope,
@@ -810,34 +812,22 @@ export class WavesMappers {
         },
         ctx.connection
       );
-    const curationDisplayNames = await moderationPresentationService.groupNames(
-      curationEntities,
-      ctx
-    );
-    const curations: Record<string, ApiGroup> = curationEntities.reduce(
-      (acc, curationEntity) => {
-        const isHidden =
-          curationEntity.is_private &&
-          !groupIdsUserIsEligibleFor.includes(curationEntity.id) &&
-          curationEntity.created_by !== authenticatedUserId;
-        if (isHidden) {
-          acc[curationEntity.id] = {
-            is_hidden: true
-          };
-        } else {
-          acc[curationEntity.id] = {
-            id: curationEntity.id,
-            name: curationDisplayNames[curationEntity.id],
-            author: profileMins[curationEntity.created_by],
-            created_at: new Date(curationEntity.created_at).getTime(),
-            is_hidden: false,
-            is_direct_message: curationEntity.is_direct_message
-          };
-        }
-        return acc;
-      },
-      {} as Record<string, ApiGroup>
-    );
+    const [curationDisplayNames, groupChainIds] = await Promise.all([
+      moderationPresentationService.groupNames(curationEntities, ctx),
+      chainIdResolver.toChainIds(
+        'group',
+        curationEntities.map((it) => it.id),
+        ctx
+      )
+    ]);
+    const curations = mapWaveCurationGroups({
+      groups: curationEntities,
+      displayNames: curationDisplayNames,
+      chainIds: groupChainIds,
+      profiles: profileMins,
+      groupIdsUserIsEligibleFor,
+      authenticatedUserId
+    });
     ctx.timer?.stop('wavesMappers->getRelatedData');
     return {
       contributors: contributorsOverViews,

@@ -166,6 +166,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
     },
     wave: {
       id: 'wave-1',
+      chain_id: null,
       name: 'Wave',
       creator: makeApiProfileMin({
         id: 'creator-1',

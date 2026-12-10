@@ -1,4 +1,5 @@
 import fc from 'fast-check';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { IdentityChainIds, identityChainIdOf } from './identity-chain-ids';
 
 const CHAIN_ID = `0x${'1f'.repeat(32)}`;
@@ -36,6 +37,21 @@ describe('IdentityChainIds', () => {
       ['profile-1', 'profile-2'],
       ctx
     );
+  });
+
+  it('uses the shared resolver, read when used, when none is given', async () => {
+    const found = new Map([['profile-1', CHAIN_ID]]);
+    const toChainIds = jest
+      .spyOn(chainIdResolver, 'toChainIds')
+      .mockResolvedValue(found);
+    try {
+      await expect(
+        new IdentityChainIds().findByProfileIds(['profile-1'], {})
+      ).resolves.toBe(found);
+      expect(toChainIds).toHaveBeenCalledWith('identity', ['profile-1'], {});
+    } finally {
+      toChainIds.mockRestore();
+    }
   });
 
   it('asks once for any batch, with every distinct id', async () => {

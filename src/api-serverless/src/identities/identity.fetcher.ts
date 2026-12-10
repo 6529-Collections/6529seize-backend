@@ -35,6 +35,11 @@ import {
 } from '@/identity-chain-mirror/chain-identity-reads';
 import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
 import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import {
   identityChainIdOf,
   identityChainIds,
   IdentityChainIds
@@ -62,8 +67,17 @@ export class IdentityFetcher {
     private readonly identityChainIds: Pick<
       IdentityChainIds,
       'findByProfileIds'
-    >
+    >,
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
   ) {}
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
+  }
 
   private resolveApiProfileClassification(
     classification: string | null
@@ -108,6 +122,8 @@ export class IdentityFetcher {
       );
       if (UUID_REGEX.exec(key)) {
         return this.getIdentityAndConsolidationsByProfileId(key, ctx);
+      } else if (chainIdOf(key)) {
+        return await this.getIdentityAndConsolidationsByChainId(key, ctx);
       } else if (key.endsWith('.eth')) {
         return await this.getIdentityAndConsolidationsByEnsName(key, ctx);
       } else if (WALLET_REGEX.exec(key)) {
@@ -119,6 +135,19 @@ export class IdentityFetcher {
         `${this.constructor.name}->getIdentityAndConsolidationsByIdentityKey(${key})`
       );
     }
+  }
+
+  /** An identity by its principal's chain id; null when it isn't known. */
+  private async getIdentityAndConsolidationsByChainId(
+    chainId: string,
+    ctx: RequestContext
+  ): Promise<ApiIdentity | null> {
+    const profileId = (
+      await this.chainIdLookup.toSiteIds('identity', [chainId], ctx)
+    ).get(chainId);
+    return profileId
+      ? this.getIdentityAndConsolidationsByProfileId(profileId, ctx)
+      : null;
   }
 
   public async getApiIdentityOverviewsByIds(
