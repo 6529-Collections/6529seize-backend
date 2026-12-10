@@ -215,6 +215,13 @@ describe('DropsMappers chain ids', () => {
     expect(entryChainIds.toChainIds).not.toHaveBeenCalled();
   });
 
+  it('fails the response when the chain id lookup fails', async () => {
+    const { mapper, entryChainIds } = createMapper();
+    entryChainIds.toChainIds.mockRejectedValue(new Error('lookup failed'));
+
+    await expect(mapRoots(mapper)).rejects.toThrow('lookup failed');
+  });
+
   it('hides the chain id of an entry whose author is anonymous', async () => {
     const { mapper } = createMapper();
     jest

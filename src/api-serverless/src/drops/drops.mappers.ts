@@ -766,10 +766,6 @@ export class DropsMappers {
       ctx.timer
     );
     const rootDropIds = new Set(entities.map((it) => it.id));
-    // Every drop in the response, nested ones too: one query for all.
-    const entryChainIdsPromise = timed('entryChainIds', () =>
-      findEntryChainIds(allEntities, ctx, this.entryChainIds)
-    );
     const mentionedWaveIds = collections.distinct(
       mentionedWaves.map((it) => it.wave_id)
     );
@@ -796,7 +792,8 @@ export class DropsMappers {
       mentionedWaveCreditNftsByWaveId,
       pinnedMentionedWaveIds,
       identityWaveIds,
-      visibleQuotedDropIds
+      visibleQuotedDropIds,
+      entryChainIds
     ] = await timed('mentionedWavesAndQuotes', () =>
       Promise.all([
         mentionedWaveIds.length
@@ -826,6 +823,10 @@ export class DropsMappers {
             groupIdsUserIsEligibleFor
           },
           ctx.connection
+        ),
+        // Every drop in the response, nested ones too: one query for all.
+        timed('entryChainIds', () =>
+          findEntryChainIds(allEntities, ctx, this.entryChainIds)
         )
       ])
     );
@@ -1054,7 +1055,6 @@ export class DropsMappers {
     const collapsedReplyRoots = replyIds.length
       ? await this.dropsDb.findCollapsedReplyRoots(replyIds, ctx)
       : {};
-    const entryChainIds = await entryChainIdsPromise;
     return entities.map<ApiDropWithoutWave>((dropEntity) => {
       const drop = this.toDrop({
         dropEntity,
