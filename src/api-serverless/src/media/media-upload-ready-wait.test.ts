@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
 import {
+  isMediaUploadFinished,
   isMediaUploadSettling,
   MEDIA_READY_WAIT,
   MEDIA_READY_WAIT_INTERVAL,
@@ -257,5 +258,11 @@ describe('MediaUploadReadyWait', () => {
       DropMediaUploadStatus.PROCESSING,
       DropMediaUploadStatus.SANITIZING
     ]);
+  });
+
+  it('treats only ready and failed as finished', () => {
+    expect(
+      Object.values(DropMediaUploadStatus).filter(isMediaUploadFinished)
+    ).toEqual([DropMediaUploadStatus.READY, DropMediaUploadStatus.FAILED]);
   });
 });

@@ -43,6 +43,14 @@ export function isMediaUploadSettling(status: string): boolean {
   return SETTLING_STATUSES.has(status);
 }
 
+/** Ready or failed: the upload's state never changes again. */
+export function isMediaUploadFinished(status: string): boolean {
+  return (
+    status === DropMediaUploadStatus.READY ||
+    status === DropMediaUploadStatus.FAILED
+  );
+}
+
 export function mapDropMediaStatus(status: string): ApiDropMediaStatus {
   switch (status) {
     case ApiDropMediaStatus.Uploading:
