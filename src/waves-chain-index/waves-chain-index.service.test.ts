@@ -524,6 +524,8 @@ describe('WavesChainIndex', () => {
       feedPart: 0,
       feedNext: chain.height + 1
     });
+    // The log is at the new cursor too: the mirror does not wait on it.
+    expect(db.state.eventsNext).toBe(db.state.feedNext);
     const done = await index.run({ budgetMs: BIG });
     expect(done.full.completed).toBe(true);
     // Wave roles are replaced whole; entries and votes go with the sweep.

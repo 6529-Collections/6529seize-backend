@@ -48,6 +48,7 @@ import {
   VoteTrust
 } from './waves-chain-index.events';
 import {
+  EditLink,
   emptyFeedEffects,
   FeedEffects,
   feedEffects,
@@ -1055,6 +1056,35 @@ export class WavesChainIndex {
     return { state, finished: true };
   }
 
+  /**
+   * An edited entry (status edited, rule version 16) with the entry that
+   * replaced it as `entryEditedTo` and the edit's block as `editedHeight`.
+   * From the feed's EntryEditedTo record of the batch (the block it came
+   * in), else read by key at `at`: the record (written once and kept) and
+   * the next entry's IdToNumber, whose `assignedHeight` is the block that
+   * made it, the edit's. The node's entry has neither field; the mirror
+   * follows the link to the latest version and resets ratings at the
+   * edit's block time. Any other entry is as read.
+   */
+  private async withEditLink(
+    entry: ChainObject | null,
+    edits: ReadonlyMap<string, EditLink>,
+    at: number
+  ): Promise<ChainObject | null> {
+    if (!entry || entry.status !== 'edited') return entry;
+    const entryId = idOf(entry, 'entryId');
+    if (!entryId) return entry;
+    const fed = edits.get(entryId);
+    const next = fed?.next ?? (await this.api.entryEditedTo(entryId, at));
+    if (!next) return entry;
+    const height = fed?.height ?? (await this.api.entryNumberHeight(next, at));
+    return {
+      ...entry,
+      entryEditedTo: next,
+      ...(height !== null ? { editedHeight: height } : {})
+    };
+  }
+
   /** Reads one object again: its row, or none when the chain has none. */
   private async refreshOne(
     table: IndexTableName,
@@ -1152,7 +1182,11 @@ export class WavesChainIndex {
       async (id) => {
         const entry = await this.refreshOne(
           'entries',
-          await this.api.entry(id, at),
+          await this.withEditLink(
+            await this.api.entry(id, at),
+            effects.edits,
+            at
+          ),
           entryRow,
           { entry_id: id },
           stamp,
@@ -1568,7 +1602,18 @@ export class WavesChainIndex {
       );
       const entries = page.items.filter((entry) => idOf(entry, 'entryId'));
       for (const chunk of chunks(entries, READ_CONCURRENCY)) {
-        await this.db.upsert('entries', chunk.map(entryRow), stamp);
+        // An edited entry's link is read by its key: a link written while
+        // the feed was not followed is never lost.
+        const linked = await Promise.all(
+          chunk.map((entry) =>
+            this.withEditLink(entry, new Map(), stamp.height)
+          )
+        );
+        await this.db.upsert(
+          'entries',
+          linked.map((entry) => entryRow(entry as ChainObject)),
+          stamp
+        );
         await Promise.all(
           chunk.map(async (entry) => {
             const votes = await this.api.entryVotes(
