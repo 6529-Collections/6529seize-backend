@@ -190,7 +190,11 @@ export function mirrorSettingsFromEnv(
   };
 }
 
-export type MirrorSkip = 'not_frozen' | 'index_not_ready' | 'no_principal_map';
+export type MirrorSkip =
+  | 'not_frozen'
+  | 'index_not_ready'
+  | 'index_mid_block'
+  | 'no_principal_map';
 
 export interface WavesChainMirrorReport {
   mode: 'skipped' | 'report' | 'write';
@@ -404,6 +408,10 @@ export class WavesChainMirror {
     if (index.lastFullAt === null || index.feedNext === null) {
       return skip('index_not_ready');
     }
+    // A block too large for one batch is applied in parts, over runs: until
+    // its last part, some of its rows are read and others not yet (an edit's
+    // new entry, say, without the link on the entry it replaced).
+    if (index.feedPart > 0) return skip('index_mid_block');
     if (!(await this.store.hasPrincipalMap())) return skip('no_principal_map');
     report.height = index.feedNext - 1;
     report.network = index.network;

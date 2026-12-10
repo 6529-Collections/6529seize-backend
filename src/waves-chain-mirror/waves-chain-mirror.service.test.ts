@@ -219,6 +219,26 @@ describe('WavesChainMirror: when it runs', () => {
     });
   });
 
+  it('waits, writing nothing, while the index is inside a block it applies in parts', async () => {
+    const { store, index } = world();
+    index.state = { ...index.state, feedNext: 101, feedPart: 1 };
+    const read = jest.spyOn(store, 'chainDecision');
+    expect(await mirror(store, index).run({ budgetMs: 10_000 })).toMatchObject({
+      mode: 'skipped',
+      skipped: 'index_mid_block'
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(store.transactions).toBe(0);
+    expect(store.applied).toEqual([]);
+    expect(store.savedStates).toEqual([]);
+    // Once the block's last part is in, it runs.
+    index.state = { ...index.state, feedNext: 102, feedPart: 0 };
+    const report = await mirror(store, index).run({ budgetMs: 10_000 });
+    expect(report.mode).toBe('write');
+    expect(read).toHaveBeenCalled();
+    expect(store.savedStates.length).toBeGreaterThan(0);
+  });
+
   it('mirrors groups and waves before decisions, only once the index read in full, in either mode', async () => {
     for (const settings of [WRITE, REPORT]) {
       const { store, index } = world();
