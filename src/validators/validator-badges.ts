@@ -16,12 +16,37 @@ export const VALIDATOR_BADGES_CACHE_MS = 60_000;
  */
 export const VALIDATOR_ROSTER_MAX_AGE_DAYS = 1;
 
+function errorAndDriverError(error: unknown): unknown[] {
+  return [error, (error as { driverError?: unknown })?.driverError];
+}
+
 function isMissingTable(error: unknown): boolean {
-  const candidates = [error, (error as { driverError?: unknown })?.driverError];
-  return candidates.some(
+  return errorAndDriverError(error).some(
     (candidate) =>
       (candidate as { code?: unknown } | null)?.code === 'ER_NO_SUCH_TABLE'
   );
+}
+
+/** The table the driver's message names ("Table 'db.t' doesn't exist"). */
+function missingTableName(error: unknown): string | null {
+  for (const candidate of errorAndDriverError(error)) {
+    const message = (candidate as { message?: unknown } | null)?.message;
+    const match =
+      typeof message === 'string'
+        ? /Table '(?:[^'.]+\.)?([^'.]+)' doesn't exist/.exec(message)
+        : null;
+    if (match) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+/** What a missing table needs: the account tables' scope, or the mirror. */
+function missingTableHint(table: string | null): string {
+  return table?.startsWith('identity_chain_')
+    ? "Badges need the identity chain mirror's tables"
+    : 'Run dbMigrationsLoop with db_schema_scope=validator-accounts';
 }
 
 /**
@@ -30,8 +55,9 @@ function isMissingTable(error: unknown): boolean {
  * identity (a few hundred rows), kept in memory for a minute. A roster
  * more than a day old counts as none. A failed read answers "no
  * validators" for a minute and is reported, except a missing table (the
- * API deployed before the `validator-accounts` schema scope ran), which is
- * only logged: a badge never breaks the profiles it rides on.
+ * API deployed before the `validator-accounts` schema scope ran, or where
+ * the identity chain mirror's tables don't exist), which is only logged,
+ * with its name: a badge never breaks the profiles it rides on.
  */
 export class ValidatorBadges {
   private readonly logger = Logger.get(this.constructor.name);
@@ -83,8 +109,9 @@ export class ValidatorBadges {
       );
     } catch (error) {
       if (isMissingTable(error)) {
+        const table = missingTableName(error);
         this.logger.warn(
-          `[VALIDATOR TABLES MISSING] [ANSWERING NONE] Run dbMigrationsLoop with db_schema_scope=validator-accounts`
+          `[TABLE MISSING] [${table ?? 'UNNAMED'}] [ANSWERING NONE] ${missingTableHint(table)}`
         );
       } else {
         this.logger.warn(`[VALIDATOR BADGES UNAVAILABLE] [ANSWERING NONE]`);
