@@ -488,6 +488,15 @@ describe('generateOpenApiRouteFiles', () => {
         },
         '/rep/categories/top': {
           get: operation('getTopRepCategories', 'ApiRepCategoryKind')
+        },
+        '/rep/categories/note': {
+          get: operation('getRepCategoryNote', 'ApiRepCategoryNote')
+        },
+        '/rep/categories/notes': {
+          get: operation('getRepCategoryNotes', 'ApiRepCategoryNotes')
+        },
+        '/rep/categories/either': {
+          get: operation('getRepCategoryEither', 'ApiRepCategoryEither')
         }
       },
       components: {
@@ -495,7 +504,17 @@ describe('generateOpenApiRouteFiles', () => {
           ApiRepCategoryNames: { type: 'array', items: { type: 'string' } },
           ApiRepCategoryAvailability: { type: 'boolean' },
           ApiRepCategoryCount: { type: 'integer' },
-          ApiRepCategoryKind: { type: 'string', enum: ['REP', 'NIC'] }
+          ApiRepCategoryKind: { type: 'string', enum: ['REP', 'NIC'] },
+          ApiRepCategoryNote: { type: 'string', nullable: true },
+          ApiRepCategoryNotes: {
+            type: 'array',
+            nullable: true,
+            items: { type: 'string', nullable: true }
+          },
+          ApiRepCategoryEither: {
+            type: 'string',
+            oneOf: [{ format: 'date' }, { format: 'uuid' }]
+          }
         }
       }
     };
@@ -514,9 +533,19 @@ describe('generateOpenApiRouteFiles', () => {
     expect(operations).not.toContain('models/ApiRepCategoryNames');
     expect(operations).not.toContain('models/ApiRepCategoryAvailability');
     expect(operations).not.toContain('models/ApiRepCategoryCount');
-    // A string enum has a generated model, so it is still imported.
+    expect(operations).toContain(
+      'export type GetRepCategoryNoteResponse = string | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryNotesResponse = (string | null)[] | null;'
+    );
+    // A string enum or a composed schema has a generated model, so it is
+    // still imported.
     expect(operations).toContain(
       "import { ApiRepCategoryKind } from '@/api/generated/models/ApiRepCategoryKind';"
+    );
+    expect(operations).toContain(
+      "import { ApiRepCategoryEither } from '@/api/generated/models/ApiRepCategoryEither';"
     );
   });
 

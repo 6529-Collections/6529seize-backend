@@ -21,6 +21,11 @@ type OpenApiSchema = {
   enum?: string[];
   $ref?: string;
   items?: OpenApiSchema;
+  nullable?: boolean;
+  allOf?: unknown[];
+  anyOf?: unknown[];
+  oneOf?: unknown[];
+  const?: unknown;
 };
 
 type OpenApiParameter = {
@@ -461,28 +466,51 @@ const PRIMITIVE_TYPE_EXPRESSIONS: Record<string, string> = {
   integer: 'number'
 };
 
+// Keys that make a schema more than a plain primitive.
+const NON_PRIMITIVE_KEYS = [
+  '$ref',
+  'enum',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'const'
+] as const;
+
+function withNull(typeExpression: string, schema: OpenApiSchema): string {
+  return schema.nullable === true ? `${typeExpression} | null` : typeExpression;
+}
+
 function getPrimitiveTypeExpression(
   schema: OpenApiSchema | undefined
 ): string | null {
-  if (!schema?.type || schema.enum || schema.$ref) {
+  if (!schema?.type || NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
     return null;
   }
-  return PRIMITIVE_TYPE_EXPRESSIONS[schema.type] ?? null;
+  const typeExpression = PRIMITIVE_TYPE_EXPRESSIONS[schema.type];
+  return typeExpression ? withNull(typeExpression, schema) : null;
 }
 
 /**
  * The TypeScript type of a named schema that the model generator writes no
- * file for: a primitive (`string`, `boolean`, `number`) or an array of
- * primitives. Null for every other schema, which has a model.
+ * file for: a plain primitive (`string`, `boolean`, `number`, `integer`) or
+ * an array whose items are one, either `nullable`. Null for every other
+ * schema, including enums and composed schemas, which keep their model.
  */
 function getAliasTypeExpression(
   schema: OpenApiSchema | undefined
 ): string | null {
-  if (schema?.type === 'array') {
-    const itemType = getPrimitiveTypeExpression(schema.items);
-    return itemType ? `${itemType}[]` : null;
+  if (schema?.type !== 'array') {
+    return getPrimitiveTypeExpression(schema);
   }
-  return getPrimitiveTypeExpression(schema);
+  if (NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
+    return null;
+  }
+  const itemType = getPrimitiveTypeExpression(schema.items);
+  if (!itemType) {
+    return null;
+  }
+  const items = schema.items?.nullable === true ? `(${itemType})` : itemType;
+  return withNull(`${items}[]`, schema);
 }
 
 function getResponseType(
