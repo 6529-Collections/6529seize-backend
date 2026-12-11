@@ -179,6 +179,22 @@
           "lambda:CreateAlias and lambda:PutProvisionedConcurrencyConfig in eu-west-1"
         ]
       }
+    },
+    {
+      "name": "ValidatorRosterProductionDeployment",
+      "file": "ValidatorRosterProductionDeployment.json",
+      "type": "customer-managed policy",
+      "arn": "arn:aws:iam::ACCOUNT_ID:policy/ValidatorRosterProductionDeployment",
+      "version": "v1",
+      "installed_at": "2026-12-11T14:08:00+00:00",
+      "recorded_at": "2026-12-11T15:12:00+00:00",
+      "attached_to_role": true,
+      "remote_document_matches_file": true,
+      "simulation": {
+        "allowed": [
+          "the validatorRosterLoop function, its validatorRosterLoop-prod stack and its validatorRosterLoop-prod-hourly schedule in us-east-1"
+        ]
+      }
     }
   ]
 }
