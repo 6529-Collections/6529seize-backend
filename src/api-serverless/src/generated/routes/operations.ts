@@ -209,6 +209,7 @@ import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlob
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
 import { ApiGlobalTdhHistoryPage } from '@/api/generated/models/ApiGlobalTdhHistoryPage';
 import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
+import { ApiGroupDetails } from '@/api/generated/models/ApiGroupDetails';
 import { ApiGroupFull } from '@/api/generated/models/ApiGroupFull';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
@@ -2879,6 +2880,22 @@ export type SearchUserGroupsRequest = Request<
   ApiResponse<SearchUserGroupsResponse>,
   never,
   SearchUserGroupsQuery,
+  Record<string, never>
+>;
+
+export interface GetGroupByIdPathParams {
+  "group_id": string;
+}
+
+export type GetGroupByIdQuery = Record<string, never>;
+
+export type GetGroupByIdResponse = ApiGroupDetails;
+
+export type GetGroupByIdRequest = Request<
+  GetGroupByIdPathParams,
+  ApiResponse<GetGroupByIdResponse>,
+  never,
+  GetGroupByIdQuery,
   Record<string, never>
 >;
 

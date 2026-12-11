@@ -8,9 +8,16 @@ import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import { ExtractJwt, Strategy as JwtStrategy } from 'passport-jwt';
 import { parse } from 'yaml';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import { maybeAuthenticatedUser } from '@/api/auth/auth';
+import type { GetGroupByIdRequest } from '@/api/generated/routes/operations';
+import {
+  openApiOperation,
+  runOpenApiOperation
+} from '@/api/openapi-validation/openapi-route-validation';
+import { buildOpenApiValidation } from '../../generate-openapi-validators';
 import { USER_GROUPS_TABLE } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
-import userGroupsRoutes from './user-groups.routes';
+import { handleGetGroupById } from './user-groups.handlers';
 
 jest.mock('passport', () => {
   const actual = jest.requireActual<typeof import('passport')>('passport');
@@ -21,6 +28,40 @@ jest.mock('passport', () => {
     authenticate: actual.authenticate.bind(actual)
   };
 });
+
+/** Evaluates a generated validator module; `./runtime` is its only require. */
+function evaluateModule(code: string, runtime?: unknown): any {
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', code)(
+    module,
+    module.exports,
+    (id: string) => {
+      if (id !== './runtime') throw new Error(`unexpected require ${id}`);
+      return runtime;
+    }
+  );
+  return module.exports;
+}
+
+type Spec = {
+  paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+};
+
+/** The 200 response validator the API runs, built from the real spec. */
+function groupResponseValidator(spec: Spec): (body: unknown) => boolean {
+  const build = buildOpenApiValidation(spec as never, [
+    {
+      operationId: 'getGroupById',
+      method: 'get',
+      openApiPath: '/groups/{group_id}',
+      responseMode: 'json',
+      operation: spec.paths['/groups/{group_id}'].get
+    }
+  ]);
+  const code = build.modules.getGroupById?.response;
+  if (!code) throw new Error('getGroupById has no response validator');
+  return evaluateModule(code, evaluateModule(build.runtimeCode)).r;
+}
 
 describe('get group by ID OpenAPI contract', () => {
   it('documents the existing success body, errors, and optional bearer auth', () => {
@@ -85,7 +126,19 @@ describe('get group by ID OpenAPI contract', () => {
     passport.use(new AnonymousStrategy());
     const app = express();
     app.use(passport.initialize());
-    app.use('/api/groups', userGroupsRoutes);
+    // The same chain as the generated route: contract, optional auth, then
+    // the handler through runOpenApiOperation.
+    app.get(
+      '/api/groups/:group_id',
+      openApiOperation('getGroupById'),
+      maybeAuthenticatedUser(),
+      (req, res, next) => {
+        const request = req as unknown as GetGroupByIdRequest;
+        runOpenApiOperation(request, res, () =>
+          handleGetGroupById(request)
+        ).catch(next);
+      }
+    );
     app.use(customErrorMiddleware());
     const server = await new Promise<Server>((ready) => {
       const listener = app.listen(0, '127.0.0.1', () => ready(listener));
@@ -99,7 +152,15 @@ describe('get group by ID OpenAPI contract', () => {
       const base = `http://127.0.0.1:${address.port}/api/groups`;
       const response = await fetch(`${base}/${groupId}`);
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({
+      const body = (await response.json()) as Record<string, unknown>;
+      const spec = parse(
+        readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
+      ) as Spec;
+      const matchesSpec = groupResponseValidator(spec);
+      expect(matchesSpec(body)).toBe(true);
+      // The check bites: a wrong field type fails it.
+      expect(matchesSpec({ ...body, created_at: 'soon' })).toBe(false);
+      expect(body).toMatchObject({
         id: groupId,
         name: 'Public group',
         created_at: createdAt.getTime(),

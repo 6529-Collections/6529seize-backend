@@ -441,11 +441,6 @@
   },
   {
     "method": "GET",
-    "path": "/groups/:group_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/groups/:group_id/identity_groups/:identity_group_id",
     "reason": "legacy, migrate"
   },
