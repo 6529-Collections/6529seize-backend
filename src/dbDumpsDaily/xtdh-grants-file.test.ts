@@ -1,5 +1,6 @@
-import type { PutObjectCommand } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import {
+  retryXTdhGrantsFile,
   writeXTdhGrantsFile,
   XTDH_GRANTS_FILE_COLUMNS,
   xTdhGrantsFileKey
@@ -293,6 +294,183 @@ describe('the xTDH grants file', () => {
       const db = fakeDb();
       const s3 = fakeS3();
       await expect(write(db, s3, now)).resolves.toBeNull();
+      expect(db.execute).not.toHaveBeenCalled();
+      expect(s3.send).not.toHaveBeenCalled();
+    }
+  });
+
+  it('writes with no HEAD and no condition', async () => {
+    const s3 = fakeS3();
+    await write(fakeDb(), s3);
+    expect(s3.send).toHaveBeenCalledTimes(1);
+    expect(s3.send.mock.calls[0][0]).toBeInstanceOf(PutObjectCommand);
+    expect(putInput(s3)).not.toHaveProperty('IfNoneMatch');
+  });
+});
+
+// An S3 error as the SDK throws it: a name and the HTTP status.
+const s3Error = (status: number, name: string) =>
+  Object.assign(new Error(name), {
+    name,
+    $metadata: { httpStatusCode: status }
+  });
+
+type S3Answer = 'ok' | ReturnType<typeof s3Error>;
+
+// Answers the HEAD and the put as told. By default the file is missing
+// (404) and the put succeeds.
+function retryS3({
+  head = s3Error(404, 'NotFound'),
+  put = 'ok'
+}: { head?: S3Answer; put?: S3Answer } = {}) {
+  return {
+    send: jest.fn(async (command: PutObjectCommand | HeadObjectCommand) => {
+      const answer = command instanceof HeadObjectCommand ? head : put;
+      if (answer !== 'ok') throw answer;
+      return {};
+    })
+  };
+}
+
+const FRI_0300 = new Date('2026-12-11T03:00:00.000Z');
+const FRI_KEY = 'db-dumps/production/xtdh-grants-2026-12-11.csv';
+const ALREADY_OUT = { skipped: `${FRI_KEY} is already out` };
+
+const retry = (
+  db: { execute: jest.Mock },
+  s3: ReturnType<typeof retryS3>,
+  now = FRI_0300
+) =>
+  retryXTdhGrantsFile({
+    db,
+    s3,
+    bucket: 'images-bucket',
+    nodeEnv: 'production',
+    now
+  });
+
+const sent = (s3: ReturnType<typeof retryS3>) =>
+  s3.send.mock.calls.map(([command]) =>
+    command instanceof HeadObjectCommand
+      ? { head: command.input }
+      : { put: command.input }
+  );
+
+describe('the xTDH grants file retry', () => {
+  it('writes the missing file with the daily body, only if it is still missing', async () => {
+    const daily = fakeS3();
+    await write(fakeDb(), daily);
+    const db = fakeDb();
+    const s3 = retryS3();
+    await expect(retry(db, s3)).resolves.toEqual({ written: FRI_KEY });
+    expect(sent(s3)).toEqual([
+      { head: { Bucket: 'images-bucket', Key: FRI_KEY } },
+      {
+        put: {
+          Bucket: 'images-bucket',
+          Key: FRI_KEY,
+          Body: putInput(daily).Body,
+          ContentType: 'text/csv',
+          IfNoneMatch: '*'
+        }
+      }
+    ]);
+  });
+
+  it("goes on to the conditional write after a 403, which S3 gives for a missing key to a role that can't list the bucket", async () => {
+    const s3 = retryS3({ head: s3Error(403, 'Forbidden') });
+    await expect(retry(fakeDb(), s3)).resolves.toEqual({ written: FRI_KEY });
+    expect(sent(s3)[1]).toMatchObject({ put: { IfNoneMatch: '*' } });
+  });
+
+  it('skips a file that is out, reading nothing more', async () => {
+    const db = fakeDb();
+    const s3 = retryS3({ head: 'ok' });
+    await expect(retry(db, s3)).resolves.toEqual(ALREADY_OUT);
+    expect(db.execute).not.toHaveBeenCalled();
+    expect(s3.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a 412, the file came out after the HEAD', 412, 'PreconditionFailed'],
+    [
+      'a 409, another write of the file is under way',
+      409,
+      'ConditionalRequestConflict'
+    ]
+  ])(
+    'skips when S3 refuses the conditional write with %s',
+    async (_what, status, name) => {
+      const s3 = retryS3({ put: s3Error(status, name) });
+      await expect(retry(fakeDb(), s3)).resolves.toEqual(ALREADY_OUT);
+      expect(s3.send).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("skips, and writes nothing, when the stats in force aren't today's", async () => {
+    const s3 = retryS3();
+    const db = fakeDb({
+      meta: [
+        {
+          active_slot: 'b',
+          as_of_midnight_ms: THU_MIDNIGHT,
+          last_updated_at: ACTIVATED
+        }
+      ]
+    });
+    await expect(retry(db, s3)).resolves.toEqual({
+      skipped:
+        'xTDH grants file for 2026-12-11 not written: the xTDH stats in force were activated on 2026-12-10'
+    });
+    expect(db.execute).toHaveBeenCalledTimes(1);
+    expect(s3.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the HEAD fails', 'head', 500, 'InternalError'],
+    ['the put is denied', 'put', 403, 'AccessDenied'],
+    ['the put fails', 'put', 500, 'InternalError']
+  ] as const)('throws when %s', async (_what, step, status, name) => {
+    const error = s3Error(status, name);
+    await expect(retry(fakeDb(), retryS3({ [step]: error }))).rejects.toBe(
+      error
+    );
+  });
+
+  it('throws, and writes nothing, without a stats row', async () => {
+    const s3 = retryS3();
+    await expect(retry(fakeDb({ meta: [] }), s3)).rejects.toThrow(
+      'xtdh_stats_meta has no row'
+    );
+    expect(s3.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws, and sends nothing, without NODE_ENV', async () => {
+    const db = fakeDb();
+    const s3 = retryS3();
+    await expect(
+      retryXTdhGrantsFile({
+        db,
+        s3,
+        bucket: 'images-bucket',
+        nodeEnv: undefined,
+        now: FRI_0300
+      })
+    ).rejects.toThrow('the bucket or NODE_ENV is unset');
+    expect(db.execute).not.toHaveBeenCalled();
+    expect(s3.send).not.toHaveBeenCalled();
+  });
+
+  it('does nothing before 11 or after 14 December', async () => {
+    for (const now of [
+      new Date('2026-12-10T23:59:59.999Z'),
+      new Date('2026-12-15T00:00:00.000Z')
+    ]) {
+      const db = fakeDb();
+      const s3 = retryS3();
+      await expect(retry(db, s3, now)).resolves.toEqual({
+        skipped: 'outside 11 to 14 December 2026'
+      });
       expect(db.execute).not.toHaveBeenCalled();
       expect(s3.send).not.toHaveBeenCalled();
     }

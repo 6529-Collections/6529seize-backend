@@ -23,7 +23,8 @@ const ALLOWED = ['transactions', 'delegations', 'consolidations'];
 // API. Those other tokens and these two columns are published under the
 // decision to publish the grants file at a fixed public link, next to the
 // table dumps. A new import, query, table name or column needs a new
-// review, so it fails here.
+// review, so it fails here. The retry writes the same file with the same
+// queries. HeadObjectCommand only asks whether the file is out.
 
 const INDEX_IMPORTS = [
   "'../logging' { Logger }",
@@ -31,7 +32,7 @@ const INDEX_IMPORTS = [
   "'../sentry.context' * as sentryContext",
   "'../sql-executor' { sqlExecutor }",
   "'./db-dumps-daily-tables' { DB_DUMPS_DAILY_TABLES }",
-  "'./xtdh-grants-file' { writeXTdhGrantsFile }",
+  "'./xtdh-grants-file' { retryXTdhGrantsFile, writeXTdhGrantsFile }",
   "'@/constants' { NFTDELEGATION_BLOCKS_TABLE }",
   "'@aws-sdk/client-s3' { PutObjectCommand, S3Client }",
   "'aws-lambda' type { Context }",
@@ -52,7 +53,7 @@ const INDEX_TABLE_NAMES = ['events'];
 const XTDH_GRANTS_FILE_IMPORTS = [
   "'@/constants' { IDENTITIES_TABLE, XTDH_GRANT_TOKENS_TABLE, XTDH_GRANTS_TABLE, XTDH_STATS_META_TABLE, XTDH_TOKEN_GRANT_STATS_TABLE_PREFIX }",
   "'@/entities/IXTdhGrant' { XTdhGrantTokenMode }",
-  "'@aws-sdk/client-s3' { PutObjectCommand }"
+  "'@aws-sdk/client-s3' { HeadObjectCommand, PutObjectCommand }"
 ];
 // Every query, with each select column under the alias the file reads.
 const XTDH_GRANTS_FILE_QUERIES = [

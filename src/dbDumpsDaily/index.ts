@@ -7,7 +7,7 @@ import { json2csv } from 'json-2-csv';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { doInDbContext } from '../secrets';
 import type { Context } from 'aws-lambda';
-import { writeXTdhGrantsFile } from './xtdh-grants-file';
+import { retryXTdhGrantsFile, writeXTdhGrantsFile } from './xtdh-grants-file';
 
 const logger = Logger.get('DB_DUMPS_DAILY');
 const s3 = new S3Client({ region: 'eu-west-1' });
@@ -29,10 +29,29 @@ export function isDailyDumpEvent(event: unknown): boolean {
   );
 }
 
+/**
+ * The xTDH grants file retry, from its own schedule (cron 0 3,6,9,12 UTC,
+ * whose input is the whole event), or invoked by hand.
+ */
+export const XTDH_GRANTS_FILE_JOB = 'xtdhGrantsFile';
+
+function isXTdhGrantsFileEvent(event: unknown): boolean {
+  return (
+    !!event &&
+    typeof event === 'object' &&
+    !Array.isArray(event) &&
+    (event as Record<string, unknown>).job === XTDH_GRANTS_FILE_JOB
+  );
+}
+
 export const handler = sentryContext.wrapLambdaHandler(
   async (event: unknown, context: Context) => {
     if (isDailyDumpEvent(event)) {
       await dumpDaily();
+      return;
+    }
+    if (isXTdhGrantsFileEvent(event)) {
+      await retryGrantsFile();
       return;
     }
     // Loaded only for a job, so the export's modules never touch the dump.
@@ -96,6 +115,27 @@ async function dumpDaily() {
       if (xTdhGrantsKey) {
         logger.info(`[XTDH GRANTS FILE] : [UPLOADED ${xTdhGrantsKey}]`);
       }
+    },
+    { logger }
+  );
+}
+
+// Writes today's grants file if the daily dump didn't, quietly otherwise.
+async function retryGrantsFile() {
+  await doInDbContext(
+    async () => {
+      const result = await retryXTdhGrantsFile({
+        db: sqlExecutor,
+        s3,
+        bucket: process.env.AWS_6529_IMAGES_BUCKET_NAME,
+        nodeEnv: process.env.NODE_ENV,
+        now: new Date()
+      });
+      logger.info(
+        'written' in result
+          ? `[XTDH GRANTS FILE RETRY] : [UPLOADED ${result.written}]`
+          : `[XTDH GRANTS FILE RETRY] : [SKIPPED] ${result.skipped}`
+      );
     },
     { logger }
   );

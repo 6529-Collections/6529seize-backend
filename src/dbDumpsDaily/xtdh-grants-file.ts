@@ -1,4 +1,4 @@
-import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import {
   IDENTITIES_TABLE,
   XTDH_GRANT_TOKENS_TABLE,
@@ -47,7 +47,20 @@ export interface XTdhGrantsFileDb {
 }
 
 export interface XTdhGrantsFileS3 {
-  send(command: PutObjectCommand): Promise<unknown>;
+  send(command: PutObjectCommand | HeadObjectCommand): Promise<unknown>;
+}
+
+/**
+ * The xTDH stats in force weren't activated on the current UTC day, so
+ * today's file can't be written yet.
+ */
+export class XTdhGrantsStatsNotToday extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'XTdhGrantsStatsNotToday';
+    // Keeps instanceof working when the build targets ES5.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
 }
 
 interface GrantRow {
@@ -208,7 +221,7 @@ async function readStatsInForce(
   }
   const activatedDay = utcDay(Number(meta.as_of_midnight_ms));
   if (activatedDay !== today) {
-    throw new Error(
+    throw new XTdhGrantsStatsNotToday(
       `xTDH grants file for ${today} not written: the xTDH stats in force were activated on ${activatedDay}`
     );
   }
@@ -223,28 +236,27 @@ async function readStatsInForce(
   };
 }
 
-/**
- * Writes the day's file and returns its key, or returns null outside 11 to
- * 14 December. Times are ISO UTC, apart from a time beyond Date's range,
- * which is written as its raw milliseconds, and an unreadable activation
- * time, which is written as it is. Throws, and writes nothing,
- * when the xTDH stats in force weren't activated on the current UTC day.
- * So a day with no stats rebuild yet doesn't publish the day before's
- * xTDH under today's date.
- */
-export async function writeXTdhGrantsFile({
-  db,
-  s3,
-  bucket,
-  nodeEnv,
-  now
-}: {
+export interface XTdhGrantsFileArgs {
   readonly db: XTdhGrantsFileDb;
   readonly s3: XTdhGrantsFileS3;
   readonly bucket: string | undefined;
   readonly nodeEnv: string | undefined;
   readonly now: Date;
-}): Promise<string | null> {
+}
+
+interface FileTarget {
+  readonly today: string;
+  readonly bucket: string;
+  readonly key: string;
+}
+
+// Today's file, or null outside 11 to 14 December. Throws without a bucket
+// or NODE_ENV.
+function fileTarget({
+  bucket,
+  nodeEnv,
+  now
+}: XTdhGrantsFileArgs): FileTarget | null {
   const today = utcDay(now.getTime());
   if (today < XTDH_GRANTS_FILE_FIRST_DAY || today > XTDH_GRANTS_FILE_LAST_DAY) {
     return null;
@@ -254,6 +266,127 @@ export async function writeXTdhGrantsFile({
       `xTDH grants file for ${today} not written: the bucket or NODE_ENV is unset`
     );
   }
+  return { today, bucket, key: xTdhGrantsFileKey(nodeEnv, today) };
+}
+
+function putFile(target: FileTarget, body: string, onlyIfMissing: boolean) {
+  return new PutObjectCommand({
+    Bucket: target.bucket,
+    Key: target.key,
+    Body: body,
+    ContentType: 'text/csv',
+    ...(onlyIfMissing ? { IfNoneMatch: '*' } : {})
+  });
+}
+
+/**
+ * Writes the day's file and returns its key, or returns null outside 11 to
+ * 14 December. Times are ISO UTC, apart from a time beyond Date's range,
+ * which is written as its raw milliseconds, and an unreadable activation
+ * time, which is written as it is. Throws, and writes nothing,
+ * when the xTDH stats in force weren't activated on the current UTC day.
+ * So a day with no stats rebuild yet doesn't publish the day before's
+ * xTDH under today's date.
+ */
+export async function writeXTdhGrantsFile(
+  args: XTdhGrantsFileArgs
+): Promise<string | null> {
+  const target = fileTarget(args);
+  if (!target) {
+    return null;
+  }
+  const body = await fileBody(args.db, target.today);
+  await args.s3.send(putFile(target, body, false));
+  return target.key;
+}
+
+/** What a retry did: wrote today's file, or why it didn't. */
+export type XTdhGrantsFileRetry =
+  | { readonly written: string }
+  | { readonly skipped: string };
+
+/**
+ * The retry after the daily dump: writes today's file only when it isn't
+ * out yet and the xTDH stats in force were activated today. Otherwise it
+ * says why it skipped, and throws only for a real failure.
+ *
+ * A HEAD of the key decides first. A 404 or a 403 both go on, because S3
+ * answers a missing key with 403 when the reader can't list the bucket.
+ * The write is then conditional (If-None-Match: *), so a file that is out
+ * is never replaced, whatever the role can read. S3 refuses it with 412,
+ * or 409 when another write of the key is under way.
+ */
+export async function retryXTdhGrantsFile(
+  args: XTdhGrantsFileArgs
+): Promise<XTdhGrantsFileRetry> {
+  const target = fileTarget(args);
+  if (!target) {
+    return { skipped: 'outside 11 to 14 December 2026' };
+  }
+  const alreadyOut = { skipped: `${target.key} is already out` };
+  if (await fileIsOut(args.s3, target)) {
+    return alreadyOut;
+  }
+  let body: string;
+  try {
+    body = await fileBody(args.db, target.today);
+  } catch (error) {
+    if (error instanceof XTdhGrantsStatsNotToday) {
+      return { skipped: error.message };
+    }
+    throw error;
+  }
+  try {
+    await args.s3.send(putFile(target, body, true));
+  } catch (error) {
+    if (isOneOf(error, [412, 409], CONDITIONAL_WRITE_REFUSALS)) {
+      return alreadyOut;
+    }
+    throw error;
+  }
+  return { written: target.key };
+}
+
+const CONDITIONAL_WRITE_REFUSALS = [
+  'PreconditionFailed',
+  'ConditionalRequestConflict'
+];
+
+async function fileIsOut(
+  s3: XTdhGrantsFileS3,
+  target: FileTarget
+): Promise<boolean> {
+  try {
+    await s3.send(
+      new HeadObjectCommand({ Bucket: target.bucket, Key: target.key })
+    );
+    return true;
+  } catch (error) {
+    if (isOneOf(error, [404, 403], ['NotFound', 'Forbidden'])) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+// An S3 error by its HTTP status or its name.
+function isOneOf(
+  error: unknown,
+  statuses: readonly number[],
+  names: readonly string[]
+): boolean {
+  const it = error as {
+    readonly name?: unknown;
+    readonly $metadata?: { readonly httpStatusCode?: unknown };
+  } | null;
+  const status = it?.$metadata?.httpStatusCode;
+  return (
+    (typeof status === 'number' && statuses.includes(status)) ||
+    (typeof it?.name === 'string' && names.includes(it.name))
+  );
+}
+
+async function fileBody(db: XTdhGrantsFileDb, today: string): Promise<string> {
   const stats = await readStatsInForce(db, today);
   const grants = await db.execute<GrantRow>(
     `select g.id as grant_id,
@@ -296,14 +429,5 @@ export async function writeXTdhGrantsFile({
     csvLine(XTDH_GRANTS_FILE_COLUMNS),
     ...grants.map((row) => grantLine(row, tokenIds, stats))
   ].join('\n');
-  const key = xTdhGrantsFileKey(nodeEnv, today);
-  await s3.send(
-    new PutObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      Body: `${body}\n`,
-      ContentType: 'text/csv'
-    })
-  );
-  return key;
+  return `${body}\n`;
 }

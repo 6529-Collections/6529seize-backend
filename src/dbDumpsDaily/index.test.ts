@@ -1,8 +1,17 @@
-const mockDoInDbContext = jest.fn(async () => undefined);
+const mockDoInDbContext = jest.fn(
+  async (_run?: () => Promise<void>) => undefined
+);
 const mockIdentityRun = jest.fn(async () => ({ job: 'identityExport' }));
 const mockSiteRun = jest.fn(async () => ({ job: 'profileSiteExport' }));
+const mockRetry = jest.fn(async () => ({ skipped: 'made-up' }));
+const mockWrite = jest.fn(async () => null);
 
 jest.mock('../secrets', () => ({ doInDbContext: mockDoInDbContext }));
+jest.mock('./xtdh-grants-file', () => ({
+  ...jest.requireActual('./xtdh-grants-file'),
+  retryXTdhGrantsFile: mockRetry,
+  writeXTdhGrantsFile: mockWrite
+}));
 jest.mock('./identity-export.handler', () => ({
   ...jest.requireActual('./identity-export.handler'),
   runIdentityExportJob: mockIdentityRun
@@ -134,6 +143,23 @@ describe('dbDumpsDaily handler', () => {
       invoke({ job: 'wavesExport', action: 'export', name: 'a' })
     ).rejects.toThrow(/action must be "upload-link"/);
     expect(mockUploadLink).toHaveBeenCalledTimes(1);
+    expect(mockWavesRun).not.toHaveBeenCalled();
+  });
+
+  it('runs the grants file retry for its schedule, and no dump or export', async () => {
+    mockDoInDbContext.mockImplementationOnce(async (run) => {
+      await run?.();
+      return undefined;
+    });
+    await expect(invoke({ job: 'xtdhGrantsFile' })).resolves.toBeUndefined();
+    expect(mockDoInDbContext).toHaveBeenCalledTimes(1);
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+    expect(mockRetry).toHaveBeenCalledWith(
+      expect.objectContaining({ now: expect.any(Date) })
+    );
+    expect(mockWrite).not.toHaveBeenCalled();
+    expect(mockIdentityRun).not.toHaveBeenCalled();
+    expect(mockSiteRun).not.toHaveBeenCalled();
     expect(mockWavesRun).not.toHaveBeenCalled();
   });
 
