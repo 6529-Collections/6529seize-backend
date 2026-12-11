@@ -4956,10 +4956,12 @@ counts it was first recorded with. For its renewals that run reads the day
 before from `validator_wallet_days`, each wallet as its address account, so
 a late renewal of an address account is kept. The wallet tables never held
 an identity's own account, so a late renewal of one is left off that day;
-such an identity had no badge before the switch either. Each account's
-`first_day` is read again from the chain at the switch: a validator that
-replaced all its keys since the wallet tables first recorded it is dated by
-the replacement.
+such an identity had no badge before the switch either. No date moves later
+at the switch. An address account recorded for the first time takes the
+earlier of its named day and its wallet's `validator_wallets.first_day`. So
+a validator that replaced all its keys since the wallet tables first
+recorded it keeps its old day. Later runs don't read the wallet tables for
+it again.
 
 The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them. An address account's wallet has an

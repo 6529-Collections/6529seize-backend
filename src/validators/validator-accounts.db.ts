@@ -4,9 +4,11 @@ import {
   VALIDATOR_ACCOUNT_DAYS_TABLE,
   VALIDATOR_ACCOUNTS_TABLE,
   VALIDATOR_ROSTER_DAYS_TABLE,
-  VALIDATOR_WALLET_DAYS_TABLE
+  VALIDATOR_WALLET_DAYS_TABLE,
+  VALIDATOR_WALLETS_TABLE
 } from '@/constants/db-tables';
 import {
+  ConnectionWrapper,
   dbSupplier,
   LazyDbAccessCompatibleService,
   SqlExecutor
@@ -105,7 +107,9 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
   /**
    * Records day `day`'s roster in one transaction: the day itself, even
    * with no accounts, then its accounts' day rows, and each account's row:
-   * a new account's wallet and first day as given; for one seen before,
+   * a new account's wallet and first day as given, or its wallet's earlier
+   * `validator_wallets.first_day`, so no date moves later at the switch to
+   * the account tables; for one seen before, the wallet tables aren't read,
    * `first_day` only ever moves earlier (`least`) and `last_day` only later
    * (`greatest`), so a pause, a renewal or a day recorded out of turn keeps
    * the dates. Running it again for the same day with the same accounts
@@ -142,14 +146,23 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
         undefined,
         { connection, ignoreDuplicates: true }
       );
+      const walletTable =
+        accounts.some((it) => it.wallet !== null) &&
+        (await this.hasWalletTable(connection));
       for (let i = 0; i < accounts.length; i += ACCOUNT_ROWS_PER_INSERT) {
+        const chunk = accounts.slice(i, i + ACCOUNT_ROWS_PER_INSERT);
+        const oldFirstDays = walletTable
+          ? await this.findOldFirstDaysOfNewWallets(chunk, connection)
+          : new Map<string, number>();
         const params: Record<string, unknown> = { day };
-        const values = accounts
-          .slice(i, i + ACCOUNT_ROWS_PER_INSERT)
+        const values = chunk
           .map((it, j) => {
+            const old =
+              it.wallet === null ? undefined : oldFirstDays.get(it.wallet);
             params[`a${j}`] = it.account;
             params[`w${j}`] = it.wallet;
-            params[`f${j}`] = it.firstDay;
+            params[`f${j}`] =
+              old === undefined ? it.firstDay : Math.min(it.firstDay, old);
             return `(:a${j}, :w${j}, :f${j}, :day)`;
           })
           .join(', ');
@@ -164,6 +177,45 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
         );
       }
     });
+  }
+
+  /** Whether `validator_wallets` exists: a database made before the account tables. */
+  private async hasWalletTable(
+    connection: ConnectionWrapper<unknown>
+  ): Promise<boolean> {
+    const row = await this.db.oneOrNull<{ present: number }>(
+      `select 1 as present from information_schema.tables
+       where table_schema = database() and table_name = :table`,
+      { table: VALIDATOR_WALLETS_TABLE },
+      { wrappedConnection: connection }
+    );
+    return row !== null;
+  }
+
+  /**
+   * `validator_wallets.first_day` of each wallet among `accounts` whose
+   * account has no row yet: the date the job gave the wallet before the
+   * account tables. Only a first recording reads it.
+   */
+  private async findOldFirstDaysOfNewWallets(
+    accounts: RosterAccount[],
+    connection: ConnectionWrapper<unknown>
+  ): Promise<Map<string, number>> {
+    const wallets = accounts.flatMap((it) =>
+      it.wallet === null ? [] : [it.wallet]
+    );
+    if (!wallets.length) {
+      return new Map();
+    }
+    const rows = await this.db.execute<{ wallet: string; first_day: number }>(
+      `select w.wallet, w.first_day
+       from ${VALIDATOR_WALLETS_TABLE} w
+       where w.wallet in (:wallets)
+         and not exists (select 1 from ${VALIDATOR_ACCOUNTS_TABLE} a where a.wallet = w.wallet)`,
+      { wallets },
+      { wrappedConnection: connection }
+    );
+    return new Map(rows.map((it) => [it.wallet, Number(it.first_day)]));
   }
 
   /**

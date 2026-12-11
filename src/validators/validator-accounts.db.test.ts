@@ -5,7 +5,8 @@ import {
   VALIDATOR_ACCOUNT_DAYS_TABLE,
   VALIDATOR_ACCOUNTS_TABLE,
   VALIDATOR_ROSTER_DAYS_TABLE,
-  VALIDATOR_WALLET_DAYS_TABLE
+  VALIDATOR_WALLET_DAYS_TABLE,
+  VALIDATOR_WALLETS_TABLE
 } from '@/constants/db-tables';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -328,6 +329,58 @@ describeWithSeed(
       await expect(repo.findWalletAccountsOnDay(100)).resolves.toBeNull();
       await expect(repo.findWalletAccountsOnDay(101)).resolves.toBeNull();
       await expect(repo.findWalletAccountsOnDay(102)).resolves.toBeNull();
+    });
+
+    it('keeps the old first day of a wallet whose keys were all replaced before the switch', async () => {
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+         values (:w3, 80, 99), (:w1, 97, 99)`,
+        { w1: W1, w3: W3 }
+      );
+
+      await record(100, [atWallet(W3, 95), atWallet(W1, 90)]);
+
+      await expect(accounts()).resolves.toEqual([
+        {
+          account: addressAccount(W1),
+          wallet: W1,
+          first_day: 90,
+          last_day: 100
+        },
+        {
+          account: addressAccount(W3),
+          wallet: W3,
+          first_day: 80,
+          last_day: 100
+        }
+      ]);
+      await expect(validating()).resolves.toEqual(
+        expect.arrayContaining([
+          { profile_id: 'profile-consolidated', first_day: 90 },
+          { profile_id: 'profile-single', first_day: 80 }
+        ])
+      );
+      await expect(validating()).resolves.toHaveLength(2);
+    });
+
+    it('reads the old first day only when an account is first recorded', async () => {
+      await record(100, [atWallet(W3, 95)]);
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+         values (:w3, 80, 99)`,
+        { w3: W3 }
+      );
+
+      await record(101, [atWallet(W3, 95)]);
+
+      await expect(accounts()).resolves.toEqual([
+        {
+          account: addressAccount(W3),
+          wallet: W3,
+          first_day: 95,
+          last_day: 101
+        }
+      ]);
     });
 
     it('drops every badge when the newest roster has no accounts', async () => {
