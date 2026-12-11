@@ -821,19 +821,25 @@ const UUID_ARG =
 
 /**
  * Whether a proxy TDH grant's grantor and grantee are as the node gives
- * them: the grantor a principal id, the grantee an identity or a wallet,
- * with its principal id and wallet each one or null. Any status passes.
+ * them: the grantor a principal id, the grantee an identity with its
+ * principal id or a wallet with its address, and the other field one or
+ * null. Any status passes.
  */
 function isPtdhGrant(value: ChainPtdhGrant): boolean {
   const grantee = value.grantee as Partial<ChainPtdhGrant['grantee']> | null;
+  const one = (it: unknown, valid: RegExp) =>
+    typeof it === 'string' && valid.test(it);
   const oneOrNull = (it: unknown, valid: RegExp) =>
-    it === null || (typeof it === 'string' && valid.test(it));
+    it === null || one(it, valid);
+  if (!grantee || typeof grantee !== 'object') return false;
+  const ownField =
+    grantee.kind === 'identity'
+      ? one(grantee.principalId, PRINCIPAL_ARG)
+      : grantee.kind === 'wallet' && one(grantee.wallet, ADDRESS_ARG);
   return (
     typeof value.grantor === 'string' &&
     PRINCIPAL_ARG.test(value.grantor) &&
-    !!grantee &&
-    typeof grantee === 'object' &&
-    (grantee.kind === 'identity' || grantee.kind === 'wallet') &&
+    ownField &&
     oneOrNull(grantee.principalId, PRINCIPAL_ARG) &&
     oneOrNull(grantee.wallet, ADDRESS_ARG)
   );

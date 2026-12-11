@@ -4725,6 +4725,23 @@ describe('proxy TDH grants', () => {
     expect(reads(calls).map(path)).toEqual([`/v1/ptdh/grants/${GRANT}`]);
   });
 
+  it('reads a grant to an identity', async () => {
+    const toIdentity = {
+      ...grant(GRANT),
+      grantee: { kind: 'identity', principalId: PA, wallet: null }
+    };
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(10), data: toIdentity, next: null }
+        }),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant(GRANT)).toEqual(toIdentity);
+  });
+
   it('answers null when the node has no such grant', async () => {
     const { client } = setup(
       withStatus(
@@ -4772,6 +4789,14 @@ describe('proxy TDH grants', () => {
     [
       "a grantee whose principal id isn't one",
       { grantee: { kind: 'identity', principalId: 'carol', wallet: null } }
+    ],
+    [
+      'an identity grantee without a principal id',
+      { grantee: { kind: 'identity', principalId: null, wallet: WALLET1 } }
+    ],
+    [
+      'a wallet grantee without a wallet',
+      { grantee: { kind: 'wallet', principalId: PA, wallet: null } }
     ]
   ])('refuses a grant with %s as bad_answer', async (_name, fields) => {
     const { client } = setup(
