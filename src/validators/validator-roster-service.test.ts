@@ -156,7 +156,8 @@ function stateOf({
 function setUp(
   state: Map<string, Fields>,
   newestRecorded: number | null,
-  accountsOnNewestRecorded: string[] = []
+  accountsOnNewestRecorded: string[] = [],
+  walletAccountsOnDayBefore: string[] | null = null
 ) {
   const gateway = new FakeGateway(state);
   const db = {
@@ -164,6 +165,13 @@ function setUp(
     findAccountsOnDay: jest
       .fn()
       .mockResolvedValue(new Set(accountsOnNewestRecorded)),
+    findWalletAccountsOnDay: jest
+      .fn()
+      .mockResolvedValue(
+        walletAccountsOnDayBefore === null
+          ? null
+          : new Set(walletAccountsOnDayBefore)
+      ),
     recordDay: jest.fn().mockResolvedValue(undefined)
   };
   const mismatches: RosterCountMismatch[] = [];
@@ -279,6 +287,7 @@ describe('ValidatorRosterService', () => {
       accounts: 2
     });
     expect(db.findAccountsOnDay).toHaveBeenCalledWith(DAY - 1);
+    expect(db.findWalletAccountsOnDay).not.toHaveBeenCalled();
     expect(mismatches).toEqual([
       {
         day: DAY,
@@ -336,6 +345,7 @@ describe('ValidatorRosterService', () => {
 
     await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
     expect(db.findAccountsOnDay).not.toHaveBeenCalled();
+    expect(db.findWalletAccountsOnDay).toHaveBeenCalledWith(DAY - 1);
     expect(recordedAccounts(db).map((it) => it.account)).toEqual([account(1)]);
   });
 
@@ -352,6 +362,47 @@ describe('ValidatorRosterService', () => {
 
     await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
     expect(db.findAccountsOnDay).not.toHaveBeenCalled();
+    expect(db.findWalletAccountsOnDay).toHaveBeenCalledWith(DAY - 1);
+  });
+
+  it('keeps the renewals of the wallets recorded the day before the account tables, on the first run after the switch', async () => {
+    const renewed = candidate(2, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const joiner = candidate(3, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: '0'
+    });
+    const ownRenewed = candidate(4, {
+      account: OWN_ACCOUNT,
+      flags: 0,
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), renewed, joiner, ownRenewed],
+        rosters: { [DAY]: 3 }
+      }),
+      null,
+      [],
+      [account(1), account(2)]
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 2,
+      accounts: 2
+    });
+    expect(db.findWalletAccountsOnDay).toHaveBeenCalledWith(DAY - 1);
+    expect(db.findAccountsOnDay).not.toHaveBeenCalled();
+    // The wallet tables never held an identity's own account.
+    expect(recordedAccounts(db).map((it) => it.account)).toEqual([
+      account(1),
+      account(2)
+    ]);
   });
 
   it('reads no earlier day when no candidate is late', async () => {
@@ -366,6 +417,7 @@ describe('ValidatorRosterService', () => {
 
     await service.run();
     expect(db.findAccountsOnDay).not.toHaveBeenCalled();
+    expect(db.findWalletAccountsOnDay).not.toHaveBeenCalled();
   });
 
   it('dates a renewed wallet by the day its key was named, not by its renewal', async () => {

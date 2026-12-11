@@ -4,7 +4,8 @@ import {
   IDENTITY_CHAIN_WALLETS_TABLE,
   VALIDATOR_ACCOUNT_DAYS_TABLE,
   VALIDATOR_ACCOUNTS_TABLE,
-  VALIDATOR_ROSTER_DAYS_TABLE
+  VALIDATOR_ROSTER_DAYS_TABLE,
+  VALIDATOR_WALLET_DAYS_TABLE
 } from '@/constants/db-tables';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -304,6 +305,29 @@ describeWithSeed(
         { day: 99, admitted: 3, roster_accounts: 3, wallets: 2 },
         { day: 100, admitted: 3, roster_accounts: 3, wallets: 2 }
       ]);
+    });
+
+    it('gives the address accounts of the wallets recorded on a day before the account tables', async () => {
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_ROSTER_DAYS_TABLE} (day, admitted, roster_accounts, wallets)
+         values (99, 2, 2, 2), (100, 0, 0, 0)`
+      );
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_WALLET_DAYS_TABLE} (wallet, day)
+         values (:w1, 98), (:w1, 99), (:w3, 99)`,
+        { w1: W1, w3: W3 }
+      );
+      await record(101, [atWallet(W2, 90)]);
+
+      await expect(repo.findWalletAccountsOnDay(99)).resolves.toEqual(
+        new Set([addressAccount(W1), addressAccount(W3)])
+      );
+      // A day not recorded, recorded with no wallets, or recorded in the
+      // account tables.
+      await expect(repo.findWalletAccountsOnDay(98)).resolves.toBeNull();
+      await expect(repo.findWalletAccountsOnDay(100)).resolves.toBeNull();
+      await expect(repo.findWalletAccountsOnDay(101)).resolves.toBeNull();
+      await expect(repo.findWalletAccountsOnDay(102)).resolves.toBeNull();
     });
 
     it('drops every badge when the newest roster has no accounts', async () => {

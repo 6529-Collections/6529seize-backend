@@ -836,7 +836,7 @@ export const identityManifest: AreaManifest = {
     },
     validator_wallet_days: {
       class: 'EXEMPT',
-      why: 'the validator roster wallets validatorRosterLoop recorded once a day from the gateway until it recorded accounts (validator_account_days); no longer written or read, kept until it is dropped; the chain keeps no past candidate state, so past days cannot be read back; kept by the database backups, not by the rebuild'
+      why: 'the validator roster wallets validatorRosterLoop recorded once a day from the gateway until it recorded accounts (validator_account_days); no longer written, read only for the renewals of the first run after the switch, kept until it is dropped; the chain keeps no past candidate state, so past days cannot be read back; kept by the database backups, not by the rebuild'
     },
     validator_wallets: {
       class: 'EXEMPT',

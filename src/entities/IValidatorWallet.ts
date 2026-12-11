@@ -77,8 +77,10 @@ export class ValidatorAccountEntity {
 
 /**
  * A wallet on a roster day, as the job recorded rosters before the account
- * tables (`validator_account_days`). No longer written or read; kept until
- * the table is dropped.
+ * tables (`validator_account_days`). No longer written. Read only when the
+ * account tables don't hold the day before a roster day: the first run
+ * after the switch keeps that day's renewals. Kept until the table is
+ * dropped.
  */
 @Entity(VALIDATOR_WALLET_DAYS_TABLE)
 export class ValidatorWalletDayEntity {

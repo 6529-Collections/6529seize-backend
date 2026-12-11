@@ -4948,12 +4948,18 @@ to the chain's `KeyAuth` date.
 Before the account tables the job recorded wallets only, in
 `validator_wallets` and `validator_wallet_days` (the `validator-wallets`
 schema scope), and left identities' own accounts out. Those tables stay in
-place, no longer written or read, until they are dropped. A day recorded
+place, no longer written, until they are dropped. A day recorded
 then has no account rows, so it doesn't count as recorded; a day recorded
 with no accounts at all does. The first run after the switch records the
 newest roster day again, into the account tables, and the day keeps the
-counts it was first recorded with. That run keeps no renewal, as the day
-before has no account rows.
+counts it was first recorded with. For its renewals that run reads the day
+before from `validator_wallet_days`, each wallet as its address account, so
+a late renewal of an address account is kept. The wallet tables never held
+an identity's own account, so a late renewal of one is left off that day;
+such an identity had no badge before the switch either. Each account's
+`first_day` is read again from the chain at the switch: a validator that
+replaced all its keys since the wallet tables first recorded it is dated by
+the replacement.
 
 The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them. An address account's wallet has an

@@ -476,7 +476,8 @@ export const UNVERIFIED_MINT_PRICING_ALERTS_TABLE =
 
 /**
  * One row per wallet per 6529 Network roster day, until the job recorded
- * accounts (validator_account_days); no longer written or read.
+ * accounts (validator_account_days); no longer written, read only for the
+ * renewals of the first run after the switch.
  */
 export const VALIDATOR_WALLET_DAYS_TABLE = 'validator_wallet_days';
 /**

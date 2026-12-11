@@ -117,7 +117,10 @@ export class ValidatorRosterService {
     private readonly reader: ValidatorRosterReader,
     private readonly db: Pick<
       ValidatorAccountsDb,
-      'findNewestRecordedDay' | 'findAccountsOnDay' | 'recordDay'
+      | 'findNewestRecordedDay'
+      | 'findAccountsOnDay'
+      | 'findWalletAccountsOnDay'
+      | 'recordDay'
     >,
     private readonly reportMismatch: MismatchReporter = reportMismatchToSentry,
     private readonly rules: RosterRuleValues = ROSTER_RULE_VALUES,
@@ -208,8 +211,11 @@ export class ValidatorRosterService {
    * The candidates the fix of `at` listed: those authorized by its lease
    * time, and those authorized since whose account is on the recorded day
    * just before it, a renewal of a validator already on the roster. With
-   * that day not recorded (`recorded` older or null), every late candidate
-   * is left off.
+   * that day not in the account tables (`recorded` older or null), the
+   * day's wallets as the job recorded them before those tables stand in,
+   * each as its address account: so the first run after the switch keeps
+   * the renewals of address accounts. With the day in neither, every late
+   * candidate is left off.
    *
    * A renewal overwrites the earlier authorization time, so an account
    * whose lease ran out in the day before the fix and that renewed after it
@@ -226,7 +232,11 @@ export class ValidatorRosterService {
       return { listed: candidates, renewals: 0 };
     }
     const dayBefore = at.rosterDay - 1;
-    if (recorded !== dayBefore) {
+    const fromWallets = recorded !== dayBefore;
+    const previous = fromWallets
+      ? await this.db.findWalletAccountsOnDay(dayBefore)
+      : await this.db.findAccountsOnDay(dayBefore);
+    if (previous === null) {
       this.logger.info(
         `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [DAY ${dayBefore} NOT RECORDED] [ALL LEFT OFF]`
       );
@@ -235,12 +245,11 @@ export class ValidatorRosterService {
         renewals: 0
       };
     }
-    const previous = await this.db.findAccountsOnDay(dayBefore);
     const isRenewal = (candidate: RosterCandidate) =>
       previous.has(candidate.account);
     const renewals = late.filter(isRenewal).length;
     this.logger.info(
-      `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [${renewals} RENEWALS OF DAY ${dayBefore} KEPT] [${late.length - renewals} LEFT OFF]`
+      `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [${renewals} RENEWALS OF DAY ${dayBefore} KEPT${fromWallets ? ', FROM THE WALLET TABLES' : ''}] [${late.length - renewals} LEFT OFF]`
     );
     return {
       listed: candidates.filter((it) => listedAtFix(it, at) || isRenewal(it)),

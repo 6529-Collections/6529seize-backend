@@ -3,13 +3,15 @@ import {
   IDENTITY_CHAIN_WALLETS_TABLE,
   VALIDATOR_ACCOUNT_DAYS_TABLE,
   VALIDATOR_ACCOUNTS_TABLE,
-  VALIDATOR_ROSTER_DAYS_TABLE
+  VALIDATOR_ROSTER_DAYS_TABLE,
+  VALIDATOR_WALLET_DAYS_TABLE
 } from '@/constants/db-tables';
 import {
   dbSupplier,
   LazyDbAccessCompatibleService,
   SqlExecutor
 } from '@/sql-executor';
+import { accountOfWallet } from './validator-roster.rule';
 
 /** An account on a roster day, with the day its keys were named. */
 export interface RosterAccount {
@@ -73,6 +75,31 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
       { day }
     );
     return new Set(rows.map((it) => it.account));
+  }
+
+  /**
+   * The address accounts of the wallets recorded on roster day `day` before
+   * the account tables (`validator_wallet_days`), or null when no wallet was
+   * recorded on it then. The first run after the switch finds the day before
+   * here, so it keeps that day's renewals. `validator_wallet_days` is read
+   * only once `validator_roster_days` holds the day with wallets, so a
+   * database that never had the wallet tables isn't asked for them.
+   */
+  async findWalletAccountsOnDay(day: number): Promise<Set<string> | null> {
+    const recorded = await this.db.oneOrNull<{ day: number }>(
+      `select day from ${VALIDATOR_ROSTER_DAYS_TABLE} where day = :day and wallets > 0`,
+      { day }
+    );
+    if (!recorded) {
+      return null;
+    }
+    const rows = await this.db.execute<{ wallet: string }>(
+      `select wallet from ${VALIDATOR_WALLET_DAYS_TABLE} where day = :day`,
+      { day }
+    );
+    return rows.length
+      ? new Set(rows.map((it) => accountOfWallet(it.wallet)))
+      : null;
   }
 
   /**
