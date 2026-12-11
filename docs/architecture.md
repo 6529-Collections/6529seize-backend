@@ -4992,12 +4992,15 @@ badge.
 Deploy order in each environment: `dbMigrationsLoop` with
 `db_schema_scope=validator-accounts`, then `validatorRosterLoop` (in
 production only after an administrator attaches
-`ValidatorRosterProductionDeployment`), then `api` once the job's first run
-has logged `[RECORDED DAY`, before the next fix at 22:00 UTC. Until then the
+`ValidatorRosterProductionDeployment`), then `api` once the job has logged
+`[RECORDED DAY`, before the next fix at 22:00 UTC. Until then the
 API in place reads the wallet tables, and their newest day is still the
 newest recorded. An API on the account tables before they hold that day
 shows no badges, and so does an API on the wallet tables once the next day
-is recorded. The identity chain mirror must already run there
+is recorded. A rollback of the job and the API together shows no badges
+until the old job records the next roster day, after the next fix. The old
+job counts the days the new one recorded, and the old API finds no wallet
+on them. The identity chain mirror must already run there
 (`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API finds no validating
 identity. Before deploying, a person checks in that
 environment's database that the mirror is current. Its
