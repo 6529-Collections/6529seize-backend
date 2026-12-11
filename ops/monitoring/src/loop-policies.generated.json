@@ -685,6 +685,18 @@
       ]
     },
     {
+      "service": "validatorRosterLoop",
+      "intervalSeconds": 3600,
+      "reservedConcurrency": 1,
+      "expectedOverlap": false,
+      "delaySeconds": 7200,
+      "stallSeconds": 10800,
+      "freshSeconds": 7200,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
       "service": "votingCreditReturnNotificationsLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -1454,6 +1466,18 @@
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "validatorRosterLoop",
+      "intervalSeconds": 3600,
+      "reservedConcurrency": 1,
+      "expectedOverlap": false,
+      "delaySeconds": 7200,
+      "stallSeconds": 10800,
+      "freshSeconds": 7200,
       "operations": [
         "processing"
       ]

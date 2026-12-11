@@ -44,6 +44,11 @@ import {
   identityChainIds,
   IdentityChainIds
 } from '@/identities/identity-chain-ids';
+import {
+  ValidatorBadges,
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 export type CommunityMemberMinimalSearchSort = 'level';
 
@@ -74,8 +79,20 @@ export class IdentityFetcher {
       IdentityChainIds,
       'findByProfileIds'
     >,
-    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>,
+    private readonly validators?: Pick<
+      ValidatorBadges,
+      'getValidatorSinceByProfileIds'
+    >
   ) {}
+
+  /** The validator badges given, else the shared ones. */
+  private get validatorBadges(): Pick<
+    ValidatorBadges,
+    'getValidatorSinceByProfileIds'
+  > {
+    return this.validators ?? validatorBadges;
+  }
 
   /**
    * The resolver given, else the shared one, read when it is used: an
@@ -169,7 +186,8 @@ export class IdentityFetcher {
         mainStageWins,
         artistOfPrevoteCards,
         profileWaves,
-        chainIds
+        chainIds,
+        validatorSince
       ] = await Promise.all([
         this.identitiesDb.getIdentitiesForOverviewsByIds(ids, ctx),
         this.getSubscribedActions({
@@ -180,7 +198,8 @@ export class IdentityFetcher {
         this.identitiesDb.getMainStageWinnerDropIds(ids, ctx),
         this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
         profileWavesDb.findProfileWaveMinsByProfileIds(ids, ctx),
-        this.identityChainIds.findByProfileIds(ids, ctx)
+        this.identityChainIds.findByProfileIds(ids, ctx),
+        this.validatorBadges.getValidatorSinceByProfileIds(ids)
       ]);
       return ids.reduce(
         (acc, id) => {
@@ -227,7 +246,8 @@ export class IdentityFetcher {
                   (artistOfPrevoteCards[id]?.length ?? 0),
                 profile_wave_id: profileWaves[id]?.id,
                 profile_wave_name: profileWaves[id]?.name,
-                profile_wave_pfp: profileWaves[id]?.pfp
+                profile_wave_pfp: profileWaves[id]?.pfp,
+                ...validatorSinceOf(validatorSince, id)
               }
             };
           }
@@ -252,7 +272,8 @@ export class IdentityFetcher {
       artistOfPrevoteCards,
       waveCreatorIds,
       profileWaveIds,
-      chainIds
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getIdentitiesByIds(ids, ctx.connection),
       this.getSubscribedActions({
@@ -264,7 +285,8 @@ export class IdentityFetcher {
       this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(ids, ctx.connection),
       profileWavesDb.findProfileWaveIdsByProfileIds(ids, ctx),
-      this.identityChainIds.findByProfileIds(ids, ctx)
+      this.identityChainIds.findByProfileIds(ids, ctx),
+      this.validatorBadges.getValidatorSinceByProfileIds(ids)
     ]);
     const identitiesWithProfileId = identities.filter(
       (p): p is IdentityEntity & { profile_id: string } => p.profile_id !== null
@@ -299,7 +321,8 @@ export class IdentityFetcher {
           mainStageSubscriptions[p.profile_id] ?? [],
         winner_main_stage_drop_ids: mainStageWins[p.profile_id] ?? [],
         artist_of_prevote_cards: artistOfPrevoteCards[p.profile_id] ?? [],
-        is_wave_creator: waveCreatorIds.has(p.profile_id)
+        is_wave_creator: waveCreatorIds.has(p.profile_id),
+        ...validatorSinceOf(validatorSince, p.profile_id)
       })
     );
     const archivedProfiles = await this.identitiesDb
@@ -715,7 +738,8 @@ export class IdentityFetcher {
       artistOfPrevoteCards,
       waveCreatorIds,
       profileWaveIds,
-      chainIds
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getPrediscoveredEnsNames(consolidatedWallets, ctx),
       this.identitiesDb
@@ -750,7 +774,8 @@ export class IdentityFetcher {
         identity.profile_id ? [identity.profile_id] : [],
         ctx
       ),
-      this.identityChainIds.findByProfileIds([identity.profile_id], ctx)
+      this.identityChainIds.findByProfileIds([identity.profile_id], ctx),
+      this.validatorBadges.getValidatorSinceByProfileIds([identity.profile_id])
     ]);
     return {
       id: identity.profile_id,
@@ -788,7 +813,8 @@ export class IdentityFetcher {
         : null,
       is_wave_creator: identity.profile_id
         ? waveCreatorIds.has(identity.profile_id)
-        : false
+        : false,
+      ...validatorSinceOf(validatorSince, identity.profile_id)
     };
   }
 

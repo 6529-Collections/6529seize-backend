@@ -610,6 +610,7 @@ flowchart TD
     RoyaltiesLoop ~~~ DbDumpsDaily["dbDumpsDaily"]
     DbDumpsDaily ~~~ NextgenMediaUploader["nextgenMediaUploader"]
     NextgenMediaUploader ~~~ NextgenMediaImageResolutions["nextgenMediaImageResolutions"]
+    NextgenMediaImageResolutions ~~~ ValidatorRosterLoop["validatorRosterLoop"]
   end
 
   subgraph Queues["Queue and topic triggered Lambdas"]
@@ -710,6 +711,7 @@ flowchart TD
 | `dbDumpsDaily`                           | Create daily database dumps.                                                                                                                                        |
 | `nextgenMediaUploader`                   | Upload NextGen media.                                                                                                                                               |
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
+| `validatorRosterLoop`                    | Record the 6529 Network validator roster's wallets once per roster day (hourly runs).                                                                               |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
 error alarms. The mint write queues alerts for unverified pricing. The
@@ -4967,3 +4969,61 @@ origins retain their existing same-URL retry policy. Distribution-photo reads in
 API's GitHub publication flow use the same recovery boundary and validate complete
 PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
 rather than a URL extension. Both paths remain bounded and retain final failures.
+
+## Validator roster
+
+Identities with a wallet on the 6529 Network's validator roster get a
+validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
+and `ApiIdentityOverviewBadges`, present only while the identity is a
+validator. The roster list has no public route, so the backend reproduces it
+from the chain's state through the chain gateway (`chainGatewayClient.getState`):
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
+No validator or gateway change is involved.
+
+`validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
+`validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
+reads and stops while a weight scan runs. It takes the newest fixed roster
+day: the chain fixes day D at 22:00 UTC on day D − 1 with the weights of the
+scan before it, so a run soon after the fix reads the candidates the fix read.
+A day already recorded (or older) ends the run after two or three reads. It
+then reads every candidate, about 8 at a time (a list over 10,000 is refused
+as a bad answer), leaves out those authorized after the fix's lease time,
+which the fix never saw, and applies the validator's
+`admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
+zero, the 7-day lease running at the fix's lease time (the slot before the
+fix), and no exclusion through day D. The seat cap, one seat per
+consolidation cluster and the slices are not reproduced, so each run compares
+its count with `Roster[D].accounts` and reports a difference to Sentry as a
+warning; the day is recorded anyway. A height the gateway drops mid-run is
+pinned again and the run starts over. Missed days are not backfilled: the
+chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
+the other gateway users; its own setting, `https://gateway.6529.io`, applies
+only where the shared secret names no gateway. Public state reads need no key.
+
+One transaction per day writes `validator_roster_days` (the day with its
+counts, written even when the roster has no wallets), `validator_wallet_days`
+(wallet, day; never updated or deleted) and `validator_wallets` (wallet,
+`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
+authorization when it is first seen (the roster day when the chain gives
+none) and never moves, so a pause or a re-authorization keeps the date;
+`last_day` is the newest roster day the wallet was on. The tables are created
+by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
+check keeps them (EXEMPT), as no source holds past rosters. A day recorded
+wrongly is corrected by hand: delete its rows from the three tables and
+recompute `validator_wallets` from `validator_wallet_days`.
+
+The API derives identities at read time through active consolidations
+(`address_consolidation_keys` → `identities`) in one query, cached in memory
+for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
+validator when one of its wallets' `last_day` is the newest recorded roster
+day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
+its wallets. A newest roster day more than one day behind today counts as no
+roster, so badges go when the job stops recording. A failed read answers "no
+validators" for 60 seconds and is reported, except a missing table, which is
+only logged, so the badge never breaks the profiles it rides on. Anonymous
+and placeholder authors carry no badge.
+
+Deploy order in each environment: `dbMigrationsLoop` with
+`db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
+production only after an administrator attaches
+`ValidatorRosterProductionDeployment`), then `api`.

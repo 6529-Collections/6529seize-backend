@@ -293,6 +293,32 @@ identity after Access Analyzer validation and positive/negative simulation. The
 existing managed policies, trust policy and runtime role remain unchanged.
 Deploy through the ordinary GitHub workflow afterward.
 
+## Validator roster worker
+
+`validatorRosterLoop` runs one scheduled function in `us-east-1` on
+`lambda-vpc-role`: `validatorRosterLoop` every hour.
+`ValidatorRosterProductionDeployment.json` permits only that function and its
+versions, the `validatorRosterLoop-prod` stack, the
+`validatorrosterloop-pro*-serverlessdeploy*` deployment-bucket prefix, its log
+group with its out-of-memory metric filter, the schedule
+`validatorRosterLoop-prod-hourly` and the out-of-memory alarm
+(`validatorRosterLoop-prod-validatorRosterLoop-OOM`), all in `us-east-1`. The
+schedule name is declared in the worker definition, because CloudFormation
+would otherwise truncate the stack name in the generated rule name. The bucket
+prefix allows CloudFormation's truncated stack component and generated suffix;
+it grants no application-bucket access and no direct invocation.
+
+`ValidatorRosterProductionDeployment.json` has `ACCOUNT_ID` where the account
+id goes. Replace it with the account id before validating and installing. Its
+manifest entry measures the committed file's compact JSON, placeholder
+included; with the id filled in, the document is 4,474 compact characters.
+Install it as a customer-managed policy named
+`ValidatorRosterProductionDeployment` and attach it to this environment's
+deployment role, through the administrative identity after Access Analyzer
+validation and positive/negative simulation, before the worker's first
+production deploy. The existing policies, trust policy and runtime role remain
+unchanged. Deploy through the ordinary GitHub workflow afterward.
+
 ## Claims media recovery alarm
 
 `BackendProductionDeployment10.json` includes the exact

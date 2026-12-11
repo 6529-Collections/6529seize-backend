@@ -86,6 +86,10 @@ import {
   reactionsDb
 } from '@/api/drops/reactions.db';
 import { ApiDropReaction } from '@/api/generated/models/ApiDropReaction';
+import {
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 const scalarForLog = (value: unknown): string =>
   typeof value === 'string' ||
@@ -1498,14 +1502,16 @@ export class WsListenersNotifier {
         artistOfPrevoteCards,
         waveCreatorIds,
         profileWaveIds,
-        chainIds
+        chainIds,
+        validatorSince
       ] = await Promise.all([
         identitiesDb.getActiveMainStageDropIds([identityId], {}),
         identitiesDb.getMainStageWinnerDropIds([identityId], {}),
         identitiesDb.getArtistOfPrevoteCards([identityId], {}),
         identitiesDb.getWaveCreatorProfileIds([identityId]),
         profileWavesDb.findProfileWaveIdsByProfileIds([identityId], {}),
-        this.identityChainIdsFinder.findByProfileIds([identityId], {})
+        this.identityChainIdsFinder.findByProfileIds([identityId], {}),
+        validatorBadges.getValidatorSinceByProfileIds([identityId])
       ]);
       const profile: Omit<ApiProfileMin, 'subscribed_actions'> = {
         id: identityId,
@@ -1535,7 +1541,8 @@ export class WsListenersNotifier {
           mainStageSubscriptions[identityId] ?? [],
         winner_main_stage_drop_ids: mainStageWins[identityId] ?? [],
         artist_of_prevote_cards: artistOfPrevoteCards[identityId] ?? [],
-        is_wave_creator: waveCreatorIds.has(identityId)
+        is_wave_creator: waveCreatorIds.has(identityId),
+        ...validatorSinceOf(validatorSince, identityId)
       };
       // Serialized once: every recipient receives the identical frame.
       const message = JSON.stringify(

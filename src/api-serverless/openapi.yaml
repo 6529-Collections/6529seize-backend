@@ -44263,6 +44263,13 @@ components:
           nullable: true
         is_wave_creator:
           type: boolean
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiIdentityActivity:
       type: object
       required:
@@ -44365,6 +44372,13 @@ components:
         profile_wave_pfp:
           type: string
           nullable: true
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiIdentityOverviewContextProfileContext:
       type: object
       required:
@@ -50162,9 +50176,10 @@ components:
             For ARTIST_ARTWORK_SUBMITTED, follows
             ApiArtistArtworkNotificationContext. For IDENTITY_REP and
             IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
-            the rating as the rater's proxy, when it can be named. Naming it
-            is best effort, so a rating without `proxy` isn't proof that no
-            proxy set it.
+            the rating as the rater's proxy, when it can be named. It's left
+            out when you muted or blocked that identity. Naming it is best
+            effort, so a rating without `proxy` isn't proof that no proxy set
+            it.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -50238,8 +50253,9 @@ components:
           description: >-
             For IDENTITY_REP and IDENTITY_NIC: the identity that set the
             rating as the rater's proxy, when it can be named. The rater is
-            the identity that granted it proxy TDH. Naming it is best effort,
-            so a rating without `proxy` isn't proof that no proxy set it.
+            the identity that granted it proxy TDH. It's left out when you
+            muted or blocked that identity. Naming it is best effort, so a
+            rating without `proxy` isn't proof that no proxy set it.
         vote:
           type: number
           format: double
@@ -52275,6 +52291,13 @@ components:
           nullable: true
         is_wave_creator:
           type: boolean
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiProfileMinsPage:
       type: object
       required:

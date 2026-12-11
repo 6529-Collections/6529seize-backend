@@ -7,6 +7,11 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import { CompetitionEntryContentVersionEntity } from '@/entities/ICompetitionEntryContentVersion';
+import {
+  ValidatorRosterDayEntity,
+  ValidatorWalletDayEntity,
+  ValidatorWalletEntity
+} from '@/entities/IValidatorWallet';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -387,6 +392,14 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       entities: [VotingCreditReleaseEntity, VotingCreditReleaseRecipientEntity]
     },
     {
+      scope: 'validator-wallets',
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorWalletDayEntity,
+        ValidatorWalletEntity
+      ]
+    },
+    {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
     },
@@ -703,6 +716,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-kind-first-activity-index',
     'voting-credit-returns',
     'competition-entry-edit-window',
+    'validator-wallets',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -720,7 +734,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'claims-media-upload',
     'market-depth-publication-lock',
     'voting-credit-returns',
-    'competition-entry-edit-window'
+    'competition-entry-edit-window',
+    'validator-wallets'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {

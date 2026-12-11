@@ -347,6 +347,7 @@ describe('generated deployment source guard', () => {
         'market-depth-token-kind-activity-index',
         'market-depth-kind-first-activity-index',
         'voting-credit-returns',
+        'validator-wallets',
         'wave-score-input-index',
         'profile-groups-collation',
         'profile-groups-collation-revert',

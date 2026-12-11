@@ -1,0 +1,446 @@
+import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
+import type { ChainHead } from '@/chain-gateway/chain-gateway.types';
+import {
+  candidateAtKey,
+  RosterGateway,
+  rosterKey,
+  ValidatorRosterReader
+} from './validator-roster.reader';
+import { DAY_MS, rosterFixAt, utcDayOf } from './validator-roster.rule';
+import {
+  RosterCountMismatch,
+  ValidatorRosterService
+} from './validator-roster.service';
+import type { RosterWallet } from './validator-wallets.db';
+
+const NETWORK = '0x' + 'f'.repeat(64);
+const DAY = 20798;
+const LEASE_AT = rosterFixAt(DAY).leaseAtMs;
+
+function wallet(n: number): string {
+  return `0x${n.toString(16).padStart(40, '0')}`;
+}
+
+function account(n: number): string {
+  return `0x${'0'.repeat(24)}${wallet(n).slice(2)}`;
+}
+
+type Fields = Record<string, unknown>;
+
+function candidate(n: number, props: Fields = {}): Fields {
+  return {
+    account: account(n),
+    authorizedMs: String(LEASE_AT - 3 * DAY_MS + n),
+    excludedUntilDay: 0,
+    flags: 1,
+    keys: 1,
+    lastVoteMs: String(LEASE_AT - 60_000),
+    weight: String(1000 + n),
+    ...props
+  };
+}
+
+/**
+ * A gateway whose state is the same at every height, unless a read is told
+ * to fail. It records every read's height and network.
+ */
+class FakeGateway implements RosterGateway {
+  heights: number[] = [];
+  height = 100;
+  readonly reads: { key: string; height?: number; network?: string }[] = [];
+  failWith: ((key: string, height: number) => Error | null) | null = null;
+
+  constructor(readonly state: Map<string, Fields>) {}
+
+  async getHead(): Promise<ChainHead> {
+    this.heights.push(this.height);
+    return {
+      headHeight: this.height + 5,
+      finalizedHeight: this.height,
+      finalizedTime: null,
+      pinnable: null,
+      network: NETWORK
+    } as unknown as ChainHead;
+  }
+
+  async getState<T>(
+    key: string,
+    opts?: { height?: number; network?: string }
+  ): Promise<T | null> {
+    this.reads.push({ key, height: opts?.height, network: opts?.network });
+    const failure = this.failWith?.(key, opts?.height ?? -1);
+    if (failure) {
+      throw failure;
+    }
+    return {
+      key,
+      valueFields: this.state.get(key) ?? null
+    } as unknown as T;
+  }
+}
+
+function heightGone(key: string): ChainGatewayError {
+  return new ChainGatewayError(
+    `/v1/state/${key}: height gone`,
+    409,
+    'height_gone',
+    `/v1/state/${key}`
+  );
+}
+
+function stateOf({
+  finishedDay,
+  scanDay = 0,
+  candidates,
+  rosters
+}: {
+  finishedDay: number;
+  scanDay?: number;
+  candidates: Fields[];
+  rosters: Record<number, number>;
+}): Map<string, Fields> {
+  const state = new Map<string, Fields>();
+  state.set('0x0c16', {
+    candidates: candidates.length,
+    finishedDay,
+    next: 0,
+    oldestRoster: finishedDay - 6,
+    scanDay
+  });
+  candidates.forEach((it, i) => state.set(candidateAtKey(i), it));
+  for (const [day, accounts] of Object.entries(rosters)) {
+    state.set(rosterKey(Number(day)), { accounts, keys: accounts });
+  }
+  return state;
+}
+
+function setUp(state: Map<string, Fields>, newestRecorded: number | null) {
+  const gateway = new FakeGateway(state);
+  const db = {
+    findNewestRecordedDay: jest.fn().mockResolvedValue(newestRecorded),
+    recordDay: jest.fn().mockResolvedValue(undefined)
+  };
+  const mismatches: RosterCountMismatch[] = [];
+  const service = new ValidatorRosterService(
+    new ValidatorRosterReader(gateway, 3),
+    db,
+    (it) => mismatches.push(it)
+  );
+  return { gateway, db, mismatches, service };
+}
+
+function recordedWallets(db: { recordDay: jest.Mock }): RosterWallet[] {
+  return db.recordDay.mock.calls[0][1];
+}
+
+describe('ValidatorRosterService', () => {
+  it('records the roster fixed for the next day, read before its weight scan', async () => {
+    const lapsed = candidate(3, {
+      authorizedMs: '0',
+      lastVoteMs: String(LEASE_AT - 7 * DAY_MS)
+    });
+    const { db, mismatches, service, gateway } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), candidate(2), lapsed],
+        rosters: { [DAY - 1]: 3, [DAY]: 2 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toEqual({
+      kind: 'recorded',
+      day: DAY,
+      admitted: 2,
+      rosterAccounts: 2,
+      wallets: 2
+    });
+
+    expect(mismatches).toEqual([]);
+    expect(db.recordDay).toHaveBeenCalledTimes(1);
+    expect(db.recordDay.mock.calls[0][0]).toBe(DAY);
+    expect(recordedWallets(db)).toEqual([
+      { wallet: wallet(1), firstDay: utcDayOf(LEASE_AT - 3 * DAY_MS + 1) },
+      { wallet: wallet(2), firstDay: utcDayOf(LEASE_AT - 3 * DAY_MS + 2) }
+    ]);
+    // Every read at the one pinned height, of the one chain.
+    expect(new Set(gateway.reads.map((it) => it.height))).toEqual(
+      new Set([100])
+    );
+    expect(new Set(gateway.reads.map((it) => it.network))).toEqual(
+      new Set([NETWORK])
+    );
+  });
+
+  it('leaves off a candidate authorized after the fix', async () => {
+    const late = candidate(2, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), late],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 1,
+      wallets: 1
+    });
+    expect(mismatches).toEqual([]);
+    expect(recordedWallets(db)).toEqual([
+      expect.objectContaining({ wallet: wallet(1) })
+    ]);
+  });
+
+  it('dates a wallet the chain gives no authorization time by the roster day', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { authorizedMs: '0' })],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await service.run();
+
+    expect(recordedWallets(db)).toEqual([{ wallet: wallet(1), firstDay: DAY }]);
+  });
+
+  it('records a day with no wallets, with its counts', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { flags: 0 })],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      day: DAY,
+      wallets: 0
+    });
+    expect(db.recordDay).toHaveBeenCalledWith(DAY, [], {
+      admitted: 1,
+      rosterAccounts: 1
+    });
+  });
+
+  it('records the scanned day itself when the next day is not fixed yet', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY,
+        candidates: [candidate(1)],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      day: DAY
+    });
+    expect(db.recordDay.mock.calls[0][0]).toBe(DAY);
+  });
+
+  it('takes the newest fixed day while weight scans stall', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 3,
+        candidates: [candidate(1)],
+        rosters: { [DAY - 3]: 1, [DAY - 2]: 1, [DAY - 1]: 1, [DAY]: 1 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toMatchObject({ day: DAY });
+    expect(db.recordDay.mock.calls[0][0]).toBe(DAY);
+  });
+
+  it('stops while a weight scan runs, after one read', async () => {
+    const { db, service, gateway } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        scanDay: DAY,
+        candidates: [candidate(1)],
+        rosters: { [DAY]: 1 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toEqual({
+      kind: 'scan_in_progress',
+      scanDay: DAY
+    });
+    expect(gateway.reads.map((it) => it.key)).toEqual(['0x0c16']);
+    expect(db.findNewestRecordedDay).not.toHaveBeenCalled();
+    expect(db.recordDay).not.toHaveBeenCalled();
+  });
+
+  it.each([DAY, DAY + 1])(
+    'stops when day %s is already recorded, reading no candidates',
+    async (recorded) => {
+      const { db, service, gateway } = setUp(
+        stateOf({
+          finishedDay: DAY - 1,
+          candidates: [candidate(1)],
+          rosters: { [DAY - 1]: 1, [DAY]: 1 }
+        }),
+        recorded
+      );
+
+      await expect(service.run()).resolves.toEqual({
+        kind: 'already_recorded',
+        day: DAY
+      });
+      expect(gateway.reads.some((it) => it.key.startsWith('0x0c15'))).toBe(
+        false
+      );
+      expect(db.recordDay).not.toHaveBeenCalled();
+    }
+  );
+
+  it('records a count that differs from the chain roster and reports it', async () => {
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), candidate(2), candidate(3)],
+        rosters: { [DAY]: 2 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 3,
+      rosterAccounts: 2,
+      wallets: 3
+    });
+    expect(mismatches).toEqual([
+      {
+        day: DAY,
+        height: 100,
+        admitted: 3,
+        rosterAccounts: 2,
+        candidates: 3
+      }
+    ]);
+    expect(recordedWallets(db)).toHaveLength(3);
+  });
+
+  it("counts an identity's own account but records no wallet for it", async () => {
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [
+          candidate(1),
+          candidate(2, { account: `0x${'7'.repeat(64)}`, flags: 0 })
+        ],
+        rosters: { [DAY]: 2 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      admitted: 2,
+      wallets: 1
+    });
+    expect(mismatches).toEqual([]);
+    expect(recordedWallets(db)).toEqual([
+      expect.objectContaining({ wallet: wallet(1) })
+    ]);
+  });
+
+  it('pins again and starts over when the height is gone mid-run', async () => {
+    const { db, service, gateway } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), candidate(2), candidate(3), candidate(4)],
+        rosters: { [DAY]: 4 }
+      }),
+      null
+    );
+    gateway.failWith = (key, height) => {
+      if (height === 100 && key === candidateAtKey(2)) {
+        gateway.height = 101;
+        return heightGone(key);
+      }
+      return null;
+    };
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      wallets: 4
+    });
+    expect(gateway.heights).toEqual([100, 101]);
+    expect(db.recordDay).toHaveBeenCalledTimes(1);
+    const secondRun = gateway.reads.slice(
+      gateway.reads.findIndex((it) => it.height === 101)
+    );
+    expect(secondRun.every((it) => it.height === 101)).toBe(true);
+    expect(secondRun.map((it) => it.key)).toContain('0x0c16');
+  });
+
+  it('gives up after three heights gone', async () => {
+    const { db, service, gateway } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1)],
+        rosters: { [DAY]: 1 }
+      }),
+      null
+    );
+    gateway.failWith = (key) => {
+      gateway.height++;
+      return heightGone(key);
+    };
+
+    await expect(service.run()).rejects.toMatchObject({
+      code: 'height_gone'
+    });
+    expect(gateway.heights).toHaveLength(3);
+    expect(db.recordDay).not.toHaveBeenCalled();
+  });
+
+  it('does not retry other gateway errors', async () => {
+    const { service, gateway } = setUp(
+      stateOf({ finishedDay: DAY - 1, candidates: [], rosters: {} }),
+      null
+    );
+    gateway.failWith = (key) =>
+      new ChainGatewayError('bad', 502, 'bad_answer', key);
+
+    await expect(service.run()).rejects.toMatchObject({ code: 'bad_answer' });
+    expect(gateway.heights).toHaveLength(1);
+  });
+
+  it('records nothing before the chain has fixed a roster', async () => {
+    const { db, service } = setUp(
+      stateOf({ finishedDay: 0, candidates: [candidate(1)], rosters: {} }),
+      null
+    );
+
+    await expect(service.run()).resolves.toEqual({ kind: 'no_roster' });
+    expect(db.recordDay).not.toHaveBeenCalled();
+  });
+
+  it('fails when a listed candidate is missing at the pinned height', async () => {
+    const state = stateOf({
+      finishedDay: DAY - 1,
+      candidates: [candidate(1), candidate(2)],
+      rosters: { [DAY]: 2 }
+    });
+    state.delete(candidateAtKey(1));
+    const { db, service } = setUp(state, null);
+
+    await expect(service.run()).rejects.toThrow('CandidateAt[1] is absent');
+    expect(db.recordDay).not.toHaveBeenCalled();
+  });
+});

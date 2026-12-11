@@ -61,6 +61,7 @@ import type { PushNotificationFileInfo } from '@/pushNotificationsHandler/push-n
 import { PushNotificationSendResult } from '@/pushNotificationsHandler/sendPushNotifications';
 import { identityMutesDb } from '../api-serverless/src/identity-mutes/identity-mutes.db';
 import { contentModerationDb } from '@/content-moderation/content-moderation.db';
+import { ratingProxyVisibility } from '@/api/notifications/rating-proxy-visibility';
 import { formatDropMarkdownForPush } from '@/pushNotificationsHandler/markdown-push-notification-text';
 import { NotFoundException } from '@/exceptions';
 import { wsListenersNotifier } from '../api-serverless/src/ws/ws-listeners-notifier';
@@ -205,9 +206,9 @@ function buildRatingUpdateBody({
 
 /**
  * The line naming who set a REP or NIC rating as the rater's proxy, when
- * the notification names one and its identity is found. A failed lookup
- * leaves the line out and sends the push all the same; any failure but a
- * proxy with no profile is logged.
+ * the notification names one, the recipient hasn't muted or blocked it,
+ * and its identity is found. A failed lookup leaves the line out and sends
+ * the push all the same; any failure but a proxy with no profile is logged.
  */
 async function proxyRatingLines(
   notification: IdentityNotificationEntity,
@@ -215,16 +216,25 @@ async function proxyRatingLines(
   raterHandle: string
 ): Promise<string[]> {
   const proxyId = additionalData.proxy_id;
-  const proxy = proxyId
-    ? await getIdentityOrThrow(proxyId).catch((error: unknown) => {
-        if (!(error instanceof NotFoundException)) {
-          logger.warn(
-            `[PUSH ${notification.id}] [PROXY ${proxyId} NOT READ] ${error}`
-          );
-        }
-        return null;
-      })
-    : null;
+  if (!proxyId) return [];
+  const hidden = await ratingProxyVisibility
+    .hiddenProxyIds(notification.identity_id, [proxyId])
+    .then((ids) => ids.has(proxyId))
+    .catch((error: unknown) => {
+      logger.warn(
+        `[PUSH ${notification.id}] [PROXY ${proxyId} MUTES NOT READ] ${error}`
+      );
+      return true;
+    });
+  if (hidden) return [];
+  const proxy = await getIdentityOrThrow(proxyId).catch((error: unknown) => {
+    if (!(error instanceof NotFoundException)) {
+      logger.warn(
+        `[PUSH ${notification.id}] [PROXY ${proxyId} NOT READ] ${error}`
+      );
+    }
+    return null;
+  });
   const proxyHandle = proxy?.handle ?? proxy?.normalised_handle;
   return proxyHandle ? [`Set by ${proxyHandle} as ${raterHandle}'s proxy`] : [];
 }
