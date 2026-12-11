@@ -68,7 +68,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`. A `$ref` to a named primitive (`string`, `boolean`, `number`, `integer`, no `enum`) or to an array of primitives has no generated model; the route types it as the primitive (`boolean`, `string[]`)
+- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`. A `$ref` to a named plain primitive (`string`, `boolean`, `number`, `integer`; no `enum`, `const` or `allOf`/`anyOf`/`oneOf`) or to an array whose `items` are one has no generated model; the route types it as the primitive (`boolean`, `string[]`, with `| null` where `nullable`). A `$ref` inside the array's `items` still imports its model
 
 ## Middleware Options
 
