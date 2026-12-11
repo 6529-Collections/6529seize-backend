@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import {
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
+  IDENTITY_CHAIN_WALLETS_TABLE,
   VALIDATOR_ROSTER_DAYS_TABLE,
   VALIDATOR_WALLET_DAYS_TABLE,
   VALIDATOR_WALLETS_TABLE
@@ -16,7 +18,14 @@ import { RosterWallet, ValidatorWalletsDb } from './validator-wallets.db';
 const W1 = '0x1000000000000000000000000000000000000001';
 const W2 = '0x2000000000000000000000000000000000000002';
 const W3 = '0x3000000000000000000000000000000000000003';
+/** Consolidated on 6529.io, bound to no identity on the chain. */
 const W4 = '0x4000000000000000000000000000000000000004';
+/** Bound to an identity on the chain, consolidated on 6529.io with no one. */
+const W5 = '0x5000000000000000000000000000000000000005';
+
+const P_CONSOLIDATED = `0x${'a1'.repeat(32)}`;
+const P_SINGLE = `0x${'a3'.repeat(32)}`;
+const P_CHAIN_ONLY = `0x${'a5'.repeat(32)}`;
 
 const consolidatedKeys = anAddressConsolidationKeys([W1, W2]);
 const consolidated = anIdentity(
@@ -37,15 +46,56 @@ const single = anIdentity(
     handle: 'single'
   }
 );
+const siteOnly = anIdentity(
+  {},
+  {
+    consolidation_key: W4,
+    profile_id: 'profile-site-only',
+    primary_address: W4,
+    handle: 'siteonly'
+  }
+);
+
+const principal = (principal_id: string, profile_id: string) => ({
+  principal_id,
+  profile_id,
+  origin: 'LEGACY',
+  created_at: 1
+});
+
+const binding = (wallet: string, principal_id: string) => ({
+  wallet,
+  principal_id,
+  bound_from_height: 1,
+  updated_at: 1
+});
 
 describeWithSeed(
   'ValidatorWalletsDb',
   [
-    withIdentities([consolidated, single]),
+    withIdentities([consolidated, single, siteOnly]),
     withAddressConsolidationKeys([
       ...consolidatedKeys,
-      ...anAddressConsolidationKeys([W3])
-    ])
+      ...anAddressConsolidationKeys([W3]),
+      ...anAddressConsolidationKeys([W4])
+    ]),
+    {
+      table: IDENTITY_CHAIN_PRINCIPALS_TABLE,
+      rows: [
+        principal(P_CONSOLIDATED, 'profile-consolidated'),
+        principal(P_SINGLE, 'profile-single'),
+        principal(P_CHAIN_ONLY, 'profile-chain-only')
+      ]
+    },
+    {
+      table: IDENTITY_CHAIN_WALLETS_TABLE,
+      rows: [
+        binding(W1, P_CONSOLIDATED),
+        binding(W2, P_CONSOLIDATED),
+        binding(W3, P_SINGLE),
+        binding(W5, P_CHAIN_ONLY)
+      ]
+    }
   ],
   () => {
     const repo = new ValidatorWalletsDb(() => sqlExecutor);
@@ -242,7 +292,14 @@ describeWithSeed(
       ]);
     });
 
-    it('gives a badge to no one for a wallet outside every consolidation', async () => {
+    it("gives the identity's profile for a wallet the chain binds and 6529.io doesn't consolidate", async () => {
+      await record(100, [{ wallet: W5, firstDay: 90 }]);
+      await expect(validating()).resolves.toEqual([
+        { profile_id: 'profile-chain-only', first_day: 90 }
+      ]);
+    });
+
+    it("gives a badge to no one for a wallet 6529.io consolidates and the chain doesn't bind", async () => {
       await record(100, [{ wallet: W4, firstDay: 90 }]);
       await expect(validating()).resolves.toEqual([]);
     });

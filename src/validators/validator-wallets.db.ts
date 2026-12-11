@@ -1,6 +1,6 @@
 import {
-  ADDRESS_CONSOLIDATION_KEY,
-  IDENTITIES_TABLE,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
+  IDENTITY_CHAIN_WALLETS_TABLE,
   VALIDATOR_ROSTER_DAYS_TABLE,
   VALIDATOR_WALLET_DAYS_TABLE,
   VALIDATOR_WALLETS_TABLE
@@ -125,20 +125,24 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
 
   /**
    * Every identity with a wallet on the newest recorded roster day, each
-   * with the earliest first day among all its wallets, through the active
-   * consolidations. None while that day is before `oldestCurrentDay`: a
-   * roster the job stopped recording is not shown as current.
+   * with the earliest first day among all its wallets, through the chain's
+   * bindings as the identity chain mirror keeps them: a wallet's
+   * `identity_chain_wallets` row (from AddressBinding; an unbound wallet has
+   * none) names its principal, and the principal's
+   * `identity_chain_principals` row its profile id. 6529.io's
+   * consolidations play no part. None while that day is before
+   * `oldestCurrentDay`: a roster the job stopped recording is not shown as
+   * current.
    */
   async findValidatingIdentities(
     oldestCurrentDay: number
   ): Promise<ValidatingIdentity[]> {
     return this.db.execute<ValidatingIdentity>(
-      `select i.profile_id, min(w.first_day) as first_day
+      `select p.profile_id, min(w.first_day) as first_day
        from ${VALIDATOR_WALLETS_TABLE} w
-       join ${ADDRESS_CONSOLIDATION_KEY} a on a.address = w.wallet
-       join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
-       where i.profile_id is not null
-       group by i.profile_id
+       join ${IDENTITY_CHAIN_WALLETS_TABLE} b on b.wallet = w.wallet
+       join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} p on p.principal_id = b.principal_id
+       group by p.profile_id
        having max(w.last_day) = (select max(day) from ${VALIDATOR_ROSTER_DAYS_TABLE})
          and max(w.last_day) >= :oldestCurrentDay`,
       { oldestCurrentDay }

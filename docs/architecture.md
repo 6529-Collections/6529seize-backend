@@ -4935,10 +4935,13 @@ and `validator_wallet_days`, then set each wallet's `last_day` to its newest
 remaining day, deleting a wallet with none; `first_day` stays the chain's
 date.
 
-The API derives identities at read time through active consolidations
-(`address_consolidation_keys` → `identities`) in one query, cached in memory
-for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
-validator when one of its wallets' `last_day` is the newest recorded roster
+The API derives identities at read time through the chain's bindings, as the
+identity chain mirror keeps them: a wallet's `identity_chain_wallets` row
+(from AddressBinding) names its principal, and `identity_chain_principals`
+gives the principal's profile id. A wallet the chain binds to no identity
+gives no badge, whatever 6529.io's consolidations say. It is one query,
+cached in memory for 60 seconds (`src/validators/validator-badges.ts`): an
+identity is a validator when one of its wallets' `last_day` is the newest recorded roster
 day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
 its wallets. A newest roster day more than one day behind today counts as no
 roster, so badges go when the job stops recording. A failed read answers "no
