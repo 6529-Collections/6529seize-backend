@@ -8,7 +8,7 @@ import {
 } from '@/constants/db-tables';
 
 /**
- * A roster day validatorRosterLoop recorded, with or without wallets: the
+ * A roster day validatorRosterLoop recorded, with or without accounts: the
  * newest one is the day the API's badges are for. Written once per day,
  * never updated.
  */
@@ -26,7 +26,10 @@ export class ValidatorRosterDayEntity {
   @Column({ type: 'int' })
   roster_accounts!: number;
 
-  /** Wallets recorded: the admitted address accounts. */
+  /**
+   * Accounts recorded: every admitted account. On a day recorded before
+   * the account tables, the admitted address accounts' wallets.
+   */
   @Column({ type: 'int' })
   wallets!: number;
 }
@@ -53,7 +56,7 @@ export class ValidatorAccountDayEntity {
  * principal id. `first_day` is the smallest `KeyAuth.changedDay` among the
  * account's NAMED keys, the day they were named, and only ever moves
  * earlier; `last_day` is the newest roster day it was on, and only ever
- * moves later.
+ * moves later. The API reads this table.
  */
 @Entity(VALIDATOR_ACCOUNTS_TABLE)
 export class ValidatorAccountEntity {
@@ -73,9 +76,9 @@ export class ValidatorAccountEntity {
 }
 
 /**
- * A wallet on the 6529 Network's validator roster of one UTC day (a day
- * number: days since 1970-01-01). Written once by validatorRosterLoop,
- * never updated or deleted.
+ * A wallet on a roster day, as the job recorded rosters before the account
+ * tables (`validator_account_days`). No longer written or read; kept until
+ * the table is dropped.
  */
 @Entity(VALIDATOR_WALLET_DAYS_TABLE)
 export class ValidatorWalletDayEntity {
@@ -88,10 +91,9 @@ export class ValidatorWalletDayEntity {
 }
 
 /**
- * Every wallet ever on a roster. `first_day` is the smallest
- * `KeyAuth.changedDay` among its account's NAMED keys, the day they were
- * named, and only ever moves earlier; `last_day` is the newest roster day
- * it was on, and only ever moves later. The API reads this table.
+ * A wallet's first and last roster day, as the job recorded rosters before
+ * the account tables (`validator_accounts`). No longer written or read;
+ * kept until the table is dropped.
  */
 @Entity(VALIDATOR_WALLETS_TABLE)
 export class ValidatorWalletEntity {

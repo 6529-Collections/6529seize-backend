@@ -3,9 +3,9 @@ import * as sentryContext from '@/sentry.context';
 import { dayStartMs, utcDayOf } from './validator-roster.rule';
 import {
   ValidatingIdentity,
-  ValidatorWalletsDb,
-  validatorWalletsDb
-} from './validator-wallets.db';
+  ValidatorAccountsDb,
+  validatorAccountsDb
+} from './validator-accounts.db';
 
 /** How long an answer, or "no validators" after a failed read, is kept. */
 export const VALIDATOR_BADGES_CACHE_MS = 60_000;
@@ -30,7 +30,7 @@ function isMissingTable(error: unknown): boolean {
  * identity (a few hundred rows), kept in memory for a minute. A roster
  * more than a day old counts as none. A failed read answers "no
  * validators" for a minute and is reported, except a missing table (the
- * API deployed before the `validator-wallets` schema scope ran), which is
+ * API deployed before the `validator-accounts` schema scope ran), which is
  * only logged: a badge never breaks the profiles it rides on.
  */
 export class ValidatorBadges {
@@ -42,7 +42,7 @@ export class ValidatorBadges {
   private loading: Promise<ReadonlyMap<string, number>> | null = null;
 
   constructor(
-    private readonly db: Pick<ValidatorWalletsDb, 'findValidatingIdentities'>,
+    private readonly db: Pick<ValidatorAccountsDb, 'findValidatingIdentities'>,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -84,7 +84,7 @@ export class ValidatorBadges {
     } catch (error) {
       if (isMissingTable(error)) {
         this.logger.warn(
-          `[VALIDATOR TABLES MISSING] [ANSWERING NONE] Run dbMigrationsLoop with db_schema_scope=validator-wallets`
+          `[VALIDATOR TABLES MISSING] [ANSWERING NONE] Run dbMigrationsLoop with db_schema_scope=validator-accounts`
         );
       } else {
         this.logger.warn(`[VALIDATOR BADGES UNAVAILABLE] [ANSWERING NONE]`);
@@ -103,7 +103,7 @@ export class ValidatorBadges {
   }
 }
 
-export const validatorBadges = new ValidatorBadges(validatorWalletsDb);
+export const validatorBadges = new ValidatorBadges(validatorAccountsDb);
 
 /**
  * `{ validator_since }` for an identity that is a validator, else nothing:

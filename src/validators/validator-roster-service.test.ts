@@ -16,7 +16,7 @@ import {
   RosterCountMismatch,
   ValidatorRosterService
 } from './validator-roster.service';
-import type { RosterWallet } from './validator-wallets.db';
+import type { RosterAccount } from './validator-accounts.db';
 
 const NETWORK = '0x' + 'f'.repeat(64);
 const DAY = 20798;
@@ -33,6 +33,9 @@ function wallet(n: number): string {
 function account(n: number): string {
   return `0x${'0'.repeat(24)}${wallet(n).slice(2)}`;
 }
+
+/** An identity's own account: its principal id, not a wallet's. */
+const OWN_ACCOUNT = `0x${'7'.repeat(64)}`;
 
 type Fields = Record<string, unknown>;
 
@@ -153,14 +156,14 @@ function stateOf({
 function setUp(
   state: Map<string, Fields>,
   newestRecorded: number | null,
-  walletsOnNewestRecorded: string[] = []
+  accountsOnNewestRecorded: string[] = []
 ) {
   const gateway = new FakeGateway(state);
   const db = {
     findNewestRecordedDay: jest.fn().mockResolvedValue(newestRecorded),
-    findWalletsOnDay: jest
+    findAccountsOnDay: jest
       .fn()
-      .mockResolvedValue(new Set(walletsOnNewestRecorded)),
+      .mockResolvedValue(new Set(accountsOnNewestRecorded)),
     recordDay: jest.fn().mockResolvedValue(undefined)
   };
   const mismatches: RosterCountMismatch[] = [];
@@ -172,7 +175,7 @@ function setUp(
   return { gateway, db, mismatches, service };
 }
 
-function recordedWallets(db: { recordDay: jest.Mock }): RosterWallet[] {
+function recordedAccounts(db: { recordDay: jest.Mock }): RosterAccount[] {
   return db.recordDay.mock.calls[0][1];
 }
 
@@ -203,15 +206,15 @@ describe('ValidatorRosterService', () => {
       day: DAY,
       admitted: 2,
       rosterAccounts: 2,
-      wallets: 2
+      accounts: 2
     });
 
     expect(mismatches).toEqual([]);
     expect(db.recordDay).toHaveBeenCalledTimes(1);
     expect(db.recordDay.mock.calls[0][0]).toBe(DAY);
-    expect(recordedWallets(db)).toEqual([
-      { wallet: wallet(1), firstDay: NAMED_DAY },
-      { wallet: wallet(2), firstDay: 20500 }
+    expect(recordedAccounts(db)).toEqual([
+      { account: account(1), wallet: wallet(1), firstDay: NAMED_DAY },
+      { account: account(2), wallet: wallet(2), firstDay: 20500 }
     ]);
     // The lapsed candidate's keys are not read.
     expect(gateway.reads.map((it) => it.key)).not.toContain(
@@ -243,15 +246,15 @@ describe('ValidatorRosterService', () => {
     await expect(service.run()).resolves.toMatchObject({
       kind: 'recorded',
       admitted: 1,
-      wallets: 1
+      accounts: 1
     });
     expect(mismatches).toEqual([]);
-    expect(recordedWallets(db)).toEqual([
-      expect.objectContaining({ wallet: wallet(1) })
+    expect(recordedAccounts(db)).toEqual([
+      expect.objectContaining({ account: account(1) })
     ]);
   });
 
-  it('keeps a renewal: authorized after the fix, its wallet on the day recorded before', async () => {
+  it('keeps a renewal: authorized after the fix, its account on the day recorded before', async () => {
     const renewed = candidate(2, {
       authorizedMs: String(LEASE_AT + 60_000),
       lastVoteMs: String(LEASE_AT + 120_000)
@@ -267,15 +270,15 @@ describe('ValidatorRosterService', () => {
         rosters: { [DAY]: 3 }
       }),
       DAY - 1,
-      [wallet(1), wallet(2)]
+      [account(1), account(2)]
     );
 
     await expect(service.run()).resolves.toMatchObject({
       kind: 'recorded',
       admitted: 2,
-      wallets: 2
+      accounts: 2
     });
-    expect(db.findWalletsOnDay).toHaveBeenCalledWith(DAY - 1);
+    expect(db.findAccountsOnDay).toHaveBeenCalledWith(DAY - 1);
     expect(mismatches).toEqual([
       {
         day: DAY,
@@ -286,9 +289,36 @@ describe('ValidatorRosterService', () => {
         renewals: 1
       }
     ]);
-    expect(recordedWallets(db).map((it) => it.wallet)).toEqual([
-      wallet(1),
-      wallet(2)
+    expect(recordedAccounts(db).map((it) => it.account)).toEqual([
+      account(1),
+      account(2)
+    ]);
+  });
+
+  it("keeps a renewal of an identity's own account", async () => {
+    const renewed = candidate(2, {
+      account: OWN_ACCOUNT,
+      flags: 0,
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), renewed],
+        rosters: { [DAY]: 2 }
+      }),
+      DAY - 1,
+      [account(1), OWN_ACCOUNT]
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      admitted: 2,
+      accounts: 2
+    });
+    expect(recordedAccounts(db).map((it) => it.account)).toEqual([
+      account(1),
+      OWN_ACCOUNT
     ]);
   });
 
@@ -301,12 +331,12 @@ describe('ValidatorRosterService', () => {
         rosters: { [DAY]: 2 }
       }),
       DAY - 3,
-      [wallet(1), wallet(2)]
+      [account(1), account(2)]
     );
 
     await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
-    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
-    expect(recordedWallets(db).map((it) => it.wallet)).toEqual([wallet(1)]);
+    expect(db.findAccountsOnDay).not.toHaveBeenCalled();
+    expect(recordedAccounts(db).map((it) => it.account)).toEqual([account(1)]);
   });
 
   it('keeps no late candidate before the first recorded day', async () => {
@@ -321,7 +351,7 @@ describe('ValidatorRosterService', () => {
     );
 
     await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
-    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
+    expect(db.findAccountsOnDay).not.toHaveBeenCalled();
   });
 
   it('reads no earlier day when no candidate is late', async () => {
@@ -335,7 +365,7 @@ describe('ValidatorRosterService', () => {
     );
 
     await service.run();
-    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
+    expect(db.findAccountsOnDay).not.toHaveBeenCalled();
   });
 
   it('dates a renewed wallet by the day its key was named, not by its renewal', async () => {
@@ -353,8 +383,8 @@ describe('ValidatorRosterService', () => {
 
     await service.run();
 
-    expect(recordedWallets(db)).toEqual([
-      { wallet: wallet(1), firstDay: 20405 }
+    expect(recordedAccounts(db)).toEqual([
+      { account: account(1), wallet: wallet(1), firstDay: 20405 }
     ]);
   });
 
@@ -370,8 +400,8 @@ describe('ValidatorRosterService', () => {
 
     await service.run();
 
-    expect(recordedWallets(db)).toEqual([
-      { wallet: wallet(1), firstDay: NAMED_DAY }
+    expect(recordedAccounts(db)).toEqual([
+      { account: account(1), wallet: wallet(1), firstDay: NAMED_DAY }
     ]);
   });
 
@@ -392,12 +422,12 @@ describe('ValidatorRosterService', () => {
     expect(db.recordDay).not.toHaveBeenCalled();
   });
 
-  it('records a day with no wallets, with its counts', async () => {
+  it('records a day with no accounts, with its counts', async () => {
     const { db, service } = setUp(
       stateOf({
         finishedDay: DAY - 1,
-        candidates: [candidate(1, { flags: 0 })],
-        rosters: { [DAY]: 1 }
+        candidates: [candidate(1, { weight: '0' })],
+        rosters: { [DAY]: 0 }
       }),
       DAY - 1
     );
@@ -405,11 +435,11 @@ describe('ValidatorRosterService', () => {
     await expect(service.run()).resolves.toMatchObject({
       kind: 'recorded',
       day: DAY,
-      wallets: 0
+      accounts: 0
     });
     expect(db.recordDay).toHaveBeenCalledWith(DAY, [], {
-      admitted: 1,
-      rosterAccounts: 1
+      admitted: 0,
+      rosterAccounts: 0
     });
   });
 
@@ -501,7 +531,7 @@ describe('ValidatorRosterService', () => {
       kind: 'recorded',
       admitted: 2,
       rosterAccounts: 3,
-      wallets: 2
+      accounts: 2
     });
     expect(mismatches).toEqual([
       {
@@ -513,7 +543,7 @@ describe('ValidatorRosterService', () => {
         renewals: 0
       }
     ]);
-    expect(recordedWallets(db)).toHaveLength(2);
+    expect(recordedAccounts(db)).toHaveLength(2);
   });
 
   it('records a count a little above the chain roster without reporting it', async () => {
@@ -531,7 +561,7 @@ describe('ValidatorRosterService', () => {
       rosterAccounts: 2
     });
     expect(mismatches).toEqual([]);
-    expect(recordedWallets(db)).toHaveLength(3);
+    expect(recordedAccounts(db)).toHaveLength(3);
   });
 
   it('reports a count below the chain or more than the allowed excess above it', () => {
@@ -542,27 +572,32 @@ describe('ValidatorRosterService', () => {
     expect(isReportedCountMismatch(368, 362)).toBe(true);
   });
 
-  it("counts an identity's own account but records no wallet for it", async () => {
-    const { db, mismatches, service } = setUp(
+  it("records an identity's own account, with no wallet and its named day", async () => {
+    const { db, gateway, mismatches, service } = setUp(
       stateOf({
         finishedDay: DAY - 1,
         candidates: [
           candidate(1),
-          candidate(2, { account: `0x${'7'.repeat(64)}`, flags: 0 })
+          candidate(2, { account: OWN_ACCOUNT, flags: 0 })
         ],
-        rosters: { [DAY]: 2 }
+        rosters: { [DAY]: 2 },
+        keys: { [OWN_ACCOUNT]: [[NAMED, 20410]] }
       }),
       null
     );
 
     await expect(service.run()).resolves.toMatchObject({
       admitted: 2,
-      wallets: 1
+      accounts: 2
     });
     expect(mismatches).toEqual([]);
-    expect(recordedWallets(db)).toEqual([
-      expect.objectContaining({ wallet: wallet(1) })
+    expect(recordedAccounts(db)).toEqual([
+      { account: account(1), wallet: wallet(1), firstDay: NAMED_DAY },
+      { account: OWN_ACCOUNT, wallet: null, firstDay: 20410 }
     ]);
+    expect(gateway.reads.map((it) => it.key)).toContain(
+      validatorAuthKey(OWN_ACCOUNT)
+    );
   });
 
   it('pins again and starts over when the height is gone mid-run', async () => {
@@ -584,7 +619,7 @@ describe('ValidatorRosterService', () => {
 
     await expect(service.run()).resolves.toMatchObject({
       kind: 'recorded',
-      wallets: 4
+      accounts: 4
     });
     expect(gateway.heights).toEqual([100, 101]);
     expect(db.recordDay).toHaveBeenCalledTimes(1);

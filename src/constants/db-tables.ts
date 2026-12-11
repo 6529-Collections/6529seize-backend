@@ -474,9 +474,15 @@ export const COMPETITION_SCORE_RESET_STATE_TABLE =
 export const UNVERIFIED_MINT_PRICING_ALERTS_TABLE =
   'unverified_mint_pricing_alerts';
 
-/** One row per wallet per 6529 Network roster day (see src/validators). */
+/**
+ * One row per wallet per 6529 Network roster day, until the job recorded
+ * accounts (validator_account_days); no longer written or read.
+ */
 export const VALIDATOR_WALLET_DAYS_TABLE = 'validator_wallet_days';
-/** One row per wallet ever on a 6529 Network roster: first and last day. */
+/**
+ * One row per wallet ever on a 6529 Network roster, until the job recorded
+ * accounts (validator_accounts); no longer written or read.
+ */
 export const VALIDATOR_WALLETS_TABLE = 'validator_wallets';
 /** One row per account per 6529 Network roster day (see src/validators). */
 export const VALIDATOR_ACCOUNT_DAYS_TABLE = 'validator_account_days';
