@@ -7,6 +7,7 @@ import {
   categoryKey,
   ledgerKeyOf,
   ledgerRowOfRating,
+  proxyGrantOf,
   ratingChangesOf,
   ratingEventOrigin,
   totalIn,
@@ -37,6 +38,9 @@ describe('ratingEventOrigin', () => {
   it.each([
     ['a RATING_SET transaction', tx('RATING_SET'), false, 'OPERATION'],
     ['a RATING_SET by its opType', tx('', '1793'), false, 'OPERATION'],
+    ['a PTDH_RATE transaction', tx('PTDH_RATE', 0x0804), false, 'OPERATION'],
+    ['a PTDH_RATE by its opType', tx('', '2052'), false, 'OPERATION'],
+    ['a PTDH_REVOKE transaction', tx('PTDH_REVOKE', 0x0802), false, 'UNKNOWN'],
     ['another transaction', tx('IDENTITY_MERGE', 0x0110), false, 'UNKNOWN'],
     ['the rating scan', system('RATING_SCAN'), false, 'CAP_CUT'],
     ['the import', system('IMPORT'), true, 'IMPORT'],
@@ -189,7 +193,8 @@ describe('ratingChangesOf', () => {
         stateKey: '0x',
         value: 5,
         writer: tx('RATING_SET'),
-        byImport: false
+        byImport: false,
+        viaGrant: null
       },
       {
         height: 7,
@@ -204,7 +209,8 @@ describe('ratingChangesOf', () => {
         stateKey: '0x',
         value: 0,
         writer: null,
-        byImport: true
+        byImport: true,
+        viaGrant: null
       },
       // Its key can be read, not its value: the ledger marks it stale.
       {
@@ -220,9 +226,56 @@ describe('ratingChangesOf', () => {
         stateKey: '0x04',
         value: null,
         writer: null,
-        byImport: null
+        byImport: null,
+        viaGrant: null
       }
     ]);
+  });
+
+  it("reads a rating's viaGrant, zero as none, and names a proxy grant only for a PTDH_RATE", () => {
+    const G = '0x' + 'dd'.repeat(32);
+    const at = (
+      key: string,
+      writer: ReturnType<typeof tx>,
+      viaGrant: string | undefined
+    ) =>
+      rating(
+        { rater: R, matter: 1, targetKind: 1, target: T, category: CAT },
+        5,
+        { key, writer, valueFields: { value: 5, index: 2, viaGrant } }
+      );
+    const read = ratingChangesOf([
+      {
+        height: 8,
+        slot: 8,
+        root: '0x',
+        time: 1_764_000_096_000,
+        records: [
+          // A proxy TDH grantee's rating through the grant (case as sent).
+          at(
+            '0x05',
+            tx('PTDH_RATE', 0x0804),
+            G.toUpperCase().replace('0X', '0x')
+          ),
+          // By its opType only.
+          at('0x06', tx('', '2052'), G),
+          // A session key's rating: its capability grant, no proxy.
+          at('0x07', tx('RATING_SET'), G),
+          // No grant: zero, or not given.
+          at('0x08', tx('PTDH_RATE', 0x0804), ZERO),
+          at('0x09', tx('RATING_SET'), undefined)
+        ]
+      }
+    ]);
+    expect(read.unreadable).toEqual([]);
+    expect(read.changes.map((it) => it.viaGrant)).toEqual([
+      G,
+      G,
+      G,
+      null,
+      null
+    ]);
+    expect(read.changes.map(proxyGrantOf)).toEqual([G, G, null, null, null]);
   });
 
   it('keys the ledger by the record key and the totals by the target', () => {

@@ -1881,6 +1881,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "provenance",
   "provider",
   "provider_content_id",
+  "proxy",
   "proxy_handle",
   "proxy_id",
   "public_end",

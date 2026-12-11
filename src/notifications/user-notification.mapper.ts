@@ -21,6 +21,17 @@ import {
   WaveCreatedNotification
 } from './user-notification.types';
 
+/**
+ * The proxy TDH grantee a rating notification names, when it names one:
+ * older notifications, and ratings no proxy set, have none.
+ */
+function proxyOf(additionalData: { proxy_id?: unknown } | null | undefined): {
+  proxy_id?: string;
+} {
+  const proxyId = additionalData?.proxy_id;
+  return typeof proxyId === 'string' && proxyId ? { proxy_id: proxyId } : {};
+}
+
 export class UserNotificationMapper {
   public mapNotifications(
     entities: IdentityNotificationDeserialized[]
@@ -188,7 +199,8 @@ export class UserNotificationMapper {
           entity.additional_data.rater_rating
         ),
         total: numbers.parseIntOrNull(entity.additional_data.total)!,
-        category: entity.additional_data.category ?? ''
+        category: entity.additional_data.category ?? '',
+        ...proxyOf(entity.additional_data)
       }
     };
   }
@@ -208,7 +220,8 @@ export class UserNotificationMapper {
         rater_rating: numbers.parseIntOrNull(
           entity.additional_data.rater_rating
         ),
-        total: numbers.parseIntOrNull(entity.additional_data.total)!
+        total: numbers.parseIntOrNull(entity.additional_data.total)!,
+        ...proxyOf(entity.additional_data)
       }
     };
   }
