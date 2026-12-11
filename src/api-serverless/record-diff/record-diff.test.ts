@@ -965,11 +965,77 @@ describe('record-diff', () => {
       );
       const partial = JSON.parse(readFileSync(out, 'utf8'));
       expect(partial.interrupted).toBe('SIGINT');
-      expect(partial.responses.map((r: { name: string }) => r.name)).toEqual([
-        'create'
+      // The read in flight is kept as not answered.
+      expect(
+        partial.responses.map((r: { name: string; error?: string }) => [
+          r.name,
+          r.error
+        ])
+      ).toEqual([
+        ['create', undefined],
+        ['slow', 'interrupted before an answer']
       ]);
       expect(seen.map((r) => `${r.method} ${r.url}`)).not.toContain(
         'DELETE /api/items/item-7'
+      );
+    });
+
+    it('on Ctrl-C during a write names it as unanswered', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          { name: 'create', method: 'POST', path: '/api/items' },
+          { name: 'slow write', method: 'POST', path: '/api/hang', body: {} }
+        ]
+      });
+      const out = writeTemp('out.json', '');
+      const child = spawn(process.execPath, [
+        scriptPath,
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--allow-writes',
+        '--out',
+        out
+      ]);
+      let stderr = '';
+      child.stderr.on('data', (chunk) => (stderr += chunk));
+      const closed = new Promise<number | null>((resolve) =>
+        child.on('close', resolve)
+      );
+      while (!seen.some((r) => r.url === '/api/hang')) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      child.kill('SIGINT');
+      expect(await closed).toBe(130);
+      expect(stderr).toContain(
+        'these writes got no answer and may still have been applied:\n  POST /api/hang (slow write): interrupted before an answer'
+      );
+      const partial = JSON.parse(readFileSync(out, 'utf8'));
+      expect(partial.responses.map((r: { name: string }) => r.name)).toEqual([
+        'create',
+        'slow write'
+      ]);
+    });
+
+    it('names the writes a set without cleanup leaves', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'create', method: 'POST', path: '/api/items' }]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--allow-writes',
+        '--out',
+        writeTemp('out.json', '')
+      ]);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain(
+        'the set has no cleanup; these writes succeeded and may need undoing:\n  POST /api/items (create): 201'
       );
     });
 

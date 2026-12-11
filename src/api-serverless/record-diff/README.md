@@ -148,9 +148,10 @@ needs them, never in files, logs or chat. Recordings never hold them.
 - `--fresh` is refused for a set with writes: it would ask the reads again
   after the cleanup removed what they read. Keep reads that need it in a
   GET-only set.
-- When the cleanup doesn't finish, or a write gets no answer, `record` names
-  the writes that may need undoing by hand. Ctrl-C does the same and writes
-  what was recorded so far to `--out`.
+- When the cleanup doesn't finish (or the set has none), or a write gets no
+  answer, `record` names the writes that may need undoing by hand. Ctrl-C
+  does the same, counting a request still in flight as unanswered, and
+  writes what was recorded so far to `--out`.
 - `--skip-auth` warns when it leaves out a cleanup request while the set
   still has writes.
 

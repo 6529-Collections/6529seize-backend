@@ -489,6 +489,10 @@ async function recordSet(
       resolvedPath = replay
         ? replayPathFor(replayPaths, request)
         : fillPath(request, vars);
+      // An interrupt while this is in flight reports it as unanswered.
+      if (progress) {
+        progress.pending = { name: request.name, method, path: resolvedPath };
+      }
       result = await fetchOne(baseUrl, resolvedPath, request.headers ?? {}, {
         token: tokenFor(request, tokens),
         accessCode,
@@ -504,6 +508,8 @@ async function recordSet(
         error: error.message
       });
       continue;
+    } finally {
+      if (progress) progress.pending = null;
     }
     responses.push({
       name: request.name,
@@ -1063,6 +1069,14 @@ function checkWrites(set, baseUrl, options) {
 const isSuccess = (response) =>
   !response.error && response.status >= 200 && response.status < 300;
 
+/** Why a run's successful writes may still be there, or null when cleaned up. */
+function leftoverReason(set, interrupted, cleanupDone) {
+  if (interrupted) return 'interrupted before the cleanup finished';
+  if (!set.cleanup.length) return 'the set has no cleanup';
+  if (!cleanupDone) return 'the cleanup did not finish';
+  return null;
+}
+
 /**
  * Names the writes a run left behind when its cleanup didn't finish, or when
  * a write got no answer and may still have been applied, so they can be
@@ -1082,9 +1096,10 @@ function warnAboutLeftovers(set, responses, interrupted) {
   const unanswered = writes.filter((r) => r.error);
   const describe = (r) =>
     `  ${r.method} ${r.path} (${r.name}): ${r.error ?? r.status}`;
-  if (!cleanupDone && applied.length) {
+  const reason = leftoverReason(set, interrupted, cleanupDone);
+  if (reason && applied.length) {
     console.error(
-      `warning: ${interrupted ? 'interrupted before the cleanup finished' : 'the cleanup did not finish'}; these writes succeeded and may need undoing:\n${applied.map(describe).join('\n')}`
+      `warning: ${reason}; these writes succeeded and may need undoing:\n${applied.map(describe).join('\n')}`
     );
   }
   if (unanswered.length) {
@@ -1097,6 +1112,12 @@ function warnAboutLeftovers(set, responses, interrupted) {
 /** Until stopped, Ctrl-C or SIGTERM names what was written and saves a partial recording. */
 function onInterrupt(set, progress, out) {
   const handler = (signal) => {
+    if (progress.pending) {
+      progress.responses.push({
+        ...progress.pending,
+        error: 'interrupted before an answer'
+      });
+    }
     warnAboutLeftovers(set, progress.responses, true);
     if (out) {
       fs.writeFileSync(
