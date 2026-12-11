@@ -219,7 +219,7 @@ describe('ValidatorRosterService', () => {
       stateOf({
         finishedDay: DAY - 1,
         candidates: [candidate(1), renewed, joiner],
-        rosters: { [DAY]: 2 }
+        rosters: { [DAY]: 3 }
       }),
       DAY - 1,
       [wallet(1), wallet(2)]
@@ -231,11 +231,37 @@ describe('ValidatorRosterService', () => {
       wallets: 2
     });
     expect(db.findWalletsOnDay).toHaveBeenCalledWith(DAY - 1);
-    expect(mismatches).toEqual([]);
+    expect(mismatches).toEqual([
+      {
+        day: DAY,
+        height: 100,
+        admitted: 2,
+        rosterAccounts: 3,
+        candidates: 3,
+        renewals: 1
+      }
+    ]);
     expect(recordedWallets(db).map((it) => it.wallet)).toEqual([
       wallet(1),
       wallet(2)
     ]);
+  });
+
+  it('keeps no late candidate when the day before was not recorded', async () => {
+    const late = candidate(2, { authorizedMs: String(LEASE_AT + 60_000) });
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), late],
+        rosters: { [DAY]: 2 }
+      }),
+      DAY - 3,
+      [wallet(1), wallet(2)]
+    );
+
+    await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
+    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
+    expect(recordedWallets(db).map((it) => it.wallet)).toEqual([wallet(1)]);
   });
 
   it('keeps no late candidate before the first recorded day', async () => {
@@ -399,7 +425,8 @@ describe('ValidatorRosterService', () => {
         height: 100,
         admitted: 2,
         rosterAccounts: 3,
-        candidates: 2
+        candidates: 2,
+        renewals: 0
       }
     ]);
     expect(recordedWallets(db)).toHaveLength(2);
