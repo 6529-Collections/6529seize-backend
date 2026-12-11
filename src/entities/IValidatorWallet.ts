@@ -95,8 +95,10 @@ export class ValidatorWalletDayEntity {
 
 /**
  * A wallet's first and last roster day, as the job recorded rosters before
- * the account tables (`validator_accounts`). No longer written or read;
- * kept until the table is dropped.
+ * the account tables (`validator_accounts`). No longer written. Each
+ * recording copies the rows whose address account has no
+ * `validator_accounts` row yet, so the switch keeps their days. Kept until
+ * the table is dropped.
  */
 @Entity(VALIDATOR_WALLETS_TABLE)
 export class ValidatorWalletEntity {

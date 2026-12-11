@@ -840,7 +840,7 @@ export const identityManifest: AreaManifest = {
     },
     validator_wallets: {
       class: 'EXEMPT',
-      why: "each wallet's first and last validator day as validatorRosterLoop recorded them until it recorded accounts (validator_accounts); no longer written or read, kept until it is dropped; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
+      why: "each wallet's first and last validator day as validatorRosterLoop recorded them until it recorded accounts (validator_accounts); no longer written, copied into validator_accounts at the switch, kept until it is dropped; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
     },
     validator_account_days: {
       class: 'EXEMPT',
