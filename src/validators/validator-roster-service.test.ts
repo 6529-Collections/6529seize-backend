@@ -8,6 +8,8 @@ import {
 } from './validator-roster.reader';
 import { DAY_MS, rosterFixAt, utcDayOf } from './validator-roster.rule';
 import {
+  isReportedCountMismatch,
+  MAX_REPORTED_COUNT_EXCESS,
   RosterCountMismatch,
   ValidatorRosterService
 } from './validator-roster.service';
@@ -114,10 +116,17 @@ function stateOf({
   return state;
 }
 
-function setUp(state: Map<string, Fields>, newestRecorded: number | null) {
+function setUp(
+  state: Map<string, Fields>,
+  newestRecorded: number | null,
+  walletsOnNewestRecorded: string[] = []
+) {
   const gateway = new FakeGateway(state);
   const db = {
     findNewestRecordedDay: jest.fn().mockResolvedValue(newestRecorded),
+    findWalletsOnDay: jest
+      .fn()
+      .mockResolvedValue(new Set(walletsOnNewestRecorded)),
     recordDay: jest.fn().mockResolvedValue(undefined)
   };
   const mismatches: RosterCountMismatch[] = [];
@@ -195,6 +204,93 @@ describe('ValidatorRosterService', () => {
     expect(recordedWallets(db)).toEqual([
       expect.objectContaining({ wallet: wallet(1) })
     ]);
+  });
+
+  it('keeps a renewal: authorized after the fix, its wallet on the day recorded before', async () => {
+    const renewed = candidate(2, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const joiner = candidate(3, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: '0'
+    });
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), renewed, joiner],
+        rosters: { [DAY]: 3 }
+      }),
+      DAY - 1,
+      [wallet(1), wallet(2)]
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 2,
+      wallets: 2
+    });
+    expect(db.findWalletsOnDay).toHaveBeenCalledWith(DAY - 1);
+    expect(mismatches).toEqual([
+      {
+        day: DAY,
+        height: 100,
+        admitted: 2,
+        rosterAccounts: 3,
+        candidates: 3,
+        renewals: 1
+      }
+    ]);
+    expect(recordedWallets(db).map((it) => it.wallet)).toEqual([
+      wallet(1),
+      wallet(2)
+    ]);
+  });
+
+  it('keeps no late candidate when the day before was not recorded', async () => {
+    const late = candidate(2, { authorizedMs: String(LEASE_AT + 60_000) });
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), late],
+        rosters: { [DAY]: 2 }
+      }),
+      DAY - 3,
+      [wallet(1), wallet(2)]
+    );
+
+    await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
+    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
+    expect(recordedWallets(db).map((it) => it.wallet)).toEqual([wallet(1)]);
+  });
+
+  it('keeps no late candidate before the first recorded day', async () => {
+    const late = candidate(2, { authorizedMs: String(LEASE_AT + 60_000) });
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), late],
+        rosters: { [DAY]: 1 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toMatchObject({ admitted: 1 });
+    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
+  });
+
+  it('reads no earlier day when no candidate is late', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1)],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await service.run();
+    expect(db.findWalletsOnDay).not.toHaveBeenCalled();
   });
 
   it('dates a wallet the chain gives no authorization time by the roster day', async () => {
@@ -307,7 +403,36 @@ describe('ValidatorRosterService', () => {
     }
   );
 
-  it('records a count that differs from the chain roster and reports it', async () => {
+  it('records a count below the chain roster and reports it', async () => {
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), candidate(2)],
+        rosters: { [DAY]: 3 }
+      }),
+      null
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 2,
+      rosterAccounts: 3,
+      wallets: 2
+    });
+    expect(mismatches).toEqual([
+      {
+        day: DAY,
+        height: 100,
+        admitted: 2,
+        rosterAccounts: 3,
+        candidates: 2,
+        renewals: 0
+      }
+    ]);
+    expect(recordedWallets(db)).toHaveLength(2);
+  });
+
+  it('records a count a little above the chain roster without reporting it', async () => {
     const { db, mismatches, service } = setUp(
       stateOf({
         finishedDay: DAY - 1,
@@ -318,21 +443,19 @@ describe('ValidatorRosterService', () => {
     );
 
     await expect(service.run()).resolves.toMatchObject({
-      kind: 'recorded',
       admitted: 3,
-      rosterAccounts: 2,
-      wallets: 3
+      rosterAccounts: 2
     });
-    expect(mismatches).toEqual([
-      {
-        day: DAY,
-        height: 100,
-        admitted: 3,
-        rosterAccounts: 2,
-        candidates: 3
-      }
-    ]);
+    expect(mismatches).toEqual([]);
     expect(recordedWallets(db)).toHaveLength(3);
+  });
+
+  it('reports a count below the chain or more than the allowed excess above it', () => {
+    expect(MAX_REPORTED_COUNT_EXCESS).toBe(5);
+    expect(isReportedCountMismatch(361, 362)).toBe(true);
+    expect(isReportedCountMismatch(362, 362)).toBe(false);
+    expect(isReportedCountMismatch(367, 362)).toBe(false);
+    expect(isReportedCountMismatch(368, 362)).toBe(true);
   });
 
   it("counts an identity's own account but records no wallet for it", async () => {

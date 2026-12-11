@@ -129,6 +129,20 @@ describeWithSeed(
       ]);
     });
 
+    it("finds a day's wallets", async () => {
+      await record(100, [
+        { wallet: W1, firstDay: 90 },
+        { wallet: W3, firstDay: 95 }
+      ]);
+      await record(101, [{ wallet: W3, firstDay: 95 }]);
+
+      await expect(repo.findWalletsOnDay(100)).resolves.toEqual(
+        new Set([W1, W3])
+      );
+      await expect(repo.findWalletsOnDay(101)).resolves.toEqual(new Set([W3]));
+      await expect(repo.findWalletsOnDay(102)).resolves.toEqual(new Set());
+    });
+
     it('records an empty roster day, and its counts', async () => {
       await repo.recordDay(100, [], { admitted: 2, rosterAccounts: 3 });
 

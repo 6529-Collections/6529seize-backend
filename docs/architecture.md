@@ -4988,13 +4988,17 @@ scan before it, so a run soon after the fix reads the candidates the fix read.
 A day already recorded (or older) ends the run after two or three reads. It
 then reads every candidate, about 8 at a time (a list over 10,000 is refused
 as a bad answer), leaves out those authorized after the fix's lease time,
-which the fix never saw, and applies the validator's
+which the fix never saw, except a renewal: one whose wallet is on the
+recorded day just before (with that day not recorded, none is kept). A wallet
+whose lease ran out just before the fix and that renewed after it looks the
+same, so it keeps one extra day. Then it applies the validator's
 `admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
 zero, the 7-day lease running at the fix's lease time (the slot before the
 fix), and no exclusion through day D. The seat cap, one seat per
-consolidation cluster and the slices are not reproduced, so each run compares
-its count with `Roster[D].accounts` and reports a difference to Sentry as a
-warning; the day is recorded anyway. A height the gateway drops mid-run is
+consolidation cluster and the slices are not reproduced, so each run logs its
+count beside `Roster[D].accounts` and reports a difference to Sentry as a
+warning when its count is below the chain's or more than 5 above it
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
 pinned again and the run starts over. Missed days are not backfilled: the
 chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
 the other gateway users; its own setting, `https://gateway.6529.io`, applies

@@ -15,6 +15,7 @@ import {
   firstDayOf,
   listedAtFix,
   RosterCandidate,
+  RosterFixAt,
   rosterFixAt,
   RosterRuleValues,
   ROSTER_RULE_VALUES,
@@ -28,6 +29,24 @@ import {
 
 /** The furthest past the finished weight scan a fixed roster is looked for. */
 const MAX_DAYS_PAST_SCAN = 7;
+
+/**
+ * How far the rule's count may run above the chain's without a report. The
+ * chain seats one account per TDH cluster, which the job doesn't reproduce,
+ * so a few accounts over is expected; a count below the chain's is not.
+ */
+export const MAX_REPORTED_COUNT_EXCESS = 5;
+
+/** Whether a difference between the two counts goes to Sentry. */
+export function isReportedCountMismatch(
+  admitted: number,
+  rosterAccounts: number
+): boolean {
+  return (
+    admitted < rosterAccounts ||
+    admitted > rosterAccounts + MAX_REPORTED_COUNT_EXCESS
+  );
+}
 
 export type ValidatorRosterRun =
   | { readonly kind: 'scan_in_progress'; readonly scanDay: number }
@@ -48,6 +67,8 @@ export interface RosterCountMismatch {
   readonly admitted: number;
   readonly rosterAccounts: number;
   readonly candidates: number;
+  /** Candidates authorized after the fix, kept as renewals. */
+  readonly renewals: number;
 }
 
 export type MismatchReporter = (mismatch: RosterCountMismatch) => void;
@@ -80,9 +101,11 @@ function isHeightGone(error: unknown): boolean {
  * after the 22:00 UTC fix that is the next day, whose candidates still hold
  * the weights the fix read. A day already recorded (or older) ends the run.
  * Then every `CandidateAt` entry is read at the same height; those
- * authorized after the fix are left out, the roster rule applied, the count
- * compared with `Roster[D].accounts` (a mismatch is recorded anyway and
- * reported) and the day written in one transaction, even with no wallets.
+ * authorized after the fix are left out unless their wallet is on the
+ * recorded day just before (a renewal), the roster rule applied, the count compared
+ * with `Roster[D].accounts` (both logged; a count below the chain's, or more
+ * than a few above it, reported) and the day written in one transaction,
+ * even with no wallets.
  * A height the gateway drops mid-run is pinned again and the run starts over.
  */
 export class ValidatorRosterService {
@@ -92,7 +115,7 @@ export class ValidatorRosterService {
     private readonly reader: ValidatorRosterReader,
     private readonly db: Pick<
       ValidatorWalletsDb,
-      'findNewestRecordedDay' | 'recordDay'
+      'findNewestRecordedDay' | 'findWalletsOnDay' | 'recordDay'
     >,
     private readonly reportMismatch: MismatchReporter = reportMismatchToSentry,
     private readonly rules: RosterRuleValues = ROSTER_RULE_VALUES,
@@ -140,12 +163,11 @@ export class ValidatorRosterService {
     }
     const candidates = await this.reader.readCandidates(scan.candidates, pin);
     const at = rosterFixAt(day, this.rules);
-    const listed = candidates.filter((it) => listedAtFix(it, at));
-    if (listed.length < candidates.length) {
-      this.logger.info(
-        `[${candidates.length - listed.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${day}] [LEFT OFF ITS ROSTER]`
-      );
-    }
+    const { listed, renewals } = await this.listedCandidates(
+      candidates,
+      at,
+      recorded
+    );
     const admitted = listed.filter((it) => admitsAt(it, at));
     const wallets = this.walletsOf(admitted, day);
     if (admitted.length !== roster.accounts) {
@@ -154,19 +176,22 @@ export class ValidatorRosterService {
         height: pin.height,
         admitted: admitted.length,
         rosterAccounts: roster.accounts,
-        candidates: candidates.length
+        candidates: candidates.length,
+        renewals
       };
       this.logger.warn(
-        `[ROSTER COUNT MISMATCH] [DAY ${day}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [HEIGHT ${pin.height}]`
+        `[ROSTER COUNT MISMATCH] [DAY ${day}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}]`
       );
-      this.reportMismatch(mismatch);
+      if (isReportedCountMismatch(admitted.length, roster.accounts)) {
+        this.reportMismatch(mismatch);
+      }
     }
     await this.db.recordDay(day, wallets, {
       admitted: admitted.length,
       rosterAccounts: roster.accounts
     });
     this.logger.info(
-      `[RECORDED DAY ${day}] [WALLETS ${wallets.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [HEIGHT ${pin.height}]`
+      `[RECORDED DAY ${day}] [WALLETS ${wallets.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}]`
     );
     return {
       kind: 'recorded',
@@ -174,6 +199,52 @@ export class ValidatorRosterService {
       admitted: admitted.length,
       rosterAccounts: roster.accounts,
       wallets: wallets.length
+    };
+  }
+
+  /**
+   * The candidates the fix of `at` listed: those authorized by its lease
+   * time, and those authorized since whose wallet is on the recorded day
+   * just before it, a renewal of a validator already on the roster. With
+   * that day not recorded (`recorded` older or null), every late candidate
+   * is left off.
+   *
+   * A renewal overwrites the earlier authorization time, so a wallet whose
+   * lease ran out in the day before the fix and that renewed after it can't
+   * be told apart and is kept too: one extra day for a wallet on the
+   * rosters before and after. Its first day doesn't move.
+   */
+  private async listedCandidates(
+    candidates: RosterCandidate[],
+    at: RosterFixAt,
+    recorded: number | null
+  ): Promise<{ listed: RosterCandidate[]; renewals: number }> {
+    const late = candidates.filter((it) => !listedAtFix(it, at));
+    if (!late.length) {
+      return { listed: candidates, renewals: 0 };
+    }
+    const dayBefore = at.rosterDay - 1;
+    if (recorded !== dayBefore) {
+      this.logger.info(
+        `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [DAY ${dayBefore} NOT RECORDED] [ALL LEFT OFF]`
+      );
+      return {
+        listed: candidates.filter((it) => listedAtFix(it, at)),
+        renewals: 0
+      };
+    }
+    const previous = await this.db.findWalletsOnDay(dayBefore);
+    const isRenewal = (candidate: RosterCandidate) => {
+      const wallet = walletOfAccount(candidate.account, candidate.flags);
+      return wallet !== null && previous.has(wallet);
+    };
+    const renewals = late.filter(isRenewal).length;
+    this.logger.info(
+      `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [${renewals} RENEWALS OF DAY ${dayBefore} KEPT] [${late.length - renewals} LEFT OFF]`
+    );
+    return {
+      listed: candidates.filter((it) => listedAtFix(it, at) || isRenewal(it)),
+      renewals
     };
   }
 
