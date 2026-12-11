@@ -32,8 +32,13 @@ export class ChainIdOutputs {
   private lastWarningAt: number | null = null;
   private failuresSinceWarning = 0;
 
+  /**
+   * Without a resolver it reads the shared `chainIdResolver` at each lookup,
+   * not when the module loads, so an import cycle that reaches this module
+   * from the resolver can never leave it holding `undefined`.
+   */
   constructor(
-    private readonly resolver: Pick<ChainIdResolver, 'toChainIds'>,
+    private readonly resolver?: Pick<ChainIdResolver, 'toChainIds'>,
     private readonly now: () => number = () => Date.now()
   ) {}
 
@@ -44,7 +49,11 @@ export class ChainIdOutputs {
     ctx: RequestContext
   ): Promise<Map<string, string>> {
     try {
-      return await this.resolver.toChainIds(kind, siteIds, ctx);
+      return await (this.resolver ?? chainIdResolver).toChainIds(
+        kind,
+        siteIds,
+        ctx
+      );
     } catch (error) {
       if ((ctx as ChainIdOutputContext).strictChainIdOutputs) throw error;
       this.warn(kind, siteIds.length, error);
@@ -69,7 +78,7 @@ export class ChainIdOutputs {
   }
 }
 
-export const chainIdOutputs = new ChainIdOutputs(chainIdResolver);
+export const chainIdOutputs = new ChainIdOutputs();
 
 /**
  * 6529.io id -> chain id for a response. A failed lookup gives an empty map,
