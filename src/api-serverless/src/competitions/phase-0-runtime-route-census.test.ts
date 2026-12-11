@@ -119,6 +119,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/rep/categories', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/availability', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/top', GENERATED_ROUTE_SOURCE],
+  ['/api/groups/:group_id', GENERATED_ROUTE_SOURCE],
   ['/api/blocks', GENERATED_ROUTE_SOURCE],
   ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
   ['/api/consolidations', GENERATED_ROUTE_SOURCE],

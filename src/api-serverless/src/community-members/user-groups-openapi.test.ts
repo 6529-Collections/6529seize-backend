@@ -8,9 +8,11 @@ import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import { ExtractJwt, Strategy as JwtStrategy } from 'passport-jwt';
 import { parse } from 'yaml';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import { maybeAuthenticatedUser } from '@/api/auth/auth';
+import type { GetGroupByIdRequest } from '@/api/generated/routes/operations';
 import { USER_GROUPS_TABLE } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
-import userGroupsRoutes from './user-groups.routes';
+import { handleGetGroupById } from './user-groups.handlers';
 
 jest.mock('passport', () => {
   const actual = jest.requireActual<typeof import('passport')>('passport');
@@ -85,7 +87,18 @@ describe('get group by ID OpenAPI contract', () => {
     passport.use(new AnonymousStrategy());
     const app = express();
     app.use(passport.initialize());
-    app.use('/api/groups', userGroupsRoutes);
+    // The route is generated from the spec; this mounts its handler the way
+    // the generated router does, behind optional auth.
+    app.get(
+      '/api/groups/:group_id',
+      maybeAuthenticatedUser(),
+      (req, res, next) => {
+        handleGetGroupById(req as unknown as GetGroupByIdRequest).then(
+          (body) => res.send(body),
+          next
+        );
+      }
+    );
     app.use(customErrorMiddleware());
     const server = await new Promise<Server>((ready) => {
       const listener = app.listen(0, '127.0.0.1', () => ready(listener));
