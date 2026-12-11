@@ -191,9 +191,9 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
    * `validator_accounts` row yet, with its own first and last day: the
    * dates the job gave the wallet before the account tables. So no
    * identity's date moves later at the switch, also for a wallet that left
-   * the roster before it, and as each copy keeps its `last_day`, no one
-   * validates who didn't. An account already recorded is never changed
-   * here. The account word is the one `accountOfWallet` gives.
+   * the roster before it, and as each copy keeps its `last_day`, it shows
+   * no validator the wallet tables didn't already show. An account already
+   * recorded is never changed here. The account word is the one `accountOfWallet` gives.
    */
   private async copyWalletRows(
     connection: ConnectionWrapper<unknown>

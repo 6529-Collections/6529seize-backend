@@ -4943,7 +4943,9 @@ wrongly is corrected by hand: delete its rows from `validator_roster_days`
 and `validator_account_days`, then set each account's `last_day` to its
 newest remaining day, deleting an account with none. A wrong `first_day`
 never heals by itself, as `least` never moves it later: it is set by hand
-to the chain's `KeyAuth` date.
+to the chain's `KeyAuth` date. An account copied from `validator_wallets`
+(see below) keeps that table's days: a hand fix keeps its row, its
+`first_day` and its old `last_day`, even where its keys are newer.
 
 Before the account tables the job recorded wallets only, in
 `validator_wallets` and `validator_wallet_days` (the `validator-wallets`
@@ -4961,8 +4963,8 @@ moves later at the switch. Each recording, while `validator_wallets`
 exists, first copies every row of it whose address account has no
 `validator_accounts` row yet, with its own `first_day` and `last_day`. A
 wallet that left the roster before the switch keeps its date in its
-identity's earliest day, and as it keeps its `last_day`, it makes no one a
-validator. A validator that replaced all its keys since the wallet tables
+identity's earliest day, and as it keeps its `last_day`, it shows no
+validator the wallet tables didn't already show. A validator that replaced all its keys since the wallet tables
 first recorded it keeps its old day: its new named day only moves the
 copied `first_day` earlier. An account already recorded is never changed by
 the copy. After the switch run the job needs neither wallet table: it reads
