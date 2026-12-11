@@ -2576,6 +2576,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "validation_diagnostics",
   "validation_error",
   "validator",
+  "validator_since",
   "validator_version",
   "value",
   "value_count",

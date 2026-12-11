@@ -1,0 +1,69 @@
+service: validatorRosterLoop
+
+package:
+  artifact: dist/index.zip
+
+plugins:
+  - serverless-offline
+
+provider:
+  name: aws
+  runtime: nodejs24.x
+  memorySize: 512
+  timeout: 300
+  architecture: arm64
+  logRetentionInDays: 60
+
+functions:
+  validatorRosterLoop:
+    handler: index.handler
+    name: validatorRosterLoop
+    description: ${env:VERSION_DESCRIPTION}
+    role: arn:aws:iam::${aws:accountId}:role/lambda-vpc-role
+    reservedConcurrency: 1
+    events:
+      - schedule:
+          rate: rate(1 hour)
+          name: validatorRosterLoop-${opt:stage, self:provider.stage}-hourly
+    vpc:
+      securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
+      subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}
+    environment:
+      # A fallback: the shared secret loads after this and wins where it names
+      # a gateway. Reads on the public gateway need no key.
+      CHAIN_GATEWAY_URL: https://gateway.6529.io
+      SENTRY_DSN: ${env:SENTRY_DSN}
+      SENTRY_ENVIRONMENT: 'validatorRosterLoop_${opt:stage, self:provider.stage}'
+
+resources:
+  Resources:
+    ValidatorRosterLoopOOMFilter:
+      DependsOn: ValidatorRosterLoopLogGroup
+      Type: AWS::Logs::MetricFilter
+      Properties:
+        LogGroupName: /aws/lambda/validatorRosterLoop
+        FilterPattern: "Runtime.OutOfMemory"
+        MetricTransformations:
+          - MetricNamespace: "Lambda/OOM"
+            MetricName: "validatorRosterLoop_OOMErrorCount"
+            MetricValue: "1"
+            DefaultValue: 0
+
+    ValidatorRosterLoopOOMAlarm:
+      Type: AWS::CloudWatch::Alarm
+      DependsOn: ValidatorRosterLoopOOMFilter
+      Properties:
+        AlarmName: !Sub "${AWS::StackName}-validatorRosterLoop-OOM"
+        AlarmDescription: !Sub "Lambda validatorRosterLoop OutOfMemory in ${AWS::Region}"
+        Namespace: "Lambda/OOM"
+        MetricName: "validatorRosterLoop_OOMErrorCount"
+        Statistic: Sum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):cwtopic}
+        OKActions:
+          - ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):cwtopic}
