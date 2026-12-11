@@ -43,6 +43,11 @@ jest.mock('./market-depth-token-kind-activity-index', () => ({
   ...jest.requireActual('./market-depth-token-kind-activity-index'),
   applyMarketDepthTokenKindActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyMarketDepthKindFirstActivityIndex } from './market-depth-kind-first-activity-index';
+jest.mock('./market-depth-kind-first-activity-index', () => ({
+  ...jest.requireActual('./market-depth-kind-first-activity-index'),
+  applyMarketDepthKindFirstActivityIndex: jest.fn().mockResolvedValue(1)
+}));
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -246,6 +251,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
     expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthKindFirstActivityIndex).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -267,6 +273,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
     expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
     expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthKindFirstActivityIndex).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -286,6 +293,29 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       skipRedis: true
     });
     expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthKindFirstActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('applies only the kind-first activity index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'market-depth-kind-first-activity-index' })
+    ).resolves.toEqual({
+      schema_scope: 'market-depth-kind-first-activity-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [MarketDepthEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
@@ -442,6 +472,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthWalletActivityIndexes).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -619,6 +650,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-wallet-activity-indexes',
     'market-depth-collection-activity-index',
     'market-depth-token-kind-activity-index',
+    'market-depth-kind-first-activity-index',
     'voting-credit-returns',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
