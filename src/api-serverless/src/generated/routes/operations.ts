@@ -110,6 +110,7 @@ import { ApiCreateProfileCmsAgentGrantRequest } from '@/api/generated/models/Api
 import { ApiCreateProfileCmsWalletGallerySnapshotRequest } from '@/api/generated/models/ApiCreateProfileCmsWalletGallerySnapshotRequest';
 import { ApiCreateWaveHubRequest } from '@/api/generated/models/ApiCreateWaveHubRequest';
 import { ApiCreateWaveMetadataRequest } from '@/api/generated/models/ApiCreateWaveMetadataRequest';
+import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
 import { ApiDefaultCompetition } from '@/api/generated/models/ApiDefaultCompetition';
 import { ApiDelegationPage } from '@/api/generated/models/ApiDelegationPage';
 import { ApiDeleteEulaConsentRequest } from '@/api/generated/models/ApiDeleteEulaConsentRequest';
@@ -147,6 +148,7 @@ import { ApiDropReactionV2 } from '@/api/generated/models/ApiDropReactionV2';
 import { ApiDropSearchPage } from '@/api/generated/models/ApiDropSearchPage';
 import { ApiDropSignedEvents } from '@/api/generated/models/ApiDropSignedEvents';
 import { ApiDropSignedEventsBatch } from '@/api/generated/models/ApiDropSignedEventsBatch';
+import { ApiDropsLeaderboardPage } from '@/api/generated/models/ApiDropsLeaderboardPage';
 import { ApiDropsLeaderboardPageV2 } from '@/api/generated/models/ApiDropsLeaderboardPageV2';
 import { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import { ApiDropV2Page } from '@/api/generated/models/ApiDropV2Page';
@@ -154,6 +156,7 @@ import { ApiDropV2PageWithoutCount } from '@/api/generated/models/ApiDropV2PageW
 import { ApiDropVoteEditLog } from '@/api/generated/models/ApiDropVoteEditLog';
 import { ApiDropVotersPage } from '@/api/generated/models/ApiDropVotersPage';
 import { ApiDropVoteSummary } from '@/api/generated/models/ApiDropVoteSummary';
+import { ApiDropWithoutWavesPageWithoutCount } from '@/api/generated/models/ApiDropWithoutWavesPageWithoutCount';
 import { ApiE2eeAck } from '@/api/generated/models/ApiE2eeAck';
 import { ApiE2eeBackup } from '@/api/generated/models/ApiE2eeBackup';
 import { ApiE2eeBackupChunk } from '@/api/generated/models/ApiE2eeBackupChunk';
@@ -282,6 +285,7 @@ import { ApiProfileWaveActivityPage } from '@/api/generated/models/ApiProfileWav
 import { ApiProposalFrameRequest } from '@/api/generated/models/ApiProposalFrameRequest';
 import { ApiProposalFrameResponse } from '@/api/generated/models/ApiProposalFrameResponse';
 import { ApiPublishProfileCmsPackageRequest } from '@/api/generated/models/ApiPublishProfileCmsPackageRequest';
+import { ApiRatingWithProfileInfoAndLevelPage } from '@/api/generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHistoryItem';
 import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/ApiRefreshPushInstallationBadgeRequest';
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
@@ -322,6 +326,7 @@ import { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBala
 import { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
 import { ApiWaveAllMentionCount } from '@/api/generated/models/ApiWaveAllMentionCount';
 import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatHistoryPurgePlan';
+import { ApiWaveDecisionsPage } from '@/api/generated/models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '@/api/generated/models/ApiWaveDecisionsPageV2';
 import { ApiWaveDropsFeedV2 } from '@/api/generated/models/ApiWaveDropsFeedV2';
 import { ApiWaveGroupValidationRequest } from '@/api/generated/models/ApiWaveGroupValidationRequest';
@@ -329,8 +334,14 @@ import { ApiWaveGroupValidationResponse } from '@/api/generated/models/ApiWaveGr
 import { ApiWaveLog } from '@/api/generated/models/ApiWaveLog';
 import { ApiWaveMentionSearchResult } from '@/api/generated/models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '@/api/generated/models/ApiWaveMetadata';
+import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiWaveOutcomeDistributionItemsPage';
+import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
 import { ApiWaveOverviewPage } from '@/api/generated/models/ApiWaveOverviewPage';
+import { ApiWaveRepCategoriesPage } from '@/api/generated/models/ApiWaveRepCategoriesPage';
+import { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
+import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
+import { ApiWaveRepRating } from '@/api/generated/models/ApiWaveRepRating';
 import { ApiWaveSearchAuthor } from '@/api/generated/models/ApiWaveSearchAuthor';
 import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
 
@@ -6052,6 +6063,75 @@ export type ValidateWaveGroupsRequest = Request<
   Record<string, never>
 >;
 
+export interface ListWaveCurationDropsPathParams {
+  "id": string;
+  "curation_id": string;
+}
+
+export interface ListWaveCurationDropsQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type ListWaveCurationDropsResponse = ApiCurationDropsPage;
+
+export type ListWaveCurationDropsRequest = Request<
+  ListWaveCurationDropsPathParams,
+  ApiResponse<ListWaveCurationDropsResponse>,
+  never,
+  ListWaveCurationDropsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveDecisionsPathParams {
+  "id": string;
+}
+
+export interface GetWaveDecisionsQuery {
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "decision_time";
+  "page"?: number;
+  "page_size"?: number;
+  "is_additional_action_promised"?: boolean;
+}
+
+export type GetWaveDecisionsResponse = ApiWaveDecisionsPage;
+
+export type GetWaveDecisionsRequest = Request<
+  GetWaveDecisionsPathParams,
+  ApiResponse<GetWaveDecisionsResponse>,
+  never,
+  GetWaveDecisionsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveLeaderboardPathParams {
+  "id": string;
+}
+
+export interface GetWaveLeaderboardQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "RANK" | "REALTIME_VOTE" | "MY_REALTIME_VOTE" | "CREATED_AT" | "PRICE" | "RATING_PREDICTION" | "TREND";
+  "price_currency"?: string;
+  "min_price"?: number;
+  "max_price"?: number;
+  "curation_id"?: string;
+  "unvoted_by_me"?: boolean;
+  "is_additional_action_promised"?: boolean;
+}
+
+export type GetWaveLeaderboardResponse = ApiDropsLeaderboardPage;
+
+export type GetWaveLeaderboardRequest = Request<
+  GetWaveLeaderboardPathParams,
+  ApiResponse<GetWaveLeaderboardResponse>,
+  never,
+  GetWaveLeaderboardQuery,
+  Record<string, never>
+>;
+
 export interface DeleteMyWaveChatHistoryPathParams {
   "id": string;
 }
@@ -6083,6 +6163,106 @@ export type PrepareMyWaveChatHistoryPurgeRequest = Request<
   ApiResponse<PrepareMyWaveChatHistoryPurgeResponse>,
   never,
   PrepareMyWaveChatHistoryPurgeQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveRepCategoriesPathParams {
+  "id": string;
+}
+
+export interface GetWaveRepCategoriesQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "top_contributors_limit"?: number;
+}
+
+export type GetWaveRepCategoriesResponse = ApiWaveRepCategoriesPage;
+
+export type GetWaveRepCategoriesRequest = Request<
+  GetWaveRepCategoriesPathParams,
+  ApiResponse<GetWaveRepCategoriesResponse>,
+  never,
+  GetWaveRepCategoriesQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveRepCategoryContributorsPathParams {
+  "id": string;
+  "category": string;
+}
+
+export interface GetWaveRepCategoryContributorsQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetWaveRepCategoryContributorsResponse = ApiWaveRepContributorsPage;
+
+export type GetWaveRepCategoryContributorsRequest = Request<
+  GetWaveRepCategoryContributorsPathParams,
+  ApiResponse<GetWaveRepCategoryContributorsResponse>,
+  never,
+  GetWaveRepCategoryContributorsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveRepOverviewPathParams {
+  "id": string;
+}
+
+export interface GetWaveRepOverviewQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetWaveRepOverviewResponse = ApiWaveRepOverview;
+
+export type GetWaveRepOverviewRequest = Request<
+  GetWaveRepOverviewPathParams,
+  ApiResponse<GetWaveRepOverviewResponse>,
+  never,
+  GetWaveRepOverviewQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveRepRatingPathParams {
+  "id": string;
+}
+
+export interface GetWaveRepRatingQuery {
+  "from_identity"?: string;
+  "category"?: string;
+}
+
+export type GetWaveRepRatingResponse = ApiWaveRepRating;
+
+export type GetWaveRepRatingRequest = Request<
+  GetWaveRepRatingPathParams,
+  ApiResponse<GetWaveRepRatingResponse>,
+  never,
+  GetWaveRepRatingQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveRepRatingsByRaterPathParams {
+  "id": string;
+}
+
+export interface GetWaveRepRatingsByRaterQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "order"?: "ASC" | "DESC";
+  "order_by"?: "last_modified" | "rating";
+  "category"?: string;
+}
+
+export type GetWaveRepRatingsByRaterResponse = ApiRatingWithProfileInfoAndLevelPage;
+
+export type GetWaveRepRatingsByRaterRequest = Request<
+  GetWaveRepRatingsByRaterPathParams,
+  ApiResponse<GetWaveRepRatingsByRaterResponse>,
+  never,
+  GetWaveRepRatingsByRaterQuery,
   Record<string, never>
 >;
 
@@ -6122,5 +6302,66 @@ export type GetWaveUndiscoveredDropsRequest = Request<
   ApiResponse<GetWaveUndiscoveredDropsResponse>,
   never,
   GetWaveUndiscoveredDropsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveOutcomesPathParams {
+  "waveId": string;
+}
+
+export interface GetWaveOutcomesQuery {
+  "sort_direction"?: "ASC" | "DESC";
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetWaveOutcomesResponse = ApiWaveOutcomesPage;
+
+export type GetWaveOutcomesRequest = Request<
+  GetWaveOutcomesPathParams,
+  ApiResponse<GetWaveOutcomesResponse>,
+  never,
+  GetWaveOutcomesQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveOutcomeDistributionPathParams {
+  "waveId": string;
+  "outcomeIndex": string;
+}
+
+export interface GetWaveOutcomeDistributionQuery {
+  "sort_direction"?: "ASC" | "DESC";
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetWaveOutcomeDistributionResponse = ApiWaveOutcomeDistributionItemsPage;
+
+export type GetWaveOutcomeDistributionRequest = Request<
+  GetWaveOutcomeDistributionPathParams,
+  ApiResponse<GetWaveOutcomeDistributionResponse>,
+  never,
+  GetWaveOutcomeDistributionQuery,
+  Record<string, never>
+>;
+
+export interface SearchDropsInWavePathParams {
+  "waveId": string;
+}
+
+export interface SearchDropsInWaveQuery {
+  "term": string;
+  "page"?: number;
+  "size"?: number;
+}
+
+export type SearchDropsInWaveResponse = ApiDropWithoutWavesPageWithoutCount;
+
+export type SearchDropsInWaveRequest = Request<
+  SearchDropsInWavePathParams,
+  ApiResponse<SearchDropsInWaveResponse>,
+  never,
+  SearchDropsInWaveQuery,
   Record<string, never>
 >;

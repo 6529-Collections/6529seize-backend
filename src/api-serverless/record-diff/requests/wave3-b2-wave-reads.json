@@ -1,0 +1,189 @@
+{
+  "description": "Wave 3 B2: the 11 wave reads (REP rating, ratings by rater, overview, categories, category contributors, outcomes, outcome distribution, decisions, search, leaderboard, curation drops) on the memes wave from /api/settings, with the error cases a client can hit. Signed-in requests run only against a local API. The leaderboard's vote counts move with live voting, so the diff ignores them.",
+  "ignore": [
+    "/drops/*/rating",
+    "/drops/*/realtime_rating",
+    "/drops/*/rating_prediction",
+    "/drops/*/raters_count",
+    "/drops/*/top_raters",
+    "/drops/*/reactions",
+    "/drops/*/boosts"
+  ],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id",
+        "chat": "/announcements_wave_id"
+      }
+    },
+    { "name": "rep rating", "path": "/api/waves/{memes}/rep/rating" },
+    {
+      "name": "rep rating from identity in a category",
+      "path": "/api/waves/{memes}/rep/rating?from_identity=punk6529&category=quality"
+    },
+    {
+      "name": "rep rating unknown identity",
+      "path": "/api/waves/{memes}/rep/rating?from_identity=no-such-identity-b2"
+    },
+    {
+      "name": "rep rating unknown wave",
+      "path": "/api/waves/no-such-wave-b2/rep/rating"
+    },
+    {
+      "name": "rep rating signed in",
+      "path": "/api/waves/{memes}/rep/rating",
+      "auth": true
+    },
+    {
+      "name": "rep ratings by rater",
+      "path": "/api/waves/{memes}/rep/ratings/by-rater?page_size=5"
+    },
+    {
+      "name": "rep ratings by rater, order_by the spec leaves out",
+      "path": "/api/waves/{memes}/rep/ratings/by-rater?page_size=5&order_by=tdh&order=ASC"
+    },
+    {
+      "name": "rep ratings by rater, unknown order_by",
+      "path": "/api/waves/{memes}/rep/ratings/by-rater?order_by=loudness"
+    },
+    {
+      "name": "rep ratings by rater, unknown wave",
+      "path": "/api/waves/no-such-wave-b2/rep/ratings/by-rater"
+    },
+    {
+      "name": "rep overview",
+      "path": "/api/waves/{memes}/rep/overview?page_size=3"
+    },
+    {
+      "name": "rep overview page_size 0",
+      "path": "/api/waves/{memes}/rep/overview?page_size=0"
+    },
+    {
+      "name": "rep overview unknown wave",
+      "path": "/api/waves/no-such-wave-b2/rep/overview"
+    },
+    {
+      "name": "rep categories",
+      "path": "/api/waves/{memes}/rep/categories?page_size=3&top_contributors_limit=2"
+    },
+    {
+      "name": "rep categories top_contributors_limit 11",
+      "path": "/api/waves/{memes}/rep/categories?top_contributors_limit=11"
+    },
+    {
+      "name": "rep category contributors",
+      "path": "/api/waves/{memes}/rep/categories/quality/contributors?page_size=3"
+    },
+    {
+      "name": "rep category contributors, category with a space",
+      "path": "/api/waves/{memes}/rep/categories/The%20Memes/contributors?page_size=3"
+    },
+    {
+      "name": "rep category contributors, invalid category",
+      "path": "/api/waves/{memes}/rep/categories/%3Cx%3E/contributors"
+    },
+    {
+      "name": "rep category contributors, unknown wave",
+      "path": "/api/waves/no-such-wave-b2/rep/categories/quality/contributors"
+    },
+    {
+      "name": "outcomes",
+      "path": "/api/waves/{memes}/outcomes?page_size=3"
+    },
+    {
+      "name": "outcomes trailing slash",
+      "path": "/api/waves/{memes}/outcomes/"
+    },
+    {
+      "name": "outcomes bad sort_direction",
+      "path": "/api/waves/{memes}/outcomes?sort_direction=UP"
+    },
+    {
+      "name": "outcomes unknown wave",
+      "path": "/api/waves/no-such-wave-b2/outcomes"
+    },
+    {
+      "name": "outcome distribution",
+      "path": "/api/waves/{memes}/outcomes/1/distribution?page_size=3"
+    },
+    {
+      "name": "outcome distribution index 0",
+      "path": "/api/waves/{memes}/outcomes/0/distribution"
+    },
+    {
+      "name": "outcome distribution index not a number",
+      "path": "/api/waves/{memes}/outcomes/first/distribution"
+    },
+    {
+      "name": "outcome distribution unknown wave",
+      "path": "/api/waves/no-such-wave-b2/outcomes/1/distribution"
+    },
+    {
+      "name": "decisions",
+      "path": "/api/waves/{memes}/decisions?page_size=1"
+    },
+    {
+      "name": "decisions oldest first",
+      "path": "/api/waves/{memes}/decisions?page_size=1&sort_direction=ASC"
+    },
+    {
+      "name": "decisions page 0",
+      "path": "/api/waves/{memes}/decisions?page=0"
+    },
+    {
+      "name": "decisions unknown wave",
+      "path": "/api/waves/no-such-wave-b2/decisions"
+    },
+    {
+      "name": "search",
+      "path": "/api/waves/{memes}/search?term=gm&size=3"
+    },
+    {
+      "name": "search without a term",
+      "path": "/api/waves/{memes}/search"
+    },
+    {
+      "name": "search unknown wave",
+      "path": "/api/waves/no-such-wave-b2/search?term=gm"
+    },
+    {
+      "name": "leaderboard",
+      "path": "/api/waves/{memes}/leaderboard?page_size=3"
+    },
+    {
+      "name": "leaderboard newest first",
+      "path": "/api/waves/{memes}/leaderboard?page_size=3&sort=CREATED_AT&sort_direction=DESC"
+    },
+    {
+      "name": "leaderboard unknown sort",
+      "path": "/api/waves/{memes}/leaderboard?sort=LOUDEST"
+    },
+    {
+      "name": "leaderboard unvoted_by_me anonymous",
+      "path": "/api/waves/{memes}/leaderboard?unvoted_by_me=true"
+    },
+    {
+      "name": "leaderboard of a chat wave",
+      "path": "/api/waves/{chat}/leaderboard"
+    },
+    {
+      "name": "leaderboard unknown wave",
+      "path": "/api/waves/no-such-wave-b2/leaderboard"
+    },
+    {
+      "name": "leaderboard signed in",
+      "path": "/api/waves/{memes}/leaderboard?page_size=3",
+      "auth": true
+    },
+    {
+      "name": "curation drops, unknown curation",
+      "path": "/api/waves/{memes}/curations/no-such-curation-b2/drops"
+    },
+    {
+      "name": "curation drops page_size 0",
+      "path": "/api/waves/{memes}/curations/no-such-curation-b2/drops?page_size=0"
+    }
+  ]
+}
