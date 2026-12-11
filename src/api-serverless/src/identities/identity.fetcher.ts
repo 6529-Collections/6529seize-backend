@@ -52,6 +52,12 @@ const COMMUNITY_MEMBER_SEARCH_MATCH_STRENGTH = {
 
 const COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER = 3;
 
+/**
+ * The primary address of the overview getApiIdentityOverviewsByIds gives
+ * an id with no identity found.
+ */
+export const NOT_FOUND_PRIMARY_ADDRESS = 'UNKNOWN';
+
 export class IdentityFetcher {
   constructor(
     private readonly identitiesDb: IdentitiesDb,
@@ -171,7 +177,7 @@ export class IdentityFetcher {
           if (!identity) {
             acc[id] = {
               id,
-              primary_address: 'UNKNOWN',
+              primary_address: NOT_FOUND_PRIMARY_ADDRESS,
               level: 0,
               classification: ApiProfileClassification.Pseudonym,
               badges: {

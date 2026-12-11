@@ -459,6 +459,135 @@ describe('NotificationsApiService V2 notifications', () => {
     });
   });
 
+  it('names the proxy who set a REP or NIC rating in V2, when its identity is found', async () => {
+    const { service, notificationsReader, identityFetcher } = createService();
+    const rater = makeIdentity('rater-1', 'bob', 'bob.png');
+    const proxy = makeIdentity('proxy-1', 'carol', 'carol.png');
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_REP,
+          data: { ...change, category: 'Memes', proxy_id: 'proxy-1' }
+        },
+        {
+          id: 2,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'proxy-1' }
+        },
+        {
+          id: 3,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: change
+        },
+        {
+          id: 4,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'gone-1' }
+        }
+      ],
+      total_unread: 4
+    });
+    identityFetcher.getApiIdentityOverviewsByIds.mockResolvedValue({
+      'rater-1': rater,
+      'proxy-1': proxy,
+      // The fetcher's overview of an id with no identity found.
+      'gone-1': {
+        id: 'gone-1',
+        primary_address: 'UNKNOWN',
+        level: 0,
+        classification: 'PSEUDONYM',
+        badges: { artist_of_main_stage_submissions: 0, artist_of_memes: 0 }
+      }
+    });
+
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+
+    const [ids] = identityFetcher.getApiIdentityOverviewsByIds.mock.calls[0];
+    expect(Array.from(new Set(ids)).sort()).toEqual([
+      'gone-1',
+      'proxy-1',
+      'rater-1'
+    ]);
+    expect(
+      result.notifications.map((it) => [
+        it.id,
+        it.related_identity,
+        it.additional_context
+      ])
+    ).toEqual([
+      [
+        1,
+        rater,
+        { amount: 5, rater_rating: 5, total: 50, category: 'Memes', proxy }
+      ],
+      [2, rater, { amount: 5, rater_rating: 5, total: 50, proxy }],
+      [3, rater, { amount: 5, rater_rating: 5, total: 50 }],
+      // Its profile not found: the rater only.
+      [4, rater, { amount: 5, rater_rating: 5, total: 50 }]
+    ]);
+    // A REP and a NIC notification in full.
+    expect(result.notifications.slice(0, 2)).toEqual([
+      {
+        id: 1,
+        created_at: 1000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityRep,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy
+        }
+      },
+      {
+        id: 2,
+        created_at: 1000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityNic,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: { amount: 5, rater_rating: 5, total: 50, proxy }
+      }
+    ]);
+    expect(result.notifications[2].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+    expect(result.notifications[3].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+  });
+
   it('adds related wave overview to V2 notifications with a wave id', async () => {
     const {
       service,
@@ -1047,6 +1176,99 @@ describe('NotificationsApiService V1 system notifications', () => {
       [],
       authenticationContext
     );
+  });
+
+  it('names the proxy who set a REP or NIC rating in V1', async () => {
+    const rater = { id: 'rater-1', handle: 'bob' };
+    const proxy = { id: 'proxy-1', handle: 'carol' };
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50,
+      proxy_id: 'proxy-1'
+    };
+    const notificationsReader = {
+      getNotificationsForIdentity: jest.fn().mockResolvedValue({
+        notifications: [
+          {
+            id: 22,
+            created_at: 7000,
+            read_at: null,
+            cause: IdentityNotificationCause.IDENTITY_REP,
+            data: { ...change, category: 'Memes' }
+          },
+          {
+            id: 23,
+            created_at: 8000,
+            read_at: 9000,
+            cause: IdentityNotificationCause.IDENTITY_NIC,
+            data: change
+          }
+        ],
+        total_unread: 1
+      })
+    };
+    const identityFetcher = {
+      getOverviewsByIds: jest
+        .fn()
+        .mockResolvedValue({ 'rater-1': rater, 'proxy-1': proxy })
+    };
+    const service = new NotificationsApiService(
+      notificationsReader as any,
+      {
+        getGroupsUserIsEligibleFor: jest.fn().mockResolvedValue([])
+      } as any,
+      identityFetcher as any,
+      { findDropsByIds: jest.fn().mockResolvedValue({}) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any
+    );
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+
+    const result = await service.getNotifications(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext
+    );
+
+    expect(result.notifications).toEqual([
+      {
+        id: 22,
+        created_at: 7000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityRep,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy
+        }
+      },
+      {
+        id: 23,
+        created_at: 8000,
+        read_at: 9000,
+        cause: ApiNotificationCause.IdentityNic,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: { amount: 5, rater_rating: 5, total: 50, proxy }
+      }
+    ]);
+    const [ids] = identityFetcher.getOverviewsByIds.mock.calls[0];
+    expect(ids).toEqual(expect.arrayContaining(['rater-1', 'proxy-1']));
   });
 });
 
