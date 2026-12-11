@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import {
   candidateAtKey,
+  MAX_ROSTER_CANDIDATES,
   parseCandidate,
   parseRoster,
   parseRosterScan,
@@ -159,6 +160,17 @@ describe('ValidatorRosterReader', () => {
       gateway as unknown as RosterGateway
     );
     await expect(reader.readCandidates(0, pin)).resolves.toEqual([]);
+    expect(gateway.getState).not.toHaveBeenCalled();
+  });
+
+  it('refuses a candidate count far above any real list, before any read', async () => {
+    const gateway = gatewayOf(new Map());
+    const reader = new ValidatorRosterReader(
+      gateway as unknown as RosterGateway
+    );
+    await expect(
+      reader.readCandidates(MAX_ROSTER_CANDIDATES + 1, pin)
+    ).rejects.toThrow(RangeError);
     expect(gateway.getState).not.toHaveBeenCalled();
   });
 

@@ -32,7 +32,12 @@ export interface RosterRecord {
 const ROSTER_SCAN_KEY = '0x0c16';
 const CANDIDATE_AT_FAMILY = '0x0c15';
 const ROSTER_FAMILY = '0x0c17';
-const U32_MAX = 0xffff_ffff;
+const U32_MAX = 0xffffffff;
+/**
+ * The most candidates a run reads: far above the few hundred listed today.
+ * A larger count is taken as a bad answer, not read for the whole timeout.
+ */
+export const MAX_ROSTER_CANDIDATES = 10_000;
 
 function u32Key(family: string, n: number): string {
   if (!Number.isInteger(n) || n < 0 || n > U32_MAX) {
@@ -165,6 +170,11 @@ export class ValidatorRosterReader {
     count: number,
     pin: RosterPin
   ): Promise<RosterCandidate[]> {
+    if (count > MAX_ROSTER_CANDIDATES) {
+      throw new RangeError(
+        `RosterScan lists ${count} candidates at height ${pin.height}, more than the ${MAX_ROSTER_CANDIDATES} a run reads`
+      );
+    }
     const out: RosterCandidate[] = new Array(count);
     let next = 0;
     const worker = async () => {
@@ -198,7 +208,7 @@ export class ValidatorRosterReader {
       return null;
     }
     if (typeof fields !== 'object' || Array.isArray(fields)) {
-      throw new Error(`State ${key}: valueFields is not an object`);
+      throw new TypeError(`State ${key}: valueFields is not an object`);
     }
     return fields;
   }

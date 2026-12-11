@@ -12,11 +12,12 @@ import {
 } from './validator-roster.reader';
 import {
   admitsAt,
+  firstDayOf,
+  listedAtFix,
   RosterCandidate,
   rosterFixAt,
   RosterRuleValues,
   ROSTER_RULE_VALUES,
-  utcDayOf,
   walletOfAccount
 } from './validator-roster.rule';
 import {
@@ -78,9 +79,10 @@ function isHeightGone(error: unknown): boolean {
  * scan runs it stops. Otherwise it takes the newest fixed roster day: right
  * after the 22:00 UTC fix that is the next day, whose candidates still hold
  * the weights the fix read. A day already recorded (or older) ends the run.
- * Then every `CandidateAt` entry is read at the same height, the roster rule
- * applied, the count compared with `Roster[D].accounts` (a mismatch is
- * recorded anyway and reported) and the day written in one transaction.
+ * Then every `CandidateAt` entry is read at the same height; those
+ * authorized after the fix are left out, the roster rule applied, the count
+ * compared with `Roster[D].accounts` (a mismatch is recorded anyway and
+ * reported) and the day written in one transaction, even with no wallets.
  * A height the gateway drops mid-run is pinned again and the run starts over.
  */
 export class ValidatorRosterService {
@@ -138,8 +140,14 @@ export class ValidatorRosterService {
     }
     const candidates = await this.reader.readCandidates(scan.candidates, pin);
     const at = rosterFixAt(day, this.rules);
-    const admitted = candidates.filter((it) => admitsAt(it, at));
-    const wallets = this.walletsOf(admitted);
+    const listed = candidates.filter((it) => listedAtFix(it, at));
+    if (listed.length < candidates.length) {
+      this.logger.info(
+        `[${candidates.length - listed.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${day}] [LEFT OFF ITS ROSTER]`
+      );
+    }
+    const admitted = listed.filter((it) => admitsAt(it, at));
+    const wallets = this.walletsOf(admitted, day);
     if (admitted.length !== roster.accounts) {
       const mismatch: RosterCountMismatch = {
         day,
@@ -153,7 +161,10 @@ export class ValidatorRosterService {
       );
       this.reportMismatch(mismatch);
     }
-    await this.db.recordDay(day, wallets);
+    await this.db.recordDay(day, wallets, {
+      admitted: admitted.length,
+      rosterAccounts: roster.accounts
+    });
     this.logger.info(
       `[RECORDED DAY ${day}] [WALLETS ${wallets.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [HEIGHT ${pin.height}]`
     );
@@ -195,7 +206,10 @@ export class ValidatorRosterService {
   }
 
   /** Address accounts' wallets; an identity's own account names none. */
-  private walletsOf(admitted: RosterCandidate[]): RosterWallet[] {
+  private walletsOf(
+    admitted: RosterCandidate[],
+    rosterDay: number
+  ): RosterWallet[] {
     const wallets = new Map<string, RosterWallet>();
     let identityAccounts = 0;
     for (const candidate of admitted) {
@@ -206,7 +220,7 @@ export class ValidatorRosterService {
       }
       wallets.set(wallet, {
         wallet,
-        firstDay: utcDayOf(candidate.authorizedMs)
+        firstDay: firstDayOf(candidate, rosterDay)
       });
     }
     if (identityAccounts) {

@@ -104,6 +104,32 @@ export function admitsAt(candidate: RosterCandidate, at: RosterFixAt): boolean {
   );
 }
 
+/**
+ * Whether the candidate was listed when the fix ran: authorized at or
+ * before its lease time. A later authorization is one the fix never saw (a
+ * new candidate, or a renewal this job can't tell from one), so the job
+ * leaves it off that day's roster and the count check reports a renewal.
+ */
+export function listedAtFix(
+  candidate: RosterCandidate,
+  at: RosterFixAt
+): boolean {
+  return candidate.authorizedMs <= at.leaseAtMs;
+}
+
+/**
+ * The first day recorded for a wallet new on `rosterDay`'s roster: the UTC
+ * day of its authorization, or the roster day when the chain gives none.
+ */
+export function firstDayOf(
+  candidate: RosterCandidate,
+  rosterDay: number
+): number {
+  return candidate.authorizedMs > 0
+    ? utcDayOf(candidate.authorizedMs)
+    : rosterDay;
+}
+
 const ADDRESS_ACCOUNT = /^0x0{24}([0-9a-f]{40})$/;
 
 /**

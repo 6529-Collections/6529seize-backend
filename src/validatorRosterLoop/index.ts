@@ -1,4 +1,5 @@
 import {
+  ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
@@ -21,7 +22,11 @@ export const handler = sentryContext.wrapLambdaHandler(async () => {
     },
     {
       logger,
-      entities: [ValidatorWalletDayEntity, ValidatorWalletEntity],
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorWalletDayEntity,
+        ValidatorWalletEntity
+      ],
       skipRedis: true
     }
   );

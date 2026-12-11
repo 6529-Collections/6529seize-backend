@@ -12,6 +12,7 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
@@ -336,7 +337,11 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
   if (scope === 'validator-wallets') {
     await doInDbContext(() => Promise.resolve(), {
       logger,
-      entities: [ValidatorWalletDayEntity, ValidatorWalletEntity],
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorWalletDayEntity,
+        ValidatorWalletEntity
+      ],
       syncEntities: true,
       skipRedis: true,
       ...schemaSync

@@ -405,6 +405,7 @@ export {
   IdentityChainWalletEntity
 } from './IIdentityChainMirror';
 export {
+  ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from './IValidatorWallet';

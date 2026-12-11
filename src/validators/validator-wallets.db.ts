@@ -1,6 +1,7 @@
 import {
   ADDRESS_CONSOLIDATION_KEY,
   IDENTITIES_TABLE,
+  VALIDATOR_ROSTER_DAYS_TABLE,
   VALIDATOR_WALLET_DAYS_TABLE,
   VALIDATOR_WALLETS_TABLE
 } from '@/constants/db-tables';
@@ -18,6 +19,12 @@ export interface RosterWallet {
   readonly firstDay: number;
 }
 
+/** A roster day's counts, kept with the day. */
+export interface RosterDayCounts {
+  readonly admitted: number;
+  readonly rosterAccounts: number;
+}
+
 /** An identity that is a validator on the newest recorded day. */
 export interface ValidatingIdentity {
   readonly profile_id: string;
@@ -33,22 +40,42 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
   /** The newest roster day recorded, or null before the first run. */
   async findNewestRecordedDay(): Promise<number | null> {
     const row = await this.db.oneOrNull<{ day: number | null }>(
-      `select max(day) as day from ${VALIDATOR_WALLET_DAYS_TABLE}`
+      `select max(day) as day from ${VALIDATOR_ROSTER_DAYS_TABLE}`
     );
-    return row?.day ?? null;
+    const day = row?.day;
+    return day === null || day === undefined ? null : Number(day);
   }
 
   /**
-   * Records the wallets on day `day`'s roster, in one transaction: the day
-   * rows, a row for each wallet not seen before (its first day set once,
-   * never moved), and `last_day = day` for every wallet on the roster.
-   * Running it again for the same day changes nothing.
+   * Records day `day`'s roster in one transaction: the day itself, even
+   * with no wallets, then its wallets' day rows, a row for each wallet not
+   * seen before (its first day set once, never moved), and `last_day = day`
+   * for every wallet on the roster. Running it again for the same day
+   * changes nothing.
    */
-  async recordDay(day: number, wallets: RosterWallet[]): Promise<void> {
-    if (!wallets.length) {
-      return;
-    }
+  async recordDay(
+    day: number,
+    wallets: RosterWallet[],
+    counts: RosterDayCounts
+  ): Promise<void> {
     await this.executeNativeQueriesInTransaction(async (connection) => {
+      await this.db.bulkInsert(
+        VALIDATOR_ROSTER_DAYS_TABLE,
+        [
+          {
+            day,
+            admitted: counts.admitted,
+            roster_accounts: counts.rosterAccounts,
+            wallets: wallets.length
+          }
+        ],
+        ['day', 'admitted', 'roster_accounts', 'wallets'],
+        undefined,
+        { connection, ignoreDuplicates: true }
+      );
+      if (!wallets.length) {
+        return;
+      }
       await this.db.bulkInsert(
         VALIDATOR_WALLET_DAYS_TABLE,
         wallets.map((it) => ({ wallet: it.wallet, day })),
@@ -80,9 +107,12 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
   /**
    * Every identity with a wallet on the newest recorded roster day, each
    * with the earliest first day among all its wallets, through the active
-   * consolidations.
+   * consolidations. None while that day is before `oldestCurrentDay`: a
+   * roster the job stopped recording is not shown as current.
    */
-  async findValidatingIdentities(): Promise<ValidatingIdentity[]> {
+  async findValidatingIdentities(
+    oldestCurrentDay: number
+  ): Promise<ValidatingIdentity[]> {
     return this.db.execute<ValidatingIdentity>(
       `select i.profile_id, min(w.first_day) as first_day
        from ${VALIDATOR_WALLETS_TABLE} w
@@ -90,7 +120,9 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
        join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
        where i.profile_id is not null
        group by i.profile_id
-       having max(w.last_day) = (select max(last_day) from ${VALIDATOR_WALLETS_TABLE})`
+       having max(w.last_day) = (select max(day) from ${VALIDATOR_ROSTER_DAYS_TABLE})
+         and max(w.last_day) >= :oldestCurrentDay`,
+      { oldestCurrentDay }
     );
   }
 }

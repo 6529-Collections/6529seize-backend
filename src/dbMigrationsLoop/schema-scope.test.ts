@@ -7,6 +7,7 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
@@ -381,7 +382,11 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     },
     {
       scope: 'validator-wallets',
-      entities: [ValidatorWalletDayEntity, ValidatorWalletEntity]
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorWalletDayEntity,
+        ValidatorWalletEntity
+      ]
     },
     {
       scope: 'market-depth-publication-lock',

@@ -1,5 +1,10 @@
 import * as sentryContext from '@/sentry.context';
-import { ValidatorBadges, validatorSinceOf } from './validator-badges';
+import {
+  VALIDATOR_BADGES_CACHE_MS,
+  VALIDATOR_ROSTER_MAX_AGE_DAYS,
+  ValidatorBadges,
+  validatorSinceOf
+} from './validator-badges';
 import { DAY_MS } from './validator-roster.rule';
 
 jest.mock('@/sentry.context', () => ({
@@ -12,9 +17,9 @@ function setUp(
     { profile_id: 'b', first_day: 20798 }
   ]
 ) {
-  let now = 1_000_000;
+  let now = 20798 * DAY_MS + 3_600_000;
   const db = {
-    findValidatingIdentities: jest.fn(async () => {
+    findValidatingIdentities: jest.fn(async (_oldestCurrentDay: number) => {
       if (rows instanceof Error) throw rows;
       return rows;
     })
@@ -42,6 +47,13 @@ describe('ValidatorBadges', () => {
     );
   });
 
+  it('asks for the roster of today or the day before at the oldest', async () => {
+    const { badges, db } = setUp();
+    await badges.getValidatorSinceByProfileIds(['a']);
+    expect(VALIDATOR_ROSTER_MAX_AGE_DAYS).toBe(1);
+    expect(db.findValidatingIdentities).toHaveBeenCalledWith(20797);
+  });
+
   it('asks nothing for no identities', async () => {
     const { badges, db } = setUp();
     await expect(badges.getValidatorSinceByProfileIds([null])).resolves.toEqual(
@@ -56,7 +68,7 @@ describe('ValidatorBadges', () => {
       badges.getValidatorSinceByProfileIds(['a']),
       badges.getValidatorSinceByProfileIds(['b'])
     ]);
-    advance(59_999);
+    advance(VALIDATOR_BADGES_CACHE_MS - 1);
     await badges.getValidatorSinceByProfileIds(['a']);
     expect(db.findValidatingIdentities).toHaveBeenCalledTimes(1);
     advance(1);
@@ -64,7 +76,7 @@ describe('ValidatorBadges', () => {
     expect(db.findValidatingIdentities).toHaveBeenCalledTimes(2);
   });
 
-  it('answers no validators when the read fails, reports it, and asks again soon', async () => {
+  it('answers no validators for a minute when the read fails, and reports it', async () => {
     const failure = new Error('db down');
     const { badges, db, advance } = setUp(failure);
 
@@ -72,12 +84,24 @@ describe('ValidatorBadges', () => {
       {}
     );
     expect(sentryContext.captureException).toHaveBeenCalledWith(failure);
-    advance(9_999);
+    advance(VALIDATOR_BADGES_CACHE_MS - 1);
     await badges.getValidatorSinceByProfileIds(['a']);
     expect(db.findValidatingIdentities).toHaveBeenCalledTimes(1);
     advance(1);
     await badges.getValidatorSinceByProfileIds(['a']);
     expect(db.findValidatingIdentities).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers no validators without reporting while the tables are missing', async () => {
+    const missing = Object.assign(new Error('no table'), {
+      driverError: { code: 'ER_NO_SUCH_TABLE' }
+    });
+    const { badges } = setUp(missing);
+
+    await expect(badges.getValidatorSinceByProfileIds(['a'])).resolves.toEqual(
+      {}
+    );
+    expect(sentryContext.captureException).not.toHaveBeenCalled();
   });
 });
 

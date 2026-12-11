@@ -172,6 +172,67 @@ describe('ValidatorRosterService', () => {
     );
   });
 
+  it('leaves off a candidate authorized after the fix', async () => {
+    const late = candidate(2, {
+      authorizedMs: String(LEASE_AT + 60_000),
+      lastVoteMs: String(LEASE_AT + 120_000)
+    });
+    const { db, mismatches, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), late],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      admitted: 1,
+      wallets: 1
+    });
+    expect(mismatches).toEqual([]);
+    expect(recordedWallets(db)).toEqual([
+      expect.objectContaining({ wallet: wallet(1) })
+    ]);
+  });
+
+  it('dates a wallet the chain gives no authorization time by the roster day', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { authorizedMs: '0' })],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await service.run();
+
+    expect(recordedWallets(db)).toEqual([{ wallet: wallet(1), firstDay: DAY }]);
+  });
+
+  it('records a day with no wallets, with its counts', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { flags: 0 })],
+        rosters: { [DAY]: 1 }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).resolves.toMatchObject({
+      kind: 'recorded',
+      day: DAY,
+      wallets: 0
+    });
+    expect(db.recordDay).toHaveBeenCalledWith(DAY, [], {
+      admitted: 1,
+      rosterAccounts: 1
+    });
+  });
+
   it('records the scanned day itself when the next day is not fixed yet', async () => {
     const { db, service } = setUp(
       stateOf({
