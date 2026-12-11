@@ -71,6 +71,12 @@
       "sha256": "a7b099ac793540e769476ea2227b1881b56fa8700fe9dd420f077ced3bd71fd6"
     },
     {
+      "name": "LambdaWarmInstanceDeployment",
+      "file": "LambdaWarmInstanceDeployment.json",
+      "characters": 792,
+      "sha256": "dcf8827254128f80657b0a8a2974c3d01099211bfea1fef67c9299c651a96388"
+    },
+    {
       "name": "ValidatorRosterProductionDeployment",
       "file": "ValidatorRosterProductionDeployment.json",
       "characters": 4460,
