@@ -75,6 +75,12 @@
       "file": "ValidatorRosterProductionDeployment.json",
       "characters": 4460,
       "sha256": "fbb97c030e05cfbc214fa61422b781d7934b1fb9c865844ec6e0b9ccaa4b122d"
+    },
+    {
+      "name": "LambdaWarmInstanceDeployment",
+      "file": "LambdaWarmInstanceDeployment.json",
+      "characters": 792,
+      "sha256": "dcf8827254128f80657b0a8a2974c3d01099211bfea1fef67c9299c651a96388"
     }
   ]
 }

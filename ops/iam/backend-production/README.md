@@ -329,3 +329,37 @@ actions are retained; runtime permissions and other resource scopes are unchange
 Refresh the customer-managed policy through the administrative identity after
 Access Analyzer validation and allow/deny simulation, then deploy the worker
 through the ordinary GitHub workflow.
+
+## Lambda warm instances
+
+`LambdaWarmInstanceDeployment.json` lets this role deploy a function with
+provisioned concurrency (a warm instance). Serverless then publishes the
+function behind a `provisioned` alias, gives the alias its provisioned
+concurrency, and points the function's event source mapping at the alias.
+The policy is deliberately general, so each function's `serverless.yaml`
+decides whether it stays warm without another IAM change:
+
+- Alias and provisioned-concurrency actions (`CreateAlias`, `UpdateAlias`,
+  `DeleteAlias`, `GetAlias`, `ListAliases`, `PutProvisionedConcurrencyConfig`,
+  `GetProvisionedConcurrencyConfig`, `DeleteProvisionedConcurrencyConfig`) on
+  every function in `us-east-1` and their qualifiers.
+- Event source mapping creation, update and deletion only where the mapping's
+  function ARN is a `provisioned` alias (`function:*:provisioned`) in
+  `us-east-1`. Moving a mapping back to the plain function, when a stage's
+  value returns to 0, still needs that function's existing approved mapping
+  grant.
+
+It grants no invocation, function-code, IAM or other-region access.
+`dropMediaSanitizer` is the first function to use it (production: one warm
+instance, about 22 USD a month).
+
+The file has `ACCOUNT_ID` where the account id goes; replace it before
+validating or installing. Its manifest entry measures the committed file's
+compact JSON, placeholder included. An administrative identity installed it on
+2026-12-11 as a customer-managed policy named `LambdaWarmInstanceDeployment`
+attached to this role, which now has 12 of its 20 managed-policy attachments
+(`verification.json`, `later_installations`, records the checks). Deploy
+through the ordinary GitHub workflow afterward. The deploy workflow's code
+check compares the unqualified function with the artifact; compare the alias
+with `aws lambda get-function-configuration --function-name <function>
+--qualifier provisioned --query CodeSha256`.
