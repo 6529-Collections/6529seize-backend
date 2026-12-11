@@ -363,7 +363,49 @@ describeWithSeed(
       await expect(validating()).resolves.toHaveLength(2);
     });
 
-    it('reads the old first day only when an account is first recorded', async () => {
+    it("keeps the first day of an identity's wallet that left the roster before the switch", async () => {
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+         values (:w2, 70, 98), (:w1, 97, 99)`,
+        { w1: W1, w2: W2 }
+      );
+
+      await record(100, [atWallet(W1, 95)]);
+
+      await expect(validating()).resolves.toEqual([
+        { profile_id: 'profile-consolidated', first_day: 70 }
+      ]);
+    });
+
+    it('copies each old wallet with its own days, so one that left before the switch validates no one', async () => {
+      await sqlExecutor.execute(
+        `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+         values (:w3, 60, 90), (:w1, 97, 99)`,
+        { w1: W1, w3: W3 }
+      );
+
+      await record(100, [atWallet(W1, 95)]);
+
+      await expect(accounts()).resolves.toEqual([
+        {
+          account: addressAccount(W1),
+          wallet: W1,
+          first_day: 95,
+          last_day: 100
+        },
+        {
+          account: addressAccount(W3),
+          wallet: W3,
+          first_day: 60,
+          last_day: 90
+        }
+      ]);
+      await expect(validating()).resolves.toEqual([
+        { profile_id: 'profile-consolidated', first_day: 95 }
+      ]);
+    });
+
+    it('copies no wallet row whose account is already recorded', async () => {
       await record(100, [atWallet(W3, 95)]);
       await sqlExecutor.execute(
         `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)

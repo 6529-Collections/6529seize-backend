@@ -4956,12 +4956,16 @@ counts it was first recorded with. For its renewals that run reads the day
 before from `validator_wallet_days`, each wallet as its address account, so
 a late renewal of an address account is kept. The wallet tables never held
 an identity's own account, so a late renewal of one is left off that day;
-such an identity had no badge before the switch either. No date moves later
-at the switch. An address account recorded for the first time takes the
-earlier of its named day and its wallet's `validator_wallets.first_day`. So
-a validator that replaced all its keys since the wallet tables first
-recorded it keeps its old day. Later runs don't read the wallet tables for
-it again.
+such an identity had no badge before the switch either. No identity's date
+moves later at the switch. Each recording, while `validator_wallets`
+exists, first copies every row of it whose address account has no
+`validator_accounts` row yet, with its own `first_day` and `last_day`. A
+wallet that left the roster before the switch keeps its date in its
+identity's earliest day, and as it keeps its `last_day`, it makes no one a
+validator. A validator that replaced all its keys since the wallet tables
+first recorded it keeps its old day: its new named day only moves the
+copied `first_day` earlier. An account already recorded is never changed by
+the copy.
 
 The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them. An address account's wallet has an

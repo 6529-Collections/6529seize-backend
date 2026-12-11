@@ -106,10 +106,10 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
 
   /**
    * Records day `day`'s roster in one transaction: the day itself, even
-   * with no accounts, then its accounts' day rows, and each account's row:
-   * a new account's wallet and first day as given, or its wallet's earlier
-   * `validator_wallets.first_day`, so no date moves later at the switch to
-   * the account tables; for one seen before, the wallet tables aren't read,
+   * with no accounts; then, while `validator_wallets` exists, its rows
+   * copied into `validator_accounts` (see `copyWalletRows`); then the day's
+   * accounts' day rows, and each account's row: a new account's wallet and
+   * first day as given; for one seen before (copied included),
    * `first_day` only ever moves earlier (`least`) and `last_day` only later
    * (`greatest`), so a pause, a renewal or a day recorded out of turn keeps
    * the dates. Running it again for the same day with the same accounts
@@ -136,6 +136,9 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
         undefined,
         { connection, ignoreDuplicates: true }
       );
+      if (await this.hasWalletTable(connection)) {
+        await this.copyWalletRows(connection);
+      }
       if (!accounts.length) {
         return;
       }
@@ -146,23 +149,14 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
         undefined,
         { connection, ignoreDuplicates: true }
       );
-      const walletTable =
-        accounts.some((it) => it.wallet !== null) &&
-        (await this.hasWalletTable(connection));
       for (let i = 0; i < accounts.length; i += ACCOUNT_ROWS_PER_INSERT) {
         const chunk = accounts.slice(i, i + ACCOUNT_ROWS_PER_INSERT);
-        const oldFirstDays = walletTable
-          ? await this.findOldFirstDaysOfNewWallets(chunk, connection)
-          : new Map<string, number>();
         const params: Record<string, unknown> = { day };
         const values = chunk
           .map((it, j) => {
-            const old =
-              it.wallet === null ? undefined : oldFirstDays.get(it.wallet);
             params[`a${j}`] = it.account;
             params[`w${j}`] = it.wallet;
-            params[`f${j}`] =
-              old === undefined ? it.firstDay : Math.min(it.firstDay, old);
+            params[`f${j}`] = it.firstDay;
             return `(:a${j}, :w${j}, :f${j}, :day)`;
           })
           .join(', ');
@@ -193,29 +187,29 @@ export class ValidatorAccountsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * `validator_wallets.first_day` of each wallet among `accounts` whose
-   * account has no row yet: the date the job gave the wallet before the
-   * account tables. Only a first recording reads it.
+   * Copies each `validator_wallets` row whose address account has no
+   * `validator_accounts` row yet, with its own first and last day: the
+   * dates the job gave the wallet before the account tables. So no
+   * identity's date moves later at the switch, also for a wallet that left
+   * the roster before it, and as each copy keeps its `last_day`, no one
+   * validates who didn't. An account already recorded is never changed
+   * here. The account word is the one `accountOfWallet` gives.
    */
-  private async findOldFirstDaysOfNewWallets(
-    accounts: RosterAccount[],
+  private async copyWalletRows(
     connection: ConnectionWrapper<unknown>
-  ): Promise<Map<string, number>> {
-    const wallets = accounts.flatMap((it) =>
-      it.wallet === null ? [] : [it.wallet]
-    );
-    if (!wallets.length) {
-      return new Map();
-    }
-    const rows = await this.db.execute<{ wallet: string; first_day: number }>(
-      `select w.wallet, w.first_day
-       from ${VALIDATOR_WALLETS_TABLE} w
-       where w.wallet in (:wallets)
-         and not exists (select 1 from ${VALIDATOR_ACCOUNTS_TABLE} a where a.wallet = w.wallet)`,
-      { wallets },
+  ): Promise<void> {
+    await this.db.execute(
+      `insert into ${VALIDATOR_ACCOUNTS_TABLE} (account, wallet, first_day, last_day)
+       select w.account, w.wallet, w.first_day, w.last_day
+       from (
+         select concat('0x', repeat('0', 24), substring(lower(wallet), 3)) as account,
+           lower(wallet) as wallet, first_day, last_day
+         from ${VALIDATOR_WALLETS_TABLE}
+       ) w
+       where not exists (select 1 from ${VALIDATOR_ACCOUNTS_TABLE} a where a.account = w.account)`,
+      undefined,
       { wrappedConnection: connection }
     );
-    return new Map(rows.map((it) => [it.wallet, Number(it.first_day)]));
   }
 
   /**

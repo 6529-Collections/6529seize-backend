@@ -56,7 +56,8 @@ export class ValidatorAccountDayEntity {
  * principal id. `first_day` is the smallest `KeyAuth.changedDay` among the
  * account's NAMED keys, the day they were named, and only ever moves
  * earlier; `last_day` is the newest roster day it was on, and only ever
- * moves later. The API reads this table.
+ * moves later. A wallet recorded before these tables starts with its
+ * `validator_wallets` days, copied at the switch. The API reads this table.
  */
 @Entity(VALIDATOR_ACCOUNTS_TABLE)
 export class ValidatorAccountEntity {
