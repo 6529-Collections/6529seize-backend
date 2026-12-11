@@ -79,7 +79,8 @@ export const RATING_EVENTS_PROXY_READS_A_PAGE = 100;
  * page that isn't the run's first then waits for the next run (OutOfTime),
  * so a run's end loses no proxy name. The run's first page is written with
  * the rows still unread naming the rater only, counted in the report, so
- * slow proxy reads never hold the follower back. It is one gateway read's
+ * slow proxy reads never hold the follower back. It waits too when the run
+ * ended before its first proxy read. It is one gateway read's
  * timeout (CHAIN_GATEWAY_TIMEOUT_MS's default), so a read started before
  * it ends by the deadline unless it is retried.
  */
@@ -1113,7 +1114,8 @@ export class RatingEventsFollower {
    * with no profile id stored yet, the rater's own profile, and a wallet
    * grantee bound to no identity. The notification goes out all the same,
    * naming the rater only. A later page that reaches the reserve isn't
-   * written (OutOfTime: the next run names its proxies). `stored` holds
+   * written (OutOfTime: the next run names its proxies), nor is the first
+   * page when the run ended before its first proxy read. `stored` holds
    * profile ids already read as stored.
    */
   private async withProxies(
@@ -1302,8 +1304,10 @@ export class RatingEventsFollower {
    * PAST_THE_LIMIT once the try's reads are used. From the first read
    * asked for with less than RATING_EVENTS_PROXY_WRITE_RESERVE_MS of the
    * run left, a page that isn't the run's first waits for the next run
-   * (OutOfTime). The run's first page gets PAST_THE_LIMIT and no read after
-   * it (timeShort), so it is written.
+   * (OutOfTime). So does the run's first page when the run ended before the
+   * try's first proxy read, as it does past the deadline at any other step.
+   * Otherwise the first page gets PAST_THE_LIMIT and no read after it
+   * (timeShort), so it is written.
    */
   private async proxyRead<T>(
     reads: ProxyReads,
@@ -1316,8 +1320,12 @@ export class RatingEventsFollower {
       return reads.answers.get(key) as T | typeof NOT_READ;
     }
     if (reads.left <= 0) return PAST_THE_LIMIT;
-    if (this.now() >= run.deadline - RATING_EVENTS_PROXY_WRITE_RESERVE_MS) {
-      if (!run.firstPage) throw new OutOfTime();
+    const now = this.now();
+    if (now >= run.deadline - RATING_EVENTS_PROXY_WRITE_RESERVE_MS) {
+      const noReadYet = reads.left === RATING_EVENTS_PROXY_READS_A_PAGE;
+      if (!run.firstPage || (noReadYet && now >= run.deadline)) {
+        throw new OutOfTime();
+      }
       reads.left = 0;
       reads.timeShort = true;
       return PAST_THE_LIMIT;

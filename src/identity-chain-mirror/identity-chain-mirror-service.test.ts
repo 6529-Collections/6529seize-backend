@@ -4041,6 +4041,48 @@ describe('IdentityChainMirror', () => {
       expect(proxies()).toEqual([CAROL_PROFILE, CAROL_PROFILE]);
     });
 
+    it("leaves the run's first page for the next run when the run ends before its first proxy read", async () => {
+      const w = ratedWorld();
+      const sent = notifier();
+      const clock = { now: timed(101, []).time };
+      const follow = notifyingAt101(w, sent, clock);
+      const { getPtdhGrant } = withGrants(w, {
+        [GRANT1]: {
+          grantor: w.bob.principalId,
+          grantee: grantee.identity(PID(7))
+        }
+      });
+      // Bob isn't mapped yet, and his mapping read ends at the deadline.
+      w.db.mapping.delete(w.bob.principalId);
+      const read = w.gateway.getIdentityByPrincipal.getMockImplementation()!;
+      let slow = true;
+      w.gateway.getIdentityByPrincipal.mockImplementation((async (
+        ...args: Parameters<typeof read>
+      ) => {
+        if (slow && args[0] === w.bob.principalId) {
+          slow = false;
+          clock.now += 60_000;
+        }
+        return await read(...args);
+      }) as never);
+      page(w, rated(w, ptdhRate, GRANT1));
+      const first = await follow();
+      // No proxy read, and nothing written.
+      expect(slow).toBe(false);
+      expect(first.ratingEventProblems).toEqual([]);
+      expect(getPtdhGrant).not.toHaveBeenCalled();
+      expect(w.db.state?.events_next_height).toBe(101);
+      expect(w.db.ratingEvents.filter((it) => it.height === 101)).toEqual([]);
+      expect(sent.notifyOfIdentityRep).not.toHaveBeenCalled();
+      // The next run writes it, naming Carol.
+      const second = await follow(clock.now + 60_000);
+      expect(second.ratingEventProblems).toEqual([]);
+      expect(getPtdhGrant).toHaveBeenCalledTimes(1);
+      expect(w.db.state?.events_next_height).toBe(102);
+      const [rep] = sent.notifyOfIdentityRep.mock.calls[0] as unknown[];
+      expect(rep).toMatchObject({ proxy_id: CAROL_PROFILE });
+    });
+
     it("notifies without the proxy, and reports it, when the grant's answer can't be read", async () => {
       const w = ratedWorld();
       const sent = notifier();
