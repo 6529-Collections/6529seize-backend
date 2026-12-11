@@ -13,6 +13,7 @@ import { ApiDropMainType } from '@/api/generated/models/ApiDropMainType';
 import { ApiProfileClassification } from '@/api/generated/models/ApiProfileClassification';
 import { ApiSubmissionDropStatus } from '@/api/generated/models/ApiSubmissionDropStatus';
 import { ApiDropMapper } from './api-drop.mapper';
+import { ChainIdOutputs } from '@/chain-ids/chain-id-output';
 import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
@@ -135,6 +136,9 @@ function createMapper(mainStageWaveId: string | null = 'main-stage-wave') {
   const authorSignaturesDb = {
     findAuthorSignedDropIds: jest.fn().mockResolvedValue(new Set<string>())
   };
+  const entryChainIds = {
+    toChainIds: jest.fn().mockResolvedValue(new Map<string, string>())
+  };
   const moderationDb = {
     getPresentations: jest.fn().mockImplementation((drops: DropEntity[]) =>
       Promise.resolve(
@@ -173,7 +177,9 @@ function createMapper(mainStageWaveId: string | null = 'main-stage-wave') {
       memeCardDropMappingsDb as any,
       () => configuredMainStageWaveId,
       moderationDb as any,
-      authorSignaturesDb
+      authorSignaturesDb,
+      // As in production: the lenient output lookup around the resolver.
+      new ChainIdOutputs(entryChainIds)
     ),
     setMainStageWaveId: (waveId: string | null) => {
       configuredMainStageWaveId = waveId;
@@ -197,7 +203,8 @@ function createMapper(mainStageWaveId: string | null = 'main-stage-wave') {
       nftLinkResolvingService,
       memeCardDropMappingsDb,
       moderationDb,
-      authorSignaturesDb
+      authorSignaturesDb,
+      entryChainIds
     }
   };
 }
@@ -298,6 +305,7 @@ describe('ApiDropMapper', () => {
 
       expect(result[replyDrop.id].reply_to_drop).toEqual({
         id: 'parent-1',
+        chain_id: null,
         viewer_context: { author_blocked: false, drop_hidden: false },
         moderation: { status: 'VISIBLE', can_view: true }
       });
@@ -321,6 +329,7 @@ describe('ApiDropMapper', () => {
 
         expect(result[replyDrop.id].reply_to_drop).toEqual({
           id: 'parent-1',
+          chain_id: null,
           serial_no: 42,
           viewer_context: { author_blocked: false, drop_hidden: false },
           moderation: { status: 'MODERATOR_REMOVED', can_view: false }
@@ -1238,5 +1247,184 @@ describe('author signed drops', () => {
 
     expect(result['drop-1'].author).toMatchObject({ is_anonymous: true });
     expect(result['drop-1'].is_author_signed).toBe(false);
+  });
+});
+
+describe('entry chain ids', () => {
+  const ENTRY_CHAIN_ID = `0x${'c'.repeat(64)}`;
+  const REPLIED_CHAIN_ID = `0x${'d'.repeat(64)}`;
+
+  function replyPreview(id: string, dropType: DropType) {
+    return {
+      id,
+      serial_no: 9,
+      drop_type: dropType,
+      content: 'replied',
+      author_handle: 'someone',
+      author_pfp: null
+    };
+  }
+
+  it('gives entries and the entries they reply to their chain id, from one lookup', async () => {
+    const { mapper, deps } = createMapper(null);
+    deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+      'replied-entry': replyPreview('replied-entry', DropType.WINNER),
+      'replied-chat': replyPreview('replied-chat', DropType.CHAT)
+    });
+    deps.entryChainIds.toChainIds.mockResolvedValue(
+      new Map([
+        ['entry-1', ENTRY_CHAIN_ID],
+        ['replied-entry', REPLIED_CHAIN_ID]
+      ])
+    );
+
+    const result = await mapper.mapDrops(
+      [
+        makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+        makeDrop({
+          id: 'chat-1',
+          serial_no: 2,
+          reply_to_drop_id: 'replied-entry',
+          reply_to_part_id: 1
+        }),
+        makeDrop({
+          id: 'chat-2',
+          serial_no: 3,
+          reply_to_drop_id: 'replied-chat',
+          reply_to_part_id: 1
+        })
+      ],
+      {}
+    );
+
+    expect(result['entry-1'].chain_id).toBe(ENTRY_CHAIN_ID);
+    expect(result['chat-1'].chain_id).toBeNull();
+    expect(result['chat-1'].reply_to_drop?.chain_id).toBe(REPLIED_CHAIN_ID);
+    expect(result['chat-2'].reply_to_drop?.chain_id).toBeNull();
+    expect(deps.entryChainIds.toChainIds).toHaveBeenCalledTimes(1);
+    const [kind, ids] = deps.entryChainIds.toChainIds.mock.calls[0];
+    expect(kind).toBe('entry');
+    expect([...ids].sort((a: string, b: string) => a.localeCompare(b))).toEqual(
+      ['entry-1', 'replied-entry']
+    );
+  });
+
+  it('hides the chain id of an entry the viewer may not see', async () => {
+    const { mapper, deps } = createMapper(null);
+    deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+      'replied-entry': replyPreview('replied-entry', DropType.PARTICIPATORY)
+    });
+    deps.entryChainIds.toChainIds.mockResolvedValue(
+      new Map([
+        ['entry-1', ENTRY_CHAIN_ID],
+        ['replied-entry', REPLIED_CHAIN_ID]
+      ])
+    );
+    const removed = {
+      viewer: { author_blocked: false, drop_hidden: false },
+      moderation: { status: 'MODERATOR_REMOVED', can_view: false }
+    };
+    deps.moderationDb.getPresentations.mockResolvedValue({
+      'entry-1': removed,
+      'replied-entry': removed
+    });
+
+    const result = await mapper.mapDrops(
+      [
+        makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+        makeDrop({
+          id: 'chat-1',
+          serial_no: 2,
+          reply_to_drop_id: 'replied-entry',
+          reply_to_part_id: 1
+        })
+      ],
+      {}
+    );
+
+    expect(result['entry-1'].moderation?.can_view).toBe(false);
+    expect(result['entry-1'].chain_id).toBeNull();
+    expect(result['chat-1'].reply_to_drop?.moderation?.can_view).toBe(false);
+    expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
+  });
+
+  describe('when the chain id lookup fails', () => {
+    function mapEntryAndReply(ctx: Parameters<ApiDropMapper['mapDrops']>[1]) {
+      const { mapper, deps } = createMapper(null);
+      deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+        'replied-entry': replyPreview('replied-entry', DropType.PARTICIPATORY)
+      });
+      deps.entryChainIds.toChainIds.mockRejectedValue(
+        new Error('lookup failed')
+      );
+      return mapper.mapDrops(
+        [
+          makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+          makeDrop({
+            id: 'chat-1',
+            serial_no: 2,
+            reply_to_drop_id: 'replied-entry',
+            reply_to_part_id: 1
+          })
+        ],
+        ctx
+      );
+    }
+
+    it('answers chain_id null on drops and reply previews', async () => {
+      const result = await mapEntryAndReply({});
+
+      expect(result['entry-1'].chain_id).toBeNull();
+      expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
+    });
+
+    it('fails the read under a strict context', async () => {
+      await expect(
+        mapEntryAndReply({ strictChainIdOutputs: true } as Parameters<
+          ApiDropMapper['mapDrops']
+        >[1])
+      ).rejects.toThrow('lookup failed');
+    });
+  });
+
+  it('makes no lookup when no drop is an entry', async () => {
+    const { mapper, deps } = createMapper(null);
+
+    const result = await mapper.mapDrops([makeDrop()], {});
+
+    expect(result['drop-1'].chain_id).toBeNull();
+    expect(deps.entryChainIds.toChainIds).not.toHaveBeenCalled();
+  });
+
+  it('hides the chain id of an entry whose author is anonymous', async () => {
+    const { mapper, deps } = createMapper(null);
+    deps.dropsDb.getReplyPreviewsByDropIds.mockResolvedValue({
+      'replied-entry': replyPreview('replied-entry', DropType.PARTICIPATORY)
+    });
+    deps.entryChainIds.toChainIds.mockResolvedValue(
+      new Map([
+        ['entry-1', ENTRY_CHAIN_ID],
+        ['replied-entry', REPLIED_CHAIN_ID]
+      ])
+    );
+    jest
+      .spyOn(competitionAnonymityService, 'hiddenDropIds')
+      .mockResolvedValue(new Set(['entry-1', 'replied-entry']));
+
+    const result = await mapper.mapDrops(
+      [
+        makeDrop({ id: 'entry-1', drop_type: DropType.PARTICIPATORY }),
+        makeDrop({
+          id: 'chat-1',
+          serial_no: 2,
+          reply_to_drop_id: 'replied-entry',
+          reply_to_part_id: 1
+        })
+      ],
+      {}
+    );
+
+    expect(result['entry-1'].chain_id).toBeNull();
+    expect(result['chat-1'].reply_to_drop?.chain_id).toBeNull();
   });
 });

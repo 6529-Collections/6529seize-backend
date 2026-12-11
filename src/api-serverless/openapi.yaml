@@ -5143,7 +5143,9 @@ paths:
         Finds up to 10 community members, for a search box. A full wallet
         address returns the member it belongs to. Other text returns the closest
         matches by handle and ENS name. Text shorter than 3 or longer than 100
-        characters returns an empty list.
+        characters returns an empty list. For up to 100 handle matches with full
+        identity objects, or to filter by wave, group or classification, use GET
+        /identities.
       operationId: getCommunityMembers
       security: []
       x-6529-router:
@@ -5169,6 +5171,7 @@ paths:
           required: false
           schema:
             type: string
+          example: punk
         - name: sort
           in: query
           description: >-
@@ -15045,7 +15048,8 @@ paths:
         Returns the identities whose handle contains `handle`. An exact match
         comes first, then handles that start with it, then the rest. Within each
         group, the highest level comes first. Without `handle`, it lists
-        identities from the highest level down.
+        identities from the highest level down. For a search box that also
+        matches ENS names and full wallet addresses, use GET /community-members.
       operationId: searchIdentities
       security:
         - {}
@@ -15058,6 +15062,7 @@ paths:
           schema:
             type: string
             minLength: 3
+          example: punk
         - name: wave_id
           description: >-
             Only identities that can read this wave. A wave you can't read
@@ -17809,6 +17814,13 @@ paths:
         - NFT Link
       summary: Get marketplace data about NFT link
       operationId: getNftLinkData
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/nft-links/nft-links.handlers"
+          name: handleGetNftLinkData
       parameters:
         - name: url
           in: query
@@ -17821,8 +17833,13 @@ paths:
           content:
             application/json:
               schema:
-                items:
-                  $ref: "#/components/schemas/ApiNftLinkResponse"
+                $ref: "#/components/schemas/ApiNftLinkResponse"
+        "400":
+          description: The `url` query parameter is missing or empty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market-depth/{contract}/{token_id}:
     get:
       tags:
@@ -21119,6 +21136,12 @@ paths:
       summary: Search REP categories
       operationId: searchRepCategories
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/rep-category-search.handlers"
+          name: handleSearchRepCategories
       parameters:
         - name: param
           in: query
@@ -21148,6 +21171,12 @@ paths:
       description: Check whether an exact category name is allowed for REP.
       operationId: checkRepCategoryAvailability
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/rep-category-search.handlers"
+          name: handleCheckRepCategoryAvailability
       parameters:
         - name: param
           in: query
@@ -21180,6 +21209,12 @@ paths:
         Totals combine profile REP and publicly visible Wave REP.
       operationId: getTopRepCategories
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/rep-category-search.handlers"
+          name: handleGetTopRepCategories
       responses:
         "200":
           description: Ranked REP categories with rating totals and counts.
@@ -35375,6 +35410,7 @@ components:
         - cancelled_at
         - archived_at
         - stays_on_site
+        - chain_id
       properties:
         legacy_origin:
           type: boolean
@@ -35933,6 +35969,7 @@ components:
         - rank
         - won_at
         - decision_id
+        - chain_id
       properties:
         meme_card_id:
           type: integer
@@ -35944,6 +35981,13 @@ components:
         id:
           type: string
           format: uuid
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         wave_id:
           type: string
         competition_id:
@@ -36123,6 +36167,7 @@ components:
         - real_time_rating
         - rank
         - submitted_at
+        - chain_id
       properties:
         competition_id:
           type: string
@@ -36132,6 +36177,13 @@ components:
           format: uuid
         drop_id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         rating:
           type: integer
           format: int64
@@ -39273,6 +39325,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -39291,6 +39344,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         client_drop_id:
           type: string
           format: uuid
@@ -40829,6 +40890,7 @@ components:
         - boosts
         - drop_type
         - hide_link_preview
+        - chain_id
       properties:
         competition_entry:
           description: >-
@@ -40850,6 +40912,14 @@ components:
             $ref: "#/components/schemas/ApiMemeCollaboratorProfile"
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64
@@ -41153,6 +41223,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -41170,6 +41241,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           description: Sequence number of the drop in Seize
           type: number
@@ -43554,6 +43633,13 @@ components:
           nullable: true
         is_wave_creator:
           type: boolean
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiIdentityActivity:
       type: object
       required:
@@ -43656,6 +43742,13 @@ components:
         profile_wave_pfp:
           type: string
           nullable: true
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiIdentityOverviewContextProfileContext:
       type: object
       required:
@@ -49453,9 +49546,10 @@ components:
             For ARTIST_ARTWORK_SUBMITTED, follows
             ApiArtistArtworkNotificationContext. For IDENTITY_REP and
             IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
-            the rating as the rater's proxy, when it can be named. Naming it
-            is best effort, so a rating without `proxy` isn't proof that no
-            proxy set it.
+            the rating as the rater's proxy, when it can be named. It's left
+            out when you muted or blocked that identity. Naming it is best
+            effort, so a rating without `proxy` isn't proof that no proxy set
+            it.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -49529,8 +49623,9 @@ components:
           description: >-
             For IDENTITY_REP and IDENTITY_NIC: the identity that set the
             rating as the rater's proxy, when it can be named. The rater is
-            the identity that granted it proxy TDH. Naming it is best effort,
-            so a rating without `proxy` isn't proof that no proxy set it.
+            the identity that granted it proxy TDH. It's left out when you
+            muted or blocked that identity. Naming it is best effort, so a
+            rating without `proxy` isn't proof that no proxy set it.
         vote:
           type: number
           format: double
@@ -51566,6 +51661,13 @@ components:
           nullable: true
         is_wave_creator:
           type: boolean
+        validator_since:
+          type: integer
+          format: int64
+          description: >-
+            Start of the first UTC day one of the identity's wallets was a 6529
+            Network validator, in milliseconds since the epoch. Present only
+            while the identity is a validator.
     ApiProfileMinsPage:
       type: object
       required:
@@ -52839,9 +52941,18 @@ components:
       type: object
       required:
         - id
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64

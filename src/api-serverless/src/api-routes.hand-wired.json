@@ -691,11 +691,6 @@
   },
   {
     "method": "GET",
-    "path": "/nft-link",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/notifications",
     "reason": "legacy, migrate"
   },
@@ -957,21 +952,6 @@
   {
     "method": "POST",
     "path": "/rememes/validate",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/rep/categories",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/rep/categories/availability",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/rep/categories/top",
     "reason": "legacy, migrate"
   },
   {
@@ -1292,56 +1272,56 @@
   {
     "method": "GET",
     "path": "/xtdh/collections",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/grantees",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/grants",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "POST",
     "path": "/xtdh/grants",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/grants/:id",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "POST",
     "path": "/xtdh/grants/:id",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/grants/:id/tokens",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/stats",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/stats/:identity",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/tokens",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   },
   {
     "method": "GET",
     "path": "/xtdh/tokens/:contract/:token/contributors",
-    "reason": "legacy, migrate"
+    "reason": "xTDH is being retired"
   }
 ]

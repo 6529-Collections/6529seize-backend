@@ -94,6 +94,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
   return {
     drop: {
       id,
+      chain_id: null,
       serial_no: serialNo,
       created_at: 1,
       is_signed: false,

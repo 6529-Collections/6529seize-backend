@@ -21,7 +21,6 @@ import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
 import profilesRoutes from './profiles/profiles.routes';
-import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
 import chainRoutes from './chain/chain.routes';
 import { identityFreezeMiddleware } from './identity-freeze/identity-freeze.middleware';
@@ -38,7 +37,6 @@ import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
-import nftLinksRoutes from './nft-links/nft-links.routes';
 
 import { Router } from 'express';
 import { setNoStoreHeaders } from '@/api/response-headers';
@@ -95,7 +93,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/nextgen`, nextgenRoutes);
   apiRouter.use(`/gas`, gasRoutes);
   apiRouter.use(`/royalties`, royaltiesRoutes);
-  apiRouter.use(`/rep/categories`, repCategorySearchRoutes);
   apiRouter.use(`/tdh`, tdhRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
   apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
@@ -116,6 +113,5 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);
-  apiRouter.use(`/nft-link`, nftLinksRoutes);
   apiRouter.use(``, generatedOpenApiRoutes);
 }
