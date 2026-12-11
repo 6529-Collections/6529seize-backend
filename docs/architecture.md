@@ -2006,9 +2006,11 @@ history metadata. Token activity selects bounded token and collection-event
 pages separately, then merges their IDs before fetching public event fields.
 Without an action filter, the token/time index is forced for the token's own
 page, and for the collection page unless a wallet filter applies. With an action
-filter, the pages hint a token/time/kind index instead (the collection page only
-without a wallet filter), which filters the action on index entries; MySQL
-chooses while that migration-managed index is missing.
+filter, the token's page hints a token/time/kind index instead, which filters
+the action on index entries. Without a wallet filter, the collection page is
+then read once per kind of the action through a token/kind/time index, so each
+read stops at the page limit; with one, MySQL chooses. MySQL also chooses while
+a migration-managed index is missing.
 Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
 indexes and deduplicate the IDs before fetching the final page. Other
@@ -3731,6 +3733,42 @@ manifest. Backups and the rest of the procedure:
 [legacy-dm-deletion-runbook.md](./legacy-dm-deletion-runbook.md).
 `dbDumpsDaily` dumps a reviewed allowlist of public chain tables
 (`src/dbDumpsDaily/db-dumps-daily-tables.ts`).
+
+From 11 December 2026 up to 14 December, the day xTDH ends, the daily dump
+also writes every xTDH grant to
+`db-dumps/<NODE_ENV>/xtdh-grants-<YYYY-MM-DD>.csv`
+(`src/dbDumpsDaily/xtdh-grants-file.ts`), after the table dumps. The grant
+columns are read live. The xTDH columns come from the xTDH stats in force,
+normally the nightly run's, and `xtdh_stats_activated_at` says when those
+stats were activated. When they weren't activated on the current UTC day,
+the run throws and writes no file. A stats rebuild that starts before
+midnight and is activated after it passes that check with the earlier
+day's xTDH; that window is accepted for these four days. Nothing checks
+that the stats are in force by 01:00 UTC. Each file's
+`xtdh_stats_activated_at` column shows when they were activated, so that's
+where to read it. Times are ISO UTC, apart from a time beyond Date's range,
+which is written as its raw milliseconds, and an activation time that can't
+be read, which is written as it is. When a grantor's profile is gone, the
+file leaves `grantor_handle` and `grantor_primary_wallet` empty, where the
+API shows the archived profile's last handle and wallet.
+
+The schedule invokes the Lambda asynchronously, so a throw gets two more
+tries a few minutes apart, and each try reruns the table dumps.
+
+A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
+`{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
+couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
+December it only logs that it skipped, with no database or S3 call. It
+sends a HEAD for the file's key first, and stops when the file is out. A
+404 or a 403 both count as missing, since S3 answers 403 for a missing key
+when the role can't list the bucket. The write is then conditional
+(`If-None-Match: *`), so a file that's out is never replaced: S3 refuses
+it with 412, and the retry stops. A 409, another write of the key under
+way, throws, since that write can still fail, so the Lambda tries again a
+few minutes later. When the stats in force still aren't today's, the
+retry logs that it skipped and doesn't throw, so the Lambda doesn't try it
+again. Any other failure throws. A day whose file neither the daily run
+nor the last retry wrote has no file.
 
 ### Private artwork documentation archive
 

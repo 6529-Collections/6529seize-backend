@@ -199,6 +199,54 @@ describe('UserNotificationMapper', () => {
       }
     ]);
   });
+
+  it('maps the proxy of a REP or NIC rating, and none for older notifications', () => {
+    const rating = (
+      cause:
+        | IdentityNotificationCause.IDENTITY_REP
+        | IdentityNotificationCause.IDENTITY_NIC,
+      additional_data: Record<string, unknown>
+    ) =>
+      notificationEntity({
+        related_drop_id: null,
+        wave_id: null,
+        cause,
+        additional_data: {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          ...additional_data
+        }
+      });
+    const [rep, nic, older, odd] = mapper.mapNotifications([
+      rating(IdentityNotificationCause.IDENTITY_REP, {
+        category: 'Memes',
+        proxy_id: 'proxy-1'
+      }),
+      rating(IdentityNotificationCause.IDENTITY_NIC, { proxy_id: 'proxy-1' }),
+      rating(IdentityNotificationCause.IDENTITY_NIC, {}),
+      rating(IdentityNotificationCause.IDENTITY_REP, { proxy_id: 7 })
+    ]);
+    expect(rep.data).toEqual({
+      rater_id: 'sender-1',
+      rated_id: 'recipient-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50,
+      category: 'Memes',
+      proxy_id: 'proxy-1'
+    });
+    expect(nic.data).toEqual({
+      rater_id: 'sender-1',
+      rated_id: 'recipient-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50,
+      proxy_id: 'proxy-1'
+    });
+    expect(older.data).not.toHaveProperty('proxy_id');
+    expect(odd.data).not.toHaveProperty('proxy_id');
+  });
 });
 
 it('maps encrypted notifications without including identity or plaintext', () => {
