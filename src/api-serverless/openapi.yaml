@@ -35024,10 +35024,18 @@ components:
         - cic_rating
         - wallet
         - pfp
+        - chain_id
       properties:
         profile_id:
           type: string
           nullable: true
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -43389,6 +43397,7 @@ components:
         - artist_of_prevote_cards
         - profile_wave_id
         - is_wave_creator
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -43399,6 +43408,13 @@ components:
           type: string
           nullable: true
           description: The identity's ID. Null for a wallet that belongs to no identity.
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -43532,6 +43548,7 @@ components:
         - level
         - classification
         - badges
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -43540,6 +43557,13 @@ components:
             profile links are unavailable.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         primary_address:
@@ -51405,6 +51429,7 @@ components:
         - artist_of_prevote_cards
         - profile_wave_id
         - is_wave_creator
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -51414,6 +51439,13 @@ components:
         id:
           type: string
           format: uuid
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -55862,9 +55894,17 @@ components:
         - display
         - pfp
         - level
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         display:
@@ -56896,9 +56936,17 @@ components:
         - id
         - handle
         - pfp
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         pfp:

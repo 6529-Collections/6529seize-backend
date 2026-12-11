@@ -982,6 +982,7 @@ export class DropsMappers {
     );
     const UNKNOWN_PROFILE: ApiProfileMin = {
       id: 'an-unknown-profile',
+      chain_id: null,
       handle: 'An unknown profile',
       banner1_color: null,
       banner2_color: null,

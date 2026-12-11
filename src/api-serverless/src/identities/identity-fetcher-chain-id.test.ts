@@ -12,6 +12,7 @@ function fetcherWith(chainIds: Map<string, string>) {
     {} as never,
     {} as never,
     () => ({ resolveName: jest.fn() }),
+    { findByProfileIds: jest.fn() },
     { toSiteIds }
   );
   const byProfileId = jest
