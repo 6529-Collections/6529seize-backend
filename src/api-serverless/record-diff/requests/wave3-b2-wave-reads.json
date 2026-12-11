@@ -1,5 +1,5 @@
 {
-  "description": "Wave 3 B2: the 11 wave reads (REP rating, ratings by rater, overview, categories, category contributors, outcomes, outcome distribution, decisions, search, leaderboard, curation drops) on the memes wave from /api/settings, with the error cases a client can hit. Signed-in requests run only against a local API. The leaderboard's vote counts move with live voting, so the diff ignores them.",
+  "description": "Wave 3 B2: the 11 wave reads (REP rating, ratings by rater, overview, categories, category contributors, outcomes, outcome distribution, decisions, search, leaderboard, curation drops) on the memes wave from /api/settings (the leaderboard also on the curation wave, which has submissions on staging), with the error cases a client can hit. Signed-in requests run only against a local API. The leaderboard's vote counts move with live voting, so the diff ignores them.",
   "ignore": [
     "/drops/*/rating",
     "/drops/*/realtime_rating",
@@ -15,10 +15,14 @@
       "path": "/api/settings",
       "capture": {
         "memes": "/memes_wave_id",
+        "curation": "/curation_wave_id",
         "chat": "/announcements_wave_id"
       }
     },
-    { "name": "rep rating", "path": "/api/waves/{memes}/rep/rating" },
+    {
+      "name": "rep rating",
+      "path": "/api/waves/{memes}/rep/rating"
+    },
     {
       "name": "rep rating from identity in a category",
       "path": "/api/waves/{memes}/rep/rating?from_identity=punk6529&category=quality"
@@ -155,6 +159,14 @@
     {
       "name": "leaderboard newest first",
       "path": "/api/waves/{memes}/leaderboard?page_size=3&sort=CREATED_AT&sort_direction=DESC"
+    },
+    {
+      "name": "leaderboard of the curation wave",
+      "path": "/api/waves/{curation}/leaderboard?page_size=3"
+    },
+    {
+      "name": "leaderboard of the curation wave, newest first",
+      "path": "/api/waves/{curation}/leaderboard?page_size=3&sort=CREATED_AT&sort_direction=DESC"
     },
     {
       "name": "leaderboard unknown sort",
