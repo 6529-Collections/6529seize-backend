@@ -609,6 +609,7 @@ flowchart TD
     RoyaltiesLoop ~~~ DbDumpsDaily["dbDumpsDaily"]
     DbDumpsDaily ~~~ NextgenMediaUploader["nextgenMediaUploader"]
     NextgenMediaUploader ~~~ NextgenMediaImageResolutions["nextgenMediaImageResolutions"]
+    NextgenMediaImageResolutions ~~~ ValidatorRosterLoop["validatorRosterLoop"]
   end
 
   subgraph Queues["Queue and topic triggered Lambdas"]
@@ -709,6 +710,7 @@ flowchart TD
 | `dbDumpsDaily`                           | Create daily database dumps.                                                                                                                                        |
 | `nextgenMediaUploader`                   | Upload NextGen media.                                                                                                                                               |
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
+| `validatorRosterLoop`                    | Record the 6529 Network validator roster's wallets once per roster day (hourly runs).                                                                               |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
 error alarms. The mint write queues alerts for unverified pricing. The
@@ -748,7 +750,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `s3Uploader`                     | SQS `s3-uploader-jobs`                                                                                                              | Mirror, compress, and upload NFT media.                                                                                                                                                 |
 | `attachmentsOrchestrator`        | SQS `attachments-orchestration` and S3 object-created event                                                                         | Find uploaded attachment objects, retry, and enqueue processing.                                                                                                                        |
 | `attachmentsProcessor`           | SQS `attachments-processing`                                                                                                        | Scan/process attachments.                                                                                                                                                               |
-| `dropMediaSanitizer`             | SQS `drop-media-sanitizer`                                                                                                          | Strip metadata from private-ingest drop/wave image uploads and publish sanitized originals.                                                                                             |
+| `dropMediaSanitizer`             | SQS `drop-media-sanitizer` (in production via the `provisioned` alias)                                                               | Strip metadata from private-ingest drop/wave image uploads and publish sanitized originals; one warm instance in production ([setup](drop-media-sanitizer-performance.md)).              |
 | `nftLinkRefresherLoop`           | SQS `nft-link-refreshes`                                                                                                            | Resolve external NFT links.                                                                                                                                                             |
 | `nftLinkMediaPreviewLoop`        | SQS `nft-link-media-previews`                                                                                                       | Generate media previews for NFT links.                                                                                                                                                  |
 | `pushNotificationsHandler`       | SQS `firebase-push-notifications`                                                                                                   | Deliver Firebase pushes and recipient-scoped WebSocket notification invalidations after notification rows are durable; also content-free `e2ee_wake` notifications for encrypted chats. |
@@ -959,7 +961,7 @@ this API support while new clients are deployed; roll back the frontend first.
    The on-demand media resizer spools each S3 source into its own temporary file before metadata inspection and conversion. A shared 256 MiB source limit rejects oversized inputs with HTTP 422. PNG uses measured 100 MP/8-bit and 64 MP/16-bit admission, a 100,000-pixel input-side limit, and disposable Sharp child processes. PNG output is capped at 4096 pixels per side, two million pixels and 10 MiB encoded; ordinary fit/orientation behavior is preserved and oversized results are fitted inside a bounded box. Each PNG child has a 256 MiB JS heap, a 30-second lifetime and a sampled 1 GiB combined parent/child RSS watchdog. These are guards with headroom under the 2 GiB Lambda allocation, not hard native allocation guarantees. Corrupt/over-limit input is permanent; timeout, allocation/worker, monitor and I/O failures remain operational. Source and output files live until upload completes and are removed after success or failure. Non-PNG codecs retain the conservative 512 MiB decoded-work estimate; animated GIF admission counts every frame. Baseline 8-bit JPEG admission accounts conservatively for the decoder shrink used by the requested resize; progressive JPEGs and other codecs retain the full-input estimate. When a GIF animation exceeds the budget, only its first frame is resized if that frame independently fits. Otherwise it remains HTTP 422. Originals are unchanged, and already-posted images can receive previews on demand without re-uploading. Resize, rotation and output contracts are preserved for ordinary accepted inputs. Multipart upload concurrency is one, and the temporary directory is removed after completion or failure. These admission limits reduce resource risk; they do not guarantee a maximum native allocation for every codec. The specific HEIF missing-compression-plugin error is returned as `422 UNSUPPORTED_CODEC`, regardless of the filename or MIME label. One operational report is claimed per original S3 key and source version (VersionId, or ETag for unversioned objects), across resize variants and Lambda instances, using an empty conditional-write marker under `_resize-rejections/v1/` in the existing source bucket. Later requests retain warning logs and the controlled response; replacing the source enables a new report. Marker failures remain operational errors. Detected HEIF/HEVC inputs now use an isolated, pinned WebAssembly HEVC decoder and explicit JPEG output, independent of the source suffix/MIME label. The child has separate source/pixel, JS heap, WASM memory and time budgets. Confirmed permanent HEVC decoder rejections use `_resize-rejections/v2/` markers keyed by source revision and decoder policy: later requests still spool/inspect the source but skip pixel decoding and return HTTP 422. Source or decoder-policy changes permit another attempt. S3/worker/timeout/allocation failures remain operational; the generic Sharp HEIF `(7.0)` error is not broadly suppressed. A source length mismatch remains operational before decoding or caching. See [media-resizer-unsupported-input.md](media-resizer-unsupported-input.md) for decoder, alert and recovery limits.
    Chat image stripping is lossless when it verifies (pixels and ICC profile unchanged, Orientation kept); decision-entry uploads are never stripped and keep the artist's file name, while chat and wave uploads get neutral `<upload id>.<ext>` public names. The Wave picture multipart route accepts WebP alongside JPEG, PNG and GIF. Newly initiated Wave picture uploads always require the shared metadata stripping policy, including when chat-drop stripping is disabled. See [image-upload-format-validation.md](image-upload-format-validation.md). Chat images published before stripping can be rewritten in place by an operator-run CLI (no Lambda) that skips decision entries, keeps private safety copies in the ingest bucket and batches CloudFront invalidations; see [chat media metadata backfill](chat-media-metadata-backfill.md).
 
-   Drop/wave image finalization now generates and verifies both legacy `AUTOx450` and `AUTOx1080` previews using the same admission and PNG renderer as on-demand resizing before it can mark media ready. All image source handling and re-encoding privacy stripping are file-based; full source and encoded-original buffers are not retained in the parent, except that lossless stripping reads sources of up to 256 MiB (the upload limit) into memory and frees them before previews are rendered. Its pixel check decodes in bands of at most 64 MiB, so memory does not grow with image size; it is bounded by a 268 MP pixel ceiling, a 64 MP frame cap for whole-frame decoders, the PNG upload limits and a 240-second budget (see [image-upload-format-validation.md](image-upload-format-validation.md#pixel-check-bounds)). PNG original stripping uses an isolated child when the lossless strip does not verify; other original re-encodes must fit the conservative full-decode budget without preview shrink or discarded GIF frames. The original and both derivatives are stored in parallel and must all be stored before the ready transition and ingest deletion; every write settles before a failed attempt ends. Each run logs one `drop_media_sanitizer_timing` line with per-step milliseconds (see [sanitizer timing and publishing](drop-media-sanitizer-performance.md)). Derivative storage failures remain retryable and never imply ready. A retry regenerates the previews and overwrites the same keys; a ready-message redelivery only retries best-effort private-source deletion. Other formats retain their format/privacy transformations and existing animated-GIF first-frame fallback. The sanitizer reserves 1 GiB ephemeral storage for source, sanitized original and derivatives. Existing ready uploads are not requeued; the corrected on-demand PNG path can populate their missing derivatives without changing source/drop URLs.
+   Drop/wave image finalization now generates and verifies both legacy `AUTOx450` and `AUTOx1080` previews using the same admission and PNG renderer as on-demand resizing before it can mark media ready. All image source handling and re-encoding privacy stripping are file-based; full source and encoded-original buffers are not retained in the parent, except that lossless stripping reads sources of up to 256 MiB (the upload limit) into memory and frees them before previews are rendered. Its pixel check decodes in bands of at most 64 MiB, so memory does not grow with image size; it is bounded by a 268 MP pixel ceiling, a 64 MP frame cap for whole-frame decoders, the PNG upload limits and a 240-second budget (see [image-upload-format-validation.md](image-upload-format-validation.md#pixel-check-bounds)). PNG original stripping uses an isolated child when the lossless strip does not verify; other original re-encodes must fit the conservative full-decode budget without preview shrink or discarded GIF frames. The original and both derivatives are stored in parallel and must all be stored before the ready transition and ingest deletion; every write settles before a failed attempt ends. Each run logs one `drop_media_sanitizer_timing` line with per-step milliseconds. Production keeps one provisioned (warm) instance behind the function's `provisioned` alias, which the SQS mapping then targets; staging keeps none (see [sanitizer warm instance, timing and publishing](drop-media-sanitizer-performance.md)). Derivative storage failures remain retryable and never imply ready. A retry regenerates the previews and overwrites the same keys; a ready-message redelivery only retries best-effort private-source deletion. Other formats retain their format/privacy transformations and existing animated-GIF first-frame fallback. The sanitizer reserves 1 GiB ephemeral storage for source, sanitized original and derivatives. Existing ready uploads are not requeued; the corrected on-demand PNG path can populate their missing derivatives without changing source/drop URLs.
    The animation-preview implementation (requires `mediaResizerLoop` deployment) handles versioned GIF requests (`AUTOx450_gifv2`, and the other existing sizes with `_gifv2` appended) with animation-preserving processing instead of the legacy first-frame fallback. The suffix is removed before checking the existing size whitelist and resolving the original key, but retained in the S3 derivative key. AUTO sizes use a sequential native decode and one resize directly to bounded output dimensions; fixed crop sizes retain individually coalesced frames and a repeated-scan guard. The bounded RGBA strip is spooled before encoding; output resolution can shrink further to bound the complete animation. The deployment catalog sets this worker to 2048 MiB for CPU headroom while retaining its processing deadline and source/output safety limits. Frame timing, loop count, and transparency are retained. Admission limits cover source bytes, per-frame pixels, frame count, repeated decoder work, retained output, and processing time. An eligible original that already fits an AUTO dimension is copied unchanged. See [GIF animation previews](gif-animation-previews.md) for limits, rollout, and compatibility. Originals and legacy derivative keys are not overwritten.
    Public media objects carry `Cache-Control` set when they are written, because the media CloudFront distribution also serves the desktop app's update feeds (`6529-core-app/`, `6529-staging-core-app/`), which must not be cached long. Keys that never receive different bytes use `public, max-age=31536000, immutable`: drop, wave and distribution uploads (random id per upload; multipart uploads set it at creation), sanitized drop media, profile pictures, rememe images (write-once), device video posters and NFT link previews. Per-token NFT originals and derivatives under `images/` and `videos/` are rewritten in place when a token's media source changes, so they use `public, max-age=86400`, as do on-demand resizer outputs and upload-generated previews at those same derivative keys. Single-PUT presigned uploads and MediaConvert renditions do not set it yet.
 
@@ -4868,3 +4870,65 @@ origins retain their existing same-URL retry policy. Distribution-photo reads in
 API's GitHub publication flow use the same recovery boundary and validate complete
 PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
 rather than a URL extension. Both paths remain bounded and retain final failures.
+
+## Validator roster
+
+Identities with a wallet on the 6529 Network's validator roster get a
+validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
+and `ApiIdentityOverviewBadges`, present only while the identity is a
+validator. The roster list has no public route, so the backend reproduces it
+from the chain's state through the chain gateway (`chainGatewayClient.getState`):
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
+No validator or gateway change is involved.
+
+`validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
+`validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
+reads and stops while a weight scan runs. It takes the newest fixed roster
+day: the chain fixes day D at 22:00 UTC on day D − 1 with the weights of the
+scan before it, so a run soon after the fix reads the candidates the fix read.
+A day already recorded (or older) ends the run after two or three reads. It
+then reads every candidate, about 8 at a time (a list over 10,000 is refused
+as a bad answer), leaves out those authorized after the fix's lease time,
+which the fix never saw, except a renewal: one whose wallet is on the
+recorded day just before (with that day not recorded, none is kept). A wallet
+whose lease ran out just before the fix and that renewed after it looks the
+same, so it keeps one extra day. Then it applies the validator's
+`admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
+zero, the 7-day lease running at the fix's lease time (the slot before the
+fix), and no exclusion through day D. The seat cap, one seat per
+consolidation cluster and the slices are not reproduced, so each run logs its
+count beside `Roster[D].accounts` and reports a difference to Sentry as a
+warning when its count is below the chain's or more than 5 above it
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
+pinned again and the run starts over. Missed days are not backfilled: the
+chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
+the other gateway users; its own setting, `https://gateway.6529.io`, applies
+only where the shared secret names no gateway. Public state reads need no key.
+
+One transaction per day writes `validator_roster_days` (the day with its
+counts, written even when the roster has no wallets), `validator_wallet_days`
+(wallet, day; never updated or deleted) and `validator_wallets` (wallet,
+`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
+authorization when it is first seen (the roster day when the chain gives
+none) and never moves, so a pause or a re-authorization keeps the date;
+`last_day` is the newest roster day the wallet was on. The tables are created
+by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
+check keeps them (EXEMPT), as no source holds past rosters. A day recorded
+wrongly is corrected by hand: delete its rows from the three tables and
+recompute `validator_wallets` from `validator_wallet_days`.
+
+The API derives identities at read time through active consolidations
+(`address_consolidation_keys` → `identities`) in one query, cached in memory
+for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
+validator when one of its wallets' `last_day` is the newest recorded roster
+day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
+its wallets. A newest roster day more than one day behind today counts as no
+roster, so badges go when the job stops recording. A failed read answers "no
+validators" for 60 seconds and is reported, except a missing table, which is
+only logged, so the badge never breaks the profiles it rides on. Anonymous
+and placeholder authors carry no badge.
+
+Deploy order in each environment: `dbMigrationsLoop` with
+`db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
+production only after an administrator attaches
+`ValidatorRosterProductionDeployment`), then `api`.

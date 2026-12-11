@@ -55,7 +55,13 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiCommunityMemberMinimal.required': ['chain_id'],
   // Every NFT row has always carried edition_size_floor (an int column of the
   // nfts table); the spec now lists it.
-  'schema ApiNft.required': ['edition_size_floor']
+  'schema ApiNft.required': ['edition_size_floor'],
+  // Drops and reply previews gain chain_id, the entry's id on the 6529 chain
+  // (null for a drop that isn't one): a response field added.
+  'schema ApiDrop.required': ['chain_id'],
+  'schema ApiDropV2.required': ['chain_id'],
+  'schema ApiDropWithoutWave.required': ['chain_id'],
+  'schema ApiReplyToDropV2.required': ['chain_id']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
@@ -99,6 +105,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   string,
   unknown
 >([
+  // /nft-link has always sent one link object; the spec's untyped `items`
+  // read as a list.
+  [
+    'GET /nft-link.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftLinkResponse' }
+  ],
   // These responses were always one page object, never a list of pages.
   [
     'GET /nfts.responses.200.content.application/json.schema',

@@ -586,6 +586,18 @@
       ]
     },
     {
+      "service": "validatorRosterLoop",
+      "region": "eu-west-1",
+      "functions": [
+        "validatorRosterLoop"
+      ],
+      "coverage": [
+        "structured-error-logs",
+        "lambda-errors",
+        "lambda-throttles"
+      ]
+    },
+    {
       "service": "votingCreditReturnNotificationsLoop",
       "region": "eu-west-1",
       "functions": [

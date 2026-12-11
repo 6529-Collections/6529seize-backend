@@ -68,7 +68,11 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`
+- responses from the `200` response only. A plain primitive below is `string`, `boolean`, `number` or `integer`, with no `enum`, `const` or `allOf`/`anyOf`/`oneOf`; it is typed as itself (`boolean`, `string[]`), with `| null` where `nullable`.
+  - `application/json` with a `$ref` to a model, or an array whose `items` are a `$ref` (the model is imported).
+  - `application/json` with an inline plain primitive or an inline array of them. Keep these inline: don't name a schema only for the generator. An inline `enum`, object or composed schema needs a named model.
+  - `application/json` with a `$ref` to a named plain primitive, or a named array of them: typed the same way, since it has no generated model. A `$ref` inside an array's `items` still imports its model.
+  - `text/csv` with schema `type: string`, sent raw. It wins over an inline JSON primitive documented next to it.
 
 ## Middleware Options
 

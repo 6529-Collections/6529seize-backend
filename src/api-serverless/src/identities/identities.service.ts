@@ -58,6 +58,10 @@ import {
   ContentModerationDb,
   contentModerationDb
 } from '@/content-moderation/content-moderation.db';
+import {
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 export class IdentitiesService {
   constructor(
@@ -339,14 +343,16 @@ export class IdentitiesService {
       artistOfPrevoteCards,
       waveCreatorIds,
       profileWaveIds,
-      chainIds
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getActiveMainStageDropIds(identityIds, ctx),
       this.identitiesDb.getMainStageWinnerDropIds(identityIds, ctx),
       this.identitiesDb.getArtistOfPrevoteCards(identityIds, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(identityIds, ctx.connection),
       profileWavesDb.findProfileWaveIdsByProfileIds(identityIds, ctx),
-      this.identityChainIds.findByProfileIds(identityIds, ctx)
+      this.identityChainIds.findByProfileIds(identityIds, ctx),
+      validatorBadges.getValidatorSinceByProfileIds(identityIds)
     ]);
     return identityEntities.map<ApiIdentity>((it) => {
       const classification = it.classification
@@ -391,7 +397,8 @@ export class IdentitiesService {
           : [],
         is_wave_creator: it.profile_id
           ? waveCreatorIds.has(it.profile_id)
-          : false
+          : false,
+        ...validatorSinceOf(validatorSince, it.profile_id)
       };
     });
   }

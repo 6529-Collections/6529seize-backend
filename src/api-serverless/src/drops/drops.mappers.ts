@@ -1,7 +1,14 @@
 import { mapDropMedia } from '@/api/drops/drop-media.mapper';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
-import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
+import {
+  chainIdOutputs,
+  toChainIdsForOutput
+} from '@/chain-ids/chain-id-output';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
+import {
+  EntryChainIdLookup,
+  findEntryChainIds
+} from '@/api/drops/drop-entry-chain-ids';
 import {
   anonymousCompetitionAuthor,
   competitionAnonymityService
@@ -155,7 +162,8 @@ export class DropsMappers {
     private readonly authorSignaturesDb: Pick<
       DeviceSigningDb,
       'findAuthorSignedDropIds'
-    > = deviceSigningDb
+    > = deviceSigningDb,
+    private readonly entryChainIds: EntryChainIdLookup = chainIdOutputs
   ) {}
 
   public createDropApiToUseCaseModel({
@@ -793,7 +801,8 @@ export class DropsMappers {
       mentionedWaveCreditNftsByWaveId,
       pinnedMentionedWaveIds,
       identityWaveIds,
-      visibleQuotedDropIds
+      visibleQuotedDropIds,
+      entryChainIds
     ] = await timed('mentionedWavesAndQuotes', () =>
       Promise.all([
         mentionedWaveIds.length
@@ -823,6 +832,10 @@ export class DropsMappers {
             groupIdsUserIsEligibleFor
           },
           ctx.connection
+        ),
+        // Every drop in the response, nested ones too: one query for all.
+        timed('entryChainIds', () =>
+          findEntryChainIds(allEntities, ctx, this.entryChainIds)
         )
       ])
     );
@@ -1059,6 +1072,7 @@ export class DropsMappers {
     return entities.map<ApiDropWithoutWave>((dropEntity) => {
       const drop = this.toDrop({
         dropEntity,
+        entryChainIds,
         deletedDrops,
         profilesByIds,
         resolvedProfilesByIds: resolvedIdentityProfilesByIds,
@@ -1127,6 +1141,8 @@ export class DropsMappers {
       delete drop.submission_artist;
       // Signed events name the author's wallet.
       drop.is_author_signed = false;
+      // So does the entry on the chain.
+      drop.chain_id = null;
     }
     if (drop.reply_to?.drop)
       this.applyAnonymousAuthors(drop.reply_to.drop, hiddenDropIds, visited);
@@ -1245,6 +1261,8 @@ export class DropsMappers {
     if (!presentation.moderation.can_view) {
       delete drop.submission_artist;
       drop.is_author_signed = false;
+      // The entry on the chain shows the content this hides.
+      drop.chain_id = null;
       drop.title = null;
       drop.referenced_nfts = [];
       drop.mentioned_users = [];
@@ -1267,6 +1285,7 @@ export class DropsMappers {
 
   private toDrop({
     dropEntity,
+    entryChainIds,
     deletedDrops,
     profilesByIds,
     resolvedProfilesByIds,
@@ -1307,6 +1326,7 @@ export class DropsMappers {
     authorSignedDropIds
   }: {
     dropEntity: DropEntity;
+    entryChainIds: ReadonlyMap<string, string>;
     deletedDrops: Record<string, DeletedDropEntity>;
     profilesByIds: Record<string, ApiProfileMin>;
     resolvedProfilesByIds: Record<string, ApiDropResolvedIdentityProfile>;
@@ -1471,6 +1491,7 @@ export class DropsMappers {
       }));
     return {
       id: dropEntity.id,
+      chain_id: entryChainIds.get(dropEntity.id) ?? null,
       serial_no: dropEntity.serial_no,
       drop_type: dropType,
       rank,
@@ -1482,6 +1503,7 @@ export class DropsMappers {
             drop: allEntities[replyToDropId]
               ? this.toDrop({
                   dropEntity: allEntities[replyToDropId],
+                  entryChainIds,
                   deletedDrops,
                   profilesByIds,
                   resolvedProfilesByIds,
@@ -1548,6 +1570,7 @@ export class DropsMappers {
                     drop: visibleQuotedEntity
                       ? this.toDrop({
                           dropEntity: visibleQuotedEntity,
+                          entryChainIds,
                           deletedDrops,
                           profilesByIds,
                           resolvedProfilesByIds,
