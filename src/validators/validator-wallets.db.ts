@@ -46,6 +46,15 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
     return day === null || day === undefined ? null : Number(day);
   }
 
+  /** The wallets recorded on roster day `day`. */
+  async findWalletsOnDay(day: number): Promise<Set<string>> {
+    const rows = await this.db.execute<{ wallet: string }>(
+      `select wallet from ${VALIDATOR_WALLET_DAYS_TABLE} where day = :day`,
+      { day }
+    );
+    return new Set(rows.map((it) => it.wallet));
+  }
+
   /**
    * Records day `day`'s roster in one transaction: the day itself, even
    * with no wallets, then its wallets' day rows, a row for each wallet not
