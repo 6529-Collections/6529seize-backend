@@ -1,0 +1,139 @@
+{
+  "description": "POST /api/wave-media (prep, multipart start, part, completion) on staging, before and after the move to generated routes. Needs --allow-writes and a staging identity with a profile in RECORD_DIFF_BEARER_TOKEN. Each run starts one multipart upload that no API can remove: one incomplete S3 upload, as any abandoned upload leaves. Completion can't succeed here, because it needs a real part uploaded to S3; the route test covers that answer, and staging checks its refusals.",
+  "ignore": [
+    "/upload_url",
+    "/media_url",
+    "/key",
+    "/upload_id",
+    "/media_upload_id"
+  ],
+  "requests": [
+    {
+      "name": "prep without token",
+      "method": "POST",
+      "path": "/api/wave-media/prep",
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      }
+    },
+    {
+      "name": "prep",
+      "method": "POST",
+      "path": "/api/wave-media/prep",
+      "auth": true,
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      }
+    },
+    {
+      "name": "prep video refused",
+      "method": "POST",
+      "path": "/api/wave-media/prep",
+      "auth": true,
+      "body": {
+        "content_type": "video/mp4",
+        "file_name": "record-diff.mp4"
+      }
+    },
+    {
+      "name": "prep empty body refused",
+      "method": "POST",
+      "path": "/api/wave-media/prep",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "start without token",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload",
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      }
+    },
+    {
+      "name": "start",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload",
+      "auth": true,
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      },
+      "capture": {
+        "upload_id": "/upload_id",
+        "key": "/key"
+      }
+    },
+    {
+      "name": "start video refused",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload",
+      "auth": true,
+      "body": {
+        "content_type": "video/mp4",
+        "file_name": "record-diff.mp4"
+      }
+    },
+    {
+      "name": "part without token",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload/part",
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 1
+      }
+    },
+    {
+      "name": "part",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload/part",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 1
+      }
+    },
+    {
+      "name": "part number 0 refused",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload/part",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 0
+      }
+    },
+    {
+      "name": "completion without token",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload/completion",
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "parts": [
+          {
+            "etag": "\"record-diff\"",
+            "part_no": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "completion without parts refused",
+      "method": "POST",
+      "path": "/api/wave-media/multipart-upload/completion",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "parts": []
+      }
+    }
+  ]
+}
