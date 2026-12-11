@@ -86,6 +86,7 @@ function operation(
     method: 'post',
     openApiPath: '/things/{id}',
     responseMode: 'json',
+    successStatus: '200',
     operation: {
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
@@ -367,6 +368,50 @@ describe('generateOpenApiValidationFiles', () => {
     );
     expect(contracts).toContain('"validatesResponse":false');
     expect(contracts).toContain('  "created_at",');
+  });
+
+  it('validates the response of the documented success status', () => {
+    const built = generateOpenApiValidationFiles(document, [
+      operation({
+        operationId: 'createThing',
+        openApiPath: '/things',
+        successStatus: '201',
+        operation: {
+          responses: {
+            '201': {
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ApiThing' }
+                }
+              }
+            },
+            '400': {}
+          }
+        }
+      }),
+      operation({
+        operationId: 'deleteThing',
+        method: 'delete',
+        successStatus: '204',
+        operation: { responses: { '204': {}, '404': {} } }
+      })
+    ]);
+    const created = loadValidatorModule(built, 'createThing.response.js');
+    expect(created.r({ id: 1, created_at: '2026-12-08T10:00:00.000Z' })).toBe(
+      true
+    );
+    expect(created.r({ id: 'x', created_at: '2026-12-08T10:00:00.000Z' })).toBe(
+      false
+    );
+    expect(
+      JSON.parse(file(built, 'openapi-validators/manifest.json')).operations
+    ).toEqual({
+      createThing: { request: [], response: ['r'] },
+      deleteThing: { request: [], response: [] }
+    });
+    const contracts = file(built, 'openapi-operation-contracts.ts');
+    expect(contracts).toContain('"statusCodes":["201","400"]');
+    expect(contracts).toContain('"statusCodes":["204","404"]');
   });
 
   it('resolves #/components/parameters refs and fails on other parameter refs', () => {

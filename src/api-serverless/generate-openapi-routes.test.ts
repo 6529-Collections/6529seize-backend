@@ -754,6 +754,112 @@ describe('generateOpenApiRouteFiles', () => {
   });
 });
 
+describe('documented success status', () => {
+  const thingResponse = {
+    content: {
+      'application/json': {
+        schema: { $ref: '#/components/schemas/ApiThing' }
+      }
+    }
+  };
+  const handler = (name: string) => ({
+    import: '@/api/things/things.handlers',
+    name
+  });
+  const documentWith = (
+    method: 'get' | 'post' | 'delete',
+    responses: Record<string, unknown>
+  ): OpenApiDocument => ({
+    paths: {
+      '/things': {
+        [method]: {
+          operationId: 'thingOperation',
+          'x-6529-router': {
+            enabled: true,
+            auth: 'none',
+            handler: handler('handleThingOperation')
+          },
+          responses
+        }
+      }
+    }
+  });
+
+  it('sends a documented 201 with its model', () => {
+    const document = documentWith('post', {
+      '201': thingResponse,
+      '400': {}
+    });
+
+    expect(getFile(document, 'operations.ts')).toContain(
+      'export type ThingOperationResponse = ApiThing;'
+    );
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'await runOpenApiOperation(req, res, () => handleThingOperation(req), 201);'
+    );
+  });
+
+  it('sends a documented 204 without a body', () => {
+    const document = documentWith('delete', { '204': {}, '404': {} });
+
+    expect(getFile(document, 'operations.ts')).toContain(
+      'export type ThingOperationResponse = void;'
+    );
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'await runOpenApiOperation(req, res, () => handleThingOperation(req), 204);'
+    );
+  });
+
+  it('leaves a 200 route without a status argument', () => {
+    const document = documentWith('get', { '200': thingResponse });
+
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'await runOpenApiOperation(req, res, () => handleThingOperation(req));'
+    );
+  });
+
+  it('fails unless exactly one 2xx response is documented', () => {
+    expect(() =>
+      getFile(
+        documentWith('post', { '200': thingResponse, '201': thingResponse }),
+        'operations.ts'
+      )
+    ).toThrow(
+      'thingOperation: expected exactly one documented 2xx response, found 200, 201'
+    );
+    expect(() =>
+      getFile(documentWith('post', { '400': {} }), 'operations.ts')
+    ).toThrow(
+      'thingOperation: expected exactly one documented 2xx response, found none'
+    );
+  });
+
+  it('fails when a 204 response has content', () => {
+    expect(() =>
+      getFile(documentWith('delete', { '204': thingResponse }), 'operations.ts')
+    ).toThrow('thingOperation: a 204 response has no content');
+  });
+
+  it('fails when a text/csv response is not a 200', () => {
+    expect(() =>
+      getFile(
+        documentWith('post', {
+          '201': { content: { 'text/csv': { schema: { type: 'string' } } } }
+        }),
+        'operations.ts'
+      )
+    ).toThrow('thingOperation: a text/csv response must be a 200, not a 201');
+  });
+
+  it('fails when a 201 response has no JSON or CSV content', () => {
+    expect(() =>
+      getFile(documentWith('post', { '201': {} }), 'operations.ts')
+    ).toThrow(
+      'thingOperation: expected a 201 application/json $ref, array of $ref, or text/csv string response'
+    );
+  });
+});
+
 describe('auth consistency', () => {
   function documentWith(
     operations: {
