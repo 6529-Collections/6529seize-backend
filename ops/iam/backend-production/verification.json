@@ -150,5 +150,35 @@
     "detail": "CloudFormation subscription physical ID no longer exists; current active subscription has the same approved topic and queue endpoint. Scoped read verified against the existing xTdh subscription."
   },
   "oidc_deployment_test": "Pending staging validation, reviewed main merge, and production API/Serverless deployments",
-  "application_deployments": []
+  "application_deployments": [],
+  "later_installations": [
+    {
+      "name": "LambdaWarmInstanceDeployment",
+      "file": "LambdaWarmInstanceDeployment.json",
+      "type": "customer-managed policy",
+      "arn": "arn:aws:iam::ACCOUNT_ID:policy/LambdaWarmInstanceDeployment",
+      "version": "v1",
+      "installed_at": "2026-12-11T14:02:48+00:00",
+      "recorded_at": "2026-12-11T14:09:41+00:00",
+      "attached_to_role": true,
+      "role_managed_policy_count": 12,
+      "remote_document_matches_file": true,
+      "access_analyzer": {
+        "documents": 1,
+        "findings": 0
+      },
+      "simulation": {
+        "allowed": [
+          "lambda:CreateAlias, UpdateAlias, DeleteAlias, GetAlias, ListAliases, PutProvisionedConcurrencyConfig, GetProvisionedConcurrencyConfig and DeleteProvisionedConcurrencyConfig on function:dropMediaSanitizer and function:dropMediaSanitizer:provisioned in us-east-1",
+          "lambda:UpdateEventSourceMapping on the dropMediaSanitizer mapping with lambda:FunctionArn function:dropMediaSanitizer:provisioned",
+          "lambda:UpdateEventSourceMapping on the dropMediaSanitizer mapping with lambda:FunctionArn function:dropMediaSanitizer (existing grant)"
+        ],
+        "denied": [
+          "lambda:InvokeFunction on function:dropMediaSanitizer:provisioned",
+          "iam:PutRolePolicy, iam:AttachRolePolicy and iam:CreatePolicyVersion",
+          "lambda:CreateAlias and lambda:PutProvisionedConcurrencyConfig in eu-west-1"
+        ]
+      }
+    }
+  ]
 }
