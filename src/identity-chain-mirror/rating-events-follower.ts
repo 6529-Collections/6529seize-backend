@@ -74,15 +74,30 @@ export const RATING_EVENTS_MAPPED_A_PAGE = 200;
  * counted in the report, so a page of many proxied ratings still ends.
  */
 export const RATING_EVENTS_PROXY_READS_A_PAGE = 100;
+/**
+ * The proxy step reads nothing once less than this is left of the run: the
+ * page is written with the rows still unread naming the rater only, and
+ * counted in the report, so slow proxy reads never hold the page back. It
+ * is one gateway read's timeout (CHAIN_GATEWAY_TIMEOUT_MS's default), so a
+ * read started before it ends by the deadline unless it is retried.
+ */
+export const RATING_EVENTS_PROXY_WRITE_RESERVE_MS = 10_000;
 
-/** A proxy read past the page's RATING_EVENTS_PROXY_READS_A_PAGE. */
+/**
+ * A proxy read past the page's RATING_EVENTS_PROXY_READS_A_PAGE, or once
+ * the run is inside RATING_EVENTS_PROXY_WRITE_RESERVE_MS of its deadline.
+ */
 const PAST_THE_LIMIT = Symbol('past the page limit');
 /** A proxy read that failed, already reported. */
 const NOT_READ = Symbol('not read');
 
-/** One try's proxy reads: each answer once, and the reads left. */
+/**
+ * One try's proxy reads: each answer once, the reads left, and whether the
+ * run's time stopped them (timeShort).
+ */
 interface ProxyReads {
   left: number;
+  timeShort: boolean;
   readonly answers: Map<string, unknown>;
 }
 
@@ -921,9 +936,14 @@ export class RatingEventsFollower {
       target_profile_id: mapped.get(it.target_principal) ?? null
     }));
     const names = this.unstoredNames(changes, categoryNames);
+    // A proxy is named by its stored profile id only: one named for the
+    // page without storing it (page.named) is read again.
+    const stored = new Map(
+      Array.from(mapped).filter(([it]) => !this.page?.named.has(it))
+    );
     const notifiable = await this.withProxies(
       notifiableRatingEvents(named, this.now()),
-      mapped,
+      stored,
       importStart,
       deadline,
       report
@@ -1072,24 +1092,27 @@ export class RatingEventsFollower {
    * or the wallet grantee can't say who set it (proxyPrincipalOf), when
    * that identity has no profile id stored yet (nothing is stored here),
    * when it is the rater's own profile, past the page's
-   * RATING_EVENTS_PROXY_READS_A_PAGE reads (counted), and on a failed read.
-   * All are reported but three, which name no one quietly: an identity with
-   * no profile id stored yet, the rater's own profile, and a wallet grantee
+   * RATING_EVENTS_PROXY_READS_A_PAGE reads or once less than
+   * RATING_EVENTS_PROXY_WRITE_RESERVE_MS of the run is left (counted), and
+   * on a failed read, of the chain or of the stored profile id. All are
+   * reported but three, which name no one quietly: an identity with no
+   * profile id stored yet, the rater's own profile, and a wallet grantee
    * bound to no identity. The notification goes out all the same, naming
-   * the rater only.
+   * the rater only. `stored` holds profile ids already read as stored.
    */
   private async withProxies(
     rows: readonly (PageRow & NotifiableRatingEvent)[],
-    mapped: ReadonlyMap<string, string>,
+    stored: ReadonlyMap<string, string>,
     importStart: number | null,
     deadline: number,
     report: RatingEventsReport
   ): Promise<NotifiableRatingEvent[]> {
     const reads: ProxyReads = {
       left: RATING_EVENTS_PROXY_READS_A_PAGE,
+      timeShort: false,
       answers: new Map()
     };
-    const profiles = new Map<string, string | null>(mapped);
+    const profiles = new Map<string, string | null>(stored);
     let pastTheLimit = 0;
     const result: NotifiableRatingEvent[] = [];
     for (const row of rows) {
@@ -1108,7 +1131,10 @@ export class RatingEventsFollower {
         continue;
       }
       if (!profiles.has(principal)) {
-        profiles.set(principal, await this.db.profileIdOfPrincipal(principal));
+        profiles.set(
+          principal,
+          await this.storedProfileIdOf(principal, report)
+        );
       }
       const proxyProfileId = profiles.get(principal) ?? null;
       result.push(
@@ -1118,11 +1144,34 @@ export class RatingEventsFollower {
       );
     }
     if (pastTheLimit) {
-      const message = `rows naming the rater only past the page's limit of ${RATING_EVENTS_PROXY_READS_A_PAGE} proxy reads: ${pastTheLimit}`;
+      const message = reads.timeShort
+        ? `rows naming the rater only, with less than ${RATING_EVENTS_PROXY_WRITE_RESERVE_MS / 1000} s of the run left for proxy reads: ${pastTheLimit}`
+        : `rows naming the rater only past the page's limit of ${RATING_EVENTS_PROXY_READS_A_PAGE} proxy reads: ${pastTheLimit}`;
       logger.warn(`[RATING EVENTS: ${message}]`);
       noteRatingEventProblem(report, message);
     }
     return result;
+  }
+
+  /**
+   * A proxy's stored profile id, or null when none is stored. A failed
+   * read is reported and names no proxy: the rating is written all the
+   * same.
+   */
+  private async storedProfileIdOf(
+    principal: string,
+    report: RatingEventsReport
+  ): Promise<string | null> {
+    try {
+      return await this.db.profileIdOfPrincipal(principal);
+    } catch (error) {
+      noteNoProxy(
+        report,
+        `the profile id of proxy ${principal} not read: ${messageOf(error)}`,
+        true
+      );
+      return null;
+    }
   }
 
   /**
@@ -1241,8 +1290,9 @@ export class RatingEventsFollower {
   /**
    * One read of the proxy step, once a try of the page for its key: the
    * answer is kept, and a failure is logged and reported once (NOT_READ).
-   * PAST_THE_LIMIT once the try's reads are used. The time check comes
-   * before each read.
+   * PAST_THE_LIMIT once the try's reads are used, and from the first read
+   * asked for with less than RATING_EVENTS_PROXY_WRITE_RESERVE_MS of the
+   * run left: no read after it (timeShort), so the page is written.
    */
   private async proxyRead<T>(
     reads: ProxyReads,
@@ -1255,7 +1305,11 @@ export class RatingEventsFollower {
       return reads.answers.get(key) as T | typeof NOT_READ;
     }
     if (reads.left <= 0) return PAST_THE_LIMIT;
-    this.ensureTime(run.deadline);
+    if (this.now() >= run.deadline - RATING_EVENTS_PROXY_WRITE_RESERVE_MS) {
+      reads.left = 0;
+      reads.timeShort = true;
+      return PAST_THE_LIMIT;
+    }
     reads.left--;
     let answer: T | typeof NOT_READ;
     try {

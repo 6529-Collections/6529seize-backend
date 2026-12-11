@@ -200,7 +200,18 @@ describe('the operation relay before the waves switch-on', () => {
       ).resolves.toEqual(expect.objectContaining({ outcome: 'accepted' }));
     }
     expect(gateway.submit).toHaveBeenCalledTimes(2);
-    expect(gateway.getIdentityByWallet).toHaveBeenCalledWith(WALLET);
+    // The session key's branch, each time: the caller's identity checked
+    // against the envelope's, and that identity's own bucket taken.
+    expect(gateway.getIdentityByWallet.mock.calls).toEqual([
+      [WALLET],
+      [WALLET]
+    ]);
+    const principalBucket = `chain-relay:principal:0x${'a1'.repeat(32)}`;
+    expect(
+      limiter.checkRateLimit.mock.calls.filter(
+        ([key]) => key === principalBucket
+      )
+    ).toHaveLength(2);
   });
 
   it('relays the same waves operation once the switch-on time comes, in the same process', async () => {

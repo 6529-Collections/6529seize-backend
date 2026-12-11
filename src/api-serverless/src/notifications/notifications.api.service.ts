@@ -56,7 +56,8 @@ import { ApiUpdateWaveNotificationPreferencesRequest } from '../generated/models
 import { ApiWaveNotificationPreferences } from '../generated/models/ApiWaveNotificationPreferences';
 import {
   identityFetcher,
-  IdentityFetcher
+  IdentityFetcher,
+  NOT_FOUND_PRIMARY_ADDRESS
 } from '../identities/identity.fetcher';
 import {
   identitySubscriptionsDb,
@@ -750,36 +751,9 @@ export class NotificationsApiService {
           additional_context: {}
         };
       }
-      case IdentityNotificationCause.IDENTITY_REP: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(
-            data,
-            profiles
-          )
-        };
-      }
-      case IdentityNotificationCause.IDENTITY_NIC: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(
-            data,
-            profiles
-          )
-        };
-      }
+      case IdentityNotificationCause.IDENTITY_REP:
+      case IdentityNotificationCause.IDENTITY_NIC:
+        return this.mapIdentityRatingNotification(notification, profiles);
       case IdentityNotificationCause.DROP_VOTED: {
         const data = notification.data;
         return {
@@ -987,6 +961,27 @@ export class NotificationsApiService {
     return wave ? { ...apiNotification, related_wave: wave } : apiNotification;
   }
 
+  /** A REP or NIC rating's notification, the same in V1 and V2. */
+  private mapIdentityRatingNotification<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(
+    notification: IdentityRepNotification | IdentityNicNotification,
+    profiles: Record<string, Profile>
+  ) {
+    return {
+      id: notification.id,
+      created_at: notification.created_at,
+      read_at: notification.read_at,
+      cause: enums.resolveOrThrow(ApiNotificationCause, notification.cause),
+      related_identity: profiles[notification.data.rater_id],
+      related_drops: [],
+      additional_context:
+        notification.cause === IdentityNotificationCause.IDENTITY_REP
+          ? this.getIdentityRepAdditionalContext(notification.data, profiles)
+          : this.getIdentityNicAdditionalContext(notification.data, profiles)
+    };
+  }
+
   private getIdentityRepAdditionalContext<
     Profile extends ApiProfileMin | ApiIdentityOverview
   >(data: IdentityRepNotification['data'], profiles: Record<string, Profile>) {
@@ -1001,7 +996,8 @@ export class NotificationsApiService {
 
   /**
    * The identity that set a rating with the rater's proxy TDH, when the
-   * notification names one and its profile was found.
+   * notification names one and its profile was found: never the overview
+   * of an id with no identity found.
    */
   private getRatingProxyContext<
     Profile extends ApiProfileMin | ApiIdentityOverview
@@ -1010,7 +1006,9 @@ export class NotificationsApiService {
     profiles: Record<string, Profile>
   ): { proxy?: Profile } {
     const proxy = data.proxy_id ? profiles[data.proxy_id] : undefined;
-    return proxy ? { proxy } : {};
+    return proxy && proxy.primary_address !== NOT_FOUND_PRIMARY_ADDRESS
+      ? { proxy }
+      : {};
   }
 
   private mapArtistArtworkNotification<
@@ -1147,36 +1145,9 @@ export class NotificationsApiService {
           additional_context: {}
         };
       }
-      case IdentityNotificationCause.IDENTITY_REP: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(
-            data,
-            profiles
-          )
-        };
-      }
-      case IdentityNotificationCause.IDENTITY_NIC: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(
-            data,
-            profiles
-          )
-        };
-      }
+      case IdentityNotificationCause.IDENTITY_REP:
+      case IdentityNotificationCause.IDENTITY_NIC:
+        return this.mapIdentityRatingNotification(notification, profiles);
       case IdentityNotificationCause.DROP_VOTED: {
         const data = notification.data;
         return {

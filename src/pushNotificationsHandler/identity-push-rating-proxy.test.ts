@@ -51,7 +51,7 @@ type Queued = Omit<Partial<IdentityNotificationEntity>, 'additional_data'> & {
 async function pushesOf(
   notifications: Queued[],
   missing: readonly string[] = [],
-  down: readonly string[] = []
+  failures: Readonly<Record<string, Error>> = {}
 ) {
   const device = {
     profile_id: 'recipient',
@@ -83,7 +83,7 @@ async function pushesOf(
     .mocked(identityFetcher.getIdentityAndConsolidationsByIdentityKey)
     .mockImplementation(async ({ identityKey }) => {
       if (missing.includes(identityKey)) return null as never;
-      if (down.includes(identityKey)) throw new Error('db down');
+      if (failures[identityKey]) throw failures[identityKey];
       return {
         id: identityKey,
         handle: identityKey,
@@ -170,15 +170,27 @@ it('sends the rating push without the line when there is no proxy, or its identi
     additional_data: { ...change, ...proxy }
   });
   const pushes = await pushesOf(
-    [nic(1, {}), nic(2, { proxy_id: 'gone' }), nic(3, { proxy_id: 'down' })],
+    [
+      nic(1, {}),
+      nic(2, { proxy_id: 'gone' }),
+      nic(3, { proxy_id: 'down' }),
+      nic(4, { proxy_id: 'behind' })
+    ],
     ['gone'],
-    ['down']
+    {
+      down: new Error('db down'),
+      // A failure, though its words say "not found".
+      behind: new Error('Profile not found: the replica is behind')
+    }
   );
   const body = ['Change: +5', "bob's rating: +5", 'Total NIC: +50'].join('\n');
-  expect(pushes.map(([, it]) => it)).toEqual([body, body, body]);
+  expect(pushes.map(([, it]) => it)).toEqual([body, body, body, body]);
   // Not found stays quiet; any other failure is logged.
   expect(warn.mock.calls).toEqual([
-    ['[PUSH 3] [PROXY down NOT READ] Error: db down']
+    ['[PUSH 3] [PROXY down NOT READ] Error: db down'],
+    [
+      '[PUSH 4] [PROXY behind NOT READ] Error: Profile not found: the replica is behind'
+    ]
   ]);
   warn.mockRestore();
 });

@@ -4761,6 +4761,41 @@ describe('proxy TDH grants', () => {
   });
 
   it.each([
+    ['no grantor', { grantor: undefined }],
+    ['a grantor that is not a principal id', { grantor: '0x1234' }],
+    ['no grantee', { grantee: null }],
+    ['a grantee of another kind', { grantee: { kind: 'group' } }],
+    [
+      "a grantee whose wallet isn't one",
+      { grantee: { kind: 'wallet', principalId: null, wallet: 7 } }
+    ],
+    [
+      "a grantee whose principal id isn't one",
+      { grantee: { kind: 'identity', principalId: 'carol', wallet: null } }
+    ]
+  ])('refuses a grant with %s as bad_answer', async (_name, fields) => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: { ...grant(GRANT), ...fields },
+            next: null
+          }
+        }),
+        10
+      )
+    );
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'bad_answer',
+      message: expect.stringContaining(
+        'a grant whose grantor or grantee cannot be read'
+      )
+    });
+  });
+
+  it.each([
     ['an empty grant id', ''],
     ['a short grant id', '0xab'],
     ['a wallet for a grant id', WALLET1]

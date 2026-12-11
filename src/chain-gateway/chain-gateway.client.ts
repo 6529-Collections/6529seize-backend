@@ -820,6 +820,26 @@ const UUID_ARG =
   /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 /**
+ * Whether a proxy TDH grant's grantor and grantee are as the node gives
+ * them: the grantor a principal id, the grantee an identity or a wallet,
+ * with its principal id and wallet each one or null. Any status passes.
+ */
+function isPtdhGrant(value: ChainPtdhGrant): boolean {
+  const grantee = value.grantee as Partial<ChainPtdhGrant['grantee']> | null;
+  const oneOrNull = (it: unknown, valid: RegExp) =>
+    it === null || (typeof it === 'string' && valid.test(it));
+  return (
+    typeof value.grantor === 'string' &&
+    PRINCIPAL_ARG.test(value.grantor) &&
+    !!grantee &&
+    typeof grantee === 'object' &&
+    (grantee.kind === 'identity' || grantee.kind === 'wallet') &&
+    oneOrNull(grantee.principalId, PRINCIPAL_ARG) &&
+    oneOrNull(grantee.wallet, ADDRESS_ARG)
+  );
+}
+
+/**
  * A path argument checked before anything is sent: an empty or malformed
  * one would reach another route (an empty principal, the list of all).
  */
@@ -2533,15 +2553,22 @@ export class ChainGatewayClient {
 
   /**
    * One proxy TDH grant; null when the node has none of that id (it never
-   * existed, or it was revoked or lapsed, or ended and settled).
+   * existed, or it was revoked or lapsed, or ended and settled). An answer
+   * whose grantor or grantee can't be read is bad_answer (isPtdhGrant).
    */
   async getPtdhGrant(grantId: string, opts?: ChainReadOptions) {
     const asked = grantArg(grantId);
-    return this.askedAnswer<ChainPtdhGrant>(
-      `/v1/ptdh/grants/${segment(asked)}`,
-      opts,
-      (it) => lower(it.grantId ?? '') === asked
-    );
+    const path = `/v1/ptdh/grants/${segment(asked)}`;
+    return this.askedAnswer<ChainPtdhGrant>(path, opts, (it) => {
+      if (lower(it.grantId ?? '') !== asked) return false;
+      if (!isPtdhGrant(it)) {
+        throw badAnswer(
+          path,
+          'a grant whose grantor or grantee cannot be read'
+        );
+      }
+      return true;
+    });
   }
 
   // TDH (the TDH loop types the answers)

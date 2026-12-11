@@ -56,6 +56,7 @@ import type {
 import {
   RATING_EVENTS_MAPPED_A_PAGE,
   RATING_EVENTS_PROXY_READS_A_PAGE,
+  RATING_EVENTS_PROXY_WRITE_RESERVE_MS,
   RATING_EVENTS_STUCK_RUNS,
   RatingEventsFollower,
   RatingEventsReport
@@ -3927,34 +3928,147 @@ describe('IdentityChainMirror', () => {
       );
     });
 
-    it('writes nothing when the time runs out before a proxy read', async () => {
+    it.each([
+      ['takes the rest of the run', 60_000],
+      [
+        `leaves less than ${RATING_EVENTS_PROXY_WRITE_RESERVE_MS} ms of the run`,
+        60_000 - RATING_EVENTS_PROXY_WRITE_RESERVE_MS + 1
+      ]
+    ])(
+      'writes the page naming the rater only when the first proxy read %s',
+      async (_name, readMs) => {
+        const w = ratedWorld();
+        const sent = notifier();
+        const clock = { now: timed(101, []).time };
+        const follow = notifyingAt101(w, sent, clock);
+        const { getPtdhGrant } = withGrants(w, {
+          [GRANT1]: {
+            grantor: w.bob.principalId,
+            grantee: grantee.identity(PID(7))
+          },
+          [GRANT2]: {
+            grantor: w.bob.principalId,
+            grantee: grantee.identity(PID(7))
+          }
+        });
+        const answer = getPtdhGrant.getMockImplementation()!;
+        getPtdhGrant.mockImplementation(async (grantId: string) => {
+          clock.now += readMs;
+          return await answer(grantId);
+        });
+        page(w, rated(w, ptdhRate, GRANT1), rated(w, ptdhRate, GRANT2, 'NIC'));
+        const report = await follow();
+        // The second grant is never read: its row names the rater only.
+        expect(getPtdhGrant).toHaveBeenCalledTimes(1);
+        expect(w.db.state?.events_next_height).toBe(102);
+        expect(
+          w.db.ratingEvents.filter((it) => it.height === 101)
+        ).toHaveLength(2);
+        const [rep] = sent.notifyOfIdentityRep.mock.calls[0] as unknown[];
+        const [nic] = sent.notifyOfIdentityNic.mock.calls[0] as unknown[];
+        expect(rep).toMatchObject({ proxy_id: CAROL_PROFILE });
+        expect(nic).not.toHaveProperty('proxy_id');
+        expect(report.ratingEventProblems).toEqual([
+          `rows naming the rater only, with less than ${RATING_EVENTS_PROXY_WRITE_RESERVE_MS / 1000} s of the run left for proxy reads: 1`
+        ]);
+      }
+    );
+
+    it("notifies without the proxy, and reports it, when the grant's answer can't be read", async () => {
       const w = ratedWorld();
       const sent = notifier();
-      const clock = { now: timed(101, []).time };
-      const follow = notifyingAt101(w, sent, clock);
-      const { getPtdhGrant } = withGrants(w, {
-        [GRANT1]: {
-          grantor: w.bob.principalId,
-          grantee: grantee.identity(PID(7))
+      const follow = notifyingAt101(w, sent);
+      const path = `/v1/ptdh/grants/${GRANT1}`;
+      withGrants(w, {
+        [GRANT1]: new ChainGatewayError(
+          `${path}: a grant whose grantor or grantee cannot be read`,
+          200,
+          'bad_answer',
+          path
+        )
+      });
+      page(w, rated(w, ptdhRate, GRANT1));
+      const report = await follow();
+      expect(report.ratingEventProblems).toEqual([
+        `proxy TDH grant ${GRANT1} not read: ${path}: a grant whose grantor or grantee cannot be read`
+      ]);
+      expect(w.db.state?.events_next_height).toBe(102);
+      const [change] = sent.notifyOfIdentityRep.mock.calls[0] as unknown[];
+      expect(change).not.toHaveProperty('proxy_id');
+    });
+
+    it('names no proxy by a profile id the page named without storing it', async () => {
+      const w = ratedWorld();
+      const sent = notifier();
+      const follow = notifyingAt101(w, sent);
+      const { carol } = withGrants(
+        w,
+        {
+          [GRANT1]: {
+            grantor: w.bob.principalId,
+            grantee: grantee.identity(PID(7))
+          }
         },
-        [GRANT2]: {
+        true
+      );
+      // Carol, merged into Alice, rates her on the same page: her id is
+      // named for that row, never stored.
+      w.chain.identities.set(PID(7), {
+        ...carol,
+        wallets: [],
+        legacyId: null,
+        mergedInto: w.alice.principalId
+      });
+      page(
+        w,
+        ratingRecord(PID(7), w.alice.principalId, 4, ratingSet),
+        rated(w, ptdhRate, GRANT1, 'REP', nth('c', 1))
+      );
+      const report = await follow();
+      expect(report.ratingEventProblems).toEqual([]);
+      const changes = (sent.notifyOfIdentityRep.mock.calls as unknown[][]).map(
+        ([it]) => it as { rater_id: string; proxy_id?: string }
+      );
+      expect(
+        changes.find((it) => it.rater_id === principalProfileId(PID(7)))
+      ).toBeDefined();
+      expect(
+        changes.find(
+          (it) => it.rater_id === principalProfileId(w.bob.principalId)
+        )
+      ).not.toHaveProperty('proxy_id');
+      expect(w.db.mapping.has(PID(7))).toBe(false);
+    });
+
+    it("notifies without the proxy, and reports it once, when its profile id can't be read", async () => {
+      const w = ratedWorld();
+      const sent = notifier();
+      const follow = notifyingAt101(w, sent);
+      withGrants(w, {
+        [GRANT1]: {
           grantor: w.bob.principalId,
           grantee: grantee.identity(PID(7))
         }
       });
-      // The first grant read takes the rest of the run's minute.
-      const answer = getPtdhGrant.getMockImplementation()!;
-      getPtdhGrant.mockImplementation(async (grantId: string) => {
-        clock.now += 60_000;
-        return await answer(grantId);
-      });
-      page(w, rated(w, ptdhRate, GRANT1), rated(w, ptdhRate, GRANT2, 'NIC'));
-      await follow();
-      expect(getPtdhGrant).toHaveBeenCalledTimes(1);
-      expect(w.db.state?.events_next_height).toBe(101);
-      expect(w.db.ratingEvents.filter((it) => it.height === 101)).toEqual([]);
-      expect(sent.notifyOfIdentityRep).not.toHaveBeenCalled();
-      expect(sent.notifyOfIdentityNic).not.toHaveBeenCalled();
+      const stored = w.db.profileIdOfPrincipal.bind(w.db);
+      jest
+        .spyOn(w.db, 'profileIdOfPrincipal')
+        .mockImplementation(async (principal: string) => {
+          if (principal === PID(7)) throw new Error('db down');
+          return await stored(principal);
+        });
+      page(w, rated(w, ptdhRate, GRANT1), rated(w, ptdhRate, GRANT1, 'NIC'));
+      const report = await follow();
+      expect(report.ratingEventProblems).toEqual([
+        `the profile id of proxy ${PID(7)} not read: db down`
+      ]);
+      expect(w.db.state?.events_next_height).toBe(102);
+      for (const it of [
+        ...sent.notifyOfIdentityRep.mock.calls,
+        ...sent.notifyOfIdentityNic.mock.calls
+      ] as unknown[][]) {
+        expect(it[0]).not.toHaveProperty('proxy_id');
+      }
     });
   });
 

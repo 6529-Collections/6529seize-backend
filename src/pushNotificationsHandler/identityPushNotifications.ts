@@ -61,6 +61,7 @@ import { PushNotificationSendResult } from '@/pushNotificationsHandler/sendPushN
 import { identityMutesDb } from '../api-serverless/src/identity-mutes/identity-mutes.db';
 import { contentModerationDb } from '@/content-moderation/content-moderation.db';
 import { formatDropMarkdownForPush } from '@/pushNotificationsHandler/markdown-push-notification-text';
+import { NotFoundException } from '@/exceptions';
 import { wsListenersNotifier } from '../api-serverless/src/ws/ws-listeners-notifier';
 import { identityPushNotificationAccess } from '@/pushNotificationsHandler/identity-push-notification-access';
 import { isNotificationEnabledForDevice } from '@/pushNotificationsHandler/identity-push-notification-settings';
@@ -215,7 +216,7 @@ async function proxyRatingLines(
   const proxyId = additionalData.proxy_id;
   const proxy = proxyId
     ? await getIdentityOrThrow(proxyId).catch((error: unknown) => {
-        if (!`${error}`.includes('Profile not found')) {
+        if (!(error instanceof NotFoundException)) {
           logger.warn(
             `[PUSH ${notification.id}] [PROXY ${proxyId} NOT READ] ${error}`
           );
@@ -1137,7 +1138,7 @@ async function getIdentityOrThrow(identityId: string | null) {
       {}
     );
   if (!profile?.id) {
-    throw new Error(`Profile not found for identity ${identityId}`);
+    throw new NotFoundException(`Profile not found for identity ${identityId}`);
   }
   return profile;
 }
