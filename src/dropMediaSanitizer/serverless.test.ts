@@ -52,6 +52,7 @@ describe('drop media sanitizer deployment', () => {
     for (const instances of Object.values<number>(
       config.custom.provisionedConcurrency
     )) {
+      expect(instances).toBeLessThanOrEqual(1);
       expect(instances).toBeLessThan(fn.reservedConcurrency);
     }
   });
