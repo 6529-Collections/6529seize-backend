@@ -48864,7 +48864,9 @@ components:
           type: object
           description: >-
             For ARTIST_ARTWORK_SUBMITTED, follows
-            ApiArtistArtworkNotificationContext.
+            ApiArtistArtworkNotificationContext. For IDENTITY_REP and
+            IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
+            the rating as the rater's proxy, when one did.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -48932,6 +48934,13 @@ components:
           format: double
         category:
           type: string
+        proxy:
+          allOf:
+            - $ref: "#/components/schemas/ApiIdentityOverview"
+          description: >-
+            For IDENTITY_REP and IDENTITY_NIC: the identity that set the
+            rating as the rater's proxy, when one did. The rater is the
+            identity that granted it proxy TDH.
         vote:
           type: number
           format: double

@@ -23,7 +23,7 @@ export class ApiNotification {
     'related_identity': ApiProfileMin | null;
     'related_drops': Array<ApiDrop>;
     /**
-    * For ARTIST_ARTWORK_SUBMITTED, follows ApiArtistArtworkNotificationContext.
+    * For ARTIST_ARTWORK_SUBMITTED, follows ApiArtistArtworkNotificationContext. For IDENTITY_REP and IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set the rating as the rater\'s proxy, when one did.
     */
     'additional_context': any;
 

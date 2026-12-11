@@ -22,6 +22,7 @@ import {
   ChainMembershipWallet,
   ChainPage,
   ChainPageOptions,
+  ChainPtdhGrant,
   ChainRating,
   ChainRatingMatter,
   ChainRatingTotal,
@@ -843,6 +844,8 @@ const principalArg = (it: string) =>
   lower(arg(it, 'a principal id', (v) => PRINCIPAL_ARG.test(v)));
 const walletArg = (it: string) =>
   lower(arg(it, 'an address', (v) => ADDRESS_ARG.test(v)));
+const grantArg = (it: string) =>
+  lower(arg(it, 'a grant id', (v) => PRINCIPAL_ARG.test(v)));
 const holderArg = (it: string) =>
   lower(
     arg(
@@ -2524,6 +2527,21 @@ export class ChainGatewayClient {
   async getRatingTotals(principalId: string, opts?: ChainReadOptions) {
     const path = `/v1/ratings/totals/${segment(principalArg(principalId))}`;
     return this.data<ChainRatingTotal[]>(path, {}, opts, listOnly(path));
+  }
+
+  // Proxy TDH
+
+  /**
+   * One proxy TDH grant; null when the node has none of that id (it never
+   * existed, or it was revoked or lapsed, or ended and settled).
+   */
+  async getPtdhGrant(grantId: string, opts?: ChainReadOptions) {
+    const asked = grantArg(grantId);
+    return this.askedAnswer<ChainPtdhGrant>(
+      `/v1/ptdh/grants/${segment(asked)}`,
+      opts,
+      (it) => lower(it.grantId ?? '') === asked
+    );
   }
 
   // TDH (the TDH loop types the answers)

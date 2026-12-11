@@ -112,6 +112,7 @@ interface AdditionalDataPayload {
   total_vote?: AdditionalDataNumber;
   reaction?: string | null;
   poll_options?: unknown;
+  proxy_id?: string | null;
 }
 
 interface PollVoteAdditionalDataOption {
@@ -198,6 +199,32 @@ function buildRatingUpdateBody({
     `${totalLabel}: ${formatSignedLocaleNumber(total)}`
   ];
   return lines.filter((line): line is string => line !== null).join('\n');
+}
+
+/**
+ * The line naming who set a REP or NIC rating as the rater's proxy, when
+ * the notification names one and its identity is found. A failed lookup
+ * leaves the line out and sends the push all the same; any failure but a
+ * proxy with no profile is logged.
+ */
+async function proxyRatingLines(
+  notification: IdentityNotificationEntity,
+  additionalData: AdditionalDataPayload,
+  raterHandle: string
+): Promise<string[]> {
+  const proxyId = additionalData.proxy_id;
+  const proxy = proxyId
+    ? await getIdentityOrThrow(proxyId).catch((error: unknown) => {
+        if (!`${error}`.includes('Profile not found')) {
+          logger.warn(
+            `[PUSH ${notification.id}] [PROXY ${proxyId} NOT READ] ${error}`
+          );
+        }
+        return null;
+      })
+    : null;
+  const proxyHandle = proxy?.handle ?? proxy?.normalised_handle;
+  return proxyHandle ? [`Set by ${proxyHandle} as ${raterHandle}'s proxy`] : [];
 }
 
 async function getDeviceSettings(
@@ -767,7 +794,10 @@ async function handleIdentityRep(
     'Someone';
   const title = `${getRatingChangeEmoji(amount)}${raterHandle} updated your REP`;
   const body = buildRatingUpdateBody({
-    prefixLines: categoryLine ? [categoryLine] : [],
+    prefixLines: [
+      ...(await proxyRatingLines(notification, additionalData, raterHandle)),
+      ...(categoryLine ? [categoryLine] : [])
+    ],
     amount,
     raterRating,
     raterHandle,
@@ -799,6 +829,11 @@ async function handleIdentityNic(
     'Someone';
   const title = `${getRatingChangeEmoji(amount)}${raterHandle} updated your NIC rating`;
   const body = buildRatingUpdateBody({
+    prefixLines: await proxyRatingLines(
+      notification,
+      additionalData,
+      raterHandle
+    ),
     amount,
     raterRating,
     raterHandle,

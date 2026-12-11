@@ -511,6 +511,7 @@ export class NotificationsApiService {
         case IdentityNotificationCause.IDENTITY_NIC: {
           const data = notification.data;
           profileIds.push(data.rater_id);
+          if (data.proxy_id) profileIds.push(data.proxy_id);
           break;
         }
         case IdentityNotificationCause.DROP_VOTED: {
@@ -758,7 +759,10 @@ export class NotificationsApiService {
           cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
           related_identity: profiles[data.rater_id],
           related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(data)
+          additional_context: this.getIdentityRepAdditionalContext(
+            data,
+            profiles
+          )
         };
       }
       case IdentityNotificationCause.IDENTITY_NIC: {
@@ -770,7 +774,10 @@ export class NotificationsApiService {
           cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
           related_identity: profiles[data.rater_id],
           related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(data)
+          additional_context: this.getIdentityNicAdditionalContext(
+            data,
+            profiles
+          )
         };
       }
       case IdentityNotificationCause.DROP_VOTED: {
@@ -980,15 +987,30 @@ export class NotificationsApiService {
     return wave ? { ...apiNotification, related_wave: wave } : apiNotification;
   }
 
-  private getIdentityRepAdditionalContext(
-    data: IdentityRepNotification['data']
-  ) {
+  private getIdentityRepAdditionalContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(data: IdentityRepNotification['data'], profiles: Record<string, Profile>) {
     return {
       amount: data.amount,
       rater_rating: data.rater_rating ?? undefined,
       total: data.total,
-      category: data.category
+      category: data.category,
+      ...this.getRatingProxyContext(data, profiles)
     };
+  }
+
+  /**
+   * The identity that set a rating with the rater's proxy TDH, when the
+   * notification names one and its profile was found.
+   */
+  private getRatingProxyContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(
+    data: { readonly proxy_id?: string | null },
+    profiles: Record<string, Profile>
+  ): { proxy?: Profile } {
+    const proxy = data.proxy_id ? profiles[data.proxy_id] : undefined;
+    return proxy ? { proxy } : {};
   }
 
   private mapArtistArtworkNotification<
@@ -1013,13 +1035,14 @@ export class NotificationsApiService {
     };
   }
 
-  private getIdentityNicAdditionalContext(
-    data: IdentityNicNotification['data']
-  ) {
+  private getIdentityNicAdditionalContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(data: IdentityNicNotification['data'], profiles: Record<string, Profile>) {
     return {
       amount: data.amount,
       rater_rating: data.rater_rating ?? undefined,
-      total: data.total
+      total: data.total,
+      ...this.getRatingProxyContext(data, profiles)
     };
   }
 
@@ -1133,7 +1156,10 @@ export class NotificationsApiService {
           cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
           related_identity: profiles[data.rater_id],
           related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(data)
+          additional_context: this.getIdentityRepAdditionalContext(
+            data,
+            profiles
+          )
         };
       }
       case IdentityNotificationCause.IDENTITY_NIC: {
@@ -1145,7 +1171,10 @@ export class NotificationsApiService {
           cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
           related_identity: profiles[data.rater_id],
           related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(data)
+          additional_context: this.getIdentityNicAdditionalContext(
+            data,
+            profiles
+          )
         };
       }
       case IdentityNotificationCause.DROP_VOTED: {

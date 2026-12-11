@@ -4689,3 +4689,86 @@ describe('ChainGatewayClient handle limits', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('proxy TDH grants', () => {
+  const GRANT = '0x' + 'dd'.repeat(32);
+  const OTHER_GRANT = '0x' + 'ee'.repeat(32);
+  const grant = (grantId: string) => ({
+    grantId,
+    index: 0,
+    grantor: PA,
+    grantee: { kind: 'wallet', principalId: null, wallet: WALLET1 },
+    status: 'active'
+  });
+  const notFound = (message: string) => () => ({
+    status: 404,
+    json: { read: stamp(10), error: { code: 'not_found', message } }
+  });
+
+  it('reads one grant by its id', async () => {
+    const { client, calls } = setup(
+      withStatus(
+        (call) => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: grant(decodeURIComponent(path(call).split('/')[4] ?? '')),
+            next: null
+          }
+        }),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant('0x' + 'DD'.repeat(32))).toEqual(
+      grant(GRANT)
+    );
+    expect(reads(calls).map(path)).toEqual([`/v1/ptdh/grants/${GRANT}`]);
+  });
+
+  it('answers null when the node has no such grant', async () => {
+    const { client } = setup(
+      withStatus(
+        notFound(
+          'no grant has that id (it never existed, or it ended and settled)'
+        ),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant(GRANT)).toBeNull();
+  });
+
+  it('refuses a node without the route, never as no grant', async () => {
+    const { client } = setup(withStatus(notFound('no such route'), 10));
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'not_held',
+      status: 404
+    });
+  });
+
+  it('refuses an answer of another grant', async () => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(10), data: grant(OTHER_GRANT), next: null }
+        }),
+        10
+      )
+    );
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  it.each([
+    ['an empty grant id', ''],
+    ['a short grant id', '0xab'],
+    ['a wallet for a grant id', WALLET1]
+  ])('refuses %s before asking', async (_name, grantId) => {
+    const { client, calls } = setup(withStatus(() => new Error('not asked')));
+    await expect(client.getPtdhGrant(grantId)).rejects.toMatchObject({
+      code: 'bad_request'
+    });
+    expect(calls).toHaveLength(0);
+  });
+});
