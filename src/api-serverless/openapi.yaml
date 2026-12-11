@@ -35319,6 +35319,7 @@ components:
         - cancelled_at
         - archived_at
         - stays_on_site
+        - chain_id
       properties:
         legacy_origin:
           type: boolean
@@ -35877,6 +35878,7 @@ components:
         - rank
         - won_at
         - decision_id
+        - chain_id
       properties:
         meme_card_id:
           type: integer
@@ -35888,6 +35890,13 @@ components:
         id:
           type: string
           format: uuid
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         wave_id:
           type: string
         competition_id:
@@ -36067,6 +36076,7 @@ components:
         - real_time_rating
         - rank
         - submitted_at
+        - chain_id
       properties:
         competition_id:
           type: string
@@ -36076,6 +36086,13 @@ components:
           format: uuid
         drop_id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         rating:
           type: integer
           format: int64
@@ -39217,6 +39234,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -39235,6 +39253,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         client_drop_id:
           type: string
           format: uuid
@@ -40773,6 +40799,7 @@ components:
         - boosts
         - drop_type
         - hide_link_preview
+        - chain_id
       properties:
         competition_entry:
           description: >-
@@ -40794,6 +40821,14 @@ components:
             $ref: "#/components/schemas/ApiMemeCollaboratorProfile"
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64
@@ -41097,6 +41132,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -41114,6 +41150,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           description: Sequence number of the drop in Seize
           type: number
@@ -52783,9 +52827,18 @@ components:
       type: object
       required:
         - id
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64

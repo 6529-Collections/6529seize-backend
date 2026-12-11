@@ -145,6 +145,7 @@ export type CurationDropEntity = DropEntity & {
 export interface DropReplyPreview {
   readonly id: string;
   readonly serial_no: number;
+  readonly drop_type: DropType;
   readonly content: string | null;
   readonly author_handle: string | null;
   readonly author_pfp: string | null;
@@ -535,6 +536,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
         select
           d.id,
           d.serial_no,
+          d.drop_type,
           dp.content,
           i.handle as author_handle,
           i.pfp as author_pfp
