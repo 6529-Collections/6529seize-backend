@@ -1,0 +1,91 @@
+import * as sentryContext from '@/sentry.context';
+import { ValidatorBadges, validatorSinceOf } from './validator-badges';
+import { DAY_MS } from './validator-roster.rule';
+
+jest.mock('@/sentry.context', () => ({
+  captureException: jest.fn()
+}));
+
+function setUp(
+  rows: { profile_id: string; first_day: number }[] | Error = [
+    { profile_id: 'a', first_day: 20770 },
+    { profile_id: 'b', first_day: 20798 }
+  ]
+) {
+  let now = 1_000_000;
+  const db = {
+    findValidatingIdentities: jest.fn(async () => {
+      if (rows instanceof Error) throw rows;
+      return rows;
+    })
+  };
+  const badges = new ValidatorBadges(db, () => now);
+  return {
+    db,
+    badges,
+    advance: (ms: number) => {
+      now += ms;
+    }
+  };
+}
+
+describe('ValidatorBadges', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('answers 00:00 UTC of the first day, for validators only', async () => {
+    const { badges } = setUp();
+    await expect(
+      badges.getValidatorSinceByProfileIds(['a', 'b', 'c', null, undefined])
+    ).resolves.toEqual({ a: 20770 * DAY_MS, b: 20798 * DAY_MS });
+    expect(new Date(20770 * DAY_MS).toISOString()).toBe(
+      '2026-11-13T00:00:00.000Z'
+    );
+  });
+
+  it('asks nothing for no identities', async () => {
+    const { badges, db } = setUp();
+    await expect(badges.getValidatorSinceByProfileIds([null])).resolves.toEqual(
+      {}
+    );
+    expect(db.findValidatingIdentities).not.toHaveBeenCalled();
+  });
+
+  it('reads once a minute, sharing a read in flight', async () => {
+    const { badges, db, advance } = setUp();
+    await Promise.all([
+      badges.getValidatorSinceByProfileIds(['a']),
+      badges.getValidatorSinceByProfileIds(['b'])
+    ]);
+    advance(59_999);
+    await badges.getValidatorSinceByProfileIds(['a']);
+    expect(db.findValidatingIdentities).toHaveBeenCalledTimes(1);
+    advance(1);
+    await badges.getValidatorSinceByProfileIds(['a']);
+    expect(db.findValidatingIdentities).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers no validators when the read fails, reports it, and asks again soon', async () => {
+    const failure = new Error('db down');
+    const { badges, db, advance } = setUp(failure);
+
+    await expect(badges.getValidatorSinceByProfileIds(['a'])).resolves.toEqual(
+      {}
+    );
+    expect(sentryContext.captureException).toHaveBeenCalledWith(failure);
+    advance(9_999);
+    await badges.getValidatorSinceByProfileIds(['a']);
+    expect(db.findValidatingIdentities).toHaveBeenCalledTimes(1);
+    advance(1);
+    await badges.getValidatorSinceByProfileIds(['a']);
+    expect(db.findValidatingIdentities).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('validatorSinceOf', () => {
+  it('gives the field only for a validator', () => {
+    const since = { a: 5 };
+    expect(validatorSinceOf(since, 'a')).toEqual({ validator_since: 5 });
+    expect(validatorSinceOf(since, 'b')).toStrictEqual({});
+    expect(validatorSinceOf(since, null)).toStrictEqual({});
+  });
+});

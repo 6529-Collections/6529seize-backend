@@ -483,7 +483,10 @@ test('source catalog coverage is complete and monitoring delivery has no applica
       .filter(
         (s) =>
           s.aws_region[env] === sourceRegion &&
-          !(env === 'prod' && s.name === 'signedRecordLogLoop')
+          !(
+            env === 'prod' &&
+            ['signedRecordLogLoop', 'validatorRosterLoop'].includes(s.name)
+          )
       )
       .flatMap((s) => s.verification_targets);
     // A service deployed outside the single source region is listed apart and

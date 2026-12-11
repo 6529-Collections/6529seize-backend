@@ -404,3 +404,7 @@ export {
   IdentityChainRegroupEntity,
   IdentityChainWalletEntity
 } from './IIdentityChainMirror';
+export {
+  ValidatorWalletDayEntity,
+  ValidatorWalletEntity
+} from './IValidatorWallet';
