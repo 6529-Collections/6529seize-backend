@@ -217,7 +217,78 @@ describe('record-diff', () => {
     ]);
     expect(production.status).toBe(2);
     expect(production.stderr).toContain('writes never go to production');
+    for (const url of ['https://API.6529.io./', 'https://6529.io..']) {
+      const spelled = run([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        url,
+        '--allow-writes'
+      ]);
+      expect(spelled.status).toBe(2);
+      expect(spelled.stderr).toContain('writes never go to production');
+    }
+    for (const url of [
+      'https://api.example.com',
+      'https://staging-api.example.com',
+      'http://203.0.113.7'
+    ]) {
+      const elsewhere = run([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        url,
+        '--allow-writes'
+      ]);
+      expect(elsewhere.status).toBe(2);
+      expect(elsewhere.stderr).toContain(
+        'writes go only to a local API or a staging host'
+      );
+    }
   });
+
+  it('re-asks cached reads only in GET-only sets', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ method: 'POST', path: '/api/drops', body: {} }]
+    });
+    const result = run([
+      'record',
+      '--requests',
+      set,
+      '--base-url',
+      'https://api.staging.6529.io',
+      '--allow-writes',
+      '--fresh'
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--fresh is for GET-only sets');
+  });
+
+  it.each([
+    [{ path: '/api/a', auth: 'b' }, [], 'uses identity "b"'],
+    [{ path: '/api/a', auth: true }, [], 'needs --auth-wallet']
+  ])(
+    'compare refuses %p before building anything',
+    (request, extra: string[], message) => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'one', ...request }]
+      });
+      const result = run([
+        'compare',
+        '--requests',
+        set,
+        '--base',
+        '/nowhere/base',
+        '--head',
+        '/nowhere/head',
+        ...extra
+      ]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(message);
+    }
+  );
 
   it('fills a write set from this run, never from --replay', () => {
     const set = writeTemp('set.json', {
@@ -702,9 +773,13 @@ describe('record-diff', () => {
             body
           });
           res.setHeader('content-type', 'application/json; charset=utf-8');
+          if (req.url === '/api/hang') {
+            return; // never answers, until the client goes away
+          }
           if (req.method === 'POST' && req.url === '/api/items') {
+            res.statusCode = 201;
             res.end(JSON.stringify({ id: 'item-7', count: 3 }));
-          } else if (req.url === '/api/broken') {
+          } else if (req.url?.startsWith('/api/broken')) {
             res.statusCode = 500;
             res.end(JSON.stringify({ error: 'broken' }));
           } else {
@@ -818,6 +893,114 @@ describe('record-diff', () => {
         ['missing capture', 'GET', undefined],
         ['read back', 'GET', false],
         ['delete', 'DELETE', true]
+      ]);
+    });
+
+    it('names the writes left behind when the cleanup fails', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          {
+            name: 'create',
+            method: 'POST',
+            path: '/api/items',
+            capture: { id: '/id' }
+          }
+        ],
+        cleanup: [
+          { name: 'delete', method: 'DELETE', path: '/api/broken/{id}' }
+        ]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--allow-writes',
+        '--out',
+        writeTemp('out.json', '')
+      ]);
+      expect(result.stderr).toContain(
+        'the cleanup did not finish; these writes succeeded and may need undoing:\n  POST /api/items (create): 201'
+      );
+    });
+
+    it('on Ctrl-C names what was written and keeps a partial recording', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          {
+            name: 'create',
+            method: 'POST',
+            path: '/api/items',
+            capture: { id: '/id' }
+          },
+          { name: 'slow', path: '/api/hang' }
+        ],
+        cleanup: [{ name: 'delete', method: 'DELETE', path: '/api/items/{id}' }]
+      });
+      const out = writeTemp('out.json', '');
+      const child = spawn(process.execPath, [
+        scriptPath,
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--allow-writes',
+        '--out',
+        out
+      ]);
+      let stderr = '';
+      child.stderr.on('data', (chunk) => (stderr += chunk));
+      const closed = new Promise<number | null>((resolve) =>
+        child.on('close', resolve)
+      );
+      while (!seen.some((r) => r.url === '/api/hang')) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      child.kill('SIGINT');
+      expect(await closed).toBe(130);
+      expect(stderr).toContain(
+        'interrupted before the cleanup finished; these writes succeeded and may need undoing:\n  POST /api/items (create): 201'
+      );
+      const partial = JSON.parse(readFileSync(out, 'utf8'));
+      expect(partial.interrupted).toBe('SIGINT');
+      expect(partial.responses.map((r: { name: string }) => r.name)).toEqual([
+        'create'
+      ]);
+      expect(seen.map((r) => `${r.method} ${r.url}`)).not.toContain(
+        'DELETE /api/items/item-7'
+      );
+    });
+
+    it('warns when --skip-auth leaves out a cleanup request', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'create', method: 'POST', path: '/api/items' }],
+        cleanup: [
+          {
+            name: 'delete',
+            method: 'DELETE',
+            path: '/api/items/1',
+            auth: true
+          }
+        ]
+      });
+      const result = await runAsync([
+        'record',
+        '--requests',
+        set,
+        '--base-url',
+        baseUrl,
+        '--allow-writes',
+        '--skip-auth',
+        '--out',
+        writeTemp('out.json', '')
+      ]);
+      expect(result.stderr).toContain(
+        '--skip-auth leaves out cleanup request(s) delete'
+      );
+      expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+        'POST /api/items'
       ]);
     });
 

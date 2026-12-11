@@ -93,8 +93,10 @@ node src/api-serverless/record-diff/record-diff.mjs diff before.json after.json 
 
 - `RECORD_DIFF_ACCESS_CODE` is sent as `x-6529-auth`, the staging gate, and
   only to a local API or over `https`. It is never written to a recording.
-  Requests marked `"auth": true` only run
-  against a local API; `--skip-auth` (on both recordings) leaves them out.
+  Requests marked `"auth"` need a token: `--auth-wallet` for a local API, or
+  a bearer token from the environment (see
+  [Writes on staging](#writes-on-staging)). `--skip-auth` (on both
+  recordings) leaves them out.
 - `--fresh` matters after a deploy. Request cache keys don't change with a
   deploy, so for up to a route's cache time (one minute by default, 15 for
   some) the cache can still hold what the old code returned. With `--fresh`,
@@ -127,8 +129,9 @@ node src/api-serverless/record-diff/record-diff.mjs record \
 Keep the access code and tokens in the environment of the command that
 needs them, never in files, logs or chat. Recordings never hold them.
 
-- **`--allow-writes`** is required for any set with a write, and writes never
-  go to production (`api.6529.io`), whatever the flags.
+- **`--allow-writes`** is required for any set with a write. Writes go only
+  to a local API or a staging host (one with a `staging` label, such as
+  `api.staging.6529.io`), never to production, whatever the flags.
 - **Tokens:** `"auth": true` sends `RECORD_DIFF_BEARER_TOKEN`, and
   `"auth": "<name>"` sends `RECORD_DIFF_BEARER_TOKEN_<NAME>`, for a second test
   identity. They go only to a local `--base-url` or over https. Every token
@@ -142,7 +145,14 @@ needs them, never in files, logs or chat. Recordings never hold them.
   request whose placeholder has nothing captured counts as not run.
 - Generated ids and timestamps differ between the two runs; list their body
   pointers in `ignore`.
-- A write is never asked twice: `--fresh` asks only GETs again.
+- `--fresh` is refused for a set with writes: it would ask the reads again
+  after the cleanup removed what they read. Keep reads that need it in a
+  GET-only set.
+- When the cleanup doesn't finish, or a write gets no answer, `record` names
+  the writes that may need undoing by hand. Ctrl-C does the same and writes
+  what was recorded so far to `--out`.
+- `--skip-auth` warns when it leaves out a cleanup request while the set
+  still has writes.
 
 ## Request sets
 

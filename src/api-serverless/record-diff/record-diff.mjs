@@ -80,14 +80,17 @@ const USAGE = `Usage: node record-diff.mjs <command> [options]
          [--fresh] [--fresh-wait <seconds>] [--fresh-timeout <seconds>]
          [--skip-auth] [--allow-writes]
       Records the request set against an API that is already running.
-      --replay asks the exact paths of an earlier recording (GET-only sets).
+      --replay and --fresh are for GET-only sets; --replay asks the exact
+      paths of an earlier recording.
       --auth-wallet signs a token for a local --base-url only. Otherwise
       "auth": true sends ${BEARER_TOKEN_ENV} and "auth": "<name>" sends
       ${BEARER_TOKEN_ENV}_<NAME>, only to a local --base-url or over https;
       --skip-auth leaves authenticated requests out.
       A set with writes (POST, PUT, PATCH, DELETE, in "requests" or
-      "cleanup") needs --allow-writes and never goes to production. Its
-      "cleanup" requests run after the others, whatever happened to them.
+      "cleanup") needs --allow-writes and goes only to a local API or a
+      staging host, never production. Its "cleanup" requests run after the
+      others, whatever happened to them; writes that may need undoing by
+      hand are named on stderr, also on Ctrl-C.
       ${ACCESS_CODE_ENV}, when set, is sent as x-6529-auth (the staging
       access code), only to a local --base-url or over https.
       --fresh asks again, every --fresh-wait seconds (65), any request the
@@ -463,7 +466,10 @@ async function fetchOne(
  * answer the same requests; otherwise `{var}` placeholders are filled from
  * values earlier responses captured.
  */
-async function recordSet(set, { baseUrl, tokens, accessCode, replay }) {
+async function recordSet(
+  set,
+  { baseUrl, tokens, accessCode, replay, progress }
+) {
   const replayPaths = new Map(
     (replay?.responses ?? []).map((r) => [r.name, r])
   );
@@ -473,6 +479,8 @@ async function recordSet(set, { baseUrl, tokens, accessCode, replay }) {
   for (const request of requests) tokenFor(request, tokens);
   const vars = {};
   const responses = [];
+  // Read on an interrupt, to name what the run already wrote.
+  if (progress) progress.responses = responses;
   for (const request of requests) {
     const method = request.method ?? 'GET';
     let resolvedPath = request.path;
@@ -558,6 +566,7 @@ async function askCachedAgain(set, recording, options) {
       } catch (error) {
         recording.responses[index] = {
           name: old.name,
+          method: old.method,
           path: old.path,
           error: error.message
         };
@@ -569,6 +578,7 @@ async function askCachedAgain(set, recording, options) {
   for (const old of cached) {
     recording.responses[recording.responses.indexOf(old)] = {
       name: old.name,
+      method: old.method,
       path: old.path,
       error: `still answered from the request cache after ${timeoutSeconds}s`
     };
@@ -986,17 +996,40 @@ function isLocalUrl(url) {
   }
 }
 
+/** The set without requests that need a token, warning about dropped cleanup. */
+function withoutAuth(set) {
+  const requests = set.requests.filter((r) => !r.auth);
+  const cleanup = set.cleanup.filter((r) => !r.auth);
+  const dropped = set.cleanup.filter((r) => r.auth).map((r) => r.name);
+  const keepsWrites = [...requests, ...cleanup].some(isWrite);
+  if (dropped.length && keepsWrites) {
+    console.error(
+      `warning: --skip-auth leaves out cleanup request(s) ${dropped.join(', ')}; undo by hand anything the remaining writes create`
+    );
+  }
+  return { ...set, requests, cleanup, hasWrites: keepsWrites };
+}
+
+/** The lowercased host without trailing dots: `api.6529.io.` is `api.6529.io`. */
 function hostOf(url) {
+  let host;
   try {
-    return new URL(url).hostname.toLowerCase();
+    host = new URL(url).hostname.toLowerCase();
   } catch {
     return '';
   }
+  while (host.endsWith('.')) host = host.slice(0, -1);
+  return host;
+}
+
+function isStagingHost(host) {
+  return host.split('.').includes('staging');
 }
 
 /**
- * A set with writes needs --allow-writes, never goes to production, and
- * resolves ids live: the ids an earlier run created are not this run's.
+ * A set with writes needs --allow-writes, goes only to a local API or a
+ * staging host (never production), and resolves ids live: the ids an
+ * earlier run created are not this run's.
  */
 function checkWrites(set, baseUrl, options) {
   if (!set.hasWrites) return;
@@ -1005,14 +1038,89 @@ function checkWrites(set, baseUrl, options) {
       'the request set has writes (POST, PUT, PATCH or DELETE); pass --allow-writes to send them'
     );
   }
-  if (PRODUCTION_HOSTS.has(hostOf(baseUrl))) {
+  const host = hostOf(baseUrl);
+  if (PRODUCTION_HOSTS.has(host)) {
     throw new UsageError(`writes never go to production (${baseUrl})`);
+  }
+  if (!isLocalUrl(baseUrl) && !isStagingHost(host)) {
+    throw new UsageError(
+      `writes go only to a local API or a staging host (a "staging" label in its name); ${baseUrl} is neither`
+    );
   }
   if (options.replay) {
     throw new UsageError(
       '--replay is for GET-only sets; a set with writes fills its placeholders from this run'
     );
   }
+  if (options.fresh) {
+    // It would ask reads again after the cleanup removed what they read.
+    throw new UsageError(
+      '--fresh is for GET-only sets; record the reads to re-ask in a set of their own'
+    );
+  }
+}
+
+const isSuccess = (response) =>
+  !response.error && response.status >= 200 && response.status < 300;
+
+/**
+ * Names the writes a run left behind when its cleanup didn't finish, or when
+ * a write got no answer and may still have been applied, so they can be
+ * undone by hand.
+ */
+function warnAboutLeftovers(set, responses, interrupted) {
+  const cleanupNames = new Set(set.cleanup.map((r) => r.name));
+  const writes = responses.filter(
+    (r) => WRITE_METHODS.has(r.method) && !cleanupNames.has(r.name)
+  );
+  const cleanups = responses.filter((r) => cleanupNames.has(r.name));
+  const cleanupDone =
+    !interrupted &&
+    cleanups.length === set.cleanup.length &&
+    cleanups.every(isSuccess);
+  const applied = writes.filter(isSuccess);
+  const unanswered = writes.filter((r) => r.error);
+  const describe = (r) =>
+    `  ${r.method} ${r.path} (${r.name}): ${r.error ?? r.status}`;
+  if (!cleanupDone && applied.length) {
+    console.error(
+      `warning: ${interrupted ? 'interrupted before the cleanup finished' : 'the cleanup did not finish'}; these writes succeeded and may need undoing:\n${applied.map(describe).join('\n')}`
+    );
+  }
+  if (unanswered.length) {
+    console.error(
+      `warning: these writes got no answer and may still have been applied:\n${unanswered.map(describe).join('\n')}`
+    );
+  }
+}
+
+/** Until stopped, Ctrl-C or SIGTERM names what was written and saves a partial recording. */
+function onInterrupt(set, progress, out) {
+  const handler = (signal) => {
+    warnAboutLeftovers(set, progress.responses, true);
+    if (out) {
+      fs.writeFileSync(
+        out,
+        JSON.stringify(
+          {
+            tool: 'record-diff',
+            version: 1,
+            interrupted: signal,
+            responses: progress.responses
+          },
+          null,
+          2
+        )
+      );
+    }
+    process.exit(130);
+  };
+  process.on('SIGINT', handler);
+  process.on('SIGTERM', handler);
+  return () => {
+    process.off('SIGINT', handler);
+    process.off('SIGTERM', handler);
+  };
 }
 
 function isHttpsUrl(url) {
@@ -1039,6 +1147,20 @@ function loadEnvFiles(files) {
   );
 }
 
+/** compare signs only --auth-wallet tokens, so it checks before building. */
+function checkCompareAuth(set, options) {
+  for (const request of set.requests) {
+    if (typeof request.auth === 'string') {
+      throw new UsageError(
+        `request "${request.name}" uses identity "${request.auth}"; compare signs only --auth-wallet tokens, so use "auth": true`
+      );
+    }
+    if (request.auth && !options['auth-wallet']) {
+      throw new UsageError(`request "${request.name}" needs --auth-wallet`);
+    }
+  }
+}
+
 async function compareCommand(options) {
   const set = loadRequestSet(single(options, 'requests'));
   if (set.hasWrites) {
@@ -1048,6 +1170,7 @@ async function compareCommand(options) {
       'compare replays GETs only; record a set with writes against a deployed test API'
     );
   }
+  checkCompareAuth(set, options);
   const baseDir = single(options, 'base');
   const headDir = single(options, 'head');
   const envFiles = options['env-file']
@@ -1118,13 +1241,7 @@ async function compareBuilds(set, baseDir, headDir, options) {
 
 async function recordCommand(options) {
   const fullSet = loadRequestSet(single(options, 'requests'));
-  const set = options['skip-auth']
-    ? {
-        ...fullSet,
-        requests: fullSet.requests.filter((r) => !r.auth),
-        cleanup: fullSet.cleanup.filter((r) => !r.auth)
-      }
-    : fullSet;
+  const set = options['skip-auth'] ? withoutAuth(fullSet) : fullSet;
   const baseUrl = single(options, 'base-url', LOCAL_API_URL);
   checkWrites(set, baseUrl, options);
   const wallet = options['auth-wallet'];
@@ -1161,7 +1278,18 @@ async function recordCommand(options) {
   const fresh = freshOptions(options);
   const replay = options.replay ? readJson(single(options, 'replay')) : null;
   const ask = { baseUrl, tokens, accessCode };
-  const recording = await recordSet(set, { ...ask, replay });
+  const progress = { responses: [] };
+  const out = options.out ? single(options, 'out') : null;
+  const stopWatching = set.hasWrites
+    ? onInterrupt(set, progress, out)
+    : () => {};
+  let recording;
+  try {
+    recording = await recordSet(set, { ...ask, replay, progress });
+  } finally {
+    stopWatching();
+  }
+  if (set.hasWrites) warnAboutLeftovers(set, recording.responses, false);
   if (fresh) {
     await askCachedAgain(set, recording, { ...ask, ...fresh });
   } else {
@@ -1173,7 +1301,7 @@ async function recordCommand(options) {
     }
   }
   const json = JSON.stringify(recording, null, 2);
-  if (options.out) fs.writeFileSync(single(options, 'out'), json);
+  if (out) fs.writeFileSync(out, json);
   else console.log(json);
   const notRun = recording.responses.filter((r) => r.error);
   for (const r of notRun) {
