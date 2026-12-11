@@ -3735,11 +3735,22 @@ file leaves `grantor_handle` and `grantor_primary_wallet` empty, where the
 API shows the archived profile's last handle and wallet.
 
 The schedule invokes the Lambda asynchronously, so a throw gets two more
-tries a few minutes apart, and each try reruns the table dumps. After the
-third failure there is no file that day. A run by hand would be a
-production action, so the next file comes from the next day's run. If the
-deploy lands after 01:00 UTC on 11 December, the first file is 12
-December's.
+tries a few minutes apart, and each try reruns the table dumps.
+
+A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
+`{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
+couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
+December it only logs that it skipped, with no database or S3 call. It
+sends a HEAD for the file's key first, and stops when the file is out. A
+404 or a 403 both count as missing, since S3 answers 403 for a missing key
+when the role can't list the bucket. The write is then conditional
+(`If-None-Match: *`), so a file that's out is never replaced: S3 refuses
+it with 412, and the retry stops. A 409, another write of the key under
+way, throws, since that write can still fail, so the Lambda tries again a
+few minutes later. When the stats in force still aren't today's, the
+retry logs that it skipped and doesn't throw, so the Lambda doesn't try it
+again. Any other failure throws. A day whose file neither the daily run
+nor the last retry wrote has no file.
 
 ### Private artwork documentation archive
 
