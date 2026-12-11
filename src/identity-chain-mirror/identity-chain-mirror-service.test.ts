@@ -4077,6 +4077,13 @@ describe('IdentityChainMirror', () => {
           grantee: grantee.identity(PID(7))
         }
       });
+      // Alice is mapped already, so Bob's is the page's last mapping read,
+      // and the run reaches the proxy step. Otherwise the mapping step
+      // itself would stop at the deadline, before Alice's read.
+      w.db.mapping.set(w.alice.principalId, {
+        profile: ALICE_PROFILE,
+        origin: 'LEGACY'
+      });
       // Bob's mapping read ends at the deadline.
       const mapping = slowMapping(w, clock, 60_000);
       page(w, rated(w, ptdhRate, GRANT1));
