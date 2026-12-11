@@ -1,6 +1,6 @@
 # Record and diff
 
-Checks that moving GET routes (for example from a hand-written `*.routes.ts`
+Checks that moving routes (for example from a hand-written `*.routes.ts`
 to the `x-6529-router` generator) changes nothing a client can see. It replays
 a request set against two local API builds, `base` (usually `main`) and
 `head` (your branch), and diffs each response's status, headers and body.
@@ -17,7 +17,9 @@ a request set against two local API builds, `base` (usually `main`) and
   Redis is never touched. The container is removed when the run ends.
   `--redis off` runs both builds without Redis instead. Rate limiting is off
   either way, so a burst limit can't make a run depend on timing.
-- **Only GET**: request sets can't contain anything else.
+- **`compare` replays GETs only**: both builds share one local database, so a
+  set with writes is refused. Writes are recorded with `record` against a
+  deployed test API (see [Writes on staging](#writes-on-staging)).
 - Headers that change on every response or follow from the body are not
   compared: `Date`, `ETag`, `Content-Length`, `X-Request-Id`, connection
   headers, and on a deployed API `X-Amz-Apigw-Id`, `X-Amzn-RequestId`,
@@ -66,7 +68,7 @@ fails the run even when both builds fail it the same way.
 `record` (against an API that is already running) and
 `diff <base.json> <head.json>` do the two halves separately;
 `record --replay <base.json>` asks the exact paths of an earlier recording.
-`record` only sends authenticated requests to a local `--base-url`.
+`record` signs `--auth-wallet` tokens for a local `--base-url` only.
 
 ## Before and after a deploy (staging)
 
@@ -104,6 +106,43 @@ node src/api-serverless/record-diff/record-diff.mjs diff before.json after.json 
 - Real data moves between the two recordings. A difference in a value that
   changes on its own (a count, a timestamp) is not a regression; add it to
   the set's `ignore` only when it really changes between runs.
+
+## Writes on staging
+
+`record` also sends POST, PUT, PATCH and DELETE requests, for checking a
+moved write route before and after its staging deploy. The same set runs
+before the deploy and after it, and `diff` compares the two recordings by
+request name.
+
+```bash
+export RECORD_DIFF_ACCESS_CODE=...        # the staging access code
+export RECORD_DIFF_BEARER_TOKEN=...       # identity A, for "auth": true
+export RECORD_DIFF_BEARER_TOKEN_B=...     # identity B, for "auth": "b"
+node src/api-serverless/record-diff/record-diff.mjs record \
+  --base-url https://api.staging.6529.io \
+  --requests src/api-serverless/record-diff/requests/<domain>-writes.json \
+  --allow-writes --out /tmp/before.json
+```
+
+Keep the access code and tokens in the environment of the command that
+needs them, never in files, logs or chat. Recordings never hold them.
+
+- **`--allow-writes`** is required for any set with a write, and writes never
+  go to production (`api.6529.io`), whatever the flags.
+- **Tokens:** `"auth": true` sends `RECORD_DIFF_BEARER_TOKEN`, and
+  `"auth": "<name>"` sends `RECORD_DIFF_BEARER_TOKEN_<NAME>`, for a second test
+  identity. They go only to a local `--base-url` or over https. Every token
+  the set needs is checked before the first request.
+- **Ids come from this run:** `capture` fills later `{placeholders}` in paths,
+  and in a `body` a string that is exactly `"{name}"` becomes the captured
+  value, keeping its JSON type. `--replay` is refused for a set with writes,
+  because an earlier run's ids are not this run's.
+- **`cleanup`** is a second list of requests that runs after `requests`,
+  whatever happened to them. Use it to undo what the set created. A cleanup
+  request whose placeholder has nothing captured counts as not run.
+- Generated ids and timestamps differ between the two runs; list their body
+  pointers in `ignore`.
+- A write is never asked twice: `--fresh` asks only GETs again.
 
 ## Request sets
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* global AbortSignal, Buffer, console, fetch, URL */
-// Record-and-diff for GET API routes: replays a request set against two local
+// Record-and-diff for API routes: replays a request set against two local
 // API builds, or one API before and after a deploy, and diffs status, headers
-// and body. See README.md next to this file, or run `node record-diff.mjs help`.
+// and body. Writes are recorded only against a deployed test API. See README.md next to this file, or run `node record-diff.mjs help`.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -53,6 +53,14 @@ const DOCKER_PATHS = [
 ];
 // The staging and team gate: the API reads it from x-6529-auth.
 const ACCESS_CODE_ENV = 'RECORD_DIFF_ACCESS_CODE';
+// Bearer tokens for a deployed API: RECORD_DIFF_BEARER_TOKEN for
+// "auth": true, RECORD_DIFF_BEARER_TOKEN_<NAME> for "auth": "<name>".
+const BEARER_TOKEN_ENV = 'RECORD_DIFF_BEARER_TOKEN';
+const READ_METHODS = new Set(['GET']);
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+// Writes never go here, whatever the flags say.
+const PRODUCTION_HOSTS = new Set(['api.6529.io', '6529.io', 'www.6529.io']);
+const IDENTITY_NAME = /^[a-z0-9_]+$/i;
 
 const USAGE = `Usage: node record-diff.mjs <command> [options]
 
@@ -70,10 +78,16 @@ const USAGE = `Usage: node record-diff.mjs <command> [options]
   record --requests <set.json> [--base-url <url>] [--out <file>]
          [--env-file <path>]... [--auth-wallet <0x...>] [--replay <base.json>]
          [--fresh] [--fresh-wait <seconds>] [--fresh-timeout <seconds>]
-         [--skip-auth]
+         [--skip-auth] [--allow-writes]
       Records the request set against an API that is already running.
-      --replay asks the exact paths of an earlier recording. Authenticated
-      requests only go to a local --base-url; --skip-auth leaves them out.
+      --replay asks the exact paths of an earlier recording (GET-only sets).
+      --auth-wallet signs a token for a local --base-url only. Otherwise
+      "auth": true sends ${BEARER_TOKEN_ENV} and "auth": "<name>" sends
+      ${BEARER_TOKEN_ENV}_<NAME>, only to a local --base-url or over https;
+      --skip-auth leaves authenticated requests out.
+      A set with writes (POST, PUT, PATCH, DELETE, in "requests" or
+      "cleanup") needs --allow-writes and never goes to production. Its
+      "cleanup" requests run after the others, whatever happened to them.
       ${ACCESS_CODE_ENV}, when set, is sent as x-6529-auth (the staging
       access code), only to a local --base-url or over https.
       --fresh asks again, every --fresh-wait seconds (65), any request the
@@ -95,7 +109,7 @@ did not run (failed capture or request), or a usage or run error.
 class UsageError extends Error {}
 
 // Options that take no value.
-const FLAGS = new Set(['fresh', 'skip-auth']);
+const FLAGS = new Set(['fresh', 'skip-auth', 'allow-writes']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -203,11 +217,8 @@ function validateRequest(file, request, index, names) {
   for (const [key, spec] of Object.entries(request.capture ?? {})) {
     validateCapture(file, index, key, spec);
   }
-  if ((request.method ?? 'GET').toUpperCase() !== 'GET') {
-    throw new UsageError(
-      `${file}: request ${index} is not a GET; only GETs are replayed`
-    );
-  }
+  const method = validateMethod(file, request, index);
+  validateAuth(file, request, index);
   const headers = Object.keys(request.headers ?? {}).map((h) =>
     h.toLowerCase()
   );
@@ -220,7 +231,34 @@ function validateRequest(file, request, index, names) {
   if (names.has(name))
     throw new UsageError(`${file}: duplicate request name "${name}"`);
   names.add(name);
-  return { ...request, name };
+  return { ...request, name, method };
+}
+
+function validateMethod(file, request, index) {
+  const method = String(request.method ?? 'GET').toUpperCase();
+  if (!READ_METHODS.has(method) && !WRITE_METHODS.has(method)) {
+    throw new UsageError(
+      `${file}: request ${index} has method ${method}; use GET, POST, PUT, PATCH or DELETE`
+    );
+  }
+  if (request.body !== undefined && READ_METHODS.has(method)) {
+    throw new UsageError(`${file}: request ${index} is a GET with a body`);
+  }
+  return method;
+}
+
+function validateAuth(file, request, index) {
+  const { auth } = request;
+  if (auth === undefined || typeof auth === 'boolean') return;
+  if (typeof auth !== 'string' || !IDENTITY_NAME.test(auth)) {
+    throw new UsageError(
+      `${file}: request ${index} "auth" must be true, false or an identity name of letters, digits and _`
+    );
+  }
+}
+
+function isWrite(request) {
+  return WRITE_METHODS.has(request.method);
 }
 
 function loadRequestSet(file) {
@@ -228,14 +266,51 @@ function loadRequestSet(file) {
   if (!Array.isArray(set.requests) || set.requests.length === 0) {
     throw new UsageError(`${file}: "requests" must be a non-empty array`);
   }
+  if (set.cleanup !== undefined && !Array.isArray(set.cleanup)) {
+    throw new UsageError(`${file}: "cleanup" must be an array`);
+  }
   const names = new Set();
+  const requests = set.requests.map((request, index) =>
+    validateRequest(file, request, index, names)
+  );
+  const cleanup = (set.cleanup ?? []).map((request, index) =>
+    validateRequest(file, request, `cleanup ${index}`, names)
+  );
   return {
     ignore: list(set.ignore),
     ignoreHeaders: list(set.ignoreHeaders).map((h) => h.toLowerCase()),
-    requests: set.requests.map((request, index) =>
-      validateRequest(file, request, index, names)
-    )
+    requests,
+    cleanup,
+    hasWrites: [...requests, ...cleanup].some(isWrite)
   };
+}
+
+/** The requests in the order they run: the set's, then its cleanup. */
+function allRequests(set) {
+  return [...set.requests, ...(set.cleanup ?? [])];
+}
+
+/**
+ * Fills a body: a string that is exactly "{var}" becomes the captured value,
+ * with its JSON type kept. Other strings are sent as they are.
+ */
+function fillBody(value, vars) {
+  if (typeof value === 'string') {
+    const placeholder = /^\{([A-Za-z0-9_]+)\}$/.exec(value);
+    if (!placeholder) return value;
+    const captured = vars[placeholder[1]];
+    if (captured === undefined || captured === null) {
+      throw new Error(`no captured value for ${value}`);
+    }
+    return captured;
+  }
+  if (Array.isArray(value)) return value.map((item) => fillBody(item, vars));
+  if (isObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, fillBody(item, vars)])
+    );
+  }
+  return value;
 }
 
 function fillPath(request, vars) {
@@ -304,6 +379,38 @@ function localAccessToken(wallet, secret) {
   return `${unsigned}.${signature}`;
 }
 
+/**
+ * The token a request is sent with: null for an unauthenticated one. A local
+ * --auth-wallet token serves "auth": true; tokens.named holds the bearer
+ * tokens from the environment.
+ */
+function tokenFor(request, tokens) {
+  if (!request.auth) return null;
+  const key = request.auth === true ? '' : request.auth.toUpperCase();
+  const token = key ? tokens.named[key] : (tokens.wallet ?? tokens.named['']);
+  if (!token) {
+    throw new UsageError(
+      key
+        ? `request "${request.name}" needs ${BEARER_TOKEN_ENV}_${key}`
+        : `request "${request.name}" needs --auth-wallet or ${BEARER_TOKEN_ENV}`
+    );
+  }
+  return token;
+}
+
+/** Bearer tokens from the environment, by identity name ('' for true). */
+function bearerTokensFromEnv(env) {
+  const named = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!value) continue;
+    if (key === BEARER_TOKEN_ENV) named[''] = value;
+    else if (key.startsWith(`${BEARER_TOKEN_ENV}_`)) {
+      named[key.slice(BEARER_TOKEN_ENV.length + 1).toUpperCase()] = value;
+    }
+  }
+  return named;
+}
+
 // ---------- recording ----------
 
 function parseBody(text, contentType) {
@@ -322,18 +429,21 @@ async function fetchOne(
   baseUrl,
   requestPath,
   extraHeaders,
-  { token, accessCode }
+  { token, accessCode, method = 'GET', body }
 ) {
   const headers = { accept: 'application/json', ...extraHeaders };
   if (token) headers.authorization = `Bearer ${token}`;
   if (accessCode) headers['x-6529-auth'] = accessCode;
+  if (body !== undefined) headers['content-type'] = 'application/json';
   const url = new URL(requestPath, baseUrl);
   if (url.origin !== new URL(baseUrl).origin) {
     throw new Error(`${requestPath} leaves ${baseUrl}`);
   }
   const started = Date.now();
   const response = await fetch(url, {
+    method,
     headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'manual',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
@@ -353,16 +463,18 @@ async function fetchOne(
  * answer the same requests; otherwise `{var}` placeholders are filled from
  * values earlier responses captured.
  */
-async function recordSet(set, { baseUrl, token, accessCode, replay }) {
+async function recordSet(set, { baseUrl, tokens, accessCode, replay }) {
   const replayPaths = new Map(
     (replay?.responses ?? []).map((r) => [r.name, r])
   );
+  const requests = allRequests(set);
+  // Every token is checked before the first request, so a missing one
+  // can't stop a run halfway, before its cleanup.
+  for (const request of requests) tokenFor(request, tokens);
   const vars = {};
   const responses = [];
-  for (const request of set.requests) {
-    if (request.auth && !token) {
-      throw new UsageError(`request "${request.name}" needs --auth-wallet`);
-    }
+  for (const request of requests) {
+    const method = request.method ?? 'GET';
     let resolvedPath = request.path;
     let result;
     try {
@@ -370,12 +482,16 @@ async function recordSet(set, { baseUrl, token, accessCode, replay }) {
         ? replayPathFor(replayPaths, request)
         : fillPath(request, vars);
       result = await fetchOne(baseUrl, resolvedPath, request.headers ?? {}, {
-        token: request.auth ? token : null,
-        accessCode
+        token: tokenFor(request, tokens),
+        accessCode,
+        method,
+        body:
+          request.body === undefined ? undefined : fillBody(request.body, vars)
       });
     } catch (error) {
       responses.push({
         name: request.name,
+        method,
         path: resolvedPath,
         error: error.message
       });
@@ -383,8 +499,9 @@ async function recordSet(set, { baseUrl, token, accessCode, replay }) {
     }
     responses.push({
       name: request.name,
+      method,
       path: resolvedPath,
-      auth: !!request.auth,
+      auth: request.auth ?? false,
       ...result
     });
     for (const [key, spec] of Object.entries(request.capture ?? {})) {
@@ -411,9 +528,12 @@ function isCached(response) {
  */
 async function askCachedAgain(set, recording, options) {
   const { waitSeconds, timeoutSeconds } = options;
-  const requests = new Map(set.requests.map((r) => [r.name, r]));
+  const requests = new Map(allRequests(set).map((r) => [r.name, r]));
   const deadline = Date.now() + timeoutSeconds * 1000;
-  let cached = recording.responses.filter(isCached);
+  // Only a GET is asked again: a write is never sent twice.
+  const isCachedRead = (response) =>
+    isCached(response) && !isWrite(requests.get(response.name));
+  let cached = recording.responses.filter(isCachedRead);
   // The first pass always runs (the wait is never longer than the timeout);
   // later ones only while another wait still fits before the deadline.
   while (cached.length) {
@@ -427,10 +547,11 @@ async function askCachedAgain(set, recording, options) {
       try {
         recording.responses[index] = {
           name: old.name,
+          method: old.method,
           path: old.path,
           auth: old.auth,
           ...(await fetchOne(options.baseUrl, old.path, request.headers ?? {}, {
-            token: request.auth ? options.token : null,
+            token: tokenFor(request, options.tokens),
             accessCode: options.accessCode
           }))
         };
@@ -442,7 +563,7 @@ async function askCachedAgain(set, recording, options) {
         };
       }
     }
-    cached = recording.responses.filter(isCached);
+    cached = recording.responses.filter(isCachedRead);
     if (Date.now() + waitSeconds * 1000 > deadline) break;
   }
   for (const old of cached) {
@@ -843,7 +964,11 @@ async function recordBuild(
     });
     await waitUntilReady(child, logFile, timeout);
     console.log(`${label}: recording ${set.requests.length} request(s)`);
-    return await recordSet(set, { baseUrl: LOCAL_API_URL, token, replay });
+    return await recordSet(set, {
+      baseUrl: LOCAL_API_URL,
+      tokens: { wallet: token, named: {} },
+      replay
+    });
   } finally {
     if (child) await stopApi(child);
     process.off('exit', killApi);
@@ -858,6 +983,35 @@ function isLocalUrl(url) {
     return LOCAL_HOSTS.has(new URL(url).hostname.replace(/^\[(.*)\]$/, '$1'));
   } catch {
     return false;
+  }
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A set with writes needs --allow-writes, never goes to production, and
+ * resolves ids live: the ids an earlier run created are not this run's.
+ */
+function checkWrites(set, baseUrl, options) {
+  if (!set.hasWrites) return;
+  if (!options['allow-writes']) {
+    throw new UsageError(
+      'the request set has writes (POST, PUT, PATCH or DELETE); pass --allow-writes to send them'
+    );
+  }
+  if (PRODUCTION_HOSTS.has(hostOf(baseUrl))) {
+    throw new UsageError(`writes never go to production (${baseUrl})`);
+  }
+  if (options.replay) {
+    throw new UsageError(
+      '--replay is for GET-only sets; a set with writes fills its placeholders from this run'
+    );
   }
 }
 
@@ -887,6 +1041,13 @@ function loadEnvFiles(files) {
 
 async function compareCommand(options) {
   const set = loadRequestSet(single(options, 'requests'));
+  if (set.hasWrites) {
+    // Both builds share one local database: base's writes would change
+    // what head reads, and they would stay in the database.
+    throw new UsageError(
+      'compare replays GETs only; record a set with writes against a deployed test API'
+    );
+  }
   const baseDir = single(options, 'base');
   const headDir = single(options, 'head');
   const envFiles = options['env-file']
@@ -958,21 +1119,39 @@ async function compareBuilds(set, baseDir, headDir, options) {
 async function recordCommand(options) {
   const fullSet = loadRequestSet(single(options, 'requests'));
   const set = options['skip-auth']
-    ? { ...fullSet, requests: fullSet.requests.filter((r) => !r.auth) }
+    ? {
+        ...fullSet,
+        requests: fullSet.requests.filter((r) => !r.auth),
+        cleanup: fullSet.cleanup.filter((r) => !r.auth)
+      }
     : fullSet;
   const baseUrl = single(options, 'base-url', LOCAL_API_URL);
+  checkWrites(set, baseUrl, options);
   const wallet = options['auth-wallet'];
   if (wallet && !isLocalUrl(baseUrl)) {
     throw new UsageError(
-      `authenticated requests only go to a local API; ${baseUrl} is not one`
+      `--auth-wallet only signs for a local API; ${baseUrl} is not one`
     );
   }
-  const token = wallet
-    ? localAccessToken(
-        single(options, 'auth-wallet'),
-        loadEnvFiles(list(options['env-file'])).JWT_SECRET
-      )
-    : null;
+  const named = bearerTokensFromEnv(process.env);
+  if (
+    Object.keys(named).length &&
+    !isLocalUrl(baseUrl) &&
+    !isHttpsUrl(baseUrl)
+  ) {
+    throw new UsageError(
+      `${BEARER_TOKEN_ENV} only goes to a local API or over https; ${baseUrl} is neither`
+    );
+  }
+  const tokens = {
+    wallet: wallet
+      ? localAccessToken(
+          single(options, 'auth-wallet'),
+          loadEnvFiles(list(options['env-file'])).JWT_SECRET
+        )
+      : null,
+    named
+  };
   const accessCode = process.env[ACCESS_CODE_ENV] || null;
   if (accessCode && !isLocalUrl(baseUrl) && !isHttpsUrl(baseUrl)) {
     throw new UsageError(
@@ -981,7 +1160,7 @@ async function recordCommand(options) {
   }
   const fresh = freshOptions(options);
   const replay = options.replay ? readJson(single(options, 'replay')) : null;
-  const ask = { baseUrl, token, accessCode };
+  const ask = { baseUrl, tokens, accessCode };
   const recording = await recordSet(set, { ...ask, replay });
   if (fresh) {
     await askCachedAgain(set, recording, { ...ask, ...fresh });

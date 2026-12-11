@@ -153,9 +153,9 @@ describe('record-diff', () => {
     expect(result.stdout).toContain('missing from the base recording');
   });
 
-  it('refuses request sets with anything but GET', () => {
+  it('refuses a method other than GET, POST, PUT, PATCH and DELETE', () => {
     const set = writeTemp('set.json', {
-      requests: [{ method: 'POST', path: '/api/drops' }]
+      requests: [{ method: 'TRACE', path: '/api/drops' }]
     });
     const result = run([
       'diff',
@@ -165,7 +165,86 @@ describe('record-diff', () => {
       set
     ]);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('only GETs are replayed');
+    expect(result.stderr).toContain('has method TRACE');
+  });
+
+  it('refuses a GET with a body', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ path: '/api/drops', body: { a: 1 } }]
+    });
+    const result = run(['record', '--requests', set]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('is a GET with a body');
+  });
+
+  it('compares GET-only sets: writes would land in the shared local database', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ method: 'POST', path: '/api/drops', body: {} }]
+    });
+    const result = run([
+      'compare',
+      '--requests',
+      set,
+      '--base',
+      '/nowhere/base',
+      '--head',
+      '/nowhere/head'
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('compare replays GETs only');
+  });
+
+  it('sends writes only with --allow-writes, and never to production', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ method: 'DELETE', path: '/api/drops/1' }]
+    });
+    const withoutFlag = run([
+      'record',
+      '--requests',
+      set,
+      '--base-url',
+      'https://api.staging.6529.io'
+    ]);
+    expect(withoutFlag.status).toBe(2);
+    expect(withoutFlag.stderr).toContain('pass --allow-writes');
+    const production = run([
+      'record',
+      '--requests',
+      set,
+      '--base-url',
+      'https://api.6529.io',
+      '--allow-writes'
+    ]);
+    expect(production.status).toBe(2);
+    expect(production.stderr).toContain('writes never go to production');
+  });
+
+  it('fills a write set from this run, never from --replay', () => {
+    const set = writeTemp('set.json', {
+      requests: [{ method: 'POST', path: '/api/drops', body: {} }]
+    });
+    const result = run([
+      'record',
+      '--requests',
+      set,
+      '--allow-writes',
+      '--replay',
+      recording([response()])
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--replay is for GET-only sets');
+  });
+
+  it('sends a bearer token from the environment only locally or over https', async () => {
+    const set = writeTemp('set.json', {
+      requests: [{ path: '/api/a', auth: true }]
+    });
+    const result = await runAsync(
+      ['record', '--requests', set, '--base-url', 'http://api.example.com'],
+      { RECORD_DIFF_BEARER_TOKEN: 'test-token' }
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('only goes to a local API or over https');
   });
 
   it('refuses to start an API against a database that is not local', () => {
@@ -272,7 +351,7 @@ describe('record-diff', () => {
       '0x0000000000000000000000000000000000000001'
     ]);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('only go to a local API');
+    expect(result.stderr).toContain('only signs for a local API');
   });
 
   describe('record against a local server', () => {
@@ -599,6 +678,169 @@ describe('record-diff', () => {
     );
     expect(result.status).toBe(2);
     expect(result.stderr).toContain(message);
+  });
+
+  describe('record writes against a local server', () => {
+    let server: Server;
+    let baseUrl: string;
+    const seen: {
+      method?: string;
+      url?: string;
+      authorization?: string;
+      body: string;
+    }[] = [];
+
+    beforeAll(async () => {
+      server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          seen.push({
+            method: req.method,
+            url: req.url,
+            authorization: req.headers.authorization,
+            body
+          });
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          if (req.method === 'POST' && req.url === '/api/items') {
+            res.end(JSON.stringify({ id: 'item-7', count: 3 }));
+          } else if (req.url === '/api/broken') {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: 'broken' }));
+          } else {
+            res.end(JSON.stringify({ method: req.method, url: req.url }));
+          }
+        });
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve)
+      );
+      baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    beforeEach(() => {
+      seen.length = 0;
+    });
+
+    it('sends methods and bodies, fills captured values and runs the cleanup last', async () => {
+      const set = writeTemp('set.json', {
+        requests: [
+          {
+            name: 'create',
+            method: 'POST',
+            path: '/api/items',
+            auth: true,
+            body: {
+              title: 'test',
+              parent: null,
+              tags: ['art', 'not {a} placeholder']
+            },
+            capture: { id: '/id', count: '/count' }
+          },
+          {
+            name: 'link',
+            method: 'PUT',
+            path: '/api/items/{id}/links',
+            auth: 'b',
+            body: { item: '{id}', count: '{count}', note: 'x {id}' }
+          },
+          { name: 'missing capture', path: '/api/items/{nothing}' },
+          { name: 'read back', path: '/api/items/{id}' }
+        ],
+        cleanup: [
+          {
+            name: 'delete',
+            method: 'DELETE',
+            path: '/api/items/{id}',
+            auth: true
+          }
+        ]
+      });
+      const out = writeTemp('out.json', '');
+      const result = await runAsync(
+        [
+          'record',
+          '--requests',
+          set,
+          '--base-url',
+          baseUrl,
+          '--allow-writes',
+          '--out',
+          out
+        ],
+        {
+          RECORD_DIFF_BEARER_TOKEN: 'token-a',
+          RECORD_DIFF_BEARER_TOKEN_B: 'token-b'
+        }
+      );
+      // The capture that found nothing fails the run, and the cleanup still ran.
+      expect(result.status).toBe(2);
+      expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+        'POST /api/items',
+        'PUT /api/items/item-7/links',
+        'GET /api/items/item-7',
+        'DELETE /api/items/item-7'
+      ]);
+      expect(seen.map((r) => r.authorization)).toEqual([
+        'Bearer token-a',
+        'Bearer token-b',
+        undefined,
+        'Bearer token-a'
+      ]);
+      expect(JSON.parse(seen[0].body)).toEqual({
+        title: 'test',
+        parent: null,
+        tags: ['art', 'not {a} placeholder']
+      });
+      expect(JSON.parse(seen[1].body)).toEqual({
+        item: 'item-7',
+        count: 3,
+        note: 'x {id}'
+      });
+      expect(seen[2].body).toBe('');
+      const recorded = readFileSync(out, 'utf8');
+      expect(recorded).not.toContain('token-a');
+      expect(recorded).not.toContain('token-b');
+      const responses = JSON.parse(recorded).responses;
+      expect(
+        responses.map((r: { name: string; method: string; auth: unknown }) => [
+          r.name,
+          r.method,
+          r.auth
+        ])
+      ).toEqual([
+        ['create', 'POST', true],
+        ['link', 'PUT', 'b'],
+        ['missing capture', 'GET', undefined],
+        ['read back', 'GET', false],
+        ['delete', 'DELETE', true]
+      ]);
+    });
+
+    it('checks every token before the first request', async () => {
+      const set = writeTemp('set.json', {
+        requests: [{ name: 'create', method: 'POST', path: '/api/items' }],
+        cleanup: [
+          {
+            name: 'delete',
+            method: 'DELETE',
+            path: '/api/items/1',
+            auth: 'c'
+          }
+        ]
+      });
+      const result = await runAsync(
+        ['record', '--requests', set, '--base-url', baseUrl, '--allow-writes'],
+        { RECORD_DIFF_BEARER_TOKEN_B: 'token-b' }
+      );
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('needs RECORD_DIFF_BEARER_TOKEN_C');
+      expect(seen).toEqual([]);
+    });
   });
 
   it('prints usage', () => {
