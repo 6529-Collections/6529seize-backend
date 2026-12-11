@@ -1,6 +1,7 @@
 import { Logger } from '@/logging';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { anonymousNotificationProfiles } from '@/api/notifications/notifications-competition-anonymity';
+import { ratingProxyVisibility } from '@/api/notifications/rating-proxy-visibility';
 import { ApiVotingCreditReleaseReason } from '@/api/generated/models/ApiVotingCreditReleaseReason';
 import { requestDeviceBadgeRefresh } from '@/api/push-notifications/push-notifications.service';
 import { assertUnreachable } from '../../../assertions';
@@ -254,6 +255,7 @@ export class NotificationsApiService {
       });
     const apiNotifications = await this.mapToApiNotifications(
       notifications.notifications,
+      authenticationContext.getActingAsId()!,
       authenticationContext
     );
     return {
@@ -288,6 +290,7 @@ export class NotificationsApiService {
       });
     const apiNotifications = await this.mapToApiNotificationsV2(
       notifications.notifications,
+      authenticationContext.getActingAsId()!,
       eligible_group_ids,
       requestContext
     );
@@ -319,6 +322,7 @@ export class NotificationsApiService {
 
   private async mapToApiNotificationsV2(
     notifications: UserNotification[],
+    recipientId: string,
     eligibleGroupIds: string[],
     ctx: RequestContext
   ): Promise<ApiNotificationV2[]> {
@@ -330,16 +334,18 @@ export class NotificationsApiService {
     );
     const reactorProfileIds =
       this.getAllReactorProfileIds(reactionRowsByDropId);
-    const [drops, profiles, waves, hiddenDropIds] = await Promise.all([
-      this.dropsService.findDropsV2ByIds(dropIds, ctx),
-      this.identityFetcher.getApiIdentityOverviewsByIds(
-        collections.distinct([...profileIds, ...reactorProfileIds]),
-        ctx
-      ),
-      this.findRelatedWaveOverviews(waveIds, eligibleGroupIds, ctx),
-      competitionAnonymityService.hiddenDropIds(dropIds, ctx)
-    ]);
-    return notifications
+    const [drops, profiles, waves, hiddenDropIds, hiddenProxyIds] =
+      await Promise.all([
+        this.dropsService.findDropsV2ByIds(dropIds, ctx),
+        this.identityFetcher.getApiIdentityOverviewsByIds(
+          collections.distinct([...profileIds, ...reactorProfileIds]),
+          ctx
+        ),
+        this.findRelatedWaveOverviews(waveIds, eligibleGroupIds, ctx),
+        competitionAnonymityService.hiddenDropIds(dropIds, ctx),
+        this.findHiddenRatingProxyIds(recipientId, notifications)
+      ]);
+    return this.withoutHiddenProxies(notifications, hiddenProxyIds)
       .filter((notification) => this.hasAllRelatedDropsV2(notification, drops))
       .filter((notification) => this.hasKnownCreditReturnReason(notification))
       .map((notification) =>
@@ -413,19 +419,21 @@ export class NotificationsApiService {
 
   private async mapToApiNotifications(
     notifications: UserNotification[],
+    recipientId: string,
     authenticationContext: AuthenticationContext
   ): Promise<ApiNotification[]> {
     const { profileIds, dropIds } = this.getAllRelatedIds(notifications);
-    const [drops, profiles, hiddenDropIds] = await Promise.all([
+    const [drops, profiles, hiddenDropIds, hiddenProxyIds] = await Promise.all([
       this.dropsService.findDropsByIds(dropIds, authenticationContext),
       this.identityFetcher.getOverviewsByIds(profileIds, {
         authenticationContext
       }),
       competitionAnonymityService.hiddenDropIds(dropIds, {
         authenticationContext
-      })
+      }),
+      this.findHiddenRatingProxyIds(recipientId, notifications)
     ]);
-    return notifications
+    return this.withoutHiddenProxies(notifications, hiddenProxyIds)
       .filter((notification) =>
         this.hasAllRelatedDropsV1({ notification, drops })
       )
@@ -992,6 +1000,70 @@ export class NotificationsApiService {
       category: data.category,
       ...this.getRatingProxyContext(data, profiles)
     };
+  }
+
+  /**
+   * The page's proxies the recipient muted or blocked. When that can't be
+   * read, every proxy on the page: a proxy is named only when we know the
+   * recipient hasn't muted or blocked it.
+   */
+  private async findHiddenRatingProxyIds(
+    recipientId: string,
+    notifications: UserNotification[]
+  ): Promise<Set<string>> {
+    const proxyIds = this.getRatingProxyIds(notifications);
+    return ratingProxyVisibility
+      .hiddenProxyIds(recipientId, proxyIds)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `[PROXY MUTES NOT READ] [RECIPIENT ${recipientId}] Leaving out ${proxyIds.length} proxies: ${error}`
+        );
+        return new Set(proxyIds);
+      });
+  }
+
+  /** The proxies the page's REP and NIC notifications name. */
+  private getRatingProxyIds(notifications: UserNotification[]): string[] {
+    return collections.distinct(
+      notifications.flatMap((notification) =>
+        this.isRatingNotification(notification) && notification.data.proxy_id
+          ? [notification.data.proxy_id]
+          : []
+      )
+    );
+  }
+
+  /**
+   * The notifications, where a rating set by a proxy the recipient muted or
+   * blocked names no proxy. The rating still shows, by its rater.
+   */
+  private withoutHiddenProxies(
+    notifications: UserNotification[],
+    hiddenProxyIds: Set<string>
+  ): UserNotification[] {
+    if (!hiddenProxyIds.size) return notifications;
+    return notifications.map((notification) =>
+      this.isRatingNotification(notification) &&
+      notification.data.proxy_id &&
+      hiddenProxyIds.has(notification.data.proxy_id)
+        ? this.withoutProxy(notification)
+        : notification
+    );
+  }
+
+  private withoutProxy<
+    T extends IdentityRepNotification | IdentityNicNotification
+  >(notification: T): T {
+    return { ...notification, data: { ...notification.data, proxy_id: null } };
+  }
+
+  private isRatingNotification(
+    notification: UserNotification
+  ): notification is IdentityRepNotification | IdentityNicNotification {
+    return (
+      notification.cause === IdentityNotificationCause.IDENTITY_REP ||
+      notification.cause === IdentityNotificationCause.IDENTITY_NIC
+    );
   }
 
   /**
