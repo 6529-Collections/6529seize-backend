@@ -43218,10 +43218,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain, and always null for a hidden group (is_hidden), whose id is
-            withheld too.
+          description: The object's id on the 6529 chain; null while it is not on the chain, and always null for a hidden group (is_hidden), whose id is withheld too.
         name:
           type: string
         author:
@@ -43344,9 +43341,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -43399,9 +43394,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -49562,9 +49555,10 @@ components:
             For ARTIST_ARTWORK_SUBMITTED, follows
             ApiArtistArtworkNotificationContext. For IDENTITY_REP and
             IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
-            the rating as the rater's proxy, when it can be named. It's left out
-            when you muted or blocked that identity. Naming it is best effort,
-            so a rating without `proxy` isn't proof that no proxy set it.
+            the rating as the rater's proxy, when it can be named. It's left
+            out when you muted or blocked that identity. Naming it is best
+            effort, so a rating without `proxy` isn't proof that no proxy set
+            it.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -49636,11 +49630,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/ApiIdentityOverview"
           description: >-
-            For IDENTITY_REP and IDENTITY_NIC: the identity that set the rating
-            as the rater's proxy, when it can be named. The rater is the
-            identity that granted it proxy TDH. It's left out when you muted or
-            blocked that identity. Naming it is best effort, so a rating without
-            `proxy` isn't proof that no proxy set it.
+            For IDENTITY_REP and IDENTITY_NIC: the identity that set the
+            rating as the rater's proxy, when it can be named. The rater is
+            the identity that granted it proxy TDH. It's left out when you
+            muted or blocked that identity. Naming it is best effort, so a
+            rating without `proxy` isn't proof that no proxy set it.
         vote:
           type: number
           format: double
@@ -56211,9 +56205,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
@@ -56400,9 +56392,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         pfp:
@@ -57202,9 +57192,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
