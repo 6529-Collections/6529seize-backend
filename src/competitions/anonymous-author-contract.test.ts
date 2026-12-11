@@ -53,8 +53,10 @@ function expectSchema(value: unknown, schema: Schema): void {
   else if (schema.type) expect(typeof value).toBe(schema.type);
 }
 
+const PRIVATE_CHAIN_ID = `0x${'7e'.repeat(32)}`;
 const profile: ApiProfileMin = {
   id: 'private-owner',
+  chain_id: PRIVATE_CHAIN_ID,
   handle: 'private-handle',
   primary_address: 'private-wallet',
   pfp: 'private-picture',
@@ -79,6 +81,7 @@ const profile: ApiProfileMin = {
 };
 const overview: ApiIdentityOverview = {
   id: profile.id,
+  chain_id: profile.chain_id,
   handle: profile.handle!,
   primary_address: profile.primary_address,
   pfp: profile.pfp!,
@@ -120,5 +123,7 @@ it.each([
     );
     expectSchema(JSON.parse(serialized), document.components.schemas[schema]);
     expect(serialized).not.toContain('private-');
+    expect(serialized).not.toContain(PRIVATE_CHAIN_ID);
+    expect(JSON.parse(serialized).chain_id).toBeNull();
   }
 );

@@ -68,7 +68,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`. A `$ref` to a named plain primitive (`string`, `boolean`, `number`, `integer`; no `enum`, `const` or `allOf`/`anyOf`/`oneOf`) or to an array whose `items` are one has no generated model; the route types it as the primitive (`boolean`, `string[]`, with `| null` where `nullable`). A `$ref` inside the array's `items` still imports its model
+- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, `application/json` with an inline plain primitive or an inline array of them, or `text/csv` with schema `type: string`. Keep a primitive or an array of primitives inline: don't name a schema only for the generator. The route types it as the primitive (`boolean`, `string[]`, with `| null` where `nullable`); an inline `enum`, object or composed schema needs a named model. A `$ref` to a named plain primitive (`string`, `boolean`, `number`, `integer`; no `enum`, `const` or `allOf`/`anyOf`/`oneOf`) or to an array whose `items` are one has no generated model; the route types it as the primitive (`boolean`, `string[]`, with `| null` where `nullable`). A `$ref` inside the array's `items` still imports its model
 
 ## Middleware Options
 

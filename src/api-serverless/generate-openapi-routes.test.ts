@@ -450,6 +450,108 @@ describe('generateOpenApiRouteFiles', () => {
     );
   });
 
+  it('types an inline primitive or primitive array response', () => {
+    const operation = (
+      operationId: string,
+      schema: Record<string, unknown>
+    ) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': { content: { 'application/json': { schema } } }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string' }
+          })
+        },
+        '/rep/categories/availability': {
+          get: operation('checkRepCategoryAvailability', {
+            type: 'boolean',
+            example: true
+          })
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', {
+            type: 'integer',
+            nullable: true
+          })
+        },
+        '/rep/categories/scores': {
+          get: operation('getRepCategoryScores', {
+            type: 'array',
+            items: { type: 'number', nullable: true }
+          })
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryScoresResponse = (number | null)[];'
+    );
+    expect(operations).not.toContain('@/api/generated/models/');
+  });
+
+  it.each([
+    ['an inline enum', { type: 'string', enum: ['REP', 'NIC'] }],
+    ['an inline object', { type: 'object', properties: {} }],
+    [
+      'an inline array of objects',
+      { type: 'array', items: { type: 'object' } }
+    ],
+    ['an inline composed schema', { oneOf: [{ type: 'string' }] }]
+  ])('refuses %s 200 response, which needs a model', (_, schema) => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: {
+            operationId: 'searchRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleSearchRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': { content: { 'application/json': { schema } } }
+            }
+          }
+        }
+      }
+    };
+
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for searchRepCategories'
+    );
+  });
+
   it('types a named primitive or primitive array response without a model import', () => {
     const operation = (operationId: string, schemaName: string) => ({
       operationId,

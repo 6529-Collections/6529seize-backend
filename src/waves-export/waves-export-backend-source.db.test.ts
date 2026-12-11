@@ -21,6 +21,7 @@ import {
 } from '@/tests/fixtures/user-group.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { BackendWavesExportSource } from './waves-export.backend-source';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 
 const AUTHOR = anIdentity(
   {},
@@ -315,6 +316,26 @@ describeWithSeed(
   () => {
     const source = new BackendWavesExportSource();
 
+    // Every object the API maps here gets a chain id, so the export has
+    // copies of chain_id to leave out.
+    beforeEach(() => {
+      jest
+        .spyOn(chainIdResolver, 'toChainIds')
+        .mockImplementation(
+          async (_kind, ids) =>
+            new Map(
+              ids.map((id) => [
+                id,
+                `0x${Buffer.from(id).toString('hex').padEnd(64, '0').slice(0, 64)}`
+              ])
+            )
+        );
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     it('reads waves with why they stay, wave REP, groups and decisions', async () => {
       const waves = await source.listWaves({
         recordsWaveId: RECORDS_WAVE.id,
@@ -401,6 +422,8 @@ describeWithSeed(
       // The API's stays_on_site is left out of every object the export
       // reads, at any depth.
       expect(JSON.stringify(groups)).not.toContain('stays_on_site');
+      // So is its chain_id: a group's document reads as before the field.
+      expect(JSON.stringify(groups)).not.toContain('chain_id');
       expect(groups[PRIVATE_GROUP.id].is_direct_message).toBeUndefined();
       expect(groups[LATE_GROUP.id].created_at).toBe(FREEZE_MS + 60_000);
       expect(groups[PRIVATE_GROUP.id]).toMatchObject({
@@ -424,6 +447,9 @@ describeWithSeed(
         permissions: { view: true, vote: false, submit: false }
       });
       expect(JSON.stringify(competition)).not.toContain('stays_on_site');
+      // A decision keeps the chain_id it had before every chain object got
+      // one.
+      expect(competition?.competition).toHaveProperty('chain_id');
       expect(competition?.details).toEqual({
         entries: [],
         decisions: [],
@@ -433,6 +459,21 @@ describeWithSeed(
         voters: []
       });
       expect(await source.competition('no-such-decision')).toBeNull();
+    });
+
+    it('fails a wave configuration rather than write a null chain_id when the lookup fails', async () => {
+      const members = (
+        await source.listWaves({
+          recordsWaveId: RECORDS_WAVE.id,
+          freezeMs: FREEZE_MS
+        })
+      ).find((wave) => wave.id === MEMBERS_WAVE.id)!;
+      jest
+        .mocked(chainIdResolver.toChainIds)
+        .mockRejectedValue(new Error('chain tables unavailable'));
+      await expect(
+        source.waveConfiguration(members, [PRIVATE_GROUP.id])
+      ).rejects.toThrow('chain tables unavailable');
     });
 
     it("reads a members-only wave's configuration and drops", async () => {
@@ -448,6 +489,12 @@ describeWithSeed(
       // Its description drop carries its wave: nested, and left out too.
       expect(configuration).toHaveProperty('description_drop.wave.id');
       expect(JSON.stringify(configuration)).not.toContain('stays_on_site');
+      // The configuration keeps its own chain_id, which it had before; its
+      // nested waves and groups have none.
+      expect(configuration).toHaveProperty('chain_id');
+      expect(
+        JSON.stringify({ ...configuration, chain_id: undefined })
+      ).not.toContain('chain_id');
       expect(configuration).toMatchObject({
         id: MEMBERS_WAVE.id,
         visibility: { scope: { group: { id: PRIVATE_GROUP.id } } },
@@ -475,6 +522,7 @@ describeWithSeed(
         { wave_id: PUBLIC_ID, wave: { id: PUBLIC_ID } }
       ]);
       expect(JSON.stringify(drops)).not.toContain('stays_on_site');
+      expect(JSON.stringify(drops)).not.toContain('chain_id');
       expect(compactDrop(drops['members-drop-3']).table).toEqual({
         signature: 'made-up-signature',
         is_additional_action_promised: true,
@@ -502,6 +550,7 @@ describeWithSeed(
       ]);
       expect(polls[0]).toHaveProperty('poll.id', 'made-up-poll');
       expect(JSON.stringify(polls)).not.toContain('stays_on_site');
+      expect(JSON.stringify(polls)).not.toContain('chain_id');
       expect(
         await source.wavePolls(PUBLIC_WAVE.id, 'OPEN', Date.now())
       ).toEqual([]);

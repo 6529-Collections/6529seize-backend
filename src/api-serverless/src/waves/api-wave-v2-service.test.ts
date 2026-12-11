@@ -95,6 +95,8 @@ function makeWave(overrides: Partial<WaveEntity> = {}): WaveEntity {
   };
 }
 
+const AUTHOR_CHAIN_ID = `0x${'ab'.repeat(32)}`;
+
 function createService({
   waveOverviewMapper
 }: {
@@ -163,6 +165,11 @@ function createService({
       )
     )
   };
+  const identityChainIds = {
+    findByProfileIds: jest
+      .fn()
+      .mockResolvedValue(new Map([['author-1', AUTHOR_CHAIN_ID]]))
+  };
   const apiWaveOverviewMapper = {
     mapWaves: jest.fn().mockImplementation(async (waves: WaveEntity[]) =>
       waves.reduce(
@@ -183,7 +190,8 @@ function createService({
       wavesApiDb as any,
       identityFetcher as any,
       apiDropMapper as any,
-      (waveOverviewMapper ?? apiWaveOverviewMapper) as any
+      (waveOverviewMapper ?? apiWaveOverviewMapper) as any,
+      identityChainIds as any
     ),
     deps: {
       dropsDb,
@@ -192,7 +200,8 @@ function createService({
       wavesApiDb,
       identityFetcher,
       apiDropMapper,
-      apiWaveOverviewMapper
+      apiWaveOverviewMapper,
+      identityChainIds
     },
     wave
   };
@@ -919,11 +928,32 @@ describe('ApiWaveV2Service', () => {
         { wave_id: 'wave-1', handle: 'ali', limit: 10 },
         ctx
       )
-    ).resolves.toEqual([{ id: 'author-1', handle: 'alice', pfp: null }]);
+    ).resolves.toEqual([
+      { id: 'author-1', chain_id: AUTHOR_CHAIN_ID, handle: 'alice', pfp: null }
+    ]);
     expect(deps.dropsDb.searchWaveAuthors).toHaveBeenCalledWith(
       { wave_id: 'wave-1', handle: 'ali', limit: 10 },
       ctx
     );
+    expect(deps.identityChainIds.findByProfileIds).toHaveBeenCalledTimes(1);
+    expect(deps.identityChainIds.findByProfileIds).toHaveBeenCalledWith(
+      ['author-1'],
+      ctx
+    );
+  });
+
+  it('gives an author whose identity is not on the chain a null chain id', async () => {
+    const { service, deps } = createService();
+    deps.identityChainIds.findByProfileIds.mockResolvedValue(new Map());
+
+    await expect(
+      service.searchWaveAuthors(
+        { wave_id: 'wave-1', handle: 'ali', limit: 10 },
+        { authenticationContext: AuthenticationContext.fromProfileId('v-1') }
+      )
+    ).resolves.toEqual([
+      { id: 'author-1', chain_id: null, handle: 'alice', pfp: null }
+    ]);
   });
 
   it('does not expose author candidates when the wave is not visible', async () => {

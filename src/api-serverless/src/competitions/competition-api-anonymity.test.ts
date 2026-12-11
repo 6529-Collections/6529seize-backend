@@ -5,6 +5,7 @@ import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { CompetitionEntry } from '@/competitions/competition.types';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { memeCardDropMappingsDb } from '@/minting-claims/meme-card-drop-mappings.db';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { toApiEntry, toApiEntryPage } from './competition-api.mapper';
 
 const author = {
@@ -43,6 +44,7 @@ beforeEach(() => {
   jest
     .spyOn(competitionAnonymityService, 'hiddenDropIds')
     .mockResolvedValue(new Set(['drop-active']));
+  jest.spyOn(chainIdResolver, 'toChainIds').mockResolvedValue(new Map());
 });
 
 afterEach(() => jest.restoreAllMocks());
