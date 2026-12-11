@@ -4965,7 +4965,11 @@ identity's earliest day, and as it keeps its `last_day`, it makes no one a
 validator. A validator that replaced all its keys since the wallet tables
 first recorded it keeps its old day: its new named day only moves the
 copied `first_day` earlier. An account already recorded is never changed by
-the copy.
+the copy. After the switch run the job needs neither wallet table: it reads
+`validator_wallet_days` only for a day the old job recorded and the account
+tables lack, and the copy finds every wallet already copied. So the wallet
+tables can be dropped any time after the switch run; dropping them rules
+out going back to the old job.
 
 The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them. An address account's wallet has an
@@ -5003,10 +5007,21 @@ production only after an administrator attaches
 API in place reads the wallet tables, and their newest day is still the
 newest recorded. An API on the account tables before they hold that day
 shows no badges, and so does an API on the wallet tables once the next day
-is recorded. A rollback of the job and the API together shows no badges
-until the old job records the next roster day, after the next fix. The old
-job counts the days the new one recorded, and the old API finds no wallet
-on them. The identity chain mirror must already run there
+is recorded. Roll the job and the API back together, never one alone. With
+only the job back, the new API finds no account on the old job's next day.
+With only the API back, the old API finds no wallet on the new job's next
+day. Either way there are no badges from that day until both match. Once
+the new job has recorded a day the wallet tables lack, a rollback of both
+shows no badges until the old job records the next roster day, after the
+next fix. The old job counts the days the new one recorded, and the old API
+finds no wallet on them. A rollback on the switch day itself, before the
+next fix, keeps the badges, as the wallet tables still hold that day. The
+old job's first day after a rollback keeps no late renewals, as the day
+before has no wallet rows, and identities that validate from their own
+account lose the badge. Going forward again works like the switch: the old
+job's days have no account rows, so the newest is recorded again, with
+renewals from `validator_wallet_days`, and the wallets the old job added
+are copied. The identity chain mirror must already run there
 (`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API finds no validating
 identity. Before deploying, a person checks in that
 environment's database that the mirror is current. Its
