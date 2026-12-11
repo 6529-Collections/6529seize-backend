@@ -4939,7 +4939,10 @@ The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them: a wallet's `identity_chain_wallets` row
 (from AddressBinding) names its principal, and `identity_chain_principals`
 gives the principal's profile id. A wallet the chain binds to no identity
-gives no badge, whatever 6529.io's consolidations say. It is one query,
+gives no badge, whatever 6529.io's consolidations say. So the badge depends
+on the identity chain mirror (`FEATURE_IDENTITY_CHAIN_MIRROR`, run by the
+delegations loop) keeping those two tables: in an environment where the
+mirror doesn't run, no identity gets a badge. It is one query,
 cached in memory for 60 seconds (`src/validators/validator-badges.ts`): an
 identity is a validator when one of its wallets' `last_day` is the newest recorded roster
 day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
@@ -4952,4 +4955,6 @@ and placeholder authors carry no badge.
 Deploy order in each environment: `dbMigrationsLoop` with
 `db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
 production only after an administrator attaches
-`ValidatorRosterProductionDeployment`), then `api`.
+`ValidatorRosterProductionDeployment`), then `api`. The identity chain mirror
+must already run there (`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API
+finds no validating identity.
