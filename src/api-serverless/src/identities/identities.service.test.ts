@@ -24,7 +24,8 @@ describe('IdentitiesService subscriptions', () => {
       identitySubscriptionsDb as any,
       {} as any,
       {} as any,
-      contentModerationDb as any
+      contentModerationDb as any,
+      { findByProfileIds: jest.fn().mockResolvedValue(new Map()) }
     );
 
     await expect(

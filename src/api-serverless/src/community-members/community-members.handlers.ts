@@ -31,7 +31,8 @@ export async function handleGetCommunityMembers(
     param,
     onlyProfileOwners,
     limit: 10,
-    sort: req.query.sort === 'level' ? 'level' : undefined
+    sort: req.query.sort === 'level' ? 'level' : undefined,
+    ctx: { timer: Timer.getFromRequest(req) }
   });
 }
 

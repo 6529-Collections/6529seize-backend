@@ -9,17 +9,27 @@ import type { DropsDb } from '@/drops/drops.db';
 /**
  * A real ApiWaveOverviewMapper over empty stubbed reads, for unit tests of
  * the responses that embed wave overviews. The waves in `staying` stay on
- * 6529.io and every other wave moves. Returns the mapper and the
- * stays_on_site lookup.
+ * 6529.io and every other wave moves; `chainIds` gives waves their chain
+ * ids. Returns the mapper and the stays_on_site and chain id lookups.
  */
 export function waveOverviewMapperWithScope({
-  staying = []
+  staying = [],
+  chainIds = {}
 }: {
   readonly staying?: readonly string[];
+  readonly chainIds?: Readonly<Record<string, string>>;
 } = {}) {
   const staysForDisplay = jest.fn(
     async (waveIds: string[]) =>
       new Map(waveIds.map((id) => [id, staying.includes(id)]))
+  );
+  const toChainIds = jest.fn(
+    async (_kind: string, waveIds: string[]) =>
+      new Map(
+        waveIds.flatMap((id): [string, string][] =>
+          chainIds[id] ? [[id, chainIds[id]]] : []
+        )
+      )
   );
   const wavesApiDb = {
     findVisibleParentWavesByChildWaveIds: jest.fn().mockResolvedValue({}),
@@ -57,7 +67,8 @@ export function waveOverviewMapperWithScope({
     userGroupsService as unknown as UserGroupsService,
     directMessageWaveDisplayService as unknown as DirectMessageWaveDisplayService,
     identityFetcher as unknown as IdentityFetcher,
-    { staysForDisplay }
+    { staysForDisplay },
+    { toChainIds }
   );
-  return { mapper, staysForDisplay };
+  return { mapper, staysForDisplay, toChainIds };
 }

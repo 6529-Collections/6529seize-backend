@@ -4041,6 +4041,96 @@ describe('IdentityChainMirror', () => {
       expect(proxies()).toEqual([CAROL_PROFILE, CAROL_PROFILE]);
     });
 
+    /**
+     * Bob, the rater, unmapped, and his one mapping read moving the
+     * follower's clock by `ms`: the steps before the proxy step take that
+     * long. `slow` turns false once the read is made.
+     */
+    const slowMapping = (
+      w: ReturnType<typeof ratedWorld>,
+      clock: { now: number },
+      ms: number
+    ) => {
+      w.db.mapping.delete(w.bob.principalId);
+      const read = w.gateway.getIdentityByPrincipal.getMockImplementation()!;
+      const mapping = { slow: true };
+      w.gateway.getIdentityByPrincipal.mockImplementation((async (
+        ...args: Parameters<typeof read>
+      ) => {
+        if (mapping.slow && args[0] === w.bob.principalId) {
+          mapping.slow = false;
+          clock.now += ms;
+        }
+        return await read(...args);
+      }) as never);
+      return mapping;
+    };
+
+    it("leaves the run's first page for the next run when the run ends before its first proxy read", async () => {
+      const w = ratedWorld();
+      const sent = notifier();
+      const clock = { now: timed(101, []).time };
+      const follow = notifyingAt101(w, sent, clock);
+      const { getPtdhGrant } = withGrants(w, {
+        [GRANT1]: {
+          grantor: w.bob.principalId,
+          grantee: grantee.identity(PID(7))
+        }
+      });
+      // Alice is mapped already, so Bob's is the page's last mapping read,
+      // and the run reaches the proxy step. Otherwise the mapping step
+      // itself would stop at the deadline, before Alice's read.
+      w.db.mapping.set(w.alice.principalId, {
+        profile: ALICE_PROFILE,
+        origin: 'LEGACY'
+      });
+      // Bob's mapping read ends at the deadline.
+      const mapping = slowMapping(w, clock, 60_000);
+      page(w, rated(w, ptdhRate, GRANT1));
+      const first = await follow();
+      // No proxy read, and nothing written.
+      expect(mapping.slow).toBe(false);
+      expect(first.ratingEventProblems).toEqual([]);
+      expect(getPtdhGrant).not.toHaveBeenCalled();
+      expect(w.db.state?.events_next_height).toBe(101);
+      expect(w.db.ratingEvents.filter((it) => it.height === 101)).toEqual([]);
+      expect(sent.notifyOfIdentityRep).not.toHaveBeenCalled();
+      // The next run writes it, naming Carol.
+      const second = await follow(clock.now + 60_000);
+      expect(second.ratingEventProblems).toEqual([]);
+      expect(getPtdhGrant).toHaveBeenCalledTimes(1);
+      expect(w.db.state?.events_next_height).toBe(102);
+      const [rep] = sent.notifyOfIdentityRep.mock.calls[0] as unknown[];
+      expect(rep).toMatchObject({ proxy_id: CAROL_PROFILE });
+    });
+
+    it("writes the run's first page naming the rater only when it reaches the reserve before its first proxy read, but before the deadline", async () => {
+      const w = ratedWorld();
+      const sent = notifier();
+      const clock = { now: timed(101, []).time };
+      const follow = notifyingAt101(w, sent, clock);
+      const { getPtdhGrant } = withGrants(w, {
+        [GRANT1]: {
+          grantor: w.bob.principalId,
+          grantee: grantee.identity(PID(7))
+        }
+      });
+      // Bob's mapping read ends 1 ms before the deadline.
+      const mapping = slowMapping(w, clock, 60_000 - 1);
+      page(w, rated(w, ptdhRate, GRANT1));
+      const report = await follow();
+      expect(mapping.slow).toBe(false);
+      expect(getPtdhGrant).not.toHaveBeenCalled();
+      expect(w.db.state?.events_next_height).toBe(102);
+      const written = w.db.ratingEvents.filter((it) => it.height === 101);
+      expect(written).toHaveLength(1);
+      const [rep] = sent.notifyOfIdentityRep.mock.calls[0] as unknown[];
+      expect(rep).not.toHaveProperty('proxy_id');
+      expect(report.ratingEventProblems).toEqual([
+        `rows naming the rater only, with less than ${RATING_EVENTS_PROXY_WRITE_RESERVE_MS / 1000} s of the run left for proxy reads: 1`
+      ]);
+    });
+
     it("notifies without the proxy, and reports it, when the grant's answer can't be read", async () => {
       const w = ratedWorld();
       const sent = notifier();
