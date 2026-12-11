@@ -4878,8 +4878,12 @@ validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
 and `ApiIdentityOverviewBadges`, present only while the identity is a
 validator. The roster list has no public route, so the backend reproduces it
 from the chain's state through the chain gateway (`chainGatewayClient.getState`):
-`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
-No validator or gateway change is involved.
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17),
+and for each admitted wallet its account's `ValidatorAuth` (0x0C12),
+`KeyAuthAt` (0x0C14) and `KeyAuth` (0x0C13) records. No validator or gateway
+change is involved. The list stays reproduced until the gateway serves a
+day's own list; the job will then read that list and drop its port of the
+rule.
 
 `validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
 `validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
@@ -4899,7 +4903,10 @@ fix), and no exclusion through day D. The seat cap, one seat per
 consolidation cluster and the slices are not reproduced, so each run logs its
 count beside `Roster[D].accounts` and reports a difference to Sentry as a
 warning when its count is below the chain's or more than 5 above it
-(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. For each admitted
+wallet it then reads, at the same height and 8 wallets at a time, its
+account's `ValidatorAuth.listed`, each `KeyAuthAt[(account, i)]` below it and
+that key's `KeyAuth`: about four reads a wallet. A height the gateway drops mid-run is
 pinned again and the run starts over. Missed days are not backfilled: the
 chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
 the other gateway users; its own setting, `https://gateway.6529.io`, applies
@@ -4908,14 +4915,25 @@ only where the shared secret names no gateway. Public state reads need no key.
 One transaction per day writes `validator_roster_days` (the day with its
 counts, written even when the roster has no wallets), `validator_wallet_days`
 (wallet, day; never updated or deleted) and `validator_wallets` (wallet,
-`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
-authorization when it is first seen (the roster day when the chain gives
-none) and never moves, so a pause or a re-authorization keeps the date;
-`last_day` is the newest roster day the wallet was on. The tables are created
+`first_day`, `last_day`). `first_day` is the day the wallet's keys were
+named: the smallest `KeyAuth.changedDay` among its account's keys with
+status NAMED. A renewal that names the same key keeps that day, and so does
+a key's move from a wallet to its identity. It is the date the gateway's
+validators read gives as a key's `namedDay`. It is not the first roster day,
+which comes a day or two later and which the chain keeps for only about a
+week. A validator that replaced all its keys before the job first recorded
+it is dated by the replacement. `first_day` only ever moves earlier (`least`
+on each write), so a pause keeps the date, and a date an earlier version of
+the job took from a renewal is corrected by the next run. An admitted wallet whose
+account holds no NAMED key fails the run: nothing is recorded for the day,
+and no date is made up. `last_day` is the newest roster day the wallet was
+on (`greatest` on each write). The tables are created
 by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
 check keeps them (EXEMPT), as no source holds past rosters. A day recorded
-wrongly is corrected by hand: delete its rows from the three tables and
-recompute `validator_wallets` from `validator_wallet_days`.
+wrongly is corrected by hand: delete its rows from `validator_roster_days`
+and `validator_wallet_days`, then set each wallet's `last_day` to its newest
+remaining day, deleting a wallet with none; `first_day` stays the chain's
+date.
 
 The API derives identities at read time through active consolidations
 (`address_consolidation_keys` → `identities`) in one query, cached in memory

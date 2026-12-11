@@ -11,13 +11,19 @@ import {
   SqlExecutor
 } from '@/sql-executor';
 
-/** A wallet on a roster day, with the day it was authorized. */
+/** A wallet on a roster day, with the day its keys were named. */
 export interface RosterWallet {
   /** Lowercase address. */
   readonly wallet: string;
-  /** UTC day of its chain authorization: its first day if it is new. */
+  /**
+   * The smallest `KeyAuth.changedDay` among its account's NAMED keys at the
+   * run's height: its first day, unless one recorded before is earlier.
+   */
   readonly firstDay: number;
 }
+
+/** Wallet rows written by one insert statement. */
+const WALLET_ROWS_PER_INSERT = 500;
 
 /** A roster day's counts, kept with the day. */
 export interface RosterDayCounts {
@@ -57,10 +63,12 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
 
   /**
    * Records day `day`'s roster in one transaction: the day itself, even
-   * with no wallets, then its wallets' day rows, a row for each wallet not
-   * seen before (its first day set once, never moved), and `last_day = day`
-   * for every wallet on the roster. Running it again for the same day
-   * changes nothing.
+   * with no wallets, then its wallets' day rows, and each wallet's row: a
+   * new wallet's first day as given; for one seen before, `first_day` only
+   * ever moves earlier (`least`) and `last_day` only later (`greatest`), so
+   * a pause, a renewal or a day recorded out of turn keeps the dates.
+   * Running it again for the same day with the same wallets changes
+   * nothing.
    */
   async recordDay(
     day: number,
@@ -92,24 +100,26 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
         undefined,
         { connection, ignoreDuplicates: true }
       );
-      await this.db.bulkInsert(
-        VALIDATOR_WALLETS_TABLE,
-        wallets.map((it) => ({
-          wallet: it.wallet,
-          first_day: it.firstDay,
-          last_day: day
-        })),
-        ['wallet', 'first_day', 'last_day'],
-        undefined,
-        { connection, ignoreDuplicates: true }
-      );
-      await this.db.execute(
-        `update ${VALIDATOR_WALLETS_TABLE}
-         set last_day = :day
-         where wallet in (:wallets) and last_day < :day`,
-        { day, wallets: wallets.map((it) => it.wallet) },
-        { wrappedConnection: connection }
-      );
+      for (let i = 0; i < wallets.length; i += WALLET_ROWS_PER_INSERT) {
+        const params: Record<string, unknown> = { day };
+        const values = wallets
+          .slice(i, i + WALLET_ROWS_PER_INSERT)
+          .map((it, j) => {
+            params[`w${j}`] = it.wallet;
+            params[`f${j}`] = it.firstDay;
+            return `(:w${j}, :f${j}, :day)`;
+          })
+          .join(', ');
+        await this.db.execute(
+          `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+           values ${values} as new
+           on duplicate key update
+             first_day = least(${VALIDATOR_WALLETS_TABLE}.first_day, new.first_day),
+             last_day = greatest(${VALIDATOR_WALLETS_TABLE}.last_day, new.last_day)`,
+          params,
+          { wrappedConnection: connection }
+        );
+      }
     });
   }
 

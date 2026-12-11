@@ -101,12 +101,28 @@ describeWithSeed(
       await expect(repo.findNewestRecordedDay()).resolves.toBe(100);
     });
 
-    it('never moves a first day, even when a later run sees another authorization', async () => {
+    it('never moves a first day later when a later day gives a later date', async () => {
       await record(100, [{ wallet: W1, firstDay: 90 }]);
       await record(101, [{ wallet: W1, firstDay: 101 }]);
 
       await expect(wallets()).resolves.toEqual([
         { wallet: W1, first_day: 90, last_day: 101 }
+      ]);
+    });
+
+    it('moves a first day earlier when a later day gives an earlier date', async () => {
+      await record(100, [
+        { wallet: W1, firstDay: 99 },
+        { wallet: W3, firstDay: 95 }
+      ]);
+      await record(101, [
+        { wallet: W1, firstDay: 40 },
+        { wallet: W3, firstDay: 95 }
+      ]);
+
+      await expect(wallets()).resolves.toEqual([
+        { wallet: W1, first_day: 40, last_day: 101 },
+        { wallet: W3, first_day: 95, last_day: 101 }
       ]);
     });
 
