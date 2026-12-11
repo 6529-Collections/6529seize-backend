@@ -431,6 +431,21 @@ export interface ChainRatingTotal {
   readonly raters: number;
 }
 
+/**
+ * A proxy TDH grant (`GET /v1/ptdh/grants/{grantId}`), the fields read
+ * here: the grantor's principal, and the grantee, an identity or a wallet.
+ */
+export interface ChainPtdhGrant {
+  readonly grantId: string;
+  readonly grantor: string;
+  readonly grantee: {
+    readonly kind: 'identity' | 'wallet';
+    readonly principalId: string | null;
+    readonly wallet: string | null;
+  };
+  readonly status: string;
+}
+
 export interface ChainFeedRecord {
   readonly family: string;
   readonly name: string;

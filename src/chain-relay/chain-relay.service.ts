@@ -144,15 +144,19 @@ export const SESSION_KEY_TYPE = 2;
 /** A grant's key's signature length by key type. */
 const GRANT_SIG_BYTES: Readonly<Record<number, number>> = { 1: 65, 2: 64 };
 /**
- * The operations a session key may sign at rule version 7, which this relay
- * forwards: its grant's (grant_ops: PROFILE_REPLACE, VOTE_SET,
- * POLL_BALLOT_SET, RATING_SET) and the two every key has by the chain's
- * rules (a NONCE_SKIP of its own lanes, a CAPABILITY_REVOKE of its own
- * grant). Every
- * other operation needs a wallet at the chain (0x020D).
+ * The operations this relay forwards from a session key: its grant's
+ * (grant_ops: PROFILE_REPLACE and RATING_SET from rule version 6, which
+ * opens identities and grants; VOTE_SET and POLL_BALLOT_SET from rule
+ * version 7; PTDH_REVOKE and PTDH_RATE from rule version 10, proxy TDH)
+ * and the two every key has by the chain's rules (a NONCE_SKIP of its own
+ * nonces, a CAPABILITY_REVOKE of its own grant). The chain checks each
+ * against the key and its capability grant; a PTDH_RATE spends that
+ * capability grant's REP or NIC budget (REP for a wave), as a RATING_SET
+ * does. The relay refuses every other operation from a session key. At
+ * the chain PTDH_GRANT and PTDH_END_SET are wallet-only (0x020D).
  */
 export const SESSION_KEY_OPS: ReadonlySet<number> = new Set([
-  0x0102, 0x0201, 0x0303, 0x0606, 0x0608, 0x0701
+  0x0102, 0x0201, 0x0303, 0x0606, 0x0608, 0x0701, 0x0802, 0x0804
 ]);
 /** A directly submitted signed operation's cap: its envelope and signatures. */
 const MAX_SIGNED_BYTES = MAX_UNSIGNED_BYTES + 16 * 1024;
@@ -1021,9 +1025,11 @@ function sameSigners(
  * stands.
  *
  * It also relays the operations a session key signs under its grant
- * (SESSION_KEY_OPS: profile edits, votes, poll ballots, ratings), only those
- * and only for the identity of the signed-in wallet. The chain checks the
- * key, its grant and the grant's budgets.
+ * (SESSION_KEY_OPS: profile edits, votes, poll ballots, ratings, and proxy
+ * TDH revokes and ratings), only those and only for the identity of the
+ * signed-in wallet. For a PTDH_RATE that is the grantee's identity, the
+ * transaction's principal; the chain writes the rating as the grantor's.
+ * The chain checks the key, its grant and the grant's budgets.
  *
  * Every relayed write counts against the signed-in wallet's and the source
  * address's budgets; a session key's also against its identity's.

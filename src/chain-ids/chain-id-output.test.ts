@@ -4,6 +4,7 @@ import {
   ChainIdOutputContext,
   ChainIdOutputs
 } from '@/chain-ids/chain-id-output';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 
 const CHAIN_ID = `0x${'ab'.repeat(32)}`;
 
@@ -39,6 +40,18 @@ describe('ChainIdOutputs', () => {
     );
     expect(toChainIds).toHaveBeenCalledWith('wave', ['wave-1'], ctx);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('reads the shared resolver at lookup time when given none', async () => {
+    const lookup = new ChainIdOutputs();
+    const toChainIds = jest
+      .spyOn(chainIdResolver, 'toChainIds')
+      .mockResolvedValue(new Map([['wave-1', CHAIN_ID]]));
+
+    await expect(lookup.toChainIds('wave', ['wave-1'], {})).resolves.toEqual(
+      new Map([['wave-1', CHAIN_ID]])
+    );
+    expect(toChainIds).toHaveBeenCalledWith('wave', ['wave-1'], {});
   });
 
   it('answers a failed lookup with no chain ids and a warning', async () => {
