@@ -90,6 +90,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   string,
   unknown
 >([
+  // /nft-link has always sent one link object; the spec's untyped `items`
+  // read as a list.
+  [
+    'GET /nft-link.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftLinkResponse' }
+  ],
   // These responses were always one page object, never a list of pages.
   [
     'GET /nfts.responses.200.content.application/json.schema',
