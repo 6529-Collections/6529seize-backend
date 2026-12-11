@@ -1,4 +1,5 @@
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
+import { Logger } from '@/logging';
 import type { ChainHead } from '@/chain-gateway/chain-gateway.types';
 import {
   candidateAtKey,
@@ -9,7 +10,12 @@ import {
   validatorAuthKey,
   ValidatorRosterReader
 } from './validator-roster.reader';
-import { DAY_MS, rosterFixAt, utcDayOf } from './validator-roster.rule';
+import {
+  DAY_MS,
+  ROSTER_RULE_VALUES,
+  rosterFixAt,
+  utcDayOf
+} from './validator-roster.rule';
 import {
   isReportedCountMismatch,
   MAX_REPORTED_COUNT_EXCESS,
@@ -493,6 +499,37 @@ describe('ValidatorRosterService', () => {
       admitted: 0,
       rosterAccounts: 0
     });
+  });
+
+  it('logs the recorded day with how long the run took', async () => {
+    const { gateway, db } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { weight: '0' })],
+        rosters: { [DAY]: 0 }
+      }),
+      DAY - 1
+    );
+    const clock = [1_000, 4_250];
+    const service = new ValidatorRosterService(
+      new ValidatorRosterReader(gateway, 3),
+      db,
+      () => undefined,
+      ROSTER_RULE_VALUES,
+      3,
+      () => clock.shift() ?? 0
+    );
+    const info = jest.spyOn(Logger.get('ValidatorRosterService'), 'info');
+
+    try {
+      await service.run();
+
+      expect(info).toHaveBeenCalledWith(
+        expect.stringMatching(/^\[RECORDED DAY 20798\] .* \[TOOK 3250 MS\]$/)
+      );
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('records the scanned day itself when the next day is not fixed yet', async () => {

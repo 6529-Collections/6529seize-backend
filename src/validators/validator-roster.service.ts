@@ -124,13 +124,15 @@ export class ValidatorRosterService {
     >,
     private readonly reportMismatch: MismatchReporter = reportMismatchToSentry,
     private readonly rules: RosterRuleValues = ROSTER_RULE_VALUES,
-    private readonly attempts = 3
+    private readonly attempts = 3,
+    private readonly now: () => number = Date.now
   ) {}
 
   async run(): Promise<ValidatorRosterRun> {
+    const startedMs = this.now();
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.runPinned(await this.reader.pin());
+        return await this.runPinned(await this.reader.pin(), startedMs);
       } catch (error) {
         if (!isHeightGone(error) || attempt >= this.attempts) {
           throw error;
@@ -142,7 +144,10 @@ export class ValidatorRosterService {
     }
   }
 
-  private async runPinned(pin: RosterPin): Promise<ValidatorRosterRun> {
+  private async runPinned(
+    pin: RosterPin,
+    startedMs: number
+  ): Promise<ValidatorRosterRun> {
     const scan = await this.reader.readScan(pin);
     if (scan.scanDay !== 0) {
       this.logger.info(
@@ -196,7 +201,7 @@ export class ValidatorRosterService {
       rosterAccounts: roster.accounts
     });
     this.logger.info(
-      `[RECORDED DAY ${day}] [ACCOUNTS ${accounts.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}]`
+      `[RECORDED DAY ${day}] [ACCOUNTS ${accounts.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}] [TOOK ${this.now() - startedMs} MS]`
     );
     return {
       kind: 'recorded',
