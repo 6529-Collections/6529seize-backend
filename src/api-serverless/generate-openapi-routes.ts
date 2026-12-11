@@ -491,10 +491,11 @@ function getPrimitiveTypeExpression(
 }
 
 /**
- * The TypeScript type of a named schema that the model generator writes no
- * file for: a plain primitive (`string`, `boolean`, `number`, `integer`) or
- * an array whose items are one, either `nullable`. Null for every other
- * schema, including enums and composed schemas, which keep their model.
+ * The TypeScript type of a schema that has no generated model: a plain
+ * primitive (`string`, `boolean`, `number`, `integer`) or an array whose
+ * items are one, either `nullable`. Used for an inline 200 schema and for a
+ * `$ref` to a named one. Null for every other schema, including enums and
+ * composed schemas.
  */
 function getAliasTypeExpression(
   schema: OpenApiSchema | undefined
@@ -550,6 +551,16 @@ function getResponseType(
     };
   }
 
+  // An inline primitive or array of primitives has no model to import.
+  const inlineType = getAliasTypeExpression(jsonSchema);
+  if (inlineType) {
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: inlineType
+    };
+  }
+
   const csvSchema = successResponse?.content?.['text/csv']?.schema;
   if (csvSchema?.type === 'string') {
     return {
@@ -560,7 +571,7 @@ function getResponseType(
   }
 
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref (to a model, a primitive or an array of primitives), array of $ref, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, or text/csv string response`
   );
 }
 
