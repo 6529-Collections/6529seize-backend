@@ -10,7 +10,7 @@ custom:
   # queue's event source at that alias; 0 leaves the queue on the plain
   # function. See docs/drop-media-sanitizer-performance.md.
   provisionedConcurrency:
-    staging: 0
+    staging: 1
     prod: 1
 
 package:
