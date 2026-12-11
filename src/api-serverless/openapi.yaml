@@ -35024,10 +35024,18 @@ components:
         - cic_rating
         - wallet
         - pfp
+        - chain_id
       properties:
         profile_id:
           type: string
           nullable: true
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -35311,6 +35319,7 @@ components:
         - cancelled_at
         - archived_at
         - stays_on_site
+        - chain_id
       properties:
         legacy_origin:
           type: boolean
@@ -35869,6 +35878,7 @@ components:
         - rank
         - won_at
         - decision_id
+        - chain_id
       properties:
         meme_card_id:
           type: integer
@@ -35880,6 +35890,13 @@ components:
         id:
           type: string
           format: uuid
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         wave_id:
           type: string
         competition_id:
@@ -36059,6 +36076,7 @@ components:
         - real_time_rating
         - rank
         - submitted_at
+        - chain_id
       properties:
         competition_id:
           type: string
@@ -36068,6 +36086,13 @@ components:
           format: uuid
         drop_id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         rating:
           type: integer
           format: int64
@@ -39209,6 +39234,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -39227,6 +39253,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         client_drop_id:
           type: string
           format: uuid
@@ -40765,6 +40799,7 @@ components:
         - boosts
         - drop_type
         - hide_link_preview
+        - chain_id
       properties:
         competition_entry:
           description: >-
@@ -40786,6 +40821,14 @@ components:
             $ref: "#/components/schemas/ApiMemeCollaboratorProfile"
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64
@@ -41089,6 +41132,7 @@ components:
         - boosts
         - is_additional_action_promised
         - hide_link_preview
+        - chain_id
       properties:
         submission_artist:
           type: string
@@ -41106,6 +41150,14 @@ components:
             voter count is then unknown, not zero. Omitted by older servers.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           description: Sequence number of the drop in Seize
           type: number
@@ -43058,9 +43110,15 @@ components:
       type: object
       required:
         - is_hidden
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain, and always null for a hidden group (is_hidden), whose id is withheld too.
         name:
           type: string
         author:
@@ -43169,6 +43227,7 @@ components:
         - visible
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -43178,6 +43237,11 @@ components:
             it moves to the 6529 chain.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -43216,6 +43280,7 @@ components:
         - visible
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -43225,6 +43290,11 @@ components:
             it moves to the 6529 chain.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -43371,6 +43441,7 @@ components:
         - artist_of_prevote_cards
         - profile_wave_id
         - is_wave_creator
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -43381,6 +43452,13 @@ components:
           type: string
           nullable: true
           description: The identity's ID. Null for a wallet that belongs to no identity.
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -43514,6 +43592,7 @@ components:
         - level
         - classification
         - badges
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -43522,6 +43601,13 @@ components:
             profile links are unavailable.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         primary_address:
@@ -51387,6 +51473,7 @@ components:
         - artist_of_prevote_cards
         - profile_wave_id
         - is_wave_creator
+        - chain_id
       properties:
         is_anonymous:
           type: boolean
@@ -51396,6 +51483,13 @@ components:
         id:
           type: string
           format: uuid
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
           nullable: true
@@ -52733,9 +52827,18 @@ components:
       type: object
       required:
         - id
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain. For a drop it is the chain id of the drop's competition
+            entry, so it is null for a drop that is not an entry.
         serial_no:
           type: integer
           format: int64
@@ -55214,6 +55317,7 @@ components:
         - pinned
         - identity_wave
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -55843,9 +55947,17 @@ components:
         - display
         - pfp
         - level
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         display:
@@ -55947,6 +56059,7 @@ components:
         - pinned
         - identity_wave
         - stays_on_site
+        - chain_id
       properties:
         stays_on_site:
           type: boolean
@@ -55965,6 +56078,11 @@ components:
           description: Whether conversation links should open in Messages.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
@@ -56143,9 +56261,15 @@ components:
         - total_drops_count
         - is_private
         - stays_on_site
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         pfp:
@@ -56865,9 +56989,17 @@ components:
         - id
         - handle
         - pfp
+        - chain_id
       properties:
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         handle:
           type: string
         pfp:
@@ -56920,6 +57052,7 @@ components:
         - created_at
         - capabilities
         - permissions
+        - chain_id
       properties:
         configuration:
           description: Shared wave settings independent of the original competition.
@@ -56932,6 +57065,11 @@ components:
             for chat hubs.
         id:
           type: string
+        chain_id:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:

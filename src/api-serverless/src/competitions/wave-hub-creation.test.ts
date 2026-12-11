@@ -3,6 +3,7 @@ import { ApiCreateWaveHubRequest } from '@/api/generated/models/ApiCreateWaveHub
 import { AuthenticationContext } from '@/auth-context';
 import { RequestContext, getRequestScopedPromise } from '@/request.context';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 
 const mockPrepare = jest.fn();
 const mockCreate = jest.fn();
@@ -39,12 +40,19 @@ describe('Native private hub creation', () => {
     admin_group: { group_id: null }
   } as ApiCreateWaveHubRequest;
   const hub = { id: 'private-hub', name: 'Private hub' };
+  const chainId = `0x${'ab'.repeat(32)}`;
+  const createdHub = { ...hub, chain_id: chainId };
   let ctx: RequestContext;
   let committed: boolean;
   let refreshed: boolean;
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    jest
+      .spyOn(chainIdResolver, 'toChainIds')
+      .mockImplementation(
+        async (_kind, ids) => new Map(ids.map((id) => [id, chainId]))
+      );
     committed = false;
     refreshed = false;
     ctx = {
@@ -80,11 +88,35 @@ describe('Native private hub creation', () => {
     });
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('reads private access only after commit and group invalidation, with a fresh request scope', async () => {
     await expect(
       new WaveHubCreationService().create(request, ctx)
-    ).resolves.toEqual(hub);
+    ).resolves.toEqual(createdHub);
     expect(mockGetHub).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the committed hub with no chain id when the lookup fails', async () => {
+    jest
+      .mocked(chainIdResolver.toChainIds)
+      .mockRejectedValue(new Error('chain tables unavailable'));
+    await expect(
+      new WaveHubCreationService().create(request, ctx)
+    ).resolves.toEqual({ ...hub, chain_id: null });
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the created hub its chain id from one lookup', async () => {
+    await new WaveHubCreationService().create(request, ctx);
+    expect(chainIdResolver.toChainIds).toHaveBeenCalledTimes(1);
+    expect(chainIdResolver.toChainIds).toHaveBeenCalledWith(
+      'wave',
+      [hub.id],
+      expect.anything()
+    );
   });
 
   it('retries the committed receipt without creating another wave', async () => {
@@ -92,7 +124,7 @@ describe('Native private hub creation', () => {
     mockGetHub.mockResolvedValue(hub);
     await expect(
       new WaveHubCreationService().create(request, ctx)
-    ).resolves.toEqual(hub);
+    ).resolves.toEqual(createdHub);
     expect(mockPrepare).not.toHaveBeenCalled();
     expect(mockCommand).not.toHaveBeenCalled();
     expect(mockGetHub).toHaveBeenCalledWith(hub.id, ctx);
@@ -108,7 +140,7 @@ describe('Native private hub creation', () => {
     expect(refreshed).toBe(true);
     mockFindSaved.mockResolvedValue({ id: hub.id });
     mockGetHub.mockResolvedValue(hub);
-    await expect(service.create(request, ctx)).resolves.toEqual(hub);
+    await expect(service.create(request, ctx)).resolves.toEqual(createdHub);
     expect(mockCreate).toHaveBeenCalledTimes(1);
   });
   it.each([true, false])(

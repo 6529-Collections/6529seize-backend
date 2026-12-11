@@ -63,6 +63,7 @@ import {
   WAVES_ON_CHAIN_GROUP_VISIBILITY_MESSAGE
 } from '@/waves-freeze/waves-freeze';
 import { groupStays } from '@/waves-scope/waves-scope';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { isAnyGroupFrozen } from '@/waves-freeze/waves-freeze-scope';
 import {
   CatalogueRead,
@@ -3145,10 +3146,14 @@ export class UserGroupsService {
     ctx: RequestContext
   ): Promise<ApiGroupFull[]> {
     ctx.timer?.start('userGroupsService->mapForApi');
-    const displayNames = await moderationPresentationService.groupNames(
-      groups,
-      ctx
-    );
+    const [displayNames, chainIds] = await Promise.all([
+      moderationPresentationService.groupNames(groups, ctx),
+      toChainIdsForOutput(
+        'group',
+        groups.map((it) => it.id),
+        ctx
+      )
+    ]);
     const relatedProfiles = await identityFetcher.getOverviewsByIds(
       collections.distinct(
         groups
@@ -3188,6 +3193,7 @@ export class UserGroupsService {
       );
     const result = groups.map<ApiGroupFull>((it) => ({
       id: it.id,
+      chain_id: chainIds.get(it.id) ?? null,
       name: displayNames[it.id],
       visible: it.visible,
       is_private: !!it.is_private,
