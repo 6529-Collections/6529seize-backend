@@ -201,6 +201,7 @@ import { ApiGlobalRepCategoryGiversPage } from '@/api/generated/models/ApiGlobal
 import { ApiGlobalRepCategoryOverview } from '@/api/generated/models/ApiGlobalRepCategoryOverview';
 import { ApiGlobalRepCategoryRatingsPage } from '@/api/generated/models/ApiGlobalRepCategoryRatingsPage';
 import { ApiGlobalRepCategoryRecipientsPage } from '@/api/generated/models/ApiGlobalRepCategoryRecipientsPage';
+import { ApiGlobalRepCategorySuggestedCategory } from '@/api/generated/models/ApiGlobalRepCategorySuggestedCategory';
 import { ApiGlobalRepCategoryWaveContributorsPage } from '@/api/generated/models/ApiGlobalRepCategoryWaveContributorsPage';
 import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlobalRepCategoryWaveOverview';
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
@@ -248,6 +249,7 @@ import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts'
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
+import { ApiNftLinkResponse } from '@/api/generated/models/ApiNftLinkResponse';
 import { ApiNftMedia } from '@/api/generated/models/ApiNftMedia';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
@@ -3431,6 +3433,22 @@ export type GetNftMarketActivityRequest = Request<
   Record<string, never>
 >;
 
+export type GetNftLinkDataPathParams = Record<string, never>;
+
+export interface GetNftLinkDataQuery {
+  "url": string;
+}
+
+export type GetNftLinkDataResponse = ApiNftLinkResponse;
+
+export type GetNftLinkDataRequest = Request<
+  GetNftLinkDataPathParams,
+  ApiResponse<GetNftLinkDataResponse>,
+  never,
+  GetNftLinkDataQuery,
+  Record<string, never>
+>;
+
 export type GetNftOwnersPathParams = Record<string, never>;
 
 export interface GetNftOwnersQuery {
@@ -4262,6 +4280,22 @@ export type GetRememesUploadsRequest = Request<
   Record<string, never>
 >;
 
+export type SearchRepCategoriesPathParams = Record<string, never>;
+
+export interface SearchRepCategoriesQuery {
+  "param"?: string;
+}
+
+export type SearchRepCategoriesResponse = string[];
+
+export type SearchRepCategoriesRequest = Request<
+  SearchRepCategoriesPathParams,
+  ApiResponse<SearchRepCategoriesResponse>,
+  never,
+  SearchRepCategoriesQuery,
+  Record<string, never>
+>;
+
 export interface GetGlobalRepCategoryGiversPathParams {
   "category": string;
 }
@@ -4399,6 +4433,36 @@ export type GetGlobalRepCategoryWavesRequest = Request<
   ApiResponse<GetGlobalRepCategoryWavesResponse>,
   never,
   GetGlobalRepCategoryWavesQuery,
+  Record<string, never>
+>;
+
+export type CheckRepCategoryAvailabilityPathParams = Record<string, never>;
+
+export interface CheckRepCategoryAvailabilityQuery {
+  "param": string;
+}
+
+export type CheckRepCategoryAvailabilityResponse = boolean;
+
+export type CheckRepCategoryAvailabilityRequest = Request<
+  CheckRepCategoryAvailabilityPathParams,
+  ApiResponse<CheckRepCategoryAvailabilityResponse>,
+  never,
+  CheckRepCategoryAvailabilityQuery,
+  Record<string, never>
+>;
+
+export type GetTopRepCategoriesPathParams = Record<string, never>;
+
+export type GetTopRepCategoriesQuery = Record<string, never>;
+
+export type GetTopRepCategoriesResponse = ApiGlobalRepCategorySuggestedCategory[];
+
+export type GetTopRepCategoriesRequest = Request<
+  GetTopRepCategoriesPathParams,
+  ApiResponse<GetTopRepCategoriesResponse>,
+  never,
+  GetTopRepCategoriesQuery,
   Record<string, never>
 >;
 
