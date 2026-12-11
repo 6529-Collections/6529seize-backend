@@ -332,6 +332,29 @@ describe('ValidatorRosterReader', () => {
       );
     });
 
+    it('gives the smallest day among NAMED keys when a later one comes last', async () => {
+      const account = accountOf(1);
+      const reader = new ValidatorRosterReader(
+        gatewayOf(
+          keysState(
+            new Map([
+              [
+                account,
+                [
+                  [NAMED, 20500],
+                  [NAMED, 20700]
+                ]
+              ]
+            ])
+          )
+        ) as unknown as RosterGateway
+      );
+
+      await expect(reader.readNamedDays([account], pin)).resolves.toEqual(
+        new Map([[account, 20500]])
+      );
+    });
+
     it('gives null for an account whose listed keys are all dropped', async () => {
       const dropped = accountOf(1);
       const empty = accountOf(2);
