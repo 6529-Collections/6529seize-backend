@@ -450,6 +450,76 @@ describe('generateOpenApiRouteFiles', () => {
     );
   });
 
+  it('types a named primitive or primitive array response without a model import', () => {
+    const operation = (operationId: string, schemaName: string) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': {
+          content: {
+            'application/json': {
+              schema: { $ref: `#/components/schemas/${schemaName}` }
+            }
+          }
+        }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', 'ApiRepCategoryNames')
+        },
+        '/rep/categories/availability': {
+          get: operation(
+            'checkRepCategoryAvailability',
+            'ApiRepCategoryAvailability'
+          )
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', 'ApiRepCategoryCount')
+        },
+        '/rep/categories/top': {
+          get: operation('getTopRepCategories', 'ApiRepCategoryKind')
+        }
+      },
+      components: {
+        schemas: {
+          ApiRepCategoryNames: { type: 'array', items: { type: 'string' } },
+          ApiRepCategoryAvailability: { type: 'boolean' },
+          ApiRepCategoryCount: { type: 'integer' },
+          ApiRepCategoryKind: { type: 'string', enum: ['REP', 'NIC'] }
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number;'
+    );
+    expect(operations).not.toContain('models/ApiRepCategoryNames');
+    expect(operations).not.toContain('models/ApiRepCategoryAvailability');
+    expect(operations).not.toContain('models/ApiRepCategoryCount');
+    // A string enum has a generated model, so it is still imported.
+    expect(operations).toContain(
+      "import { ApiRepCategoryKind } from '@/api/generated/models/ApiRepCategoryKind';"
+    );
+  });
+
   it('generates request body model types for json body refs', () => {
     const document: OpenApiDocument = {
       paths: {
