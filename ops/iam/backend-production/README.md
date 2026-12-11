@@ -271,6 +271,24 @@ It grants no invocation, function-code, IAM or other-region access.
 `dropMediaSanitizer` is the first function to use it (production: one warm
 instance, about 22 USD a month).
 
+Its reach is wider than the functions this role deploys. Both statements
+apply to every function in `us-east-1`, so for any of them the role can:
+
+- create, repoint or delete aliases;
+- add or remove provisioned concurrency, which costs money and takes from
+  the account's unreserved concurrency;
+- attach any queue or stream to a `provisioned` alias, or move an existing
+  mapping onto one. The mapping then reads with that function's execution
+  role.
+
+On 2026-12-11 that includes six functions the role does not otherwise
+deploy: `dropForgeLaunchHandler` and `memesDistributionHandler` (deployed by
+the Drop Forge role), `allowlist-api`, `allowlist-token-pool-downloader`,
+`allowlist-worker` and `seize-monitoring-prod-logs`. The repository owner
+accepted this breadth on 2026-12-11, so developers can make any Lambda warm
+through its `serverless.yaml` without an administrator. Narrowing it later
+is a new policy version, installed by an administrator.
+
 The file has `ACCOUNT_ID` where the account id goes; replace it before
 validating or installing. Its manifest entry measures the committed file's
 compact JSON, placeholder included. An administrative identity installed it on
