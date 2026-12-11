@@ -46,12 +46,13 @@ describe('drop media sanitizer deployment', () => {
       '${self:custom.provisionedConcurrency.${opt:stage, self:provider.stage}, 0}'
     );
     expect(config.custom.provisionedConcurrency).toEqual({
-      staging: 1,
+      staging: 0,
       prod: 1
     });
     for (const instances of Object.values<number>(
       config.custom.provisionedConcurrency
     )) {
+      expect(instances).toBeLessThanOrEqual(1);
       expect(instances).toBeLessThan(fn.reservedConcurrency);
     }
   });
