@@ -551,22 +551,23 @@ function getResponseType(
     };
   }
 
-  // An inline primitive or array of primitives has no model to import.
-  const inlineType = getAliasTypeExpression(jsonSchema);
-  if (inlineType) {
-    return {
-      modelImports: [],
-      responseMode: 'json',
-      typeExpression: inlineType
-    };
-  }
-
   const csvSchema = successResponse?.content?.['text/csv']?.schema;
   if (csvSchema?.type === 'string') {
     return {
       modelImports: [],
       responseMode: 'raw',
       typeExpression: 'string'
+    };
+  }
+
+  // An inline primitive or array of primitives has no model to import.
+  // Checked after text/csv, so a route that also documents CSV stays raw.
+  const inlineType = getAliasTypeExpression(jsonSchema);
+  if (inlineType) {
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: inlineType
     };
   }
 
