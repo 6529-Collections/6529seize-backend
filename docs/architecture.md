@@ -280,6 +280,42 @@ interactive-art submission model without fetching arbitrary source content on
 the server. The template applies attribute escaping before every media branch;
 its separate URL guard also protects local previews, which do not use this API.
 
+## Drop media IPFS pins
+
+Authenticated `POST /drop-media/ipfs-pin` pins the published file of the
+caller's own, ready drop-media upload to IPFS and returns
+`{ ipfs_url, cid, sha256, size_bytes, mime_type }`. The request names the upload
+by its public URL, which must be an https URL on an accepted media origin with no
+query or fragment. An unknown upload and another profile's upload both get 403;
+an upload that is not `READY` gets 400. The service then reads the stored
+`public_url` from the media CDN, never the caller's spelling of it, with no
+redirect followed, a 15 second limit and at most 50,000,000 bytes (413 above
+that), which sits under the IPFS node's 50 MiB add limit.
+
+The address is a CIDv1 under one fixed import profile: sha2-256, raw leaves,
+262,144-byte chunks and the balanced UnixFS layout with at most 174 links per
+node. A file of at most one chunk is a raw block (`bafkrei...`), a larger one a
+dag-pb root (`bafybei...`). `src/decentralized-media/ipfs-fixed-profile-cid.ts`
+computes it from the bytes, and the uploader adds the file on its own (the
+configured `IPFS_API_UPLOAD_PATH` without `wrap-with-directory`, with
+`cid-version=1`, `raw-leaves=true` and `chunker=size-262144`). The API answers
+502 `DROP_MEDIA_IPFS_PIN_ADDRESS_MISMATCH` when the node's CID differs from the
+computed one, so a node set up with other import defaults cannot hand out an
+address that the bytes do not reproduce. The first consumer is the 6529 Stream
+create page: the Stream contracts accept an `ipfs://` location only in this form.
+
+The endpoint adds no upload path. The file's type allowlist, size budget and
+image sanitizing are those of the drop-media upload flow, and the pin holds
+whatever that flow published: a chat upload after privacy stripping, a
+`decision_entry` upload with the artist's original bytes. IPFS pins are
+permanent. A pin is not counted against the upload budget again: it re-reads one
+budgeted upload, and pinning the same file again returns the same address. The
+API rate limiter and the IPFS node's own add limit bound repeated calls. The
+read and the add run inside one API request, so a file near the size limit can
+run into the API's request timeout; retrying is safe. This endpoint writes
+nothing to Arweave. No new service, database schema, or migration is required;
+deploy `api`.
+
 ## Profile picture uploads
 
 Authenticated `POST /profiles/pfp/ipfs` accepts one multipart `pfp` file of at

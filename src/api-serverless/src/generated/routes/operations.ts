@@ -138,6 +138,8 @@ import { ApiDropForgePreparation } from '@/api/generated/models/ApiDropForgePrep
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { ApiDropForgeSettings } from '@/api/generated/models/ApiDropForgeSettings';
 import { ApiDropForgeSettingsRequest } from '@/api/generated/models/ApiDropForgeSettingsRequest';
+import { ApiDropMediaIpfsPinRequest } from '@/api/generated/models/ApiDropMediaIpfsPinRequest';
+import { ApiDropMediaIpfsPinResponse } from '@/api/generated/models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMetadataV2 } from '@/api/generated/models/ApiDropMetadataV2';
 import { ApiDropPartV2 } from '@/api/generated/models/ApiDropPartV2';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
@@ -2091,6 +2093,20 @@ export type RecoverDropForgeLaunchRequest = Request<
   ApiResponse<RecoverDropForgeLaunchResponse>,
   ApiDropForgeRecoveryRequest,
   RecoverDropForgeLaunchQuery,
+  Record<string, never>
+>;
+
+export type PinDropMediaToIpfsPathParams = Record<string, never>;
+
+export type PinDropMediaToIpfsQuery = Record<string, never>;
+
+export type PinDropMediaToIpfsResponse = ApiDropMediaIpfsPinResponse;
+
+export type PinDropMediaToIpfsRequest = Request<
+  PinDropMediaToIpfsPathParams,
+  ApiResponse<PinDropMediaToIpfsResponse>,
+  ApiDropMediaIpfsPinRequest,
+  PinDropMediaToIpfsQuery,
   Record<string, never>
 >;
 
