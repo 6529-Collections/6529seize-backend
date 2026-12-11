@@ -50,6 +50,7 @@ import { ApiArtworkDossierExportRequest } from '@/api/generated/models/ApiArtwor
 import { ApiArtworkMuseumRecord } from '@/api/generated/models/ApiArtworkMuseumRecord';
 import { ApiArtworkMuseumRecordInput } from '@/api/generated/models/ApiArtworkMuseumRecordInput';
 import { ApiArtworkMuseumRecords } from '@/api/generated/models/ApiArtworkMuseumRecords';
+import { ApiAvailableRatingCredit } from '@/api/generated/models/ApiAvailableRatingCredit';
 import { ApiBlocksPage } from '@/api/generated/models/ApiBlocksPage';
 import { ApiCollectAnalysis } from '@/api/generated/models/ApiCollectAnalysis';
 import { ApiCollectAnalysisRequest } from '@/api/generated/models/ApiCollectAnalysisRequest';
@@ -98,6 +99,7 @@ import { ApiCompetitionOutcomePage } from '@/api/generated/models/ApiCompetition
 import { ApiCompetitionPage } from '@/api/generated/models/ApiCompetitionPage';
 import { ApiCompetitionPausePage } from '@/api/generated/models/ApiCompetitionPausePage';
 import { ApiCompetitionVoterPage } from '@/api/generated/models/ApiCompetitionVoterPage';
+import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
 import { ApiConsolidationsPage } from '@/api/generated/models/ApiConsolidationsPage';
 import { ApiContentModerationBlockActivityItem } from '@/api/generated/models/ApiContentModerationBlockActivityItem';
@@ -207,6 +209,7 @@ import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlob
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
 import { ApiGlobalTdhHistoryPage } from '@/api/generated/models/ApiGlobalTdhHistoryPage';
 import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
+import { ApiGroupFull } from '@/api/generated/models/ApiGroupFull';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
@@ -278,6 +281,7 @@ import { ApiProfileCmsPrimaryPackage } from '@/api/generated/models/ApiProfileCm
 import { ApiProfileCmsValidationResult } from '@/api/generated/models/ApiProfileCmsValidationResult';
 import { ApiProfileCmsWalletGallerySnapshot } from '@/api/generated/models/ApiProfileCmsWalletGallerySnapshot';
 import { ApiProfilePreferences } from '@/api/generated/models/ApiProfilePreferences';
+import { ApiProfileProxy } from '@/api/generated/models/ApiProfileProxy';
 import { ApiProfileWaveActivityPage } from '@/api/generated/models/ApiProfileWaveActivityPage';
 import { ApiProposalFrameRequest } from '@/api/generated/models/ApiProposalFrameRequest';
 import { ApiProposalFrameResponse } from '@/api/generated/models/ApiProposalFrameResponse';
@@ -2108,6 +2112,22 @@ export type CreateProposalFrameRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropMediaUploadStatusPathParams {
+  "media_upload_id": string;
+}
+
+export type GetDropMediaUploadStatusQuery = Record<string, never>;
+
+export type GetDropMediaUploadStatusResponse = ApiCompleteMultipartUploadResponse;
+
+export type GetDropMediaUploadStatusRequest = Request<
+  GetDropMediaUploadStatusPathParams,
+  ApiResponse<GetDropMediaUploadStatusResponse>,
+  never,
+  GetDropMediaUploadStatusQuery,
+  Record<string, never>
+>;
+
 export type GetDropBookmarksStatusPathParams = Record<string, never>;
 
 export interface GetDropBookmarksStatusQuery {
@@ -2837,6 +2857,25 @@ export type E2eeSetTrustAndSafetyReportHoldRequest = Request<
   ApiResponse<E2eeSetTrustAndSafetyReportHoldResponse>,
   ApiE2eeReportHoldRequest,
   E2eeSetTrustAndSafetyReportHoldQuery,
+  Record<string, never>
+>;
+
+export type SearchUserGroupsPathParams = Record<string, never>;
+
+export interface SearchUserGroupsQuery {
+  "group_name"?: string;
+  "author_identity"?: string;
+  "created_at_less_than"?: number;
+  "include_profile_groups"?: boolean;
+}
+
+export type SearchUserGroupsResponse = ApiGroupFull[];
+
+export type SearchUserGroupsRequest = Request<
+  SearchUserGroupsPathParams,
+  ApiResponse<SearchUserGroupsResponse>,
+  never,
+  SearchUserGroupsQuery,
   Record<string, never>
 >;
 
@@ -4216,6 +4255,22 @@ export type PutProfilePreferencesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetProxyByIdPathParams {
+  "proxyId": string;
+}
+
+export type GetProxyByIdQuery = Record<string, never>;
+
+export type GetProxyByIdResponse = ApiProfileProxy;
+
+export type GetProxyByIdRequest = Request<
+  GetProxyByIdPathParams,
+  ApiResponse<GetProxyByIdResponse>,
+  never,
+  GetProxyByIdQuery,
+  Record<string, never>
+>;
+
 export type RefreshPushInstallationBadgePathParams = Record<string, never>;
 
 export type RefreshPushInstallationBadgeQuery = Record<string, never>;
@@ -4241,6 +4296,23 @@ export type RevokePushInstallationRequest = Request<
   ApiResponse<RevokePushInstallationResponse>,
   ApiRevokePushInstallationRequest,
   RevokePushInstallationQuery,
+  Record<string, never>
+>;
+
+export type GetCreditLeftPathParams = Record<string, never>;
+
+export interface GetCreditLeftQuery {
+  "rater": string;
+  "rater_representative"?: string;
+}
+
+export type GetCreditLeftResponse = ApiAvailableRatingCredit;
+
+export type GetCreditLeftRequest = Request<
+  GetCreditLeftPathParams,
+  ApiResponse<GetCreditLeftResponse>,
+  never,
+  GetCreditLeftQuery,
   Record<string, never>
 >;
 

@@ -11569,6 +11569,12 @@ paths:
         ready or failed, so ask again as soon as a response says processing; an
         upload not yet completed is answered at once.
       operationId: getDropMediaUploadStatus
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-media.handlers"
+          name: handleGetDropMediaUploadStatus
       parameters:
         - name: media_upload_id
           in: path
@@ -11582,10 +11588,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompleteMultipartUploadResponse"
+        "400":
+          description: "`media_upload_id` is not a UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
         "403":
-          description: Forbidden
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            the upload belongs to someone else.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Media upload not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /wave-media/multipart-upload:
     post:
       tags:
@@ -14765,6 +14789,15 @@ paths:
         - Groups
       summary: Search for user groups
       operationId: searchUserGroups
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/community-members/user-groups.handlers"
+          name: handleSearchUserGroups
       parameters:
         - name: group_name
           description: Partial or full name
@@ -14803,6 +14836,14 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiGroupFull"
+        "400":
+          description: >-
+            A filter is not valid: `created_at_less_than` is not an integer or
+            `include_profile_groups` is not a boolean.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     post:
       tags:
         - Groups
@@ -22236,6 +22277,13 @@ paths:
         - Proxies
       summary: Get proxy by ID
       operationId: getProxyById
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/proxies/proxies.handlers"
+          name: handleGetProxyById
       parameters:
         - name: proxyId
           in: path
@@ -22251,6 +22299,10 @@ paths:
                 $ref: "#/components/schemas/ApiProfileProxy"
         "404":
           description: Proxy not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /proxies/{proxyId}/actions:
     post:
       tags:
@@ -22609,6 +22661,13 @@ paths:
         - Ratings
       summary: Get available credit for rating
       operationId: getCreditLeft
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/ratings/ratings.handlers"
+          name: handleGetCreditLeft
       parameters:
         - name: rater
           in: query
@@ -22629,6 +22688,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiAvailableRatingCredit"
+        "400":
+          description: The `rater` query parameter is missing or empty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rememes:
     get:
       tags:
@@ -43153,7 +43218,10 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain, and always null for a hidden group (is_hidden), whose id is withheld too.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain, and always null for a hidden group (is_hidden), whose id is
+            withheld too.
         name:
           type: string
         author:
@@ -43276,7 +43344,9 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         name:
           type: string
         group:
@@ -43329,7 +43399,9 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         name:
           type: string
         group:
@@ -49476,10 +49548,9 @@ components:
             For ARTIST_ARTWORK_SUBMITTED, follows
             ApiArtistArtworkNotificationContext. For IDENTITY_REP and
             IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
-            the rating as the rater's proxy, when it can be named. It's left
-            out when you muted or blocked that identity. Naming it is best
-            effort, so a rating without `proxy` isn't proof that no proxy set
-            it.
+            the rating as the rater's proxy, when it can be named. It's left out
+            when you muted or blocked that identity. Naming it is best effort,
+            so a rating without `proxy` isn't proof that no proxy set it.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -49551,11 +49622,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/ApiIdentityOverview"
           description: >-
-            For IDENTITY_REP and IDENTITY_NIC: the identity that set the
-            rating as the rater's proxy, when it can be named. The rater is
-            the identity that granted it proxy TDH. It's left out when you
-            muted or blocked that identity. Naming it is best effort, so a
-            rating without `proxy` isn't proof that no proxy set it.
+            For IDENTITY_REP and IDENTITY_NIC: the identity that set the rating
+            as the rater's proxy, when it can be named. The rater is the
+            identity that granted it proxy TDH. It's left out when you muted or
+            blocked that identity. Naming it is best effort, so a rating without
+            `proxy` isn't proof that no proxy set it.
         vote:
           type: number
           format: double
@@ -56119,7 +56190,9 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         name:
           type: string
         picture:
@@ -56306,7 +56379,9 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         name:
           type: string
         pfp:
@@ -57106,7 +57181,9 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: The object's id on the 6529 chain; null while it is not on the chain.
+          description: >-
+            The object's id on the 6529 chain; null while it is not on the
+            chain.
         name:
           type: string
         picture:
