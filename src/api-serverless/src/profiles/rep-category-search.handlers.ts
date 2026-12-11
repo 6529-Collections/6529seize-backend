@@ -17,6 +17,9 @@ export async function handleGetTopRepCategories(
   req: GetTopRepCategoriesRequest
 ): Promise<GetTopRepCategoriesResponse> {
   const timer = Timer.getFromRequest(req);
+  // The route has no auth middleware (auth: none), so this context is always
+  // anonymous, as on the old hand-wired route: the suggestions are the same
+  // for every caller and never personalised.
   return globalRepCategoryApiService.getSuggestedCategories({
     timer,
     authenticationContext: await getAuthenticationContext(req, timer)
