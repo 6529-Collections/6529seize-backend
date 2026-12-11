@@ -79,10 +79,14 @@ export const RATING_EVENTS_PROXY_READS_A_PAGE = 100;
  * page that isn't the run's first then waits for the next run (OutOfTime),
  * so a run's end loses no proxy name. The run's first page is written with
  * the rows still unread naming the rater only, counted in the report, so
- * slow proxy reads never hold the follower back. It waits too when the run
- * ended before its first proxy read. It is one gateway read's
- * timeout (CHAIN_GATEWAY_TIMEOUT_MS's default), so a read started before
- * it ends by the deadline unless it is retried.
+ * slow proxy reads never hold the follower back. The first page waits too
+ * when the run ended before its first proxy read. A first page that
+ * reaches the reserve before its first proxy read, but before the
+ * deadline, is still written with its rows naming the rater only, so a
+ * page whose earlier steps take nearly the whole run still moves on. The
+ * reserve is one gateway read's timeout (CHAIN_GATEWAY_TIMEOUT_MS's
+ * default), so a read started before it ends by the deadline unless it is
+ * retried.
  */
 export const RATING_EVENTS_PROXY_WRITE_RESERVE_MS = 10_000;
 
