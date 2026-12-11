@@ -38,12 +38,14 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // fields are unchanged, so older clients keep working.
   'schema ApiSeizeSettings.required': ['consolidation'],
   // Waves, wave summaries and groups gain stays_on_site: a response field
-  // added, so existing clients are unaffected.
-  'schema ApiWave.required': ['stays_on_site'],
-  'schema ApiWaveMin.required': ['stays_on_site'],
-  'schema ApiGroupFull.required': ['stays_on_site'],
+  // added, so existing clients are unaffected. They and the groups a wave
+  // shows then gain chain_id (null while not on the 6529 chain) the same way.
+  'schema ApiWave.required': ['stays_on_site', 'chain_id'],
+  'schema ApiWaveMin.required': ['stays_on_site', 'chain_id'],
+  'schema ApiGroupFull.required': ['stays_on_site', 'chain_id'],
+  'schema ApiGroup.required': ['chain_id'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site'],
+  'schema ApiWaveOverview.required': ['stays_on_site', 'chain_id'],
   // Every NFT row has always carried edition_size_floor (an int column of the
   // nfts table); the spec now lists it.
   'schema ApiNft.required': ['edition_size_floor']

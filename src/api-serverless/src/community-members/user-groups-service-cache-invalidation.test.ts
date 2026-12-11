@@ -127,6 +127,7 @@ function anApiGroupFull(
 ): ApiGroupFull {
   return {
     id: GROUP_ID,
+    chain_id: null,
     name: 'Group 1',
     visible: true,
     is_private: false,
