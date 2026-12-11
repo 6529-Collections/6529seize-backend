@@ -33,7 +33,7 @@ jest.mock('passport', () => ({
  * `x-6529-router`; never raise it. A new endpoint goes in `openapi.yaml`
  * with `x-6529-router` instead.
  */
-const HAND_WIRED_ROUTE_CEILING = 264;
+const HAND_WIRED_ROUTE_CEILING = 253;
 
 /** Spec operations with no route here: `METHOD /path` as in `openapi.yaml`. */
 const SPEC_ONLY_OPERATIONS: readonly { key: string; reason: string }[] = [
