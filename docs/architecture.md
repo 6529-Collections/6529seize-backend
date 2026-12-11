@@ -4918,31 +4918,45 @@ counts, written even when the roster has no wallets), `validator_wallet_days`
 `first_day`, `last_day`). `first_day` is the day the wallet's keys were
 named: the smallest `KeyAuth.changedDay` among its account's keys with
 status NAMED. A renewal that names the same key keeps that day, and so does
-a key's move from a wallet to its identity. It is the date the gateway's
-validators read gives as a key's `namedDay`. It is not the first roster day,
+a key's move from a wallet to its identity. The job reads `KeyAuth` through
+the gateway's state read (`/v1/state/<key>`), which every node release
+since 0.31.1 serves with these fields. The gateway's validators read gives
+the same date as a key's `namedDay` once a release carries it. It is not the first roster day,
 which comes a day or two later and which the chain keeps for only about a
 week. A validator that replaced all its keys before the job first recorded
 it is dated by the replacement. `first_day` only ever moves earlier (`least`
 on each write), so a pause keeps the date, and a date an earlier version of
 the job took from a renewal is corrected by the next run. An admitted wallet whose
 account holds no NAMED key fails the run: nothing is recorded for the day,
-and no date is made up. `last_day` is the newest roster day the wallet was
+and no date is made up. So does a record the gateway doesn't give (absent,
+or of a family its release can't decode): nothing is written, so no stored
+date is blanked or moved later. `last_day` is the newest roster day the wallet was
 on (`greatest` on each write). The tables are created
 by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
 check keeps them (EXEMPT), as no source holds past rosters. A day recorded
 wrongly is corrected by hand: delete its rows from `validator_roster_days`
 and `validator_wallet_days`, then set each wallet's `last_day` to its newest
-remaining day, deleting a wallet with none; `first_day` stays the chain's
-date.
+remaining day, deleting a wallet with none. A wrong `first_day` never heals
+by itself, as `least` never moves it later: it is set by hand to the
+chain's `KeyAuth` date.
 
 The API derives identities at read time through the chain's bindings, as the
 identity chain mirror keeps them: a wallet's `identity_chain_wallets` row
 (from AddressBinding) names its principal, and `identity_chain_principals`
 gives the principal's profile id. A wallet the chain binds to no identity
 gives no badge, whatever 6529.io's consolidations say. So the badge depends
-on the identity chain mirror (`FEATURE_IDENTITY_CHAIN_MIRROR`, run by the
-delegations loop) keeping those two tables: in an environment where the
-mirror doesn't run, no identity gets a badge. It is one query,
+on the identity chain mirror keeping those two tables: in an environment
+where the mirror has never run, no identity gets a badge. The delegations
+loop runs the mirror from switch-on with `FEATURE_IDENTITY_CHAIN_MIRROR` on;
+both come from the environment's secret, not the deploy config. The API reads the
+mirror's current rows, not the bindings at the roster's height. While the
+mirror is behind, a wallet bound since its cursor gets no badge yet, and a
+wallet unbound or moved since then still shows under its former identity
+until the mirror catches up. A mirror that stopped leaves its last rows,
+and the badges follow them. When the bindings start again from the
+import's start (on a relaunch of the chain), the mirror clears
+`identity_chain_wallets` and reads them again, and badges drop until it
+has caught up. It is one query,
 cached in memory for 60 seconds (`src/validators/validator-badges.ts`): an
 identity is a validator when one of its wallets' `last_day` is the newest recorded roster
 day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
@@ -4957,4 +4971,9 @@ Deploy order in each environment: `dbMigrationsLoop` with
 production only after an administrator attaches
 `ValidatorRosterProductionDeployment`), then `api`. The identity chain mirror
 must already run there (`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API
-finds no validating identity.
+finds no validating identity. Before deploying, a person checks in that
+environment's database that the mirror is current. Its
+`identity_chain_mirror_state` row `identity` has `bindings_next_height` set,
+close to the gateway's finalized height (`/v1/status`), and an `updated_at`
+(ms) from the last few minutes. `identity_chain_wallets` and
+`identity_chain_principals` have rows.

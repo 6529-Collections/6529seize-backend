@@ -263,10 +263,10 @@ export class ValidatorRosterReader {
   /**
    * Each account's named day, `concurrency` accounts at a time: the
    * smallest `changedDay` among the keys its KeyAuthAt list holds with
-   * status NAMED. For each such key that is the day an authorization of the
-   * account named it; a renewal that names the same key keeps it, and so
-   * does a key's move from a wallet to its identity. Null for an account
-   * whose list holds no NAMED key. A listed record that is absent throws.
+   * status NAMED. For each such key that is the day an authorization named
+   * it; a renewal that names the same key keeps it, and so does a key's
+   * move from a wallet to its identity. Null for an account whose list
+   * holds no NAMED key. A listed record that is absent throws.
    */
   async readNamedDays(
     accounts: readonly string[],
