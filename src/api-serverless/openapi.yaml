@@ -11613,6 +11613,14 @@ paths:
                 $ref: "#/components/schemas/ApiStartMultipartMediaUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /wave-media/multipart-upload/part:
     post:
       tags:
@@ -11641,6 +11649,14 @@ paths:
                 $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /wave-media/multipart-upload/completion:
     post:
       tags:
@@ -11674,6 +11690,14 @@ paths:
                 $ref: "#/components/schemas/ApiCompleteMultipartUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/boosted-drops:
     get:
       tags:
@@ -25200,6 +25224,14 @@ paths:
                 $ref: "#/components/schemas/ApiCreateMediaUrlResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /waves-overview:
     get:
       tags:
