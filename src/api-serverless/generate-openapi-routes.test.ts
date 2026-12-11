@@ -516,6 +516,45 @@ describe('generateOpenApiRouteFiles', () => {
     expect(operations).not.toContain('@/api/generated/models/');
   });
 
+  it('keeps a route raw when its 200 documents CSV next to an inline JSON primitive', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories/export': {
+          get: {
+            operationId: 'exportRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleExportRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': { schema: { type: 'string' } },
+                  'text/csv': { schema: { type: 'string' } }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const routes = getFile(document, 'openapi-generated.routes.ts');
+
+    expect(routes).toContain(
+      [
+        '    await runOpenApiRawOperation(req, res, () =>',
+        '      handleExportRepCategories(req, res)',
+        '    );'
+      ].join('\n')
+    );
+  });
+
   it.each([
     ['an inline enum', { type: 'string', enum: ['REP', 'NIC'] }],
     ['an inline object', { type: 'object', properties: {} }],
