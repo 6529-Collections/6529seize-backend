@@ -1,0 +1,79 @@
+{
+  "description": "Wave 3 B1, anonymous: GET /api/ratings/credit, GET /api/proxies/{proxyId}, GET /api/groups and GET /api/drop-media/uploads/{media_upload_id}, with the error cases a client can hit. The upload status needs a signed-in uploader, so anonymous calls see the 401 only.",
+  "ignore": [],
+  "requests": [
+    { "name": "credit", "path": "/api/ratings/credit?rater=punk6529" },
+    {
+      "name": "credit trailing slash",
+      "path": "/api/ratings/credit/?rater=punk6529"
+    },
+    {
+      "name": "credit with representative",
+      "path": "/api/ratings/credit?rater=punk6529&rater_representative=6529er"
+    },
+    {
+      "name": "credit unknown rater",
+      "path": "/api/ratings/credit?rater=no-such-identity-b1"
+    },
+    {
+      "name": "credit unknown representative",
+      "path": "/api/ratings/credit?rater=punk6529&rater_representative=no-such-identity-b1"
+    },
+    { "name": "credit missing rater", "path": "/api/ratings/credit" },
+    { "name": "credit empty rater", "path": "/api/ratings/credit?rater=" },
+    {
+      "name": "proxies received by punk6529",
+      "path": "/api/profiles/punk6529/proxies/received",
+      "capture": { "proxy": "/0/id" }
+    },
+    { "name": "proxy", "path": "/api/proxies/{proxy}" },
+    { "name": "proxy trailing slash", "path": "/api/proxies/{proxy}/" },
+    { "name": "proxy unknown", "path": "/api/proxies/no-such-proxy-b1" },
+    {
+      "name": "groups",
+      "path": "/api/groups",
+      "capture": {
+        "author": "/0/created_by/handle",
+        "created": "/0/created_at"
+      }
+    },
+    { "name": "groups trailing slash", "path": "/api/groups/" },
+    { "name": "groups by name", "path": "/api/groups?group_name=meme" },
+    {
+      "name": "groups by author",
+      "path": "/api/groups?author_identity={author}"
+    },
+    {
+      "name": "groups unknown author",
+      "path": "/api/groups?author_identity=no-such-identity-b1"
+    },
+    {
+      "name": "groups created before",
+      "path": "/api/groups?created_at_less_than={created}"
+    },
+    {
+      "name": "groups blank filters",
+      "path": "/api/groups?group_name=&author_identity=&created_at_less_than=&include_profile_groups="
+    },
+    {
+      "name": "groups with profile groups",
+      "path": "/api/groups?include_profile_groups=true"
+    },
+    {
+      "name": "groups bad created_at_less_than",
+      "path": "/api/groups?created_at_less_than=soon"
+    },
+    {
+      "name": "groups bad include_profile_groups",
+      "path": "/api/groups?include_profile_groups=maybe"
+    },
+    {
+      "name": "upload status anonymous",
+      "path": "/api/drop-media/uploads/3f2b8c1e-5d4a-4e6f-9a0b-1c2d3e4f5a6b"
+    },
+    {
+      "name": "upload status anonymous, not a UUID",
+      "path": "/api/drop-media/uploads/not-a-uuid"
+    }
+  ]
+}

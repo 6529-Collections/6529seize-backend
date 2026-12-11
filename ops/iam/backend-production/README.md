@@ -317,7 +317,9 @@ Install it as a customer-managed policy named
 deployment role, through the administrative identity after Access Analyzer
 validation and positive/negative simulation, before the worker's first
 production deploy. The existing policies, trust policy and runtime role remain
-unchanged. Deploy through the ordinary GitHub workflow afterward.
+unchanged. An administrative identity installed it on 2026-12-11 as version
+v1, attached to this role (`verification.json`, `later_installations`,
+records the checks). Deploy through the ordinary GitHub workflow afterward.
 
 ## Claims media recovery alarm
 
