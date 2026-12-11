@@ -32,7 +32,7 @@ const INDEX_IMPORTS = [
   "'../sentry.context' * as sentryContext",
   "'../sql-executor' { sqlExecutor }",
   "'./db-dumps-daily-tables' { DB_DUMPS_DAILY_TABLES }",
-  "'./xtdh-grants-file' { retryXTdhGrantsFile, writeXTdhGrantsFile }",
+  "'./xtdh-grants-file' { isXTdhGrantsFileDay, retryXTdhGrantsFile, writeXTdhGrantsFile }",
   "'@/constants' { NFTDELEGATION_BLOCKS_TABLE }",
   "'@aws-sdk/client-s3' { PutObjectCommand, S3Client }",
   "'aws-lambda' type { Context }",

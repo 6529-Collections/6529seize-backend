@@ -7,16 +7,20 @@ import { json2csv } from 'json-2-csv';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { doInDbContext } from '../secrets';
 import type { Context } from 'aws-lambda';
-import { retryXTdhGrantsFile, writeXTdhGrantsFile } from './xtdh-grants-file';
+import {
+  isXTdhGrantsFileDay,
+  retryXTdhGrantsFile,
+  writeXTdhGrantsFile
+} from './xtdh-grants-file';
 
 const logger = Logger.get('DB_DUMPS_DAILY');
 const s3 = new S3Client({ region: 'eu-west-1' });
 
 /**
  * The daily dump runs for its schedule's event (source aws.events) or an
- * empty event. An event naming a `job` runs that job (the chain exports,
- * invoked by hand). Anything else fails, so a misspelled job never runs
- * the dump.
+ * empty event. An event naming a `job` runs that job: the xTDH grants file
+ * retry from its schedule, or the chain exports, invoked by hand. Anything
+ * else fails, so a misspelled job never runs the dump.
  */
 export function isDailyDumpEvent(event: unknown): boolean {
   if (!event || typeof event !== 'object' || Array.isArray(event)) {
@@ -121,7 +125,16 @@ async function dumpDaily() {
 }
 
 // Writes today's grants file if the daily dump didn't, quietly otherwise.
+// Outside 11 to 14 December it only logs that it skipped, with no database
+// or S3 call.
 async function retryGrantsFile() {
+  const now = new Date();
+  if (!isXTdhGrantsFileDay(now)) {
+    logger.info(
+      '[XTDH GRANTS FILE RETRY] : [SKIPPED] outside 11 to 14 December 2026'
+    );
+    return;
+  }
   await doInDbContext(
     async () => {
       const result = await retryXTdhGrantsFile({
@@ -129,7 +142,7 @@ async function retryGrantsFile() {
         s3,
         bucket: process.env.AWS_6529_IMAGES_BUCKET_NAME,
         nodeEnv: process.env.NODE_ENV,
-        now: new Date()
+        now
       });
       logger.info(
         'written' in result

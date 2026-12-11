@@ -250,6 +250,14 @@ interface FileTarget {
   readonly key: string;
 }
 
+/** True on a UTC day from 11 to 14 December 2026, the days with a file. */
+export function isXTdhGrantsFileDay(now: Date): boolean {
+  const today = utcDay(now.getTime());
+  return (
+    today >= XTDH_GRANTS_FILE_FIRST_DAY && today <= XTDH_GRANTS_FILE_LAST_DAY
+  );
+}
+
 // Today's file, or null outside 11 to 14 December. Throws without a bucket
 // or NODE_ENV.
 function fileTarget({
@@ -257,10 +265,10 @@ function fileTarget({
   nodeEnv,
   now
 }: XTdhGrantsFileArgs): FileTarget | null {
-  const today = utcDay(now.getTime());
-  if (today < XTDH_GRANTS_FILE_FIRST_DAY || today > XTDH_GRANTS_FILE_LAST_DAY) {
+  if (!isXTdhGrantsFileDay(now)) {
     return null;
   }
+  const today = utcDay(now.getTime());
   if (!bucket || !nodeEnv) {
     throw new Error(
       `xTDH grants file for ${today} not written: the bucket or NODE_ENV is unset`
@@ -314,7 +322,9 @@ export type XTdhGrantsFileRetry =
  * answers a missing key with 403 when the reader can't list the bucket.
  * The write is then conditional (If-None-Match: *), so a file that is out
  * is never replaced, whatever the role can read. S3 refuses it with 412,
- * or 409 when another write of the key is under way.
+ * which counts as out. A 409, another write of the key under way, throws
+ * like any other failure, since that write can still fail. The Lambda then
+ * tries again.
  */
 export async function retryXTdhGrantsFile(
   args: XTdhGrantsFileArgs
@@ -339,18 +349,13 @@ export async function retryXTdhGrantsFile(
   try {
     await args.s3.send(putFile(target, body, true));
   } catch (error) {
-    if (isOneOf(error, [412, 409], CONDITIONAL_WRITE_REFUSALS)) {
+    if (isOneOf(error, [412], ['PreconditionFailed'])) {
       return alreadyOut;
     }
     throw error;
   }
   return { written: target.key };
 }
-
-const CONDITIONAL_WRITE_REFUSALS = [
-  'PreconditionFailed',
-  'ConditionalRequestConflict'
-];
 
 async function fileIsOut(
   s3: XTdhGrantsFileS3,

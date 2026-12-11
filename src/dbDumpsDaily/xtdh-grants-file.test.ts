@@ -1,5 +1,6 @@
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import {
+  isXTdhGrantsFileDay,
   retryXTdhGrantsFile,
   writeXTdhGrantsFile,
   XTDH_GRANTS_FILE_COLUMNS,
@@ -357,6 +358,15 @@ const sent = (s3: ReturnType<typeof retryS3>) =>
   );
 
 describe('the xTDH grants file retry', () => {
+  it.each([
+    ['2026-12-10T23:59:59.999Z', false],
+    ['2026-12-11T00:00:00.000Z', true],
+    ['2026-12-14T23:59:59.999Z', true],
+    ['2026-12-15T00:00:00.000Z', false]
+  ])('counts %s as a file day: %s', (at, isDay) => {
+    expect(isXTdhGrantsFileDay(new Date(at))).toBe(isDay);
+  });
+
   it('writes the missing file with the daily body, only if it is still missing', async () => {
     const daily = fakeS3();
     await write(fakeDb(), daily);
@@ -391,21 +401,23 @@ describe('the xTDH grants file retry', () => {
     expect(s3.send).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['a 412, the file came out after the HEAD', 412, 'PreconditionFailed'],
-    [
-      'a 409, another write of the file is under way',
-      409,
-      'ConditionalRequestConflict'
-    ]
-  ])(
-    'skips when S3 refuses the conditional write with %s',
-    async (_what, status, name) => {
-      const s3 = retryS3({ put: s3Error(status, name) });
-      await expect(retry(fakeDb(), s3)).resolves.toEqual(ALREADY_OUT);
-      expect(s3.send).toHaveBeenCalledTimes(2);
-    }
-  );
+  it('skips when S3 refuses the conditional write with a 412, as the file came out after the HEAD', async () => {
+    const s3 = retryS3({ put: s3Error(412, 'PreconditionFailed') });
+    await expect(retry(fakeDb(), s3)).resolves.toEqual(ALREADY_OUT);
+    expect(s3.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips a file that is out when the role can't read it: a 403 on the HEAD, then a 412 on the write", async () => {
+    const s3 = retryS3({
+      head: s3Error(403, 'Forbidden'),
+      put: s3Error(412, 'PreconditionFailed')
+    });
+    await expect(retry(fakeDb(), s3)).resolves.toEqual(ALREADY_OUT);
+    expect(sent(s3)).toEqual([
+      { head: expect.anything() },
+      { put: expect.objectContaining({ IfNoneMatch: '*' }) }
+    ]);
+  });
 
   it("skips, and writes nothing, when the stats in force aren't today's", async () => {
     const s3 = retryS3();
@@ -429,7 +441,10 @@ describe('the xTDH grants file retry', () => {
   it.each([
     ['the HEAD fails', 'head', 500, 'InternalError'],
     ['the put is denied', 'put', 403, 'AccessDenied'],
-    ['the put fails', 'put', 500, 'InternalError']
+    ['the put fails', 'put', 500, 'InternalError'],
+    // Another write of the key is under way, and it can still fail. The
+    // Lambda's own retry then checks again.
+    ['the put meets a 409', 'put', 409, 'ConditionalRequestConflict']
   ] as const)('throws when %s', async (_what, step, status, name) => {
     const error = s3Error(status, name);
     await expect(retry(fakeDb(), retryS3({ [step]: error }))).rejects.toBe(

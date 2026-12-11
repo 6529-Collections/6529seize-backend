@@ -3739,16 +3739,18 @@ tries a few minutes apart, and each try reruns the table dumps.
 
 A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
 `{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
-couldn't (`retryXTdhGrantsFile`). It runs no table dump. It sends a HEAD
-for the file's key first, and stops when the file is out. A 404 or a 403
-both count as missing, since S3 answers 403 for a missing key when the
-role can't list the bucket. The write is then conditional
+couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
+December it only logs that it skipped, with no database or S3 call. It
+sends a HEAD for the file's key first, and stops when the file is out. A
+404 or a 403 both count as missing, since S3 answers 403 for a missing key
+when the role can't list the bucket. The write is then conditional
 (`If-None-Match: *`), so a file that's out is never replaced: S3 refuses
-it with 412, or 409 while another write of the key is under way, and the
-retry stops. When the stats in force still aren't today's, the retry logs
-that it skipped and doesn't throw, so the Lambda doesn't try it again.
-Any other failure throws. A day whose file neither the daily run nor the
-last retry wrote has no file.
+it with 412, and the retry stops. A 409, another write of the key under
+way, throws, since that write can still fail, so the Lambda tries again a
+few minutes later. When the stats in force still aren't today's, the
+retry logs that it skipped and doesn't throw, so the Lambda doesn't try it
+again. Any other failure throws. A day whose file neither the daily run
+nor the last retry wrote has no file.
 
 ### Private artwork documentation archive
 
