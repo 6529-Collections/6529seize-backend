@@ -4878,8 +4878,12 @@ validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
 and `ApiIdentityOverviewBadges`, present only while the identity is a
 validator. The roster list has no public route, so the backend reproduces it
 from the chain's state through the chain gateway (`chainGatewayClient.getState`):
-`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
-No validator or gateway change is involved.
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17),
+and for each admitted wallet its account's `ValidatorAuth` (0x0C12),
+`KeyAuthAt` (0x0C14) and `KeyAuth` (0x0C13) records. No validator or gateway
+change is involved. The list stays reproduced until the gateway serves a
+day's own list; the job will then read that list and drop its port of the
+rule.
 
 `validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
 `validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
@@ -4899,7 +4903,10 @@ fix), and no exclusion through day D. The seat cap, one seat per
 consolidation cluster and the slices are not reproduced, so each run logs its
 count beside `Roster[D].accounts` and reports a difference to Sentry as a
 warning when its count is below the chain's or more than 5 above it
-(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. For each admitted
+wallet it then reads, at the same height and 8 wallets at a time, its
+account's `ValidatorAuth.listed`, each `KeyAuthAt[(account, i)]` below it and
+that key's `KeyAuth`: about four reads a wallet. A height the gateway drops mid-run is
 pinned again and the run starts over. Missed days are not backfilled: the
 chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
 the other gateway users; its own setting, `https://gateway.6529.io`, applies
@@ -4908,19 +4915,50 @@ only where the shared secret names no gateway. Public state reads need no key.
 One transaction per day writes `validator_roster_days` (the day with its
 counts, written even when the roster has no wallets), `validator_wallet_days`
 (wallet, day; never updated or deleted) and `validator_wallets` (wallet,
-`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
-authorization when it is first seen (the roster day when the chain gives
-none) and never moves, so a pause or a re-authorization keeps the date;
-`last_day` is the newest roster day the wallet was on. The tables are created
+`first_day`, `last_day`). `first_day` is the day the wallet's keys were
+named: the smallest `KeyAuth.changedDay` among its account's keys with
+status NAMED. A renewal that names the same key keeps that day, and so does
+a key's move from a wallet to its identity. The job reads `KeyAuth` through
+the gateway's state read (`/v1/state/<key>`), which every node release
+since 0.31.1 serves with these fields. The gateway's validators read gives
+the same date as a key's `namedDay` once a release carries it. It is not the first roster day,
+which comes a day or two later and which the chain keeps for only about a
+week. A validator that replaced all its keys before the job first recorded
+it is dated by the replacement. `first_day` only ever moves earlier (`least`
+on each write), so a pause keeps the date, and a date an earlier version of
+the job took from a renewal is corrected by the next run. An admitted wallet whose
+account holds no NAMED key fails the run: nothing is recorded for the day,
+and no date is made up. So does a record the gateway doesn't give (absent,
+or of a family its release can't decode): nothing is written, so no stored
+date is blanked or moved later. `last_day` is the newest roster day the wallet was
+on (`greatest` on each write). The tables are created
 by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
 check keeps them (EXEMPT), as no source holds past rosters. A day recorded
-wrongly is corrected by hand: delete its rows from the three tables and
-recompute `validator_wallets` from `validator_wallet_days`.
+wrongly is corrected by hand: delete its rows from `validator_roster_days`
+and `validator_wallet_days`, then set each wallet's `last_day` to its newest
+remaining day, deleting a wallet with none. A wrong `first_day` never heals
+by itself, as `least` never moves it later: it is set by hand to the
+chain's `KeyAuth` date.
 
-The API derives identities at read time through active consolidations
-(`address_consolidation_keys` → `identities`) in one query, cached in memory
-for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
-validator when one of its wallets' `last_day` is the newest recorded roster
+The API derives identities at read time through the chain's bindings, as the
+identity chain mirror keeps them: a wallet's `identity_chain_wallets` row
+(from AddressBinding) names its principal, and `identity_chain_principals`
+gives the principal's profile id. A wallet the chain binds to no identity
+gives no badge, whatever 6529.io's consolidations say. So the badge depends
+on the identity chain mirror keeping those two tables: in an environment
+where the mirror has never run, no identity gets a badge. The delegations
+loop runs the mirror from switch-on with `FEATURE_IDENTITY_CHAIN_MIRROR` on;
+both come from the environment's secret, not the deploy config. The API reads the
+mirror's current rows, not the bindings at the roster's height. While the
+mirror is behind, a wallet bound since its cursor gets no badge yet, and a
+wallet unbound or moved since then still shows under its former identity
+until the mirror catches up. A mirror that stopped leaves its last rows,
+and the badges follow them. When the bindings start again from the
+import's start (on a relaunch of the chain), the mirror clears
+`identity_chain_wallets` and reads them again, and badges drop until it
+has caught up. It is one query,
+cached in memory for 60 seconds (`src/validators/validator-badges.ts`): an
+identity is a validator when one of its wallets' `last_day` is the newest recorded roster
 day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
 its wallets. A newest roster day more than one day behind today counts as no
 roster, so badges go when the job stops recording. A failed read answers "no
@@ -4931,4 +4969,11 @@ and placeholder authors carry no badge.
 Deploy order in each environment: `dbMigrationsLoop` with
 `db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
 production only after an administrator attaches
-`ValidatorRosterProductionDeployment`), then `api`.
+`ValidatorRosterProductionDeployment`), then `api`. The identity chain mirror
+must already run there (`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API
+finds no validating identity. Before deploying, a person checks in that
+environment's database that the mirror is current. Its
+`identity_chain_mirror_state` row `identity` has `bindings_next_height` set,
+close to the gateway's finalized height (`/v1/status`), and an `updated_at`
+(ms) from the last few minutes. `identity_chain_wallets` and
+`identity_chain_principals` have rows.

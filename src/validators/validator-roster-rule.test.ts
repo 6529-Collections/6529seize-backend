@@ -3,7 +3,6 @@ import {
   admitsAt,
   DAY_MS,
   dayStartMs,
-  firstDayOf,
   leaseEnded,
   listedAtFix,
   RosterCandidate,
@@ -161,22 +160,6 @@ describe('listedAtFix', () => {
         expect(listedAtFix(candidate, AT)).toBe(offset <= 0);
       })
     );
-  });
-});
-
-describe('firstDayOf', () => {
-  it('is the UTC day of the authorization', () => {
-    fc.assert(
-      fc.property(fc.integer({ min: 1, max: AT.leaseAtMs }), (authorizedMs) => {
-        expect(firstDayOf(aCandidate({ authorizedMs }), DAY)).toBe(
-          utcDayOf(authorizedMs)
-        );
-      })
-    );
-  });
-
-  it('is the roster day when the chain gives no authorization time', () => {
-    expect(firstDayOf(aCandidate({ authorizedMs: 0 }), DAY)).toBe(DAY);
   });
 });
 

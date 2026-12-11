@@ -1,6 +1,6 @@
 import {
-  ADDRESS_CONSOLIDATION_KEY,
-  IDENTITIES_TABLE,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
+  IDENTITY_CHAIN_WALLETS_TABLE,
   VALIDATOR_ROSTER_DAYS_TABLE,
   VALIDATOR_WALLET_DAYS_TABLE,
   VALIDATOR_WALLETS_TABLE
@@ -11,13 +11,19 @@ import {
   SqlExecutor
 } from '@/sql-executor';
 
-/** A wallet on a roster day, with the day it was authorized. */
+/** A wallet on a roster day, with the day its keys were named. */
 export interface RosterWallet {
   /** Lowercase address. */
   readonly wallet: string;
-  /** UTC day of its chain authorization: its first day if it is new. */
+  /**
+   * The smallest `KeyAuth.changedDay` among its account's NAMED keys at the
+   * run's height: its first day, unless one recorded before is earlier.
+   */
   readonly firstDay: number;
 }
+
+/** Wallet rows written by one insert statement. */
+const WALLET_ROWS_PER_INSERT = 500;
 
 /** A roster day's counts, kept with the day. */
 export interface RosterDayCounts {
@@ -57,10 +63,12 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
 
   /**
    * Records day `day`'s roster in one transaction: the day itself, even
-   * with no wallets, then its wallets' day rows, a row for each wallet not
-   * seen before (its first day set once, never moved), and `last_day = day`
-   * for every wallet on the roster. Running it again for the same day
-   * changes nothing.
+   * with no wallets, then its wallets' day rows, and each wallet's row: a
+   * new wallet's first day as given; for one seen before, `first_day` only
+   * ever moves earlier (`least`) and `last_day` only later (`greatest`), so
+   * a pause, a renewal or a day recorded out of turn keeps the dates.
+   * Running it again for the same day with the same wallets changes
+   * nothing.
    */
   async recordDay(
     day: number,
@@ -92,43 +100,49 @@ export class ValidatorWalletsDb extends LazyDbAccessCompatibleService {
         undefined,
         { connection, ignoreDuplicates: true }
       );
-      await this.db.bulkInsert(
-        VALIDATOR_WALLETS_TABLE,
-        wallets.map((it) => ({
-          wallet: it.wallet,
-          first_day: it.firstDay,
-          last_day: day
-        })),
-        ['wallet', 'first_day', 'last_day'],
-        undefined,
-        { connection, ignoreDuplicates: true }
-      );
-      await this.db.execute(
-        `update ${VALIDATOR_WALLETS_TABLE}
-         set last_day = :day
-         where wallet in (:wallets) and last_day < :day`,
-        { day, wallets: wallets.map((it) => it.wallet) },
-        { wrappedConnection: connection }
-      );
+      for (let i = 0; i < wallets.length; i += WALLET_ROWS_PER_INSERT) {
+        const params: Record<string, unknown> = { day };
+        const values = wallets
+          .slice(i, i + WALLET_ROWS_PER_INSERT)
+          .map((it, j) => {
+            params[`w${j}`] = it.wallet;
+            params[`f${j}`] = it.firstDay;
+            return `(:w${j}, :f${j}, :day)`;
+          })
+          .join(', ');
+        await this.db.execute(
+          `insert into ${VALIDATOR_WALLETS_TABLE} (wallet, first_day, last_day)
+           values ${values} as new
+           on duplicate key update
+             first_day = least(${VALIDATOR_WALLETS_TABLE}.first_day, new.first_day),
+             last_day = greatest(${VALIDATOR_WALLETS_TABLE}.last_day, new.last_day)`,
+          params,
+          { wrappedConnection: connection }
+        );
+      }
     });
   }
 
   /**
    * Every identity with a wallet on the newest recorded roster day, each
-   * with the earliest first day among all its wallets, through the active
-   * consolidations. None while that day is before `oldestCurrentDay`: a
-   * roster the job stopped recording is not shown as current.
+   * with the earliest first day among all its wallets, through the chain's
+   * bindings as the identity chain mirror keeps them: a wallet's
+   * `identity_chain_wallets` row (from AddressBinding; an unbound wallet has
+   * none) names its principal, and the principal's
+   * `identity_chain_principals` row its profile id. 6529.io's
+   * consolidations play no part. None while that day is before
+   * `oldestCurrentDay`: a roster the job stopped recording is not shown as
+   * current.
    */
   async findValidatingIdentities(
     oldestCurrentDay: number
   ): Promise<ValidatingIdentity[]> {
     return this.db.execute<ValidatingIdentity>(
-      `select i.profile_id, min(w.first_day) as first_day
+      `select p.profile_id, min(w.first_day) as first_day
        from ${VALIDATOR_WALLETS_TABLE} w
-       join ${ADDRESS_CONSOLIDATION_KEY} a on a.address = w.wallet
-       join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
-       where i.profile_id is not null
-       group by i.profile_id
+       join ${IDENTITY_CHAIN_WALLETS_TABLE} b on b.wallet = w.wallet
+       join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} p on p.principal_id = b.principal_id
+       group by p.profile_id
        having max(w.last_day) = (select max(day) from ${VALIDATOR_ROSTER_DAYS_TABLE})
          and max(w.last_day) >= :oldestCurrentDay`,
       { oldestCurrentDay }
