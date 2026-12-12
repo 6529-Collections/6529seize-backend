@@ -1,0 +1,583 @@
+import { Logger } from '@/logging';
+import type { ChainGatewayClient } from '@/chain-gateway/chain-gateway.client';
+import { choicesOf } from '@/waves-chain-index/waves-chain-index.events';
+import {
+  checkPollDocument,
+  DOC_CLASS,
+  DocumentSource,
+  PollDocumentCheck
+} from './waves-chain-mirror.docs';
+import { PlanCounter } from './waves-chain-mirror.plan-support';
+
+const logger = Logger.get('WAVES_CHAIN_MIRROR_POLLS');
+
+/**
+ * Polls made on the 6529 chain (POLL_CREATE), in 6529.io's poll tables.
+ *
+ * The chain's Poll holds no question, choices or creator: only optionsHash,
+ * the commitment to a poll document (class 11). The website writes the poll
+ * first, then posts its chat message on 6529.io with two reserved metadata
+ * rows: the poll id and the document's CID (src/drops/chain-poll-pointer.ts).
+ * Each run:
+ * 1. links: for each poll made on the chain with no drop_polls row (closing
+ *    in the last LINK_WINDOW_MS or later), the messages in its wave naming
+ *    it, oldest first. A message is linked when it is a chat message with no
+ *    poll, its document matches the poll (checkPollDocument) and the
+ *    document's author is the message's author (the identity mirror's
+ *    principal map): only a message's author can put metadata on it, and
+ *    only the poll's maker committed to the document, so a pointer copied
+ *    onto someone else's message links nothing. The poll is written into
+ *    drop_polls (id = the chain's poll id) and drop_poll_options, once.
+ * 2. keeps drop_poll_votes of linked polls equal to the chain's ballots: for
+ *    the polls this run's POLL_BALLOT events name, those it just linked, and
+ *    on a full pass every linked one closing in the last VOTES_WINDOW_MS or
+ *    later. A ballot is keyed by TDH cluster on the chain; its identity is
+ *    its transaction's principal (GET /v1/tx/{id}'s row, gateway 0.31.13 or
+ *    later), shown under that identity's profile, the latest ballot standing
+ *    when one identity answered for two clusters. A ballot whose identity
+ *    can't be read yet waits (counted). The counts 6529.io shows for these
+ *    polls are the chain's tallies (drop-polls.db.ts), so a waiting ballot
+ *    is missing from the list of who answered, never from the counts.
+ *
+ * A message that can never be linked to the poll it names is counted and
+ * logged once a process, not checked again. Without `write` nothing is
+ * written: the counter says what would be.
+ */
+
+/** Polls made on the chain are linked while they close this recently, or later. */
+export const LINK_WINDOW_MS = 7 * 24 * 3600 * 1000;
+/** A full pass reads the ballots again of linked polls closing this recently, or later. */
+export const VOTES_WINDOW_MS = 24 * 3600 * 1000;
+/** Polls made on the chain a run tries to link, at most. */
+const LINK_PAGE = 100;
+/** POLL_BALLOT_SET's operation code. */
+export const POLL_BALLOT_SET_OP_TYPE = 0x0608;
+/** Transactions whose principal is looked up at once. */
+const TX_READS = 8;
+/** Final answers kept in a process, at most. */
+const ACTORS_KEPT = 50_000;
+/** Refused messages remembered in a process, at most. */
+const REFUSED_KEPT = 10_000;
+
+const CHAIN_ID = /^0x[0-9a-f]{64}$/;
+
+/** A poll made on the chain, from chain_polls. */
+export interface ChainPollRow {
+  readonly pollId: string;
+  /** The chain's wave id. */
+  readonly waveId: string;
+  /** The wave's 6529.io id when it was imported (chain_waves.legacy_id). */
+  readonly waveLegacyId: string | null;
+  readonly optionsHash: string | null;
+  readonly optionCount: number;
+  readonly maxChoices: number;
+  readonly closeTime: number;
+  readonly onlyPosters: boolean;
+}
+
+/** A message that names a poll in its reserved metadata. */
+export interface PollMessage {
+  readonly dropId: string;
+  readonly authorId: string;
+  readonly dropType: string;
+  /** Its chain_poll_document row; null when it has none. */
+  readonly documentCid: string | null;
+  /** It already has a poll of 6529.io's own. */
+  readonly hasPoll: boolean;
+}
+
+/** The rows a linked poll is written as. */
+export interface PollLink {
+  readonly pollId: string;
+  readonly waveId: string;
+  readonly dropId: string;
+  readonly closingTime: number;
+  readonly multichoice: boolean;
+  readonly anonymous: boolean;
+  readonly onlyDroppersCanRespond: boolean;
+  readonly options: readonly {
+    readonly option_no: number;
+    readonly option_string: string;
+  }[];
+}
+
+/** A poll made on the chain that 6529.io has linked. */
+export interface LinkedPoll {
+  readonly pollId: string;
+  readonly waveId: string;
+  readonly dropId: string;
+  readonly optionCount: number;
+}
+
+/** A POLL_BALLOT event of the chain index's log. */
+export interface BallotEventRow {
+  readonly height: number;
+  readonly seq: number;
+  readonly blockTime: number;
+  /** The ballot's TDH cluster. */
+  readonly cid: string;
+  readonly selection: number;
+  /** The transaction that set it; null when the log doesn't say. */
+  readonly txId: string | null;
+}
+
+export interface PollVoteRow {
+  readonly voterId: string;
+  readonly optionNo: number;
+  readonly voteTime: number;
+}
+
+export interface VoteChanges {
+  /** Voters whose rows go: gone, or answering otherwise now. */
+  readonly deleteVoters: readonly string[];
+  readonly deleteRows: number;
+  readonly insert: readonly PollVoteRow[];
+}
+
+/** What the poll step reads and writes (waves-chain-mirror.polls.db.ts). */
+export interface PollsStore {
+  unlinkedChainPolls(
+    closingAfter: number,
+    limit: number
+  ): Promise<ChainPollRow[]>;
+  /** Messages in a 6529.io wave naming the poll, oldest first. */
+  pollMessages(pollId: string, waveId: string): Promise<PollMessage[]>;
+  /** Writes a poll and its options once; false when it or the message has one. */
+  linkPoll(link: PollLink): Promise<boolean>;
+  /** Linked chain polls: these ids, or (null) every one closing after `closingAfter`. */
+  linkedChainPolls(
+    pollIds: readonly string[] | null,
+    closingAfter: number
+  ): Promise<LinkedPoll[]>;
+  /** The poll's POLL_BALLOT events, in the log's order. */
+  ballotEvents(pollId: string): Promise<BallotEventRow[]>;
+  pollVotes(pollId: string): Promise<PollVoteRow[]>;
+  /** Makes the poll's votes `votes`, under its row's lock. */
+  replacePollVotes(
+    poll: LinkedPoll,
+    votes: readonly PollVoteRow[]
+  ): Promise<VoteChanges>;
+}
+
+export interface PollsReport {
+  linked: number;
+  refused: number;
+  refreshed: number;
+  failed: number;
+  /** Polls the run had no time left for. */
+  left: number;
+}
+
+export function emptyPollsReport(): PollsReport {
+  return { linked: 0, refused: 0, refreshed: 0, failed: 0, left: 0 };
+}
+
+/** How a message's link to the poll it names goes. */
+export type LinkOutcome =
+  | { readonly kind: 'link'; readonly link: PollLink }
+  | { readonly kind: 'wait'; readonly reason: string }
+  | { readonly kind: 'refuse'; readonly reason: string };
+
+/** The 6529.io id of the poll's wave, as the mirror writes waves (waveIdOf). */
+export function pollWaveIdOf(poll: ChainPollRow): string {
+  return poll.waveLegacyId ?? poll.waveId;
+}
+
+/**
+ * Whether `message` links to `poll`: `check` is its document's check
+ * (null: no document yet), `authorProfileId` the profile of the document's
+ * author (undefined: the identity mirror has none yet).
+ */
+export function planLink(
+  poll: ChainPollRow,
+  message: PollMessage,
+  check: PollDocumentCheck | null,
+  authorProfileId: string | null | undefined
+): LinkOutcome {
+  if (message.dropType !== 'CHAT') return refuse('not_chat');
+  if (message.hasPoll) return refuse('message_has_poll');
+  if (!message.documentCid) return refuse('no_document');
+  if (!check) return { kind: 'wait', reason: 'poll_document' };
+  if (!check.ok) return refuse(check.reason);
+  if (authorProfileId === undefined) {
+    return { kind: 'wait', reason: 'poll_author' };
+  }
+  if (authorProfileId !== message.authorId) return refuse('author_mismatch');
+  const doc = check.document;
+  return {
+    kind: 'link',
+    link: {
+      pollId: poll.pollId,
+      waveId: pollWaveIdOf(poll),
+      dropId: message.dropId,
+      closingTime: poll.closeTime,
+      multichoice: doc.multichoice,
+      anonymous: doc.anonymous,
+      onlyDroppersCanRespond: poll.onlyPosters,
+      options: doc.options.map((option, i) => ({
+        option_no: i + 1,
+        option_string: option
+      }))
+    }
+  };
+}
+
+function refuse(reason: string): LinkOutcome {
+  return { kind: 'refuse', reason };
+}
+
+/**
+ * The votes 6529.io shows for a poll's ballots: each cluster's latest
+ * ballot, under the profile of its transaction's principal; one identity's
+ * latest ballot stands over its others. `principalOf` gives a transaction's
+ * principal (undefined: not known), `profileOf` a principal's profile.
+ * Choices past the poll's count are left out. `unresolved` counts the
+ * clusters whose ballot has no profile yet.
+ */
+export function votesOfBallots(
+  events: readonly BallotEventRow[],
+  optionCount: number,
+  principalOf: (txId: string) => string | null | undefined,
+  profileOf: (principal: string) => string | undefined
+): { readonly votes: PollVoteRow[]; readonly unresolved: number } {
+  const latest = new Map<string, BallotEventRow>();
+  for (const event of events) {
+    const was = latest.get(event.cid);
+    if (!was || isLater(event, was)) latest.set(event.cid, event);
+  }
+  const byProfile = new Map<string, BallotEventRow>();
+  let unresolved = 0;
+  for (const event of Array.from(latest.values())) {
+    const principal = event.txId ? principalOf(event.txId) : undefined;
+    const profile = principal ? profileOf(principal) : undefined;
+    if (!profile) {
+      // A cluster that answered nothing (selection 0) needs no identity.
+      if (event.selection !== 0) unresolved++;
+      continue;
+    }
+    const was = byProfile.get(profile);
+    if (!was || isLater(event, was)) byProfile.set(profile, event);
+  }
+  const votes: PollVoteRow[] = [];
+  for (const [voterId, event] of Array.from(byProfile.entries())) {
+    for (const option of choicesOf(event.selection)) {
+      if (option >= optionCount) continue;
+      votes.push({
+        voterId,
+        optionNo: option + 1,
+        voteTime: event.blockTime
+      });
+    }
+  }
+  votes.sort(
+    (a, b) => compareText(a.voterId, b.voterId) || a.optionNo - b.optionNo
+  );
+  return { votes, unresolved };
+}
+
+function isLater(a: BallotEventRow, b: BallotEventRow): boolean {
+  return a.height > b.height || (a.height === b.height && a.seq > b.seq);
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * What makes `current` into `desired`: a voter whose choices differ, or
+ * who is gone, loses its rows; a voter whose choices differ, or who is
+ * new, gets the desired ones. A voter answering as before keeps its rows
+ * (and their time).
+ */
+export function voteChanges(
+  current: readonly PollVoteRow[],
+  desired: readonly PollVoteRow[]
+): VoteChanges {
+  const choices = (rows: readonly PollVoteRow[]) => {
+    const out = new Map<string, number[]>();
+    for (const row of rows) {
+      const list = out.get(row.voterId) ?? [];
+      list.push(row.optionNo);
+      out.set(row.voterId, list);
+    }
+    for (const list of Array.from(out.values())) list.sort((a, b) => a - b);
+    return out;
+  };
+  const was = choices(current);
+  const want = choices(desired);
+  const same = (voter: string) =>
+    (was.get(voter) ?? []).join(',') === (want.get(voter) ?? []).join(',');
+  const deleteVoters = Array.from(was.keys())
+    .filter((voter) => !same(voter))
+    .sort(compareText);
+  const deleted = new Set(deleteVoters);
+  return {
+    deleteVoters,
+    deleteRows: current.filter((row) => deleted.has(row.voterId)).length,
+    insert: desired.filter((row) => !same(row.voterId))
+  };
+}
+
+/**
+ * The principal behind a ballot's transaction, from the gateway's row of
+ * it (GET /v1/tx/{id}, release 0.31.13 or later). Final answers are kept in
+ * the process: a final transaction's principal never changes.
+ */
+export class BallotActors {
+  private readonly known = new Map<string, string | null>();
+
+  constructor(
+    private readonly gateway: Pick<ChainGatewayClient, 'getTx'>,
+    private readonly kept: number = ACTORS_KEPT
+  ) {}
+
+  /**
+   * The principal of a final POLL_BALLOT_SET; null when the transaction
+   * has none and never will (failed, another operation, principal zero);
+   * undefined when it can't be read yet (not held, not final, or a gateway
+   * that gives no row). A gateway error throws.
+   */
+  async principalOf(txId: string): Promise<string | null | undefined> {
+    const key = txId.toLowerCase();
+    if (this.known.has(key)) return this.known.get(key);
+    const tx = await this.gateway.getTx(key);
+    const row = tx?.row;
+    if (!row) return undefined;
+    if (row.state === 'failed') return this.keep(key, null);
+    if (row.state !== 'final') return undefined;
+    if (Number(row.opType) !== POLL_BALLOT_SET_OP_TYPE) {
+      return this.keep(key, null);
+    }
+    const principal =
+      typeof row.principal === 'string' ? row.principal.toLowerCase() : null;
+    return this.keep(
+      key,
+      principal && CHAIN_ID.test(principal) ? principal : null
+    );
+  }
+
+  private keep(key: string, principal: string | null): string | null {
+    if (this.known.size >= this.kept) this.known.clear();
+    this.known.set(key, principal);
+    return principal;
+  }
+}
+
+/** Runs `fn` over `items`, at most `limit` at once. */
+async function eachLimit<T>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await fn(item);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker)
+  );
+}
+
+export class WavesChainPollsMirror {
+  /** Messages that can never link to the poll they name, in this process. */
+  private readonly refused = new Set<string>();
+
+  constructor(
+    private readonly store: PollsStore,
+    private readonly principals: (
+      ids: readonly string[]
+    ) => Promise<Map<string, string>>,
+    private readonly actors: BallotActors,
+    private readonly clock: () => number
+  ) {}
+
+  async run(input: {
+    readonly write: boolean;
+    readonly documents: DocumentSource;
+    readonly counter: PlanCounter;
+    readonly outOfTime: () => boolean;
+    /** The polls this run's POLL_BALLOT events name. */
+    readonly touched: ReadonlySet<string>;
+    /** A full pass: every linked poll's ballots are read again. */
+    readonly full: boolean;
+  }): Promise<PollsReport> {
+    const report = emptyPollsReport();
+    const now = this.clock();
+    const linked = await this.link(input, report, now);
+    const ids = new Set([...Array.from(input.touched), ...linked]);
+    const polls = new Map<string, LinkedPoll>();
+    if (input.full) {
+      for (const poll of await this.store.linkedChainPolls(
+        null,
+        now - VOTES_WINDOW_MS
+      )) {
+        polls.set(poll.pollId, poll);
+      }
+    }
+    const named = Array.from(ids).filter((id) => !polls.has(id));
+    if (named.length) {
+      for (const poll of await this.store.linkedChainPolls(named, 0)) {
+        polls.set(poll.pollId, poll);
+      }
+    }
+    for (const poll of Array.from(polls.values())) {
+      if (input.outOfTime()) {
+        report.left++;
+        continue;
+      }
+      try {
+        await this.mirrorVotes(poll, input.write, input.counter);
+        report.refreshed++;
+      } catch (error) {
+        report.failed++;
+        logger.error(
+          `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] ballots failed: ${error}`
+        );
+      }
+    }
+    return report;
+  }
+
+  private async link(
+    input: {
+      readonly write: boolean;
+      readonly documents: DocumentSource;
+      readonly counter: PlanCounter;
+      readonly outOfTime: () => boolean;
+    },
+    report: PollsReport,
+    now: number
+  ): Promise<string[]> {
+    const linked: string[] = [];
+    const polls = await this.store.unlinkedChainPolls(
+      now - LINK_WINDOW_MS,
+      LINK_PAGE
+    );
+    for (const poll of polls) {
+      if (input.outOfTime()) break;
+      const messages = await this.store.pollMessages(
+        poll.pollId,
+        pollWaveIdOf(poll)
+      );
+      const open = messages.filter(
+        (m) => !this.refused.has(refusedKey(poll, m))
+      );
+      if (!open.length) {
+        input.counter.wait('poll_message');
+        continue;
+      }
+      for (const message of open) {
+        const outcome = await this.outcomeOf(poll, message, input.documents);
+        if (outcome.kind === 'refuse') {
+          this.refuse(poll, message, outcome.reason);
+          report.refused++;
+          input.counter.note(`poll_${outcome.reason}`);
+          continue;
+        }
+        if (outcome.kind === 'wait') {
+          input.counter.wait(outcome.reason);
+          break;
+        }
+        const written = input.write
+          ? await this.store.linkPoll(outcome.link)
+          : true;
+        if (!written) {
+          // Linked meanwhile, or the message got a poll of its own.
+          input.counter.note('poll_link_taken');
+          break;
+        }
+        input.counter.change('drop_polls', 'insert');
+        input.counter.change(
+          'drop_poll_options',
+          'insert',
+          outcome.link.options.length
+        );
+        report.linked++;
+        linked.push(poll.pollId);
+        break;
+      }
+    }
+    return linked;
+  }
+
+  private async outcomeOf(
+    poll: ChainPollRow,
+    message: PollMessage,
+    documents: DocumentSource
+  ): Promise<LinkOutcome> {
+    const early = planLink(poll, message, null, undefined);
+    if (early.kind === 'refuse') return early;
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await documents.get(message.documentCid!, DOC_CLASS.POLL);
+    } catch (error) {
+      logger.warn(
+        `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] document ${message.documentCid} not read: ${error}`
+      );
+      return { kind: 'wait', reason: 'poll_document' };
+    }
+    if (!bytes) return { kind: 'wait', reason: 'poll_document' };
+    const check = checkPollDocument(bytes, {
+      documentCid: message.documentCid!,
+      optionsHash: poll.optionsHash ?? '',
+      waveId: poll.waveId,
+      optionCount: poll.optionCount,
+      maxChoices: poll.maxChoices
+    });
+    if (!check.ok) return planLink(poll, message, check, undefined);
+    const profiles = await this.principals([check.document.author]);
+    return planLink(poll, message, check, profiles.get(check.document.author));
+  }
+
+  private refuse(poll: ChainPollRow, message: PollMessage, reason: string) {
+    if (this.refused.size >= REFUSED_KEPT) this.refused.clear();
+    this.refused.add(refusedKey(poll, message));
+    logger.warn(
+      `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] message ${message.dropId} not linked: ${reason}`
+    );
+  }
+
+  private async mirrorVotes(
+    poll: LinkedPoll,
+    write: boolean,
+    counter: PlanCounter
+  ): Promise<void> {
+    const events = await this.store.ballotEvents(poll.pollId);
+    const txIds = Array.from(
+      new Set(
+        events
+          .map((event) => event.txId)
+          .filter((txId): txId is string => txId !== null)
+      )
+    );
+    const principals = new Map<string, string | null | undefined>();
+    await eachLimit(txIds, TX_READS, async (txId) => {
+      principals.set(txId, await this.actors.principalOf(txId));
+    });
+    const known = Array.from(principals.values()).filter(
+      (p): p is string => typeof p === 'string'
+    );
+    const profiles = known.length
+      ? await this.principals(Array.from(new Set(known)))
+      : new Map<string, string>();
+    const { votes, unresolved } = votesOfBallots(
+      events,
+      poll.optionCount,
+      (txId) => principals.get(txId),
+      (principal) => profiles.get(principal)
+    );
+    counter.wait('ballot_identity', unresolved);
+    const changes = write
+      ? await this.store.replacePollVotes(poll, votes)
+      : voteChanges(await this.store.pollVotes(poll.pollId), votes);
+    counter.change('drop_poll_votes', 'delete', changes.deleteRows);
+    counter.change('drop_poll_votes', 'insert', changes.insert.length);
+  }
+}
+
+function refusedKey(poll: ChainPollRow, message: PollMessage): string {
+  return `${poll.pollId}|${message.dropId}`;
+}

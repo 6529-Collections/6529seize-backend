@@ -1,0 +1,606 @@
+import { pollDoc } from '@/tests/fixtures/waves-chain-mirror.fixture';
+import { ChainTx } from '@/chain-gateway/chain-gateway.types';
+import { DOC_CLASS, DocumentSource } from './waves-chain-mirror.docs';
+import { PlanCounter } from './waves-chain-mirror.plan-support';
+import {
+  BallotActors,
+  BallotEventRow,
+  ChainPollRow,
+  LinkedPoll,
+  PollLink,
+  PollMessage,
+  PollsStore,
+  PollVoteRow,
+  planLink,
+  POLL_BALLOT_SET_OP_TYPE,
+  voteChanges,
+  votesOfBallots,
+  WavesChainPollsMirror
+} from './waves-chain-mirror.polls';
+import { ballotEventOf, chainPollOf } from './waves-chain-mirror.polls.db';
+
+const id = (n: string) => `0x${n.padStart(64, '0')}`;
+const P1 = id('b1');
+const W1 = id('a1');
+const AUTHOR = id('aa');
+const OTHER = id('ab');
+const NONCE = `0x${'5a'.repeat(16)}`;
+const NOW = 1_765_000_000_000;
+
+function made(overrides: Partial<Parameters<typeof pollDoc>[0]> = {}) {
+  return pollDoc({
+    nonce: NONCE,
+    wave: W1,
+    author: AUTHOR,
+    options: ['Red', 'Blue', 'Green'],
+    ...overrides
+  });
+}
+
+function chainPoll(
+  doc: ReturnType<typeof made>,
+  overrides: Partial<ChainPollRow> = {}
+): ChainPollRow {
+  return {
+    pollId: P1,
+    waveId: W1,
+    waveLegacyId: 'wave-legacy-1',
+    optionsHash: doc.optionsHash,
+    optionCount: 3,
+    maxChoices: 1,
+    closeTime: NOW + 3_600_000,
+    onlyPosters: true,
+    ...overrides
+  };
+}
+
+function message(
+  doc: ReturnType<typeof made>,
+  overrides: Partial<PollMessage> = {}
+): PollMessage {
+  return {
+    dropId: 'drop-1',
+    authorId: 'profile-author',
+    dropType: 'CHAT',
+    documentCid: doc.documentCid,
+    hasPoll: false,
+    ...overrides
+  };
+}
+
+const ballot = (
+  height: number,
+  cid: string,
+  selection: number,
+  txId: string | null,
+  blockTime = height * 1000
+): BallotEventRow => ({ height, seq: 0, blockTime, cid, selection, txId });
+
+class FakePollsStore implements PollsStore {
+  unlinked: ChainPollRow[] = [];
+  messages = new Map<string, PollMessage[]>();
+  polls = new Map<string, PollLink>();
+  events = new Map<string, BallotEventRow[]>();
+  votes = new Map<string, PollVoteRow[]>();
+  linkCalls = 0;
+
+  async unlinkedChainPolls(closingAfter: number) {
+    return this.unlinked.filter(
+      (p) => p.closeTime >= closingAfter && !this.polls.has(p.pollId)
+    );
+  }
+  async pollMessages(pollId: string, waveId: string) {
+    return this.messages.get(`${pollId}|${waveId}`) ?? [];
+  }
+  async linkPoll(link: PollLink) {
+    this.linkCalls++;
+    if (this.polls.has(link.pollId)) return false;
+    this.polls.set(link.pollId, link);
+    return true;
+  }
+  async linkedChainPolls(
+    pollIds: readonly string[] | null,
+    closingAfter: number
+  ): Promise<LinkedPoll[]> {
+    return Array.from(this.polls.values())
+      .filter(
+        (p) =>
+          p.closingTime >= closingAfter &&
+          (pollIds === null || pollIds.includes(p.pollId))
+      )
+      .map((p) => ({
+        pollId: p.pollId,
+        waveId: p.waveId,
+        dropId: p.dropId,
+        optionCount: p.options.length
+      }));
+  }
+  async ballotEvents(pollId: string) {
+    return this.events.get(pollId) ?? [];
+  }
+  async pollVotes(pollId: string) {
+    return this.votes.get(pollId) ?? [];
+  }
+  async replacePollVotes(poll: LinkedPoll, votes: readonly PollVoteRow[]) {
+    const changes = voteChanges(this.votes.get(poll.pollId) ?? [], votes);
+    const kept = (this.votes.get(poll.pollId) ?? []).filter(
+      (row) => !changes.deleteVoters.includes(row.voterId)
+    );
+    this.votes.set(poll.pollId, [...kept, ...changes.insert]);
+    return changes;
+  }
+}
+
+function documentsOf(...docs: ReturnType<typeof made>[]): DocumentSource {
+  const byCid = new Map(docs.map((d) => [d.documentCid, d.bytes]));
+  return {
+    get: jest.fn(async (cid: string, docClass: number) => {
+      expect(docClass).toBe(DOC_CLASS.POLL);
+      return byCid.get(cid) ?? null;
+    })
+  };
+}
+
+function txOf(
+  principal: string | null,
+  overrides: Record<string, unknown> = {}
+): ChainTx {
+  return {
+    status: 'final',
+    row: {
+      opType: POLL_BALLOT_SET_OP_TYPE,
+      principal,
+      state: 'final',
+      ...overrides
+    }
+  } as ChainTx;
+}
+
+describe('waves chain mirror: polls made on the chain', () => {
+  describe('planLink', () => {
+    const doc = made();
+    const check = (d = doc, poll = chainPoll(d)) =>
+      // The document check as the step makes it.
+      ({
+        ok: true as const,
+        document: {
+          nonce: NONCE,
+          wave: poll.waveId,
+          author: AUTHOR,
+          options: ['Red', 'Blue', 'Green'],
+          multichoice: false,
+          anonymous: true,
+          createdAt: 1
+        }
+      });
+
+    it("links a chat message whose author made the poll's document", () => {
+      expect(
+        planLink(chainPoll(doc), message(doc), check(), 'profile-author')
+      ).toEqual({
+        kind: 'link',
+        link: {
+          pollId: P1,
+          waveId: 'wave-legacy-1',
+          dropId: 'drop-1',
+          closingTime: NOW + 3_600_000,
+          multichoice: false,
+          anonymous: true,
+          onlyDroppersCanRespond: true,
+          options: [
+            { option_no: 1, option_string: 'Red' },
+            { option_no: 2, option_string: 'Blue' },
+            { option_no: 3, option_string: 'Green' }
+          ]
+        }
+      });
+      // A wave made on the chain is 6529.io's under its chain id.
+      const native = planLink(
+        chainPoll(doc, { waveLegacyId: null }),
+        message(doc),
+        check(),
+        'profile-author'
+      );
+      expect(native.kind === 'link' && native.link.waveId).toBe(W1);
+    });
+
+    it("refuses the pointer copied onto another identity's message", () => {
+      expect(
+        planLink(
+          chainPoll(doc),
+          message(doc, { authorId: 'profile-copier' }),
+          check(),
+          'profile-author'
+        )
+      ).toEqual({ kind: 'refuse', reason: 'author_mismatch' });
+    });
+
+    it('refuses what can never link, and waits for what may come', () => {
+      const poll = chainPoll(doc);
+      expect(
+        planLink(
+          poll,
+          message(doc, { dropType: 'PARTICIPATORY' }),
+          check(),
+          'x'
+        )
+      ).toEqual({ kind: 'refuse', reason: 'not_chat' });
+      expect(
+        planLink(poll, message(doc, { hasPoll: true }), check(), 'x')
+      ).toEqual({ kind: 'refuse', reason: 'message_has_poll' });
+      expect(
+        planLink(poll, message(doc, { documentCid: null }), check(), 'x')
+      ).toEqual({ kind: 'refuse', reason: 'no_document' });
+      expect(
+        planLink(
+          poll,
+          message(doc),
+          { ok: false, reason: 'wave_mismatch' },
+          'x'
+        )
+      ).toEqual({ kind: 'refuse', reason: 'wave_mismatch' });
+      expect(planLink(poll, message(doc), null, 'x')).toEqual({
+        kind: 'wait',
+        reason: 'poll_document'
+      });
+      expect(planLink(poll, message(doc), check(), undefined)).toEqual({
+        kind: 'wait',
+        reason: 'poll_author'
+      });
+    });
+  });
+
+  describe('votesOfBallots', () => {
+    const C1 = id('c1');
+    const C2 = id('c2');
+    const C3 = id('c3');
+    const T = (n: number) => id(`7${n}`);
+
+    it("gives each identity's latest ballot, from each cluster's latest", () => {
+      const principals: Record<string, string> = {
+        [T(1)]: 'pa',
+        [T(2)]: 'pa',
+        [T(3)]: 'pb',
+        [T(4)]: 'pa',
+        [T(5)]: 'pc'
+      };
+      const profiles: Record<string, string> = {
+        pa: 'alice',
+        pb: 'bob',
+        pc: 'carol'
+      };
+      const { votes, unresolved } = votesOfBallots(
+        [
+          ballot(10, C1, 0b001, T(1)),
+          // Alice answers again for the same cluster.
+          ballot(11, C1, 0b010, T(2)),
+          ballot(12, C2, 0b101, T(3)),
+          // Alice answers for a second cluster later: hers stands.
+          ballot(13, C3, 0b100, T(4)),
+          // Bob's cluster is answered later by Carol (its wallets moved).
+          ballot(14, C2, 0b001, T(5))
+        ],
+        3,
+        (tx) => principals[tx],
+        (p) => profiles[p]
+      );
+      expect(votes).toEqual([
+        { voterId: 'alice', optionNo: 3, voteTime: 13_000 },
+        { voterId: 'carol', optionNo: 1, voteTime: 14_000 }
+      ]);
+      expect(unresolved).toBe(0);
+    });
+
+    it('counts the ballots with no identity yet, and drops choices past the count', () => {
+      const { votes, unresolved } = votesOfBallots(
+        [
+          ballot(10, C1, 0b1001, T(1)),
+          ballot(11, C2, 0b001, null),
+          ballot(12, C3, 0b001, T(3)),
+          // A cluster that took its answer back needs no identity.
+          ballot(13, id('c4'), 0, null)
+        ],
+        3,
+        (tx) => (tx === T(1) ? 'pa' : tx === T(3) ? 'pz' : undefined),
+        (p) => (p === 'pa' ? 'alice' : undefined)
+      );
+      expect(votes).toEqual([
+        { voterId: 'alice', optionNo: 1, voteTime: 10_000 }
+      ]);
+      expect(unresolved).toBe(2);
+    });
+  });
+
+  it('voteChanges rewrites only the voters whose answers moved', () => {
+    const row = (voterId: string, optionNo: number, voteTime = 1) => ({
+      voterId,
+      optionNo,
+      voteTime
+    });
+    expect(
+      voteChanges(
+        [row('a', 1), row('b', 1), row('b', 2), row('c', 3)],
+        [row('a', 1, 9), row('b', 2, 9), row('d', 1, 9)]
+      )
+    ).toEqual({
+      deleteVoters: ['b', 'c'],
+      deleteRows: 3,
+      insert: [row('b', 2, 9), row('d', 1, 9)]
+    });
+  });
+
+  describe('BallotActors', () => {
+    const TX = id('7f');
+
+    it("reads a final ballot's principal once, and keeps it", async () => {
+      const gateway = { getTx: jest.fn().mockResolvedValue(txOf(AUTHOR)) };
+      const actors = new BallotActors(gateway);
+      expect(
+        await actors.principalOf(TX.toUpperCase().replace('0X', '0x'))
+      ).toBe(AUTHOR);
+      expect(await actors.principalOf(TX)).toBe(AUTHOR);
+      expect(gateway.getTx).toHaveBeenCalledTimes(1);
+      expect(gateway.getTx).toHaveBeenCalledWith(TX);
+    });
+
+    it('says not yet for a gateway with no row, a transaction not held or not final', async () => {
+      for (const answer of [
+        { status: 'final' } as ChainTx,
+        { status: 'final', row: null } as ChainTx,
+        null,
+        txOf(AUTHOR, { state: 'in_block' })
+      ]) {
+        const gateway = { getTx: jest.fn().mockResolvedValue(answer) };
+        const actors = new BallotActors(gateway);
+        expect(await actors.principalOf(TX)).toBeUndefined();
+        // Not kept: read again next time.
+        await actors.principalOf(TX);
+        expect(gateway.getTx).toHaveBeenCalledTimes(2);
+      }
+    });
+
+    it('says none for a failed transaction, another operation or principal zero', async () => {
+      for (const answer of [
+        txOf(AUTHOR, { state: 'failed' }),
+        txOf(AUTHOR, { opType: 0x0607 }),
+        txOf(null),
+        txOf('0x12')
+      ]) {
+        const actors = new BallotActors({
+          getTx: jest.fn().mockResolvedValue(answer)
+        });
+        expect(await actors.principalOf(TX)).toBeNull();
+      }
+    });
+
+    it("throws the gateway's error", async () => {
+      const actors = new BallotActors({
+        getTx: jest.fn().mockRejectedValue(new Error('down'))
+      });
+      await expect(actors.principalOf(TX)).rejects.toThrow('down');
+    });
+  });
+
+  describe('a run', () => {
+    const doc = made({ anonymous: false });
+    const T1 = id('71');
+    const T2 = id('72');
+
+    function world() {
+      const store = new FakePollsStore();
+      store.unlinked = [chainPoll(doc)];
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        // A copy of the pointer on someone else's earlier message.
+        message(doc, { dropId: 'drop-copy', authorId: 'profile-copier' }),
+        message(doc)
+      ]);
+      store.events.set(P1, [
+        ballot(10, id('c1'), 0b001, T1),
+        ballot(11, id('c2'), 0b010, T2)
+      ]);
+      const principals = jest.fn(async (ids: readonly string[]) => {
+        const map: Record<string, string> = {
+          [AUTHOR]: 'profile-author',
+          [OTHER]: 'profile-other'
+        };
+        return new Map(
+          ids.filter((i) => map[i]).map((i) => [i, map[i]] as [string, string])
+        );
+      });
+      const gateway = {
+        getTx: jest.fn(async (tx: string) =>
+          txOf(tx === T1 ? AUTHOR : tx === T2 ? OTHER : null)
+        )
+      };
+      const mirror = new WavesChainPollsMirror(
+        store,
+        principals,
+        new BallotActors(gateway),
+        () => NOW
+      );
+      const run = (write: boolean, touched: string[] = [], full = false) => {
+        const counter = new PlanCounter();
+        return mirror
+          .run({
+            write,
+            documents: documentsOf(doc),
+            counter,
+            outOfTime: () => false,
+            touched: new Set(touched),
+            full
+          })
+          .then((report) => ({ report, counter }));
+      };
+      return { store, run, gateway };
+    }
+
+    it("links the poll to its maker's message, then shows each identity's answer", async () => {
+      const { store, run } = world();
+      const { report, counter } = await run(true);
+      expect(report).toEqual({
+        linked: 1,
+        refused: 1,
+        refreshed: 1,
+        failed: 0,
+        left: 0
+      });
+      expect(store.polls.get(P1)).toMatchObject({
+        dropId: 'drop-1',
+        waveId: 'wave-legacy-1',
+        anonymous: false,
+        onlyDroppersCanRespond: true
+      });
+      expect(store.votes.get(P1)).toEqual([
+        { voterId: 'profile-author', optionNo: 1, voteTime: 10_000 },
+        { voterId: 'profile-other', optionNo: 2, voteTime: 11_000 }
+      ]);
+      expect(counter.changes).toEqual({
+        drop_polls: { insert: 1, update: 0, delete: 0 },
+        drop_poll_options: { insert: 3, update: 0, delete: 0 },
+        drop_poll_votes: { insert: 2, update: 0, delete: 0 }
+      });
+      expect(counter.notes).toEqual({ poll_author_mismatch: 1 });
+
+      // A later ballot names the poll: its votes follow; the copy is not
+      // checked again.
+      store.events.get(P1)!.push(ballot(12, id('c2'), 0b100, T2));
+      const next = await run(true, [P1]);
+      expect(next.report.refused).toBe(0);
+      expect(store.votes.get(P1)).toEqual([
+        { voterId: 'profile-author', optionNo: 1, voteTime: 10_000 },
+        { voterId: 'profile-other', optionNo: 3, voteTime: 12_000 }
+      ]);
+      expect(next.counter.changes.drop_poll_votes).toEqual({
+        insert: 1,
+        update: 0,
+        delete: 1
+      });
+    });
+
+    it('writes nothing when reporting, and says what it would write', async () => {
+      const { store, run } = world();
+      const { report, counter } = await run(false);
+      expect(report.linked).toBe(1);
+      expect(store.linkCalls).toBe(0);
+      expect(store.polls.size).toBe(0);
+      expect(counter.changes.drop_polls).toEqual({
+        insert: 1,
+        update: 0,
+        delete: 0
+      });
+    });
+
+    it('waits for a message, a document or an identity, and links once they come', async () => {
+      const { store, run } = world();
+      store.messages.clear();
+      expect((await run(true)).counter.waiting).toEqual({ poll_message: 1 });
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        message(doc, { documentCid: made({ question: 'Other?' }).documentCid })
+      ]);
+      expect((await run(true)).counter.waiting).toEqual({ poll_document: 1 });
+      // A maker the identity mirror has no profile of yet.
+      const lateAuthor = made({ author: id('ac') });
+      store.unlinked = [chainPoll(lateAuthor)];
+      store.messages.set(`${P1}|wave-legacy-1`, [message(lateAuthor)]);
+      const waiting = await (async () => {
+        const counter = new PlanCounter();
+        const mirror = new WavesChainPollsMirror(
+          store,
+          async () => new Map(),
+          new BallotActors({ getTx: jest.fn() }),
+          () => NOW
+        );
+        await mirror.run({
+          write: true,
+          documents: documentsOf(lateAuthor),
+          counter,
+          outOfTime: () => false,
+          touched: new Set(),
+          full: false
+        });
+        return counter.waiting;
+      })();
+      expect(waiting).toEqual({ poll_author: 1 });
+      expect(store.polls.size).toBe(0);
+    });
+
+    it('reads every linked poll again on a full pass, and counts a failure without stopping', async () => {
+      const { store, run, gateway } = world();
+      await run(true);
+      store.events.get(P1)!.push(ballot(12, id('c3'), 0b001, id('73')));
+      gateway.getTx.mockRejectedValueOnce(new Error('down'));
+      const failed = await run(true, [], true);
+      expect(failed.report).toMatchObject({ refreshed: 0, failed: 1 });
+      const again = await run(true, [], true);
+      expect(again.report).toMatchObject({ refreshed: 1, failed: 0 });
+      // Its principal is zero: counted as waiting, never shown.
+      expect(again.counter.waiting).toEqual({ ballot_identity: 1 });
+      // Without a full pass or a ballot naming it, it isn't read.
+      const quiet = await run(true);
+      expect(quiet.report.refreshed).toBe(0);
+    });
+  });
+
+  describe('rows as the step reads them', () => {
+    it('reads a chain poll row, refusing one it cannot use', () => {
+      expect(
+        chainPollOf({
+          poll_id: P1.toUpperCase().replace('0X', '0x'),
+          wave_id: W1,
+          wave_legacy_id: 'w-1',
+          data: JSON.stringify({
+            optionsHash: id('99'),
+            optionCount: 2,
+            maxChoices: 1,
+            closeTime: NOW,
+            onlyPosters: false
+          })
+        })
+      ).toEqual({
+        pollId: P1,
+        waveId: W1,
+        waveLegacyId: 'w-1',
+        optionsHash: id('99'),
+        optionCount: 2,
+        maxChoices: 1,
+        closeTime: NOW,
+        onlyPosters: false
+      });
+      expect(
+        chainPollOf({ poll_id: P1, wave_id: W1, data: { optionCount: 2 } })
+      ).toBeNull();
+    });
+
+    it("reads a ballot event's cluster, selection and transaction", () => {
+      expect(
+        ballotEventOf({
+          height: '5',
+          seq: 2,
+          block_time: '5000',
+          actor: id('c1'),
+          data: { newSelection: 3, txId: id('71') }
+        })
+      ).toEqual({
+        height: 5,
+        seq: 2,
+        blockTime: 5000,
+        cid: id('c1'),
+        selection: 3,
+        txId: id('71')
+      });
+      // An event logged before the log kept transactions.
+      expect(
+        ballotEventOf({
+          height: 5,
+          seq: 2,
+          block_time: 5000,
+          actor: id('c1'),
+          data: '{"newSelection":3}'
+        })?.txId
+      ).toBeNull();
+      expect(
+        ballotEventOf({ height: 5, seq: 2, actor: 'x', data: {} })
+      ).toBeNull();
+    });
+  });
+});

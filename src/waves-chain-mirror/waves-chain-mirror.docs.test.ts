@@ -2,10 +2,12 @@ import { AbiCoder, keccak256, toUtf8Bytes } from 'ethers';
 import { createHash } from 'node:crypto';
 import {
   canonicalDocBytes,
-  entryManifestDoc
+  entryManifestDoc,
+  pollDoc
 } from '@/tests/fixtures/waves-chain-mirror.fixture';
 import {
   checkEntryManifest,
+  checkPollDocument,
   DOC_CLASS,
   docCid,
   MAX_MANIFEST_BYTES,
@@ -169,5 +171,119 @@ describe('waves chain mirror documents', () => {
     expect(await writing.get(doc.contentCid, 8)).toBeNull();
     gateway.getDocument.mockResolvedValue(null);
     expect(await writing.get(doc.contentCid, 8)).toBeNull();
+  });
+
+  describe('poll documents', () => {
+    const made = (overrides: Partial<Parameters<typeof pollDoc>[0]> = {}) =>
+      pollDoc({
+        nonce: NONCE,
+        wave: W,
+        author: A,
+        options: ['Yes', 'No', 'Maybe'],
+        ...overrides
+      });
+    const pollOf = (
+      doc: ReturnType<typeof made>,
+      overrides: Record<string, unknown> = {}
+    ) => ({
+      documentCid: doc.documentCid,
+      optionsHash: doc.optionsHash,
+      waveId: W,
+      optionCount: 3,
+      maxChoices: 1,
+      ...overrides
+    });
+
+    it('takes a document made as the website makes it, and reads its fields', () => {
+      const doc = made({ anonymous: true });
+      expect(checkPollDocument(doc.bytes, pollOf(doc))).toEqual({
+        ok: true,
+        document: {
+          nonce: NONCE,
+          wave: W,
+          author: A,
+          options: ['Yes', 'No', 'Maybe'],
+          multichoice: false,
+          anonymous: true,
+          createdAt: 1_764_000_000_000
+        }
+      });
+      const many = made({ multichoice: true });
+      expect(
+        checkPollDocument(many.bytes, pollOf(many, { maxChoices: 3 })).ok
+      ).toBe(true);
+      // Ids in upper case are the same ids.
+      expect(
+        checkPollDocument(
+          doc.bytes,
+          pollOf(doc, {
+            waveId: W.toUpperCase().replace('0X', '0x'),
+            optionsHash: doc.optionsHash.toUpperCase().replace('0X', '0x')
+          })
+        ).ok
+      ).toBe(true);
+    });
+
+    it("refuses one that does not match its poll or 6529.io's choices", () => {
+      const doc = made();
+      const reason = (bytes: Uint8Array, poll: ReturnType<typeof pollOf>) => {
+        const check = checkPollDocument(bytes, poll);
+        return check.ok ? 'ok' : check.reason;
+      };
+      // Another document's CID.
+      const other = made({ question: 'Other?' });
+      expect(
+        reason(doc.bytes, pollOf(doc, { documentCid: other.documentCid }))
+      ).toBe('cid_mismatch');
+      expect(reason(doc.bytes, pollOf(doc, { documentCid: 'nope' }))).toBe(
+        'bad_document_cid'
+      );
+      // Committed as another class (an entry manifest's).
+      const class8 = made({ docClass: DOC_CLASS.ENTRY_MANIFEST });
+      expect(reason(class8.bytes, pollOf(class8))).toBe('commitment_mismatch');
+      // Another poll's commitment.
+      expect(
+        reason(doc.bytes, pollOf(doc, { optionsHash: other.optionsHash }))
+      ).toBe('commitment_mismatch');
+      expect(reason(doc.bytes, pollOf(doc, { optionsHash: null }))).toBe(
+        'no_options_hash'
+      );
+      // Another wave.
+      expect(reason(doc.bytes, pollOf(doc, { waveId: D }))).toBe(
+        'wave_mismatch'
+      );
+      // The chain's count of choices, or its most choices, otherwise.
+      expect(reason(doc.bytes, pollOf(doc, { optionCount: 2 }))).toBe(
+        'option_count_mismatch'
+      );
+      expect(reason(doc.bytes, pollOf(doc, { maxChoices: 2 }))).toBe(
+        'max_choices_mismatch'
+      );
+      const many = made({ multichoice: true });
+      expect(reason(many.bytes, pollOf(many, { maxChoices: 1 }))).toBe(
+        'max_choices_mismatch'
+      );
+      // Choices 6529.io doesn't take.
+      for (const [options, why] of [
+        [['Yes', ' No', 'Maybe'], 'bad_option'],
+        [['Yes', '', 'Maybe'], 'bad_option'],
+        [['Yes', 'x'.repeat(501), 'Maybe'], 'bad_option'],
+        [['Yes', 'Yes', 'Maybe'], 'repeated_option']
+      ] as const) {
+        const bad = made({ options: [...options] });
+        expect(reason(bad.bytes, pollOf(bad))).toBe(why);
+      }
+      // Not a poll document, or one without its envelope.
+      const entry = made({ extra: { kind: 'entry' } });
+      expect(reason(entry.bytes, pollOf(entry))).toBe('not_a_poll_document');
+      const noAuthor = made({ author: '0x12' });
+      expect(reason(noAuthor.bytes, pollOf(noAuthor))).toBe('bad_author');
+      const noNonce = made({ nonce: 'none' });
+      expect(reason(noNonce.bytes, pollOf(noNonce))).toBe('bad_nonce');
+      const json = canonicalDocBytes(['poll']);
+      expect(reason(json, pollOf(doc, { documentCid: docCid(json) }))).toBe(
+        'not_an_object'
+      );
+    });
   });
 });

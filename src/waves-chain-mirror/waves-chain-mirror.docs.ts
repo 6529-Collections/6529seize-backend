@@ -27,7 +27,8 @@ export const DOC_CLASS = {
   GROUP: 6,
   OUTCOME_TEMPLATE: 7,
   ENTRY_MANIFEST: 8,
-  DECISION: 10
+  DECISION: 10,
+  POLL: 11
 } as const;
 
 const OFFCHAIN_DOC_TAG = keccak256(toUtf8Bytes('6529.OffchainDoc.v1'));
@@ -198,8 +199,128 @@ export function checkEntryManifest(
   };
 }
 
+/** A poll's choice on 6529.io: trimmed, 1 to 500 characters. */
+export const MAX_POLL_OPTION_LENGTH = 500;
+/** A poll document larger than this is refused unread. */
+export const MAX_POLL_DOCUMENT_BYTES = 256 * 1024;
+
+/** The fields of a version 1 poll document the mirror reads. */
+export interface PollDocument {
+  readonly nonce: string;
+  /** The chain's wave id the poll was made in. */
+  readonly wave: string;
+  /** The principal that made it, as the website wrote it. */
+  readonly author: string;
+  readonly options: readonly string[];
+  readonly multichoice: boolean;
+  readonly anonymous: boolean;
+  readonly createdAt: number;
+}
+
+export type PollDocumentCheck =
+  | { readonly ok: true; readonly document: PollDocument }
+  | { readonly ok: false; readonly reason: string };
+
+/** What the chain says of a poll, and the CID its message names. */
+export interface PollSubject {
+  readonly documentCid: string;
+  readonly optionsHash: string;
+  readonly waveId: string;
+  readonly optionCount: number;
+  readonly maxChoices: number;
+}
+
+const WORD_ID = /^0x[0-9a-f]{64}$/;
+
+/**
+ * Checks a poll document against its poll, as the website writes it
+ * (`{v: 1, kind: "poll", nonce, wave, author, question, options,
+ * multichoice, anonymous, created_at}`): the bytes are the content of
+ * `documentCid`, the commitment of class 11 under the document's own nonce
+ * is the poll's `optionsHash`, its `wave` is the poll's, it has the poll's
+ * number of choices, each as 6529.io takes one, and `multichoice` agrees
+ * with the poll's most choices (all of them, or one). The author is
+ * returned for the caller to match with the poll's message.
+ */
+export function checkPollDocument(
+  bytes: Uint8Array,
+  poll: PollSubject
+): PollDocumentCheck {
+  const fail = (reason: string): PollDocumentCheck => ({ ok: false, reason });
+  const optionsHash = lowerHex(poll.optionsHash);
+  if (!optionsHash) return fail('no_options_hash');
+  if (bytes.length > MAX_POLL_DOCUMENT_BYTES) return fail('document_too_large');
+  let cid: string;
+  try {
+    cid = cidHex(poll.documentCid);
+  } catch {
+    return fail('bad_document_cid');
+  }
+  if (!bytesMatchCid(cid, bytes) || docCid(bytes) !== cid) {
+    return fail('cid_mismatch');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(bytes).toString('utf8'));
+  } catch {
+    return fail('not_json');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return fail('not_an_object');
+  }
+  const doc = parsed as Record<string, unknown>;
+  if (doc.v !== 1 || doc.kind !== 'poll') return fail('not_a_poll_document');
+  const nonceWord = nonceWordOf(doc.nonce);
+  if (!nonceWord) return fail('bad_nonce');
+  if (docCommitment(DOC_CLASS.POLL, nonceWord, bytes) !== optionsHash) {
+    return fail('commitment_mismatch');
+  }
+  if (lowerHex(doc.wave) !== poll.waveId.toLowerCase()) {
+    return fail('wave_mismatch');
+  }
+  const author = lowerHex(doc.author);
+  if (!author || !WORD_ID.test(author)) return fail('bad_author');
+  const options = doc.options;
+  if (!Array.isArray(options) || options.length !== poll.optionCount) {
+    return fail('option_count_mismatch');
+  }
+  for (const option of options) {
+    if (
+      typeof option !== 'string' ||
+      option !== option.trim() ||
+      option.length < 1 ||
+      option.length > MAX_POLL_OPTION_LENGTH
+    ) {
+      return fail('bad_option');
+    }
+  }
+  if (new Set(options).size !== options.length) {
+    return fail('repeated_option');
+  }
+  if (typeof doc.multichoice !== 'boolean') return fail('bad_multichoice');
+  const maxChoices = doc.multichoice ? poll.optionCount : 1;
+  if (poll.maxChoices !== maxChoices) return fail('max_choices_mismatch');
+  if (typeof doc.anonymous !== 'boolean') return fail('bad_anonymous');
+  if (typeof doc.question !== 'string') return fail('bad_question');
+  const createdAt = Number(doc.created_at);
+  if (!Number.isSafeInteger(createdAt)) return fail('bad_envelope');
+  return {
+    ok: true,
+    document: {
+      nonce: String(doc.nonce).toLowerCase(),
+      wave: poll.waveId.toLowerCase(),
+      author,
+      options: options as string[],
+      multichoice: doc.multichoice,
+      anonymous: doc.anonymous,
+      createdAt
+    }
+  };
+}
+
 /** The largest document of a class the mirror keeps. */
 export function maxDocumentBytes(docClass: number): number {
+  if (docClass === DOC_CLASS.POLL) return MAX_POLL_DOCUMENT_BYTES;
   return docClass === DOC_CLASS.ENTRY_MANIFEST
     ? MAX_MANIFEST_BYTES
     : 2 * MAX_MANIFEST_BYTES;

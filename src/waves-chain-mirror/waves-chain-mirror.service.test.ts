@@ -445,6 +445,87 @@ describe('WavesChainMirror: when it runs', () => {
     expect(caps).toEqual([50, 300]);
   });
 
+  it('mirrors polls after groups and waves, naming the polls its ballot events name, writing only with chain polls on', async () => {
+    const P1 = chainId('b1');
+    for (const [settings, writes] of [
+      [{ ...WRITE, chainPolls: true }, true],
+      [WRITE, false],
+      [{ ...REPORT, chainPolls: true }, false]
+    ] as const) {
+      const { store, index } = world();
+      index.events.push(
+        anEvent(70, 0, {
+          kind: 'POLL_BALLOT',
+          pollId: P1,
+          actor: chainId('c1')
+        })
+      );
+      const order: string[] = [];
+      const objects = {
+        run: jest.fn(async () => {
+          order.push('objects');
+          return emptyObjectsReport();
+        })
+      };
+      const polls = {
+        run: jest.fn(
+          async (input: {
+            write: boolean;
+            touched: ReadonlySet<string>;
+            full: boolean;
+            counter: PlanCounter;
+          }) => {
+            order.push('polls');
+            input.counter.change('drop_polls', 'insert');
+            input.counter.wait('ballot_identity');
+            return { linked: 1, refused: 0, refreshed: 1, failed: 0, left: 0 };
+          }
+        )
+      };
+      const report = await new WavesChainMirror(
+        store,
+        index,
+        () => settings,
+        () => NOW,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        objects,
+        undefined,
+        undefined,
+        polls
+      ).run({ budgetMs: 10_000 });
+      expect(order.slice(0, 2)).toEqual(['objects', 'polls']);
+      const input = polls.run.mock.calls[0][0];
+      expect(input.write).toBe(writes);
+      if (settings.write) {
+        expect(Array.from(input.touched)).toEqual([P1]);
+        // The first run starts a full pass: every linked poll is read again.
+        expect(input.full).toBe(true);
+      }
+      expect(report.polls).toMatchObject({ linked: 1, refreshed: 1 });
+      expect(report.changes.drop_polls).toEqual({
+        insert: 1,
+        update: 0,
+        delete: 0
+      });
+      expect(report.waiting).toMatchObject({ ballot_identity: 1 });
+    }
+  });
+
+  it('reads FEATURE_WAVES_CHAIN_POLLS for the poll step, the exact word true only', () => {
+    expect(
+      mirrorSettingsFromEnv({ FEATURE_WAVES_CHAIN_POLLS: 'true' }, NOW)
+        .chainPolls
+    ).toBe(true);
+    expect(
+      mirrorSettingsFromEnv({ FEATURE_WAVES_CHAIN_POLLS: 'TRUE' }, NOW)
+        .chainPolls
+    ).toBe(false);
+    expect(mirrorSettingsFromEnv({}, NOW).chainPolls).toBe(false);
+  });
+
   it('goes on to the decisions when the groups and waves pass fails', async () => {
     const { store, index } = world();
     const report = await new WavesChainMirror(
