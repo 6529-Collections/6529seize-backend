@@ -315,6 +315,46 @@ logged as `[PROFILE_PICTURE_IPFS_FORM]` and still accepted unless
 Wave `picture` URLs are checked against the same host; wave updates already
 checked the exact host before, so resent wave pictures are unaffected.
 
+## Identity content pinning and intake
+
+The 6529 chain names each identity's profile document by a CIDv1 with the raw
+codec and sha2-256 (`bafkrei…`, chain hex `0x01551220…`). Such a CID is one
+IPFS block, so one sha256 checks the bytes. `src/identity-content/` keeps
+those documents pinned on 6529's IPFS node so anyone can fetch them.
+
+- `identity-content:pin-docs` (`pin-profile-docs.cli.ts`) reads the Profile
+  writes (family `0x0104`) from the identity import on, reads each document
+  from the gateway's document store (checked against its CID), and adds it
+  through the public add API with raw leaves and a 1 MiB chunk, so the node
+  stores it as one raw block under the chain's CID. Every hash the node
+  answers must equal the CID, or the run stops. Adds are spaced to the API's
+  6 a minute. `--dry-run` reads and checks only; `--verify-only <file>` asks
+  gateways for a sample and checks the bytes.
+- With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
+  same work as a watcher after its identity steps, for up to 2 minutes a run:
+  it reads the feed on from `identity_content_watch_state`, records in
+  `identity_content_pins` which document each identity names and which it
+  replaced, and pins what waits (`IPFS_API_ENDPOINT`; without it, it records
+  and pins nothing). A replaced document stays pinned 30 days, then is marked
+  `released`. Nothing is unpinned: the node has no unpin route. A watcher
+  failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
+  run.
+- `identity_content_blocks` is the block list. A blocked CID is not pinned,
+  served or taken by the intake; nodes get the list through the signed
+  release feed, which carries no reasons or notes.
+- The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
+  GIF of at most 1 MiB, refused if any metadata block remains) and profile
+  documents (at most 512 KiB, the uploader's own principal, every picture they
+  name already screened). It fails closed: content is pinned, and its CID
+  answered, only when the `ScreeningGate` says pass. The default gate passes
+  nothing, so every upload is answered 503 and nothing is stored. Each upload
+  that reaches screening is recorded in `identity_content_uploads` with its
+  verdict; the bytes of content that did not pass are not kept.
+
+The four tables are created by the `identity-content` schema scope of
+`dbMigrationsLoop` (additive). Deploy order: `dbMigrationsLoop` with
+`db_schema_scope=identity-content`, then `delegationsLoop` with the flag on.
+
 ## Profile collecting and marketplace operations
 
 The API owns `/collect/*` and `/market/*`. Collecting derives versioned catalogs

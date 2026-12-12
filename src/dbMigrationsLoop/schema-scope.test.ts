@@ -13,6 +13,12 @@ import {
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -399,6 +405,15 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       ]
     },
     {
+      scope: 'identity-content',
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
+      ]
+    },
+    {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
     }
@@ -677,6 +692,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'voting-credit-returns',
     'validator-wallets',
     'validator-accounts',
+    'identity-content',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -695,7 +711,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-publication-lock',
     'voting-credit-returns',
     'validator-wallets',
-    'validator-accounts'
+    'validator-accounts',
+    'identity-content'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {

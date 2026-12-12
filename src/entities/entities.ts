@@ -175,6 +175,12 @@ export { ProfileCmsPublishSignatureEntity } from './IProfileCmsPublishSignature'
 export { ProfileCmsUploadEntity } from './IProfileCmsUpload';
 export { ProfileCmsChainHeadEntity } from './IProfileCmsChainHead';
 export { ProfileCmsChainParkedEntity } from './IProfileCmsChainParked';
+export {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from './IIdentityContent';
 export { PushNotificationDevice } from './IPushNotification';
 export { PushNotificationSettingsEntity } from './IPushNotificationSettings';
 export { Rating } from './IRating';

@@ -74,6 +74,10 @@ import { collectGarbageAfter } from './heap-release';
 import { appFeatures } from '../app-features';
 import { isIdentityOnChain } from '../identity-freeze/identity-freeze';
 import { identityChainMirror } from '../identity-chain-mirror/identity-chain-mirror.service';
+import { chainGatewayClient } from '@/chain-gateway/chain-gateway.client';
+import { identityContentDb } from '@/identity-content/identity-content.db';
+import { IdentityContentWatcher } from '@/identity-content/identity-content-watcher';
+import { IpfsAddPinner } from '@/identity-content/ipfs-add-pinner';
 import {
   NftDelegationFreeze,
   readNftDelegationFreeze,
@@ -182,6 +186,7 @@ export const handler = sentryContext.wrapLambdaHandler(
           });
           if (!isIdentityMirrorOn()) {
             await delegationsWork;
+            await watchIdentityContent(timeLeft);
             return;
           }
           // From switch-on the identities come from the chain: the mirror
@@ -200,6 +205,7 @@ export const handler = sentryContext.wrapLambdaHandler(
               throw error;
             }
           }
+          await watchIdentityContent(timeLeft);
           if (delegationsFailure) throw delegationsFailure.error;
         },
         {
@@ -475,6 +481,39 @@ async function mirrorChainIdentities(timeLeft: () => number) {
   // profile site followers had their turn.
   if (report?.ratingEventsStuck) {
     throw new Error(`Identity chain mirror: ${report.ratingEventsStuck}`);
+  }
+}
+
+/** The content watcher's share of a run, after the identity steps. */
+const IDENTITY_CONTENT_BUDGET_MS = Time.minutes(2).toMillis();
+
+/**
+ * Keeps the profile documents the chain names pinned on 6529's IPFS node
+ * (FEATURE_IDENTITY_CONTENT_PINNING), with what time the run has left.
+ * Without IPFS_API_ENDPOINT it records what the chain names and pins
+ * nothing. Its failure is logged and never fails the run: the next run
+ * goes on from where it stopped.
+ */
+async function watchIdentityContent(timeLeft: () => number) {
+  if (!appFeatures.isIdentityContentPinningEnabled()) return;
+  const budgetMs = Math.min(
+    IDENTITY_CONTENT_BUDGET_MS,
+    timeLeft() - IDENTITY_END_RESERVE_MS
+  );
+  if (budgetMs < IDENTITY_MIN_STEP_MS) {
+    logger.info('[IDENTITY CONTENT WAITS FOR THE NEXT RUN] [NO TIME LEFT]');
+    return;
+  }
+  const endpoint = process.env.IPFS_API_ENDPOINT;
+  try {
+    const report = await new IdentityContentWatcher({
+      db: identityContentDb,
+      gateway: chainGatewayClient,
+      pinner: endpoint ? new IpfsAddPinner({ endpoint }) : null
+    }).run({ budgetMs });
+    logger.info(`[IDENTITY CONTENT] ${JSON.stringify(report)}`);
+  } catch (error) {
+    logger.error(`[IDENTITY CONTENT WATCHER FAILED] ${error}`);
   }
 }
 
