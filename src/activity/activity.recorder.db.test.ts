@@ -1,12 +1,14 @@
 import 'reflect-metadata';
 import {
   ACTIVITY_EVENTS_TABLE,
+  IDENTITY_NOTIFICATIONS_TABLE,
   IDENTITY_SUBSCRIPTIONS_TABLE
 } from '@/constants';
 import {
   ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH,
   ActivityEventTargetType
 } from '@/entities/IActivityEvent';
+import { IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH } from '@/entities/IIdentityNotification';
 import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
 import { Logger } from '@/logging';
 import { sqlExecutor } from '@/sql-executor';
@@ -21,6 +23,7 @@ describeWithSeed(
   'activity and subscriptions for a wave made on the 6529 Network',
   [
     { table: ACTIVITY_EVENTS_TABLE, rows: [] },
+    { table: IDENTITY_NOTIFICATIONS_TABLE, rows: [] },
     { table: IDENTITY_SUBSCRIPTIONS_TABLE, rows: [] }
   ],
   () => {
@@ -31,7 +34,7 @@ describeWithSeed(
     });
     afterEach(() => jest.restoreAllMocks());
 
-    it('stores a drop posted in it, with the author event naming the wave', async () => {
+    it('keeps the author event of a drop posted in it, naming the wave', async () => {
       await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
         activityRecorder.recordDropCreated(
           {
@@ -94,6 +97,29 @@ describeWithSeed(
           { target: tooLongForFollows, wave: CHAIN_WAVE }
         )
       ).rejects.toThrow(/too long|ER_DATA_TOO_LONG/i);
+
+      const tooLongForNotifications = 'x'.repeat(
+        IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH + 1
+      );
+      await expect(
+        sqlExecutor.execute(
+          `insert into ${IDENTITY_NOTIFICATIONS_TABLE}
+             (identity_id, related_drop_id, related_drop_2_id, cause,
+              additional_data, created_at)
+           values ('alice', :drop, :replied, 'DROP_REPLIED', '{}', 1)`,
+          { drop: DROP, replied: tooLongForNotifications }
+        )
+      ).rejects.toThrow(/too long|ER_DATA_TOO_LONG/i);
+    });
+
+    it('leaves a wave made on it without error: the delete matches nothing', async () => {
+      await expect(
+        sqlExecutor.execute(
+          `delete from ${IDENTITY_SUBSCRIPTIONS_TABLE}
+           where subscriber_id = :s and target_id = :t`,
+          { s: 'alice', t: CHAIN_WAVE }
+        )
+      ).resolves.toBeDefined();
     });
   }
 );

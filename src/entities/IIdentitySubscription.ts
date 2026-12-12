@@ -5,6 +5,8 @@ import { ActivityEventAction, ActivityEventTargetType } from './IActivityEvent';
 /**
  * Characters `target_id` holds. A wave made on the 6529 Network has a
  * 66-character id, so it can't be followed until the column is widened.
+ * Raise only after the live column is widened: the schema sync changes a
+ * varchar length by dropping and re-adding the column.
  */
 export const IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH = 50;
 

@@ -142,7 +142,7 @@ export class ActivityRecorder extends LazyDbAccessCompatibleService {
     const events = allEvents.filter(fits);
     for (const event of allEvents.filter((it) => !fits(it))) {
       this.logger.warn(
-        `Activity event left out: ${event.target_type} target ${event.target_id} is longer than ${ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH} characters`
+        `Activity event of drop ${event.drop_id} left out: ${event.target_type} target ${event.target_id} is longer than ${ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH} characters`
       );
     }
     if (!events.length) {

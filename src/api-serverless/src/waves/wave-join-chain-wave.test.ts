@@ -108,7 +108,7 @@ describe('WaveApiService: joining a wave made on the 6529 Network', () => {
     ]);
   });
 
-  it('lets anyone leave a wave made on the 6529 Network: nothing to remove, no error', async () => {
+  it('leaving a wave made on the 6529 Network removes nothing and does not fail', async () => {
     const { svc, subscriptionsDb } = aService();
     await expect(
       svc.removeWaveSubscriptionActions({
