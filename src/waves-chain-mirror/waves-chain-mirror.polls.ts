@@ -1,5 +1,8 @@
 import { Logger } from '@/logging';
-import type { ChainGatewayClient } from '@/chain-gateway/chain-gateway.client';
+import {
+  ChainGatewayError,
+  type ChainGatewayClient
+} from '@/chain-gateway/chain-gateway.client';
 import { choicesOf } from '@/waves-chain-index/waves-chain-index.events';
 import {
   checkPollDocument,
@@ -8,6 +11,7 @@ import {
   PollDocumentCheck
 } from './waves-chain-mirror.docs';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
+import { waveIdOf } from './waves-chain-mirror.waves';
 
 const logger = Logger.get('WAVES_CHAIN_MIRROR_POLLS');
 
@@ -28,6 +32,13 @@ const logger = Logger.get('WAVES_CHAIN_MIRROR_POLLS');
  *    only the poll's maker committed to the document, so a pointer copied
  *    onto someone else's message links nothing. The poll is written into
  *    drop_polls (id = the chain's poll id) and drop_poll_options, once.
+ *    A message that waits (its document or its author's identity not read
+ *    yet) doesn't hold up the ones after it: only one document matches the
+ *    poll's commitment, so any message that can link names the same one.
+ *    A message whose document no store holds DOCUMENT_GRACE_MS after it was
+ *    posted is refused: the website stores the document before the poll is
+ *    signed. A run reads each document once, and one poll's failure
+ *    doesn't stop the others.
  * 2. keeps drop_poll_votes of linked polls equal to the chain's ballots: for
  *    the polls this run's POLL_BALLOT events name, those it just linked, and
  *    on a full pass every linked one closing in the last VOTES_WINDOW_MS or
@@ -58,8 +69,15 @@ const TX_READS = 8;
 const ACTORS_KEPT = 50_000;
 /** Refused messages remembered in a process, at most. */
 const REFUSED_KEPT = 10_000;
+/**
+ * A message whose poll document no store holds this long after it was
+ * posted is refused.
+ */
+export const DOCUMENT_GRACE_MS = 15 * 60 * 1000;
 
 const CHAIN_ID = /^0x[0-9a-f]{64}$/;
+/** A raw sha2-256 CIDv1 in hex, as a message's document is named. */
+const DOCUMENT_CID = /^0x01551220[0-9a-f]{64}$/;
 
 /** A poll made on the chain, from chain_polls. */
 export interface ChainPollRow {
@@ -84,6 +102,8 @@ export interface PollMessage {
   readonly documentCid: string | null;
   /** It already has a poll of 6529.io's own. */
   readonly hasPoll: boolean;
+  /** When it was posted, ms. */
+  readonly createdAt: number;
 }
 
 /** The rows a linked poll is written as. */
@@ -178,9 +198,9 @@ export type LinkOutcome =
   | { readonly kind: 'wait'; readonly reason: string }
   | { readonly kind: 'refuse'; readonly reason: string };
 
-/** The 6529.io id of the poll's wave, as the mirror writes waves (waveIdOf). */
+/** The 6529.io id of the poll's wave, as the mirror writes waves. */
 export function pollWaveIdOf(poll: ChainPollRow): string {
-  return poll.waveLegacyId ?? poll.waveId;
+  return waveIdOf({ waveId: poll.waveId, legacyId: poll.waveLegacyId });
 }
 
 /**
@@ -197,6 +217,9 @@ export function planLink(
   if (message.dropType !== 'CHAT') return refuse('not_chat');
   if (message.hasPoll) return refuse('message_has_poll');
   if (!message.documentCid) return refuse('no_document');
+  if (!DOCUMENT_CID.test(message.documentCid)) {
+    return refuse('bad_document_cid');
+  }
   if (!check) return { kind: 'wait', reason: 'poll_document' };
   if (!check.ok) return refuse(check.reason);
   if (authorProfileId === undefined) {
@@ -334,13 +357,23 @@ export class BallotActors {
   /**
    * The principal of a final POLL_BALLOT_SET; null when the transaction
    * has none and never will (failed, another operation, principal zero);
-   * undefined when it can't be read yet (not held, not final, or a gateway
-   * that gives no row). A gateway error throws.
+   * undefined when it can't be read yet (not held by the node that
+   * answered, not final, or a gateway that gives no row). Another gateway
+   * error throws.
    */
   async principalOf(txId: string): Promise<string | null | undefined> {
     const key = txId.toLowerCase();
     if (this.known.has(key)) return this.known.get(key);
-    const tx = await this.gateway.getTx(key);
+    let tx: Awaited<ReturnType<ChainGatewayClient['getTx']>>;
+    try {
+      tx = await this.gateway.getTx(key);
+    } catch (error) {
+      // Another node may hold it: asked again on a later run.
+      if (error instanceof ChainGatewayError && error.code === 'not_held') {
+        return undefined;
+      }
+      throw error;
+    }
     const row = tx?.row;
     if (!row) return undefined;
     if (row.state === 'failed') return this.keep(key, null);
@@ -406,7 +439,11 @@ export class WavesChainPollsMirror {
   }): Promise<PollsReport> {
     const report = emptyPollsReport();
     const now = this.clock();
-    const linked = await this.link(input, report, now);
+    const linked = await this.link(
+      { ...input, documents: onceEach(input.documents) },
+      report,
+      now
+    );
     const ids = new Set([...Array.from(input.touched), ...linked]);
     const polls = new Map<string, LinkedPoll>();
     if (input.full) {
@@ -458,55 +495,86 @@ export class WavesChainPollsMirror {
     );
     for (const poll of polls) {
       if (input.outOfTime()) break;
-      const messages = await this.store.pollMessages(
-        poll.pollId,
-        pollWaveIdOf(poll)
-      );
-      const open = messages.filter(
-        (m) => !this.refused.has(refusedKey(poll, m))
-      );
-      if (!open.length) {
-        input.counter.wait('poll_message');
-        continue;
-      }
-      for (const message of open) {
-        const outcome = await this.outcomeOf(poll, message, input.documents);
-        if (outcome.kind === 'refuse') {
-          this.refuse(poll, message, outcome.reason);
-          report.refused++;
-          input.counter.note(`poll_${outcome.reason}`);
-          continue;
+      try {
+        if (await this.linkOne(poll, input, report, now)) {
+          linked.push(poll.pollId);
         }
-        if (outcome.kind === 'wait') {
-          input.counter.wait(outcome.reason);
-          break;
-        }
-        const written = input.write
-          ? await this.store.linkPoll(outcome.link)
-          : true;
-        if (!written) {
-          // Linked meanwhile, or the message got a poll of its own.
-          input.counter.note('poll_link_taken');
-          break;
-        }
-        input.counter.change('drop_polls', 'insert');
-        input.counter.change(
-          'drop_poll_options',
-          'insert',
-          outcome.link.options.length
+      } catch (error) {
+        report.failed++;
+        logger.error(
+          `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] link failed: ${error}`
         );
-        report.linked++;
-        linked.push(poll.pollId);
-        break;
       }
     }
     return linked;
   }
 
+  /** Links one poll to the first message that can link; true when it did. */
+  private async linkOne(
+    poll: ChainPollRow,
+    input: {
+      readonly write: boolean;
+      readonly documents: DocumentSource;
+      readonly counter: PlanCounter;
+    },
+    report: PollsReport,
+    now: number
+  ): Promise<boolean> {
+    // A chain_polls row without its commitment yet: no message can match.
+    if (!poll.optionsHash) {
+      input.counter.wait('poll_options_hash');
+      return false;
+    }
+    const messages = await this.store.pollMessages(
+      poll.pollId,
+      pollWaveIdOf(poll)
+    );
+    const open = messages.filter((m) => !this.refused.has(refusedKey(poll, m)));
+    if (!open.length) {
+      input.counter.wait('poll_message');
+      return false;
+    }
+    let waiting: string | null = null;
+    for (const message of open) {
+      const outcome = await this.outcomeOf(poll, message, input.documents, now);
+      if (outcome.kind === 'refuse') {
+        this.refuse(poll, message, outcome.reason);
+        report.refused++;
+        input.counter.note(`poll_${outcome.reason}`);
+        continue;
+      }
+      if (outcome.kind === 'wait') {
+        // A later message may still link: any that can names the same
+        // document, by the same author.
+        waiting ??= outcome.reason;
+        continue;
+      }
+      const written = input.write
+        ? await this.store.linkPoll(outcome.link)
+        : true;
+      if (!written) {
+        // Linked meanwhile, or the message got a poll of its own.
+        input.counter.note('poll_link_taken');
+        return false;
+      }
+      input.counter.change('drop_polls', 'insert');
+      input.counter.change(
+        'drop_poll_options',
+        'insert',
+        outcome.link.options.length
+      );
+      report.linked++;
+      return true;
+    }
+    if (waiting) input.counter.wait(waiting);
+    return false;
+  }
+
   private async outcomeOf(
     poll: ChainPollRow,
     message: PollMessage,
-    documents: DocumentSource
+    documents: DocumentSource,
+    now: number
   ): Promise<LinkOutcome> {
     const early = planLink(poll, message, null, undefined);
     if (early.kind === 'refuse') return early;
@@ -519,7 +587,12 @@ export class WavesChainPollsMirror {
       );
       return { kind: 'wait', reason: 'poll_document' };
     }
-    if (!bytes) return { kind: 'wait', reason: 'poll_document' };
+    if (!bytes) {
+      // No store holds it: past the grace, none will.
+      return now - message.createdAt >= DOCUMENT_GRACE_MS
+        ? refuse('document_missing')
+        : { kind: 'wait', reason: 'poll_document' };
+    }
     const check = checkPollDocument(bytes, {
       documentCid: message.documentCid!,
       optionsHash: poll.optionsHash ?? '',
@@ -528,6 +601,18 @@ export class WavesChainPollsMirror {
       maxChoices: poll.maxChoices
     });
     if (!check.ok) return planLink(poll, message, check, undefined);
+    try {
+      await documents.keepChecked?.(
+        message.documentCid!,
+        DOC_CLASS.POLL,
+        bytes
+      );
+    } catch (error) {
+      // The copy saves a later read; the link doesn't need it.
+      logger.warn(
+        `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] document ${message.documentCid} not kept: ${error}`
+      );
+    }
     const profiles = await this.principals([check.document.author]);
     return planLink(poll, message, check, profiles.get(check.document.author));
   }
@@ -580,4 +665,24 @@ export class WavesChainPollsMirror {
 
 function refusedKey(poll: ChainPollRow, message: PollMessage): string {
   return `${poll.pollId}|${message.dropId}`;
+}
+
+/**
+ * `documents`, reading each CID once: many messages naming one document,
+ * or one bogus CID, cost one read a run. A failed read fails each asker.
+ */
+export function onceEach(documents: DocumentSource): DocumentSource {
+  const reads = new Map<string, Promise<Uint8Array | null>>();
+  return {
+    get: (cid, docClass) => {
+      const key = `${docClass}|${cid.toLowerCase()}`;
+      let read = reads.get(key);
+      if (!read) {
+        read = documents.get(cid, docClass);
+        reads.set(key, read);
+      }
+      return read;
+    },
+    keepChecked: documents.keepChecked?.bind(documents)
+  };
 }

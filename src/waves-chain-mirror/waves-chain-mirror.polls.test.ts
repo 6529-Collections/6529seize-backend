@@ -1,4 +1,5 @@
 import { pollDoc } from '@/tests/fixtures/waves-chain-mirror.fixture';
+import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import { ChainTx } from '@/chain-gateway/chain-gateway.types';
 import { DOC_CLASS, DocumentSource } from './waves-chain-mirror.docs';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
@@ -6,7 +7,9 @@ import {
   BallotActors,
   BallotEventRow,
   ChainPollRow,
+  DOCUMENT_GRACE_MS,
   LinkedPoll,
+  onceEach,
   PollLink,
   PollMessage,
   PollsStore,
@@ -64,6 +67,8 @@ function message(
     dropType: 'CHAT',
     documentCid: doc.documentCid,
     hasPoll: false,
+    // Posted a minute ago.
+    createdAt: NOW - 60_000,
     ...overrides
   };
 }
@@ -131,15 +136,23 @@ class FakePollsStore implements PollsStore {
   }
 }
 
-function documentsOf(...docs: ReturnType<typeof made>[]): DocumentSource {
+function documentsOf(...docs: ReturnType<typeof made>[]) {
   const byCid = new Map(docs.map((d) => [d.documentCid, d.bytes]));
-  return {
+  const source: DocumentSource & {
+    get: jest.Mock;
+    keepChecked: jest.Mock;
+  } = {
     get: jest.fn(async (cid: string, docClass: number) => {
       expect(docClass).toBe(DOC_CLASS.POLL);
       return byCid.get(cid) ?? null;
-    })
+    }),
+    keepChecked: jest.fn(async () => undefined)
   };
+  return source;
 }
+
+/** A document CID no store holds. */
+const UNHELD_CID = `0x01551220${'dd'.repeat(32)}`;
 
 function txOf(
   principal: string | null,
@@ -231,6 +244,10 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(
         planLink(poll, message(doc, { documentCid: null }), check(), 'x')
       ).toEqual({ kind: 'refuse', reason: 'no_document' });
+      // A value stored before the keys were reserved: never a CID.
+      expect(
+        planLink(poll, message(doc, { documentCid: 'not-a-cid' }), null, 'x')
+      ).toEqual({ kind: 'refuse', reason: 'bad_document_cid' });
       expect(
         planLink(
           poll,
@@ -378,6 +395,29 @@ describe('waves chain mirror: polls made on the chain', () => {
         getTx: jest.fn().mockRejectedValue(new Error('down'))
       });
       await expect(actors.principalOf(TX)).rejects.toThrow('down');
+      const refused = new BallotActors({
+        getTx: jest
+          .fn()
+          .mockRejectedValue(
+            new ChainGatewayError('gone', 410, 'height_gone', '/v1/tx')
+          )
+      });
+      await expect(refused.principalOf(TX)).rejects.toThrow('gone');
+    });
+
+    it('says not yet for a transaction the answering node does not hold, and asks again', async () => {
+      const gateway = {
+        getTx: jest
+          .fn()
+          .mockRejectedValueOnce(
+            new ChainGatewayError('not held', 404, 'not_held', '/v1/tx')
+          )
+          .mockResolvedValueOnce(txOf(AUTHOR))
+      };
+      const actors = new BallotActors(gateway);
+      expect(await actors.principalOf(TX)).toBeUndefined();
+      expect(await actors.principalOf(TX)).toBe(AUTHOR);
+      expect(gateway.getTx).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -418,12 +458,13 @@ describe('waves chain mirror: polls made on the chain', () => {
         new BallotActors(gateway),
         () => NOW
       );
+      const documents = documentsOf(doc);
       const run = (write: boolean, touched: string[] = [], full = false) => {
         const counter = new PlanCounter();
         return mirror
           .run({
             write,
-            documents: documentsOf(doc),
+            documents,
             counter,
             outOfTime: () => false,
             touched: new Set(touched),
@@ -431,7 +472,7 @@ describe('waves chain mirror: polls made on the chain', () => {
           })
           .then((report) => ({ report, counter }));
       };
-      return { store, run, gateway };
+      return { store, run, gateway, documents, principals };
     }
 
     it("links the poll to its maker's message, then shows each identity's answer", async () => {
@@ -524,6 +565,109 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(store.polls.size).toBe(0);
     });
 
+    it('links past an earlier message whose document no store holds, reading that CID once', async () => {
+      const { store, run, documents } = world();
+      const forged = (n: number) =>
+        message(doc, {
+          dropId: `drop-forged-${n}`,
+          authorId: 'profile-forger',
+          documentCid: UNHELD_CID,
+          createdAt: NOW - 120_000 - n
+        });
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        forged(1),
+        forged(2),
+        forged(3),
+        message(doc)
+      ]);
+      const { report, counter } = await run(true);
+      expect(report).toMatchObject({ linked: 1, refused: 0, failed: 0 });
+      expect(store.polls.get(P1)?.dropId).toBe('drop-1');
+      // Linked: nothing is counted as waiting.
+      expect(counter.waiting).toEqual({});
+      const unheldReads = documents.get.mock.calls.filter(
+        ([cid]) => cid === UNHELD_CID
+      );
+      expect(unheldReads).toHaveLength(1);
+      // Kept once its check passed; the unheld one never was.
+      expect(documents.keepChecked).toHaveBeenCalledTimes(1);
+      expect(documents.keepChecked).toHaveBeenCalledWith(
+        doc.documentCid,
+        DOC_CLASS.POLL,
+        doc.bytes
+      );
+    });
+
+    it('refuses a message whose document is still missing after the grace, and waits before it', async () => {
+      const { store, run } = world();
+      const late = (createdAt: number) =>
+        message(doc, { documentCid: UNHELD_CID, createdAt });
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        late(NOW - DOCUMENT_GRACE_MS + 1)
+      ]);
+      const waiting = await run(true);
+      expect(waiting.report.refused).toBe(0);
+      expect(waiting.counter.waiting).toEqual({ poll_document: 1 });
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        late(NOW - DOCUMENT_GRACE_MS)
+      ]);
+      const refused = await run(true);
+      expect(refused.report.refused).toBe(1);
+      expect(refused.counter.notes).toEqual({ poll_document_missing: 1 });
+      expect(store.polls.size).toBe(0);
+    });
+
+    it("goes on to the next poll when one poll's step fails", async () => {
+      const { store } = world();
+      const P2 = id('b2');
+      const second = made({ nonce: `0x${'6b'.repeat(16)}` });
+      store.unlinked = [chainPoll(doc, { pollId: P2 }), chainPoll(second)];
+      store.messages.set(`${P1}|wave-legacy-1`, [message(second)]);
+      const read = store.pollMessages.bind(store);
+      jest
+        .spyOn(store, 'pollMessages')
+        .mockImplementation(async (pollId, waveId) => {
+          if (pollId === P2) throw new Error('deadlock');
+          return read(pollId, waveId);
+        });
+      const { mirror, documents } = (() => {
+        const documents = documentsOf(second);
+        const mirror = new WavesChainPollsMirror(
+          store,
+          async (ids) =>
+            new Map(ids.map((i) => [i, 'profile-author'] as [string, string])),
+          new BallotActors({
+            getTx: jest.fn(async () => txOf(AUTHOR))
+          }),
+          () => NOW
+        );
+        return { mirror, documents };
+      })();
+      const report = await mirror.run({
+        write: true,
+        documents,
+        counter: new PlanCounter(),
+        outOfTime: () => false,
+        touched: new Set(),
+        full: false
+      });
+      expect(report).toMatchObject({ linked: 1, failed: 1, refreshed: 1 });
+      expect(store.polls.has(P1)).toBe(true);
+      expect(store.votes.get(P1)).toEqual([
+        { voterId: 'profile-author', optionNo: 2, voteTime: 11_000 }
+      ]);
+    });
+
+    it('waits on a poll whose commitment the index has no copy of, refusing no message', async () => {
+      const { store, run } = world();
+      store.unlinked = [chainPoll(doc, { optionsHash: null })];
+      const { report, counter } = await run(true);
+      expect(report).toMatchObject({ linked: 0, refused: 0 });
+      expect(counter.waiting).toEqual({ poll_options_hash: 1 });
+      store.unlinked = [chainPoll(doc)];
+      expect((await run(true)).report.linked).toBe(1);
+    });
+
     it('reads every linked poll again on a full pass, and counts a failure without stopping', async () => {
       const { store, run, gateway } = world();
       await run(true);
@@ -538,6 +682,30 @@ describe('waves chain mirror: polls made on the chain', () => {
       // Without a full pass or a ballot naming it, it isn't read.
       const quiet = await run(true);
       expect(quiet.report.refreshed).toBe(0);
+    });
+  });
+
+  describe('onceEach', () => {
+    it('reads each CID once a run, a failed read failing each asker', async () => {
+      const source = {
+        get: jest
+          .fn()
+          .mockResolvedValueOnce(new Uint8Array([1]))
+          .mockRejectedValueOnce(new Error('down'))
+      };
+      const documents = onceEach(source);
+      const A = `0x01551220${'a1'.repeat(32)}`;
+      const B = `0x01551220${'b1'.repeat(32)}`;
+      expect(await documents.get(A, DOC_CLASS.POLL)).toEqual(
+        new Uint8Array([1])
+      );
+      expect(
+        await documents.get(A.toUpperCase().replace('0X', '0x'), DOC_CLASS.POLL)
+      ).toEqual(new Uint8Array([1]));
+      await expect(documents.get(B, DOC_CLASS.POLL)).rejects.toThrow('down');
+      await expect(documents.get(B, DOC_CLASS.POLL)).rejects.toThrow('down');
+      expect(source.get).toHaveBeenCalledTimes(2);
+      expect(documents.keepChecked).toBeUndefined();
     });
   });
 

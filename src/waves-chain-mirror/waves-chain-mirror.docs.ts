@@ -330,7 +330,18 @@ export function maxDocumentBytes(docClass: number): number {
 export interface DocumentSource {
   /** The bytes of `cid`, checked against it; null when no store has it. */
   get(cid: string, docClass: number): Promise<Uint8Array | null>;
+  /**
+   * Keeps a document of a class `get` doesn't keep unchecked (poll
+   * documents, which anyone can name), once its check passed.
+   */
+  keepChecked?(cid: string, docClass: number, bytes: Uint8Array): Promise<void>;
 }
+
+/**
+ * Classes kept only once their check passed: anyone who can post names a
+ * poll document, so an unchecked one is never copied into chain_docs.
+ */
+const KEPT_AFTER_CHECK: ReadonlySet<number> = new Set([DOC_CLASS.POLL]);
 
 /** The mirror's own copy of documents (chain_docs). */
 export interface DocumentCache {
@@ -359,9 +370,29 @@ export class StoredDocuments implements DocumentSource {
     const bytes = new Uint8Array(fetched);
     // Kept only within its class's size: a larger one is refused by its
     // check (and held), never stored.
-    if (this.keep && bytes.length <= maxDocumentBytes(docClass)) {
+    if (
+      this.keep &&
+      !KEPT_AFTER_CHECK.has(docClass) &&
+      bytes.length <= maxDocumentBytes(docClass)
+    ) {
       await this.cache.saveDocument(key, docClass, bytes);
     }
     return bytes;
+  }
+
+  async keepChecked(
+    cid: string,
+    docClass: number,
+    bytes: Uint8Array
+  ): Promise<void> {
+    const key = cidHex(cid);
+    if (
+      this.keep &&
+      bytes.length <= maxDocumentBytes(docClass) &&
+      bytesMatchCid(key, bytes) &&
+      !(await this.cache.findDocument(key))
+    ) {
+      await this.cache.saveDocument(key, docClass, bytes);
+    }
   }
 }

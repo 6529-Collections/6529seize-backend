@@ -162,10 +162,14 @@ export class WavesChainPollsDb
   }
 
   async pollMessages(pollId: string, waveId: string): Promise<PollMessage[]> {
+    // Keys compared exactly (the cast): drop creation takes the reserved
+    // keys only in lower case (chain-poll-pointer.ts), and the column's
+    // collation ignores case. The plain compare keeps the index.
     const drops = await this.db.execute<{
       id: string;
       author_id: string;
       drop_type: string;
+      created_at: number | string;
     }>(
       `select distinct d.id, d.author_id, d.drop_type, d.created_at, d.serial_no
          from ${DROP_METADATA_TABLE} m
@@ -173,6 +177,7 @@ export class WavesChainPollsDb
         where m.wave_id = :waveId
           and d.wave_id = :waveId
           and m.data_key = :key
+          and cast(m.data_key as binary) = :key
           and m.data_value = :pollId
         order by d.created_at asc, d.serial_no asc`,
       { waveId, key: CHAIN_POLL_METADATA_KEY, pollId }
@@ -184,7 +189,8 @@ export class WavesChainPollsDb
       data_value: string;
     }>(
       `select drop_id, data_value from ${DROP_METADATA_TABLE}
-        where drop_id in (:dropIds) and data_key = :key`,
+        where drop_id in (:dropIds) and data_key = :key
+          and cast(data_key as binary) = :key`,
       { dropIds, key: CHAIN_POLL_DOCUMENT_METADATA_KEY }
     );
     const cids = new Map<string, string[]>();
@@ -207,7 +213,8 @@ export class WavesChainPollsDb
         dropType: String(drop.drop_type),
         // One document row, or none to use.
         documentCid: own.length === 1 ? own[0].trim() : null,
-        hasPoll: withPolls.has(drop.id)
+        hasPoll: withPolls.has(drop.id),
+        createdAt: Number(drop.created_at)
       };
     });
   }
@@ -215,21 +222,27 @@ export class WavesChainPollsDb
   async linkPoll(link: PollLink): Promise<boolean> {
     return this.executeNativeQueriesInTransaction(async (connection) => {
       const options = { wrappedConnection: connection };
-      // The message's row first, as a delete locks it before its poll.
+      // The message's row is locked, so it isn't deleted while its poll is
+      // written; then the poll's id and the message's, each by its own
+      // unique index.
       const drop = await this.db.oneOrNull<{ id: string }>(
         `select id from ${DROPS_TABLE} where id = :dropId for update`,
         { dropId: link.dropId },
         options
       );
       if (!drop) return false;
-      const taken = await this.db.oneOrNull<{ id: string }>(
-        `select id from ${DROP_POLLS_TABLE}
-          where id = :pollId or drop_id = :dropId
-          limit 1 for update`,
-        { pollId: link.pollId, dropId: link.dropId },
+      const byId = await this.db.oneOrNull<{ id: string }>(
+        `select id from ${DROP_POLLS_TABLE} where id = :pollId for update`,
+        { pollId: link.pollId },
         options
       );
-      if (taken) return false;
+      if (byId) return false;
+      const byDrop = await this.db.oneOrNull<{ id: string }>(
+        `select id from ${DROP_POLLS_TABLE} where drop_id = :dropId for update`,
+        { dropId: link.dropId },
+        options
+      );
+      if (byDrop) return false;
       await this.db.execute(
         `insert into ${DROP_POLLS_TABLE}
            (id, wave_id, drop_id, closing_time, multichoice, anonymous,
@@ -256,7 +269,7 @@ export class WavesChainPollsDb
       }));
       for (const chunk of statementChunks(
         rows,
-        (row) => 200 + 4 * row.option_string.length
+        (row) => 260 + 4 * row.option_string.length
       )) {
         await this.db.bulkInsert(
           DROP_POLL_OPTIONS_TABLE,
@@ -363,7 +376,8 @@ export class WavesChainPollsDb
           options
         );
       }
-      for (const chunk of statementChunks(changes.insert, () => 200)) {
+      // A row with a 66-character wave id is about 240 bytes.
+      for (const chunk of statementChunks(changes.insert, () => 260)) {
         await this.db.bulkInsert(
           DROP_POLL_VOTES_TABLE,
           chunk.map((row) => ({

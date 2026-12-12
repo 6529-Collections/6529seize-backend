@@ -194,6 +194,44 @@ describe('waves chain mirror documents', () => {
       ...overrides
     });
 
+    it('keeps a fetched poll document only once its check passed', async () => {
+      const doc = made();
+      const cache = {
+        findDocument: jest.fn().mockResolvedValue(null),
+        saveDocument: jest.fn().mockResolvedValue(undefined)
+      };
+      const gateway = {
+        getDocument: jest.fn().mockResolvedValue(Buffer.from(doc.bytes))
+      };
+      const writing = new StoredDocuments(cache, gateway, true);
+      expect(await writing.get(doc.documentCid, DOC_CLASS.POLL)).toEqual(
+        doc.bytes
+      );
+      // Anyone who posts can name one: not copied unchecked.
+      expect(cache.saveDocument).not.toHaveBeenCalled();
+      await writing.keepChecked(doc.documentCid, DOC_CLASS.POLL, doc.bytes);
+      expect(cache.saveDocument).toHaveBeenCalledWith(
+        doc.documentCid,
+        DOC_CLASS.POLL,
+        doc.bytes
+      );
+      // Not twice, not bytes of another CID, not when only reporting.
+      cache.saveDocument.mockClear();
+      cache.findDocument.mockResolvedValueOnce(doc.bytes);
+      await writing.keepChecked(doc.documentCid, DOC_CLASS.POLL, doc.bytes);
+      await writing.keepChecked(
+        doc.documentCid,
+        DOC_CLASS.POLL,
+        new Uint8Array([1, 2, 3])
+      );
+      await new StoredDocuments(cache, gateway, false).keepChecked(
+        doc.documentCid,
+        DOC_CLASS.POLL,
+        doc.bytes
+      );
+      expect(cache.saveDocument).not.toHaveBeenCalled();
+    });
+
     it('takes a document made as the website makes it, and reads its fields', () => {
       const doc = made({ anonymous: true });
       expect(checkPollDocument(doc.bytes, pollOf(doc))).toEqual({

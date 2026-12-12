@@ -313,7 +313,7 @@ describe('WavesChainPollsDb: polls made on the 6529 chain in the database', () =
     expect(await count(DROP_POLL_OPTIONS_TABLE)).toBe(2);
   });
 
-  it('writes a poll with the most choices, each the longest, in statements the proxy keeps unpinned', async () => {
+  it('writes a poll with the most choices, each the longest', async () => {
     await seedMessage(DROP, 'profile-author', NOW - 1_000);
     const options = Array.from({ length: 32 }, (_, i) => ({
       option_no: i + 1,
@@ -367,17 +367,78 @@ describe('WavesChainPollsDb: polls made on the 6529 chain in the database', () =
         authorId: 'profile-author',
         dropType: 'CHAT',
         documentCid: doc.documentCid,
-        hasPoll: false
+        hasPoll: false,
+        createdAt: NOW - 1_000
       },
       {
         dropId: LATER,
         authorId: 'profile-author',
         dropType: 'CHAT',
         documentCid: doc.documentCid,
-        hasPoll: false
+        hasPoll: false,
+        createdAt: NOW - 500
       }
     ]);
     expect(await polls.pollMessages(P2, WAVE)).toEqual([]);
+  });
+
+  it('finds only the reserved keys in lower case', async () => {
+    await seedMessage(DROP, 'profile-author', NOW - 1_000);
+    // A message whose keys differ in case only: the column's collation
+    // would match them.
+    await sqlExecutor.execute(
+      `insert into ${DROPS_TABLE}
+         (id, author_id, drop_type, wave_id, created_at, updated_at, title,
+          parts_count, signature, is_additional_action_promised,
+          hide_link_preview, collapse_replies)
+       values (:id, 'profile-other', :type, :wave, :at, :at, null, 1, null,
+               0, 0, 0)`,
+      { id: COPY, type: DropType.CHAT, wave: WAVE, at: NOW - 2_000 }
+    );
+    for (const [key, value] of [
+      ['CHAIN_POLL', P1],
+      ['Chain_Poll_Document', doc.documentCid]
+    ]) {
+      await sqlExecutor.execute(
+        `insert into ${DROP_METADATA_TABLE} (drop_id, data_key, data_value, wave_id)
+         values (:dropId, :key, :value, :wave)`,
+        { dropId: COPY, key, value, wave: WAVE }
+      );
+    }
+    expect((await polls.pollMessages(P1, WAVE)).map((m) => m.dropId)).toEqual([
+      DROP
+    ]);
+  });
+
+  it('writes one desired set of answers when two runs write at once, never both', async () => {
+    await seedMessage(DROP, 'profile-author', NOW - 1_000);
+    expect(
+      await polls.linkPoll({
+        pollId: P1,
+        waveId: WAVE,
+        dropId: DROP,
+        closingTime: NOW + 1,
+        multichoice: false,
+        anonymous: false,
+        onlyDroppersCanRespond: false,
+        options: [
+          { option_no: 1, option_string: 'Red' },
+          { option_no: 2, option_string: 'Blue' }
+        ]
+      })
+    ).toBe(true);
+    const poll = { pollId: P1, waveId: WAVE, dropId: DROP, optionCount: 2 };
+    const one = [{ voterId: 'profile-author', optionNo: 1, voteTime: 1 }];
+    const other = [{ voterId: 'profile-other', optionNo: 2, voteTime: 2 }];
+    for (let i = 0; i < 5; i++) {
+      await Promise.all([
+        polls.replacePollVotes(poll, one),
+        polls.replacePollVotes(poll, other)
+      ]);
+      const votes = await polls.pollVotes(P1);
+      expect([one, other]).toContainEqual(votes);
+      await sqlExecutor.execute(`delete from ${DROP_POLL_VOTES_TABLE}`);
+    }
   });
 
   it('reads the ballots of one poll in order, and changes no answers of a poll with no row', async () => {
