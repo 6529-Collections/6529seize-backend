@@ -1,5 +1,6 @@
 import {
   DEVICE_GRANTS_TABLE,
+  E2EE_BACKUPS_TABLE,
   E2EE_BLOB_CHUNKS_TABLE,
   E2EE_BLOBS_TABLE,
   E2EE_DEVICES_TABLE,
@@ -322,7 +323,8 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
   async getListableDevicesOfProfile(
     profileId: string,
     nowMs: number,
-    windowMs: number
+    windowMs: number,
+    connection?: Conn
   ): Promise<E2eeDeviceRow[]> {
     const cutoffMs = nowMs - windowMs;
     return this.many<E2eeDeviceRow>(
@@ -331,7 +333,8 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
          and ((revoked_at is null and expires_at_seconds * 1000 > :cutoffMs)
            or revoked_at > :cutoffMs)
        order by created_at, device_key`,
-      { profileId, cutoffMs }
+      { profileId, cutoffMs },
+      connection
     );
   }
 
@@ -390,6 +393,44 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       { profileId },
       connection
     );
+  }
+
+  /**
+   * Lock the same profile rows as enrolment, grant and revocation writers.
+   * Shared locks keep independent claims concurrent. Roster updates also
+   * take admission locks, so acquire exclusive locks in one order up front.
+   */
+  async lockPqProfiles(
+    ids: readonly string[],
+    connection: Conn,
+    mode: 'claim' | 'roster'
+  ): Promise<void> {
+    const profileIds = Array.from(new Set(ids));
+    if (!profileIds.length) return;
+    const locked = await this.many<{ external_id: string }>(
+      `select external_id from ${PROFILES_TABLE}
+       where external_id in (:profileIds) order by external_id
+       ${mode === 'claim' ? 'for share' : 'for update'}`,
+      { profileIds },
+      connection
+    );
+    if (locked.length !== profileIds.length) {
+      throw new Error('Cannot lock all encrypted chat profiles');
+    }
+  }
+
+  /** An active generation is required before enrolling a backup-derived root. */
+  async hasActivePqBackup(
+    profileId: string,
+    connection: Conn
+  ): Promise<boolean> {
+    const row = await this.one<{ active: number }>(
+      `select active from ${E2EE_BACKUPS_TABLE}
+       where profile_id = :profileId and active = true limit 1`,
+      { profileId },
+      connection
+    );
+    return !!row;
   }
 
   async insertDevice(device: E2eeDeviceRow, connection: Conn): Promise<void> {
@@ -523,11 +564,16 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
    * other members treat it as unverified (D109 2.4); delivery stops at once.
    */
   async markDeviceRevokedByGrant(
-    input: { readonly deviceKey: string; readonly revokedAtMs: number },
+    input: {
+      readonly deviceKey: string;
+      readonly revokedAtMs: number;
+      readonly effectiveAtMs: number;
+    },
     connection: Conn
   ): Promise<void> {
     await this.write(
       `update ${E2EE_DEVICES_TABLE} set
+        pq_revoked_at = :effectiveAtMs,
         revoked_at = :revokedAtMs, updated_at = :revokedAtMs
        where device_key = :deviceKey and revoked_at is null`,
       { ...input },
@@ -544,6 +590,7 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     input: {
       readonly deviceKey: string;
       readonly revokedAtMs: number;
+      readonly effectiveAtMs: number;
       readonly revokerDeviceKey: string;
       readonly signedAtSeconds: number;
       readonly signature: string;
@@ -552,6 +599,7 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
   ): Promise<void> {
     await this.write(
       `update ${E2EE_DEVICES_TABLE} set
+        pq_revoked_at = coalesce(pq_revoked_at, revoked_at, :effectiveAtMs),
         revoked_at = coalesce(revoked_at, :revokedAtMs),
         revoker_device_key = :revokerDeviceKey,
         revocation_signed_at_seconds = :signedAtSeconds,

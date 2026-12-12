@@ -225,18 +225,26 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
   }
 
   /** The vector profile with its three devices, keys announced by 1 and 2. */
-  async function setUpVectorProfile() {
+  async function setUpVectorProfile(activate = true) {
     await persistProfile(vectorProfile);
     for (const key of [DEVICE_1, DEVICE_2, DEVICE_3]) {
       await registerDevice(vectorProfile, key);
       await uploadLastResort(vectorProfile, key);
     }
+    const backup = await services.backups.createBackup(P, {
+      device_key: DEVICE_1,
+      backup_id: `0x${randomBytes(16).toString('hex')}`,
+      envelope: randomBytes(64).toString('base64')
+    });
+    if (activate)
+      await services.backups.activate(P, backup.backup_id, DEVICE_1);
     for (const announcement of V.announcements) {
       await services.pq.announceApprovalKey(P, announcement.device_key, {
         approval_public_key: announcement.approval_public_key,
         signature: announcement.signature
       });
     }
+    return backup.backup_id;
   }
 
   const enrol = () =>
@@ -348,12 +356,12 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       ])
     );
 
-    // Device 2 has no grant: left out unless the claimer is pq_aware.
+    // Device 2 has no grant, including for an aware claimer.
     expect((await claimed(claimer)).get(P)).toEqual(
       sortedKeys([DEVICE_1, DEVICE_3])
     );
     expect((await claimed(claimer, true)).get(P)).toEqual(
-      sortedKeys([DEVICE_1, DEVICE_2, DEVICE_3])
+      sortedKeys([DEVICE_1, DEVICE_3])
     );
     await postGrant(1);
     expect((await claimed(claimer)).get(P)).toEqual(
@@ -365,29 +373,203 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     );
   });
 
-  it('refuses a second wallet enrolment while wallet resets are off', async () => {
-    await setUpVectorProfile();
-    await enrol();
+  async function alternateEnrolment() {
     const fields: E2eePqEnrolmentFields = {
       ...V.enrolment.fields,
       nonce: `0x${'5a'.repeat(32)}`,
       issued_at: nowSeconds()
     };
     const typed = buildE2eePqEnrolmentTypedData(fields);
-    await expectE2eeError(
-      services.pq.createEnrolment(P, {
-        enrolment: fields,
-        device_keys: [...V.enrolment.device_keys],
-        wallet_signature: await vectorProfile.wallet.signTypedData(
-          typed.domain,
-          E2EE_PQ_ENROLMENT_TYPES,
-          typed.message
-        )
-      }),
-      'E2EE_PQ_CONFLICT',
-      'enrolled'
+    return services.pq.createEnrolment(P, {
+      enrolment: fields,
+      device_keys: [...V.enrolment.device_keys],
+      wallet_signature: await vectorProfile.wallet.signTypedData(
+        typed.domain,
+        E2EE_PQ_ENROLMENT_TYPES,
+        typed.message
+      )
+    });
+  }
+
+  it('requires an activated backup and preserves the binding after its deletion', async () => {
+    const id = await setUpVectorProfile(false);
+    await expectE2eeError(enrol(), 'E2EE_BAD_PQ_ENROLMENT', 'backup_required');
+    await services.backups.activate(P, id, DEVICE_1);
+    const bound = await enrol();
+    await services.backups.deleteAll(P);
+    await expectE2eeError(alternateEnrolment(), 'E2EE_PQ_CONFLICT', 'enrolled');
+    expect((await services.pq.getProfilePq(P)).enrolment).toEqual(bound);
+    // Losing the active backup must not disable a saved recovery code.
+    expect((await postGrant(2)).device_key).toBe(DEVICE_3);
+  });
+
+  it('serializes competing enrolments with distinct nonces', async () => {
+    await setUpVectorProfile();
+    const results = await Promise.allSettled([enrol(), alternateEnrolment()]);
+    const success = results.filter((r) => r.status === 'fulfilled');
+    expect(success).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { code: 'E2EE_PQ_CONFLICT', details: { reason: 'enrolled' } }
+    });
+    const profile = await services.pq.getProfilePq(P);
+    expect(profile.previous_enrolments).toEqual([]);
+    expect(profile.enrolment?.id).toBe(success[0].value.id);
+  });
+
+  it('posts the same grant concurrently exactly once', async () => {
+    await setUpVectorProfile();
+    await Promise.all([enrol(), enrol()]);
+    const [a, b] = await Promise.all([postGrant(0), postGrant(0)]);
+    expect(a).toEqual(b);
+    expect((await services.pq.getProfilePq(P)).grants).toEqual([a]);
+    expect(events.filter((event) => event.method === 'pqChanged')).toHaveLength(
+      4
     );
+  });
+
+  it.each(['me', 'profile'])(
+    'keeps %s on one snapshot across a concurrent reset',
+    async (read) => {
+      await setUpVectorProfile();
+      const original = await enrol();
+      const grant = await postGrant(0);
+      now += 8 * DAY;
+      process.env.E2EE_PQ_WALLET_RESET = 'on';
+      const load = db.getCurrentPqEnrolment.bind(db);
+      jest
+        .spyOn(db, 'getCurrentPqEnrolment')
+        .mockImplementationOnce(async (...args) => {
+          const before = await load(...args);
+          await alternateEnrolment();
+          return before;
+        });
+      if (read === 'me') {
+        const me = await services.devices.getMe(P);
+        expect(me.pq_enrolment_id).toBe(original.id);
+        expect(
+          me.devices.find((d) => d.device_key === DEVICE_1)?.pq?.approved
+        ).toBe(true);
+      } else {
+        const profile = await services.pq.getProfilePq(P);
+        expect(profile.enrolment).toEqual(original);
+        expect(profile.previous_enrolments).toEqual([]);
+        expect(profile.grants).toEqual([grant]);
+      }
+      const after = await services.pq.getProfilePq(P);
+      expect(after.enrolment?.reset_of).toBe(original.id);
+      expect(after.grants).toEqual([]);
+    }
+  );
+
+  it('rolls back a one-time package if a later read fails', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await postGrant(0);
+    const claimer = await newProfileWithDevice();
+    const data = Buffer.concat([
+      Buffer.from([0, 1, 0, SUITE]),
+      randomBytes(32)
+    ]).toString('base64');
+    await services.devices.uploadKeyPackages(P, DEVICE_1, {
+      key_packages: [
+        { data, last_resort: false, expires_at: nowSeconds() + 86400 }
+      ]
+    });
+    jest
+      .spyOn(db, 'getLastResortKeyPackages')
+      .mockRejectedValueOnce(new Error('reader offline'));
+    await expect(claimed(claimer)).rejects.toThrow('reader offline');
+    expect(
+      (await db.getKeyPackageStatuses([DEVICE_1], nowSeconds()))[0]
+        .one_time_available
+    ).toEqual(1);
+    expect((await claimed(claimer)).get(P)).toEqual([DEVICE_1]);
+  });
+
+  it('refuses a second wallet enrolment while wallet resets are off', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await expectE2eeError(alternateEnrolment(), 'E2EE_PQ_CONFLICT', 'enrolled');
     expect((await services.pq.getProfilePq(P)).previous_enrolments).toEqual([]);
+  });
+
+  it('requires an approved initial roster device immediately after enrolment', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    const request = {
+      group: randomE2eeGroupHandle(),
+      commit_key: randomE2eeKey().publicKey,
+      creator_device_key: DEVICE_1
+    };
+    const create = () => services.groups.createGroup(P, request);
+    await expectE2eeError(create(), 'E2EE_BAD_REQUEST');
+    expect(await db.getGroup(request.group)).toBeNull();
+    await postGrant(0);
+    const created = await create();
+    expect(await create()).toEqual(created);
+  });
+
+  it('rolls back epoch zero if the creator approval expires during the write', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await postGrant(0);
+    const group = randomE2eeGroupHandle();
+    const insert = db.insertRosterRows.bind(db);
+    jest
+      .spyOn(db, 'insertRosterRows')
+      .mockImplementationOnce(async (...args) => {
+        await insert(...args);
+        now = V.grants[0].fields.expires_at * 1000;
+      });
+    await expectE2eeError(
+      services.groups.createGroup(P, {
+        group,
+        commit_key: randomE2eeKey().publicKey,
+        creator_device_key: DEVICE_1
+      }),
+      'E2EE_BAD_REQUEST'
+    );
+    expect(await db.getGroup(group)).toBeNull();
+    expect(await db.getCurrentRoster(group)).toEqual([]);
+  });
+
+  it('rechecks an existing member under its lock when a reset races a repair', async () => {
+    await setUpVectorProfile();
+    await enrol();
+    await postGrant(0);
+    const creator = await newProfileWithDevice();
+    const group = randomE2eeGroupHandle();
+    const commitKey = randomE2eeKey();
+    await services.groups.createGroup(creator.profile.id, {
+      group,
+      commit_key: commitKey.publicKey,
+      creator_device_key: creator.device.publicKey
+    });
+    const repair = (keys: string[]) => {
+      const deviceKeys = [creator.device.publicKey, ...keys];
+      return services.groups.repairRoster(creator.profile.id, group, {
+        epoch: 0,
+        device_keys: deviceKeys,
+        requester_device_key: creator.device.publicKey,
+        signature: commitKey.sign(
+          e2eeRosterDigest({ group, epoch: 0, deviceKeys })
+        )
+      });
+    };
+    await expectE2eeError(repair([DEVICE_2]), 'E2EE_BAD_REQUEST');
+    await repair([DEVICE_1]);
+    await postGrant(1);
+    now += 8 * DAY;
+    process.env.E2EE_PQ_WALLET_RESET = 'on';
+    const lock = db.lockPqProfiles.bind(db);
+    jest.spyOn(db, 'lockPqProfiles').mockImplementationOnce(async (...args) => {
+      await alternateEnrolment();
+      return lock(...args);
+    });
+    await expectE2eeError(repair([DEVICE_1, DEVICE_2]), 'E2EE_BAD_REQUEST');
+    expect(
+      (await db.getCurrentRoster(group)).map((d) => d.device_key)
+    ).not.toContain(DEVICE_2);
   });
 
   it('after the cutoff refuses roster_add of a device without an approval', async () => {
@@ -443,6 +625,19 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     const claims = await claimed(creator, true, [P, walletOnly.profile.id]);
     expect(claims.get(P)).toEqual([DEVICE_1]);
     expect(claims.get(walletOnly.profile.id)).toEqual([]);
+    const originalNow = now;
+    const grants = db.getCurrentPqGrantsOfDevices.bind(db);
+    const expiry = Math.floor(now / 1000) + 60;
+    // A grant that expires during the read cannot move the group epoch.
+    jest
+      .spyOn(db, 'getCurrentPqGrantsOfDevices')
+      .mockImplementationOnce(async (...args) => {
+        const rows = await grants(...args);
+        now = expiry * 1000;
+        return rows.map((row) => ({ ...row, expires_at_seconds: expiry }));
+      });
+    await expectE2eeError(commitAdding(DEVICE_1), 'E2EE_BAD_REQUEST');
+    now = originalNow;
     const item = await commitAdding(DEVICE_1);
     expect(item.roster_add).toEqual([DEVICE_1]);
   });
@@ -530,6 +725,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     // Device 3 is approved (by the root key).
     const request = revocation(DEVICE_1, 2);
     const revoked = await services.devices.revokeDevice(P, DEVICE_1, request);
+    expect((await db.getDevice(DEVICE_1))?.pq_revoked_at).toBe(now);
     expect(revoked.revoked_at).toBe(START + 60_001);
     expect(revoked.revocation).toEqual({
       revoker_device_key: DEVICE_3,

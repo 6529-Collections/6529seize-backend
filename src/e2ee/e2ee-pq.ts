@@ -736,10 +736,9 @@ export function isAfterE2eePqCutoff(
 }
 
 /**
- * Section 6. After the cutoff no claimer gets a device without an approval
- * in force (every wallet-only device). A claimer that does not send
- * `pq_aware` also never gets a device of an enrolled profile that is not
- * approved, or any device of a profile whose current enrolment is a reset.
+ * Enrolment opts the profile in immediately. The cutoff extends the
+ * requirement to the remaining profiles. Only clients that verify the
+ * chain themselves can evaluate a reset.
  */
 export function isE2eePqClaimable(
   facts: E2eePqClaimFacts,
@@ -749,15 +748,10 @@ export function isE2eePqClaimable(
     readonly nowMs: number;
   }
 ): boolean {
-  const afterCutoff = isAfterE2eePqCutoff(options.cutoffMs, options.nowMs);
-  if (afterCutoff && !facts.approved) return false;
-  if (options.pqAware) return true;
-  if (facts.enrolment) {
-    return facts.enrolment.reset_of === null && facts.approved;
+  if (!facts.enrolment) {
+    return !isAfterE2eePqCutoff(options.cutoffMs, options.nowMs);
   }
-  return !(
-    afterCutoff &&
-    options.cutoffMs !== null &&
-    facts.created_at >= options.cutoffMs
+  return (
+    facts.approved && (options.pqAware || facts.enrolment.reset_of === null)
   );
 }

@@ -12,7 +12,10 @@ export const dmManifest: AreaManifest = {
     e2ee_blob_chunks: { class: 'INDEX' },
     e2ee_blobs: { class: 'INDEX' },
     e2ee_ciphertext_objects: { class: 'INDEX' },
-    e2ee_devices: { class: 'INDEX' },
+    e2ee_devices: {
+      class: 'EXEMPT',
+      why: 'Device announcements and revocation times are required for grant replay and have no external source.'
+    },
     e2ee_group_epochs: { class: 'INDEX' },
     e2ee_group_roster: { class: 'INDEX' },
     e2ee_groups: { class: 'INDEX' },
@@ -21,8 +24,14 @@ export const dmManifest: AreaManifest = {
       why: 'One-time KeyPackages; devices upload fresh ones.'
     },
     e2ee_log: { class: 'INDEX' },
-    e2ee_pq_enrolments: { class: 'INDEX' },
-    e2ee_pq_grants: { class: 'INDEX' },
+    e2ee_pq_enrolments: {
+      class: 'EXEMPT',
+      why: 'Signed enrolments and reset history exist only in the chat database.'
+    },
+    e2ee_pq_grants: {
+      class: 'EXEMPT',
+      why: 'Signed device approvals and their server order have no external source.'
+    },
     e2ee_push_throttle: { class: 'EPHEMERAL', why: 'Rate state.' },
     e2ee_rate_counters: { class: 'EPHEMERAL', why: 'Rate state.' },
     e2ee_welcome_deliveries: { class: 'INDEX' },

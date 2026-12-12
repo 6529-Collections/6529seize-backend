@@ -42,6 +42,7 @@ import { verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
 import { isDuplicateKeyError } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import {
+  computeE2eePqEnrolmentId,
   computeE2eePqGrantId,
   E2EE_PQ_GRANT_VERSION,
   e2eePqAnnouncementDigest,
@@ -53,6 +54,7 @@ import {
   E2eePqSignatureVerifier,
   evaluateE2eePqGrants,
   findE2eePqDeviceSetProblem,
+  findE2eePqEnrolmentProblem,
   findE2eePqGrantFieldProblem,
   sortE2eePqDeviceKeys,
   verifyE2eePqEnrolment,
@@ -67,6 +69,9 @@ import {
   encodeE2eeSuiteSet
 } from '@/e2ee/e2ee-suite-policy';
 import { ConnectionWrapper } from '@/sql-executor';
+import { Logger } from '@/logging';
+
+const logger = Logger.get('E2EE_PQ');
 
 // Post-quantum device approval (D258(b), contract v1.2 sections 2-4, 7 and
 // 10): approval-key announcements, wallet-signed enrolments and SLH-DSA key
@@ -123,13 +128,18 @@ export class E2eePqService {
 
   /** E2EE_PQ_CHANGED to the profile and the profiles sharing rosters with it. */
   private async notifyChanged(profileId: string): Promise<void> {
-    const recipients = await this.db.getProfilesSharingRosters(
-      { profileId },
-      E2EE_MAX_DEVICE_GROUPS
-    );
-    await this.deps.events.pqChanged([profileId, ...recipients], {
-      profile_id: profileId
-    });
+    try {
+      const recipients = await this.db.getProfilesSharingRosters(
+        { profileId },
+        E2EE_MAX_DEVICE_GROUPS
+      );
+      await this.deps.events.pqChanged([profileId, ...recipients], {
+        profile_id: profileId
+      });
+    } catch {
+      // A best-effort wake must never turn a committed write into a failure.
+      logger.warn('Post-quantum device update notification failed');
+    }
   }
 
   // ------------------------------------------------------- announcements
@@ -154,11 +164,11 @@ export class E2eePqService {
     if (!verifyE2eeEd25519(deviceKey, digest, request.signature)) {
       throw e2eeErrors.badSignature('approval key announcement');
     }
-    const atSeconds = nowSeconds(this.deps);
-    const now = this.deps.now();
     const { device, changed } = await this.db.executeNativeQueriesInTransaction(
       async (connection) => {
         const locked = await this.db.lockDevice(deviceKey, connection);
+        const now = this.deps.now();
+        const atSeconds = Math.floor(now / 1000);
         if (
           locked?.profile_id !== callerProfileId ||
           !isActiveDevice(locked, atSeconds)
@@ -248,11 +258,12 @@ export class E2eePqService {
         'The profile already has a post-quantum enrolment'
       );
     }
-    const now = this.deps.now();
     const devices = await this.db.getDevicesOfProfile(
       callerProfileId,
-      connection
+      connection,
+      true
     );
+    const now = this.deps.now();
     const states = await loadE2eePqDeviceStates(
       this.db,
       devices,
@@ -267,7 +278,7 @@ export class E2eePqService {
       }
       return (
         device.revoked_at !== null &&
-        Number(device.revoked_at) >= since &&
+        Number(device.pq_revoked_at ?? device.revoked_at) >= since &&
         wasE2eePqApprovedWhenRevoked(state, device)
       );
     };
@@ -308,6 +319,25 @@ export class E2eePqService {
     return { fields, signature, ...verification };
   }
 
+  private async findStoredEnrolment(
+    callerProfileId: string,
+    request: ApiE2eePqEnrolmentRequest
+  ): Promise<E2eePqEnrolmentRow | null> {
+    const fields = request.enrolment;
+    if (
+      fields.profile !== callerProfileId ||
+      findE2eePqEnrolmentProblem(fields, fields.issued_at) ||
+      findE2eePqDeviceSetProblem(fields, request.device_keys)
+    ) {
+      return null;
+    }
+    const row = await this.db.getPqEnrolment(computeE2eePqEnrolmentId(fields));
+    return row?.profile_id === callerProfileId &&
+      row.wallet_signature === request.wallet_signature.toLowerCase()
+      ? row
+      : null;
+  }
+
   /** Sections 2.1 and 4. Idempotent on the enrolment id. */
   async createEnrolment(
     callerProfileId: string,
@@ -318,6 +348,10 @@ export class E2eePqService {
       E2EE_RATE_LIMITS.pqWritesPerProfile,
       callerProfileId
     );
+    // An exact retry is a read, even if the original freshness window
+    // elapsed. Invalid inputs still go through the normal field checks.
+    const retry = await this.findStoredEnrolment(callerProfileId, request);
+    if (retry) return toApiE2eePqEnrolment(retry);
     const verified = await this.verifyEnrolment(callerProfileId, request);
     const { fields } = verified;
     const deviceKeys = sortE2eePqDeviceKeys(request.device_keys);
@@ -344,7 +378,15 @@ export class E2eePqService {
         );
         if (current)
           await this.requireResetAllowed(callerProfileId, connection);
+        if (!(await this.db.hasActivePqBackup(callerProfileId, connection))) {
+          throw e2eeErrors.badPqEnrolment('backup_required');
+        }
         const now = this.deps.now();
+        const problem = findE2eePqEnrolmentProblem(
+          fields,
+          Math.floor(now / 1000)
+        );
+        if (problem) throw e2eeErrors.badPqEnrolment(problem);
         if (current) {
           await this.db.supersedePqEnrolment(current.id, now, connection);
         }
@@ -557,6 +599,9 @@ export class E2eePqService {
           { fields, grantId, request, signatureValid, createdAt },
           connection
         );
+        if (fields.expires_at <= nowSeconds(this.deps)) {
+          throw e2eeErrors.badPqGrant('expired');
+        }
         await this.db.insertPqGrant(
           {
             id: grantId,
@@ -594,20 +639,37 @@ export class E2eePqService {
 
   /** Section 7: everything a client needs to run section 3 for a profile. */
   async getProfilePq(profileId: string): Promise<ApiE2eePqProfile> {
-    const [enrolment, previous, devices] = await Promise.all([
-      this.db.getCurrentPqEnrolment(profileId),
-      this.db.getPreviousPqEnrolments(profileId),
-      this.db.getDevicesOfProfile(profileId)
-    ]);
-    const grants = enrolment
-      ? await this.db.getPqGrantsOfEnrolment(profileId, enrolment.id)
-      : [];
+    const { enrolment, previous, devices, grants } =
+      await this.db.executeNativeQueriesInTransaction(
+        async (connection) => {
+          const enrolment = await this.db.getCurrentPqEnrolment(
+            profileId,
+            connection
+          );
+          const previous = await this.db.getPreviousPqEnrolments(
+            profileId,
+            connection
+          );
+          const devices = await this.db.getDevicesOfProfile(
+            profileId,
+            connection
+          );
+          const grants = enrolment
+            ? await this.db.getPqGrantsOfEnrolment(
+                profileId,
+                enrolment.id,
+                connection
+              )
+            : [];
+          return { enrolment, previous, devices, grants };
+        },
+        { isolationLevel: 'REPEATABLE READ' }
+      );
     // Only the devices the chain needs (contract v1.5 section 13): active
     // ones (unrevoked and unexpired: pending approvals, announcements) and
     // those a grant names (their revocation times decide which signatures
-    // count). A device no grant names is never approved, so leaving it out
-    // can make no client trust it, and the list stays bounded by the
-    // active-device limit plus the grant caps.
+    // count). The recent-device limit does not bound idle, active devices
+    // or the number of historical enrolments.
     const atSeconds = nowSeconds(this.deps);
     const granted = new Set(grants.map((grant) => grant.device_key));
     const listed = devices.filter(

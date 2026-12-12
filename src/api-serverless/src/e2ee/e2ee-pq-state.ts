@@ -53,6 +53,10 @@ export async function loadE2eePqDeviceStates(
     devices.map((device) => device.device_key),
     connection
   );
+  return deviceStatesAt(devices, latestGrants(grants), nowMs);
+}
+
+function latestGrants(grants: E2eePqGrantMetaRow[]) {
   const latest = new Map<string, E2eePqGrantMetaRow>();
   for (const grant of grants) {
     const key = `${grant.device_key}|${grant.profile_id}`;
@@ -61,6 +65,15 @@ export async function loadE2eePqDeviceStates(
       latest.set(key, grant);
     }
   }
+  return latest;
+}
+
+function deviceStatesAt(
+  devices: readonly DeviceRef[],
+  latest: ReadonlyMap<string, E2eePqGrantMetaRow>,
+  nowMs: number
+): Map<string, E2eePqDeviceState> {
+  const states = new Map<string, E2eePqDeviceState>();
   for (const device of devices) {
     const grant = latest.get(`${device.device_key}|${device.profile_id}`);
     states.set(
@@ -87,13 +100,13 @@ export async function loadE2eePqDeviceStates(
  */
 export function wasE2eePqApprovedWhenRevoked(
   state: E2eePqDeviceState | undefined,
-  device: Pick<E2eeDeviceRow, 'revoked_at'>
+  device: Pick<E2eeDeviceRow, 'revoked_at' | 'pq_revoked_at'>
 ): boolean {
   if (!state?.grant || device.revoked_at === null) return false;
   return isE2eePqApprovedNow(
     { expires_at: Number(state.grant.expires_at_seconds) },
     { revoked_at: null },
-    Number(device.revoked_at)
+    Number(device.pq_revoked_at ?? device.revoked_at)
   );
 }
 
@@ -116,44 +129,52 @@ export function toApiE2eePqDeviceSummary(
 export async function toApiE2eeDevicesWithPq(
   db: Pick<E2eeDb, 'getCurrentPqGrantsOfDevices'>,
   rows: readonly E2eeDeviceRow[],
-  nowMs: number
+  nowMs: number,
+  connection?: Conn
 ): Promise<ApiE2eeDevice[]> {
-  const states = await loadE2eePqDeviceStates(db, rows, nowMs);
+  const states = await loadE2eePqDeviceStates(db, rows, nowMs, connection);
   return rows.map((row) =>
     toApiE2eeDevice(row, toApiE2eePqDeviceSummary(states.get(row.device_key)))
   );
 }
 
-/** What section 6 needs about each device: enrolment, approval, age. */
+/**
+ * The caller holds the target profile locks throughout this transaction.
+ * Read once, then evaluate against the clock after I/O. Re-evaluation just
+ * before commit also catches expiry or a cutoff crossed during a write.
+ */
 export async function loadE2eePqClaimFacts(
   db: Pick<E2eeDb, 'getCurrentPqGrantsOfDevices' | 'getCurrentPqEnrolments'>,
   devices: readonly (DeviceRef & Pick<E2eeDeviceRow, 'created_at'>)[],
-  nowMs: number,
-  connection?: Conn
-): Promise<Map<string, E2eePqClaimFacts>> {
-  const [states, enrolments] = await Promise.all([
-    loadE2eePqDeviceStates(db, devices, nowMs, connection),
-    db.getCurrentPqEnrolments(
-      Array.from(new Set(devices.map((device) => device.profile_id))),
-      connection
-    )
-  ]);
+  connection: Conn
+) {
+  const grants = await db.getCurrentPqGrantsOfDevices(
+    devices.map((device) => device.device_key),
+    connection
+  );
+  const latest = latestGrants(grants);
+  const enrolments = await db.getCurrentPqEnrolments(
+    Array.from(new Set(devices.map((device) => device.profile_id))),
+    connection
+  );
   const byProfile = new Map<string, E2eePqEnrolmentRow>(
     enrolments.map((enrolment) => [enrolment.profile_id, enrolment])
   );
-  return new Map(
-    devices.map((device) => {
+  return (nowMs: number) => {
+    const states = deviceStatesAt(devices, latest, nowMs);
+    const facts = new Map<string, E2eePqClaimFacts & E2eePqDeviceState>();
+    for (const device of devices) {
       const enrolment = byProfile.get(device.profile_id) ?? null;
-      return [
-        device.device_key,
-        {
-          enrolment: enrolment ? { reset_of: enrolment.reset_of } : null,
-          // A grant under the current enrolment, so approved implies enrolled.
-          approved:
-            enrolment !== null && !!states.get(device.device_key)?.approved,
-          created_at: Number(device.created_at)
-        }
-      ];
-    })
-  );
+      const state = states.get(device.device_key) ?? NO_STATE;
+      if (state.grant && state.grant.enrolment_id !== enrolment?.id) {
+        throw new Error('Encrypted chat grant and enrolment disagree');
+      }
+      facts.set(device.device_key, {
+        ...state,
+        enrolment: enrolment ? { reset_of: enrolment.reset_of } : null,
+        created_at: Number(device.created_at)
+      });
+    }
+    return facts;
+  };
 }

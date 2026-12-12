@@ -333,9 +333,13 @@ the E2EE salt and no chain id):
   used before; `device_keys` (1 to 10) active devices of the caller that hash
   to `deviceSet` (`H("6529.PqDeviceSet.v1", keccak256(sorted keys))`) and
   include the enrolling device, so one listed device must have announced the
-  approval key whose hash is `controlKeyHash`. The same enrolment again
-  returns the stored one. Refusals are `400 E2EE_BAD_PQ_ENROLMENT` with a
-  `reason`.
+  approval key whose hash is `controlKeyHash`. A new enrolment requires an
+  active encrypted backup under the same profile lock used for backup swaps.
+  A pending generation fails with `400 E2EE_BAD_PQ_ENROLMENT`, reason
+  `backup_required`. The server sees an opaque envelope. It cannot prove
+  recovery-code possession or that the client derived the root correctly.
+  An exact retry returns the stored enrolment even after 24 hours. Deleting
+  or replacing the backup never changes an enrolled key.
 - **Key grant** (`POST /e2ee/pq/grants`). `KeyGrant` v3 (profile, enrolment
   id, device key, the device's approval key hash or zero, the device's
   registered wallet-grant suites, issue and expiry times, signer key hash),
@@ -354,15 +358,16 @@ the E2EE salt and no chain id):
   grant id, looked up before the expiry check, so a stored grant posted
   again after it expired is returned. At most 16 grants per device key,
   whoever signs them, and 448 per enrolment from approval keys, with 64 more
-  for grants signed by the root key: 512 in all, which keeps the profile
-  record (about 5.7 MB at most) under the API's 6 MB response limit. A new
+  for grants signed by the root key, up to 512 in all. A new
   device has no grants, so the recovery code approves one while the
   enrolment is under its total; a device at 16 grants can no longer be
   renewed and registers a new device key instead. The profile record lists
   only active devices (unrevoked and unexpired) and the devices a grant
   names; a device no grant names is never approved, so leaving it out makes
-  no client trust it. With up to 128 active devices the whole record stays
-  under the limit, as the size test checks.
+  no client trust it. The response-size test models 512 grants, one device
+  per grant, another 128 active devices and 32 previous enrolments. It fits
+  within the 6 MB API limit. This is a test case. The recent-device cap
+  excludes idle devices and there is no hard cap on reset history.
 
 Validity (contract section 3 with the v1.2 rules, `evaluateE2eePqGrants`):
 the key set starts with the root key and the unbound control key, and grants
@@ -398,20 +403,31 @@ and the devices the chain needs with their announcements: active devices
 not. A device missing from the record is unknown to clients and never
 approved (contract v1.5 section 13).
 
-Claims and roster adds (section 6):
+The API reads `/e2ee/me` and each profile proof in separate repeatable-read
+transactions. Each response reflects a single database snapshot. Device
+discovery remains available for verification, including pending devices.
+A device in the discovery list may still be ineligible for a new group.
 
-- `POST /e2ee/key-packages/claim` takes `pq_aware`. For a claimer that does
-  not send it, the server leaves out devices of enrolled profiles that are
-  not approved, every device of a profile whose current enrolment is a reset,
-  and, after the cutoff, devices of non-enrolled profiles created at or
-  after it. With `pq_aware: true` every device comes back with its `pq`
-  summary.
-- After `E2EE_PQ_CUTOFF`, for every claimer, devices without an approval in
-  force (every wallet-only device) are left out, and `roster_add` of such a
-  device is refused with `400 E2EE_BAD_REQUEST`. A roster repair refuses
-  other people's such devices the same way; the requester's own devices are
-  not checked. Before the cutoff nothing changes there. Registration and
-  group creation are unchanged.
+**Claims and roster changes**
+
+- Enrolment immediately requires a current post-quantum approval to claim
+  a device, to create a new group, to add it to the roster, or to restore it
+  through roster repair.
+  Until the cutoff, profiles that have yet to enrol continue to work.
+- With `pq_aware: true`, clients verify the approval chain and can decide
+  whether to trust a reset. Older clients receive no devices for a reset
+  profile. Neither kind of client receives unapproved devices for an
+  enrolled profile.
+- From `E2EE_PQ_CUTOFF`, claims and `roster_add` require approval for
+  every profile. A repair still permits the requester's own devices for
+  an unenrolled profile. An unenrolled creator can start a self-only group.
+  Registration is unchanged.
+- Claims hold shared locks on target profiles. Roster updates lock every
+  added device's profile, even for existing members. The server rechecks
+  eligibility after database reads and before commit. A failed claim rolls
+  back the one-time package deletion. A refused addition leaves the group
+  epoch unchanged. Existing MLS members still need a client-side removal
+  commit to lose access to future messages.
 
 Resets (section 4): with `E2EE_PQ_WALLET_RESET` off (the default) a second
 wallet-signed enrolment for an enrolled profile is `409 E2EE_PQ_CONFLICT`
@@ -422,9 +438,12 @@ was revoked was revoked in the last 7 days (`409 E2EE_PQ_CONFLICT`,
 `reset_blocked`), so revoking the approved devices does not open the way to
 a wallet reset. A unique-key collision on the nonce (another profile's
 enrolment took it meanwhile) is `nonce_reused`, like a nonce found before the
-insert. Grants under a superseded enrolment approve nothing.
+insert. Grants under a superseded enrolment approve nothing. The server
+uses the effective revocation time in `pq_revoked_at` to check the reset
+window. The adjusted `revoked_at` still preserves ordering for grant replay.
+Both signed and login-grant revocations record the two times.
 
-A new approval key, enrolment or grant sends `E2EE_PQ_CHANGED
+A new approval key, enrolment or grant sends a best-effort `E2EE_PQ_CHANGED
 { profile_id }` to the profile and the profiles sharing a roster with it.
 The three POSTs share one rate limit (120 per profile per hour). A revoked
 device whose approval key a grant bound is kept past the 365-day retention,
@@ -851,8 +870,15 @@ migration (dry run first). To switch back, set `E2EE_BLOB_STORE=mysql` and
 keep the S3 settings so blobs already in S3 stay readable.
 
 Post-quantum device approval adds the tables `e2ee_pq_enrolments` and
-`e2ee_pq_grants` and three nullable `e2ee_devices` columns: deploy
-`dbMigrationsLoop` before `api`. The frontend follows the API.
-`E2EE_PQ_CUTOFF` and `E2EE_PQ_WALLET_RESET` are `seizeAPI` settings; leave
-the cutoff unset until enrolment is live on 6529.io and in a 6529 Desktop
-release.
+`e2ee_pq_grants` and four nullable `e2ee_devices` columns. Deploy
+`dbMigrationsLoop` (entity sync) before `api`, then the clients.
+Leave `E2EE_PQ_WALLET_RESET` off. Keep `E2EE_PQ_CUTOFF` unset until all
+chat clients offer enrolment. The owner policy puts the cutoff seven days
+after the latest launch on 6529.io, Desktop and any independently bundled
+phone clients. Record that time explicitly before changing the setting.
+
+The rebuild check retains `e2ee_devices`, `e2ee_pq_enrolments` and
+`e2ee_pq_grants` as EXEMPT. They have no independent replay source.
+Restore all three consistently from backups. After enrolment begins, a
+rollback to a pre-approval API would remove server enforcement. Preserve
+these records and roll forward with a compatible API.

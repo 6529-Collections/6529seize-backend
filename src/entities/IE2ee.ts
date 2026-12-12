@@ -143,6 +143,10 @@ export class E2eeDeviceEntity {
 
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly pq_approval_announced_at?: number | null;
+
+  /** Server time before adjusting revoked_at for cross-instance grant ordering. */
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly pq_revoked_at?: number | null;
 }
 
 /** Uploaded MLS KeyPackages. One-time rows are deleted when claimed. */

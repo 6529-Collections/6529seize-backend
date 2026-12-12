@@ -68,6 +68,10 @@ describe('E2EE generated routes', () => {
     ['GET', '/e2ee/me'],
     ['POST', '/e2ee/devices'],
     ['POST', `/e2ee/devices/${HEX32}/acknowledge`],
+    ['POST', `/e2ee/devices/${HEX32}/pq-key`],
+    ['POST', '/e2ee/pq/enrolments'],
+    ['POST', '/e2ee/pq/grants'],
+    ['GET', '/e2ee/profiles/profile-1/pq'],
     ['GET', `/e2ee/devices/${HEX32}`],
     ['POST', `/e2ee/groups/${HEX32}/entries`],
     ['GET', `/e2ee/groups/${HEX32}/log?device_key=${HEX32}`],
@@ -91,6 +95,30 @@ describe('E2EE generated routes', () => {
         });
       });
       expect(getAuthenticationContext).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['POST', `/e2ee/devices/${HEX32}/pq-key`],
+    ['POST', '/e2ee/pq/enrolments'],
+    ['POST', '/e2ee/pq/grants'],
+    ['GET', '/e2ee/profiles/profile-1/pq']
+  ])(
+    'rejects proxy access to %s %s before touching keys',
+    async (method, path) => {
+      process.env.E2EE_DMS_ENABLED = 'true';
+      jest.mocked(getAuthenticationContext).mockResolvedValueOnce({
+        isAuthenticatedAsProxy: () => true
+      } as never);
+      await withServer(async (base) => {
+        const response = await fetch(`${base}${path}`, {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: method === 'GET' ? undefined : '{}'
+        });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ code: 'E2EE_FORBIDDEN' });
+      });
     }
   );
 

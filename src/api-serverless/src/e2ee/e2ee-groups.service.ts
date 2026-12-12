@@ -185,6 +185,21 @@ export class E2eeGroupsService {
         connection
       );
     }
+    // The initial roster bypasses the add/repair path. Serialize admission
+    // with enrolment and revocation before the first snapshot read.
+    await this.db.lockPqProfiles([callerProfileId], connection, 'roster');
+    const creator = await requireOwnActiveDevice(
+      this.deps,
+      callerProfileId,
+      request.creator_device_key,
+      connection
+    );
+    const checkCreator = await this.approvalCheck(
+      [creator],
+      connection,
+      callerProfileId
+    );
+    checkCreator();
     const group: E2eeGroupRow = {
       group_handle: request.group,
       epoch: 0,
@@ -216,10 +231,9 @@ export class E2eeGroupsService {
       ],
       connection
     );
-    return toApiE2eeGroup(
-      group,
-      await this.db.getCurrentRoster(request.group, connection)
-    );
+    const roster = await this.db.getCurrentRoster(request.group, connection);
+    checkCreator();
+    return toApiE2eeGroup(group, roster);
   }
 
   /** An identical retry returns the record; anything else conflicts. */
@@ -475,7 +489,19 @@ export class E2eeGroupsService {
   ): Promise<RosterDelta> {
     const inRoster = new Set(roster.map((row) => row.device_key));
     const toAdd = addKeys.filter((key) => !inRoster.has(key));
-    const devices = await this.db.getDevices(toAdd, connection);
+    // Resolve the owners first, then re-read their devices under the same
+    // profile locks as enrolment, reset, grant and revocation writers. An
+    // existing member's profile needs this even when admission is skipped.
+    const discovered = await this.db.getDevices(toAdd, connection);
+    const owners = new Map(discovered.map((d) => [d.device_key, d.profile_id]));
+    await this.db.lockPqProfiles(
+      Array.from(owners.values()),
+      connection,
+      'roster'
+    );
+    const devices = (await this.db.getDevices(toAdd, connection)).filter(
+      (device) => owners.get(device.device_key) === device.profile_id
+    );
     const atSeconds = nowSeconds(this.deps);
     const byKey = new Map(devices.map((device) => [device.device_key, device]));
     const nowMs = this.deps.now();
@@ -524,33 +550,42 @@ export class E2eeGroupsService {
     };
   }
 
-  /**
-   * D258(b) section 6: after E2EE_PQ_CUTOFF, roster_add takes only devices
-   * with a post-quantum approval in force under their profile's current
-   * enrolment (no wallet-only device), and so do roster repairs for other
-   * people's devices (v1.2 10.7). Before the cutoff nothing changes.
-   */
-  private async assertPqApprovedAdds(
-    addDevices: readonly E2eeDeviceRow[],
-    connection: Conn
-  ): Promise<void> {
-    if (!addDevices.length) return;
-    const nowMs = this.deps.now();
-    if (!isAfterE2eePqCutoff(currentE2eePqCutoffMs(), nowMs)) return;
-    const facts = await loadE2eePqClaimFacts(
-      this.db,
-      addDevices,
-      nowMs,
-      connection
-    );
-    const refused = addDevices.find(
-      (device) => !facts.get(device.device_key)?.approved
-    );
-    if (refused) {
-      throw e2eeErrors.badRequest(
-        `Device ${refused.device_key} has no post-quantum approval`
-      );
-    }
+  /** Verify on the way in and again after roster and Welcome writes. */
+  private async approvalCheck(
+    devices: readonly E2eeDeviceRow[],
+    connection: Conn,
+    unenrolledOwner?: string
+  ): Promise<() => number> {
+    if (!devices.length) return () => this.deps.now();
+    const factsAt = await loadE2eePqClaimFacts(this.db, devices, connection);
+    const cutoff = currentE2eePqCutoffMs();
+    return () => {
+      const now = this.deps.now();
+      const facts = factsAt(now);
+      const afterCutoff = isAfterE2eePqCutoff(cutoff, now);
+      for (const device of devices) {
+        if (
+          !isActiveDevice(device, Math.floor(now / 1000)) ||
+          !e2eeDeviceSuites(device, now).length
+        ) {
+          throw e2eeErrors.badRequest(
+            `Device ${device.device_key} is no longer active`
+          );
+        }
+        const fact = facts.get(device.device_key);
+        // Only unenrolled owners can create or repair their own roster
+        // without an approval. This exception never admits another profile.
+        const required =
+          fact?.enrolment ||
+          (afterCutoff && device.profile_id !== unenrolledOwner);
+        if (!fact || (required && !fact.approved)) {
+          throw e2eeErrors.badRequest(
+            `Device ${device.device_key} has no post-quantum approval`
+          );
+        }
+      }
+      return now;
+    };
   }
 
   private async storeWelcome(
@@ -627,8 +662,11 @@ export class E2eeGroupsService {
       entry.rosterRemove,
       connection
     );
-    await this.assertPqApprovedAdds(delta.addDevices, connection);
-    const now = this.deps.now();
+    const checkApproval = await this.approvalCheck(
+      delta.addDevices,
+      connection
+    );
+    const now = checkApproval();
     const seq = Number(groupRow.last_seq) + 1;
     const nextEpoch = isCommit ? epoch + 1 : epoch;
     await this.db.insertLogItem(
@@ -719,6 +757,7 @@ export class E2eeGroupsService {
         )
       : [];
     const after = await this.db.getCurrentRoster(group, connection);
+    checkApproval();
     return {
       item: toApiE2eeLogItem(
         {
@@ -824,7 +863,8 @@ export class E2eeGroupsService {
     try {
       sequenced = await this.db.executeNativeQueriesInTransaction(
         (connection) =>
-          this.applyEntry(callerProfileId, group, request, entry, connection)
+          this.applyEntry(callerProfileId, group, request, entry, connection),
+        { isolationLevel: 'READ COMMITTED' }
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
@@ -1027,7 +1067,6 @@ export class E2eeGroupsService {
       E2EE_RATE_LIMITS.rosterRepairsPerGroup,
       group
     );
-    const now = this.deps.now();
     const result = await this.db.executeNativeQueriesInTransaction(
       async (connection) => {
         const groupRow = await this.db.lockGroup(group, connection);
@@ -1050,14 +1089,12 @@ export class E2eeGroupsService {
           delta.addDevices,
           connection
         );
-        // D258(b) v1.2 10.7: after the cutoff a repair adds other people's
-        // devices only with a post-quantum approval in force, as roster_add.
-        await this.assertPqApprovedAdds(
-          delta.addDevices.filter(
-            (device) => device.profile_id !== callerProfileId
-          ),
-          connection
+        const checkApproval = await this.approvalCheck(
+          delta.addDevices,
+          connection,
+          callerProfileId
         );
+        const now = checkApproval();
         await this.db.removeFromRoster(
           {
             group,
@@ -1079,13 +1116,15 @@ export class E2eeGroupsService {
           connection
         );
         const after = await this.db.getCurrentRoster(group, connection);
+        checkApproval();
         return {
           changed: delta.removeKeys.length + delta.addDevices.length > 0,
           groupRow,
           profiles: [...rosterProfiles(roster), ...rosterProfiles(after)],
           after
         };
-      }
+      },
+      { isolationLevel: 'READ COMMITTED' }
     );
     if (result.changed) {
       await this.deps.events.rosterChanged(result.profiles, {

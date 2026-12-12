@@ -3702,17 +3702,21 @@ Post-quantum device approval (D258(b)) adds four routes
 (`POST /e2ee/devices/{device_key}/pq-key`, `POST /e2ee/pq/enrolments`,
 `POST /e2ee/pq/grants`, `GET /e2ee/profiles/{profile_id}/pq`) and the tables
 `e2ee_pq_enrolments` and `e2ee_pq_grants`, plus three nullable approval-key
-columns on `e2ee_devices`. The API verifies wallet-signed enrolments
+columns and a nullable effective revocation time on `e2ee_devices`.
+The rebuild check retains all three tables as EXEMPT. The API requires
+an active encrypted backup for new enrolments and verifies wallet signatures
 (EIP-712, EIP-1271 on mainnet) and SLH-DSA-SHAKE-128s key grants with
 `@noble/post-quantum` (pinned 0.7.1, ESM-only: bundled to CommonJS by
 esbuild, and rewritten for Jest by `scripts/jest-esm-to-cjs.cjs`), stores only
 grants valid under the chain, and reads the server verdict (`pq` on every
 device record) without verifying signatures; revocations take the profile
 lock first and land after the profile's latest grant, so stored grants stay
-valid. Claims leave unapproved devices out per the contract, and after
-`E2EE_PQ_CUTOFF` claims, `roster_add` and roster repairs (for other people's
-devices) refuse every device without an approval in force; `E2EE_PQ_WALLET_RESET`
-(default off) decides whether a wallet alone may reset an enrolment. A daily
+valid. Enrolment immediately requires approval for claims, roster additions
+and repairs. Claims and roster writes lock target profiles and recheck
+expiry before commit. The cutoff extends the requirement to unenrolled
+profiles, except for their own roster repairs. The `/e2ee/me` and profile
+proof reads each use a consistent snapshot. `E2EE_PQ_WALLET_RESET` (default
+off) decides whether a wallet alone may reset an enrolment. A daily
 EMF census (`6529/E2EE` `PqEnrolledShare`) is claimed through
 `e2ee_rate_counters` on the write path. See
 [e2ee-messaging.md](./e2ee-messaging.md).

@@ -114,6 +114,10 @@ class FakePqDb {
     this.lockLog.push(`profile:${profileId}`);
     this.onLockProfile();
   }
+  async lockPqProfiles(): Promise<void> {}
+  async hasActivePqBackup() {
+    return true;
+  }
   async touchDevice(): Promise<void> {}
   async getProfilesSharingRosters(): Promise<string[]> {
     return [CLAIMER];
@@ -231,6 +235,7 @@ class FakePqDb {
   }
   // Revocations.
   async markDeviceRevoked(input: {
+    effectiveAtMs: number;
     deviceKey: string;
     revokedAtMs: number;
     revokerDeviceKey: string;
@@ -241,6 +246,7 @@ class FakePqDb {
     if (row.revocation_signature !== null) return;
     this.devices.set(input.deviceKey, {
       ...row,
+      pq_revoked_at: row.pq_revoked_at ?? row.revoked_at ?? input.effectiveAtMs,
       revoked_at: row.revoked_at ?? input.revokedAtMs,
       revoker_device_key: input.revokerDeviceKey,
       revocation_signed_at_seconds: input.signedAtSeconds,
@@ -258,6 +264,7 @@ class FakePqDb {
     );
   }
   async markDeviceRevokedByGrant(input: {
+    effectiveAtMs: number;
     deviceKey: string;
     revokedAtMs: number;
   }) {
@@ -265,6 +272,7 @@ class FakePqDb {
     if (row.revoked_at !== null) return;
     this.devices.set(input.deviceKey, {
       ...row,
+      pq_revoked_at: input.effectiveAtMs,
       revoked_at: input.revokedAtMs
     });
   }
@@ -648,6 +656,46 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect(pqEvents).toHaveLength(2);
     });
 
+    it('permits only exact stored retries past the freshness window', async () => {
+      await announce(0);
+      const stored = await pq.createEnrolment(P, vectorEnrolmentRequest());
+      now += 2 * DAY_MS;
+      expect(await pq.createEnrolment(P, vectorEnrolmentRequest())).toEqual(
+        stored
+      );
+      await expectE2eeError(
+        pq.createEnrolment(P, {
+          ...vectorEnrolmentRequest(),
+          wallet_signature: '0x00'
+        }),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'issued_too_long_ago'
+      );
+      expect(db.enrolments).toHaveLength(1);
+    });
+
+    it('rechecks signed enrolment freshness after waiting for the profile lock', async () => {
+      await announce(0);
+      db.onLockProfile = () => {
+        now += 2 * DAY_MS;
+      };
+      await expectE2eeError(
+        pq.createEnrolment(P, vectorEnrolmentRequest()),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'issued_too_long_ago'
+      );
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('keeps committed writes successful if notification lookup is unavailable', async () => {
+      jest
+        .spyOn(db, 'getProfilesSharingRosters')
+        .mockRejectedValue(new Error('offline'));
+      await enrolWithVectorChain([0]);
+      expect(db.enrolments).toHaveLength(1);
+      expect(db.grants).toHaveLength(1);
+    });
+
     it('needs the enrolling device (holder of the control key) in the set', async () => {
       await expectE2eeError(
         pq.createEnrolment(P, vectorEnrolmentRequest()),
@@ -881,6 +929,23 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         now = START + 8 * DAY_MS + 1000;
         const reset = await pq.createEnrolment(P, await resetRequest());
         expect(reset.reset_of).toBe(V.enrolment.id);
+      });
+
+      it('keeps the reset blocker if ordering pushed revoked_at past expiry', async () => {
+        const expiry = START + DAY_MS;
+        db.grants[0] = {
+          ...db.grants[0],
+          expires_at_seconds: Math.floor(expiry / 1000),
+          created_at: expiry - 1
+        };
+        now = expiry - 1;
+        expect((await revoke(0, 0)).revoked_at).toBe(expiry);
+        now += DAY_MS;
+        await expectE2eeError(
+          pq.createEnrolment(P, await resetRequest()),
+          'E2EE_PQ_CONFLICT',
+          'reset_blocked'
+        );
       });
 
       it('does not count a device whose approval had expired when it was revoked', async () => {
@@ -1229,7 +1294,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it('keeps the largest profile record under the 6 MB API response limit', () => {
+    it('fits 512 grants, 128 extra active devices and 32 prior enrolments within 6 MB', () => {
       // A stored grant as GET /e2ee/profiles/{id}/pq returns it, every field
       // at its longest (profile_id as long as its column allows).
       const word = `0x${'f'.repeat(64)}`;
@@ -1280,7 +1345,12 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       const record = JSON.stringify({
         profile_id: 'p'.repeat(100),
         enrolment,
-        previous_enrolments: [],
+        previous_enrolments: Array.from({ length: 32 }, () => ({
+          id: word,
+          root_key_hash: word,
+          created_at: Number.MAX_SAFE_INTEGER,
+          superseded_at: Number.MAX_SAFE_INTEGER
+        })),
         grants: Array.from({ length: count }, () => grant),
         devices: Array.from({ length: count + 128 }, () => device),
         cutoff_at: Number.MAX_SAFE_INTEGER
@@ -1353,6 +1423,19 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         'ciphersuites_mismatch'
       );
       expect((await renewal([78, 79])).ciphersuites).toEqual([78, 79]);
+    });
+
+    it('never stores a grant expiring while waiting for the profile lock', async () => {
+      await enrolWithVectorChain([]);
+      db.onLockProfile = () => {
+        now = V.grants[0].fields.expires_at * 1000;
+      };
+      await expectE2eeError(
+        pq.createGrant(P, vectorGrantRequest(0)),
+        'E2EE_BAD_PQ_GRANT',
+        'expired'
+      );
+      expect(db.grants).toHaveLength(0);
     });
 
     it('returns a stored grant posted again after it expired', async () => {
@@ -1433,6 +1516,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       db.lockLog.length = 0;
       await devices.revokeDeviceOfLoginGrant(grantId);
       expect(db.lockLog).toEqual([`profile:${P}`, `device:${DEVICE_3}`]);
+      expect(db.devices.get(DEVICE_3)!.pq_revoked_at).toBe(START + 1000);
       expect(db.devices.get(DEVICE_3)!.revoked_at).toBe(START + 60_001);
       expect(db.devices.get(DEVICE_3)!.revocation_signature).toBeNull();
     });
@@ -1620,16 +1704,14 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it('leaves unapproved devices of an enrolled profile out unless the claimer is pq_aware', async () => {
+    it('filters unapproved devices after enrolment even for pq_aware clients', async () => {
       await enrolWithVectorChain([0, 1]);
       expect(claimedKeys(await claim())).toEqual(sorted([DEVICE_1, DEVICE_2]));
       expect(claimedKeys(await claim(false))).toEqual(
         sorted([DEVICE_1, DEVICE_2])
       );
       const aware = await claim(true);
-      expect(claimedKeys(aware)).toEqual(
-        sorted([DEVICE_1, DEVICE_2, DEVICE_3])
-      );
+      expect(claimedKeys(aware)).toEqual(sorted([DEVICE_1, DEVICE_2]));
       const byKey = new Map(
         aware.results[0].key_packages.map(
           (keyPackage) =>
@@ -1637,7 +1719,38 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         )
       );
       expect(byKey.get(DEVICE_1)).toMatchObject({ approved: true });
-      expect(byKey.get(DEVICE_3)).toBeNull();
+      expect(byKey.has(DEVICE_3)).toBe(false);
+    });
+
+    it('checks expiry after reading the approval and before consuming a package', async () => {
+      await enrolWithVectorChain([0]);
+      const load = db.getCurrentPqEnrolments.bind(db);
+      jest
+        .spyOn(db, 'getCurrentPqEnrolments')
+        .mockImplementationOnce(async (ids) => {
+          now = V.grants[0].fields.expires_at * 1000;
+          return load(ids);
+        });
+      const pop = jest.spyOn(db, 'claimOneTimeKeyPackages');
+      expect(claimedKeys(await claim(true))).toEqual([]);
+      expect(pop).toHaveBeenCalledWith(
+        [],
+        78,
+        Math.floor(now / 1000),
+        expect.anything()
+      );
+    });
+
+    it('fails closed on a grant belonging to a superseded enrolment', async () => {
+      await enrolWithVectorChain([0]);
+      jest
+        .spyOn(db, 'getCurrentPqEnrolments')
+        .mockResolvedValueOnce([
+          { ...db.enrolments[0], id: `0x${'ac'.repeat(32)}` }
+        ]);
+      const pop = jest.spyOn(db, 'claimOneTimeKeyPackages');
+      await expect(claim(true)).rejects.toThrow('grant and enrolment disagree');
+      expect(pop).not.toHaveBeenCalled();
     });
 
     it('reports NO_DEVICES when every device is left out', async () => {

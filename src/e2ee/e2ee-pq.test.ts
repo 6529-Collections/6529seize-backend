@@ -9,7 +9,6 @@ import {
   decodeE2eePqSignature,
   E2EE_PQ_DOMAIN,
   E2EE_PQ_ENROLMENT_TYPES,
-  E2EE_PQ_GRANT_MAX_LIFETIME_SECONDS,
   E2EE_PQ_STATEMENT,
   e2eePqAnnouncementDigest,
   e2eePqDeviceSetDigest,
@@ -510,14 +509,20 @@ describe('post-quantum device approval (D258(b) v1.2)', () => {
     });
 
     it('refuses before any signature check when a field rule fails', async () => {
+      const verifier = {
+        hasCode: jest.fn(async () => false),
+        isValidSignature: jest.fn(async () => false)
+      };
       await expect(
         verifyE2eePqEnrolment({
           fields: { ...fields, previous_root_key_hash: V.keys.root_key_hash },
           signature: V.enrolment.wallet_signature,
           nowSeconds: NOW_S,
-          contractWalletVerifier: noContractWallet
+          contractWalletVerifier: verifier
         })
       ).resolves.toEqual({ ok: false, reason: 'previous_root_key_hash' });
+      expect(verifier.hasCode).not.toHaveBeenCalled();
+      expect(verifier.isValidSignature).not.toHaveBeenCalled();
     });
   });
 
@@ -529,7 +534,7 @@ describe('post-quantum device approval (D258(b) v1.2)', () => {
     });
 
     it('refuses a lifetime over 181 days', () => {
-      const issuedAt = fields.expires_at - E2EE_PQ_GRANT_MAX_LIFETIME_SECONDS;
+      const issuedAt = fields.expires_at - 181 * DAY_S;
       expect(
         findE2eePqGrantFieldProblem({ ...fields, issued_at: issuedAt }, NOW_S)
       ).toBeNull();
@@ -975,7 +980,7 @@ describe('post-quantum device approval (D258(b) v1.2)', () => {
         'enrolled, not approved, pq_aware',
         { enrolment: enrolled, approved: false, created_at: 0 },
         { ...before, pqAware: true },
-        true
+        false
       ],
       [
         'wallet-only after the cutoff',

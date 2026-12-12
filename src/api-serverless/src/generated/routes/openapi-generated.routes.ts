@@ -1739,12 +1739,13 @@ router.post(
 
 router.post(
   '/e2ee/devices/:device_key/pq-key',
+  openApiOperation('e2eeAnnouncePqApprovalKey'),
   needsAuthenticatedUser(),
   async (
     req: E2eeAnnouncePqApprovalKeyRequest,
     res: Response<ApiResponse<E2eeAnnouncePqApprovalKeyResponse>>
   ) => {
-    res.send(await handleE2eeAnnouncePqApprovalKey(req));
+    await runOpenApiOperation(req, res, () => handleE2eeAnnouncePqApprovalKey(req));
   }
 );
 
@@ -1894,23 +1895,25 @@ router.get(
 
 router.post(
   '/e2ee/pq/enrolments',
+  openApiOperation('e2eeCreatePqEnrolment'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCreatePqEnrolmentRequest,
     res: Response<ApiResponse<E2eeCreatePqEnrolmentResponse>>
   ) => {
-    res.send(await handleE2eeCreatePqEnrolment(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCreatePqEnrolment(req));
   }
 );
 
 router.post(
   '/e2ee/pq/grants',
+  openApiOperation('e2eeCreatePqGrant'),
   needsAuthenticatedUser(),
   async (
     req: E2eeCreatePqGrantRequest,
     res: Response<ApiResponse<E2eeCreatePqGrantResponse>>
   ) => {
-    res.send(await handleE2eeCreatePqGrant(req));
+    await runOpenApiOperation(req, res, () => handleE2eeCreatePqGrant(req));
   }
 );
 
@@ -1928,12 +1931,13 @@ router.get(
 
 router.get(
   '/e2ee/profiles/:profile_id/pq',
+  openApiOperation('e2eeGetProfilePq'),
   needsAuthenticatedUser(),
   async (
     req: E2eeGetProfilePqRequest,
     res: Response<ApiResponse<E2eeGetProfilePqResponse>>
   ) => {
-    res.send(await handleE2eeGetProfilePq(req));
+    await runOpenApiOperation(req, res, () => handleE2eeGetProfilePq(req));
   }
 );
 
