@@ -1020,3 +1020,22 @@ describe('DropsDb', () => {
     });
   });
 });
+
+describe('DropsDb metadata reads', () => {
+  it("leave out a poll's reserved pointer rows, by many drops or one", async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await repo.findMetadataByDropIds(['drop-1', 'drop-2']);
+    await repo.findMetadataByDropId('drop-1', {});
+
+    for (const [sql, params] of execute.mock.calls) {
+      expect(sql).toContain('data_key not in (:reservedKeys)');
+      expect(params.reservedKeys).toEqual([
+        'chain_poll',
+        'chain_poll_document'
+      ]);
+    }
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+});

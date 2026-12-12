@@ -4,8 +4,16 @@ import {
   WavesOnChainException
 } from '@/waves-freeze/waves-freeze';
 import {
+  assertChainPollPointerAllowed,
+  assertNoChainPollPointerOnEdit,
   assertPollCreationOpen,
   assertRelayedPollCreationOpen,
+  CHAIN_POLL_POINTER_CLOSED_MESSAGE,
+  CHAIN_POLL_POINTER_MALFORMED_MESSAGE,
+  CHAIN_POLL_POINTER_NOT_CHAT_MESSAGE,
+  CHAIN_POLL_POINTER_ON_EDIT_MESSAGE,
+  CHAIN_POLL_POINTER_STAYING_WAVE_MESSAGE,
+  CHAIN_POLL_POINTER_WITH_POLL_MESSAGE,
   isChainPollCreationPaused,
   POLL_CREATE_OP_TYPE,
   WAVES_POLLS_PAUSED_CODE,
@@ -13,6 +21,7 @@ import {
   WavesPollsPausedException
 } from '@/waves-freeze/waves-chain-polls';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
+import { BadRequestException } from '@/exceptions';
 
 const NAMES = [
   'FEATURE_WAVES_FROZEN',
@@ -225,6 +234,111 @@ describe('new polls in moved waves from the switch-on', () => {
       for (const bytes of ['0x', '0x01', '0xzz', poll.slice(0, 100)]) {
         expect(() => assertRelayedPollCreationOpen(bytes)).not.toThrow();
       }
+    });
+  });
+
+  describe('assertChainPollPointerAllowed (a message naming a chain poll)', () => {
+    const POLL = `0x${'b7'.repeat(32)}`;
+    const CID = `0x01551220${'c3'.repeat(32)}`;
+    const pointer = (pollId = POLL, cid = CID) => [
+      { data_key: 'chain_poll', data_value: pollId },
+      { data_key: 'chain_poll_document', data_value: cid }
+    ];
+    const request = (overrides: Record<string, unknown> = {}) => ({
+      wave_id: 'moved-wave',
+      drop_type: 'CHAT',
+      metadata: pointer(),
+      ...overrides
+    });
+    const refusal = async (overrides: Record<string, unknown> = {}) => {
+      const error = await assertChainPollPointerAllowed(
+        request(overrides),
+        ctx
+      ).catch((e) => e);
+      if (error === undefined) return 'taken';
+      expect(error).toBeInstanceOf(BadRequestException);
+      return error.message;
+    };
+
+    beforeEach(() => {
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+    });
+
+    it('takes one in a moved wave, with the setting on, on a new chat message', async () => {
+      expect(await refusal()).toBe('taken');
+      expect(await refusal({ drop_type: undefined })).toBe('taken');
+      // Other metadata beside it is the message's own.
+      expect(
+        await refusal({
+          metadata: [{ data_key: 'mood', data_value: 'x' }, ...pointer()]
+        })
+      ).toBe('taken');
+    });
+
+    it('lets a message with no pointer through, without reading the wave', async () => {
+      const scope = stubWavesScope();
+      delete process.env.FEATURE_WAVES_CHAIN_POLLS;
+      expect(await refusal({ metadata: [] })).toBe('taken');
+      expect(await refusal({ metadata: undefined })).toBe('taken');
+      expect(scope.waveStays).not.toHaveBeenCalled();
+    });
+
+    it('refuses it with the setting off or before the switch-on', async () => {
+      delete process.env.FEATURE_WAVES_CHAIN_POLLS;
+      expect(await refusal()).toBe(CHAIN_POLL_POINTER_CLOSED_MESSAGE);
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+      now.mockReturnValue(SWITCH_ON - 1);
+      expect(await refusal()).toBe(CHAIN_POLL_POINTER_CLOSED_MESSAGE);
+    });
+
+    it('refuses it in a staying wave or a direct message, on an entry, or beside a poll', async () => {
+      // Direct messages stay on 6529.io (the scope says so).
+      expect(await refusal({ wave_id: 'staying-wave' })).toBe(
+        CHAIN_POLL_POINTER_STAYING_WAVE_MESSAGE
+      );
+      expect(await refusal({ drop_type: 'PARTICIPATORY' })).toBe(
+        CHAIN_POLL_POINTER_NOT_CHAT_MESSAGE
+      );
+      expect(
+        await refusal({ poll: { options: ['a', 'b'], multichoice: false } })
+      ).toBe(CHAIN_POLL_POINTER_WITH_POLL_MESSAGE);
+    });
+
+    it('refuses a malformed pointer: one row, two of a kind, upper case or not an id', async () => {
+      for (const metadata of [
+        pointer().slice(0, 1),
+        pointer().slice(1),
+        [...pointer(), { data_key: 'chain_poll', data_value: POLL }],
+        pointer(POLL.toUpperCase().replace('0X', '0x')),
+        pointer('0x12'),
+        pointer(POLL, `0x01711220${'c3'.repeat(32)}`)
+      ]) {
+        expect(await refusal({ metadata })).toBe(
+          CHAIN_POLL_POINTER_MALFORMED_MESSAGE
+        );
+      }
+      // Keys are read trimmed, as the drop's metadata is stored.
+      expect(
+        await refusal({
+          metadata: [
+            { data_key: ' chain_poll ', data_value: ` ${POLL}` },
+            { data_key: 'chain_poll_document', data_value: CID }
+          ]
+        })
+      ).toBe('taken');
+    });
+
+    it('refuses a pointer on an edit', () => {
+      expect(() => assertNoChainPollPointerOnEdit(pointer())).toThrow(
+        CHAIN_POLL_POINTER_ON_EDIT_MESSAGE
+      );
+      expect(() =>
+        assertNoChainPollPointerOnEdit([
+          { data_key: 'chain_poll', data_value: 'x' }
+        ])
+      ).toThrow(BadRequestException);
+      expect(() => assertNoChainPollPointerOnEdit([])).not.toThrow();
+      expect(() => assertNoChainPollPointerOnEdit(undefined)).not.toThrow();
     });
   });
 });

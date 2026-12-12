@@ -383,12 +383,16 @@ describe('legacy entries during the waves freeze', () => {
      */
     function useCase({
       poll,
-      directMessage = false
+      directMessage = false,
+      chainPoll = false
     }: {
       poll: boolean;
       directMessage?: boolean;
+      /** It names a poll made on the chain, not shown yet. */
+      chainPoll?: boolean;
     }) {
       const dropsDb = {
+        hasChainPollPointer: jest.fn().mockResolvedValue(chainPoll),
         findDropById: jest.fn().mockResolvedValue({
           id: 'drop',
           wave_id: 'wave',
@@ -429,7 +433,7 @@ describe('legacy entries during the waves freeze', () => {
       jest
         .spyOn(memeCollaborationsService, 'closeDeleted')
         .mockRejectedValue(PAST_FREEZE);
-      return { result, dropPollsDb };
+      return { result, dropPollsDb, dropsDb };
     }
 
     function run(
@@ -471,6 +475,22 @@ describe('legacy entries during the waves freeze', () => {
           WavesOnChainException
         );
         expect(forDrop.dropPollsDb.deleteByDropId).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['DELETE', 'UPDATE'] as const)(
+      'neither deletes nor edits a message naming a poll made on the chain, before it shows (%s)',
+      async (purpose) => {
+        process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+        const forDrop = useCase({ poll: false, chainPoll: true });
+        await expect(run(forDrop, purpose)).rejects.toBeInstanceOf(
+          WavesOnChainException
+        );
+        expect(forDrop.dropsDb.hasChainPollPointer).toHaveBeenCalledWith(
+          'drop',
+          expect.objectContaining({ connection })
+        );
+        expect(memeCollaborationsService.closeDeleted).not.toHaveBeenCalled();
       }
     );
 
