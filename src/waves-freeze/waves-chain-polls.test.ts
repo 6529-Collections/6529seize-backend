@@ -328,6 +328,34 @@ describe('new polls in moved waves from the switch-on', () => {
       ).toBe('taken');
     });
 
+    it('reserves the keys in any case, as the database compares them', async () => {
+      const shouting = [
+        { data_key: 'CHAIN_POLL', data_value: POLL },
+        { data_key: 'Chain_Poll_Document', data_value: CID }
+      ];
+      delete process.env.FEATURE_WAVES_CHAIN_POLLS;
+      expect(await refusal({ metadata: shouting })).toBe(
+        CHAIN_POLL_POINTER_MALFORMED_MESSAGE
+      );
+      expect(
+        await refusal({
+          metadata: [{ data_key: 'CHAIN_POLL', data_value: 'anything' }]
+        })
+      ).toBe(CHAIN_POLL_POINTER_MALFORMED_MESSAGE);
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+      // One key in another case beside a well-formed pair.
+      expect(
+        await refusal({
+          metadata: [...pointer(), { data_key: 'Chain_Poll', data_value: POLL }]
+        })
+      ).toBe(CHAIN_POLL_POINTER_MALFORMED_MESSAGE);
+      expect(() =>
+        assertNoChainPollPointerOnEdit([
+          { data_key: 'Chain_Poll', data_value: POLL }
+        ])
+      ).toThrow(CHAIN_POLL_POINTER_ON_EDIT_MESSAGE);
+    });
+
     it('refuses a pointer on an edit', () => {
       expect(() => assertNoChainPollPointerOnEdit(pointer())).toThrow(
         CHAIN_POLL_POINTER_ON_EDIT_MESSAGE

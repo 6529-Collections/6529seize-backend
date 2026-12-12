@@ -8,7 +8,9 @@
  *
  * Reserved: only a new chat message in a wave that moved takes them, with
  * FEATURE_WAVES_CHAIN_POLLS on (waves-chain-polls.ts), and no response
- * shows them (the drops db's metadata reads leave them out).
+ * shows them (the drops db's metadata reads leave them out). A key is
+ * reserved in any case, as the database compares keys, and taken only in
+ * lower case, as the mirror looks it up.
  */
 export const CHAIN_POLL_METADATA_KEY = 'chain_poll';
 export const CHAIN_POLL_DOCUMENT_METADATA_KEY = 'chain_poll_document';
@@ -32,14 +34,15 @@ export type ChainPollPointerRead =
   | { readonly kind: 'pointer'; readonly pointer: ChainPollPointer }
   | { readonly kind: 'malformed' };
 
+/** Whether `key` is a reserved key, in any case. */
 export function isChainPollMetadataKey(key: string): boolean {
-  return CHAIN_POLL_METADATA_KEYS.includes(key.trim());
+  return CHAIN_POLL_METADATA_KEYS.includes(key.trim().toLowerCase());
 }
 
 /**
  * The pointer a message's metadata carries: none, one (exactly one row of
- * each key, a chain id and a document CID, in lower case, as the mirror
- * looks them up), or malformed.
+ * each key, the keys, a chain id and a document CID in lower case, as the
+ * mirror looks them up), or malformed: a reserved key in another case is.
  */
 export function chainPollPointerOf(
   metadata: readonly {
@@ -49,6 +52,11 @@ export function chainPollPointerOf(
 ): ChainPollPointerRead {
   const rows = metadata.filter((it) => isChainPollMetadataKey(it.data_key));
   if (!rows.length) return { kind: 'none' };
+  if (
+    !rows.every((it) => CHAIN_POLL_METADATA_KEYS.includes(it.data_key.trim()))
+  ) {
+    return { kind: 'malformed' };
+  }
   const values = (key: string) =>
     rows
       .filter((it) => it.data_key.trim() === key)
