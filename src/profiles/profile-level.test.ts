@@ -183,3 +183,125 @@ describe('getLevelComponentsBorderByLevel', () => {
     );
   });
 });
+
+/**
+ * The chain's level rule, crates/chain-exec/src/levels.rs on the validator's
+ * release/0.31.11: the table to level 100, then
+ * minScore(L) = minScore(L - 1) + floor(minScore(L - 1) / 25), with no top.
+ */
+describe('agreement with the chain level rule', () => {
+  // minScore of levels 100 to 140, from the chain's rule.
+  const CHAIN_MIN_SCORES: readonly (readonly [number, number])[] = [
+    [100, 25_000_000],
+    [101, 26_000_000],
+    [102, 27_040_000],
+    [103, 28_121_600],
+    [104, 29_246_464],
+    [105, 30_416_322],
+    [106, 31_632_974],
+    [107, 32_898_292],
+    [108, 34_214_223],
+    [109, 35_582_791],
+    [110, 37_006_102],
+    [111, 38_486_346],
+    [112, 40_025_799],
+    [113, 41_626_830],
+    [114, 43_291_903],
+    [115, 45_023_579],
+    [116, 46_824_522],
+    [117, 48_697_502],
+    [118, 50_645_402],
+    [119, 52_671_218],
+    [120, 54_778_066],
+    [121, 56_969_188],
+    [122, 59_247_955],
+    [123, 61_617_873],
+    [124, 64_082_587],
+    [125, 66_645_890],
+    [126, 69_311_725],
+    [127, 72_084_194],
+    [128, 74_967_561],
+    [129, 77_966_263],
+    [130, 81_084_913],
+    [131, 84_328_309],
+    [132, 87_701_441],
+    [133, 91_209_498],
+    [134, 94_857_877],
+    [135, 98_652_192],
+    [136, 102_598_279],
+    [137, 106_702_210],
+    [138, 110_970_298],
+    [139, 115_409_109],
+    [140, 120_025_473]
+  ];
+
+  it('steps each level above 100 by a 25th of the one before, rounded down', () => {
+    for (let i = 1; i < CHAIN_MIN_SCORES.length; i++) {
+      const [level, minScore] = CHAIN_MIN_SCORES[i];
+      const [previousLevel, previous] = CHAIN_MIN_SCORES[i - 1];
+      expect(level).toBe(previousLevel + 1);
+      expect(minScore).toBe(previous + Math.floor(previous / 25));
+    }
+  });
+
+  it.each(CHAIN_MIN_SCORES)(
+    'level %d starts at the chain minScore %d',
+    (level, minScore) => {
+      expect(getLevelComponentsBorderByLevel(level)).toBe(minScore);
+      expect(getLevelFromScore(minScore)).toBe(level);
+      expect(getLevelFromScore(minScore - 1)).toBe(level - 1);
+      expect(getLevelFromScore(minScore + 1)).toBe(level);
+    }
+  );
+
+  it('places the first borders above 100', () => {
+    expect(getLevelFromScore(24_999_999)).toBe(99);
+    expect(getLevelFromScore(25_000_000)).toBe(100);
+    expect(getLevelFromScore(25_999_999)).toBe(100);
+    expect(getLevelFromScore(26_000_000)).toBe(101);
+    expect(getLevelFromScore(27_039_999)).toBe(101);
+    expect(getLevelFromScore(27_040_000)).toBe(102);
+  });
+
+  it('gives level 134 for TDH 91,020,040 and REP 4,952,055', () => {
+    // A real identity's TDH and REP on 12 Dec, the same on 6529.io and the
+    // chain; the chain gives it level 134.
+    expect(calculateLevel({ tdh: 91_020_040, rep: 4_952_055 })).toBe(134);
+    expect(getLevelFromScore(95_972_095)).toBe(134);
+  });
+
+  it('matches the chain test vectors for every safe integer score', () => {
+    // levels.rs `the_borders_above_100`, (score, level).
+    for (const [score, level] of [
+      [24_999_999, 99],
+      [25_000_000, 100],
+      [25_999_999, 100],
+      [26_000_000, 101],
+      [27_039_999, 101],
+      [27_040_000, 102],
+      [30_416_321, 104],
+      [30_416_322, 105],
+      [37_006_101, 109],
+      [37_006_102, 110],
+      [50_645_402, 118],
+      [177_667_015, 150],
+      [250_000_000, 158],
+      [1_000_000_000, 194],
+      [1_262_623_143, 199],
+      [1_262_623_144, 200],
+      [63_768_715_854, 300],
+      [1_000_000_000_000, 370],
+      [Number.MAX_SAFE_INTEGER, 602],
+      [8_885_382_734_061_690, 602]
+    ]) {
+      expect(getLevelFromScore(score)).toBe(level);
+    }
+  });
+
+  it('reads a score past 2^53 - 1 as level 602, below the chain level', () => {
+    // The chain counts on in 128-bit integers (2^63 - 1 is its level 779).
+    // A JS number holds no such score exactly, and none comes near it.
+    expect(getLevelFromScore(Number('9223372036854775807'))).toBe(602);
+    expect(getLevelFromScore(1e30)).toBe(602);
+  });
+});
