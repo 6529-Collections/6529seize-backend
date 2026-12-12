@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -115,7 +117,7 @@ func TestLinkMakesTheThreeCallsInOrder(t *testing.T) {
 		t.Fatalf("answer %d %s", w.Code, w.Body.String())
 	}
 	want := []kuboCall{
-		{"/api/v0/files/mkdir", url.Values{"arg": {"/6529-identity/profile-docs/au"}, "parents": {"true"}, "cid-version": {"1"}}},
+		{"/api/v0/files/mkdir", url.Values{"arg": {"/6529-identity/profile-docs/au"}, "parents": {"true"}, "cid-version": {"1"}, "flush": {"false"}}},
 		{"/api/v0/files/cp", url.Values{"arg": {"/ipfs/" + testCID, path}, "offline": {"true"}}},
 		{"/api/v0/provide/once", url.Values{"arg": {testCID}}},
 	}
@@ -234,5 +236,85 @@ func TestLinkWaitsForTheMFSRoot(t *testing.T) {
 	r.mu.Unlock()
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("answer %d", code)
+	}
+}
+
+func TestListenersOnLoopbackAndApart(t *testing.T) {
+	cases := []struct {
+		listen, link string
+		ok           bool
+	}{
+		{"127.0.0.1:9080", "", true},
+		{"127.0.0.1:9080", "127.0.0.1:9081", true},
+		{"127.0.0.1:9080", "127.0.0.1:9080", false},
+		{"127.0.0.1:9080", "127.0.0.1:09080", false},
+		{"127.0.0.1:09080", "127.0.0.1:9080", false},
+		{"127.0.0.1:9080", "0.0.0.0:9081", false},
+		{"127.0.0.1:9080", "localhost:9081", false},
+		{"127.0.0.1:9080", "127.0.0.1:", false},
+		{"127.0.0.1:9080", "127.0.0.1:0", false},
+		{"127.0.0.1:9080", "127.0.0.1:70000", false},
+		{"0.0.0.0:9080", "", false},
+		{"127.0.0.1", "", false},
+	}
+	for _, c := range cases {
+		if got := listenersValid(c.listen, c.link); got != c.ok {
+			t.Errorf("listenersValid(%q, %q) = %v", c.listen, c.link, got)
+		}
+	}
+}
+
+// logged records what a listener logs.
+type logged struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logged) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+// A taken link address is logged and returns; main then starts the upload
+// listener as before. A log.Fatal here would end this test process.
+func TestLinkListenerBindFailureIsNotFatal(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	var logs logged
+	if s := serveLinks(taken.Addr().String(), http.NotFoundHandler(), logs.logf); s != nil {
+		s.Close()
+		t.Fatal("served links on a taken address")
+	}
+	if len(logs.lines) != 1 || !strings.HasPrefix(logs.lines[0], "Link listener off: ") {
+		t.Fatalf("logged %q", logs.lines)
+	}
+}
+
+func TestLinkListenerServesLinks(t *testing.T) {
+	kubo := &fakeKubo{}
+	r := testRouter(t, kubo, state{Mode: "serve", MFSReady: true})
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	free.Close()
+	var logs logged
+	s := serveLinks(addr, http.HandlerFunc(r.link), logs.logf)
+	if s == nil {
+		t.Fatalf("no listener: %q", logs.lines)
+	}
+	defer s.Close()
+	response, err := http.Post("http://"+addr+linkURL(testCID, "/6529-identity/a/"+testCID), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("answer %d", response.StatusCode)
 	}
 }

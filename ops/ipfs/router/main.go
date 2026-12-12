@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -241,14 +242,17 @@ func (r *router) control(w http.ResponseWriter, req *http.Request) {
 //
 //	POST /link?cid=<raw CID>&path=/6529-identity/<folders>/<the same CID>
 //
-// and makes exactly three Kubo calls: files/mkdir of the parent folder
-// (cid-version=1), files/cp from /ipfs/<cid> with offline=true (a CID the
-// node does not hold fails and is never fetched), then provide/once for
-// the CID. Nothing else of the Files API or of Kubo is reachable through
-// it, and the public add route never writes to MFS through it. Linking a
-// path that already holds the same CID succeeds; a path holding another
-// CID is refused. Like MFS adds, links wait for the MFS root during a
-// handover, and a forwarding writer refuses them (the backend retries).
+// and makes three Kubo calls that change state: files/mkdir of the parent
+// folder (cid-version=1, flush=false), files/cp from /ipfs/<cid> with
+// offline=true (a CID the node does not hold fails and is never fetched;
+// its flush writes the MFS root once per link), then provide/once for the
+// CID. When files/cp fails, a read-only files/stat of the path tells a
+// link made before from a path holding another CID. Nothing else of the
+// Files API or of Kubo is reachable through it, and the public add route
+// never writes to MFS through it. Linking a path that already holds the
+// same CID succeeds; a path holding another CID is refused. Like MFS adds,
+// links wait for the MFS root during a handover, and a forwarding writer
+// refuses them (the backend retries).
 const (
 	linkRoot       = "/6529-identity"
 	linkFolders    = 3
@@ -367,7 +371,7 @@ func (r *router) link(w http.ResponseWriter, req *http.Request) {
 		r.mu.Unlock()
 	}()
 	status, _, err := r.kuboCall(req, "/api/v0/files/mkdir", url.Values{
-		"arg": {parent}, "parents": {"true"}, "cid-version": {"1"},
+		"arg": {parent}, "parents": {"true"}, "cid-version": {"1"}, "flush": {"false"},
 	})
 	if err != nil || status != http.StatusOK {
 		linkAnswer(w, http.StatusBadGateway, map[string]any{"error": "mkdir_failed"})
@@ -397,6 +401,52 @@ func (r *router) link(w http.ResponseWriter, req *http.Request) {
 	linkAnswer(w, http.StatusOK, map[string]any{"cid": cid, "path": path, "linked": true, "provided": provided})
 }
 
+// loopbackPort is the port of a 127.0.0.1:<port> address, or 0 if addr
+// is not one.
+func loopbackPort(addr string) int {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" {
+		return 0
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return 0
+	}
+	return n
+}
+
+// listenersValid checks the upload address and the optional link address:
+// both on loopback, on different ports.
+func listenersValid(listen, linkListen string) bool {
+	upload := loopbackPort(listen)
+	if upload == 0 {
+		return false
+	}
+	if linkListen == "" {
+		return true
+	}
+	link := loopbackPort(linkListen)
+	return link != 0 && link != upload
+}
+
+// serveLinks starts the link listener. A failure to bind it, or a later
+// failure, is logged and leaves the router serving uploads; links then
+// fail on the backend's side, which tries them again.
+func serveLinks(addr string, handler http.Handler, logf func(string, ...any)) *http.Server {
+	socket, err := net.Listen("tcp", addr)
+	if err != nil {
+		logf("Link listener off: %v", err)
+		return nil
+	}
+	s := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := s.Serve(socket); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logf("Link listener stopped: %v", err)
+		}
+	}()
+	return s
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:9080", "loopback upload address")
 	upstream := flag.String("upstream", "http://127.0.0.1:5001", "local Kubo RPC address")
@@ -406,8 +456,7 @@ func main() {
 	source := flag.String("source-sha", "", "reviewed release SHA")
 	linkListen := flag.String("link-listen", "", "loopback address for MFS links from the backend; off when empty")
 	flag.Parse()
-	if !strings.HasPrefix(*listen, "127.0.0.1:") || *node == "" || len(*source) != 40 ||
-		(*linkListen != "" && (!strings.HasPrefix(*linkListen, "127.0.0.1:") || *linkListen == *listen)) {
+	if !listenersValid(*listen, *linkListen) || *node == "" || len(*source) != 40 {
 		log.Fatal("Explicit node/source identity and loopback listener required")
 	}
 	data, err := os.ReadFile(*path)
@@ -446,10 +495,7 @@ func main() {
 		log.Fatal(s.Serve(socket))
 	}()
 	if *linkListen != "" {
-		go func() {
-			s := &http.Server{Addr: *linkListen, Handler: http.HandlerFunc(r.link), ReadHeaderTimeout: 5 * time.Second}
-			log.Fatal(s.ListenAndServe())
-		}()
+		serveLinks(*linkListen, http.HandlerFunc(r.link), log.Printf)
 	}
 	s := &http.Server{Addr: *listen, Handler: r, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 65 * time.Second}
 	fmt.Println("IPFS upload router ready")
