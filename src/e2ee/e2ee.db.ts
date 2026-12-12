@@ -2038,7 +2038,9 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     // Every protected source now has a transaction metadata lock.
     const generation = await this.pqRequestGuardGeneration(connection);
     if (!generation) return null;
-    const wallets = members.map((w) => w.address.toLowerCase()).sort();
+    const wallets = members
+      .map((w) => w.address.toLowerCase())
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (
       !wallets.includes(primary_wallet) ||
       wallets.some((w) => !/^0x[0-9a-f]{40}$/.test(w)) ||
