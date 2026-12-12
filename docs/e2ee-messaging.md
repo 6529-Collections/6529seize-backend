@@ -441,7 +441,10 @@ A device in the discovery list may still be ineligible for a new group.
   epoch unchanged. Existing MLS members still need a client-side removal
   commit to lose access to future messages.
 
-Resets (section 4): with `E2EE_PQ_WALLET_RESET` off (the default) a second
+Resets (section 4): if `E2EE_PQ_ENROLMENT_ENABLED` is off, any new
+enrolment, including a reset, returns `409 E2EE_PQ_CONFLICT`
+(`enrolment_disabled`). When enrolment is enabled, the reset policy also
+applies. With `E2EE_PQ_WALLET_RESET` off (the default) a second
 wallet-signed enrolment for an enrolled profile is `409 E2EE_PQ_CONFLICT`
 (`enrolled`). With it on, the new enrolment supersedes the current one
 (`superseded_at`, `reset_of`), unless a device approved under the current
@@ -889,18 +892,22 @@ Post-quantum device approval adds the tables `e2ee_pq_enrolments` and
 `e2ee_pq_grants` and four nullable `e2ee_devices` columns. Deploy
 `dbMigrationsLoop` (entity sync) before `api`, then the clients.
 
-Keep `E2EE_PQ_ENROLMENT_ENABLED` off until compatible clients are available.
-Only the literal API runtime value `true` enables first enrolment. The API
+Keep `E2EE_PQ_ENROLMENT_ENABLED` off until the first-enrolment safety flow
+ships with a 48-hour wait and independent confirmation. Only the literal
+API runtime value `true` allows new enrolments. The API
 reports `pq_enrolment_enabled` on `GET /e2ee/me`. Clients must require a
-boolean `true` to offer first enrolment. Under the profile lock, a disabled
-first enrolment returns `409 E2EE_PQ_CONFLICT` (`enrolment_disabled`), even
+boolean `true` to offer first enrolment. Under the profile lock, the disabled
+switch rejects both first enrolments and wallet resets with
+`409 E2EE_PQ_CONFLICT` (`enrolment_disabled`), even
 when the client omits `expected_backup_id`. The gate leaves existing trust,
 exact retries, approvals, recovery, notices and revocations in force. Refresh
 warm API instances when changing runtime configuration and verify the flag
 before relying on it. Never roll back to an API that ignores the gate.
 
 Leave `E2EE_PQ_WALLET_RESET` off. Keep `E2EE_PQ_CUTOFF` unset until all
-chat clients offer enrolment. The owner policy puts the cutoff seven days
+chat clients offer enrolment. Verify the date before setting it. Clients
+keep the earliest cutoff they have seen. Moving an early date later on the
+server cannot undo it on those devices. The owner policy puts the cutoff seven days
 after the latest launch on 6529.io, Desktop and any independently bundled
 phone clients. Record that time explicitly before changing the setting.
 

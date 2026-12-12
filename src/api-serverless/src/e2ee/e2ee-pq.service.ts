@@ -386,18 +386,18 @@ export class E2eePqService {
           if (existing.superseded_at !== null) throw this.enrolmentConflict();
           return { row: existing, created: false };
         }
+        // Existing records are retries. Every new row, including a wallet
+        // reset, requires the switch to be on under the profile lock.
+        if (!isE2eePqEnrolmentEnabled()) {
+          throw e2eeErrors.pqConflict(
+            'enrolment_disabled',
+            'Post-quantum enrolment is currently disabled'
+          );
+        }
         const current = await this.db.getCurrentPqEnrolment(
           callerProfileId,
           connection
         );
-        // Only gate first enrolment, after locking and reading the actual
-        // profile state. This also covers older callers without a backup id.
-        if (!current && !isE2eePqEnrolmentEnabled()) {
-          throw e2eeErrors.pqConflict(
-            'enrolment_disabled',
-            'First post-quantum enrolment is currently disabled'
-          );
-        }
         // A first enrolment raced by another wallet must never silently
         // become a reset, even if the owner later enables wallet resets.
         const expected = request.expected_backup_id;

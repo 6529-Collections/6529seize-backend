@@ -393,7 +393,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     });
   }
 
-  it('blocks only first enrolment across runtime changes and older clients', async () => {
+  it('blocks new enrolments across runtime changes and older clients', async () => {
     delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
     const id = await setUpVectorProfile();
     const claimer = await newProfileWithDevice();
@@ -413,7 +413,11 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       pq_enrolment_id: bound.id
     });
     expect(await enrol()).toEqual(bound);
-    await expectE2eeError(alternateEnrolment(), 'E2EE_PQ_CONFLICT', 'enrolled');
+    await expectE2eeError(
+      alternateEnrolment(),
+      'E2EE_PQ_CONFLICT',
+      'enrolment_disabled'
+    );
     await postGrant(0);
     expect((await claimed(claimer, true)).get(P)).toEqual([DEVICE_1]);
     await services.backups.deleteAll(P);
@@ -462,6 +466,24 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await services.backups.deleteAll(P);
     await expectE2eeError(enrol(pending), 'E2EE_PQ_CONFLICT', 'backup_changed');
     expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+  });
+
+  it('blocks a wallet reset while enrolment is disabled even after eight days', async () => {
+    const id = await setUpVectorProfile();
+    const original = await enrol(id);
+    now += 8 * DAY;
+    process.env.E2EE_PQ_WALLET_RESET = 'on';
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+    const error = await expectE2eeError(
+      alternateEnrolment(),
+      'E2EE_PQ_CONFLICT',
+      'enrolment_disabled'
+    );
+    expect(error.getStatusCode()).toBe(409);
+    expect(await enrol(id)).toEqual(original);
+    const proof = await services.pq.getProfilePq(P);
+    expect(proof.enrolment).toEqual(original);
+    expect(proof.previous_enrolments).toEqual([]);
   });
 
   it('never converts a delayed first enrolment into a wallet reset', async () => {
