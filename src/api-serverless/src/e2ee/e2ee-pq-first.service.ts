@@ -417,7 +417,8 @@ export abstract class E2eePqFirstService {
       (actor) =>
         independent.includes(actor) || snapshot?.device_keys.includes(actor)
     );
-    // Prior members can still cancel while they wait to qualify as witnesses.
+    // Original members may cancel even if too recent to witness this
+    // request. Witness age is fixed at proposal time.
     const cancellers = [
       ...original.wallets.filter((w) => snapshot?.wallets.includes(w)),
       ...Array.from(continuous)

@@ -278,6 +278,35 @@ export const verifyE2eePqSignature: E2eePqSignatureVerifier = (
 
 // ----------------------------------------------------------------- enrolment
 
+// The validation producers and the documented refusal catalog share one
+// vocabulary. Adding a reason also requires a matching documentation entry.
+export const PQ_ENROLMENT_INVALID_REASONS = [
+  'action',
+  'contract_wallet_unavailable',
+  'control_key_not_listed',
+  'device_keys',
+  'device_not_active',
+  'device_set',
+  'first_enrolment_request',
+  'hash_format',
+  'issued_in_future',
+  'issued_too_long_ago',
+  'key_type',
+  'nonce',
+  'nonce_reused',
+  'previous_root_key_hash',
+  'profile',
+  'same_keys',
+  'signature_format',
+  'signer_mismatch',
+  'time_format',
+  'wallet_format',
+  'wallet_not_in_profile',
+  'zero_key_hash'
+] as const;
+export type PqEnrolmentInvalidReason =
+  (typeof PQ_ENROLMENT_INVALID_REASONS)[number];
+
 function isNonZeroHash(value: string): boolean {
   return HEX32.test(value) && value !== E2EE_ZERO_32;
 }
@@ -285,7 +314,7 @@ function isNonZeroHash(value: string): boolean {
 /** Format problems of the enrolment fields, before any time or key rule. */
 function findEnrolmentFormatProblem(
   fields: E2eePqEnrolmentFields
-): string | null {
+): PqEnrolmentInvalidReason | null {
   if (!WALLET.test(fields.wallet)) return 'wallet_format';
   if (!fields.profile) return 'profile';
   if (fields.key_type !== E2EE_PQ_KEY_TYPE) return 'key_type';
@@ -312,7 +341,7 @@ function findEnrolmentFormatProblem(
 export function findE2eePqEnrolmentProblem(
   fields: E2eePqEnrolmentFields,
   nowSeconds: number
-): string | null {
+): PqEnrolmentInvalidReason | null {
   const format = findEnrolmentFormatProblem(fields);
   if (format) return format;
   if (
@@ -339,7 +368,7 @@ export function findE2eePqEnrolmentProblem(
 export function findE2eePqDeviceSetProblem(
   fields: Pick<E2eePqEnrolmentFields, 'device_set'>,
   deviceKeys: readonly string[]
-): string | null {
+): PqEnrolmentInvalidReason | null {
   if (
     deviceKeys.length < 1 ||
     deviceKeys.length > E2EE_PQ_MAX_ENROLMENT_DEVICES ||
@@ -359,7 +388,7 @@ export type E2eePqEnrolmentVerification =
       readonly enrolmentId: string;
       readonly verifiedVia: E2eeGrantVerifiedVia;
     }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: PqEnrolmentInvalidReason };
 
 function recoverEnrolmentSigner(
   fields: E2eePqEnrolmentFields,

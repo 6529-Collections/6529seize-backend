@@ -102,16 +102,16 @@ export function getAccessTokenClaimsOrNull(
 }
 
 /**
- * Lowercase wallet from a Bearer access token whose signature, algorithm and
+ * Validated claims from a Bearer access token whose signature, algorithm and
  * expiry verify against the API JWT secret. Returns null for a missing,
  * malformed, expired or otherwise unverifiable token, and for signed tokens
  * that are not access tokens. Never throws and never touches the database, so
  * it is safe to call before route-level authentication.
  */
-export function getVerifiedAccessTokenWalletOrNull(
+export function getVerifiedAccessTokenClaimsOrNull(
   authorization: unknown,
   resolveJwtSecret: () => string
-): string | null {
+): AccessTokenClaims | null {
   const token = getBearerTokenOrNull(authorization);
   if (!token) {
     return null;
@@ -120,8 +120,18 @@ export function getVerifiedAccessTokenWalletOrNull(
     const payload = jwt.verify(token, resolveJwtSecret(), {
       algorithms: ACCESS_TOKEN_ALGORITHMS
     });
-    return getAccessTokenClaimsOrNull(payload)?.wallet ?? null;
+    return getAccessTokenClaimsOrNull(payload);
   } catch {
     return null;
   }
+}
+
+export function getVerifiedAccessTokenWalletOrNull(
+  authorization: unknown,
+  resolveJwtSecret: () => string
+): string | null {
+  return (
+    getVerifiedAccessTokenClaimsOrNull(authorization, resolveJwtSecret)
+      ?.wallet ?? null
+  );
 }

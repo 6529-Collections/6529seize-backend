@@ -14,6 +14,7 @@ import {
   firstEnrolmentConflict,
   PQ_FIRST_CONFLICT_MESSAGES
 } from '@/e2ee/e2ee-pq-first';
+import { PQ_ENROLMENT_INVALID_REASONS } from '@/e2ee/e2ee-pq';
 import { apiCompliantErrorBody } from '@/exceptions';
 
 jest.mock('@/api/auth/auth', () => ({ getAuthenticationContext: jest.fn() }));
@@ -151,35 +152,13 @@ it('matches the reason catalog in OpenAPI and the messaging guide to the API', (
     resolve(__dirname, '../../../../docs/e2ee-messaging.md'),
     'utf8'
   );
-  const invalid = [
-    'action',
-    'contract_wallet_unavailable',
-    'control_key_not_listed',
-    'device_keys',
-    'device_not_active',
-    'device_set',
-    'first_enrolment_request',
-    'hash_format',
-    'issued_in_future',
-    'issued_too_long_ago',
-    'key_type',
-    'nonce',
-    'nonce_reused',
-    'previous_root_key_hash',
-    'profile',
-    'same_keys',
-    'signature_format',
-    'signer_mismatch',
-    'time_format',
-    'wallet_format',
-    'wallet_not_in_profile',
-    'zero_key_hash'
-  ];
   const errors = [
     ...Object.keys(PQ_FIRST_CONFLICT_MESSAGES).map((reason) =>
       firstEnrolmentConflict(reason as keyof typeof PQ_FIRST_CONFLICT_MESSAGES)
     ),
-    ...invalid.map((reason) => e2eeErrors.badPqEnrolment(reason))
+    ...PQ_ENROLMENT_INVALID_REASONS.map((reason) =>
+      e2eeErrors.badPqEnrolment(reason)
+    )
   ];
   const documented = guide
     .split('\n')

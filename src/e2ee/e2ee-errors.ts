@@ -1,4 +1,5 @@
 import { ApiErrorDetails, CustomApiCompliantException } from '@/exceptions';
+import type { PqEnrolmentInvalidReason } from '@/e2ee/e2ee-pq';
 import { E2EE_ERROR_CODES } from '@/e2ee/e2ee.constants';
 import {
   DIRECT_MESSAGE_ADMISSION_ERROR_CODES,
@@ -180,7 +181,7 @@ export const e2eeErrors = {
   notFound: (what: string) =>
     new E2eeApiException(404, E2EE_ERROR_CODES.NOT_FOUND, `${what} not found`),
   /** A post-quantum enrolment that fails a rule of D258(b) 2.1; `reason` says which. */
-  badPqEnrolment: (reason: string) =>
+  badPqEnrolment: (reason: PqEnrolmentInvalidReason) =>
     new E2eeApiException(
       400,
       E2EE_ERROR_CODES.BAD_PQ_ENROLMENT,
