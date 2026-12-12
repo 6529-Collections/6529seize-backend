@@ -217,9 +217,8 @@ describe('waves chain mirror documents', () => {
       );
       // Not twice, not bytes of another CID, not when only reporting.
       cache.saveDocument.mockClear();
-      cache.findDocument.mockResolvedValueOnce(doc.bytes);
       await writing.keepChecked(doc.documentCid, DOC_CLASS.POLL, doc.bytes);
-      await writing.keepChecked(
+      await new StoredDocuments(cache, gateway, true).keepChecked(
         doc.documentCid,
         DOC_CLASS.POLL,
         new Uint8Array([1, 2, 3])
@@ -230,6 +229,41 @@ describe('waves chain mirror documents', () => {
         doc.bytes
       );
       expect(cache.saveDocument).not.toHaveBeenCalled();
+      // Whether it is stored is never read again.
+      expect(cache.findDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps no poll document chain_docs holds, and replaces a copy that does not match its CID', async () => {
+      const doc = made();
+      const gateway = {
+        getDocument: jest.fn().mockResolvedValue(Buffer.from(doc.bytes))
+      };
+      const held = {
+        findDocument: jest.fn().mockResolvedValue(doc.bytes),
+        saveDocument: jest.fn().mockResolvedValue(undefined)
+      };
+      const fromCache = new StoredDocuments(held, gateway, true);
+      expect(await fromCache.get(doc.documentCid, DOC_CLASS.POLL)).toEqual(
+        doc.bytes
+      );
+      await fromCache.keepChecked(doc.documentCid, DOC_CLASS.POLL, doc.bytes);
+      expect(held.saveDocument).not.toHaveBeenCalled();
+      expect(gateway.getDocument).not.toHaveBeenCalled();
+
+      const spoiled = {
+        findDocument: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
+        saveDocument: jest.fn().mockResolvedValue(undefined)
+      };
+      const replacing = new StoredDocuments(spoiled, gateway, true);
+      expect(await replacing.get(doc.documentCid, DOC_CLASS.POLL)).toEqual(
+        doc.bytes
+      );
+      await replacing.keepChecked(doc.documentCid, DOC_CLASS.POLL, doc.bytes);
+      expect(spoiled.saveDocument).toHaveBeenCalledWith(
+        doc.documentCid,
+        DOC_CLASS.POLL,
+        doc.bytes
+      );
     });
 
     it('takes a document made as the website makes it, and reads its fields', () => {

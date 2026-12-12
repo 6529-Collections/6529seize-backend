@@ -355,6 +355,12 @@ export interface DocumentCache {
  * chain_docs; a report-only run keeps nothing.
  */
 export class StoredDocuments implements DocumentSource {
+  /**
+   * CIDs whose copy in chain_docs is good: `get` served it, or
+   * `keepChecked` saved it. One instance serves one run.
+   */
+  private readonly stored = new Set<string>();
+
   constructor(
     private readonly cache: DocumentCache,
     private readonly gateway: Pick<ChainGatewayClient, 'getDocument'>,
@@ -364,7 +370,10 @@ export class StoredDocuments implements DocumentSource {
   async get(cid: string, docClass: number): Promise<Uint8Array | null> {
     const key = cidHex(cid);
     const cached = await this.cache.findDocument(key);
-    if (cached && bytesMatchCid(key, cached)) return cached;
+    if (cached && bytesMatchCid(key, cached)) {
+      this.stored.add(key);
+      return cached;
+    }
     const fetched = await this.gateway.getDocument(key);
     if (!fetched || !bytesMatchCid(key, fetched)) return null;
     const bytes = new Uint8Array(fetched);
@@ -380,6 +389,10 @@ export class StoredDocuments implements DocumentSource {
     return bytes;
   }
 
+  /**
+   * Saves the checked bytes unless chain_docs already has a good copy, as
+   * `get` found. A copy there that doesn't match its CID is replaced.
+   */
   async keepChecked(
     cid: string,
     docClass: number,
@@ -388,11 +401,12 @@ export class StoredDocuments implements DocumentSource {
     const key = cidHex(cid);
     if (
       this.keep &&
+      !this.stored.has(key) &&
       bytes.length <= maxDocumentBytes(docClass) &&
-      bytesMatchCid(key, bytes) &&
-      !(await this.cache.findDocument(key))
+      bytesMatchCid(key, bytes)
     ) {
       await this.cache.saveDocument(key, docClass, bytes);
+      this.stored.add(key);
     }
   }
 }

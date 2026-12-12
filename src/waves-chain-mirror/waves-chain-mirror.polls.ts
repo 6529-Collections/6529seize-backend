@@ -516,6 +516,7 @@ export class WavesChainPollsMirror {
       readonly write: boolean;
       readonly documents: DocumentSource;
       readonly counter: PlanCounter;
+      readonly outOfTime: () => boolean;
     },
     report: PollsReport,
     now: number
@@ -536,6 +537,12 @@ export class WavesChainPollsMirror {
     }
     let waiting: string | null = null;
     for (const message of open) {
+      // Each message may cost a document read: the rest wait for the next
+      // run once this one's time is up.
+      if (input.outOfTime()) {
+        waiting = 'poll_time';
+        break;
+      }
       const outcome = await this.outcomeOf(poll, message, input.documents, now);
       if (outcome.kind === 'refuse') {
         this.refuse(poll, message, outcome.reason);

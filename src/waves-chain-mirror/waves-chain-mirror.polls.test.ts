@@ -459,14 +459,19 @@ describe('waves chain mirror: polls made on the chain', () => {
         () => NOW
       );
       const documents = documentsOf(doc);
-      const run = (write: boolean, touched: string[] = [], full = false) => {
+      const run = (
+        write: boolean,
+        touched: string[] = [],
+        full = false,
+        outOfTime = () => false
+      ) => {
         const counter = new PlanCounter();
         return mirror
           .run({
             write,
             documents,
             counter,
-            outOfTime: () => false,
+            outOfTime,
             touched: new Set(touched),
             full
           })
@@ -596,6 +601,32 @@ describe('waves chain mirror: polls made on the chain', () => {
         DOC_CLASS.POLL,
         doc.bytes
       );
+    });
+
+    it("reads no more of a poll's messages once the run is out of time", async () => {
+      const { store, run, documents } = world();
+      store.messages.set(`${P1}|wave-legacy-1`, [
+        message(doc, {
+          dropId: 'drop-forged',
+          authorId: 'profile-forger',
+          documentCid: UNHELD_CID,
+          createdAt: NOW - 120_000
+        }),
+        message(doc)
+      ]);
+      // The time runs out with the first message's document read.
+      const { report, counter } = await run(
+        true,
+        [],
+        false,
+        () => documents.get.mock.calls.length > 0
+      );
+      expect(documents.get.mock.calls.map(([cid]) => cid)).toEqual([
+        UNHELD_CID
+      ]);
+      expect(report).toMatchObject({ linked: 0, refused: 0, failed: 0 });
+      expect(counter.waiting).toEqual({ poll_time: 1 });
+      expect(store.polls.size).toBe(0);
     });
 
     it('refuses a message whose document is still missing after the grace, and waits before it', async () => {
