@@ -96,6 +96,14 @@ export class AppFeatures {
   }
 
   /**
+   * The API's identity content routes: the intake and the block list. Off,
+   * they answer 503 and touch no table.
+   */
+  public isIdentityContentApiEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_API');
+  }
+
+  /**
    * Identity lookups by wallet, handle and profile id, login and handle
    * availability read the 6529 chain (src/identity-chain-mirror).
    */
