@@ -84,6 +84,17 @@ jest.mock('./wave-id-columns-schema', () => ({
 jest.mock('./consolidation-key-schema', () => ({
   widenConsolidationKeysBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
+// The full run fills legacy group UUIDs after the sync; here it has no
+// database to read.
+jest.mock('./group-chain-legacy-uuid-backfill', () => ({
+  ...jest.requireActual('./group-chain-legacy-uuid-backfill'),
+  backfillGroupChainLegacyUuids: jest.fn().mockResolvedValue({
+    completed: true,
+    filled: 0,
+    remaining: 0,
+    shared_uuid_groups: 0
+  })
+}));
 import { DropEntity } from '@/entities/IDrop';
 import { applyWaveScoreInputIndexSchema } from './wave-score-input-index-schema';
 jest.mock('./wave-score-input-index-schema', () => ({
@@ -474,6 +485,19 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(migrations.getInstance).not.toHaveBeenCalled();
   });
 
+  it('widens the wave id columns after the consolidation keys and before the sync', async () => {
+    await expect(invoke({ schema_scope: 'full' })).resolves.toBeUndefined();
+    const firstCall = (fn: unknown) =>
+      jest.mocked(fn as jest.Mock).mock.invocationCallOrder[0];
+    expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
+    expect(firstCall(widenConsolidationKeysBeforeSchemaSync)).toBeLessThan(
+      firstCall(widenWaveIdColumnsBeforeSchemaSync)
+    );
+    expect(firstCall(widenWaveIdColumnsBeforeSchemaSync)).toBeLessThan(
+      firstCall(getDataSource().synchronize)
+    );
+  });
+
   it('stops before TypeORM sync if widening global TDH history fails', async () => {
     jest
       .mocked(widenGlobalTdhHistoryBeforeSchemaSync)
@@ -510,13 +534,6 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(assertCompetitionSchemaSyncSafe).toHaveBeenCalledTimes(1);
       expect(widenGlobalTdhHistoryBeforeSchemaSync).toHaveBeenCalledTimes(1);
       expect(widenConsolidationKeysBeforeSchemaSync).toHaveBeenCalledTimes(1);
-      expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
-      expect(
-        jest.mocked(widenWaveIdColumnsBeforeSchemaSync).mock
-          .invocationCallOrder[0]
-      ).toBeLessThan(
-        jest.mocked(getDataSource().synchronize).mock.invocationCallOrder[0]
-      );
       expect(
         jest.mocked(widenConsolidationKeysBeforeSchemaSync).mock
           .invocationCallOrder[0]
