@@ -1,61 +1,205 @@
+import 'reflect-metadata';
+import { getMetadataArgsStorage } from 'typeorm';
 import {
-  assertWaveIdColumnsWidened,
-  WAVE_ID_COLUMNS
-} from './wave-id-columns-schema';
+  ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH,
+  ActivityEventEntity
+} from '@/entities/IActivityEvent';
+import {
+  IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH,
+  IdentitySubscriptionEntity
+} from '@/entities/IIdentitySubscription';
 
-const column = (
-  table_name: string,
-  max_length: number | string | null,
-  column_name = 'target_id'
-) => ({ table_name, column_name, max_length });
+type RunSql = (sql: string, params?: unknown[]) => Promise<unknown>;
 
-function aDb(rows: ReturnType<typeof column>[]) {
-  const execute = jest.fn().mockResolvedValue(rows);
-  return { db: { execute } as any, execute };
+const { widenWaveIdColumns, WAVE_ID_COLUMNS } =
+  require('../../migrations/20261212190000-widen-wave-id-columns.js') as {
+    widenWaveIdColumns: (
+      db: { runSql: RunSql },
+      sleep: (delay: number) => Promise<void>
+    ) => Promise<void>;
+    WAVE_ID_COLUMNS: { table: string; column: string; length: number }[];
+  };
+
+interface LiveColumn {
+  data_type: string;
+  max_length: number | string;
+  charset: string | null;
+  collation_name: string | null;
+  is_nullable: string;
+  column_default: string | null;
+  column_comment: string;
 }
 
-describe('assertWaveIdColumnsWidened', () => {
-  it('names the two columns at the width a 66-character wave id needs room for', () => {
+const varchar = (
+  max_length: number | string,
+  overrides: Partial<LiveColumn> = {}
+): LiveColumn => ({
+  data_type: 'varchar',
+  max_length,
+  charset: 'utf8mb4',
+  collation_name: 'utf8mb4_0900_ai_ci',
+  is_nullable: 'NO',
+  column_default: null,
+  column_comment: '',
+  ...overrides
+});
+
+/** A database whose two tables have these `target_id` columns. */
+function aDb(
+  columns: Record<string, LiveColumn | null>,
+  failFirstAlter?: Error
+) {
+  let alters = 0;
+  const runSql = jest.fn<ReturnType<RunSql>, Parameters<RunSql>>(
+    async (sql, params) => {
+      if (sql.includes('information_schema.columns')) {
+        const live = columns[String(params?.[0])];
+        return live ? [live] : [];
+      }
+      if (sql.startsWith('SELECT @@SESSION')) {
+        return [{ lock_wait_timeout: '31536000' }];
+      }
+      if (sql.startsWith('ALTER TABLE') && ++alters === 1 && failFirstAlter) {
+        throw failFirstAlter;
+      }
+      return [];
+    }
+  );
+  const statements = () =>
+    runSql.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => !sql.includes('information_schema'));
+  return { runSql, statements };
+}
+
+const sleep = jest.fn(async () => undefined);
+
+const entityLength = (
+  entity: typeof ActivityEventEntity | typeof IdentitySubscriptionEntity
+) =>
+  getMetadataArgsStorage()
+    .filterColumns(entity)
+    .find((column) => column.propertyName === 'target_id')?.options.length;
+
+describe('wave id column widening migration', () => {
+  beforeEach(() => sleep.mockClear());
+
+  it('widens each column to the width its entity declares', () => {
     expect(WAVE_ID_COLUMNS).toEqual([
-      { table: 'identity_subscriptions', column: 'target_id', length: 100 },
-      { table: 'activity_events', column: 'target_id', length: 100 }
+      {
+        table: 'identity_subscriptions',
+        column: 'target_id',
+        length: IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH
+      },
+      {
+        table: 'activity_events',
+        column: 'target_id',
+        length: ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH
+      }
     ]);
+    expect(IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH).toBe(100);
+    expect(ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH).toBe(100);
+    expect(entityLength(IdentitySubscriptionEntity)).toBe(100);
+    expect(entityLength(ActivityEventEntity)).toBe(100);
   });
 
-  it('passes once both columns are wide, whatever type the catalog gives the width', async () => {
-    const { db, execute } = aDb([
-      column('activity_events', '100'),
-      column('identity_subscriptions', 100),
-      column('activity_events', 50, 'target_type')
+  it('copies each table at 50 to 100, keeping its character set, collation and NOT NULL, smaller table first', async () => {
+    const { runSql, statements } = aDb({
+      identity_subscriptions: varchar(50),
+      activity_events: varchar('50', {
+        charset: 'utf8mb3',
+        collation_name: 'utf8mb3_bin'
+      })
+    });
+
+    await widenWaveIdColumns({ runSql }, sleep);
+
+    expect(statements()).toEqual([
+      'SELECT @@SESSION.lock_wait_timeout AS lock_wait_timeout',
+      'SET SESSION lock_wait_timeout = 3',
+      'ALTER TABLE identity_subscriptions MODIFY COLUMN target_id VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL, ALGORITHM=COPY, LOCK=SHARED',
+      'ALTER TABLE activity_events MODIFY COLUMN target_id VARCHAR(100) CHARACTER SET utf8mb3 COLLATE utf8mb3_bin NOT NULL, ALGORITHM=COPY, LOCK=SHARED',
+      'SET SESSION lock_wait_timeout = ?'
     ]);
-    await expect(assertWaveIdColumnsWidened(db)).resolves.toBeUndefined();
-    expect(execute).toHaveBeenCalledWith(
-      expect.stringContaining('information_schema.COLUMNS'),
-      { tables: ['identity_subscriptions', 'activity_events'] }
+    expect(runSql).toHaveBeenLastCalledWith(
+      'SET SESSION lock_wait_timeout = ?',
+      [31536000]
+    );
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing once both are wide, as when db-migrate runs it after the sync', async () => {
+    const { runSql, statements } = aDb({
+      identity_subscriptions: varchar(100),
+      activity_events: varchar('100')
+    });
+    await widenWaveIdColumns({ runSql }, sleep);
+    expect(statements()).toEqual([]);
+  });
+
+  it('leaves a missing table to the sync, which creates it at full width', async () => {
+    const { runSql, statements } = aDb({
+      identity_subscriptions: null,
+      activity_events: varchar(50)
+    });
+    await widenWaveIdColumns({ runSql }, sleep);
+    expect(statements().filter((sql) => sql.startsWith('ALTER TABLE'))).toEqual(
+      [expect.stringMatching(/^ALTER TABLE activity_events /)]
     );
   });
 
-  it('refuses the sync while a column is still narrow, naming each', async () => {
-    const { db } = aDb([
-      column('activity_events', 50),
-      column('identity_subscriptions', '50')
-    ]);
-    await expect(assertWaveIdColumnsWidened(db)).rejects.toThrow(
-      'identity_subscriptions.target_id is varchar(50), needs varchar(100); activity_events.target_id is varchar(50), needs varchar(100)'
+  it('retries a metadata lock timeout, then restores the session timeout', async () => {
+    const lockTimeout = Object.assign(new Error('Lock wait timeout exceeded'), {
+      code: 'ER_LOCK_WAIT_TIMEOUT'
+    });
+    const { runSql, statements } = aDb(
+      { identity_subscriptions: varchar(50), activity_events: varchar(100) },
+      lockTimeout
     );
-
-    const one = aDb([
-      column('activity_events', 100),
-      column('identity_subscriptions', 50)
-    ]);
-    await expect(assertWaveIdColumnsWidened(one.db)).rejects.toThrow(
-      /^Columns that hold wave ids are narrower than their entities: identity_subscriptions\.target_id is varchar\(50\), needs varchar\(100\)\. /
+    await widenWaveIdColumns({ runSql }, sleep);
+    const alters = statements().filter((sql) => sql.startsWith('ALTER'));
+    expect(alters).toHaveLength(2);
+    expect(alters[0]).toBe(alters[1]);
+    expect(sleep).toHaveBeenCalledWith(2000);
+    expect(runSql).toHaveBeenLastCalledWith(
+      'SET SESSION lock_wait_timeout = ?',
+      [31536000]
     );
   });
 
-  it('passes a fresh schema, where the sync creates the tables at full width', async () => {
-    await expect(
-      assertWaveIdColumnsWidened(aDb([]).db)
-    ).resolves.toBeUndefined();
+  it('stops on any other error, restoring the session timeout', async () => {
+    const { runSql } = aDb(
+      { identity_subscriptions: varchar(50), activity_events: varchar(50) },
+      Object.assign(new Error('The table is full'), {
+        code: 'ER_RECORD_FILE_FULL'
+      })
+    );
+    await expect(widenWaveIdColumns({ runSql }, sleep)).rejects.toThrow(
+      'The table is full'
+    );
+    expect(sleep).not.toHaveBeenCalled();
+    expect(runSql).toHaveBeenLastCalledWith(
+      'SET SESSION lock_wait_timeout = ?',
+      [31536000]
+    );
   });
+
+  it.each([
+    ['nullable', { is_nullable: 'YES' }],
+    ['with a default', { column_default: '' }],
+    ['of another type', { data_type: 'char' }],
+    ['with an odd collation name', { collation_name: 'utf8mb4; DROP' }]
+  ])(
+    'refuses a column that is %s before any change',
+    async (_name, overrides) => {
+      const { runSql, statements } = aDb({
+        identity_subscriptions: varchar(50, overrides),
+        activity_events: varchar(50)
+      });
+      await expect(widenWaveIdColumns({ runSql }, sleep)).rejects.toThrow(
+        'Unexpected column definition for identity_subscriptions.target_id'
+      );
+      expect(statements()).toEqual([]);
+    }
+  );
 });

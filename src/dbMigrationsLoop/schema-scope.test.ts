@@ -77,9 +77,9 @@ jest.mock('./global-tdh-history-schema', () => ({
   widenGlobalTdhHistoryBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
-import { assertWaveIdColumnsWidened } from './wave-id-columns-schema';
+import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
 jest.mock('./wave-id-columns-schema', () => ({
-  assertWaveIdColumnsWidened: jest.fn().mockResolvedValue(undefined)
+  widenWaveIdColumnsBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
 jest.mock('./consolidation-key-schema', () => ({
   widenConsolidationKeysBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
@@ -462,17 +462,14 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(migrations.getInstance).not.toHaveBeenCalled();
   });
 
-  it('stops before TypeORM sync while a column holding wave ids is narrower than its entity', async () => {
+  it('stops before TypeORM sync if widening the wave id columns fails', async () => {
     jest
-      .mocked(assertWaveIdColumnsWidened)
-      .mockRejectedValueOnce(
-        new Error('Columns that hold wave ids are narrower than their entities')
-      );
+      .mocked(widenWaveIdColumnsBeforeSchemaSync)
+      .mockRejectedValueOnce(new Error('wave id column widening failed'));
 
     await expect(invoke({ schema_scope: 'full' })).rejects.toThrow(
-      'Columns that hold wave ids are narrower than their entities'
+      'wave id column widening failed'
     );
-    expect(widenGlobalTdhHistoryBeforeSchemaSync).not.toHaveBeenCalled();
     expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
   });
@@ -513,9 +510,10 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(assertCompetitionSchemaSyncSafe).toHaveBeenCalledTimes(1);
       expect(widenGlobalTdhHistoryBeforeSchemaSync).toHaveBeenCalledTimes(1);
       expect(widenConsolidationKeysBeforeSchemaSync).toHaveBeenCalledTimes(1);
-      expect(assertWaveIdColumnsWidened).toHaveBeenCalledTimes(1);
+      expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
       expect(
-        jest.mocked(assertWaveIdColumnsWidened).mock.invocationCallOrder[0]
+        jest.mocked(widenWaveIdColumnsBeforeSchemaSync).mock
+          .invocationCallOrder[0]
       ).toBeLessThan(
         jest.mocked(getDataSource().synchronize).mock.invocationCallOrder[0]
       );
@@ -583,7 +581,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(deleteUnusedViewerGroupSets).toHaveBeenCalledTimes(1);
       expect(getDataSource().synchronize).not.toHaveBeenCalled();
       expect(widenConsolidationKeysBeforeSchemaSync).not.toHaveBeenCalled();
-      expect(assertWaveIdColumnsWidened).not.toHaveBeenCalled();
+      expect(widenWaveIdColumnsBeforeSchemaSync).not.toHaveBeenCalled();
       expect(migrations.getInstance).not.toHaveBeenCalled();
       expect(
         contentModerationDb.deleteExpiredPrePublicationChecks
