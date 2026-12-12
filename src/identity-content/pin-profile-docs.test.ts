@@ -139,6 +139,16 @@ describe('pinProfileDocs', () => {
         'QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH'
       ].sort((a, b) => a.localeCompare(b))
     );
+    const kindOf = (cid: string) =>
+      report.problems.find((it) => it.cid === cid)?.kind;
+    expect(kindOf(tooLarge.cid)).toBe('tooLarge');
+    expect(kindOf(missing)).toBe('missing');
+    expect(kindOf('QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH')).toBe(
+      'notRawCid'
+    );
+    expect(
+      report.problems.filter((it) => it.kind === 'mismatched')
+    ).toHaveLength(1);
   });
 
   it('pins a document it cannot decode: the chain names those bytes', async () => {

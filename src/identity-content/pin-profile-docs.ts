@@ -47,7 +47,7 @@ export interface PinDocsReport {
   /** Raw CIDs the fetched documents name, by key (not pinned here). */
   namedInside: Record<string, number>;
   /** Each document not pinned, with why. */
-  problems: { cid: string; reason: string }[];
+  problems: { cid: string; kind: PinProblemKind; reason: string }[];
 }
 
 export function emptyReport(): PinDocsReport {
@@ -100,6 +100,9 @@ async function mapLimit<T, R>(
 }
 
 type FetchProblem = 'missing' | 'tooLarge' | 'mismatched' | 'failed';
+
+/** Why a document was not pinned. */
+export type PinProblemKind = FetchProblem | 'notRawCid' | 'refused';
 
 type Fetched =
   | { readonly cid: string; readonly bytes: Buffer }
@@ -156,7 +159,11 @@ function countOutcome(outcome: PinOutcome, report: PinDocsReport) {
     report.pinned++;
   } else {
     report[outcome.status]++;
-    report.problems.push({ cid: outcome.cid, reason: outcome.reason });
+    report.problems.push({
+      cid: outcome.cid,
+      kind: outcome.status,
+      reason: outcome.reason
+    });
   }
 }
 
@@ -185,7 +192,11 @@ export async function pinProfileDocs(
     report.asked++;
     if (text === null) {
       report.notRawCid++;
-      report.problems.push({ cid, reason: 'not a raw sha2-256 CID' });
+      report.problems.push({
+        cid,
+        kind: 'notRawCid',
+        reason: 'not a raw sha2-256 CID'
+      });
     } else if (options.isBlocked?.(text)) {
       report.blocked++;
     } else {
@@ -201,7 +212,11 @@ export async function pinProfileDocs(
     for (const item of fetched) {
       if ('problem' in item) {
         report[item.problem]++;
-        report.problems.push({ cid: item.cid, reason: item.reason });
+        report.problems.push({
+          cid: item.cid,
+          kind: item.problem,
+          reason: item.reason
+        });
         continue;
       }
       report.fetched++;
