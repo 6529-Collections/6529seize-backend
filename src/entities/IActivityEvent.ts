@@ -3,8 +3,10 @@ import { ACTIVITY_EVENTS_TABLE } from '@/constants';
 
 /**
  * Characters `target_id` holds: a chain id (66 characters) of a wave or drop
- * made on the 6529 Network fits. The column was varchar(50); the recorder
- * leaves out an event whose target doesn't fit.
+ * made on the 6529 Network fits. The column was varchar(50);
+ * `widenWaveIdColumnsBeforeSchemaSync` widens it before the schema sync, in
+ * the same run. Change it only that way: the sync changes a varchar length,
+ * in either direction, by dropping the column and adding it back empty.
  */
 export const ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH = 100;
 

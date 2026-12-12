@@ -4,8 +4,10 @@ import { ActivityEventAction, ActivityEventTargetType } from './IActivityEvent';
 
 /**
  * Characters `target_id` holds: the 66-character id of a wave made on the
- * 6529 Network fits. The column was varchar(50); joining a wave whose id
- * doesn't fit is refused before any write.
+ * 6529 Network fits. The column was varchar(50);
+ * `widenWaveIdColumnsBeforeSchemaSync` widens it before the schema sync, in
+ * the same run. Change it only that way: the sync changes a varchar length,
+ * in either direction, by dropping the column and adding it back empty.
  */
 export const IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH = 100;
 
