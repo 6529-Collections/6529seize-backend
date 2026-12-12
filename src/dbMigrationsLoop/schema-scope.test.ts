@@ -19,6 +19,7 @@ import {
   IdentityContentUploadEntity,
   IdentityContentWatchStateEntity
 } from '@/entities/IIdentityContent';
+import { getMetadataArgsStorage } from 'typeorm';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -750,4 +751,25 @@ it('syncs only the replay job table in the explicit NFT history replay scope', a
     })
   );
   expect(getDataSource().synchronize).not.toHaveBeenCalled();
+});
+
+it('leaves the identity content tables to their own scope, out of the full sync', () => {
+  // The full scope and the test and rebuild schemas sync every entity
+  // entities.ts exports; only the identity-content scope may create these.
+  const fullSync = new Set<unknown>(Object.values(Entities));
+  const fullSyncTables = getMetadataArgsStorage()
+    .tables.filter((table) => fullSync.has(table.target))
+    .map((table) => table.name ?? '');
+  expect(fullSyncTables.length).toBeGreaterThan(0);
+  expect(
+    fullSyncTables.filter((name) => name.startsWith('identity_content_'))
+  ).toEqual([]);
+  for (const entity of [
+    IdentityContentPinEntity,
+    IdentityContentWatchStateEntity,
+    IdentityContentUploadEntity,
+    IdentityContentBlockEntity
+  ]) {
+    expect(fullSync.has(entity)).toBe(false);
+  }
 });

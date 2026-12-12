@@ -381,9 +381,12 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   `identity_content_uploads` with its verdict before anything is pinned, and
   marked once pinned; the bytes of content that did not pass are not kept.
 
-The four tables are created by the `identity-content` schema scope of
-`dbMigrationsLoop` (additive). Deploy order: `dbMigrationsLoop` with
-`db_schema_scope=identity-content`, then `delegationsLoop` with the flag on.
+The four tables are created only by the `identity-content` schema scope of
+`dbMigrationsLoop` (additive). Their entities are not in
+`src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
+the test and rebuild schemas built from it. Deploy order: `dbMigrationsLoop`
+with `db_schema_scope=identity-content`, then `delegationsLoop` with the flag
+on.
 
 ## Profile collecting and marketplace operations
 
