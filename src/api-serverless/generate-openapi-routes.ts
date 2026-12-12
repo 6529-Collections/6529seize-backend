@@ -1,6 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
+import {
+  generateOpenApiValidationFiles,
+  VALIDATORS_DIRECTORY
+} from './generate-openapi-validators';
 
 type HttpMethod =
   | 'get'
@@ -17,6 +21,11 @@ type OpenApiSchema = {
   enum?: string[];
   $ref?: string;
   items?: OpenApiSchema;
+  nullable?: boolean;
+  allOf?: unknown[];
+  anyOf?: unknown[];
+  oneOf?: unknown[];
+  const?: unknown;
 };
 
 type OpenApiParameter = {
@@ -25,6 +34,10 @@ type OpenApiParameter = {
   required?: boolean;
   schema?: OpenApiSchema;
 };
+
+type OpenApiParameterRef = { $ref: string };
+
+type OpenApiParameterOrRef = OpenApiParameter | OpenApiParameterRef;
 
 type OpenApiResponse = {
   content?: Record<string, { schema?: OpenApiSchema }>;
@@ -56,16 +69,26 @@ type RouteGenerationConfig = {
   typeImportGroup?: string;
 };
 
+type SecurityRequirement = Record<string, string[]>;
+
+type RouterAuth = 'optional' | 'required' | 'none';
+
 type OpenApiOperation = {
   operationId?: string;
-  parameters?: OpenApiParameter[];
+  parameters?: OpenApiParameterOrRef[];
   requestBody?: OpenApiRequestBody;
   responses?: Record<string, OpenApiResponse>;
+  security?: SecurityRequirement[];
   'x-6529-router'?: RouteGenerationConfig;
 };
 
 export type OpenApiDocument = {
   paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
+  security?: SecurityRequirement[];
+  components?: {
+    schemas?: Record<string, unknown>;
+    parameters?: Record<string, OpenApiParameterOrRef>;
+  };
 };
 
 export type GeneratedOpenApiRouteFile = {
@@ -93,6 +116,8 @@ type GeneratedOperation = {
   typeImportGroup?: string;
   pathParams: OpenApiParameter[];
   queryParams: OpenApiParameter[];
+  openApiPath: string;
+  operation: OpenApiOperation;
 };
 
 type JsonResponseType = {
@@ -108,6 +133,7 @@ type NormalizedRouteCacheConfig = {
 };
 
 const ROUTER_EXTENSION = 'x-6529-router';
+const BEARER_AUTH = 'bearerAuth';
 const SUPPORTED_METHODS: HttpMethod[] = [
   'get',
   'put',
@@ -155,6 +181,7 @@ function compareGeneratedOperations(
 function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
   const operations: GeneratedOperation[] = [];
   const seenRoutes = new Set<string>();
+  const authDisagreements: string[] = [];
 
   for (const [openApiPath, pathItem] of Object.entries(document.paths ?? {})) {
     for (const method of SUPPORTED_METHODS) {
@@ -163,16 +190,37 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
       if (!operation || !config?.enabled) {
         continue;
       }
-      operations.push(
-        toGeneratedOperation({
-          config,
-          method,
-          openApiPath,
-          operation,
-          seenRoutes
-        })
+      const generated = toGeneratedOperation({
+        componentParameters: document.components?.parameters ?? {},
+        componentSchemas: document.components?.schemas ?? {},
+        config,
+        method,
+        openApiPath,
+        operation,
+        seenRoutes
+      });
+      const disagreement = describeAuthDisagreement(
+        generated,
+        operation.security ?? document.security ?? []
       );
+      if (disagreement) {
+        authDisagreements.push(disagreement);
+      }
+      operations.push(generated);
     }
+  }
+
+  if (authDisagreements.length) {
+    throw new Error(
+      [
+        `x-6529-router.auth and security disagree for ${authDisagreements.length} operation(s).`,
+        'The router enforces auth; security documents it. Make security match:',
+        '  required: [{ bearerAuth: [] }] (or the global security)',
+        '  optional: [{ bearerAuth: [] }, {}]',
+        '  none: no bearerAuth requirement, for example security: []',
+        ...authDisagreements.map((line) => `- ${line}`)
+      ].join('\n')
+    );
   }
 
   return operations.sort((a, b) =>
@@ -180,13 +228,83 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
   );
 }
 
+/**
+ * The router auth that an operation's effective `security` documents, or
+ * null when it documents none of them. Only `bearerAuth`, the token the
+ * router checks, counts: other schemes (such as `cmsAgentGrant`) are checked
+ * by the handler, so an operation that names only those is `none` here.
+ */
+export function routerAuthOfSecurity(
+  security: SecurityRequirement[]
+): RouterAuth | null {
+  const withBearer = security.filter((requirement) =>
+    Object.prototype.hasOwnProperty.call(requirement, BEARER_AUTH)
+  ).length;
+  const anonymous = security.filter(
+    (requirement) => Object.keys(requirement).length === 0
+  ).length;
+  if (withBearer === 0) {
+    return 'none';
+  }
+  if (anonymous > 0) {
+    return withBearer + anonymous === security.length ? 'optional' : null;
+  }
+  return withBearer === security.length ? 'required' : null;
+}
+
+function describeAuthDisagreement(
+  operation: GeneratedOperation,
+  security: SecurityRequirement[]
+): string | null {
+  const documented = routerAuthOfSecurity(security);
+  if (documented === operation.auth) {
+    return null;
+  }
+  return `${operation.method.toUpperCase()} ${operation.expressPath} (${
+    operation.operationId
+  }): x-6529-router.auth is ${operation.auth}, security ${
+    documented === null
+      ? `${JSON.stringify(security)} is none of them`
+      : `says ${documented}`
+  }`;
+}
+
+const COMPONENT_PARAMETER_REF_PREFIX = '#/components/parameters/';
+
+/** The operation's parameters, with `#/components/parameters` refs resolved. */
+function resolveParameters(
+  operation: OpenApiOperation,
+  componentParameters: Record<string, OpenApiParameterOrRef>
+): OpenApiParameter[] {
+  return (operation.parameters ?? []).map((param) => {
+    if (!('$ref' in param)) {
+      return param;
+    }
+    const resolved = param.$ref.startsWith(COMPONENT_PARAMETER_REF_PREFIX)
+      ? componentParameters[
+          param.$ref.substring(COMPONENT_PARAMETER_REF_PREFIX.length)
+        ]
+      : undefined;
+    if (!resolved || '$ref' in resolved) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: parameter $ref ${param.$ref} does not resolve to a parameter`
+      );
+    }
+    return resolved;
+  });
+}
+
 function toGeneratedOperation({
+  componentParameters,
+  componentSchemas,
   config,
   method,
   openApiPath,
   operation,
   seenRoutes
 }: {
+  componentParameters: Record<string, OpenApiParameterOrRef>;
+  componentSchemas: Record<string, unknown>;
   config: RouteGenerationConfig;
   method: HttpMethod;
   openApiPath: string;
@@ -225,10 +343,10 @@ function toGeneratedOperation({
   }
   seenRoutes.add(routeKey);
 
-  const responseType = getResponseType(operation);
+  const responseType = getResponseType(operation, componentSchemas);
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
-  const parameters = operation.parameters ?? [];
+  const parameters = resolveParameters(operation, componentParameters);
   const unsupportedParameters = parameters.filter(
     // Header parameters remain on Express Request.headers/get; handlers validate
     // their values (including content-version and idempotency requirements).
@@ -264,7 +382,9 @@ function toGeneratedOperation({
     responseTypeName: `${typePrefix}Response`,
     typeImportGroup: config.typeImportGroup,
     pathParams: parameters.filter((param) => param.in === 'path'),
-    queryParams: parameters.filter((param) => param.in === 'query')
+    queryParams: parameters.filter((param) => param.in === 'query'),
+    openApiPath,
+    operation
   };
 }
 
@@ -339,12 +459,80 @@ function getRefModelName(ref: string): string {
   return ref.substring(ref.lastIndexOf('/') + 1);
 }
 
-function getResponseType(operation: OpenApiOperation): JsonResponseType {
+const PRIMITIVE_TYPE_EXPRESSIONS: Record<string, string> = {
+  string: 'string',
+  boolean: 'boolean',
+  number: 'number',
+  integer: 'number'
+};
+
+// Keys that make a schema more than a plain primitive.
+const NON_PRIMITIVE_KEYS = [
+  '$ref',
+  'enum',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'const'
+] as const;
+
+function withNull(typeExpression: string, schema: OpenApiSchema): string {
+  return schema.nullable === true ? `${typeExpression} | null` : typeExpression;
+}
+
+function getPrimitiveTypeExpression(
+  schema: OpenApiSchema | undefined
+): string | null {
+  if (!schema?.type || NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
+    return null;
+  }
+  const typeExpression = PRIMITIVE_TYPE_EXPRESSIONS[schema.type];
+  return typeExpression ? withNull(typeExpression, schema) : null;
+}
+
+/**
+ * The TypeScript type of a schema that has no generated model: a plain
+ * primitive (`string`, `boolean`, `number`, `integer`) or an array whose
+ * items are one, either `nullable`. Used for an inline 200 schema and for a
+ * `$ref` to a named one. Null for every other schema, including enums and
+ * composed schemas.
+ */
+function getAliasTypeExpression(
+  schema: OpenApiSchema | undefined
+): string | null {
+  if (schema?.type !== 'array') {
+    return getPrimitiveTypeExpression(schema);
+  }
+  if (NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
+    return null;
+  }
+  const itemType = getPrimitiveTypeExpression(schema.items);
+  if (!itemType) {
+    return null;
+  }
+  const items = schema.items?.nullable === true ? `(${itemType})` : itemType;
+  return withNull(`${items}[]`, schema);
+}
+
+function getResponseType(
+  operation: OpenApiOperation,
+  componentSchemas: Record<string, unknown>
+): JsonResponseType {
   const successResponse = operation.responses?.['200'];
   const jsonSchema = successResponse?.content?.['application/json']?.schema;
   const ref = jsonSchema?.$ref;
   if (ref) {
     const modelName = getRefModelName(ref);
+    const aliasType = getAliasTypeExpression(
+      componentSchemas[modelName] as OpenApiSchema | undefined
+    );
+    if (aliasType) {
+      return {
+        modelImports: [],
+        responseMode: 'json',
+        typeExpression: aliasType
+      };
+    }
     return {
       modelImports: [modelName],
       responseMode: 'json',
@@ -372,8 +560,19 @@ function getResponseType(operation: OpenApiOperation): JsonResponseType {
     };
   }
 
+  // An inline primitive or array of primitives has no model to import.
+  // Checked after text/csv, so a route that also documents CSV stays raw.
+  const inlineType = getAliasTypeExpression(jsonSchema);
+  if (inlineType) {
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: inlineType
+    };
+  }
+
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, or text/csv string response`
   );
 }
 
@@ -571,6 +770,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
       ? "import { cacheRequest } from '@/api/request-cache';"
       : '',
     importsTime ? "import { Time } from '@/time';" : '',
+    renderValidationImport(operations),
     "import { Response } from 'express';",
     ...groupedTypeImportLines,
     ...handlerImports,
@@ -605,18 +805,35 @@ function renderHandlerImports(operations: GeneratedOperation[]): string[] {
     });
 }
 
+function renderValidationImport(operations: GeneratedOperation[]): string {
+  if (!operations.length) {
+    return '';
+  }
+  const names = ['openApiOperation'];
+  if (operations.some((operation) => operation.responseMode === 'json')) {
+    names.push('runOpenApiOperation');
+  }
+  if (operations.some((operation) => operation.responseMode === 'raw')) {
+    names.push('runOpenApiRawOperation');
+  }
+  return `import { ${names.join(
+    ', '
+  )} } from '@/api/openapi-validation/openapi-route-validation';`;
+}
+
 function renderRouteBlock(operation: GeneratedOperation): string {
+  // The contract-check middleware comes first, before auth and cache, so a
+  // 401 from auth is still checked against the documented status codes.
   const middleware = [
+    `openApiOperation('${operation.operationId}')`,
     renderAuthMiddleware(operation),
     renderCacheMiddleware(operation.cache)
   ].filter((value): value is string => !!value);
-  const middlewareLines = middleware.length
-    ? `\n  ${middleware.join(',\n  ')},`
-    : '';
+  const middlewareLines = `\n  ${middleware.join(',\n  ')},`;
   if (operation.responseMode === 'raw') {
-    return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await ${operation.handlerName}(req, res);\n  }\n);`;
+    return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await runOpenApiRawOperation(req, res, () =>\n      ${operation.handlerName}(req, res)\n    );\n  }\n);`;
   }
-  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    res.send(await ${operation.handlerName}(req));\n  }\n);`;
+  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req));\n  }\n);`;
 }
 
 function renderAuthMiddleware(
@@ -695,18 +912,34 @@ export function generateOpenApiRoutes({
 } = {}): void {
   const fileContents = fs.readFileSync(inputPath, 'utf8');
   const document = yaml.load(fileContents) as OpenApiDocument;
-  const files = generateOpenApiRouteFiles(document);
+  const files = [
+    ...generateOpenApiRouteFiles(document),
+    ...generateOpenApiValidationFiles(document, getOptedInOperations(document))
+  ];
 
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(outputDir, { recursive: true });
 
   for (const file of files) {
-    fs.writeFileSync(
-      path.join(outputDir, file.relativePath),
-      file.content,
-      'utf8'
-    );
+    const target = path.join(outputDir, file.relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.content, 'utf8');
   }
+}
+
+/**
+ * The validator directory, which is not committed: Ajv numbers its shared
+ * functions by position, so any spec change would rewrite most of it. The
+ * API build's `prebuild` (`6529 run generate`) writes it, and the build
+ * copies it next to the bundle.
+ */
+export function renderOpenApiValidatorFiles(
+  document: OpenApiDocument
+): GeneratedOpenApiRouteFile[] {
+  return generateOpenApiValidationFiles(
+    document,
+    getOptedInOperations(document)
+  ).filter((file) => file.relativePath.startsWith(`${VALIDATORS_DIRECTORY}/`));
 }
 
 if (require.main === module) {

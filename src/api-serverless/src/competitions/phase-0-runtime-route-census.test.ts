@@ -62,6 +62,8 @@ const RETIRED_GET_ROUTES = new Set([
 
 const HAND_WRITTEN_ROUTE_SOURCE_LINE_DRIFT = 250;
 const APP_SOURCE = 'src/api-serverless/src/app.ts';
+// registerApiRoutes() wires every /api route that app.ts used to declare.
+const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
 const NOTIFICATIONS_ROUTE_SOURCE =
@@ -76,6 +78,7 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
       ['rootRouter', '']
     ])
   ],
+  [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
   [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
   [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
@@ -96,12 +99,85 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
+  [
+    '/api/identity-subscriptions/incoming/:target_type/:target_id',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/identity-subscriptions/outgoing/:target_type', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts', GENERATED_ROUTE_SOURCE],
+  ['/api/memes_extended_data', GENERATED_ROUTE_SOURCE],
+  ['/api/memelab/artists_names', GENERATED_ROUTE_SOURCE],
+  ['/api/memes/artists_names', GENERATED_ROUTE_SOURCE],
+  ['/api/memes_latest', GENERATED_ROUTE_SOURCE],
+  ['/api/memes_lite', GENERATED_ROUTE_SOURCE],
+  ['/api/new_memes_seasons', GENERATED_ROUTE_SOURCE],
+  ['/api/nft_history/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts/:contract/media', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts/gradients', GENERATED_ROUTE_SOURCE],
+  ['/api/nfts_search', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-link', GENERATED_ROUTE_SOURCE],
+  ['/api/rep/categories', GENERATED_ROUTE_SOURCE],
+  ['/api/rep/categories/availability', GENERATED_ROUTE_SOURCE],
+  ['/api/rep/categories/top', GENERATED_ROUTE_SOURCE],
+  ['/api/blocks', GENERATED_ROUTE_SOURCE],
+  ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
+  ['/api/consolidations', GENERATED_ROUTE_SOURCE],
+  ['/api/consolidations/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/owners-balances', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/owners-balances/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/owners-balances/consolidation/:consolidation_key/memes',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/owners-balances/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/owners-balances/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics/mints', GENERATED_ROUTE_SOURCE],
+  ['/api/community-metrics/series', GENERATED_ROUTE_SOURCE],
+  ['/api/delegations', GENERATED_ROUTE_SOURCE],
+  ['/api/delegations/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
+  ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/tdh-editions/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/tdh-editions/identity/:identity', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh-editions/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/collected-stats/:identityKey', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members', GENERATED_ROUTE_SOURCE],
+  ['/api/community-members/top', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners', GENERATED_ROUTE_SOURCE],
+  ['/api/nft-owners/consolidation/:consolidation_key', GENERATED_ROUTE_SOURCE],
   ['/api/policies/eula-consent/:deviceId', GENERATED_ROUTE_SOURCE],
+  ['/api/profile-logs', GENERATED_ROUTE_SOURCE],
+  ['/api/recent_tdh_history/:consolidation_key', GENERATED_ROUTE_SOURCE],
+  ['/api/rememes_uploads', GENERATED_ROUTE_SOURCE],
+  ['/api/settings', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh_global_history', GENERATED_ROUTE_SOURCE],
+  ['/api/transactions', GENERATED_ROUTE_SOURCE],
+  ['/api/transactions_memelab', GENERATED_ROUTE_SOURCE],
+  ['/api/uploads', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
 ]);
+
+// The manifest still names app.ts for the /api routes it used to declare.
+function owningSource(route: ManifestRoute, baselineFile: string): string {
+  const moved = ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path);
+  if (moved) return moved;
+  const isApiRoute = route.path === '/api' || route.path.startsWith('/api/');
+  return baselineFile === APP_SOURCE && isApiRoute
+    ? API_ROUTES_SOURCE
+    : baselineFile;
+}
 
 const repositoryRoot = path.resolve(__dirname, '../../../..');
 const fixtureRoot = path.resolve(
@@ -203,10 +279,9 @@ describe('Phase 0 permanent mounted GET route census', () => {
     baseline: { counts: Record<string, number> };
     routes: ManifestRoute[];
   };
-  const appSource = fs.readFileSync(
-    path.join(repositoryRoot, APP_SOURCE),
-    'utf8'
-  );
+  const appSource = [APP_SOURCE, API_ROUTES_SOURCE]
+    .map((source) => fs.readFileSync(path.join(repositoryRoot, source), 'utf8'))
+    .join('\n');
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
@@ -263,6 +338,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
   it('keeps the ratings snapshots route retired', () => {
     const mountedPaths = [
       APP_SOURCE,
+      API_ROUTES_SOURCE,
       GENERATED_ROUTE_SOURCE,
       RATINGS_ROUTE_SOURCE
     ].flatMap((source) =>
@@ -289,12 +365,15 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps retired Meme Lab and Gradient routes out of the API routers', () => {
-    const mountedPaths = [APP_SOURCE, GENERATED_ROUTE_SOURCE].flatMap(
-      (source) =>
-        getCalls(
-          path.join(repositoryRoot, source),
-          ROUTER_PREFIXES_BY_SOURCE.get(source)
-        ).flatMap(({ paths }) => paths)
+    const mountedPaths = [
+      APP_SOURCE,
+      API_ROUTES_SOURCE,
+      GENERATED_ROUTE_SOURCE
+    ].flatMap((source) =>
+      getCalls(
+        path.join(repositoryRoot, source),
+        ROUTER_PREFIXES_BY_SOURCE.get(source)
+      ).flatMap(({ paths }) => paths)
     );
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_LITE_PATH);
     expect(mountedPaths).not.toContain(RETIRED_MEME_LAB_NFTS_PATH);
@@ -322,9 +401,10 @@ describe('Phase 0 permanent mounted GET route census', () => {
       (entry) => !RETIRED_GET_ROUTES.has(entry.path)
     )) {
       const separator = route.source.lastIndexOf(':');
-      const relativeFile =
-        ACCEPTED_ROUTE_SOURCE_MOVES.get(route.path) ??
-        route.source.slice(0, separator);
+      const relativeFile = owningSource(
+        route,
+        route.source.slice(0, separator)
+      );
       const baselineLine = Number(route.source.slice(separator + 1));
       const sourcePath = path.join(repositoryRoot, relativeFile);
       const routerPrefixes = ROUTER_PREFIXES_BY_SOURCE.get(relativeFile);

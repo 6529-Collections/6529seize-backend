@@ -609,6 +609,7 @@ flowchart TD
     RoyaltiesLoop ~~~ DbDumpsDaily["dbDumpsDaily"]
     DbDumpsDaily ~~~ NextgenMediaUploader["nextgenMediaUploader"]
     NextgenMediaUploader ~~~ NextgenMediaImageResolutions["nextgenMediaImageResolutions"]
+    NextgenMediaImageResolutions ~~~ ValidatorRosterLoop["validatorRosterLoop"]
   end
 
   subgraph Queues["Queue and topic triggered Lambdas"]
@@ -709,6 +710,7 @@ flowchart TD
 | `dbDumpsDaily`                           | Create daily database dumps.                                                                                                                                        |
 | `nextgenMediaUploader`                   | Upload NextGen media.                                                                                                                                               |
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
+| `validatorRosterLoop`                    | Record the 6529 Network validator roster's accounts once per roster day (hourly runs).                                                                              |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
 error alarms. The mint write queues alerts for unverified pricing. The
@@ -748,7 +750,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `s3Uploader`                     | SQS `s3-uploader-jobs`                                                                                                              | Mirror, compress, and upload NFT media.                                                                                                                                                 |
 | `attachmentsOrchestrator`        | SQS `attachments-orchestration` and S3 object-created event                                                                         | Find uploaded attachment objects, retry, and enqueue processing.                                                                                                                        |
 | `attachmentsProcessor`           | SQS `attachments-processing`                                                                                                        | Scan/process attachments.                                                                                                                                                               |
-| `dropMediaSanitizer`             | SQS `drop-media-sanitizer`                                                                                                          | Strip metadata from private-ingest drop/wave image uploads and publish sanitized originals.                                                                                             |
+| `dropMediaSanitizer`             | SQS `drop-media-sanitizer` (in production via the `provisioned` alias)                                                               | Strip metadata from private-ingest drop/wave image uploads and publish sanitized originals; one warm instance in production ([setup](drop-media-sanitizer-performance.md)).              |
 | `nftLinkRefresherLoop`           | SQS `nft-link-refreshes`                                                                                                            | Resolve external NFT links.                                                                                                                                                             |
 | `nftLinkMediaPreviewLoop`        | SQS `nft-link-media-previews`                                                                                                       | Generate media previews for NFT links.                                                                                                                                                  |
 | `pushNotificationsHandler`       | SQS `firebase-push-notifications`                                                                                                   | Deliver Firebase pushes and recipient-scoped WebSocket notification invalidations after notification rows are durable; also content-free `e2ee_wake` notifications for encrypted chats. |
@@ -785,6 +787,95 @@ Background Lambdas that read or write application state use a shared `doInDbCont
 The API's SQL executor lives in `src/db/api-sql-executor.ts`: the legacy competition GET facade's rewrite, the API's type casting (`CustomTypeCaster`) and its pool factory. `db-api.ts` builds the API's executor from it. A CLI that must read exactly what the public API's mappers read, such as the waves export, runs inside `doInDbContext` and then swaps in the same executor over its own pool (`src/waves-export/waves-export.db.ts`): TypeORM's default executor applies neither the rewrite nor the casting. The DB services keep the executor they first read, so such a swap runs once per process, before any service is used. The export's pool is one read-only pool on `DB_HOST` (`SET SESSION TRANSACTION READ ONLY` on each connection).
 
 MySQL is the integration contract between nearly all modules. API routes, scheduled pollers, queue workers, and derived-data loops all read and write shared tables. Redis is secondary and mostly disposable: API request cache, rate limiting, webhook dedupe, locks, and selected feature caches can fail open or be repopulated from MySQL.
+
+### API request records
+
+On Lambda the API writes one JSON record per HTTP request to its log when
+the response closes (`requestLogMiddleware` in
+`src/api-serverless/src/request-log.middleware.ts`, record in
+`api-request-metrics.ts`). It replaces the `API_REQUEST` text line and is
+written whatever `LOG_LEVEL_API_REQUEST` says. Off Lambda (local runs, tests)
+the text line is written as before and there is no record. Writing a record
+never fails, delays or changes the response.
+
+The record is a CloudWatch Embedded Metric Format document with
+`_type: "6529.api.request.v1"`. CloudWatch turns it into the metric `Latency`
+(milliseconds, one-second resolution) in namespace `6529/Api`, with the
+dimensions `Environment` and `Route` only. Its fields carry everything the text
+line did, and the caller's network data:
+
+| Field                                                | Value                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `Environment`                                        | `prod` or `staging`, and `unknown` on any other deployment, as for the other API metrics (`metricEnvironment()`).               |
+| `Route`                                              | The route label, below.                                                                                                         |
+| `Latency`                                            | Milliseconds from the request log middleware to the response closing.                                                           |
+| `Method`                                             | As received; a HEAD request stays `HEAD`.                                                                                       |
+| `Path`                                               | The URL as received; without the query string for private archive, CMS agent and telemetry (`/api/e`) requests.                 |
+| `Status`, `StatusClass`                              | The response status and its class, such as `4xx`.                                                                               |
+| `Authenticated`                                      | `"true"` when the request carries a valid access token, whatever its route requires (the rate limiter's check), else `"false"`. |
+| `Level`                                              | `info`, or `warn` when slower than `SLOW_API_REQUEST_THRESHOLD` milliseconds (default one second).                              |
+| `SqlOps`, `SqlAcquireMs`, `SqlAcquireMaxMs`, `SqlMs` | The request's SQL totals, rounded as in the text line.                                                                          |
+| `RequestId`                                          | The Lambda request id, also returned as `X-Request-Id`.                                                                         |
+| `Ip`                                                 | The address API Gateway received the request from: `getIp` in `policies/policies.ts`, as the rate limiter reads it.             |
+| `UserAgent`, `Origin`                                | The `User-Agent` and `Origin` headers as sent.                                                                                  |
+| `Referer`                                            | The `Referer` header's origin and path, without query string or fragment; only for a URL with a host.                           |
+| `Country`                                            | The two-letter country that WAF sets in `x-amzn-waf-country` (`getWafCountry`); requests through API Gateway only.              |
+| `Timings`                                            | The request timer's step report; slow requests only.                                                                            |
+
+The record carries no wallet or other account identifier, but it does carry
+the caller's network data: `Ip`, `UserAgent`, `Origin`, `Referer` and
+`Country`. They are log fields only, never metric dimensions, and each is
+left out when the request has no value for it. `Ip` is API Gateway's source
+address (`requestContext.identity.sourceIp`), never `X-Forwarded-For`, so a
+client cannot choose it. It is the last hop API Gateway saw, such as a
+proxy, a VPN or the web server that renders a page. A client can
+send any `User-Agent`, `Origin` or `Referer`. `Country` is only as reliable
+as the WAF set-up in [`docs/country-check.md`](country-check.md), which
+overwrites the header on every request WAF allows. `RequestId` is how a
+request is matched to a user-sent diagnostics bundle. Control characters
+and line separators are removed from the caller fields. Provider secrets are
+redacted from the text fields before the record is serialized. The caller
+fields are then cut to 45 (`Ip`), 256 (`UserAgent`), 200 (`Origin`) and 300
+(`Referer`) characters.
+
+`Route` is `<METHOD> <template>` for a request that ended in a route registered
+with a string path on a router made by `asyncRouter()`: the registration's
+method in upper case (a HEAD request served by a GET route is `GET`), then
+every mount path from `rootRouter` down and the route's own path, joined as
+written in the source with parameter names and modifiers kept, repeated
+slashes collapsed, a trailing slash dropped and an empty result written `/`;
+for example `GET /api/identities/:identity_key`. Labels are built from route
+registration (`route-templates.ts`), never from the URL, so they carry no
+handle, wallet or id, and a new route is labelled with no code of its own.
+Routes registered with an array or RegExp path, anything registered on `app`
+itself and the routes of a router mounted in more than one place have no
+template. A request without one is labelled `OPTIONS (preflight)` when its
+method is OPTIONS, else `(rate limited)` when it was answered 429, else
+`(unmatched)`. `(unmatched)` covers 404s, Swagger UI (`/docs`,
+`/oracle/docs`), requests refused before they reach a route (body parsing,
+the API password gate, freeze checks) and the array-path route
+`GET /notifications` / `/v2/notifications`. A request refused while the API is
+still initializing gets no record, as it got no text line.
+`API_ROUTE_LABELS_FILE=<file> 6529 run test -- src/api-serverless/src/app-route-labels.test.ts`
+writes every label the API can produce to `<file>`, one per line.
+
+To find request logs, query `/aws/lambda/seizeAPI` (`us-east-1` for prod,
+`eu-west-1` for staging) in CloudWatch Logs Insights with
+`filter _type = "6529.api.request.v1"`, for example:
+
+```sql
+filter _type = "6529.api.request.v1" and RequestId = "<X-Request-Id>"
+```
+
+```sql
+filter _type = "6529.api.request.v1"
+| stats count(*) as requests, pct(Latency, 95) as p95_ms by Route
+| sort p95_ms desc
+```
+
+The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
+queries and the alarm catalog built on these records live in
+[`ops/monitoring`](../ops/monitoring/README.md).
 
 ### API request budgets
 
@@ -870,7 +961,7 @@ this API support while new clients are deployed; roll back the frontend first.
    The on-demand media resizer spools each S3 source into its own temporary file before metadata inspection and conversion. A shared 256 MiB source limit rejects oversized inputs with HTTP 422. PNG uses measured 100 MP/8-bit and 64 MP/16-bit admission, a 100,000-pixel input-side limit, and disposable Sharp child processes. PNG output is capped at 4096 pixels per side, two million pixels and 10 MiB encoded; ordinary fit/orientation behavior is preserved and oversized results are fitted inside a bounded box. Each PNG child has a 256 MiB JS heap, a 30-second lifetime and a sampled 1 GiB combined parent/child RSS watchdog. These are guards with headroom under the 2 GiB Lambda allocation, not hard native allocation guarantees. Corrupt/over-limit input is permanent; timeout, allocation/worker, monitor and I/O failures remain operational. Source and output files live until upload completes and are removed after success or failure. Non-PNG codecs retain the conservative 512 MiB decoded-work estimate; animated GIF admission counts every frame. Baseline 8-bit JPEG admission accounts conservatively for the decoder shrink used by the requested resize; progressive JPEGs and other codecs retain the full-input estimate. When a GIF animation exceeds the budget, only its first frame is resized if that frame independently fits. Otherwise it remains HTTP 422. Originals are unchanged, and already-posted images can receive previews on demand without re-uploading. Resize, rotation and output contracts are preserved for ordinary accepted inputs. Multipart upload concurrency is one, and the temporary directory is removed after completion or failure. These admission limits reduce resource risk; they do not guarantee a maximum native allocation for every codec. The specific HEIF missing-compression-plugin error is returned as `422 UNSUPPORTED_CODEC`, regardless of the filename or MIME label. One operational report is claimed per original S3 key and source version (VersionId, or ETag for unversioned objects), across resize variants and Lambda instances, using an empty conditional-write marker under `_resize-rejections/v1/` in the existing source bucket. Later requests retain warning logs and the controlled response; replacing the source enables a new report. Marker failures remain operational errors. Detected HEIF/HEVC inputs now use an isolated, pinned WebAssembly HEVC decoder and explicit JPEG output, independent of the source suffix/MIME label. The child has separate source/pixel, JS heap, WASM memory and time budgets. Confirmed permanent HEVC decoder rejections use `_resize-rejections/v2/` markers keyed by source revision and decoder policy: later requests still spool/inspect the source but skip pixel decoding and return HTTP 422. Source or decoder-policy changes permit another attempt. S3/worker/timeout/allocation failures remain operational; the generic Sharp HEIF `(7.0)` error is not broadly suppressed. A source length mismatch remains operational before decoding or caching. See [media-resizer-unsupported-input.md](media-resizer-unsupported-input.md) for decoder, alert and recovery limits.
    Chat image stripping is lossless when it verifies (pixels and ICC profile unchanged, Orientation kept); decision-entry uploads are never stripped and keep the artist's file name, while chat and wave uploads get neutral `<upload id>.<ext>` public names. The Wave picture multipart route accepts WebP alongside JPEG, PNG and GIF. Newly initiated Wave picture uploads always require the shared metadata stripping policy, including when chat-drop stripping is disabled. See [image-upload-format-validation.md](image-upload-format-validation.md). Chat images published before stripping can be rewritten in place by an operator-run CLI (no Lambda) that skips decision entries, keeps private safety copies in the ingest bucket and batches CloudFront invalidations; see [chat media metadata backfill](chat-media-metadata-backfill.md).
 
-   Drop/wave image finalization now generates and verifies both legacy `AUTOx450` and `AUTOx1080` previews using the same admission and PNG renderer as on-demand resizing before it can mark media ready. All image source handling and re-encoding privacy stripping are file-based; full source and encoded-original buffers are not retained in the parent, except that lossless stripping reads sources of up to 256 MiB (the upload limit) into memory and frees them before previews are rendered. Its pixel check decodes in bands of at most 64 MiB, so memory does not grow with image size; it is bounded by a 268 MP pixel ceiling, a 64 MP frame cap for whole-frame decoders, the PNG upload limits and a 240-second budget (see [image-upload-format-validation.md](image-upload-format-validation.md#pixel-check-bounds)). PNG original stripping uses an isolated child when the lossless strip does not verify; other original re-encodes must fit the conservative full-decode budget without preview shrink or discarded GIF frames. The original and both derivatives must be stored before the ready transition and ingest deletion. Derivative storage failures remain retryable and never imply ready. A retry regenerates the previews and overwrites the same keys; a ready-message redelivery only retries best-effort private-source deletion. Other formats retain their format/privacy transformations and existing animated-GIF first-frame fallback. The sanitizer reserves 1 GiB ephemeral storage for source, sanitized original and derivatives. Existing ready uploads are not requeued; the corrected on-demand PNG path can populate their missing derivatives without changing source/drop URLs.
+   Drop/wave image finalization now generates and verifies both legacy `AUTOx450` and `AUTOx1080` previews using the same admission and PNG renderer as on-demand resizing before it can mark media ready. All image source handling and re-encoding privacy stripping are file-based; full source and encoded-original buffers are not retained in the parent, except that lossless stripping reads sources of up to 256 MiB (the upload limit) into memory and frees them before previews are rendered. Its pixel check decodes in bands of at most 64 MiB, so memory does not grow with image size; it is bounded by a 268 MP pixel ceiling, a 64 MP frame cap for whole-frame decoders, the PNG upload limits and a 240-second budget (see [image-upload-format-validation.md](image-upload-format-validation.md#pixel-check-bounds)). PNG original stripping uses an isolated child when the lossless strip does not verify; other original re-encodes must fit the conservative full-decode budget without preview shrink or discarded GIF frames. The original and both derivatives are stored in parallel and must all be stored before the ready transition and ingest deletion; every write settles before a failed attempt ends. Each run logs one `drop_media_sanitizer_timing` line with per-step milliseconds. Production keeps one provisioned (warm) instance behind the function's `provisioned` alias, which the SQS mapping then targets; staging keeps none (see [sanitizer warm instance, timing and publishing](drop-media-sanitizer-performance.md)). Derivative storage failures remain retryable and never imply ready. A retry regenerates the previews and overwrites the same keys; a ready-message redelivery only retries best-effort private-source deletion. Other formats retain their format/privacy transformations and existing animated-GIF first-frame fallback. The sanitizer reserves 1 GiB ephemeral storage for source, sanitized original and derivatives. Existing ready uploads are not requeued; the corrected on-demand PNG path can populate their missing derivatives without changing source/drop URLs.
    The animation-preview implementation (requires `mediaResizerLoop` deployment) handles versioned GIF requests (`AUTOx450_gifv2`, and the other existing sizes with `_gifv2` appended) with animation-preserving processing instead of the legacy first-frame fallback. The suffix is removed before checking the existing size whitelist and resolving the original key, but retained in the S3 derivative key. AUTO sizes use a sequential native decode and one resize directly to bounded output dimensions; fixed crop sizes retain individually coalesced frames and a repeated-scan guard. The bounded RGBA strip is spooled before encoding; output resolution can shrink further to bound the complete animation. The deployment catalog sets this worker to 2048 MiB for CPU headroom while retaining its processing deadline and source/output safety limits. Frame timing, loop count, and transparency are retained. Admission limits cover source bytes, per-frame pixels, frame count, repeated decoder work, retained output, and processing time. An eligible original that already fits an AUTO dimension is copied unchanged. See [GIF animation previews](gif-animation-previews.md) for limits, rollout, and compatibility. Originals and legacy derivative keys are not overwritten.
    Public media objects carry `Cache-Control` set when they are written, because the media CloudFront distribution also serves the desktop app's update feeds (`6529-core-app/`, `6529-staging-core-app/`), which must not be cached long. Keys that never receive different bytes use `public, max-age=31536000, immutable`: drop, wave and distribution uploads (random id per upload; multipart uploads set it at creation), sanitized drop media, profile pictures, rememe images (write-once), device video posters and NFT link previews. Per-token NFT originals and derivatives under `images/` and `videos/` are rewritten in place when a token's media source changes, so they use `public, max-age=86400`, as do on-demand resizer outputs and upload-generated previews at those same derivative keys. Single-PUT presigned uploads and MediaConvert renditions do not set it yet.
 
@@ -1077,7 +1168,13 @@ identity, a rating target or a wallet whose rows fail to be written is logged
 and kept in the state (`retry_json`), saved with the feed's place, and tried
 again by later runs, up to 500 keys a run (one that fails again goes to the
 back), until it is written; a full sync starts that list again, and with more
-than 10,000 keys left the mirror starts one instead. A rater whose profile id can't be settled yet is left as it is:
+than 10,000 keys left the mirror starts one instead. An identity whose profile
+id has more than one `profiles` row is parked: it is listed under `parked` in
+`retry_json`, alerted when it is parked and then at most once a day, and tried
+again when those rows change or a day has passed, or when the feed or a full
+sync reaches it. The parked list doesn't count toward the 10,000 keys, and a
+full sync keeps it: a full sync that reaches the identity parks it again. It is
+written once its profile id has only one row left. A rater whose profile id can't be settled yet is left as it is:
 its rows under the ids it could get stay, the target's other ratings
 (removals included) are written, and the target is kept to try again. Raters
 already mapped are named from the mapping without reading their identity. A
@@ -1210,7 +1307,21 @@ one whose mapping fails some other way (reported with the principal, as the
 identity sync isolates such an identity), and the rows of other origins (the
 import's above all) are written with a null id, which the fill below sets
 once the identity sync maps it. Each page's rows, ledger
-changes, category names and place are written in one transaction. The
+changes, category names, notifications and place are written in one
+transaction. The REP and NIC notifications
+(`rating-event-notifications.ts`, through `UserNotifier` as a rating given on
+the site notified) are of the page's OPERATION rows with both ids mapped, of
+someone else, that change the value, and whose block is at most 6 hours old
+when the page is written, and only those not in the table already (by its
+unique key, as the database compares it): a change notifies once, and the
+follower catching up after a long stop or reading the feed again from the
+import's start sends no news of the past. A row whose ids are set later by
+the fill notifies no one. Each notification runs in a savepoint: one that
+fails is undone, logged and reported in the run's rating event problems, and
+the page goes on; one that fails in passing (a lock wait, a lost connection)
+or a deadlock fails the page, which is written, and notifies, on the next run.
+Notifications are rows (with their push outbox rows) in the same transaction:
+nothing leaves before the commit. The
 follower keeps its own copy of every rating in
 `identity_chain_rating_ledger`, keyed by the record's key fields (rater,
 matter, target kind, target, category) with the value, the height it was set
@@ -1495,6 +1606,43 @@ a second the lookups would send with the flag on, head reads included. If
 the console refuses the two `stats` commands, run the query without the
 second `stats` over the day, export it, and take the median, p95 and max of
 `sends` from the export.
+
+#### Chain ids of 6529.io objects
+
+`chainIdResolver` (`src/chain-ids/chain-id.resolver.ts`) maps a wave,
+group, entry (drop), competition or identity between its chain id (`0x` and
+64 hex digits) and its 6529.io id, one indexed query per call, by the
+mirror's id rules (`src/waves-chain-mirror/waves-chain-mirror.ids.ts`). It
+reads the chain index's tables (`chain_waves`, `chain_groups`,
+`chain_decisions`, `chain_entries`) while the index's state row is of
+`WAVES_SETTLEMENT_NETWORK_ID` (any network when that is unset; no full read
+needed), counting a legacy id only on a row the import made, and
+`identity_chain_principals` only once the identity mirror has listed its
+placeholders on that network. An object they don't name is unknown, never
+guessed. A principal merged on the chain resolves to the
+identity it was merged into (asked of the gateway, a bounded number per
+call, only when its profile has no identity row); a closed one is unknown. A group is
+linked through `community_groups.chain_legacy_uuid`, the UUID the import
+derives from the group id (`legacyUuidOfGroupId`), written on insert and
+filled by `dbMigrationsLoop`; a UUID two groups share is unknown.
+
+The API takes these chain ids wherever it takes a 6529.io id.
+`chainIdInputs()` (`src/api-serverless/src/chain-ids/chain-id-inputs.middleware.ts`),
+mounted on `apiRouter` before the freeze middlewares, rewrites a chain id in
+a path segment, query value or body field that its rules
+(`chain-id-inputs.rules.ts`) name to the object's 6529.io id: a drop by its
+entry, a v3 `entry_id` within the decision of the path. It makes one resolver
+call per kind per request, and none when the request holds no chain id. A
+chain id the resolver does not know stays as sent. When the lookup fails, a
+write fails with the error and a read goes on with the ids as sent (an object
+made on the chain is stored under its chain id), except that a competition's
+chain id becomes the UUIDv5 a decision made on the chain is stored under.
+Spec validation, the freeze
+checks and signature checks see the 6529.io ids, so clients sign 6529.io ids.
+`chain-id-inputs-coverage.test.ts` fails when an id slot in `openapi.yaml` is
+neither covered by a rule nor excluded with a reason. The identity key lookups
+(`getIdentityAndConsolidationsByIdentityKey`, `getProfileIdByIdentityKeyFast`)
+also take an identity's chain id.
 
 ### Ordinary Ethereum RPC boundary
 
@@ -1857,10 +2005,19 @@ merged feed of canonical transactions and market actions. Quoted quantities can
 share inventory or funding and are not a verified executable security budget.
 The activity feed uses the API read pool, including partition discovery and
 history metadata. Token activity selects bounded token and collection-event
-pages separately using the existing token/time index, then merges their IDs
-before fetching public event fields. Collection-level cancellations for a single
+pages separately, then merges their IDs before fetching public event fields.
+Without an action filter, the token/time index is forced for the token's own
+page, and for the collection page unless a wallet filter applies. With an action
+filter, the token's page hints a token/time/kind index instead, which filters
+the action on index entries. Without a wallet filter, the collection page is
+then read once per kind of the action through a token/kind/time index, so each
+read stops at the page limit; with one, MySQL chooses. MySQL also chooses while
+a migration-managed index is missing.
+Collection-level cancellations for a single
 collection and wallet select bounded maker and taker pages with wallet/time
-indexes and deduplicate the IDs before fetching the final page. Order-book
+indexes and deduplicate the IDs before fetching the final page. Other
+single-collection requests without a wallet read a contract/time/kind index in
+order and filter the action on its entries. Order-book
 snapshots, critical partition discovery and order-status validation continue to
 use the writer.
 See the [market depth runbook](../ops/runbooks/market-depth.md) for interpretation,
@@ -2039,7 +2196,7 @@ Rolling fleet counters distinguish widespread throttling, a persistent outage ev
 
 ## API Boundary
 
-The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers.
+The API is organized by domain routers under `src/api-serverless/src`. The OpenAPI file defines the public contract and generated models. Legacy routes are wired manually, while newer OpenAPI operations can opt into generated route wiring through `x-6529-router` and thin domain handlers. Generated routes carry log-only contract validation (Ajv standalone validators generated from the spec, off by default) that reports request and response drift to CloudWatch EMF, logs and Sentry without changing responses; see `docs/openapi-contract-validation.md`.
 
 The profile Brain tab uses `GET /api/drops` to page through an author's public
 drops and replies. Drop details, boosters, boosted drops and curated profile
@@ -2528,7 +2685,7 @@ Important API responsibilities:
   clients that synchronize unread state through WebSockets.
 - Authenticated social writes: drops, votes, reactions, curations, subscriptions, groups, proxies, profile CMS package drafts/publish actions, minting claims, and push settings.
 - `@help6529` trigger detection after drop creation. The API writes a durable `help_bot_interactions` row, reacts with the bot's seen marker, and enqueues the reply worker when the `help6529` profile exists.
-- Upload preparation and multipart completion for drop media, wave media, distribution photos, and attachments. All new drop/wave image multipart uploads complete into private ingest storage for mandatory format validation; metadata stripping remains a separately captured upload policy. They return `media_status=processing` and publish a `DROP_UPDATE` websocket event with reason `MEDIA_STATUS` after the sanitizer marks the media ready or failed. Each such upload sends one sanitizer message: repeated completion calls send none once it was sent (a failed send is retried by the next call). If the upload is still processing five minutes after a claim (the claimant stopped before sending, or the message was lost), a later completion call sends it again, at most once per five minutes. Media that multipart completion publishes directly (video, audio, models, distribution photos) is checked with a HEAD of the completed object against the documented 500 MiB transport limit; larger objects are removed (best effort), their upload record fails and the call answers 413 `MEDIA_TOO_LARGE`. Preparing a drop/wave media upload or an attachment counts against a per-profile rolling 24-hour upload budget (`media_upload_budget_entries`, modelled on the E2EE blob quota: one row per prepared upload, reservations serialized by the profile row lock). Preparation answers 429 `MEDIA_UPLOAD_BUDGET_EXCEEDED` (with `retry_after_seconds`) at `MEDIA_UPLOAD_BUDGET_UPLOADS_PER_DAY` uploads (default 500) or when the upload could exceed `MEDIA_UPLOAD_BUDGET_BYTES_PER_DAY` (default 20 GiB); a profile id without a profiles row is refused. Clients do not declare sizes, so an upload counts the largest size allowed for its kind (256 MiB images, 500 MiB other media, 25 MiB PDF and 50 MiB CSV attachments) until its size is known. Multipart completion records the size (an oversized or failed upload is settled, not released); otherwise the entry stays pending with its object key, and a later preparation by the same profile reads a few pending sizes from S3: a size settles the entry, a missing object settles it at 0 only two hours after preparation (when its upload URLs have expired), and an inconclusive read (403, throttling, network) leaves it pending to be read again after ten minutes. A reservation whose preparation fails is released. Distribution photos are not counted. Participatory drops in the configured Main Stage wave accept managed-CDN GLB media and verify each stored S3 object's authoritative size is no more than 250 MB (250,000,000 bytes) before attachment.
+- Upload preparation and multipart completion for drop media, wave media, distribution photos, and attachments. All new drop/wave image multipart uploads complete into private ingest storage for mandatory format validation; metadata stripping remains a separately captured upload policy. The start response carries `first_part_upload_url`, part 1's presigned PUT (signed as the part endpoint signs it), so a client can skip one part request. Completion and the status read (`GET /drop-media/uploads/{id}`) hold a completed image up to `MEDIA_READY_WAIT` (3 seconds), reading its status by primary key on the primary every 250 ms, and answer `ready`, or `failed` with `media_error`, when the sanitizer finishes within it; otherwise they answer `media_status=processing` as before and the client asks the status read again. An upload not yet completed is answered at once. The hold only reads: it changes no state, enqueue or budget. The sanitizer publishes a `DROP_UPDATE` websocket event with reason `MEDIA_STATUS` after it marks the media ready or failed. Each such upload sends one sanitizer message: repeated completion calls send none once it was sent (a failed send is retried by the next call). If the upload is still processing five minutes after a claim (the claimant stopped before sending, or the message was lost), a later completion call sends it again, at most once per five minutes. Media that multipart completion publishes directly (video, audio, models, distribution photos) is checked with a HEAD of the completed object against the documented 500 MiB transport limit; larger objects are removed (best effort), their upload record fails and the call answers 413 `MEDIA_TOO_LARGE`. Preparing a drop/wave media upload or an attachment counts against a per-profile rolling 24-hour upload budget (`media_upload_budget_entries`, modelled on the E2EE blob quota: one row per prepared upload, reservations serialized by the profile row lock). Preparation answers 429 `MEDIA_UPLOAD_BUDGET_EXCEEDED` (with `retry_after_seconds`) at `MEDIA_UPLOAD_BUDGET_UPLOADS_PER_DAY` uploads (default 500) or when the upload could exceed `MEDIA_UPLOAD_BUDGET_BYTES_PER_DAY` (default 20 GiB); a profile id without a profiles row is refused. Clients do not declare sizes, so an upload counts the largest size allowed for its kind (256 MiB images, 500 MiB other media, 25 MiB PDF and 50 MiB CSV attachments) until its size is known. Multipart completion records the size (an oversized or failed upload is settled, not released); otherwise the entry stays pending with its object key, and a later preparation by the same profile reads a few pending sizes from S3: a size settles the entry, a missing object settles it at 0 only two hours after preparation (when its upload URLs have expired), and an inconclusive read (403, throttling, network) leaves it pending to be read again after ten minutes. A reservation whose preparation fails is released. Distribution photos are not counted. Participatory drops in the configured Main Stage wave accept managed-CDN GLB media and verify each stored S3 object's authoritative size is no more than 250 MB (250,000,000 bytes) before attachment.
 - WebSocket connection registration and real-time wave-related messages.
 - Operational endpoints such as health, docs, RPC/proxy routes, webhooks, and deploy-related routes.
 
@@ -3578,6 +3735,42 @@ manifest. Backups and the rest of the procedure:
 [legacy-dm-deletion-runbook.md](./legacy-dm-deletion-runbook.md).
 `dbDumpsDaily` dumps a reviewed allowlist of public chain tables
 (`src/dbDumpsDaily/db-dumps-daily-tables.ts`).
+
+From 11 December 2026 up to 14 December, the day xTDH ends, the daily dump
+also writes every xTDH grant to
+`db-dumps/<NODE_ENV>/xtdh-grants-<YYYY-MM-DD>.csv`
+(`src/dbDumpsDaily/xtdh-grants-file.ts`), after the table dumps. The grant
+columns are read live. The xTDH columns come from the xTDH stats in force,
+normally the nightly run's, and `xtdh_stats_activated_at` says when those
+stats were activated. When they weren't activated on the current UTC day,
+the run throws and writes no file. A stats rebuild that starts before
+midnight and is activated after it passes that check with the earlier
+day's xTDH; that window is accepted for these four days. Nothing checks
+that the stats are in force by 01:00 UTC. Each file's
+`xtdh_stats_activated_at` column shows when they were activated, so that's
+where to read it. Times are ISO UTC, apart from a time beyond Date's range,
+which is written as its raw milliseconds, and an activation time that can't
+be read, which is written as it is. When a grantor's profile is gone, the
+file leaves `grantor_handle` and `grantor_primary_wallet` empty, where the
+API shows the archived profile's last handle and wallet.
+
+The schedule invokes the Lambda asynchronously, so a throw gets two more
+tries a few minutes apart, and each try reruns the table dumps.
+
+A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
+`{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
+couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
+December it only logs that it skipped, with no database or S3 call. It
+sends a HEAD for the file's key first, and stops when the file is out. A
+404 or a 403 both count as missing, since S3 answers 403 for a missing key
+when the role can't list the bucket. The write is then conditional
+(`If-None-Match: *`), so a file that's out is never replaced: S3 refuses
+it with 412, and the retry stops. A 409, another write of the key under
+way, throws, since that write can still fail, so the Lambda tries again a
+few minutes later. When the stats in force still aren't today's, the
+retry logs that it skipped and doesn't throw, so the Lambda doesn't try it
+again. Any other failure throws. A day whose file neither the daily run
+nor the last retry wrote has no file.
 
 ### Private artwork documentation archive
 
@@ -4677,3 +4870,164 @@ origins retain their existing same-URL retry policy. Distribution-photo reads in
 API's GitHub publication flow use the same recovery boundary and validate complete
 PNG/JPEG bodies before accepting a gateway. PDF embedding uses the image bytes
 rather than a URL extension. Both paths remain bounded and retain final failures.
+
+## Validator roster
+
+Identities with an account on the 6529 Network's validator roster get a
+validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
+and `ApiIdentityOverviewBadges`, present only while the identity is a
+validator. An account is a wallet's own (an address account) or the
+identity's own account, whose account word is its principal id. The roster
+list has no public route, so the backend reproduces it from the chain's
+state through the chain gateway (`chainGatewayClient.getState`):
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17),
+and for each admitted account its `ValidatorAuth` (0x0C12), `KeyAuthAt`
+(0x0C14) and `KeyAuth` (0x0C13) records. No validator or gateway change is
+involved. The list stays reproduced until the gateway serves a day's own
+list; the job will then read that list and drop its port of the rule.
+
+`validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
+`validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
+reads and stops while a weight scan runs. It takes the newest fixed roster
+day: the chain fixes day D at 22:00 UTC on day D − 1 with the weights of the
+scan before it, so a run soon after the fix reads the candidates the fix read.
+A day already recorded (or older) ends the run after two or three reads. It
+then reads every candidate, about 8 at a time (a list over 10,000 is refused
+as a bad answer), leaves out those authorized after the fix's lease time,
+which the fix never saw, except a renewal: one whose account is on the
+recorded day just before (with that day not recorded, none is kept). An
+account whose lease ran out just before the fix and that renewed after it
+looks the same, so it keeps one extra day. Then it applies the validator's
+`admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
+zero, the 7-day lease running at the fix's lease time (the slot before the
+fix), and no exclusion through day D. The seat cap, one seat per
+consolidation cluster and the slices are not reproduced, so each run logs its
+count beside `Roster[D].accounts` and reports a difference to Sentry as a
+warning when its count is below the chain's or more than 5 above it
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. For each admitted
+account it then reads, at the same height and 8 accounts at a time, its
+`ValidatorAuth.listed`, each `KeyAuthAt[(account, i)]` below it and that
+key's `KeyAuth`: about four reads an account. A height the gateway drops
+mid-run is pinned again and the run starts over. Missed days are not
+backfilled: the chain keeps no past candidate state. The job reads
+`CHAIN_GATEWAY_URL` like the other gateway users; its own setting,
+`https://gateway.6529.io`, applies only where the shared secret names no
+gateway. Public state reads need no key.
+
+One transaction per day writes `validator_roster_days` (the day with its
+counts, written even when the roster has no accounts),
+`validator_account_days` (day, account; never updated or deleted) and
+`validator_accounts` (account, `wallet`, `first_day`, `last_day`). The
+roster day's `wallets` column holds the number of accounts recorded.
+`wallet` is an address account's wallet, and null for an identity's own
+account. `first_day` is the day the
+account's keys were named: the smallest `KeyAuth.changedDay` among its keys
+with status NAMED. A renewal that names the same key keeps that day, and so
+does a key's move from a wallet to its identity. The job reads `KeyAuth`
+through the gateway's state read (`/v1/state/<key>`), which every node
+release since 0.31.1 serves with these fields. The gateway's validators
+read gives the same date as a key's `namedDay` once a release carries it.
+It is not the first
+roster day, which comes a day or two later and which the chain keeps for
+only about a week. A validator that replaced all its keys before the job
+first recorded it is dated by the replacement. `first_day` only ever moves
+earlier (`least` on each write), so a pause keeps the date. An admitted
+account that holds no NAMED key fails the run: nothing is recorded for the
+day, and no date is made up. So does a record the gateway doesn't give
+(absent, or of a family its release can't decode): nothing is written, so
+no stored date is blanked or moved later. `last_day` is the newest roster day the
+account was on (`greatest` on each write). The tables are created by the
+`validator-accounts` schema scope of `dbMigrationsLoop`; the rebuild check
+keeps them (EXEMPT), as no source holds past rosters. A day recorded
+wrongly is corrected by hand: delete its rows from `validator_roster_days`
+and `validator_account_days`, then set each account's `last_day` to its
+newest remaining day, deleting an account with none. A wrong `first_day`
+never heals by itself, as `least` never moves it later: it is set by hand
+to the chain's `KeyAuth` date. An account copied from `validator_wallets`
+(see below) keeps that table's days: a hand fix keeps its row, its
+`first_day` and its old `last_day`, even where its keys are newer.
+
+Before the account tables the job recorded wallets only, in
+`validator_wallets` and `validator_wallet_days` (the `validator-wallets`
+schema scope), and left identities' own accounts out. Those tables stay in
+place, no longer written, until they are dropped. A day recorded
+then has no account rows, so it doesn't count as recorded; a day recorded
+with no accounts at all does. The first run after the switch records the
+newest roster day again, into the account tables, and the day keeps the
+counts it was first recorded with. For its renewals that run reads the day
+before from `validator_wallet_days`, each wallet as its address account, so
+a late renewal of an address account is kept. The wallet tables never held
+an identity's own account, so a late renewal of one is left off that day;
+such an identity had no badge before the switch either. No identity's date
+moves later at the switch. Each recording, while `validator_wallets`
+exists, first copies every row of it whose address account has no
+`validator_accounts` row yet, with its own `first_day` and `last_day`. A
+wallet that left the roster before the switch keeps its date in its
+identity's earliest day, and as it keeps its `last_day`, it shows no
+validator the wallet tables didn't already show. A validator that replaced all its keys since the wallet tables
+first recorded it keeps its old day: its new named day only moves the
+copied `first_day` earlier. An account already recorded is never changed by
+the copy. After the switch run the job needs neither wallet table: it reads
+`validator_wallet_days` only for a day the old job recorded and the account
+tables lack, and the copy finds every wallet already copied. So the wallet
+tables can be dropped any time after the switch run; dropping them rules
+out going back to the old job.
+
+The API derives identities at read time through the chain's bindings, as the
+identity chain mirror keeps them. An address account's wallet has an
+`identity_chain_wallets` row (from AddressBinding) naming its principal; an
+identity's own account is its principal id. `identity_chain_principals`
+gives the principal's profile id. A wallet the chain binds to no identity
+gives no badge, whatever 6529.io's consolidations say. So the badge depends
+on the identity chain mirror keeping those two tables: in an environment
+where the mirror has never run, no identity gets a badge. The delegations
+loop runs the mirror from switch-on with `FEATURE_IDENTITY_CHAIN_MIRROR` on;
+both come from the environment's secret, not the deploy config. The API reads the
+mirror's current rows, not the bindings at the roster's height. While the
+mirror is behind, a wallet bound since its cursor gets no badge yet, and a
+wallet unbound or moved since then still shows under its former identity
+until the mirror catches up. A mirror that stopped leaves its last rows,
+and the badges follow them. When the bindings start again from the
+import's start (on a relaunch of the chain), the mirror clears
+`identity_chain_wallets` and reads them again, and badges drop until it
+has caught up. It is one query, cached in
+memory for 60 seconds (`src/validators/validator-badges.ts`): an identity is
+a validator when one of its accounts' `last_day` is the newest recorded
+roster day, and its `validator_since` is 00:00 UTC of the earliest
+`first_day` among its accounts. A newest roster day more than one day
+behind today counts as no roster, so badges go when the job stops
+recording. A failed read answers "no validators" for 60 seconds and is
+reported, except a missing table, which is only logged, so the badge never
+breaks the profiles it rides on. Anonymous and placeholder authors carry no
+badge.
+
+Deploy order in each environment: `dbMigrationsLoop` with
+`db_schema_scope=validator-accounts`, then `validatorRosterLoop` (in
+production only after an administrator attaches
+`ValidatorRosterProductionDeployment`), then `api` once the job has logged
+`[RECORDED DAY`, before the next fix at 22:00 UTC. Until then the
+API in place reads the wallet tables, and their newest day is still the
+newest recorded. An API on the account tables before they hold that day
+shows no badges, and so does an API on the wallet tables once the next day
+is recorded. Roll the job and the API back together, never one alone. With
+only the job back, the new API finds no account on the old job's next day.
+With only the API back, the old API finds no wallet on the new job's next
+day. Either way there are no badges from that day until both match. Once
+the new job has recorded a day the wallet tables lack, a rollback of both
+shows no badges until the old job records the next roster day, after the
+next fix. The old job counts the days the new one recorded, and the old API
+finds no wallet on them. A rollback on the switch day itself, before the
+next fix, keeps the badges, as the wallet tables still hold that day. The
+old job's first day after a rollback keeps no late renewals, as the day
+before has no wallet rows, and identities that validate from their own
+account lose the badge. Going forward again works like the switch: the old
+job's days have no account rows, so the newest is recorded again, with
+renewals from `validator_wallet_days`, and the wallets the old job added
+are copied. The identity chain mirror must already run there
+(`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API finds no validating
+identity. Before deploying, a person checks in that
+environment's database that the mirror is current. Its
+`identity_chain_mirror_state` row `identity` has `bindings_next_height` set,
+close to the gateway's finalized height (`/v1/status`), and an `updated_at`
+(ms) from the last few minutes. `identity_chain_wallets` and
+`identity_chain_principals` have rows.

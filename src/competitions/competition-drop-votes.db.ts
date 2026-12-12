@@ -10,6 +10,7 @@ import {
 import { CompetitionEntry } from './competition.types';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
+import { chainEntryTotalsSql } from './competition-chain-entry-totals';
 
 export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
   private source(entry: CompetitionEntry) {
@@ -39,7 +40,8 @@ export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
       user_vote: number;
       snapshot_rows: number;
     }>(
-      `select coalesce(sum(value),0) as total, count(nullif(value,0)) as count, count(*) as snapshot_rows,
+      `with chain_totals as (${chainEntryTotalsSql('e.competition_id=:competitionId and e.id=:entryId')})
+       select coalesce((select total from chain_totals),sum(value),0) as total, count(nullif(value,0)) as count, count(*) as snapshot_rows,
        coalesce(max(case when voter_profile_id=:viewer then value end),0) as user_vote
        from ${table} where competition_id=:competitionId and entry_id=:entryId ${filter}`,
       { ...this.params(entry), viewer },

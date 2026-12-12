@@ -9,8 +9,11 @@ import {
   ChainFeedCursor,
   ChainFeedPage,
   ChainHandle,
+  ChainHandleClaim,
+  ChainHandleRules,
   ChainHead,
   ChainIdentity,
+  ChainIdentityControl,
   ChainImportedIdentity,
   ChainLevel,
   ChainLevelRanking,
@@ -19,6 +22,7 @@ import {
   ChainMembershipWallet,
   ChainPage,
   ChainPageOptions,
+  ChainPtdhGrant,
   ChainRating,
   ChainRatingMatter,
   ChainRatingTotal,
@@ -30,7 +34,8 @@ import {
   ChainTdhQuery,
   ChainTx,
   ChainWalletDelegations,
-  ChainWalletHistory
+  ChainWalletHistory,
+  ChainWalletRules
 } from './chain-gateway.types';
 
 /**
@@ -270,6 +275,8 @@ const DOC_CACHE_TOTAL_BYTES = 32 * 1024 * 1024;
  * limit): larger documents, such as profile site files, are not cached.
  */
 const DOC_CACHE_ENTRY_BYTES = 524_288;
+/** How long the handle rules (getHandleRules) are kept: a minute. */
+const HANDLE_RULES_TTL_MS = 60_000;
 /** CIDv1, codec raw (0x55), multihash sha2-256 (0x12) of 32 bytes. */
 const RAW_SHA256_CID_PREFIX = [0x01, 0x55, 0x12, 0x20];
 
@@ -707,6 +714,87 @@ function notHeld(
   return error;
 }
 
+const CONTROL_STANDINGS = ['senior', 'probation', 'junior'];
+
+const isCount = (value: unknown) =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** A pending or lapsed control change the relay can read. */
+function isControlChange(value: unknown): boolean {
+  const it = value as Partial<ChainIdentityControl['pending'][number]> | null;
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.changeId === 'string' &&
+    typeof it.kind === 'string' &&
+    typeof it.proposer === 'string' &&
+    // A change of no one wallet (a first policy) may carry none.
+    (it.wallet === undefined ||
+      it.wallet === null ||
+      typeof it.wallet === 'string') &&
+    isCount(it.dueMs)
+  );
+}
+
+/**
+ * Whether a control answer holds what its readers use: its flags, each
+ * wallet with a known standing, its counts, and its lists of changes.
+ */
+function isIdentityControl(value: ChainIdentityControl): boolean {
+  return (
+    typeof value.controlRule === 'boolean' &&
+    typeof value.decides === 'boolean' &&
+    Array.isArray(value.wallets) &&
+    value.wallets.every(
+      (it) =>
+        !!it &&
+        typeof it.wallet === 'string' &&
+        CONTROL_STANDINGS.indexOf(it.standing) >= 0
+    ) &&
+    isCount(value.seniors) &&
+    (value.atOnceSigners === null || isCount(value.atOnceSigners)) &&
+    isCount(value.memberChangeDelayMs) &&
+    Array.isArray(value.pending) &&
+    value.pending.every(isControlChange) &&
+    Array.isArray(value.lapsed)
+  );
+}
+
+/** Whether an answer is the handle rules as the node gives them. */
+function isHandleRules(value: unknown): value is ChainHandleRules {
+  const it = value as Partial<ChainHandleRules> | null;
+  const counts = [it?.seasonDays, it?.claimWaitDays, it?.minLength];
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.minTdh === 'string' &&
+    /^\d+$/.test(it.minTdh) &&
+    typeof it.shortNamesOpen === 'boolean' &&
+    counts.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
+  );
+}
+
+const digitsOrNull = (value: unknown) =>
+  value === null || (typeof value === 'string' && /^\d+$/.test(value));
+
+/**
+ * Whether a handle's `handleClaim` is one as the node gives it. Any
+ * reason string passes: a newer node's reason is the caller's to read.
+ */
+function isHandleClaim(value: unknown): value is ChainHandleClaim {
+  const it = value as Partial<ChainHandleClaim> | null;
+  return (
+    !!it &&
+    typeof it === 'object' &&
+    typeof it.eligible === 'boolean' &&
+    typeof it.shortNamesOpen === 'boolean' &&
+    digitsOrNull(it.seasonedTdh) &&
+    digitsOrNull(it.minTdh) &&
+    (it.nextClaimAt === null || Number.isSafeInteger(it.nextClaimAt)) &&
+    (it.reason === null || typeof it.reason === 'string')
+  );
+}
+
 /** Whether an identity holds a wallet (addresses compared in lower case). */
 function holdsWallet(identity: ChainIdentity, wallet: string): boolean {
   const asked = lower(wallet);
@@ -730,6 +818,32 @@ const ADDRESS_ARG = /^0x[0-9a-f]{40}$/i;
 const HEX_ARG = /^0x([0-9a-f]{2})+$/i;
 const UUID_ARG =
   /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+/**
+ * Whether a proxy TDH grant's grantor and grantee are as the node gives
+ * them: the grantor a principal id, the grantee an identity with its
+ * principal id or a wallet with its address, and the other field one or
+ * null. Any status passes.
+ */
+function isPtdhGrant(value: ChainPtdhGrant): boolean {
+  const grantee = value.grantee as Partial<ChainPtdhGrant['grantee']> | null;
+  const one = (it: unknown, valid: RegExp) =>
+    typeof it === 'string' && valid.test(it);
+  const oneOrNull = (it: unknown, valid: RegExp) =>
+    it === null || one(it, valid);
+  if (!grantee || typeof grantee !== 'object') return false;
+  const ownField =
+    grantee.kind === 'identity'
+      ? one(grantee.principalId, PRINCIPAL_ARG)
+      : grantee.kind === 'wallet' && one(grantee.wallet, ADDRESS_ARG);
+  return (
+    typeof value.grantor === 'string' &&
+    PRINCIPAL_ARG.test(value.grantor) &&
+    ownField &&
+    oneOrNull(grantee.principalId, PRINCIPAL_ARG) &&
+    oneOrNull(grantee.wallet, ADDRESS_ARG)
+  );
+}
 
 /**
  * A path argument checked before anything is sent: an empty or malformed
@@ -756,6 +870,8 @@ const principalArg = (it: string) =>
   lower(arg(it, 'a principal id', (v) => PRINCIPAL_ARG.test(v)));
 const walletArg = (it: string) =>
   lower(arg(it, 'an address', (v) => ADDRESS_ARG.test(v)));
+const grantArg = (it: string) =>
+  lower(arg(it, 'a grant id', (v) => PRINCIPAL_ARG.test(v)));
 const holderArg = (it: string) =>
   lower(
     arg(
@@ -1016,6 +1132,15 @@ function nodeLocal(path: string, data: unknown): boolean {
     return true;
   }
   if (path.startsWith('/v1/levels/') && data === null) return true;
+  // A handle claim whose TDH the node couldn't read (no lists of the
+  // read's TDH day): another node, or a later read, can say.
+  if (
+    path.startsWith('/v1/handles/') &&
+    (data as { handleClaim?: { reason?: unknown } } | null)?.handleClaim
+      ?.reason === 'tdh_unchecked'
+  ) {
+    return true;
+  }
   let rows: unknown[] = [data];
   if (Array.isArray(data)) {
     rows = data;
@@ -1051,6 +1176,11 @@ export class ChainGatewayClient {
     /** JSON text of answers (`null` for a 404), parsed afresh on each hit. */
     readonly answers: LruCache<string>;
     readonly docs: LruCache<Buffer>;
+  } | null = null;
+  /** The handle rules and when they were asked (HANDLE_RULES_TTL_MS). */
+  private handleRules: {
+    readonly at: number;
+    readonly value: Promise<ChainHandleRules | null>;
   } | null = null;
 
   constructor(
@@ -1107,6 +1237,7 @@ export class ChainGatewayClient {
     this.headFloors.clear();
     this.caches?.answers.clear();
     this.caches?.docs.clear();
+    this.handleRules = null;
   }
 
   // ---------------------------------------------------------------- transport
@@ -1853,9 +1984,20 @@ export class ChainGatewayClient {
   private async askedAnswer<T>(
     path: string,
     opts: ChainReadOptions | undefined,
-    isAsked: (data: T) => boolean
+    isAsked: (data: T) => boolean,
+    query: Query = {}
   ): Promise<T | null> {
-    return await this.data<T>(path, {}, opts, (answer) => {
+    return (await this.askedRead<T>(path, opts, isAsked, query))?.data ?? null;
+  }
+
+  /** askedAnswer's answer with its read stamp. */
+  private async askedRead<T>(
+    path: string,
+    opts: ChainReadOptions | undefined,
+    isAsked: (data: T) => boolean,
+    query: Query = {}
+  ): Promise<ChainAnswer<T> | null> {
+    return await this.read<T>(path, query, opts, (answer) => {
       // Only a 404 says "none": a 200 must carry what was asked.
       if (!answer) return;
       const data: unknown = answer.data;
@@ -1883,6 +2025,67 @@ export class ChainGatewayClient {
       opts,
       (it) => lower(it.principalId ?? '') === asked
     );
+  }
+
+  /**
+   * An identity's control under the identity control rule, read at the
+   * head (uncached): whether the rule decides for it, each wallet's
+   * standing, how many senior signatures apply a change at once, and its
+   * pending and lapsed changes. Null when no identity has that id. An
+   * answer whose lists or counts can't be read is bad_answer, as is one
+   * without its read stamp. `readHeight` is the height it was read at.
+   */
+  async getIdentityControl(
+    principalId: string
+  ): Promise<ChainIdentityControl | null> {
+    const asked = principalArg(principalId);
+    const path = `/v1/identities/${segment(asked)}/control`;
+    const answer = await this.askedRead<ChainIdentityControl>(
+      path,
+      { at: 'head' },
+      (it) => {
+        if (lower(it.principalId ?? '') !== asked) return false;
+        if (!isIdentityControl(it)) {
+          throw badAnswer(path, 'a control answer that cannot be read');
+        }
+        return true;
+      }
+    );
+    return answer ? { ...answer.data, readHeight: answer.read.height } : null;
+  }
+
+  /**
+   * A wallet's own signing rules (rule version 9), read at the head
+   * (uncached), or null when it has none: the node's 404 `no_rules`.
+   */
+  async getWalletRules(wallet: string): Promise<ChainWalletRules | null> {
+    const asked = walletArg(wallet);
+    const path = `/v1/wallets/${segment(asked)}`;
+    const { status, json } = await this.send('GET', path, { at: 'head' });
+    const error = json?.error;
+    const code = typeof error === 'string' ? error : error?.code;
+    if (status === 404 && code === 'no_rules') {
+      const stamp = json?.read;
+      if (!isReadStamp(stamp)) {
+        throw badAnswer(path, 'a 404 without its read stamp', status);
+      }
+      await this.checkNetwork(path, status, stamp);
+      return null;
+    }
+    const { answer } = await this.toAnswer<ChainWalletRules>(
+      path,
+      status,
+      json
+    );
+    const data: unknown = answer?.data;
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      lower(String((data as { wallet?: unknown }).wallet ?? '')) !== asked
+    ) {
+      throw badAnswer(path, 'an answer of something other than was asked');
+    }
+    return data as ChainWalletRules;
   }
 
   /** The identity a 6529.io profile id (UUID) was imported to. */
@@ -2049,12 +2252,17 @@ export class ChainGatewayClient {
 
   /**
    * Whether a handle can be taken. A free or invalid handle comes without
-   * a principal, `since` or a reservation: those read as null.
+   * a principal, `since` or a reservation: those read as null. With
+   * `opts.for` (a principal id) the node also says whether that identity
+   * may claim it now: `claimable` and `handleClaim`.
    */
   async getHandle(
     handle: string,
-    opts?: ChainReadOptions
+    opts?: ChainReadOptions & { readonly for?: string }
   ): Promise<ChainHandle | null> {
+    const { for: forPrincipal, ...readOpts } = opts ?? {};
+    const query: Query =
+      forPrincipal === undefined ? {} : { for: principalArg(forPrincipal) };
     const given = String(handle ?? '')
       .trim()
       .toLowerCase();
@@ -2078,8 +2286,13 @@ export class ChainGatewayClient {
     const asked = handleArg(handle);
     const answer = await this.askedAnswer<ChainHandle>(
       `/v1/handles/${segment(asked)}`,
-      opts,
-      (it) => (it.handle ?? '').toLowerCase() === asked
+      readOpts,
+      // An identity's claim, when there is one, must be readable too: its
+      // fields go into the words a person reads.
+      (it) =>
+        (it.handle ?? '').toLowerCase() === asked &&
+        (it.handleClaim === undefined || isHandleClaim(it.handleClaim)),
+      query
     );
     if (!answer) return null;
     return {
@@ -2088,6 +2301,35 @@ export class ChainGatewayClient {
       since: answer.since ?? null,
       reservedUntil: answer.reservedUntil ?? null
     };
+  }
+
+  /**
+   * Rule version 8's handle limits (`GET /v1/handle-rules`), read at the
+   * head and kept a minute (HANDLE_RULES_TTL_MS; a failed read isn't
+   * kept). Null before rule version 8, which limits nothing. A node older
+   * than the route throws `not_held` (its 404 "no such route").
+   */
+  async getHandleRules(): Promise<ChainHandleRules | null> {
+    const now = this.now();
+    if (!this.handleRules || now - this.handleRules.at >= HANDLE_RULES_TTL_MS) {
+      const path = '/v1/handle-rules';
+      const value = this.data<ChainHandleRules | null>(
+        path,
+        {},
+        { at: 'head' },
+        (answer) => {
+          if (answer && answer.data !== null && !isHandleRules(answer.data)) {
+            throw badAnswer(path, 'handle rules that cannot be read');
+          }
+        }
+      );
+      const kept = { at: now, value };
+      this.handleRules = kept;
+      value.catch(() => {
+        if (this.handleRules === kept) this.handleRules = null;
+      });
+    }
+    return await this.handleRules.value;
   }
 
   // Membership
@@ -2311,6 +2553,28 @@ export class ChainGatewayClient {
   async getRatingTotals(principalId: string, opts?: ChainReadOptions) {
     const path = `/v1/ratings/totals/${segment(principalArg(principalId))}`;
     return this.data<ChainRatingTotal[]>(path, {}, opts, listOnly(path));
+  }
+
+  // Proxy TDH
+
+  /**
+   * One proxy TDH grant; null when the node has none of that id (it never
+   * existed, or it was revoked or lapsed, or ended and settled). An answer
+   * whose grantor or grantee can't be read is bad_answer (isPtdhGrant).
+   */
+  async getPtdhGrant(grantId: string, opts?: ChainReadOptions) {
+    const asked = grantArg(grantId);
+    const path = `/v1/ptdh/grants/${segment(asked)}`;
+    return this.askedAnswer<ChainPtdhGrant>(path, opts, (it) => {
+      if (lower(it.grantId ?? '') !== asked) return false;
+      if (!isPtdhGrant(it)) {
+        throw badAnswer(
+          path,
+          'a grant whose grantor or grantee cannot be read'
+        );
+      }
+      return true;
+    });
   }
 
   // TDH (the TDH loop types the answers)

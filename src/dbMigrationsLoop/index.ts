@@ -11,6 +11,13 @@ import {
   VotingCreditReleaseEntity,
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
+import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
+  ValidatorRosterDayEntity,
+  ValidatorWalletDayEntity,
+  ValidatorWalletEntity
+} from '@/entities/IValidatorWallet';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import * as sentryContext from '../sentry.context';
 import { Logger } from '../logging';
@@ -44,6 +51,18 @@ import {
   applyMarketDepthWalletActivityIndexes,
   MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE
 } from './market-depth-wallet-activity-indexes';
+import {
+  applyMarketDepthCollectionActivityIndex,
+  MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE
+} from './market-depth-collection-activity-index';
+import {
+  applyMarketDepthTokenKindActivityIndex,
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE
+} from './market-depth-token-kind-activity-index';
+import {
+  applyMarketDepthKindFirstActivityIndex,
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
+} from './market-depth-kind-first-activity-index';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -61,6 +80,15 @@ import {
   PINNED_WAVE_ORDER_BACKFILL_SCOPE,
   PINNED_WAVE_ORDER_SCHEMA_SCOPE
 } from './pinned-wave-order-backfill';
+import {
+  backfillDeadlineMs,
+  backfillGroupChainLegacyUuids,
+  DEPLOY_BACKFILL_DEADLINE_MS,
+  DEPLOY_BACKFILL_RESERVE_MS,
+  GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE,
+  SCOPE_BACKFILL_DEADLINE_MS,
+  SCOPE_BACKFILL_RESERVE_MS
+} from './group-chain-legacy-uuid-backfill';
 const DBMigrate = require('db-migrate');
 
 const logger = Logger.get('DB_MIGRATIONS_LOOP');
@@ -126,13 +154,19 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'nft-link-page-retry' &&
       scope !== 'market-depth-publication-lock' &&
       scope !== MARKET_DEPTH_WALLET_ACTIVITY_INDEXES_SCOPE &&
+      scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
+      scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
+      scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
+      scope !== 'validator-wallets' &&
+      scope !== 'validator-accounts' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
       scope !== 'wave-score-input-index' &&
       scope !== E2EE_BLOB_MIGRATION_SCOPE &&
       scope !== PINNED_WAVE_ORDER_SCHEMA_SCOPE &&
-      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE)
+      scope !== PINNED_WAVE_ORDER_BACKFILL_SCOPE &&
+      scope !== GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE)
   ) {
     throw new Error('Unsupported database schema scope for this invocation');
   }
@@ -172,7 +206,8 @@ export function destructivePlanAcknowledgement(
   return value as string;
 }
 
-export const handler = sentryContext.wrapLambdaHandler(async (event) => {
+export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
+  const remainingMs = () => aws?.getRemainingTimeInMillis?.();
   const scheduledInvocation = isScheduledInvocation(event);
   const scope = schemaScope(event, scheduledInvocation);
   const acknowledgedDestructivePlanSha256 = destructivePlanAcknowledgement(
@@ -216,6 +251,20 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
       logger,
       syncEntities: false
     });
+    return { schema_scope: scope, ...report };
+  }
+  if (scope === GROUP_CHAIN_LEGACY_UUID_BACKFILL_SCOPE) {
+    const report = await doInDbContext(
+      () =>
+        backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            SCOPE_BACKFILL_DEADLINE_MS,
+            SCOPE_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        ),
+      { logger, syncEntities: false, skipRedis: true }
+    );
     return { schema_scope: scope, ...report };
   }
   if (scope === 'competition-lifecycle-events') {
@@ -288,6 +337,36 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     return { schema_scope: scope };
   }
 
+  if (scope === 'validator-wallets') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorWalletDayEntity,
+        ValidatorWalletEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
+  if (scope === 'validator-accounts') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
   if (scope === 'market-depth-publication-lock') {
     await doInDbContext(() => Promise.resolve(undefined), {
       logger,
@@ -311,6 +390,51 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     );
     logger.info(
       `[FINISHED MARKET DEPTH WALLET ACTIVITY INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyMarketDepthCollectionActivityIndex,
+      {
+        logger,
+        entities: [MarketDepthEventEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED MARKET DEPTH COLLECTION ACTIVITY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyMarketDepthTokenKindActivityIndex,
+      {
+        logger,
+        entities: [MarketDepthEventEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED MARKET DEPTH TOKEN KIND ACTIVITY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyMarketDepthKindFirstActivityIndex,
+      {
+        logger,
+        entities: [MarketDepthEventEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED MARKET DEPTH KIND-FIRST ACTIVITY INDEX] changed_indexes=${changedIndexes}`
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
@@ -371,6 +495,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
         });
         await applyWaveScoreInputIndexSchema();
         await applyMarketDepthWalletActivityIndexes();
+        await applyMarketDepthCollectionActivityIndex();
+        await applyMarketDepthTokenKindActivityIndex();
+        await applyMarketDepthKindFirstActivityIndex();
+      }
+      if (scope === 'full') {
+        // After the schema sync adds the column. Scheduled runs pick up
+        // groups an older API inserted without it. Leaves the later steps
+        // their time; whatever it doesn't reach, the scope run fills.
+        await backfillGroupChainLegacyUuids(
+          backfillDeadlineMs(
+            DEPLOY_BACKFILL_DEADLINE_MS,
+            DEPLOY_BACKFILL_RESERVE_MS,
+            remainingMs()
+          )
+        );
       }
       if (
         !scheduledInvocation &&

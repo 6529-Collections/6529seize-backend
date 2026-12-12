@@ -10,7 +10,11 @@ import {
   LaunchAction,
   clearAirdropCap
 } from '@/drop-forge/drop-forge.types';
-import { reportActionSkip } from '@/drop-forge/drop-forge.groups';
+import {
+  isPhaseAction,
+  reportActionSkip,
+  reportPhaseCompletion
+} from '@/drop-forge/drop-forge.groups';
 import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import {
@@ -18,7 +22,7 @@ import {
   isResearchAirdrop
 } from '@/drop-forge/drop-forge.research';
 
-function matchesManualAction(
+export function matchesManualAction(
   label: string | undefined,
   phase: number,
   hint: string | undefined,
@@ -60,9 +64,8 @@ async function assertRecoveryCanonical(
     if (!action.recovery?.outcome) continue;
     const winner = await chain.receipt(action.recovery.winner_hash!);
     if (
-      !winner ||
-      winner.blockHash !== action.recovery.block_hash ||
-      winner.confirmations < config.confirmations
+      (winner?.confirmations ?? 0) < config.confirmations ||
+      winner?.blockHash !== action.recovery.block_hash
     )
       throw new LaunchSafetyError(
         'Recovery nonce settlement is no longer canonical; manual credits are prohibited'
@@ -80,14 +83,24 @@ async function assertLatestManualCanonical(
     .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
   if (!latest) return;
   const receipt = await chain.receipt(latest.hash);
+  const expectedStatus = latest.state === 'FAILED' ? 0 : 1;
   if (
-    receipt?.status !== (latest.state === 'FAILED' ? 0 : 1) ||
+    receipt?.status !== expectedStatus ||
     receipt.blockHash !== latest.block_hash ||
     receipt.confirmations < config.confirmations
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
     );
+}
+
+export async function assertCanonicalManualHistory(
+  record: LaunchRecord,
+  chain: LaunchChain,
+  config: DropForgeConfig
+): Promise<void> {
+  await assertRecoveryCanonical(record, chain, config);
+  await assertLatestManualCanonical(record, chain, config);
 }
 
 function manualAllocations(
@@ -161,7 +174,7 @@ function creditAction(
   allocations: Map<string, number>,
   proof: ManualProof,
   receipt: ChainReceipt
-): void {
+): boolean {
   const creditedBefore = action.credited_tokens ?? 0;
   const remaining = (action.remaining_recipients ?? action.recipients)
     .map((row) => {
@@ -174,8 +187,9 @@ function creditAction(
     })
     .filter((row) => row.amount > 0);
   action.remaining_recipients = remaining;
-  if (remaining.length || (action.credited_tokens ?? 0) <= creditedBefore)
-    return;
+  if ((action.credited_tokens ?? 0) <= creditedBefore) return false;
+  action.manual_hashes = [...(action.manual_hashes ?? []), proof.hash];
+  if (remaining.length) return true;
   if (action.recovery?.outcome) {
     action.recovery_history = [
       ...(action.recovery_history ?? []),
@@ -191,6 +205,7 @@ function creditAction(
   action.block_hash = receipt.blockHash;
   action.observed = true;
   reportActionSkip(record, action);
+  return true;
 }
 
 function creditPlannedAirdrops(
@@ -214,12 +229,19 @@ function creditPlannedAirdrops(
     )
   );
   assertAvailableAllocations(selected, allocations);
-  for (const action of selected)
-    creditAction(record, action, allocations, proof, receipt);
+  const creditedPhases = new Map<number, LaunchAction>();
+  for (const action of selected) {
+    if (
+      creditAction(record, action, allocations, proof, receipt) &&
+      isPhaseAction(action)
+    )
+      creditedPhases.set(action.phase, action);
+  }
   if (Array.from(allocations.values()).some((it) => it !== 0))
     throw new LaunchSafetyError(
       'Manual airdrop exceeds remaining planned allocations; review before resuming'
     );
+  creditedPhases.forEach((action) => reportPhaseCompletion(record, action));
 }
 
 function applyManualTransaction(
@@ -264,18 +286,9 @@ function recordManualProof(
 ): void {
   // Initialize/update are observed from current chain configuration before the
   // next intent; receipts alone cannot adopt a different phase or metadata.
-  proof.method = decoded.name;
-  if (decoded.name !== 'airdrop') {
-    const params = decoded.args[2];
-    proof.metadata = String(params.location);
-    const phase = record.data.phases.findIndex(
-      (it) =>
-        it.start === Number(params.startDate) &&
-        it.end === Number(params.endDate) &&
-        it.root === params.merkleRoot
-    );
-    if (phase >= 0) proof.phase = phase;
-  }
+  tagManualConfiguration(record, proof, decoded);
+  if (decoded.name !== 'airdrop')
+    proof.metadata = String(decoded.args[2].location);
   proof.state = 'CONFIRMED';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
@@ -284,6 +297,10 @@ function recordManualProof(
     `Claim #${record.data.claim_id}: Manual ${decoded.name} confirmed: ${proof.hash}`,
     false,
     {
+      audit_only:
+        decoded.name === 'initializeClaim' ||
+        (decoded.name === 'updateClaim' && proof.phase !== undefined) ||
+        (decoded.name === 'airdrop' && proof.action !== 'RESEARCH_AIRDROP'),
       fee_wei: receipt.fee_wei,
       airdrop_counts:
         decoded.name === 'airdrop'
@@ -299,6 +316,30 @@ function recordManualProof(
   );
 }
 
+export function tagManualConfiguration(
+  record: LaunchRecord,
+  proof: ManualProof,
+  decoded: TransactionDescription
+): void {
+  proof.method = decoded.name;
+  if (decoded.name === 'airdrop') return;
+  const params = decoded.args[2];
+  const root = String(params.merkleRoot).toLowerCase();
+  const phase = record.data.phases.findIndex(
+    (it) =>
+      it.start === Number(params.startDate) &&
+      it.end === Number(params.endDate) &&
+      it.root.toLowerCase() === root
+  );
+  if (phase >= 0) proof.phase = phase;
+  else {
+    const candidates = record.data.phases
+      .map((it, index) => ({ it, index }))
+      .filter(({ it }) => it.root.toLowerCase() === root);
+    if (candidates.length === 1) proof.display_phase = candidates[0].index;
+  }
+}
+
 function recordManualRevert(
   record: LaunchRecord,
   proof: ManualProof,
@@ -307,10 +348,14 @@ function recordManualRevert(
   actionId?: string
 ): never {
   proof.state = 'FAILED';
+  proof.reverted = true;
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
   const action = actionId ? ` (${actionId})` : '';
-  const message = `Manual ${operation} reverted${action}: ${proof.hash}`;
+  const label =
+    proof.action === 'PAY_ARTIST' ? operation : (proof.action ?? operation);
+  const message = `Manual ${label} reverted${action}: ${proof.hash}`;
+  proof.verification_error = message;
   addLaunchEvent(record, message, true, { fee_wei: receipt.fee_wei });
   throw new LaunchSafetyError(message);
 }
@@ -327,6 +372,8 @@ async function reconcileArtistPayment(
       'Artist payment cannot be credited while its signed intent is unresolved'
     );
   const receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
   if (receipt.status !== 1)
     recordManualRevert(record, proof, receipt, 'artist payment', action.id);
@@ -348,6 +395,64 @@ async function reconcileArtistPayment(
   return true;
 }
 
+async function reconcileContractProof(
+  record: LaunchRecord,
+  proof: ManualProof,
+  chain: LaunchChain,
+  config: DropForgeConfig,
+  publishedMetadata: string,
+  waiting: Set<string>
+): Promise<void> {
+  if (!chain.inspectTransaction)
+    throw new LaunchSafetyError(
+      'Manual transaction verification is unavailable'
+    );
+  const { calldata, receipt } = await chain.inspectTransaction(
+    record.data.contract,
+    record.data.claim_id,
+    proof.hash
+  );
+  proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
+  const decoded = claimAbi.parseTransaction({ data: calldata })!;
+  tagManualConfiguration(record, proof, decoded);
+  const scope =
+    decoded.name === 'airdrop'
+      ? (proof.action ?? 'unclassified-airdrop')
+      : 'configuration';
+  if (
+    !receipt ||
+    receipt.confirmations < config.confirmations ||
+    waitsForEarlierProof(decoded.name, scope, waiting)
+  ) {
+    waiting.add(scope);
+    return;
+  }
+  if (receipt.status !== 1)
+    recordManualRevert(record, proof, receipt, decoded.name);
+  try {
+    applyManualTransaction(record, decoded, proof, receipt, publishedMetadata);
+  } catch (error) {
+    if (!(error instanceof LaunchSafetyError)) throw error;
+    const operation = proof.action ?? decoded.name;
+    proof.verification_error = `Manual ${operation} needs review: ${proof.hash}. ${error.message}`;
+    throw new LaunchSafetyError(proof.verification_error);
+  }
+}
+
+function waitsForEarlierProof(
+  method: string,
+  scope: string,
+  waiting: Set<string>
+): boolean {
+  // Unclassified airdrops can overlap any declared airdrop allocation.
+  return (
+    waiting.has(scope) ||
+    (method === 'airdrop' && waiting.has('unclassified-airdrop')) ||
+    (scope === 'unclassified-airdrop' && waiting.size > 0)
+  );
+}
+
 export async function reconcileManual(
   record: LaunchRecord,
   chain: LaunchChain,
@@ -355,30 +460,32 @@ export async function reconcileManual(
   publishedMetadata: string = record.data.metadata
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
-  for (const proof of record.data.manual_transactions ?? []) {
-    if (proof.state !== 'PENDING') continue;
+  await assertCanonicalManualHistory(record, chain, config);
+  const pending = (record.data.manual_transactions ?? []).filter(
+    (proof) => proof.state === 'PENDING'
+  );
+  if (pending.some((proof) => proof.verification_error)) return false;
+  const waiting = new Set<string>();
+  // Credit proofs in order so a second receipt sees the remaining allocations.
+  for (const proof of pending) {
+    proof.submitted_at ??= Math.floor(Date.now() / 1000);
     if (proof.action === 'PAY_ARTIST') {
-      if (!(await reconcileArtistPayment(record, proof, chain, config)))
-        return false;
-      continue;
-    }
-    if (!chain.inspectTransaction)
-      throw new LaunchSafetyError(
-        'Manual transaction verification is unavailable'
+      if (
+        !waiting.has(proof.action) &&
+        (await reconcileArtistPayment(record, proof, chain, config))
+      )
+        continue;
+      waiting.add(proof.action);
+    } else {
+      await reconcileContractProof(
+        record,
+        proof,
+        chain,
+        config,
+        publishedMetadata,
+        waiting
       );
-    const evidence = await chain.inspectTransaction(
-      record.data.contract,
-      record.data.claim_id,
-      proof.hash
-    );
-    const receipt = evidence.receipt;
-    if (!receipt || receipt.confirmations < config.confirmations) return false;
-    if (receipt.status !== 1)
-      recordManualRevert(record, proof, receipt, 'transaction');
-    const decoded = claimAbi.parseTransaction({ data: evidence.calldata })!;
-    applyManualTransaction(record, decoded, proof, receipt, publishedMetadata);
+    }
   }
-  return true;
+  return waiting.size === 0;
 }

@@ -1,4 +1,5 @@
 import { readCompetitionEntryContexts } from './competition-entry-context.reader';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import {
   handleGetWaveCompetitionV3,
   handleGetDefaultWaveCompetitionV3,
@@ -130,6 +131,13 @@ const publicCompetition: PublicCompetition = {
 // Waves scope lookups read the database; here every wave moves.
 beforeEach(() => {
   stubWavesScope();
+  // No entry here is on the chain.
+  jest.spyOn(chainIdResolver, 'toChainIds').mockResolvedValue(new Map());
+  jest.mocked(competitionService.listLeaderboard).mockResolvedValue({
+    data: [],
+    next_cursor: null,
+    has_more: false
+  });
 });
 
 describe('competition v3 handlers', () => {
@@ -421,7 +429,11 @@ it('embeds authorized cards with the leaderboard page when requested', async () 
     params: { wave_id: 'wave-a', competition_id: competitionId },
     query: { include: 'cards' }
   } as never);
-  expect(result).toEqual({ ...page, cards });
+  expect(result).toEqual({
+    ...page,
+    data: page.data.map((entry) => ({ ...entry, chain_id: null })),
+    cards
+  });
   expect(readCompetitionEntryContexts).toHaveBeenCalledWith(
     'wave-a',
     competitionId,

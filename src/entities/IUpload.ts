@@ -2,8 +2,9 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { CONSOLIDATED_UPLOADS_TABLE, UPLOADS_TABLE } from '@/constants';
 
 export class Upload {
+  // YYYYMMDD text, as the TDH loop writes it.
   @PrimaryColumn({ type: 'varchar', length: 8 })
-  date!: Date;
+  date!: string;
 
   @Column({ type: 'int' })
   block!: number;

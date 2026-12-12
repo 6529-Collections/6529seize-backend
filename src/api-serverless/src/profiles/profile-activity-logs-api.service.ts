@@ -4,6 +4,7 @@ import {
   encodeNicActivityCursor
 } from './profile-nic-activity.cursor';
 import {
+  PROFILE_LOGS_MAX_PAGE_SIZE,
   profileActivityLogsDb,
   ProfileActivityLogsDb,
   ProfileLogSearchParams
@@ -90,9 +91,21 @@ export class ProfileActivityLogsApiService {
   }
 
   async getProfileActivityLogsFiltered(
-    request: ProfileActivityLogsSearchRequest,
+    unboundedRequest: ProfileActivityLogsSearchRequest,
     ctx: RequestContext
   ): Promise<ApiProfileActivityLogPage> {
+    // The search returns at most PROFILE_LOGS_MAX_PAGE_SIZE entries, so a
+    // larger page size would hide the next page.
+    const request: ProfileActivityLogsSearchRequest = {
+      ...unboundedRequest,
+      pageRequest: {
+        ...unboundedRequest.pageRequest,
+        page_size: Math.min(
+          unboundedRequest.pageRequest.page_size,
+          PROFILE_LOGS_MAX_PAGE_SIZE
+        )
+      }
+    };
     const {
       profileId,
       order,

@@ -11,7 +11,7 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 
 1. Update `src/api-serverless/openapi.yaml` first for every public request or response shape change.
 2. Name new API schemas with an `Api` prefix and use generated models from `@/api/generated/models/...`.
-3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation unless the generator cannot support the route shape or the user explicitly asks for manual routing:
+3. Prefer generated route wiring for new endpoints. Add `x-6529-router` to the OpenAPI operation. If the generator cannot support the route shape, extend the generator or stop and ask: the route coverage test fails on any new hand-wired `/api` route:
    ```yaml
    x-6529-router:
      enabled: true
@@ -28,8 +28,31 @@ Use this workflow for API contract, route, handler, and generated-model changes.
    `6529 run generate:openapi` runs `restructure-openapi` and then `generate`.
    The `generate` stage refreshes models plus generated routes and operation
    types under `src/api-serverless/src/generated`.
-5. Treat `src/api-serverless/src/generated` as generated-only; never edit it manually.
-6. Implement handler/service logic after generated types exist, then verify the contract matches OpenAPI.
+5. Propagate every `src/api-serverless/openapi.yaml` change to
+   `6529seize-frontend` in the same task, even when no frontend call site
+   changes. Direct copy is valid only from the task's backend worktree on the
+   backend feature branch containing the final spec:
+   ```bash
+   cp <backend_worktree>/src/api-serverless/openapi.yaml openapi.yaml
+   6529 run generate
+   6529 run api-docs:check
+   ```
+   If that backend worktree is unavailable, commit and push the final spec, then
+   run `bash scripts/refresh-api.sh <backend_feature_branch>` from the frontend
+   worktree before `6529 run generate`. Pass the exact backend feature branch
+   containing the OpenAPI change, never the frontend branch. Never omit the
+   argument for unmerged feature work: omission defaults to backend `main`.
+   Commit frontend `openapi.yaml` and `generated/` changes.
+   `6529 run api-docs:check` checks the frontend's API docs site
+   (`standalone/api-docs/`), which is built from that copy of the contract.
+   Fix every problem it prints and review each guide it lists, following the
+   frontend's `ops/skills/api-docs/SKILL.md`, and commit those docs changes
+   with the contract. Do not report the backend task complete while this sync
+   is missing; report inability to complete it as an explicit blocker.
+6. Treat `src/api-serverless/src/generated` as generated-only; never edit it
+   manually.
+7. Implement handler/service logic after generated types exist, then verify the
+   contract matches OpenAPI.
 
 ## Generated Routes
 
@@ -37,15 +60,19 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 2. It is OK if the handler file does not exist yet. `6529 run generate` writes the configured handler import/name into generated code; TypeScript fails until the handler is implemented.
 3. Implement the handler at the exact `x-6529-router.handler.import` path and export the exact configured `name`.
 4. Import generated operation request/query/path/body/response types from `@/api/generated/routes/operations` and generated models from `@/api/generated/models/...`.
-5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/app.ts`.
-6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise use a manual route and call out why.
+5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/api-routes.ts`.
+6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise stop and ask: the route coverage test (`src/api-serverless/src/api-routes.test.ts`) fails on any new hand-wired route.
 
 `src/api-serverless/generate-openapi-routes.ts` is the source of truth for generated-route constraints. Before relying on a detailed constraint below, verify it against that generator if the route shape or middleware behavior is unusual. Generated routes currently support:
 
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only: `application/json` with a direct schema `$ref`, `application/json` with an array whose `items` are a `$ref`, or `text/csv` with schema `type: string`
+- responses from the `200` response only. A plain primitive below is `string`, `boolean`, `number` or `integer`, with no `enum`, `const` or `allOf`/`anyOf`/`oneOf`; it is typed as itself (`boolean`, `string[]`), with `| null` where `nullable`.
+  - `application/json` with a `$ref` to a model, or an array whose `items` are a `$ref` (the model is imported).
+  - `application/json` with an inline plain primitive or an inline array of them. Keep these inline: don't name a schema only for the generator. An inline `enum`, object or composed schema needs a named model.
+  - `application/json` with a `$ref` to a named plain primitive, or a named array of them: typed the same way, since it has no generated model. A `$ref` inside an array's `items` still imports its model.
+  - `text/csv` with schema `type: string`, sent raw. It wins over an inline JSON primitive documented next to it.
 
 ## Middleware Options
 
@@ -63,10 +90,19 @@ x-6529-router:
     name: handleGetSomething
 ```
 
-- `cache: true` emits request caching.
-- `cache.ttlSeconds` configures the cache TTL.
-- `cache.authDependent: true` configures auth-aware cache behavior.
+- `cache: true` emits `cacheRequest()`.
+- `cache.ttlSeconds` emits `cacheRequest({ ttl: Time.seconds(value) })`.
+- `cache.authDependent: true` includes the authenticated/anonymous identity in the cache key.
+- Auth-dependent keys use the verified `req.user` wallet and proxy role, not
+  the Authorization header. Run authentication before caching so rejected or
+  expired credentials use the anonymous entry; token refreshes for the same
+  wallet and role share an entry.
 - Use `cache.methods` when a generated route should cache non-GET methods.
+- `cacheRequest()` answers from Redis before the handler runs. Never leave an
+  authorization check (admin, ownership, proxy) inside a cached handler: run it
+  as middleware before `cacheRequest()` (for example
+  `requireSubscriptionsAdmin()` after `needsAuthenticatedUser()`), and set
+  `authDependent: true` whenever the response varies by viewer.
 
 ## Handler Rules
 
@@ -85,7 +121,7 @@ x-6529-router:
 3. Validate route input with Joi using `getValidatedByJoiOrThrow` or `getValidatedByJoi`.
 4. Keep handlers thin: validate input, prepare request context, call services, and return generated response shapes.
 5. Never mark routes as cached unless explicitly instructed or an existing equivalent route is already cached for the same semantics.
-6. Manual `.routes.ts` files are legacy/escape-hatch only.
+6. Manual `.routes.ts` files are legacy only; do not add routes to them.
 
 ## Auth And Context
 
@@ -104,6 +140,12 @@ x-6529-router:
 - [ ] Declared the final handler import/name in `x-6529-router.handler`.
 - [ ] Ran `cd src/api-serverless && 6529 run generate:openapi`.
 - [ ] Did not manually edit `src/api-serverless/src/generated/*`.
+- [ ] Copied the final backend OpenAPI contract to frontend `openapi.yaml`.
+- [ ] Ran frontend `6529 run generate` and committed frontend `generated/`
+      changes.
+- [ ] Ran frontend `6529 run api-docs:check`, fixed every problem it printed,
+      reviewed each guide it listed (frontend `ops/skills/api-docs/SKILL.md`)
+      and committed the docs changes with the contract.
 - [ ] Used generated operation types and generated models.
 - [ ] Added Joi validation.
 - [ ] Set auth correctly.

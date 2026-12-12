@@ -4,7 +4,12 @@ import {
   identityReadsGatewayClient
 } from '@/chain-gateway/chain-gateway.client';
 import { DbPoolName } from '@/db-query.options';
-import { ChainIdentity } from '@/chain-gateway/chain-gateway.types';
+import {
+  ChainHandle,
+  ChainHandleClaim,
+  ChainHandleRules,
+  ChainIdentity
+} from '@/chain-gateway/chain-gateway.types';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
 import { CustomApiCompliantException } from '@/exceptions';
@@ -226,15 +231,19 @@ function setup({
         ? { legacyId: choice.imported.get(p) }
         : null;
     }),
-    getHandle: jest.fn(async (h: string) => ({
-      handle: h,
-      valid: h !== 'x',
-      available: h === 'free',
-      status: 'free',
-      principalId: null,
-      since: null,
-      reservedUntil: null
-    })),
+    getHandle: jest.fn(
+      async (h: string, _opts?: { for?: string }): Promise<ChainHandle> => ({
+        handle: h,
+        valid: h !== 'x',
+        available: h === 'free',
+        status: 'free',
+        principalId: null,
+        since: null,
+        reservedUntil: null
+      })
+    ),
+    // No handle limits (before rule version 8) unless a test sets them.
+    getHandleRules: jest.fn(async (): Promise<ChainHandleRules | null> => null),
     lastSeenNetwork: jest.fn(() => choice.lastSeen ?? null)
   };
   const clock = { now: 1_000_000 };
@@ -1578,6 +1587,352 @@ describe("ChainIdentityReads: an identity's profile document", () => {
       expect(statementChecks).not.toHaveBeenCalled();
     } finally {
       statementChecks.mockRestore();
+    }
+  });
+});
+
+describe("ChainIdentityReads: handle availability under the chain's claim limits", () => {
+  /** Rule version 8's limits as the 6529 Network has them now. */
+  const RULES: ChainHandleRules = {
+    minTdh: '1000',
+    seasonDays: 30,
+    claimWaitDays: 30,
+    shortNamesOpen: false,
+    minLength: 5
+  };
+  const ELIGIBLE: ChainHandleClaim = {
+    eligible: true,
+    seasonedTdh: '1500',
+    minTdh: '1000',
+    nextClaimAt: null,
+    shortNamesOpen: false,
+    reason: null
+  };
+  const SHORT =
+    "Usernames of 3 or 4 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 5 to 15 characters.";
+  const ANYONE =
+    'Username is available. An identity can claim one username per 30 days, and needs 1,000 TDH from wallets that have been in it for 30 days or were imported with it.';
+
+  /**
+   * The gateway with `rules`; every handle but `taken` is free, and read
+   * `for` an identity the node answers `claim`.
+   */
+  function limited(
+    rules: ChainHandleRules | null = RULES,
+    claim: ChainHandleClaim = ELIGIBLE,
+    identities?: Map<string, ChainIdentity>
+  ) {
+    const ctx = setup(identities ? { identities } : {});
+    ctx.gateway.getHandleRules.mockResolvedValue(rules);
+    ctx.gateway.getHandle.mockImplementation(async (h, opts) => ({
+      handle: h,
+      valid: true,
+      available: h !== 'taken',
+      status: h === 'taken' ? 'claimed' : 'free',
+      principalId: null,
+      since: null,
+      reservedUntil: null,
+      ...(opts?.for
+        ? { claimable: h !== 'taken' && claim.eligible, handleClaim: claim }
+        : {})
+    }));
+    return ctx;
+  }
+
+  it('refuses a free 3 or 4 character handle while short names are closed, for anyone', async () => {
+    const { reads, gateway } = limited();
+    for (const handle of ['abc', 'abcd']) {
+      expect(await reads.handleAvailability(handle)).toEqual({
+        available: false,
+        message: SHORT
+      });
+      // Signed in: the same, without reading the identity.
+      expect(await reads.handleAvailability(handle, W(2))).toEqual({
+        available: false,
+        message: SHORT
+      });
+    }
+    expect(gateway.getIdentityByWallet).not.toHaveBeenCalled();
+    expect(gateway.getHandle.mock.calls).toEqual([
+      ['abc', undefined],
+      ['abc', undefined],
+      ['abcd', undefined],
+      ['abcd', undefined]
+    ]);
+  });
+
+  it('takes the short lengths from the rules', async () => {
+    const four = limited({ ...RULES, minLength: 4 });
+    expect((await four.reads.handleAvailability('abc')).message).toBe(
+      "Usernames of 3 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 4 to 15 characters."
+    );
+    expect((await four.reads.handleAvailability('abcd')).available).toBe(true);
+    const six = limited({ ...RULES, minLength: 6 });
+    expect((await six.reads.handleAvailability('abcde')).message).toBe(
+      "Usernames of 3 to 5 characters can't be claimed while $fake6529 is the 6529 Network's currency. Use 6 to 15 characters."
+    );
+    // Short names open: a 3 character handle is free like any other.
+    const open = limited({ ...RULES, shortNamesOpen: true, minLength: 3 });
+    expect(await open.reads.handleAvailability('abc')).toEqual({
+      available: true,
+      message: ANYONE
+    });
+  });
+
+  it('answers a taken or invalid handle as before', async () => {
+    const { reads } = limited();
+    expect(await reads.handleAvailability('taken', W(2))).toEqual({
+      available: false,
+      message: 'This username is not available. Please choose a different one.'
+    });
+    const invalid = limited();
+    invalid.gateway.getHandle.mockResolvedValue({
+      handle: 'x',
+      valid: false,
+      available: false,
+      status: 'invalid',
+      principalId: null,
+      since: null,
+      reservedUntil: null
+    });
+    expect(await invalid.reads.handleAvailability('x')).toEqual({
+      available: false,
+      message: 'Invalid username. Use 3-15 letters, numbers, or underscores.'
+    });
+  });
+
+  it('tells anyone not signed in the TDH bar and the wait', async () => {
+    const { reads, gateway } = limited();
+    expect(await reads.handleAvailability('newname')).toEqual({
+      available: true,
+      message: ANYONE
+    });
+    expect(gateway.getHandle).toHaveBeenCalledWith('newname', undefined);
+    expect(gateway.getIdentityByWallet).not.toHaveBeenCalled();
+  });
+
+  it('tells a wallet in no identity, or in a merged one, the same', async () => {
+    const none = limited();
+    expect(await none.reads.handleAvailability('newname', W(9))).toEqual({
+      available: true,
+      message: ANYONE
+    });
+    expect(none.gateway.getIdentityByWallet).toHaveBeenCalledWith(W(9));
+    expect(none.gateway.getHandle).toHaveBeenCalledWith('newname', undefined);
+    const merged = limited(
+      RULES,
+      ELIGIBLE,
+      new Map([[P, chainIdentity({ mergedInto: Q })]])
+    );
+    expect(await merged.reads.handleAvailability('newname', W(2))).toEqual({
+      available: true,
+      message: ANYONE
+    });
+    expect(merged.gateway.getHandle).toHaveBeenCalledWith('newname', undefined);
+  });
+
+  it('says a free 5 character handle is available to an identity that may claim', async () => {
+    const { reads, gateway } = limited();
+    expect(await reads.handleAvailability('abcde', W(2))).toEqual({
+      available: true,
+      message: 'Username is available.'
+    });
+    expect(gateway.getIdentityByWallet).toHaveBeenCalledWith(W(2));
+    expect(gateway.getHandle).toHaveBeenCalledWith('abcde', { for: P });
+  });
+
+  it('says when an identity within its wait can claim again', async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      nextClaimAt: Date.UTC(2027, 0, 8, 14, 5, 30),
+      reason: 'wait'
+    });
+    expect(await reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message:
+        "Your identity can't claim a new username before 8 January 2027, 14:05 UTC. One claim per 30 days."
+    });
+    const undated = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'wait'
+    });
+    expect(await undated.reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message:
+        "Your identity can't claim a new username yet. One claim per 30 days."
+    });
+  });
+
+  it("gives the TDH an identity's seasoned wallets have against the bar", async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      seasonedTdh: '250',
+      reason: 'tdh'
+    });
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: false,
+      message:
+        'Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it. Your identity has 250 TDH from those wallets.'
+    });
+    const big = limited(
+      { ...RULES, minTdh: '25000000', seasonDays: 45 },
+      {
+        ...ELIGIBLE,
+        eligible: false,
+        seasonedTdh: '1234567',
+        minTdh: '25000000',
+        reason: 'tdh'
+      }
+    );
+    expect((await big.reads.handleAvailability('newname', W(2))).message).toBe(
+      'Claiming a new username needs 25,000,000 TDH from wallets that have been in your identity for 45 days or were imported with it. Your identity has 1,234,567 TDH from those wallets.'
+    );
+    // Without the TDH the node read: the bar alone.
+    const unread = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      seasonedTdh: null,
+      reason: 'tdh'
+    });
+    expect(await unread.reads.handleAvailability('newname', W(2))).toEqual({
+      available: false,
+      message:
+        'Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it.'
+    });
+  });
+
+  it('says the TDH is checked when the claim runs when the node could not read it', async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      seasonedTdh: null,
+      reason: 'tdh_unchecked'
+    });
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: true,
+      message:
+        "Username is available. Your identity's TDH can't be checked right now, so the 6529 Network checks it when the claim runs. Claiming a new username needs 1,000 TDH from wallets that have been in your identity for 30 days or were imported with it. With less, the claim fails."
+    });
+  });
+
+  it("gives the chain's 3 or 4 for the node's own short reason, whatever the head's rules say", async () => {
+    // The head already says short names are open (minLength 3), while the
+    // node, reading a finalized height, still holds a 4 character handle.
+    const { reads } = limited(
+      { ...RULES, shortNamesOpen: true, minLength: 3 },
+      { ...ELIGIBLE, eligible: false, shortNamesOpen: false, reason: 'short' }
+    );
+    expect(await reads.handleAvailability('abcd', W(2))).toEqual({
+      available: false,
+      message: SHORT
+    });
+    // With short names closed at the head too, the reads' own check says it.
+    const closed = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'short'
+    });
+    expect(await closed.reads.handleAvailability('abcd', W(2))).toEqual({
+      available: false,
+      message: SHORT
+    });
+  });
+
+  it("doesn't call a handle available on a reason it doesn't know", async () => {
+    const { reads } = limited(RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'later' as ChainHandleClaim['reason']
+    });
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: false,
+      message: "Your identity can't claim this username now."
+    });
+  });
+
+  it('tells a signed-in identity the bar and the wait when the node gives no claim', async () => {
+    const { reads, gateway } = limited();
+    // A node that ignores `for`: the handle alone.
+    gateway.getHandle.mockImplementation(async (h) => ({
+      handle: h,
+      valid: true,
+      available: true,
+      status: 'free',
+      principalId: null,
+      since: null,
+      reservedUntil: null
+    }));
+    expect(await reads.handleAvailability('newname', W(2))).toEqual({
+      available: true,
+      message: ANYONE
+    });
+    expect(gateway.getHandle).toHaveBeenCalledWith('newname', { for: P });
+  });
+
+  it.each([
+    [
+      'an older node',
+      new ChainGatewayError('no such route', 404, 'not_held', '/v1')
+    ],
+    [
+      'a 404 without the node',
+      new ChainGatewayError('a 404', 404, 'bad_answer', '/v1')
+    ]
+  ])('answers as before without handle rules from %s', async (_name, error) => {
+    const { reads, gateway } = limited();
+    gateway.getHandleRules.mockRejectedValue(error);
+    for (const wallet of [null, W(2)]) {
+      expect(await reads.handleAvailability('abc', wallet)).toEqual({
+        available: true,
+        message: 'Username is available.'
+      });
+    }
+    expect(gateway.getIdentityByWallet).not.toHaveBeenCalled();
+    expect(gateway.getHandle.mock.calls).toEqual([
+      ['abc', undefined],
+      ['abc', undefined]
+    ]);
+  });
+
+  it('answers as before with no handle limits (before rule version 8)', async () => {
+    const { reads, gateway } = limited(null);
+    expect(await reads.handleAvailability('abc', W(2))).toEqual({
+      available: true,
+      message: 'Username is available.'
+    });
+    expect(gateway.getIdentityByWallet).not.toHaveBeenCalled();
+  });
+
+  it("answers the same 503 when the gateway can't give the rules, the identity or the handle", async () => {
+    const timeout = new ChainGatewayError('slow', null, 'timeout', '/v1');
+    // Only a 404 of the rules keeps the answer from before them.
+    const unreadable = new ChainGatewayError('x', 200, 'bad_answer', '/v1');
+    const notHeld = new ChainGatewayError('x', 404, 'not_held', '/v1');
+    const failures: ((ctx: ReturnType<typeof limited>) => void)[] = [
+      (ctx) => ctx.gateway.getHandleRules.mockRejectedValue(timeout),
+      (ctx) => ctx.gateway.getHandleRules.mockRejectedValue(unreadable),
+      (ctx) => ctx.gateway.getIdentityByWallet.mockRejectedValue(timeout),
+      (ctx) => ctx.gateway.getIdentityByWallet.mockRejectedValue(notHeld),
+      (ctx) => ctx.gateway.getHandle.mockRejectedValue(timeout),
+      (ctx) => ctx.gateway.getHandle.mockRejectedValue(notHeld)
+    ];
+    for (const fail of failures) {
+      const ctx = limited();
+      fail(ctx);
+      const refused = await ctx.reads
+        .handleAvailability('newname', W(2))
+        .catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(CustomApiCompliantException);
+      expect((refused as CustomApiCompliantException).getStatusCode()).toBe(
+        503
+      );
+      expect((refused as Error).message).toBe(
+        "Handles can't be checked right now. Try again in a minute."
+      );
+      expect(ctx.shadow.mirror503).toHaveBeenCalledTimes(1);
+      expect(ctx.rowsDb.getIdentityByHandle).not.toHaveBeenCalled();
     }
   });
 });

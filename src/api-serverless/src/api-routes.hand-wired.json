@@ -1,0 +1,1347 @@
+[
+  {
+    "method": "GET",
+    "path": "/",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/aggregated-activity",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/aggregated-activity/consolidation/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/aggregated-activity/consolidation/:consolidation_key/memes",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/aggregated-activity/wallet/:wallet",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/aggregated-activity/wallet/:wallet/memes",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/attachments/:attachment_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/attachments/multipart-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/attachments/multipart-upload/completion",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/attachments/multipart-upload/part",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/connection-share",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/connection-share/legacy-desktop",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/connection-share/redeem",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/login",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/auth/nonce",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/redeem-refresh-token",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-login",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-logout",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/auth/session-nonce",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-refresh",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/bulk-rep",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/chain/pending",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/chain/pending/:tx_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/chain/pending/:tx_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending/:tx_id/retry",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending/:tx_id/signatures",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/submit",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/cms/my/sites",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/cms/packages/:package_hash",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/cms/profile/:identity/primary",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/cms/sites",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/cms/sites/:site_id/published-packages",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/content-moderation/blocked-profiles",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/content-moderation/drops/:drop_id/decision",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/content-moderation/drops/:drop_id/hide",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PUT",
+    "path": "/content-moderation/drops/:drop_id/hide",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/content-moderation/drops/:drop_id/reports",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/content-moderation/drops/:drop_id/reports/mine",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/content-moderation/moderator-access",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/content-moderation/profiles/:profile_id/block",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PUT",
+    "path": "/content-moderation/profiles/:profile_id/block",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/content-moderation/profiles/:profile_id/status",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/content-moderation/profiles/suspended",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/content-moderation/reports",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/content-moderation/reports/mine",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distribution_phases/:contract/:nft_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distribution_photos/:contract/:nft_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distribution_photos/:contract/:nft_id/complete",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distribution_photos/:contract/:nft_id/multipart-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distribution_photos/:contract/:nft_id/multipart-upload/completion",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distribution_photos/:contract/:nft_id/multipart-upload/part",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distribution_photos/:contract/:nft_id/prep",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distributions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distributions/:contract/:id/artist-airdrops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/artist-airdrops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/github-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/normalize",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distributions/:contract/:id/overview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/distributions/:contract/:id/team-airdrops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/team-airdrops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/drop-ids",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drop-media/multipart-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drop-media/multipart-upload/completion",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drop-media/multipart-upload/part",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drop-media/prep",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/drop-media/uploads/:media_upload_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/drops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/drops-bookmarked",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id/bookmark",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/bookmark",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id/boosts",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/boosts",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id/curations",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/drops/:drop_id/curations",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/curations",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/mark-unread",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/ratings",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id/reaction",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/reaction",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/drops/:drop_id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/drops/:drop_id/toggle-hide-link-preview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/feed",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/gas/collection/:collection_type",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/groups",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/groups",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/groups/:group_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/groups/:group_id/identity_groups/:identity_group_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/groups/:group_id/visible",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities/:id/activity",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/identities/:id/mute",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities/:id/mute",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/identities/:id/mute",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/identities/:id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities/:id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/identities/:id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities/:identity_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/identities/by-wallet/:wallet",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/light-drops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/mention-aliases",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/mention-aliases",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/mention-aliases/:aliasId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PUT",
+    "path": "/mention-aliases/:aliasId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/:card_id/:merkle_root/proofs/:address",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/:card_id/airdrops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/:card_id/allowlists",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/:card_id/roots",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/claims",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/:contract/claims/:claim_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PATCH",
+    "path": "/minting-claims/:contract/claims/:claim_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/minting-claims/:contract/claims/:claim_id/arweave-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/actions/:contract/:claim_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/minting-claims/actions/:contract/:claim_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/minting-claims/actions/:contract/types",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/:collection_id/allowlist_merkle/:merkle_root?",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/allowlist_phases/:collection_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/burn_proofs/:merkle_root/:tokenId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/logs",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/logs/:tokenId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/tokens",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/trait_sets/:trait",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/traits",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/collections/:id/ultimate_trait_set",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/nextgen/create_allowlist",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/featured",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/merkle_roots/:merkle_root",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/proofs/:merkle_root/:address",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/nextgen/register_burn_collection",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/tdh",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/tokens/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/nextgen/tokens/:id/traits",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/notifications",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/notifications/:id/read",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/notifications/read",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/notifications/wave-subscription/:wave_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/notifications/wave-subscription/:wave_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/notifications/wave-subscription/:wave_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/notifications/wave/:wave_id/read",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/policies/cookies-consent",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/policies/cookies-consent",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/policies/country-check",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:handle/availability",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/contributors",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/overview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/cic/rating",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/rating/:raterIdentity",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/ratings/by-rater",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/statements",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/cic/statements",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/profiles/:identity/cic/statements/:statementId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/cic/statements/:statementId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/collected",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/primary-address/tdh-address",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/proxies",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/proxies/granted",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/proxies/received",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/categories",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/categories/:category/contributors",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/overview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/rating",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/rep/rating",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/ratings/by-rater",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/rep/ratings/received",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/profiles/:identity/wave",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/wave",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/wave",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/pfp/ipfs",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/proxies",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/proxies/:proxy_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/proxies/:proxy_id/actions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PUT",
+    "path": "/proxies/:proxy_id/actions/:action_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/proxies/:proxy_id/actions/:action_id/acceptance",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/push-notifications/devices",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/push-notifications/devices/:device_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/push-notifications/register",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/push-notifications/settings/:device_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "PUT",
+    "path": "/push-notifications/settings/:device_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/ratings",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/ratings/credit",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/rememes",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/rememes/add",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/rememes/validate",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/royalties/collection/:collection_type",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/royalties/uploads",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscribe-all-editions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription-count",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription-mode",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/:phase_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/:consolidation_key/airdrop-address",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/details/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/logs/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/redeemed/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/top-up/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/upcoming-memes/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/consolidation/upcoming-memes/:meme_id/:consolidation_key",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/final/:contract/:token_id/phases/:phase_name",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/memes/:token_id/count",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/redeemed-memes-counts",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/redeemed-memes-counts/download",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/upcoming-memes-counts",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/uploads",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/tdh/consolidated_metrics",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/tdh/consolidation/:identity",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/tdh/nft/:contract/:nft_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/wave-media/multipart-upload",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/wave-media/multipart-upload/completion",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/wave-media/multipart-upload/part",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/wave-media/prep",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves-overview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves-overview/favourites-of-identity/:identityKey",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves-overview/hot",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/curations",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/curations",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:id/curations/:curationId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/curations/:curationId",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/curations/:curation_id/drops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/decisions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/drops",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/leaderboard",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/logs",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:id/mute",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/mute",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/pauses",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/pinned-drop",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:id/pins",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/pins",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/rep/categories",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/rep/categories/:category/contributors",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/rep/overview",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/rep/rating",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/rep/rating",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/rep/ratings/by-rater",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/:id/subscriptions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/undiscovered-drop",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:id/voters",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/waves/:waveId/pauses/:id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:wave_id/outcomes",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:wave_id/outcomes/:index/distribution",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/waves/:wave_id/search",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/waves/direct-message/new",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/collections",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grantees",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "POST",
+    "path": "/xtdh/grants",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants/:id",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "POST",
+    "path": "/xtdh/grants/:id",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants/:id/tokens",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/stats",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/stats/:identity",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/tokens",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/tokens/:contract/:token/contributors",
+    "reason": "xTDH is being retired"
+  }
+]

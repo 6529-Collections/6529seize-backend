@@ -733,7 +733,8 @@ export const aDecisionConfig = (fields: Record<string, unknown> = {}) => ({
   scheduleEnd: '0',
   timeLock: '3600000',
   winnersPerResult: 1,
-  maxEntriesPerAuthor: 64,
+  // The uint8 maximum, which the mirror shows as no limit when the document sets none.
+  maxEntriesPerAuthor: 255,
   outcomeTemplateHash: `0x${'00'.repeat(32)}`,
   ballots: 1,
   threshold: '0',

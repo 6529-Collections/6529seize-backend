@@ -49,7 +49,11 @@ export class WavesChainMirrorStateEntity {
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly last_full_at!: number | null;
 
-  // Decisions that failed (JSON array of chain ids): tried again first.
+  // Decisions tried again first next run (JSON array of chain ids): those
+  // that failed, and those whose votes wait for their block's time. The
+  // array may end with one object, {"voteTimeWaits": {chain id: {retries,
+  // waiting, stuckAt?}}}, the decisions waiting for vote times; a reader
+  // that keeps only the array's strings ignores it.
   @Column({ type: 'text', nullable: true, default: null })
   readonly retry_ids!: string | null;
 

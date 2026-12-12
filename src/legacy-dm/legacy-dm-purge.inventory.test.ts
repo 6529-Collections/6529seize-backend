@@ -3,11 +3,17 @@ import { join } from 'node:path';
 import * as documentationTables from '@/artwork-documentation/artwork-documentation.tables';
 import * as tables from '@/constants/db-tables';
 import {
+  CONTENT_MODERATION_EVALUATIONS_TABLE,
+  CONTENT_MODERATION_ITEMS_TABLE
+} from '@/constants';
+import {
+  LEGACY_DM_DELETE_BY_KEY,
   LEGACY_DM_DROP_ID_TABLES,
   LEGACY_DM_DROP_STEPS,
   LEGACY_DM_KEPT_TABLES,
   LEGACY_DM_RELAY_STEPS,
-  LEGACY_DM_WAVE_STEPS
+  LEGACY_DM_WAVE_STEPS,
+  moderationEvaluationsOf
 } from './legacy-dm-purge.inventory';
 
 /** Columns through which a row can belong to a DM drop or DM wave. */
@@ -144,6 +150,28 @@ describe('legacy DM purge inventory', () => {
   it('binds every step placeholder', () => {
     for (const step of [...LEGACY_DM_DROP_STEPS, ...LEGACY_DM_WAVE_STEPS]) {
       expect(step.where.split('?').length - 1).toBe(step.bindings);
+    }
+  });
+
+  it("deletes the evaluations of exactly its list's moderation items, before the items", () => {
+    for (const steps of [LEGACY_DM_DROP_STEPS, LEGACY_DM_WAVE_STEPS]) {
+      const tables = steps.map((step) => step.table);
+      const evaluations =
+        steps[tables.indexOf(CONTENT_MODERATION_EVALUATIONS_TABLE)];
+      const items = steps[tables.indexOf(CONTENT_MODERATION_ITEMS_TABLE)];
+      expect(evaluations).toBeDefined();
+      expect(items).toBeDefined();
+      expect(evaluations.where).toBe(moderationEvaluationsOf(items.where));
+      expect(evaluations.bindings).toBe(items.bindings);
+      expect(tables.indexOf(CONTENT_MODERATION_EVALUATIONS_TABLE)).toBeLessThan(
+        tables.indexOf(CONTENT_MODERATION_ITEMS_TABLE)
+      );
+    }
+  });
+
+  it('deletes by key only tables it purges', () => {
+    for (const table of Object.keys(LEGACY_DM_DELETE_BY_KEY)) {
+      expect(purged.has(table)).toBe(true);
     }
   });
 });

@@ -37,6 +37,17 @@
   PR/service grouping metadata and final publication signal; use the release-note opt-out
   only when the user explicitly requests suppressing release notes.
 
+## API monitoring data
+
+- To answer questions about API latency, traffic, alarms, or whether a PR or
+  deploy slowed the API down, follow
+  `ops/skills/api-endpoint-monitoring/SKILL.md`. It reads CloudWatch only.
+- The same skill answers caller questions from the request records: who calls
+  an endpoint, whether a caller looks like a bot, and what one IP address
+  calls. The records hold the caller's IP address, user agent, origin,
+  referer and country, but no wallet or account. Keep real addresses and
+  user agents out of PRs, issues, commits and public channels.
+
 # Commiting to Git
 
 Use DCO signoff commits. Before committing, verify `git config user.name` and `git config user.email`; for GitHub commits, `user.email` should be the matching `accountcode+username@users.noreply.github.com` address unless the user explicitly wants another verified email. Commit with `git commit -s -m "<message>"` so Git appends `Signed-off-by: <user.name> <user.email>`.
@@ -228,6 +239,7 @@ The API (`src/api-serverless/src/`) is an Express application with:
 - `app.ts` - Main Express app configuration with routes, middleware, authentication
 - `handler.ts` - AWS Lambda handler wrapper for serverless deployment
 - `async.router.ts` - Async-aware Express router wrapper
+- `api-routes.ts` - Registers every `/api` route, in order (`registerApiRoutes`)
 
 **Feature Routes (in subdirectories):**
 
@@ -441,13 +453,37 @@ The API (`src/api-serverless/src/`) is an Express application with:
   containing the OpenAPI change, never the frontend branch. Never omit it for
   unmerged feature work: omission defaults to backend `main`, which may not
   contain the change. Then run `6529 run generate` in the frontend repo and
-  commit its `openapi.yaml` and `generated/` changes. Do not report the backend
-  OpenAPI work complete while this frontend synchronization is missing; if it
-  cannot be completed, report it as an explicit blocker.
-- Prefer `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
-  files are legacy/escape-hatch wiring for route shapes the generator does not
-  support.
+  commit its `openapi.yaml` and `generated/` changes. Then run
+  `6529 run api-docs:check` in the frontend worktree: the frontend's API docs
+  site (`standalone/api-docs/`) is built from that copy of the contract. Fix
+  every problem it prints and review each guide it lists, following the
+  frontend's `ops/skills/api-docs/SKILL.md`, and commit those docs changes with
+  the contract. Do not report the backend OpenAPI work complete while this
+  frontend synchronization is missing; if it cannot be completed, report it as
+  an explicit blocker.
+- Use `x-6529-router` generated routes for new endpoints. Manual `.routes.ts`
+  files are legacy: CI fails on a new hand-wired `/api` route (see the route
+  coverage test below). If the generator cannot support a route shape, extend
+  it.
 - Generated API models and operation types must be used by generated handlers.
+- `/api` routes are registered in `registerApiRoutes`
+  (`src/api-serverless/src/api-routes.ts`), not in `app.ts`. That file and
+  everything it imports must never import `app.ts`, whose import starts the
+  API's initialization.
+- The route coverage test (`src/api-serverless/src/api-routes.test.ts`)
+  compares the registered `/api` routes with `openapi.yaml`, so CI fails when:
+  - a route is neither generated from `x-6529-router` nor listed in
+    `src/api-serverless/src/api-routes.hand-wired.json`. Do not add entries:
+    that list is the backlog of hand-wired routes still to migrate, and its
+    size is pinned by `HAND_WIRED_ROUTE_CEILING`, which may only go down. Add
+    the endpoint to `openapi.yaml` with `x-6529-router` instead. When you
+    migrate or remove a listed route, delete its entry and lower the ceiling.
+  - a spec operation has no route (known exceptions: `SPEC_ONLY_OPERATIONS`).
+  - a route registered earlier catches a generated route's requests.
+- Generation fails when an operation's `security` disagrees with its
+  `x-6529-router.auth`, which is what the router enforces: `required` needs
+  `bearerAuth` (the global default), `optional` needs `bearerAuth` plus `{}`,
+  and `none` needs no `bearerAuth` (for example `security: []`).
 
 ### Imports and path aliases
 
@@ -460,15 +496,20 @@ Use path aliases for **new** imports where applicable. Do not change existing im
 
 All API request/response types must be defined via OpenAPI and the generated models. Do not hand-roll response types for API endpoints unless explicitly asked not to.
 
+For the full endpoint workflow, follow `ops/skills/api-skill/SKILL.md` (the
+same file is mirrored at `.agents/skills/api-skill/SKILL.md`; keep both copies
+identical).
+
 1. **Define in OpenAPI**: Add the endpoint and its request/response schemas in `src/api-serverless/openapi.yaml` (paths and `components/schemas`).
 2. **Generate**: From `src/api-serverless` run `6529 run generate:openapi`.
    This runs `restructure-openapi` and `generate`, refreshing models under
    `src/api-serverless/src/generated/models/` and generated routes plus
    operation types under `src/api-serverless/src/generated/routes/`.
 3. **Synchronize frontend**: Propagate the final backend `openapi.yaml` to the
-   frontend and run frontend `6529 run generate`, following the mandatory
-   cross-repository procedure under **API schemas** above. Commit the frontend
-   spec and generated artifacts in the same task.
+   frontend and run frontend `6529 run generate` and `6529 run api-docs:check`,
+   following the mandatory cross-repository procedure under **API schemas**
+   above. Commit the frontend spec, generated artifacts and any API docs
+   updates in the same task.
 4. **Use generated types**: Import models from `@/api/generated/models/...` and
    operation request/query/path/body/response types from
    `@/api/generated/routes/operations`. Map DB/service output to the generated

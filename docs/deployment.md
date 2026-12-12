@@ -161,6 +161,69 @@ deploying `api`. Staging uses its single database. In production, allow the
 schema change to reach the read replica. Verify the wallet-filtered cancellation
 request after deployment and retain the additive indexes during an API rollback.
 
+### Collection-wide NFT activity
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=market-depth-collection-activity-index`. This scope creates the
+contract/time/kind index on `market_depth_events` through the same online helper
+as the wallet indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second
+metadata-lock wait, a full definition check, and in-place adoption of a matching
+invisible index. No service code changes, so `api` needs no deployment. Full
+manual schema synchronization also ensures the index.
+
+In production the build reads the whole table: the two wallet indexes took about
+eight minutes there, within the 900-second function limit. If the invocation
+times out, check the Lambda logs and whether the index exists, then rerun the
+scope; it changes nothing when the index is already in place. Verify the plan of
+a single-collection listings request on the database serving API reads.
+
+### Filtered token NFT activity
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=market-depth-token-kind-activity-index` before `api`. This
+scope creates `idx_market_depth_events_token_occurred_kind` (the token/time
+index plus `kind`) through the same online helper as the other activity
+indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
+definition check, and in-place adoption of a matching invisible index. Full
+manual schema synchronization also ensures the index.
+
+The build reads the whole table, like the collection index above. If the
+invocation times out, check the Lambda logs and whether the index exists, then
+rerun the scope; it changes nothing when the index is already in place. A
+successful run has checked that the index is visible on the writer.
+
+Token activity with an action filter names the index in an optimizer hint.
+MySQL ignores the hint while the index is missing, so the old `api` works with
+the index and the new `api` still works without it, but slowly. The fallback
+raises no error, so verify the index before deploying `api`: on the database
+serving API reads,
+`SHOW INDEX FROM market_depth_events WHERE Key_name = 'idx_market_depth_events_token_occurred_kind'`
+lists its six columns as visible. Staging reads from its single database; in
+production, wait for the schema change to reach the read replica. After the
+`api` deploy, a token page with `filter=expirations`, which has few matches,
+should answer in about a second. Retain the additive index during an API
+rollback.
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=market-depth-kind-first-activity-index` before `api` as well.
+Filtered token pages hint both indexes: the token/time/kind index above for the
+token's own events and this one for collection-level events, so both must be
+visible before `api`; either order works.
+It creates `idx_market_depth_events_token_kind_occurred` (`chain_id`,
+`contract`, `token_id`, `kind`, `occurred_at`, `event_id`) through the same
+helper, with the same rerun guidance. Filtered token pages read their
+collection-level events once per kind through this index. Without it, each of
+those reads falls back to MySQL's choice and scans the collection-level window,
+so check it on the database serving API reads in the same way before `api`, and
+retain it during an API rollback. After the `api` deploy, a Gradient token page
+with `filter=listings`, which has no collection-level matches, should answer in
+about a second.
+
+Full manual schema synchronization ensures all four migration-managed
+`market_depth_events` indexes, each a whole-table build of up to several
+minutes. On an environment missing more than one, run their dedicated scopes
+first; otherwise a `full` run can reach the 900-second limit and need reruns.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
@@ -191,6 +254,30 @@ the nullable position column. Deploy `api` next, then run
 the backfill if it reaches its time limit. The job updates only null positions
 and takes the same per-profile lock as the API. Release the frontend after the
 backfill succeeds. Retain the position column and values during a rollback.
+
+### Group chain legacy UUIDs
+
+`community_groups.chain_legacy_uuid` links a 6529.io group to its copy on the
+6529 chain (`chain_groups.legacy_id`). Deploy `dbMigrationsLoop` before `api`:
+the `full` run adds the column and fills what it reaches in the time it keeps
+for the backfill (it may fill none), and the API writes it on every new group.
+The required completion step comes after `api` is out: run `dbMigrationsLoop`
+with `db_schema_scope=group-chain-legacy-uuid-backfill`. It fills the rest,
+including groups an older API created meanwhile. The run prints `completed`,
+`filled`, `remaining` and `shared_uuid_groups`, and fails until `remaining` is 0.
+Rerun it until it passes. Until then, a chain id of an imported group without a
+stored UUID resolves to no 6529.io group, and two groups that derive one UUID
+are not yet told apart. The daily scheduled run fills any stragglers too.
+
+The API's chain ids (`chainIdResolver`) read the chain index's tables while
+`waves_chain_index_state` has its `waves` row and, when
+`WAVES_SETTLEMENT_NETWORK_ID` is set, that row's `network` matches it. A full
+read is not needed: the index empties its tables before it takes a new network.
+A read in progress leaves some ids unknown, and an id that two rows will claim
+resolves until the second is read. With another network, or no
+state row, imported waves, drops, groups and competitions have no chain id in
+responses, and a request that names an imported competition by its chain id
+finds none. A competition made on the chain still resolves from its own row.
 
 ### Operational failures
 

@@ -1,6 +1,14 @@
 import { mapDropMedia } from '@/api/drops/drop-media.mapper';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import {
+  chainIdOutputs,
+  toChainIdsForOutput
+} from '@/chain-ids/chain-id-output';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
+import {
+  EntryChainIdLookup,
+  findEntryChainIds
+} from '@/api/drops/drop-entry-chain-ids';
 import {
   anonymousCompetitionAuthor,
   competitionAnonymityService
@@ -55,7 +63,7 @@ import {
 import { ApiDropType } from '../generated/models/ApiDropType';
 import { ApiDropGroupMention } from '../generated/models/ApiDropGroupMention';
 import { dropVotingService, DropVotingService } from './drop-voting.service';
-import { dropVotingDb, DropVotingDb } from './drop-voting.db';
+import { dropVotingDb, DropVotingDb, DropTally } from './drop-voting.db';
 import { WaveDecisionWinnerDropWithSaleEntity } from '@/entities/IWaveDecision';
 import { ApiDropWinningContext } from '../generated/models/ApiDropWinningContext';
 import { ApiWaveOutcomeType } from '../generated/models/ApiWaveOutcomeType';
@@ -116,6 +124,23 @@ import {
   DeviceSigningDb
 } from '@/api/device-signing/device-signing.db';
 
+/**
+ * A participatory drop's total and ratings. The board's rates come first;
+ * with no board row, the tally's rating for that case (the total, or the
+ * vote rows' sum in a time-locked wave).
+ */
+export function participatoryDropRatings(
+  tally: DropTally | undefined,
+  weightedRate: { current: number; prediction: number } | undefined
+): { realtime_rating: number; rating: number; rating_prediction: number } {
+  const unboardedRating = tally?.unboarded_rating ?? 0;
+  return {
+    realtime_rating: tally?.tally ?? 0,
+    rating: weightedRate?.current ?? unboardedRating,
+    rating_prediction: weightedRate?.prediction ?? unboardedRating
+  };
+}
+
 export class DropsMappers {
   constructor(
     private readonly userGroupsService: UserGroupsService,
@@ -137,7 +162,8 @@ export class DropsMappers {
     private readonly authorSignaturesDb: Pick<
       DeviceSigningDb,
       'findAuthorSignedDropIds'
-    > = deviceSigningDb
+    > = deviceSigningDb,
+    private readonly entryChainIds: EntryChainIdLookup = chainIdOutputs
   ) {}
 
   public createDropApiToUseCaseModel({
@@ -326,9 +352,14 @@ export class DropsMappers {
     const { noRightToVote, noRightToParticipate } = getWaveMinPermissionMask(
       effectiveAuthenticationContext
     );
-    const staysOnSiteByWaveId = await timed('wavesStaysOnSite', () =>
-      wavesScopeService.staysForDisplay(waveIds, { connection, timer })
-    );
+    const [staysOnSiteByWaveId, waveChainIds] = await Promise.all([
+      timed('wavesStaysOnSite', () =>
+        wavesScopeService.staysForDisplay(waveIds, { connection, timer })
+      ),
+      timed('waveChainIds', () =>
+        toChainIdsForOutput('wave', waveIds, { connection, timer })
+      )
+    ]);
     return dWoW.map<ApiDrop>((d) => {
       const wave = waveOverviews[d.id];
       const waveMin: ApiWaveMin | null = wave
@@ -344,7 +375,8 @@ export class DropsMappers {
             pinned: pinnedWaveIds.has(wave.id),
             identityWave: identityWaveIds.has(wave.id),
             authenticatedProfileId: readContextProfileId,
-            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false
+            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false,
+            chainId: waveChainIds.get(wave.id) ?? null
           })
         : null;
       return {
@@ -769,7 +801,8 @@ export class DropsMappers {
       mentionedWaveCreditNftsByWaveId,
       pinnedMentionedWaveIds,
       identityWaveIds,
-      visibleQuotedDropIds
+      visibleQuotedDropIds,
+      entryChainIds
     ] = await timed('mentionedWavesAndQuotes', () =>
       Promise.all([
         mentionedWaveIds.length
@@ -799,6 +832,10 @@ export class DropsMappers {
             groupIdsUserIsEligibleFor
           },
           ctx.connection
+        ),
+        // Every drop in the response, nested ones too: one query for all.
+        timed('entryChainIds', () =>
+          findEntryChainIds(allEntities, ctx, this.entryChainIds)
         )
       ])
     );
@@ -813,12 +850,15 @@ export class DropsMappers {
           ctx.connection
         )
     );
-    const mentionedStaysOnSite = await timed('mentionedWavesStaysOnSite', () =>
-      wavesScopeService.staysForDisplay(
-        mentionedWaveEntities.map((wave) => wave.id),
-        ctx
+    const mentionedWaveEntityIds = mentionedWaveEntities.map((wave) => wave.id);
+    const [mentionedStaysOnSite, mentionedWaveChainIds] = await Promise.all([
+      timed('mentionedWavesStaysOnSite', () =>
+        wavesScopeService.staysForDisplay(mentionedWaveEntityIds, ctx)
+      ),
+      timed('mentionedWaveChainIds', () =>
+        toChainIdsForOutput('wave', mentionedWaveEntityIds, ctx)
       )
-    );
+    ]);
     const mentionedWavesById = mentionedWaveEntities.reduce(
       (acc, wave) => {
         acc[wave.id] = mapWaveToApiWaveMin({
@@ -833,7 +873,8 @@ export class DropsMappers {
           pinned: pinnedMentionedWaveIds.has(wave.id),
           identityWave: identityWaveIds.has(wave.id),
           authenticatedProfileId: contextProfileId,
-          staysOnSite: mentionedStaysOnSite.get(wave.id) ?? false
+          staysOnSite: mentionedStaysOnSite.get(wave.id) ?? false,
+          chainId: mentionedWaveChainIds.get(wave.id) ?? null
         });
         return acc;
       },
@@ -954,6 +995,7 @@ export class DropsMappers {
     );
     const UNKNOWN_PROFILE: ApiProfileMin = {
       id: 'an-unknown-profile',
+      chain_id: null,
       handle: 'An unknown profile',
       banner1_color: null,
       banner2_color: null,
@@ -1030,6 +1072,7 @@ export class DropsMappers {
     return entities.map<ApiDropWithoutWave>((dropEntity) => {
       const drop = this.toDrop({
         dropEntity,
+        entryChainIds,
         deletedDrops,
         profilesByIds,
         resolvedProfilesByIds: resolvedIdentityProfilesByIds,
@@ -1098,6 +1141,8 @@ export class DropsMappers {
       delete drop.submission_artist;
       // Signed events name the author's wallet.
       drop.is_author_signed = false;
+      // So does the entry on the chain.
+      drop.chain_id = null;
     }
     if (drop.reply_to?.drop)
       this.applyAnonymousAuthors(drop.reply_to.drop, hiddenDropIds, visited);
@@ -1216,6 +1261,8 @@ export class DropsMappers {
     if (!presentation.moderation.can_view) {
       delete drop.submission_artist;
       drop.is_author_signed = false;
+      // The entry on the chain shows the content this hides.
+      drop.chain_id = null;
       drop.title = null;
       drop.referenced_nfts = [];
       drop.mentioned_users = [];
@@ -1238,6 +1285,7 @@ export class DropsMappers {
 
   private toDrop({
     dropEntity,
+    entryChainIds,
     deletedDrops,
     profilesByIds,
     resolvedProfilesByIds,
@@ -1278,6 +1326,7 @@ export class DropsMappers {
     authorSignedDropIds
   }: {
     dropEntity: DropEntity;
+    entryChainIds: ReadonlyMap<string, string>;
     deletedDrops: Record<string, DeletedDropEntity>;
     profilesByIds: Record<string, ApiProfileMin>;
     resolvedProfilesByIds: Record<string, ApiDropResolvedIdentityProfile>;
@@ -1293,10 +1342,7 @@ export class DropsMappers {
     mentionedWavesById: Record<string, ApiWaveMin>;
     metadata: DropMetadataEntity[];
     dropsTopVoters: Record<string, { votes: number; voter_id: string }[]>;
-    dropsVoteCounts: Record<
-      string,
-      { tally: number; total_number_of_voters: number }
-    >;
+    dropsVoteCounts: Record<string, DropTally>;
     subscribedActions: Record<string, ApiDropSubscriptionTargetAction[]>;
     submissionDropsVotingRanges: Record<
       string,
@@ -1394,10 +1440,13 @@ export class DropsMappers {
         };
       }
     } else if (dropEntity.drop_type === DropType.PARTICIPATORY) {
-      realtime_rating = dropsVoteCounts[dropEntity.id]?.tally ?? 0;
-      const weightedDropRate = weightedDropsRates[dropEntity.id];
-      rating = weightedDropRate?.current ?? realtime_rating;
-      rating_prediction = weightedDropRate?.prediction ?? realtime_rating;
+      const ratings = participatoryDropRatings(
+        dropsVoteCounts[dropEntity.id],
+        weightedDropsRates[dropEntity.id]
+      );
+      realtime_rating = ratings.realtime_rating;
+      rating = ratings.rating;
+      rating_prediction = ratings.rating_prediction;
       raters_count =
         dropsVoteCounts[dropEntity.id]?.total_number_of_voters ?? 0;
       top_raters = (dropsTopVoters[dropEntity.id] ?? []).map<ApiDropRater>(
@@ -1442,6 +1491,7 @@ export class DropsMappers {
       }));
     return {
       id: dropEntity.id,
+      chain_id: entryChainIds.get(dropEntity.id) ?? null,
       serial_no: dropEntity.serial_no,
       drop_type: dropType,
       rank,
@@ -1453,6 +1503,7 @@ export class DropsMappers {
             drop: allEntities[replyToDropId]
               ? this.toDrop({
                   dropEntity: allEntities[replyToDropId],
+                  entryChainIds,
                   deletedDrops,
                   profilesByIds,
                   resolvedProfilesByIds,
@@ -1519,6 +1570,7 @@ export class DropsMappers {
                     drop: visibleQuotedEntity
                       ? this.toDrop({
                           dropEntity: visibleQuotedEntity,
+                          entryChainIds,
                           deletedDrops,
                           profilesByIds,
                           resolvedProfilesByIds,

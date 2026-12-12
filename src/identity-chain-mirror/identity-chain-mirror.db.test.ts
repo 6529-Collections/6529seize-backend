@@ -19,7 +19,12 @@ import {
 } from '@/constants';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import { IdentityChainMirrorDb, NO_RETRY } from './identity-chain-mirror.db';
-import { consolidationKeyOf, planIdentity } from './identity-plan';
+import { DuplicateProfileRowsError } from './duplicate-profile-rows';
+import {
+  consolidationKeyOf,
+  CurrentIdentityState,
+  planIdentity
+} from './identity-plan';
 import { EMPTY_PROFILE_DOC_FIELDS } from './profile-doc';
 
 const W = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
@@ -825,6 +830,82 @@ describeWithSeed(
       ]);
     });
 
+    it('finds the rating event rows already written, by their key', async () => {
+      const row = (height: number, category = 'Kind') => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: category,
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      await inTx((conn) =>
+        db.insertRatingEvents([row(1), row(2, 'Fast')], 10, conn)
+      );
+      const asked = [
+        row(1),
+        row(1, 'Fast'),
+        // Principals as the feed may give them: the table keeps them lower.
+        { ...row(2, 'Fast'), rater_principal: P.toUpperCase() },
+        { ...row(2, 'Fast'), matter: 'CIC' as const },
+        row(3)
+      ];
+      expect(
+        Array.from(
+          await inTx((conn) => db.ratingEventsAlreadyWritten(asked, conn))
+        ).sort((a, b) => a - b)
+      ).toEqual([0, 2]);
+      expect(
+        await inTx((conn) => db.ratingEventsAlreadyWritten([], conn))
+      ).toEqual(new Set());
+    });
+
+    it('undoes a step that fails to its savepoint, and the transaction goes on', async () => {
+      const row = (height: number) => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: 'Kind',
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      const error = new Error('step failed');
+      const results = await inTx(async (conn) => {
+        await db.insertRatingEvents([row(1)], 10, conn);
+        const failed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(2)], 10, conn);
+          throw error;
+        });
+        const passed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(3)], 10, conn);
+        });
+        return [failed, passed];
+      });
+      expect(results).toEqual([{ error }, null]);
+      const heights = (
+        await sqlExecutor.execute<any>(
+          `select height from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE} order by height`
+        )
+      ).map((it: any) => Number(it.height));
+      expect(heights).toEqual([1, 3]);
+    });
+
     it('fills profile ids by primary key, a bounded number of ids a call, going on from where it got to', async () => {
       const row = (height: number) => ({
         height,
@@ -1253,6 +1334,148 @@ describeWithSeed(
       expect(await db.profileIdsOfPrincipals([P.toUpperCase(), Q])).toEqual(
         new Map([[P, ALICE]])
       );
+    });
+  }
+);
+
+const DUPLICATED = '00000000-0000-4000-8000-000000000d11';
+const HOLDER = '00000000-0000-4000-8000-000000000d22';
+const CLAIMER = '00000000-0000-4000-8000-000000000d33';
+
+describeWithSeed(
+  'IdentityChainMirrorDb with two profiles rows for one profile id',
+  [
+    withProfiles([
+      aProfile({
+        external_id: DUPLICATED,
+        handle: 'handle-one',
+        primary_wallet: W(0x11)
+      }),
+      aProfile({
+        external_id: DUPLICATED,
+        handle: `id-${W(0x11)}`,
+        primary_wallet: W(0x11)
+      }),
+      // The holder's stray row holds the holder's own placeholder.
+      aProfile({
+        external_id: HOLDER,
+        handle: 'handle-two',
+        primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: HOLDER,
+        handle: `id-${W(0x22)}`,
+        primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: CLAIMER,
+        handle: 'handle-three',
+        primary_wallet: W(0x33)
+      })
+    ])
+  ],
+  () => {
+    const handlesOf = async (profileId: string) =>
+      (
+        await sqlExecutor.execute<{ normalised_handle: string }>(
+          `select normalised_handle from ${PROFILES_TABLE}
+           where external_id = :profileId order by normalised_handle`,
+          { profileId }
+        )
+      ).map((it) => it.normalised_handle);
+    const view = (profileId: string, handle: string, wallet: string) => ({
+      principalId: P,
+      profileId,
+      handle,
+      wallets: [wallet],
+      primary: wallet,
+      doc: undefined,
+      rep: 0,
+      cic: 0,
+      levelRaw: null
+    });
+
+    it('reads every row of the profile id and throws before any write', async () => {
+      const error = await inTx((conn) =>
+        db.readIdentityState([W(0x11)], DUPLICATED, 'handle-one', W(0x11), conn)
+      ).catch((it: unknown) => it);
+      expect(error).toBeInstanceOf(DuplicateProfileRowsError);
+      expect((error as DuplicateProfileRowsError).profileId).toBe(DUPLICATED);
+      // The parked check reads the same fingerprint.
+      expect(
+        (await db.profileRowsFingerprints([DUPLICATED])).get(DUPLICATED)
+      ).toBe((error as DuplicateProfileRowsError).fingerprint);
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-one',
+        `id-${W(0x11)}`
+      ]);
+    });
+
+    it("releases a handle from a holder whose stray row holds the holder's placeholder", async () => {
+      await inTx(async (conn) => {
+        const state = await db.readIdentityState(
+          [W(0x33)],
+          CLAIMER,
+          'handle-two',
+          W(0x33),
+          conn
+        );
+        // id-<its primary wallet> is held by the holder's own other row.
+        expect(state.handleHolder).toEqual({
+          external_id: HOLDER,
+          normalised_handle: 'handle-two',
+          releaseHandle: `id-${HOLDER}`
+        });
+        await db.applyIdentityPlan(
+          planIdentity(view(CLAIMER, 'handle-two', W(0x33)), state),
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        );
+      });
+      expect(await handlesOf(CLAIMER)).toEqual(['handle-two']);
+      // Only the row that held the handle moved; the stray row stays.
+      expect(await handlesOf(HOLDER)).toEqual([
+        `id-${HOLDER}`,
+        `id-${W(0x22)}`
+      ]);
+    });
+
+    it('updates only the row it read', async () => {
+      // As read before the stray row came (now readIdentityState refuses
+      // the profile id): the update must not reach the stray row.
+      const state: CurrentIdentityState = {
+        rows: [],
+        walletsByKey: {},
+        profile: {
+          external_id: DUPLICATED,
+          handle: 'handle-one',
+          normalised_handle: 'handle-one',
+          primary_wallet: W(0x11),
+          pfp_url: null,
+          banner_1: null,
+          banner_2: null,
+          website: null,
+          classification: null,
+          sub_classification: null
+        },
+        handleHolder: null,
+        placeholderTaken: false
+      };
+      await inTx((conn) =>
+        db.applyIdentityPlan(
+          planIdentity(view(DUPLICATED, 'handle-four', W(0x11)), state),
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        )
+      );
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-four',
+        `id-${W(0x11)}`
+      ]);
     });
   }
 );

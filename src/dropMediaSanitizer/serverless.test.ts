@@ -41,6 +41,42 @@ describe('drop media sanitizer deployment', () => {
     expect(queue.VisibilityTimeout).toBeGreaterThan(config.provider.timeout);
   });
 
+  it('keeps at most one warm instance per stage, within the reserved limit', () => {
+    expect(fn.provisionedConcurrency).toBe(
+      '${self:custom.provisionedConcurrency.${opt:stage, self:provider.stage}, 0}'
+    );
+    expect(config.custom.provisionedConcurrency).toEqual({
+      staging: 0,
+      prod: 1
+    });
+    for (const instances of Object.values<number>(
+      config.custom.provisionedConcurrency
+    )) {
+      expect(instances).toBeLessThanOrEqual(1);
+      expect(instances).toBeLessThan(fn.reservedConcurrency);
+    }
+  });
+
+  it('keeps the resource limits the decode budgets were measured for', () => {
+    expect(config.provider.memorySize).toBe(2048);
+    // At least the temp space the image budgets assume; chat video
+    // sanitizing may raise it for a source plus its stripped copy.
+    expect(fn.ephemeralStorageSize).toBeGreaterThanOrEqual(1024);
+    expect(fn.reservedConcurrency).toBe(2);
+    expect(fn.events).toEqual([
+      {
+        sqs: {
+          arn: { 'Fn::GetAtt': ['DropMediaSanitizerQueue', 'Arn'] },
+          batchSize: 1,
+          maximumConcurrency:
+            '${self:functions.dropMediaSanitizer.reservedConcurrency}',
+          functionResponseType: 'ReportBatchItemFailures'
+        }
+      }
+    ]);
+    expect(queue.VisibilityTimeout).toBe(930);
+  });
+
   it('redelivers only after the earlier delivery claim is abandoned', () => {
     // A redelivery comes at least the visibility timeout after the earlier
     // delivery started, so that delivery's claim has passed the abandoned

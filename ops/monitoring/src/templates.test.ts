@@ -483,7 +483,10 @@ test('source catalog coverage is complete and monitoring delivery has no applica
       .filter(
         (s) =>
           s.aws_region[env] === sourceRegion &&
-          !(env === 'prod' && s.name === 'signedRecordLogLoop')
+          !(
+            env === 'prod' &&
+            ['signedRecordLogLoop', 'validatorRosterLoop'].includes(s.name)
+          )
       )
       .flatMap((s) => s.verification_targets);
     // A service deployed outside the single source region is listed apart and
@@ -751,5 +754,39 @@ test('retired competition migrator has no deployment or monitoring registration'
     assert.equal(coverage.services.some((service: { service: string }) => service.service === name), false);
     assert.equal(JSON.stringify(source).includes(name), false);
     assert.equal(JSON.stringify(monitor).includes(name), false);
+  }
+});
+
+test('each source stack gets the API endpoint dashboard and saved queries, and no API alarm while the catalog is empty', () => {
+  for (const env of ['prod', 'staging']) {
+    const { Resources } = JSON.parse(
+      readFileSync(new URL(`../source-${env}.json`, import.meta.url), 'utf8')
+    );
+    assert.deepEqual(Resources.ApiEndpointsDashboard.Properties.DashboardName, {
+      'Fn::Sub': 'seize-monitoring-${Environment}-api-endpoints'
+    });
+    const body =
+      Resources.ApiEndpointsDashboard.Properties.DashboardBody['Fn::Sub'];
+    assert.ok(body.includes("SOURCE '/aws/lambda/seizeAPI'"));
+    assert.ok(body.includes('"FunctionName","seizeAPI"'));
+    const queries = Object.keys(Resources).filter(
+      (id) => Resources[id].Type === 'AWS::Logs::QueryDefinition'
+    );
+    assert.equal(queries.length, 9);
+    for (const id of queries) {
+      assert.match(id, /^ApiEndpointsQuery/);
+      assert.deepEqual(Resources[id].Properties.LogGroupNames, [
+        '/aws/lambda/seizeAPI'
+      ]);
+    }
+    assert.deepEqual(
+      Object.keys(Resources).filter(
+        (id) =>
+          id.startsWith('ApiEndpointAlarm') ||
+          (Resources[id].Type === 'AWS::CloudWatch::Alarm' &&
+            JSON.stringify(Resources[id]).includes('6529/Api'))
+      ),
+      []
+    );
   }
 });

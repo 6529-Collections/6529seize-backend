@@ -191,6 +191,9 @@ function runDeployApi(
     foreignCodeAfterRead?: number;
     foreignCodeAfterWait?: number;
     withoutPackage?: boolean;
+    openApiRequestValidation?: string;
+    openApiSampleRate?: string;
+    openApiDriftSentry?: string;
   } = {}
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), 'deploy-api-env-'));
@@ -258,7 +261,12 @@ function runDeployApi(
         DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: 'drop-media-sanitizer',
         API_GATEWAY_WS_ENDPOINT: 'https://ws.6529.io',
         ARTWORK_DOCUMENTATION_ENABLED_VALUE: '',
-        ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE: ''
+        ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE: '',
+        OPENAPI_REQUEST_VALIDATION_VALUE:
+          overrides.openApiRequestValidation ?? '',
+        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE:
+          overrides.openApiSampleRate ?? '',
+        OPENAPI_DRIFT_SENTRY_VALUE: overrides.openApiDriftSentry ?? ''
       }
     });
     return {
@@ -323,10 +331,50 @@ describe('API environment deployment', () => {
       ARTWORK_DOCUMENTATION_ENABLED: 'false',
       ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: 'false',
       ARTWORK_DOCUMENTATION_S3_REGION: 'us-east-1',
-      ARTWORK_DOCUMENTATION_S3_BUCKET: `6529-artwork-documentation-${DEPLOY_ACCOUNT_ID}-us-east-1`
+      ARTWORK_DOCUMENTATION_S3_BUCKET: `6529-artwork-documentation-${DEPLOY_ACCOUNT_ID}-us-east-1`,
+      OPENAPI_REQUEST_VALIDATION: 'off',
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0',
+      OPENAPI_DRIFT_SENTRY: 'off'
     });
     expect(`${result.stdout}${result.stderr}`).not.toContain(valueNotForLogs);
     expect(result.leftovers).toEqual([]);
+  });
+
+  it('keeps the live OpenAPI validation settings when the variables are empty', () => {
+    const result = runDeployApi({
+      environment: {
+        ...currentEnvironment,
+        OPENAPI_REQUEST_VALIDATION: 'log',
+        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+        OPENAPI_DRIFT_SENTRY: 'on'
+      }
+    });
+    expect(result.status).toBe(0);
+    expect(result.written.Variables).toMatchObject({
+      OPENAPI_REQUEST_VALIDATION: 'log',
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+      OPENAPI_DRIFT_SENTRY: 'on'
+    });
+  });
+
+  it('applies OpenAPI validation settings from the variables', () => {
+    const result = runDeployApi({
+      environment: {
+        ...currentEnvironment,
+        OPENAPI_REQUEST_VALIDATION: 'log',
+        OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '0.01',
+        OPENAPI_DRIFT_SENTRY: 'on'
+      },
+      openApiRequestValidation: 'off',
+      openApiSampleRate: '1',
+      openApiDriftSentry: 'off'
+    });
+    expect(result.status).toBe(0);
+    expect(result.written.Variables).toMatchObject({
+      OPENAPI_REQUEST_VALIDATION: 'off',
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: '1',
+      OPENAPI_DRIFT_SENTRY: 'off'
+    });
   });
 
   it('uses the staging region outside production', () => {
@@ -779,4 +827,155 @@ describe('API environment deployment', () => {
     expect(result.written).toBeNull();
     expect(result.leftovers).toEqual([]);
   });
+});
+
+describe('OpenAPI validation deploy settings', () => {
+  const select = steps.find(
+    (step) => step.name === 'Select environment-specific config'
+  )!;
+
+  function runSelect(
+    environment: 'prod' | 'staging',
+    requestValidation: string,
+    sampleRate: string,
+    driftSentry = ''
+  ) {
+    const directory = mkdtempSync(path.join(tmpdir(), 'deploy-select-'));
+    const githubEnv = path.join(directory, 'github-env');
+    const calls = path.join(directory, 'calls.txt');
+    const suffix = environment === 'prod' ? 'PROD' : 'STAGING';
+    try {
+      writeFileSync(
+        path.join(directory, 'select.sh'),
+        `aws() { printf '%s\\n' "$*" >> "${calls.split(path.sep).join('/')}"; }\n${select
+          .run!.split('${{ github.event.inputs.environment }}')
+          .join(environment)}`
+      );
+      const result = spawnSync('bash', ['select.sh'], {
+        cwd: directory,
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: {
+          ...minimalProcessEnvironment(),
+          GITHUB_ENV: githubEnv.split(path.sep).join('/'),
+          INPUT_SERVICE: 'not-api',
+          [`ATTACHMENTS_INGEST_S3_BUCKET_${suffix}`]: 'attachments-bucket',
+          [`API_GATEWAY_WS_ENDPOINT_${suffix}`]: 'https://ws.example',
+          [`DROP_MEDIA_INGEST_S3_BUCKET_${suffix}`]: 'ingest-bucket',
+          [`OPENAPI_REQUEST_VALIDATION_${suffix}`]: requestValidation,
+          [`OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_${suffix}`]: sampleRate,
+          [`OPENAPI_DRIFT_SENTRY_${suffix}`]: driftSentry,
+          // The other environment's values must never leak in.
+          OPENAPI_REQUEST_VALIDATION_PROD:
+            environment === 'prod' ? requestValidation : 'log',
+          OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD:
+            environment === 'prod' ? sampleRate : '1',
+          OPENAPI_DRIFT_SENTRY_PROD: environment === 'prod' ? driftSentry : 'on'
+        }
+      });
+      return {
+        ...result,
+        githubEnv: existsSync(githubEnv) ? readFileSync(githubEnv, 'utf8') : '',
+        calls: existsSync(calls) ? readFileSync(calls, 'utf8') : ''
+      };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
+  it('selects the settings before the API is built or deployed', () => {
+    const selectIndex = steps.indexOf(select);
+    expect(selectIndex).toBeGreaterThan(-1);
+    expect(selectIndex).toBeLessThan(
+      steps.findIndex((step) => step.name === 'Deploy API')
+    );
+    expect(workflow.env).toMatchObject({
+      OPENAPI_REQUEST_VALIDATION_PROD:
+        '${{ vars.OPENAPI_REQUEST_VALIDATION_PROD }}',
+      OPENAPI_REQUEST_VALIDATION_STAGING:
+        '${{ vars.OPENAPI_REQUEST_VALIDATION_STAGING }}',
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD:
+        '${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD }}',
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING:
+        '${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING }}',
+      OPENAPI_DRIFT_SENTRY_PROD: '${{ vars.OPENAPI_DRIFT_SENTRY_PROD }}',
+      OPENAPI_DRIFT_SENTRY_STAGING: '${{ vars.OPENAPI_DRIFT_SENTRY_STAGING }}'
+    });
+  });
+
+  it.each([
+    ['', ''],
+    ['off', '0'],
+    ['log', '0.01'],
+    ['log', '1'],
+    ['log', '1.0'],
+    ['off', '0.000001']
+  ])('passes request=%j and sample rate=%j on', (requestValidation, rate) => {
+    const result = runSelect('staging', requestValidation, rate);
+    expect(result.status).toBe(0);
+    expect(result.githubEnv).toContain(
+      `OPENAPI_REQUEST_VALIDATION_VALUE=${requestValidation}\n`
+    );
+    expect(result.githubEnv).toContain(
+      `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE=${rate}\n`
+    );
+  });
+
+  it('uses only the selected environment variables', () => {
+    const result = runSelect('staging', '', '');
+    expect(result.githubEnv).toContain('OPENAPI_REQUEST_VALIDATION_VALUE=\n');
+    expect(result.githubEnv).toContain(
+      'OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE=\n'
+    );
+    expect(result.githubEnv).toContain('OPENAPI_DRIFT_SENTRY_VALUE=\n');
+  });
+
+  it.each(['', 'off', 'on'])('passes drift Sentry=%j on', (driftSentry) => {
+    for (const environment of ['prod', 'staging'] as const) {
+      const result = runSelect(environment, '', '', driftSentry);
+      expect(result.status).toBe(0);
+      expect(result.githubEnv).toContain(
+        `OPENAPI_DRIFT_SENTRY_VALUE=${driftSentry}\n`
+      );
+    }
+  });
+
+  it.each(['ON', 'true', 'log', 'on ', 'on\noff'])(
+    'fails before anything is exported or called for drift Sentry=%j',
+    (driftSentry) => {
+      for (const environment of ['prod', 'staging'] as const) {
+        const result = runSelect(environment, '', '', driftSentry);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('Invalid OPENAPI_DRIFT_SENTRY value\n');
+        expect(result.githubEnv).toBe('');
+        expect(result.calls).toBe('');
+      }
+    }
+  );
+
+  it.each([
+    ['on', ''],
+    ['LOG', ''],
+    ['log ', ''],
+    ['enforce', ''],
+    ['', '2'],
+    ['', '-1'],
+    ['', '0.5x'],
+    ['', '1.5'],
+    ['', '.5'],
+    ['', '0.1234567'],
+    ['', '0.1\n1'],
+    ['', 'NaN']
+  ])(
+    'fails before anything is exported or called for request=%j sample rate=%j',
+    (requestValidation, rate) => {
+      for (const environment of ['prod', 'staging'] as const) {
+        const result = runSelect(environment, requestValidation, rate);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toMatch(/^Invalid OPENAPI_/);
+        expect(result.githubEnv).toBe('');
+        expect(result.calls).toBe('');
+      }
+    }
+  );
 });

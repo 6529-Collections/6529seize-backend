@@ -89,6 +89,41 @@ it('honors the signed action evidence backoff instead of an unrelated due action
     .find((entry) => entry instanceof SendMessageCommand) as SendMessageCommand;
   expect(command.input.DelaySeconds).toBe(900);
 });
+
+it('checks a manual receipt after 15 seconds while the wallet waits to retry', async () => {
+  const launch = record();
+  launch.data.events = [];
+  launch.data.wallet_blocks = {
+    'phase-0': { reason: 'ADMIN_REQUIRED', attempts: 1, retry_at: 3000 }
+  };
+  launch.data.manual_transactions = [{ hash: 'manual', state: 'PENDING' }];
+  await continueLaunch(launch, 1000, true);
+  const commands = jest.mocked(SQSClient.prototype.send).mock.calls;
+  expect(commands.map(([command]) => command)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    ])
+  );
+});
+it.each(['SIGNED', 'RESERVED'] as const)(
+  'checks a %s action before the backoff for an old manual receipt',
+  async (state) => {
+    const launch = record();
+    launch.data.events = [];
+    launch.data.manual_transactions = [
+      { hash: 'manual', state: 'PENDING', submitted_at: 1 }
+    ];
+    launch.data.actions[0].state = state;
+    await continueLaunch(launch, 1000, true);
+    expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    );
+  }
+);
 it('keeps immutable schedules when duplicate delivery races, but surfaces other scheduling failures', async () => {
   send.mockRejectedValueOnce(
     Object.assign(new Error('exists'), { name: 'ConflictException' })
@@ -141,4 +176,70 @@ it('rejects malformed queue payloads rather than scanning unrelated jobs', () =>
     id: 'x',
     revision: 2
   });
+});
+
+it('keeps checking finalized manual Research supply with automation paused and the wallet retry exhausted', async () => {
+  const launch = record();
+  const research = launch.data.actions.find(
+    (action) => action.id === 'research-airdrop'
+  )!;
+  launch.state = 'PAUSED';
+  for (const action of launch.data.actions) {
+    if (action !== research) action.state = 'CONFIRMED';
+  }
+  research.window_reported = true;
+  research.manual_hashes = ['manual'];
+  launch.data.wallet_blocks = {
+    'post-mint': { reason: 'ADMIN_REQUIRED', attempts: 2, retry_at: null }
+  };
+  launch.data.manual_transactions = [
+    {
+      hash: 'manual',
+      state: 'CONFIRMED',
+      action: 'RESEARCH_AIRDROP',
+      block_number: 100
+    }
+  ];
+  await continueLaunch(launch, research.deadline + 1, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 60 })
+    })
+  );
+  expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
+    true
+  );
+  research.supply_evidence = {
+    status: 'VERIFIED',
+    block_number: 100,
+    checked_at: 1
+  };
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, research.deadline - 300, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 180 })
+    })
+  );
+  launch.state = 'RUNNING';
+  research.window_reported = false;
+  delete launch.data.wallet_blocks;
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, research.deadline - 300, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 15 })
+    })
+  );
+  for (const state of ['COMPLETED', 'CANCELLED'] as const) {
+    launch.state = state;
+    expect(launchNeedsContinuation(launch, research.deadline, false)).toBe(
+      false
+    );
+  }
+  launch.state = 'PAUSED';
+  research.research_review_block = 100;
+  expect(launchNeedsContinuation(launch, research.deadline + 1, false)).toBe(
+    false
+  );
 });

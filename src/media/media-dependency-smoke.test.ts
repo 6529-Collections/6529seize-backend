@@ -42,7 +42,7 @@ it.each([
     expect(
       await withMediaDependencySmoke(business)(event, context, callback)
     ).toBe('business-result');
-    expect(business).toHaveBeenCalledWith(event, context, callback);
+    expect(business).toHaveBeenCalledWith(event, context);
   }
 );
 
@@ -52,4 +52,9 @@ it('preserves SQS partial-batch responses without changing their contents', asyn
   expect(
     await withMediaDependencySmoke(business)({ Records: [] }, context, callback)
   ).toBe(response);
+});
+
+it('exposes no callback parameter for the Node.js 24 runtime', () => {
+  // nodejs24.x fails every invocation of a handler declaring 3+ parameters.
+  expect(withMediaDependencySmoke(jest.fn()).length).toBeLessThan(3);
 });

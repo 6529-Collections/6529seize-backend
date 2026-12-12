@@ -1,10 +1,43 @@
+import * as fc from 'fast-check';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import * as yaml from 'js-yaml';
 import {
   generateOpenApiRouteFiles,
-  OpenApiDocument
+  OpenApiDocument,
+  routerAuthOfSecurity
 } from './generate-openapi-routes';
 
+const SECURITY_OF_AUTH = {
+  required: [{ bearerAuth: [] }],
+  optional: [{ bearerAuth: [] }, {}],
+  none: []
+};
+
+/** Gives each opted-in operation without `security` the one its auth needs. */
+function withDocumentedAuth(document: OpenApiDocument): OpenApiDocument {
+  const paths = Object.fromEntries(
+    Object.entries(document.paths ?? {}).map(([path, item]) => [
+      path,
+      Object.fromEntries(
+        Object.entries(item).map(([method, operation]) => [
+          method,
+          operation?.security || !operation?.['x-6529-router']
+            ? operation
+            : {
+                ...operation,
+                security:
+                  SECURITY_OF_AUTH[operation['x-6529-router'].auth ?? 'none']
+              }
+        ])
+      )
+    ])
+  );
+  return { ...document, paths };
+}
+
 function getFile(document: OpenApiDocument, relativePath: string): string {
-  const file = generateOpenApiRouteFiles(document).find(
+  const file = generateOpenApiRouteFiles(withDocumentedAuth(document)).find(
     (candidate) => candidate.relativePath === relativePath
   );
   if (!file) {
@@ -59,6 +92,92 @@ describe('generateOpenApiRouteFiles', () => {
       'handlePatchPrivateRecord(req)'
     );
     expect(getFile(document, 'operations.ts')).not.toContain('"If-Match"');
+  });
+
+  it('resolves component parameter refs', () => {
+    const document: OpenApiDocument = {
+      components: {
+        parameters: {
+          PasswordHeader: {
+            name: 'x-6529-auth',
+            in: 'header',
+            schema: { type: 'string' }
+          },
+          PageParam: {
+            name: 'page',
+            in: 'query',
+            schema: { type: 'integer' }
+          }
+        }
+      },
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [
+              { $ref: '#/components/parameters/PasswordHeader' },
+              { $ref: '#/components/parameters/PageParam' }
+            ],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'handleGetMemesLite(req)'
+    );
+    const operations = getFile(document, 'operations.ts');
+    expect(operations).toContain('"page"?: number;');
+    expect(operations).not.toContain('"x-6529-auth"');
+  });
+
+  it('fails when a parameter ref does not resolve to a parameter', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [{ $ref: '#/components/parameters/Missing' }],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for getMemesLite: parameter $ref #/components/parameters/Missing does not resolve to a parameter'
+    );
   });
   it('generates typed route wiring only for opted-in operations', () => {
     const document: OpenApiDocument = {
@@ -331,6 +450,246 @@ describe('generateOpenApiRouteFiles', () => {
     );
   });
 
+  it('types an inline primitive or primitive array response', () => {
+    const operation = (
+      operationId: string,
+      schema: Record<string, unknown>
+    ) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': { content: { 'application/json': { schema } } }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string' }
+          })
+        },
+        '/rep/categories/availability': {
+          get: operation('checkRepCategoryAvailability', {
+            type: 'boolean',
+            example: true
+          })
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', {
+            type: 'integer',
+            nullable: true
+          })
+        },
+        '/rep/categories/scores': {
+          get: operation('getRepCategoryScores', {
+            type: 'array',
+            items: { type: 'number', nullable: true }
+          })
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryScoresResponse = (number | null)[];'
+    );
+    expect(operations).not.toContain('@/api/generated/models/');
+  });
+
+  it('keeps a route raw when its 200 documents CSV next to an inline JSON primitive', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories/export': {
+          get: {
+            operationId: 'exportRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleExportRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': { schema: { type: 'string' } },
+                  'text/csv': { schema: { type: 'string' } }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const routes = getFile(document, 'openapi-generated.routes.ts');
+
+    expect(routes).toContain(
+      [
+        '    await runOpenApiRawOperation(req, res, () =>',
+        '      handleExportRepCategories(req, res)',
+        '    );'
+      ].join('\n')
+    );
+  });
+
+  it.each([
+    ['an inline enum', { type: 'string', enum: ['REP', 'NIC'] }],
+    ['an inline object', { type: 'object', properties: {} }],
+    [
+      'an inline array of objects',
+      { type: 'array', items: { type: 'object' } }
+    ],
+    ['an inline composed schema', { oneOf: [{ type: 'string' }] }]
+  ])('refuses %s 200 response, which needs a model', (_, schema) => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: {
+            operationId: 'searchRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleSearchRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': { content: { 'application/json': { schema } } }
+            }
+          }
+        }
+      }
+    };
+
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for searchRepCategories'
+    );
+  });
+
+  it('types a named primitive or primitive array response without a model import', () => {
+    const operation = (operationId: string, schemaName: string) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': {
+          content: {
+            'application/json': {
+              schema: { $ref: `#/components/schemas/${schemaName}` }
+            }
+          }
+        }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', 'ApiRepCategoryNames')
+        },
+        '/rep/categories/availability': {
+          get: operation(
+            'checkRepCategoryAvailability',
+            'ApiRepCategoryAvailability'
+          )
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', 'ApiRepCategoryCount')
+        },
+        '/rep/categories/top': {
+          get: operation('getTopRepCategories', 'ApiRepCategoryKind')
+        },
+        '/rep/categories/note': {
+          get: operation('getRepCategoryNote', 'ApiRepCategoryNote')
+        },
+        '/rep/categories/notes': {
+          get: operation('getRepCategoryNotes', 'ApiRepCategoryNotes')
+        },
+        '/rep/categories/either': {
+          get: operation('getRepCategoryEither', 'ApiRepCategoryEither')
+        }
+      },
+      components: {
+        schemas: {
+          ApiRepCategoryNames: { type: 'array', items: { type: 'string' } },
+          ApiRepCategoryAvailability: { type: 'boolean' },
+          ApiRepCategoryCount: { type: 'integer' },
+          ApiRepCategoryKind: { type: 'string', enum: ['REP', 'NIC'] },
+          ApiRepCategoryNote: { type: 'string', nullable: true },
+          ApiRepCategoryNotes: {
+            type: 'array',
+            nullable: true,
+            items: { type: 'string', nullable: true }
+          },
+          ApiRepCategoryEither: {
+            type: 'string',
+            oneOf: [{ format: 'date' }, { format: 'uuid' }]
+          }
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number;'
+    );
+    expect(operations).not.toContain('models/ApiRepCategoryNames');
+    expect(operations).not.toContain('models/ApiRepCategoryAvailability');
+    expect(operations).not.toContain('models/ApiRepCategoryCount');
+    expect(operations).toContain(
+      'export type GetRepCategoryNoteResponse = string | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryNotesResponse = (string | null)[] | null;'
+    );
+    // A string enum or a composed schema has a generated model, so it is
+    // still imported.
+    expect(operations).toContain(
+      "import { ApiRepCategoryKind } from '@/api/generated/models/ApiRepCategoryKind';"
+    );
+    expect(operations).toContain(
+      "import { ApiRepCategoryEither } from '@/api/generated/models/ApiRepCategoryEither';"
+    );
+  });
+
   it('generates request body model types for json body refs', () => {
     const document: OpenApiDocument = {
       paths: {
@@ -442,7 +801,13 @@ describe('generateOpenApiRouteFiles', () => {
     const operations = getFile(document, 'operations.ts');
 
     expect(routes).toContain('res: Response<DownloadDropV2VotersByIdResponse>');
-    expect(routes).toContain('await handleDownloadDropV2VotersById(req, res);');
+    expect(routes).toContain(
+      [
+        '    await runOpenApiRawOperation(req, res, () =>',
+        '      handleDownloadDropV2VotersById(req, res)',
+        '    );'
+      ].join('\n')
+    );
     expect(routes).not.toContain('Response<ApiResponse');
     expect(operations).toContain(
       'export type DownloadDropV2VotersByIdResponse = string;'
@@ -548,6 +913,7 @@ describe('generateOpenApiRouteFiles', () => {
     expect(routes).toContain(
       [
         "router.get(\n  '/v2/drops',",
+        "  openApiOperation('getDropsV2'),",
         '  maybeAuthenticatedUser(),',
         '  cacheRequest({ ttl: Time.seconds(900), authDependent: true }),',
         '  async ('
@@ -625,5 +991,138 @@ describe('generateOpenApiRouteFiles', () => {
     expect(() => generateOpenApiRouteFiles(document)).toThrow(
       'Duplicate generated route GET /v2/drops/:id'
     );
+  });
+});
+
+describe('auth consistency', () => {
+  function documentWith(
+    operations: {
+      path: string;
+      auth: 'required' | 'optional' | 'none';
+      security?: Record<string, string[]>[];
+    }[],
+    globalSecurity?: Record<string, string[]>[]
+  ): OpenApiDocument {
+    return {
+      security: globalSecurity,
+      paths: Object.fromEntries(
+        operations.map(({ path, auth, security }, index) => [
+          path,
+          {
+            get: {
+              operationId: `operation${index}`,
+              security,
+              'x-6529-router': {
+                enabled: true,
+                auth,
+                handler: { import: '@/api/handlers', name: `handle${index}` }
+              },
+              responses: {
+                '200': {
+                  content: {
+                    'application/json': {
+                      schema: { $ref: '#/components/schemas/ApiThing' }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ])
+      )
+    };
+  }
+
+  it('maps security to the router auth it documents', () => {
+    expect(routerAuthOfSecurity([{ bearerAuth: [] }])).toBe('required');
+    expect(routerAuthOfSecurity([{ bearerAuth: [] }, {}])).toBe('optional');
+    expect(routerAuthOfSecurity([{}, { bearerAuth: [] }])).toBe('optional');
+    expect(routerAuthOfSecurity([])).toBe('none');
+    expect(routerAuthOfSecurity([{}])).toBe('none');
+    // Handlers check other schemes themselves; the router does not.
+    expect(routerAuthOfSecurity([{ cmsAgentGrant: [] }])).toBe('none');
+    expect(
+      routerAuthOfSecurity([{ bearerAuth: [] }, { cmsAgentGrant: [] }])
+    ).toBeNull();
+    expect(
+      routerAuthOfSecurity([{ bearerAuth: [] }, {}, { cmsAgentGrant: [] }])
+    ).toBeNull();
+  });
+
+  it('does not depend on the order of the alternatives', () => {
+    const alternative = fc.constantFrom<Record<string, string[]>>(
+      { bearerAuth: [] },
+      {},
+      { cmsAgentGrant: [] },
+      { bearerAuth: [], cmsAgentGrant: [] }
+    );
+    fc.assert(
+      fc.property(fc.array(alternative, { maxLength: 5 }), (security) => {
+        expect(routerAuthOfSecurity([...security].reverse())).toBe(
+          routerAuthOfSecurity(security)
+        );
+      })
+    );
+  });
+
+  it('uses the global security when an operation has none of its own', () => {
+    const document = documentWith(
+      [
+        { path: '/inherits', auth: 'required' },
+        { path: '/public', auth: 'none', security: [] }
+      ],
+      [{ bearerAuth: [] }]
+    );
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
+  });
+
+  it('lists every operation whose security disagrees with its auth', () => {
+    const document = documentWith(
+      [
+        { path: '/optional-inherits', auth: 'optional' },
+        {
+          path: '/required-allows-anonymous',
+          auth: 'required',
+          security: [{ bearerAuth: [] }, {}]
+        },
+        { path: '/none-inherits', auth: 'none' },
+        {
+          path: '/optional-or-grant',
+          auth: 'optional',
+          security: [{ bearerAuth: [] }, { cmsAgentGrant: [] }]
+        },
+        { path: '/fine', auth: 'optional', security: [{ bearerAuth: [] }, {}] }
+      ],
+      [{ bearerAuth: [] }]
+    );
+    expect(() => generateOpenApiRouteFiles(document)).toThrow(
+      [
+        'x-6529-router.auth and security disagree for 4 operation(s).',
+        'The router enforces auth; security documents it. Make security match:',
+        '  required: [{ bearerAuth: [] }] (or the global security)',
+        '  optional: [{ bearerAuth: [] }, {}]',
+        '  none: no bearerAuth requirement, for example security: []',
+        '- GET /optional-inherits (operation0): x-6529-router.auth is optional, security says required',
+        '- GET /required-allows-anonymous (operation1): x-6529-router.auth is required, security says optional',
+        '- GET /none-inherits (operation2): x-6529-router.auth is none, security says required',
+        '- GET /optional-or-grant (operation3): x-6529-router.auth is optional, security [{"bearerAuth":[]},{"cmsAgentGrant":[]}] is none of them'
+      ].join('\n')
+    );
+  });
+
+  it('passes for openapi.yaml', () => {
+    const document = yaml.load(
+      readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
+    ) as OpenApiDocument;
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
+  });
+
+  it('ignores operations that are not generated', () => {
+    const document = documentWith(
+      [{ path: '/x', auth: 'optional' }],
+      [{ bearerAuth: [] }]
+    );
+    document.paths!['/x']!.get!['x-6529-router']!.enabled = false;
+    expect(() => generateOpenApiRouteFiles(document)).not.toThrow();
   });
 });

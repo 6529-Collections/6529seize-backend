@@ -16,6 +16,7 @@ import type { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
 import {
   LaunchAction,
   LaunchData,
+  LaunchRpcReadError,
   LaunchRpcUnavailableError,
   LaunchSafetyError,
   LaunchWalletBlockError,
@@ -27,6 +28,8 @@ import {
   transactionAirdropRecipients
 } from '@/drop-forge/drop-forge.types';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
+import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
+import { isTransientRpcInternalError } from '@/ethereum-rpc/transient-rpc-retry';
 import {
   artistPaymentQuote,
   assertPaymentQuote,
@@ -34,7 +37,9 @@ import {
 } from '@/drop-forge/drop-forge.payment';
 import {
   assertResearchTiming,
+  hasOutstandingResearchPrerequisites,
   isResearchAirdrop,
+  manualResearchReceiptBlock,
   researchAirdropAmount,
   verifyResearchSupply
 } from '@/drop-forge/drop-forge.research';
@@ -47,7 +52,7 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
       request,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
-          () => reject(new LaunchSafetyError('RPC verification timed out')),
+          () => reject(new LaunchRpcReadError('RPC verification timed out')),
           10000
         );
       })
@@ -55,6 +60,17 @@ export async function rpcWithDeadline<T>(request: Promise<T>): Promise<T> {
   } finally {
     if (timeout) clearTimeout(timeout);
   }
+}
+
+function isProviderAccessDenied(error: unknown): boolean {
+  if (!isError(error, 'SERVER_ERROR')) return false;
+  const status: unknown =
+    error.response?.statusCode ?? error.info?.responseStatus;
+  return (
+    status === 401 ||
+    status === 403 ||
+    (typeof status === 'string' && /^(401|403)(?:\s|$)/.test(status))
+  );
 }
 
 const params =
@@ -292,7 +308,7 @@ export class EthereumLaunchChain implements LaunchChain {
   async now(): Promise<number> {
     const block = await rpcWithDeadline(this.provider.getBlock('latest'));
     if (!block || Math.abs(Date.now() / 1000 - block.timestamp) > 120)
-      throw new LaunchSafetyError('RPC latest block is stale');
+      throw new LaunchRpcReadError('RPC latest block is stale');
     return block.timestamp;
   }
   async remainingEditions(data: LaunchData): Promise<number> {
@@ -912,14 +928,7 @@ export class EthereumLaunchChain implements LaunchChain {
     action: LaunchAction
   ): Promise<{ total: number } | null> {
     assertResearchTiming(data, action, await this.now());
-    if (
-      data.actions.some(
-        (it) =>
-          it.kind === 'AIRDROP' &&
-          !isResearchAirdrop(it) &&
-          !isLaunchActionSettled(it)
-      )
-    )
+    if (hasOutstandingResearchPrerequisites(data))
       throw new LaunchSafetyError(
         'Reconcile outstanding subscriber, artist and team deliveries before Research top-up'
       );
@@ -932,7 +941,11 @@ export class EthereumLaunchChain implements LaunchChain {
       throw new LaunchSafetyError(
         'Claim configuration changed before research reconciliation'
       );
-    const evidence = await this.verifiedSupply(data, action);
+    const evidence = await this.verifiedSupply(
+      data,
+      action,
+      manualResearchReceiptBlock(data, action)
+    );
     return researchAirdropAmount(evidence.rpc_total!, data.edition_size) === 0
       ? { total: evidence.rpc_total! }
       : null;
@@ -971,6 +984,28 @@ export class EthereumLaunchChain implements LaunchChain {
     }
     return phaseIndex;
   }
+
+  private async readConfirmedConfiguration(
+    data: LaunchData
+  ): Promise<Result | null> {
+    try {
+      const head = await rpcWithDeadline(this.provider.getBlockNumber());
+      return await this.readClaim(
+        data,
+        Math.max(0, head - this.config.confirmations + 1)
+      );
+    } catch (error) {
+      if (isProviderAccessDenied(error)) throw error;
+      const retryable = isError(error, 'CALL_EXCEPTION')
+        ? isTransientRpcInternalError(error)
+        : isRetryableProviderError(error);
+      if (!retryable) throw error;
+      throw new LaunchRpcUnavailableError(
+        'Confirmed claim configuration is temporarily unavailable'
+      );
+    }
+  }
+
   async completed(
     data: LaunchData,
     action: LaunchAction
@@ -986,11 +1021,7 @@ export class EthereumLaunchChain implements LaunchChain {
     if (isResearchAirdrop(action)) return this.researchCompleted(data, action);
     if (!['INITIALIZE', 'UPDATE', 'METADATA'].includes(action.kind))
       return null;
-    const head = await rpcWithDeadline(this.provider.getBlockNumber());
-    const claim = await this.readClaim(
-      data,
-      Math.max(0, head - this.config.confirmations + 1)
-    );
+    const claim = await this.readConfirmedConfiguration(data);
     if (!claim) return null;
     if (Number(claim.tokenId) !== data.claim_id)
       throw new LaunchSafetyError(

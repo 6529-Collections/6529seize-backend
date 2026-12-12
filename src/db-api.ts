@@ -491,7 +491,7 @@ export async function fetchNFTs(
     params.nfts = nfts.split(',');
   }
 
-  return fetchPaginated<NFT & { has_distribution: boolean }>(
+  return fetchPaginated<NFT & { has_distribution: number }>(
     NFTS_TABLE,
     params,
     `contract desc, id ${sortDir}`,

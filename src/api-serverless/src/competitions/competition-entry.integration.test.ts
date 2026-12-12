@@ -43,6 +43,12 @@ import { competitionCommandRepository } from '@/competitions/competition-command
 import { Time } from '@/time';
 import { WavesFrozenException } from '@/waves-freeze/waves-freeze';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
+import {
+  HELD_CASES,
+  holdOnChain,
+  wavesFrozenBeforeSwitchOn,
+  writeMirroredPolicy
+} from '@/tests/fixtures/waves-scope-held.fixture';
 import { PageSortDirection } from '@/api/page-request';
 import {
   withLegacyCompetitionGetFacade,
@@ -70,14 +76,33 @@ const privateParent = aWave(
   { id: 'entry-private-parent', name: 'Private parent' }
 );
 const otherWave = aWave({}, { id: 'entry-other-hub', name: 'Other hub' });
-const ctx = {
-  authenticationContext: new AuthenticationContext({
-    authenticatedWallet: wallet.address,
-    authenticatedProfileId: actor,
-    roleProfileId: null,
-    activeProxyActions: []
-  })
-};
+const FREEZE = Date.UTC(2026, 10, 25);
+/** A group made after the freeze, as the chain mirror writes one. */
+const chainMembers = aUserGroup(
+  {
+    visible: true,
+    is_private: false,
+    is_direct_message: false,
+    created_at: new Date(FREEZE + 60_000)
+  },
+  { id: 'chain-members', name: 'Chain members' }
+);
+/**
+ * A new context for each test, made in the first beforeEach below. A
+ * context keeps some reads for its life, as one request does, so one
+ * context for the whole file would give a test an earlier test's reads.
+ */
+function newContext() {
+  return {
+    authenticationContext: new AuthenticationContext({
+      authenticatedWallet: wallet.address,
+      authenticatedProfileId: actor,
+      roleProfileId: null,
+      activeProxyActions: []
+    })
+  };
+}
+let ctx = newContext();
 const participation = {
   group_id: null,
   signature_required: false,
@@ -204,7 +229,7 @@ describeWithSeed(
   'Native entry commands and content history',
   [
     withWaves([wave, privateParent, otherWave]),
-    withUserGroups([nativeMembers, nativeExcluded]),
+    withUserGroups([nativeMembers, nativeExcluded, chainMembers]),
     withProfileGroups([
       { profile_group_id: nativeMembersId, profile_id: actor }
     ]),
@@ -251,6 +276,7 @@ describeWithSeed(
   () => {
     let originalApiBaseUrl: string | undefined;
     beforeEach(() => {
+      ctx = newContext();
       requestMetadata = [];
       originalApiBaseUrl = process.env.API_BASE_URL;
       process.env.API_BASE_URL = 'https://api.6529.io/api';
@@ -327,6 +353,36 @@ describeWithSeed(
         expect(insertDrop).toHaveBeenCalledTimes(1);
         expect(await entryRows()).toEqual([]);
       });
+    });
+
+    describe('in an imported wave the chain holds, before the switch-on', () => {
+      wavesFrozenBeforeSwitchOn(FREEZE);
+
+      it.each(HELD_CASES)(
+        'refuses a new entry with 423 WAVES_FROZEN before its drop is written (%s, read from %s)',
+        async (policy, way) => {
+          jest
+            .spyOn(userGroupsService, 'getGroupsUserIsEligibleFor')
+            .mockResolvedValue([chainMembers.id]);
+          await writeMirroredPolicy(wave.id, policy, chainMembers.id);
+          // By the rule alone the wave stays on 6529.io and takes entries.
+          await expect(
+            service.create(wave.id, competitionId, request(), ctx)
+          ).resolves.toMatchObject({ wave_id: wave.id });
+
+          await holdOnChain(wave.id, way);
+          const insertDrop = jest.spyOn(dropsDb, 'insertDrop');
+          await expect(
+            service.create(wave.id, competitionId, request(), ctx)
+          ).rejects.toBeInstanceOf(WavesFrozenException);
+          expect(insertDrop).not.toHaveBeenCalled();
+          expect(
+            await sqlExecutor.execute(
+              `select id from ${tables.COMPETITION_ENTRIES_TABLE}`
+            )
+          ).toHaveLength(1);
+        }
+      );
     });
 
     it.each([false, true])(

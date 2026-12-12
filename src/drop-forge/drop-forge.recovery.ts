@@ -1,4 +1,5 @@
 import { Transaction } from 'ethers';
+import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { LaunchChain } from '@/drop-forge/drop-forge.chain';
@@ -8,6 +9,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  isPendingLaunchReport,
   LaunchAction,
   clearAirdropCap,
   LaunchRecord,
@@ -17,13 +19,23 @@ import {
   RecoveryAttempt,
   RecoveryLedger
 } from '@/drop-forge/drop-forge.types';
-import { mirrorCompletion } from '@/drop-forge/drop-forge.completion';
+import {
+  completeLaunchIfSettled,
+  mirrorCompletion,
+  recordObservedCompletion
+} from '@/drop-forge/drop-forge.completion';
+import { assertCanonicalManualHistory } from '@/drop-forge/drop-forge.manual';
 import { sourceMatchesLaunch } from '@/drop-forge/drop-forge.plan';
 import {
   RecoveryEvidence,
   validateRecoveryTransaction
 } from '@/drop-forge/drop-forge.recovery-chain';
 import { RequestContext } from '@/request.context';
+import {
+  blocksResearchDelivery,
+  isResearchAirdrop,
+  manualResearchReceiptBlock
+} from '@/drop-forge/drop-forge.research';
 import {
   artistPaymentLimit,
   disabledActionReason,
@@ -123,7 +135,7 @@ export class DropForgeRecovery {
             throw new LaunchSafetyError(
               'Enable Automatic launch before authorizing fresh-nonce delivery'
             );
-          await this.retry(record, action, pending, request.operation);
+          await this.retry(record, action, pending, request.operation, txCtx);
         } else {
           await this.queueReplacement(
             record,
@@ -288,7 +300,8 @@ export class DropForgeRecovery {
     record: LaunchRecord,
     action: LaunchAction,
     pending: Reservation,
-    operation: string
+    operation: string,
+    ctx: RequestContext
   ): Promise<void> {
     const recovery = action.recovery;
     if (
@@ -315,20 +328,59 @@ export class DropForgeRecovery {
       throw new LaunchSafetyError(
         'Recovery winner is no longer finalized and canonical; retry is prohibited'
       );
-    const now = await this.chain.now();
     if (record.state === 'CANCELLED' || record.state === 'COMPLETED')
       throw new LaunchSafetyError(
         'Terminal launch requires manual delivery; automatic restart is prohibited'
       );
-    if (operation === 'DELIVER_REMAINING') {
+    const completed = await this.verifyResearchRetry(record, action);
+    if (completed) {
+      await this.completeRecoveredResearch(record, action, completed, ctx);
+      if (completeLaunchIfSettled(record)) return;
+    } else {
+      this.queueFreshDelivery(
+        record,
+        action,
+        recovery,
+        operation,
+        await this.chain.now()
+      );
+    }
+    record.state = 'RUNNING';
+    record.error = null;
+  }
+
+  private async completeRecoveredResearch(
+    record: LaunchRecord,
+    action: LaunchAction,
+    completed: { total: number },
+    ctx: RequestContext
+  ): Promise<void> {
+    delete action.unsigned_tx;
+    delete action.window_reported;
+    clearAirdropCap(action);
+    recordObservedCompletion(record, action, completed);
+    await mirrorCompletion(record, ctx);
+  }
+
+  private queueFreshDelivery(
+    record: LaunchRecord,
+    action: LaunchAction,
+    recovery: RecoveryLedger,
+    operation: string,
+    now: number
+  ): void {
+    const lateDelivery = operation === 'DELIVER_REMAINING';
+    if (lateDelivery) {
       if (action.kind !== 'AIRDROP' || now < record.data.phases.at(-1)!.end)
         throw new LaunchSafetyError(
           'Late delivery is only available for outstanding airdrops after all minting closes'
         );
-      action.late_delivery = true;
-      action.deadline = now + 86400;
     } else if (now >= action.deadline - 120)
       throw new LaunchSafetyError('Original execution window has closed');
+    if (lateDelivery) {
+      action.late_delivery = true;
+      action.deadline = now + 86400;
+    }
     action.recovery_history = [...(action.recovery_history ?? []), recovery];
     delete action.recovery;
     delete action.signed_tx;
@@ -341,8 +393,49 @@ export class DropForgeRecovery {
     delete action.attempt_error;
     delete action.retry_at;
     delete action.window_reported;
-    record.state = 'RUNNING';
-    record.error = null;
+  }
+  private async verifyResearchRetry(
+    record: LaunchRecord,
+    action: LaunchAction
+  ): Promise<{ total: number } | null | undefined> {
+    if (!isResearchAirdrop(action)) return null;
+
+    const checkedAction = { ...action };
+    const completed =
+      !action.research_review_block &&
+      !action.research_recheck &&
+      manualResearchReceiptBlock(record.data, action) > 0
+        ? await this.refreshResearchSupply(record, checkedAction)
+        : null;
+    if (blocksResearchDelivery(record.data, checkedAction))
+      throw new LaunchSafetyError(
+        'Research needs manual reconciliation before further delivery'
+      );
+    action.supply_evidence = checkedAction.supply_evidence;
+    return completed;
+  }
+  private async refreshResearchSupply(
+    record: LaunchRecord,
+    action: LaunchAction
+  ): Promise<{ total: number } | null | undefined> {
+    try {
+      const completed = await this.chain.completed?.(record.data, action);
+      if (completed) {
+        // The recovery request requires no pending manual proofs. Recheck
+        // existing receipts without processing or retagging manual work here.
+        await assertCanonicalManualHistory(record, this.chain, this.config);
+      }
+      return completed;
+    } catch (error) {
+      if (
+        error instanceof LaunchSafetyError ||
+        !isRetryableProviderError(error)
+      )
+        throw error;
+      throw new LaunchRpcUnavailableError(
+        'Research supply verification is temporarily unavailable; retry when the provider recovers'
+      );
+    }
   }
   async tick(launch: string): Promise<void> {
     try {
@@ -360,7 +453,7 @@ export class DropForgeRecovery {
             .reverse()
             .find((it) => !it.signed_tx);
           if (attempt) {
-            if (record.data.events.some((it) => !it.drop_id)) return null;
+            if (record.data.events.some(isPendingLaunchReport)) return null;
             if (attempt.operation === 'ORIGINAL' || !this.chain.prepareRecovery)
               throw new LaunchSafetyError('Recovery signing is unavailable');
             const cap =

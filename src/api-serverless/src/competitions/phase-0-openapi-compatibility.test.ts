@@ -33,17 +33,35 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
   // fields and older clients remain compatible with this additive field.
-  'schema ApiWaveMentionSearchResult.required': ['level'],
+  // They also gain the identity's chain_id (see the identity schemas below).
+  'schema ApiWaveMentionSearchResult.required': ['level', 'chain_id'],
   // Settings responses gain the four-wallet consolidation policy; existing
   // fields are unchanged, so older clients keep working.
   'schema ApiSeizeSettings.required': ['consolidation'],
   // Waves, wave summaries and groups gain stays_on_site: a response field
-  // added, so existing clients are unaffected.
-  'schema ApiWave.required': ['stays_on_site'],
-  'schema ApiWaveMin.required': ['stays_on_site'],
-  'schema ApiGroupFull.required': ['stays_on_site'],
+  // added, so existing clients are unaffected. They and the groups a wave
+  // shows then gain chain_id (null while not on the 6529 chain) the same way.
+  'schema ApiWave.required': ['stays_on_site', 'chain_id'],
+  'schema ApiWaveMin.required': ['stays_on_site', 'chain_id'],
+  'schema ApiGroupFull.required': ['stays_on_site', 'chain_id'],
+  'schema ApiGroup.required': ['chain_id'],
   // V2 wave overviews, the wave embedded in v2 drops, gain it the same way.
-  'schema ApiWaveOverview.required': ['stays_on_site']
+  'schema ApiWaveOverview.required': ['stays_on_site', 'chain_id'],
+  // Identity objects gain chain_id, the identity's id on the 6529 chain: a
+  // response field added, so existing clients are unaffected.
+  'schema ApiIdentity.required': ['chain_id'],
+  'schema ApiIdentityOverview.required': ['chain_id'],
+  'schema ApiProfileMin.required': ['chain_id'],
+  'schema ApiCommunityMemberMinimal.required': ['chain_id'],
+  // Every NFT row has always carried edition_size_floor (an int column of the
+  // nfts table); the spec now lists it.
+  'schema ApiNft.required': ['edition_size_floor'],
+  // Drops and reply previews gain chain_id, the entry's id on the 6529 chain
+  // (null for a drop that isn't one): a response field added.
+  'schema ApiDrop.required': ['chain_id'],
+  'schema ApiDropV2.required': ['chain_id'],
+  'schema ApiDropWithoutWave.required': ['chain_id'],
+  'schema ApiReplyToDropV2.required': ['chain_id']
 };
 
 const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
@@ -54,9 +72,16 @@ const ACCEPTED_NULLABLE_REFERENCE_EXTENSIONS = new Set([
 const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   // Reply previews preserve authors without pictures by omitting optional pfp.
   'schema ApiReplyToDropAuthor.required': ['pfp'],
+  // Wave metrics omit the caller's latest drop time when there is none.
+  'schema ApiWaveMetrics.required': ['your_latest_drop_timestamp'],
+  // The consolidated owner balance has never carried xTDH.
+  'schema ApiOwnerBalance.required': ['xtdh', 'xtdh_rank'],
   'schema ApiSeizeSettings.required': [
     'all_drops_notifications_subscribers_limit'
-  ]
+  ],
+  // NFT media rows: NextGen rows have never carried an id, and only The Memes,
+  // gradients and Meme Lab rows carry animation_compact.
+  'schema ApiNftMedia.required': ['id', 'animation_compact']
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -71,6 +96,195 @@ const ACCEPTED_REMOVED_RESPONSE_MAX_LENGTHS = new Set([
 const ACCEPTED_RELAXED_REQUIRED_FLAGS = new Set([
   'GET /v2/waves/{waveId}/search.parameters.query:term.required',
   'GET /identities.parameters.query:handle.required'
+]);
+
+// The snapshot described these reads differently from what the API has always
+// returned or accepted. Each value is the corrected contract, so any other
+// change at these locations still fails.
+const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
+  string,
+  unknown
+>([
+  // /nft-link has always sent one link object; the spec's untyped `items`
+  // read as a list.
+  [
+    'GET /nft-link.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftLinkResponse' }
+  ],
+  // These responses were always one page object, never a list of pages.
+  [
+    'GET /nfts.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftsPage' }
+  ],
+  [
+    'GET /transactions.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiTransactionPage' }
+  ],
+  [
+    'GET /owners-balances.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiOwnerBalancePage' }
+  ],
+  [
+    'GET /nft-owners.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftOwnerPage' }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiNftOwnerPage' }
+  ],
+  // Owner balance rows carry no TDH or ranks.
+  [
+    'schema ApiOwnerBalancePage.properties.data.items',
+    { $ref: '#/components/schemas/ApiOwnerBalanceRow' }
+  ],
+  // Transactions pages hold at most 50 rows and accept the mints filter.
+  ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
+  [
+    'GET /transactions.parameters.query:filter.schema.enum',
+    ['sales', 'purchases', 'transfers', 'airdrops', 'mints', 'burns']
+  ],
+  // The waves list has always read these values in any letter case.
+  [
+    'GET /v2/waves.parameters.query:view.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Ss][Ee][Aa][Rr][Cc][Hh]|[Oo][Vv][Ee][Rr][Vv][Ii][Ee][Ww]|[Hh][Oo][Tt]|[Ff][Aa][Vv][Oo][Uu][Rr][Ii][Tt][Ee][Ss])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:overview_type.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Mm][Oo][Ss][Tt]_[Ss][Uu][Bb][Ss][Cc][Rr][Ii][Bb][Ee][Dd]|[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo]|[Ss][Cc][Oo][Rr][Ee][Dd]_[Rr][Ee][Cc][Ee][Nn][Tt][Ll][Yy]_[Dd][Rr][Oo][Pp][Pp][Ee][Dd]_[Tt][Oo])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:pinned.schema',
+    {
+      type: 'string',
+      pattern:
+        '^(|[Pp][Ii][Nn][Nn][Ee][Dd]|[Nn][Oo][Tt]_[Pp][Ii][Nn][Nn][Ee][Dd])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:score_sort.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Bb][Aa][Ll][Aa][Nn][Cc][Ee][Dd]|[Qq][Uu][Aa][Ll][Ii][Tt][Yy]|[Hh][Oo][Tt][Nn][Ee][Ss][Ss]|[Rr][Ee][Pp])$'
+    }
+  ],
+  [
+    'GET /v2/waves.parameters.query:visibility_tier.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Tt][Rr][Uu][Ss][Tt][Ee][Dd]_[Vv][Ii][Ss][Ii][Bb][Ll][Ee]|[Ee][Xx][Pp][Ll][Oo][Rr][Aa][Tt][Ii][Oo][Nn]_[Nn][Ee][Uu][Tt][Rr][Aa][Ll]|[Dd][Ee][Mm][Oo][Tt][Ee][Dd]|[Ss][Uu][Pp][Pp][Rr][Ee][Ss][Ss][Ee][Dd])$'
+    }
+  ],
+  // Owner pages have never capped page_size.
+  [
+    'GET /owners-balances.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  // The owner balances list has always read asc or desc in any letter case.
+  [
+    'GET /owners-balances.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
+  [
+    'GET /nft-owners.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1, default: 50 }
+  ],
+  // The community member list has always accepted up to 2000 per page.
+  [
+    'GET /community-members/top.parameters.query:page_size.schema.maximum',
+    2000
+  ],
+  // Memes mint stats pages have always accepted up to 2000 rows.
+  ['GET /memes-mint-stats.parameters.query:page_size.schema.maximum', 2000],
+  // A TDH edition's hodl rate has always been a decimal.
+  [
+    'schema ApiTdhEdition.properties.hodl_rate',
+    { type: 'number', format: 'double' }
+  ],
+  // NFT owner pages sort by asc or desc in any letter case, and anything else
+  // sorts descending; the consolidation route has never read sort_direction.
+  [
+    'GET /nft-owners.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
+  [
+    'GET /nft-owners/consolidation/{consolidation_key}.parameters.query:sort_direction.schema',
+    { type: 'string' }
+  ],
+  // Identity subscription lists answer with one page, never an array of pages.
+  [
+    'GET /identity-subscriptions/outgoing/{target_type}.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiOutgoingIdentitySubscriptionsPage' }
+  ],
+  [
+    'GET /identity-subscriptions/incoming/{target_type}/{target_id}.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiIncomingIdentitySubscriptionsPage' }
+  ],
+  // Meme Card rows from /memes_extended_data have never carried
+  // has_distribution and have always served metadata as JSON text.
+  [
+    'schema ApiMemesExtendedData.allOf',
+    [{ $ref: '#/components/schemas/ApiMemesExtendedDataNft' }]
+  ],
+  // The uploads date filter has always taken YYYYMMDD; a date-time is a 400.
+  [
+    'GET /uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
+  [
+    'GET /consolidated_uploads.parameters.query:date.schema',
+    { type: 'string', pattern: '\\d{8}', example: '20240101' }
+  ],
+  // int62 and int65 were typos for int64; the values were always 64-bit.
+  ['schema ApiIdentity.properties.cic.format', 'int64'],
+  ['schema ApiIdentity.properties.rep.format', 'int64'],
+  ['schema ApiIdentity.properties.level.format', 'int64'],
+  ['schema ApiWaveDecision.properties.decision_time.format', 'int64'],
+  ['schema ApiWaveDecisionV2.properties.decision_time.format', 'int64'],
+  // TDH and xTDH rates come from double columns and are served as decimals.
+  ['schema ApiIdentity.properties.tdh_rate.format', 'double'],
+  ['schema ApiIdentity.properties.xtdh_rate.format', 'double'],
+  ['schema ApiProfileMin.properties.tdh_rate.format', 'double'],
+  ['schema ApiProfileMin.properties.xtdh_rate.format', 'double'],
+  // NFT rows carry has_distribution as 1 or 0 from a SQL CASE, never a boolean.
+  ['schema ApiNft.properties.has_distribution.type', 'integer'],
+  // NFT media ids are integers for The Memes, gradients and Meme Lab and
+  // strings for ReMemes, so the field stays untyped, as in ApiNftHistoryChange.
+  [
+    'schema ApiNftMedia.properties.id',
+    {
+      description:
+        'The token id. An integer for The Memes, gradients and Meme Lab, a string for ReMemes, and absent for NextGen.'
+    }
+  ],
+  // Upload dates have always been YYYYMMDD text, never date-times.
+  [
+    'schema ApiUploadItem.properties.date',
+    {
+      type: 'string',
+      pattern: '^[0-9]{8}$',
+      description: "The upload's date as YYYYMMDD text, such as 20261209"
+    }
+  ]
+]);
+
+// The handler has always read these query parameters under other names.
+const ACCEPTED_RENAMED_PARAMETERS: ReadonlyMap<string, string> = new Map([
+  ['GET /transactions.parameters.query:wallets', 'wallet'],
+  ['GET /transactions.parameters.query:nfts', 'id']
 ]);
 
 const fixtureRoot = path.resolve(
@@ -93,6 +307,10 @@ function assertSchemaCompatible(
   current: unknown,
   location: string
 ): void {
+  if (ACCEPTED_CONTRACT_CORRECTIONS.has(location)) {
+    expect(current).toEqual(ACCEPTED_CONTRACT_CORRECTIONS.get(location));
+    return;
+  }
   if (Array.isArray(baseline)) {
     expect(Array.isArray(current)).toBe(true);
     const acceptedAdditions = ACCEPTED_ADDITIVE_ENUM_EXTENSIONS[location] ?? [];
@@ -186,13 +404,25 @@ function assertOperationCompatible(
   );
   for (const parameter of baseline.parameters ?? []) {
     const key = parameterKey(parameter);
+    const parameterLocation = `${location}.parameters.${key}`;
+    const renamed = ACCEPTED_RENAMED_PARAMETERS.get(parameterLocation);
+    if (renamed !== undefined) {
+      expect(currentParameters.has(key)).toBe(false);
+      const renamedParameter = { ...parameter, name: renamed };
+      const currentParameter = currentParameters.get(
+        parameterKey(renamedParameter)
+      );
+      expect(currentParameter).toBeDefined();
+      assertSchemaCompatible(
+        renamedParameter,
+        currentParameter,
+        parameterLocation
+      );
+      continue;
+    }
     const currentParameter = currentParameters.get(key);
     expect(currentParameter).toBeDefined();
-    assertSchemaCompatible(
-      parameter,
-      currentParameter,
-      `${location}.parameters.${key}`
-    );
+    assertSchemaCompatible(parameter, currentParameter, parameterLocation);
   }
 
   for (const [status, response] of Object.entries(baseline.responses ?? {})) {
@@ -273,6 +503,23 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
       expect(currentSchemas).toHaveProperty(name);
       assertSchemaCompatible(schema, currentSchemas[name], `schema ${name}`);
     }
+  });
+
+  it('keeps ApiMemesExtendedDataNft in step with ApiNft', () => {
+    const { ApiNft: nft, ApiMemesExtendedDataNft: memeNft } =
+      current.components.schemas;
+    const {
+      has_distribution: _hasDistribution,
+      metadata: _metadata,
+      ...sharedProperties
+    } = nft.properties;
+    const { metadata, ...memeSharedProperties } = memeNft.properties;
+    expect(memeNft.type).toEqual(nft.type);
+    expect(memeNft.required).toEqual(
+      nft.required.filter((field: string) => field !== 'has_distribution')
+    );
+    expect(memeSharedProperties).toEqual(sharedProperties);
+    expect(metadata.type).toEqual('string');
   });
 
   it('declares an integer display level on mention search results', () => {

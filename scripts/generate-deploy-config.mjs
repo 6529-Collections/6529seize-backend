@@ -120,7 +120,12 @@ ${indent(yamlList(serviceNames))}
           - nft-link-page-retry
           - market-depth-publication-lock
           - market-depth-wallet-activity-indexes
+          - market-depth-collection-activity-index
+          - market-depth-token-kind-activity-index
+          - market-depth-kind-first-activity-index
           - voting-credit-returns
+          - validator-wallets
+          - validator-accounts
           - wave-score-input-index
           - profile-groups-collation
           - profile-groups-collation-revert
@@ -131,6 +136,7 @@ ${indent(yamlList(serviceNames))}
           - competition-score-resets
           - pinned-wave-order-schema
           - pinned-wave-order-backfill
+          - group-chain-legacy-uuid-backfill
       release_pull_request:
         type: string
         description: 'Merged PR represented by this production release'
@@ -176,6 +182,12 @@ env:
   ARTWORK_DOCUMENTATION_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_ENABLED_STAGING }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING }}
+  OPENAPI_REQUEST_VALIDATION_PROD: \${{ vars.OPENAPI_REQUEST_VALIDATION_PROD }}
+  OPENAPI_REQUEST_VALIDATION_STAGING: \${{ vars.OPENAPI_REQUEST_VALIDATION_STAGING }}
+  OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD: \${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD }}
+  OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING: \${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING }}
+  OPENAPI_DRIFT_SENTRY_PROD: \${{ vars.OPENAPI_DRIFT_SENTRY_PROD }}
+  OPENAPI_DRIFT_SENTRY_STAGING: \${{ vars.OPENAPI_DRIFT_SENTRY_STAGING }}
   # @connections calls are SigV4-signed for this host, so it must reach API
   # Gateway directly. The public ws.* hostname is moving behind CloudFront
   # (hybrid post-quantum TLS), which forwards a different Host header.
@@ -216,7 +228,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|voting-credit-returns|validator-wallets|validator-accounts|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -339,7 +351,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '22.17.1'
+          node-version: '24.23.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
@@ -401,6 +413,9 @@ jobs:
             API_GATEWAY_WS_ENDPOINT="$API_GATEWAY_WS_ENDPOINT_PROD"
             ARTWORK_DOCUMENTATION_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_ENABLED_PROD"
             ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD"
+            OPENAPI_REQUEST_VALIDATION_VALUE="$OPENAPI_REQUEST_VALIDATION_PROD"
+            OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE="$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD"
+            OPENAPI_DRIFT_SENTRY_VALUE="$OPENAPI_DRIFT_SENTRY_PROD"
           else
             ATTACHMENTS_BUCKET="$ATTACHMENTS_INGEST_S3_BUCKET_STAGING"
             DROP_MEDIA_SANITIZE_IMAGES_VALUE="\${DROP_MEDIA_SANITIZE_IMAGES_STAGING:-false}"
@@ -408,12 +423,23 @@ jobs:
             API_GATEWAY_WS_ENDPOINT="$API_GATEWAY_WS_ENDPOINT_STAGING"
             ARTWORK_DOCUMENTATION_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_ENABLED_STAGING"
             ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING"
+            OPENAPI_REQUEST_VALIDATION_VALUE="$OPENAPI_REQUEST_VALIDATION_STAGING"
+            OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE="$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING"
+            OPENAPI_DRIFT_SENTRY_VALUE="$OPENAPI_DRIFT_SENTRY_STAGING"
           fi
           DROP_MEDIA_INGEST_REGION="$DROP_MEDIA_INGEST_S3_REGION"
           DROP_MEDIA_SANITIZER_QUEUE="$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME"
           for feature_value in "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE"; do
             case "$feature_value" in ''|true|false) ;; *) echo "Invalid artwork documentation feature flag"; exit 1 ;; esac
           done
+          # OpenAPI contract checks (log-only). Empty keeps the live value.
+          case "$OPENAPI_REQUEST_VALIDATION_VALUE" in ''|off|log) ;; *) echo "Invalid OPENAPI_REQUEST_VALIDATION value"; exit 1 ;; esac
+          case "$OPENAPI_DRIFT_SENTRY_VALUE" in ''|off|on) ;; *) echo "Invalid OPENAPI_DRIFT_SENTRY value"; exit 1 ;; esac
+          openapi_sample_rate_pattern='^(0([.][0-9]{1,6})?|1([.]0{1,6})?)$'
+          if [ -n "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" ] && ! [[ "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" =~ $openapi_sample_rate_pattern ]]; then
+            echo "Invalid OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE value (0 to 1)"
+            exit 1
+          fi
 
           if [ -z "$ATTACHMENTS_BUCKET" ]; then
             echo "ATTACHMENTS_INGEST_S3_BUCKET is not configured for \${{ github.event.inputs.environment }}"
@@ -456,6 +482,9 @@ jobs:
             echo "API_GATEWAY_WS_ENDPOINT=$API_GATEWAY_WS_ENDPOINT"
             echo "ARTWORK_DOCUMENTATION_ENABLED_VALUE=$ARTWORK_DOCUMENTATION_ENABLED_VALUE"
             echo "ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE=$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE"
+            echo "OPENAPI_REQUEST_VALIDATION_VALUE=$OPENAPI_REQUEST_VALIDATION_VALUE"
+            echo "OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE=$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE"
+            echo "OPENAPI_DRIFT_SENTRY_VALUE=$OPENAPI_DRIFT_SENTRY_VALUE"
           } >> "$GITHUB_ENV"
       - name: Verify production Lambda secret exists
         if: github.event.inputs.environment == 'prod' && github.event.inputs.service == 'api'
@@ -485,6 +514,7 @@ jobs:
           current_env="$env_workdir/current_env.json"
           app_env="$env_workdir/app_env.json"
           artwork_env="$env_workdir/artwork_env.json"
+          openapi_env="$env_workdir/openapi_env.json"
           env_config="$env_workdir/env_config.json"
           # Key names written by every API deployment. Only names are checked
           # and reported; values never reach the log.
@@ -579,7 +609,8 @@ jobs:
           build_api_env_config() {
             jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
             jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
-            jq '{Variables: .}' "$artwork_env" > "$env_config"
+            jq --arg requestValidation "$OPENAPI_REQUEST_VALIDATION_VALUE" --arg sampleRate "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" --arg driftSentry "$OPENAPI_DRIFT_SENTRY_VALUE" '. + {OPENAPI_REQUEST_VALIDATION: (if $requestValidation == "" then (.OPENAPI_REQUEST_VALIDATION // "off") else $requestValidation end), OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: (if $sampleRate == "" then (.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE // "0") else $sampleRate end), OPENAPI_DRIFT_SENTRY: (if $driftSentry == "" then (.OPENAPI_DRIFT_SENTRY // "off") else $driftSentry end)}' "$artwork_env" > "$openapi_env"
+            jq '{Variables: .}' "$openapi_env" > "$env_config"
           }
           # Every attempt re-reads the environment and its revision, merges into
           # that read, and updates only that revision, so a concurrent change
@@ -595,7 +626,7 @@ jobs:
                 exit 1
               fi
               build_api_env_config
-              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
+              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --runtime "$API_RUNTIME" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
                 return 0
               fi
               retry_api_update "configuration update" "$attempt"
@@ -608,6 +639,7 @@ jobs:
           else
             DEPLOY_REGION=eu-west-1
           fi
+          API_RUNTIME=nodejs24.x
           API_MEMORY_SIZE=2048
           API_TIMEOUT=30
           # Resources are named after the account being deployed to, so the
@@ -639,7 +671,7 @@ jobs:
           # Update commands return the full function configuration; keep it out of the log.
           aws lambda update-function-code --function-name  mediaResizerLoop --zip-file fileb://src/mediaResizerLoop/dist/index.zip > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
-          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs22.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
+          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs24.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
           ACTUAL_MEMORY_SIZE="$(aws lambda get-function-configuration --function-name mediaResizerLoop --query MemorySize --output text)"
           if [ "$ACTUAL_MEMORY_SIZE" != "${mediaResizerMemorySize}" ]; then
@@ -714,6 +746,13 @@ jobs:
           if [ "$DB_SCHEMA_SCOPE" = pinned-wave-order-backfill ] && ! jq -e '.completed == true' response.json > /dev/null; then
             echo "Pinned wave backfill paused. Rerun this scope before deploying the frontend."
             exit 1
+          fi
+          if [ "$DB_SCHEMA_SCOPE" = group-chain-legacy-uuid-backfill ]; then
+            printf 'Group chain legacy UUIDs: %s\\n' "$(jq -c '{completed, filled, remaining, shared_uuid_groups}' response.json)"
+            if ! jq -e '.completed == true and .remaining == 0' response.json > /dev/null; then
+              echo "Groups without chain_legacy_uuid remain. Rerun this scope."
+              exit 1
+            fi
           fi
       - name: Verify resources-only CloudFormation stack
         if: (${cloudFormationStackCondition})

@@ -56,6 +56,14 @@ import {
   Sleep
 } from './chain-feed-pages';
 import { ChainReadRetryLater, messageOf } from './mirror-errors';
+import {
+  DuplicateProfileRowsError,
+  duplicateRowsAsValue,
+  ParkedIdentity,
+  parkAgain,
+  parkedDueByTime,
+  parkedIsDue
+} from './duplicate-profile-rows';
 import { covers, isInactive, ProfileIds } from './profile-ids';
 
 export { covers, isInactive };
@@ -197,6 +205,8 @@ type Gateway = Pick<
   | 'getState'
   | 'getStatus'
   | 'getRatingTotals'
+  | 'getIdentityByWallet'
+  | 'getPtdhGrant'
 >;
 
 export interface MirrorRunReport {
@@ -213,6 +223,12 @@ export interface MirrorRunReport {
   skippedInactive: string[];
   /** Identities that failed, with why; the rest went on. */
   failed: string[];
+  /**
+   * Identities parked this run, with why: their profile id has more than
+   * one profiles row. Not in `failed` and not in the retry list; tried
+   * again when those rows change or once a day.
+   */
+  parked: string[];
   /** Keys left to try again next run (principals, targets, wallets). */
   retryLeft: number;
   /** Wallets whose consolidation key changed: re-keyed by the caller. */
@@ -313,7 +329,8 @@ function isHeightGone(error: unknown): boolean {
   );
 }
 
-export type RetryKind = keyof MirrorRetry;
+/** The retry lists a key goes on (parked identities are kept apart). */
+export type RetryKind = Exclude<keyof MirrorRetry, 'parked'>;
 type RetrySets = { [kind in RetryKind]: Set<string> };
 
 function emptyRetrySets(): RetrySets {
@@ -465,6 +482,11 @@ export class IdentityChainMirror {
   /** The keys earlier runs left, tried again once by this run. */
   private leftByEarlierRuns: MirrorRetry = NO_RETRY;
   /**
+   * Identities whose profile id has more than one profiles row, by key,
+   * saved with the state (retry.parked). A full sync keeps them.
+   */
+  private parked = new Map<string, ParkedIdentity>();
+  /**
    * The finalized height the current page's reads are pinned to, at or past
    * what the page needs (undefined between pages: the client's own).
    */
@@ -581,6 +603,7 @@ export class IdentityChainMirror {
       ratingEventsFilled: 0,
       skippedInactive: [],
       failed: [],
+      parked: [],
       retryLeft: 0,
       regroupedWallets: [],
       orphanedProfiles: [],
@@ -650,6 +673,9 @@ export class IdentityChainMirror {
       targets: new Set(loaded.retry.targets),
       wallets: new Set(loaded.retry.wallets)
     };
+    this.parked = new Map(
+      (loaded.retry.parked ?? []).map((it) => [it.key, it])
+    );
     // Before the import gate: a relaunched chain is seen while its import runs.
     const onChain = await this.onThisChain(loaded, report);
     if (!onChain) {
@@ -893,7 +919,10 @@ export class IdentityChainMirror {
       retry: {
         principals: Array.from(this.retry.principals),
         targets: Array.from(this.retry.targets),
-        wallets: Array.from(this.retry.wallets)
+        wallets: Array.from(this.retry.wallets),
+        ...(this.parked.size
+          ? { parked: Array.from(this.parked.values()) }
+          : {})
       }
     };
     const now = this.now();
@@ -1031,6 +1060,7 @@ export class IdentityChainMirror {
     });
     this.retry = emptyRetrySets();
     this.leftByEarlierRuns = NO_RETRY;
+    this.parked.clear();
     return fresh;
   }
 
@@ -1654,7 +1684,8 @@ export class IdentityChainMirror {
   /**
    * Tries again, once a run and at most RETRY_BATCH keys, what earlier runs
    * could not write and is still left, read at one finalized height past
-   * the last page read. What fails again, or isn't reached, stays.
+   * the last page read, then the parked identities due a try in the room
+   * left. What fails again, or isn't reached, stays.
    */
   private async retryFailed(
     state: MirrorState,
@@ -1672,6 +1703,9 @@ export class IdentityChainMirror {
     const principals = left('principals');
     const targets = left('targets');
     const wallets = left('wallets');
+    (await this.parkedToTry())
+      .slice(0, room)
+      .forEach((it) => principals.add(it));
     this.leftByEarlierRuns = NO_RETRY;
     if (!principals.size && !targets.size && !wallets.size) return state;
     const last = Number(state.next_height) - 1;
@@ -1756,10 +1790,21 @@ export class IdentityChainMirror {
 
   /**
    * Runs one key's work. A failure is logged and reported, not thrown, and
-   * the key is kept to try again; a success takes it off, but for the kinds
-   * the work says are left (written in part). A pinned read the gateway
-   * refuses (height gone, another chain) is thrown: the whole page is read
-   * again.
+   * the key is kept to try again (an identity whose profile id has more than
+   * one profiles row is parked instead: see failedKinds); a success takes it
+   * off, but for the kinds the work says are left (written in part).
+   *
+   * A success that leaves no identity work takes the identity off the parked
+   * list: one written whole, and one with nothing to write (it reads as no
+   * identity, is inactive with no survivor to write, or has too many wallets
+   * for a key). A parked identity written in part (its rows written, the
+   * read of its own or its survivor's profile document failed) stays parked
+   * and is kept to try again until a try writes it whole; if its profile id
+   * has more than one profiles row again before that, the try parks it again
+   * and takes it off the retry list.
+   *
+   * A pinned read the gateway refuses (height gone, another chain) is thrown:
+   * the whole page is read again.
    */
   private async isolated(
     kinds: RetryKind[],
@@ -1775,18 +1820,112 @@ export class IdentityChainMirror {
           ? this.retry[kind].add(id)
           : this.retry[kind].delete(id)
       );
+      if (kinds.includes('principals') && !left.includes('principals')) {
+        this.unpark(id);
+      }
     } catch (error) {
       if (isHeightGone(error)) throw error;
-      const message = messageOf(error);
-      logger.error(`[${id} NOT MIRRORED] ${message}`);
-      report.failed.push(`${id}: ${message}`);
       // To the back of the list, so keys that keep failing don't hold the
       // others back.
-      kinds.forEach((kind) => {
+      this.failedKinds(kinds, id, error, report).forEach((kind) => {
         this.retry[kind].delete(id);
         this.retry[kind].add(id);
       });
     }
+  }
+
+  /**
+   * Notes a key's failure and returns the kinds kept to try again. An
+   * identity whose profile id has more than one profiles row is parked
+   * rather than kept (no run can write it until a row goes); its other
+   * kinds are kept as for any failure.
+   */
+  private failedKinds(
+    kinds: RetryKind[],
+    id: string,
+    error: unknown,
+    report: MirrorRunReport
+  ): RetryKind[] {
+    if (
+      error instanceof DuplicateProfileRowsError &&
+      kinds.includes('principals')
+    ) {
+      this.park(id, error, report);
+      this.retry.principals.delete(id);
+      return kinds.filter((kind) => kind !== 'principals');
+    }
+    const message = messageOf(error);
+    logger.error(`[${id} NOT MIRRORED] ${message}`);
+    report.failed.push(`${id}: ${message}`);
+    return kinds;
+  }
+
+  /**
+   * Parks an identity, or keeps it parked with its rows' new fingerprint:
+   * an alert the first time and then at most once a day, else a quiet line.
+   * The entry is stored with the run's next save of the state; a run that
+   * stops before that save (rare) alerts on the identity again next run.
+   */
+  private park(
+    id: string,
+    error: DuplicateProfileRowsError,
+    report: MirrorRunReport
+  ) {
+    const { entry, alert } = parkAgain(
+      this.parked.get(id),
+      id,
+      error,
+      this.now()
+    );
+    this.parked.set(id, entry);
+    report.parked.push(`${id}: ${error.message}`);
+    if (alert) {
+      logger.error(
+        `[IDENTITY PARKED: DUPLICATE PROFILE ROWS] [${id}] ${error.message} [PARKED SINCE ${new Date(entry.parkedAt).toISOString()}] [TRIED AGAIN WHEN THE ROWS CHANGE, OR IN A DAY]`
+      );
+    } else {
+      logger.info(`[IDENTITY STILL PARKED] [${id}] [${error.profileId}]`);
+    }
+  }
+
+  /** An identity written: off the parked list, if it was on it. */
+  private unpark(id: string) {
+    const entry = this.parked.get(id);
+    if (!entry) return;
+    this.parked.delete(id);
+    logger.info(`[PARKED IDENTITY MIRRORED] [${id}] [${entry.profileId}]`);
+  }
+
+  /**
+   * The parked identities to try again this run: those last alerted on a
+   * day ago or more, and those whose profile rows' fingerprint changed
+   * (one read for all the others; when it fails, they wait). The rest wait,
+   * in one quiet line.
+   */
+  private async parkedToTry(): Promise<string[]> {
+    if (!this.parked.size) return [];
+    const now = this.now();
+    const entries = Array.from(this.parked.values());
+    const unsure = entries.filter((it) => !parkedDueByTime(it, now));
+    let fingerprints = new Map<string, string>();
+    if (unsure.length) {
+      try {
+        fingerprints = await this.db.profileRowsFingerprints(
+          unsure.map((it) => it.profileId)
+        );
+      } catch (error) {
+        logger.warn(`[PARKED IDENTITIES NOT CHECKED] ${messageOf(error)}`);
+      }
+    }
+    const due = entries.filter((it) =>
+      parkedIsDue(it, fingerprints.get(it.profileId) ?? it.fingerprint, now)
+    );
+    if (due.length < entries.length) {
+      logger.info(
+        `[PARKED IDENTITIES WAITING] [${entries.length - due.length}] [UNTIL THEIR PROFILE ROWS CHANGE, OR A DAY ON]`
+      );
+    }
+    return due.map((it) => it.key);
   }
 
   /** The principals a feed page touches, with the wallets' old and new ones. */
@@ -2056,15 +2195,19 @@ export class IdentityChainMirror {
       cic: toNumber(identity.nic?.total),
       levelRaw: identity.level ? toNumber(identity.level.raw) : null
     };
-    const plan = await this.db.executeNativeQueriesInTransaction(
+    const planned = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
-        const state = await this.db.readIdentityState(
-          wallets,
-          profileId,
-          identity.handle,
-          view.primary,
-          conn
-        );
+        const state = await this.db
+          .readIdentityState(
+            wallets,
+            profileId,
+            identity.handle,
+            view.primary,
+            conn
+          )
+          .catch(duplicateRowsAsValue);
+        // Nothing is written yet: the transaction ends with its reads only.
+        if (state instanceof DuplicateProfileRowsError) return state;
         // A level read below the height of the last one written (a sweep's)
         // isn't written over it: the row keeps its own.
         const readHeight = this.readAt ?? at.height;
@@ -2099,6 +2242,10 @@ export class IdentityChainMirror {
         return plan;
       }
     );
+    // Thrown once the transaction has ended, so the transaction layer
+    // doesn't log each try of a parked identity as a failed transaction.
+    if (planned instanceof DuplicateProfileRowsError) throw planned;
+    const plan = planned;
     report.regroupedWallets = Array.from(
       new Set([...report.regroupedWallets, ...plan.regroupedWallets])
     );
