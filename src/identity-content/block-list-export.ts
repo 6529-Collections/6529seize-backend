@@ -131,3 +131,49 @@ export function exportBlockList(
     sha256: createHash('sha256').update(bytes).digest('hex')
   };
 }
+
+/** A block list file read back, for runs that pin by hand. */
+export interface BlockListReader {
+  readonly rules: number;
+  /** Whether the list blocks the content a raw sha2-256 CID names. */
+  isBlocked(cid: string): boolean;
+}
+
+/**
+ * Reads a list in the form exportBlockList writes: an optional header up
+ * to `---`, then `/ipfs/<raw CID>` and `//<double hash>` rules, comments
+ * and blank lines. It fails closed: any other line (an unblock, another
+ * CID form, a path) stops the read, so that no rule is ever skipped.
+ */
+export function readBlockList(text: string): BlockListReader {
+  if (text.charCodeAt(0) === 0xfeff) {
+    throw new Error('the block list starts with a byte order mark');
+  }
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  const end = lines.indexOf('---');
+  const raw = new Set<string>();
+  const hashed = new Set<string>();
+  for (let n = end + 1; n < lines.length; n++) {
+    const line = lines[n].trim();
+    if (!line || line.startsWith('#')) continue;
+    const rule = line.split(/\s+/)[0];
+    const cid = rule.startsWith('/ipfs/')
+      ? rawCidText(rule.slice('/ipfs/'.length).replace(/\/\*$/, ''))
+      : null;
+    if (cid !== null) {
+      raw.add(cid);
+    } else if (/^\/\/Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(rule)) {
+      hashed.add(rule);
+    } else {
+      throw new Error(`block list line ${n + 1}: not a rule this run reads`);
+    }
+  }
+  return {
+    rules: raw.size + hashed.size,
+    isBlocked(cid: string): boolean {
+      const text = rawCidText(cid);
+      if (text === null) return false;
+      return raw.has(text) || hashed.has(blockListRule(text, 'double_hash'));
+    }
+  };
+}

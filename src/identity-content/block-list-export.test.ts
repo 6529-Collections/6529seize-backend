@@ -4,7 +4,8 @@ import {
   base58btc,
   BLOCK_LIST_MAX_BYTES,
   blockListRule,
-  exportBlockList
+  exportBlockList,
+  readBlockList
 } from './block-list-export';
 import { rawCidOf } from './raw-cid';
 
@@ -151,5 +152,60 @@ describe('exportBlockList', () => {
     const file = exportBlockList(many, header);
     expect(file.rules).toBe(2_000);
     expect(file.bytes.length).toBeLessThan(BLOCK_LIST_MAX_BYTES);
+  });
+});
+
+describe('readBlockList', () => {
+  const header = { name: 'made-up list', sequence: 1 };
+  const other = rawCidOf(Buffer.from('made-up content not on the list'));
+
+  it('reads back what the exporter writes, in either form', () => {
+    for (const form of ['double_hash', 'raw'] as const) {
+      const text = exportBlockList(
+        [{ cid: a }, { cid: b }],
+        header,
+        form
+      ).bytes.toString('utf8');
+      const list = readBlockList(text);
+      expect(list.rules).toBe(2);
+      expect(list.isBlocked(a)).toBe(true);
+      expect(list.isBlocked(b)).toBe(true);
+      expect(list.isBlocked(other)).toBe(false);
+    }
+  });
+
+  it('reads an empty list as blocking nothing', () => {
+    const list = readBlockList(
+      exportBlockList([], header).bytes.toString('utf8')
+    );
+    expect(list.rules).toBe(0);
+    expect(list.isBlocked(a)).toBe(false);
+  });
+
+  it('takes a hint, a comment, a CRLF line end and the /* form', () => {
+    const list = readBlockList(
+      `version: 1\r\n---\r\n# a comment\r\n/ipfs/${a}/* reason:abuse\r\n`
+    );
+    expect(list.rules).toBe(1);
+    expect(list.isBlocked(a)).toBe(true);
+  });
+
+  it('fails closed on any line it does not read', () => {
+    for (const line of [
+      `!/ipfs/${a}`,
+      '/ipns/made-up.example',
+      `/ipfs/${a}/a/path`,
+      'bafybeihmb7fmu4a2m3xdzpzcjqhabgx52z5bsfyvywb7kmlzkeiumcbwfy',
+      '/ipfs/QmVTF1yEejXd9iMgoRTFDxBv7HAz9kuZcQNBzHrceuK9HR',
+      `//${'ab'.repeat(32)}`,
+      'version: 1'
+    ]) {
+      expect(() => readBlockList(`---\n${line}\n`)).toThrow(
+        'block list line 2'
+      );
+    }
+    expect(() =>
+      readBlockList(`${String.fromCharCode(0xfeff)}---\n/ipfs/${a}\n`)
+    ).toThrow('byte order mark');
   });
 });

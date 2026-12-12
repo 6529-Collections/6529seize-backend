@@ -318,7 +318,6 @@ export class IdentityContentWatcher {
     const report = await pinProfileDocs(wanted, {
       source: { get: (cid) => this.deps.gateway.getDocument(cid) },
       pinner,
-      strictDocs: true,
       fetchUntilMs: deadline - ADD_RESERVE_MS,
       addUntilMs: deadline,
       now: this.now

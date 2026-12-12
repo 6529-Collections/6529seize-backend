@@ -4,6 +4,7 @@ import {
   ChainGatewayClient,
   chainGatewayConfigFromEnv
 } from '@/chain-gateway/chain-gateway.client';
+import { BlockListReader, readBlockList } from './block-list-export';
 import { IpfsAddPinner } from './ipfs-add-pinner';
 import { pinProfileDocs, PinDocsReport } from './pin-profile-docs';
 import { ProfileDocHistory, readProfileDocHistory } from './profile-doc-cids';
@@ -22,6 +23,7 @@ import {
  * add API, then asks public gateways (none of them 6529's) for a sample.
  *
  *   identity-content:pin-docs -- --gateway <url> --ipfs <url> --out <dir>
+ *     --block-list <file> [--allow-undecodable]
  *     [--dry-run] [--from <height>] [--limit <n>]
  *     [--verify-sample <n>] [--gateways <url,url>]
  *     [--verify-only <file of CIDs>]
@@ -32,9 +34,16 @@ import {
  * to --out. With --providers-peer, the verify step also asks delegated
  * routing (--routing, by default delegated-ipfs.dev) whether that peer
  * provides each sampled CID, and writes providers.json.
+ *
+ * --block-list is required to read or pin: the list file as
+ * exportBlockList writes it (an empty list is a header alone). A CID on it
+ * is never read or pinned, and a file with any other line stops the run.
+ * Only bytes that decode as a CE ProfileDoc.v1 are pinned;
+ * --allow-undecodable also pins other bytes the chain names, never a
+ * blocked CID.
  */
 
-interface Args {
+export interface Args {
   gateway: string | null;
   ipfs: string | null;
   out: string;
@@ -46,9 +55,11 @@ interface Args {
   verifyOnly: string | null;
   providersPeer: string | null;
   routing: string;
+  blockList: string | null;
+  allowUndecodable: boolean;
 }
 
-function parseArgs(argv: readonly string[]): Args {
+export function parseArgs(argv: readonly string[]): Args {
   const args: Args = {
     gateway: null,
     ipfs: null,
@@ -60,7 +71,9 @@ function parseArgs(argv: readonly string[]): Args {
     gateways: [...DEFAULT_PUBLIC_GATEWAYS],
     verifyOnly: null,
     providersPeer: null,
-    routing: DEFAULT_ROUTING_URL
+    routing: DEFAULT_ROUTING_URL,
+    blockList: null,
+    allowUndecodable: false
   };
   const count = (name: string, value: string | undefined): number => {
     const n = Number(value);
@@ -116,6 +129,13 @@ function parseArgs(argv: readonly string[]): Args {
         args.routing = value ?? '';
         i++;
         break;
+      case '--block-list':
+        args.blockList = value || null;
+        i++;
+        break;
+      case '--allow-undecodable':
+        args.allowUndecodable = true;
+        break;
       default:
         throw new Error(`Unknown argument ${flag}`);
     }
@@ -125,6 +145,9 @@ function parseArgs(argv: readonly string[]): Args {
     throw new Error('--gateway is required');
   if (!args.verifyOnly && !args.dryRun && !args.ipfs) {
     throw new Error('--ipfs is required unless --dry-run');
+  }
+  if (!args.verifyOnly && !args.blockList) {
+    throw new Error('--block-list is required to read or pin documents');
   }
   return args;
 }
@@ -174,8 +197,14 @@ function summary(report: PinDocsReport) {
   return { ...counts, problemCount: problems.length };
 }
 
+/** The block list a run honours; a file it cannot read stops the run. */
+export function loadBlockList(file: string): BlockListReader {
+  return readBlockList(readFileSync(file, 'utf8'));
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const blockList = args.blockList ? loadBlockList(args.blockList) : null;
   mkdirSync(args.out, { recursive: true });
   const started = Date.now();
   if (args.verifyOnly) {
@@ -208,6 +237,7 @@ async function main() {
     }
     from = start;
   }
+  log(`block list: ${blockList?.rules ?? 0} rules`);
   log(`feed: Profile writes from height ${from}`);
   const history = new ProfileDocHistory();
   const read = await readProfileDocHistory(gateway, from, history);
@@ -225,6 +255,8 @@ async function main() {
   const report = await pinProfileDocs(cids, {
     source: { get: (cid) => gateway.getDocument(cid) },
     pinner,
+    isBlocked: (cid) => blockList?.isBlocked(cid) ?? true,
+    allowUndecodable: args.allowUndecodable,
     onProgress: (progress) =>
       log(
         `progress: fetched ${progress.fetched}, pinned ${progress.pinned}, problems ${progress.problems.length}`
@@ -239,6 +271,8 @@ async function main() {
     live: keep.live.length,
     replacedKept: keep.replaced.length,
     replacedExpired: keep.expired,
+    blockListRules: blockList?.rules ?? 0,
+    allowUndecodable: args.allowUndecodable,
     requests: pinner?.requestCount ?? 0,
     ...summary(report),
     ms: Date.now() - started
@@ -251,9 +285,11 @@ async function main() {
   log(`total ${Math.round((Date.now() - started) / 1000)} s`);
 }
 
-main().catch((error) => {
-  process.stderr.write(
-    `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
-  );
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    process.stderr.write(
+      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
+    );
+    process.exitCode = 1;
+  });
+}

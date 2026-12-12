@@ -151,35 +151,69 @@ describe('pinProfileDocs', () => {
     ).toHaveLength(1);
   });
 
-  it('pins a document it cannot decode: the chain names those bytes', async () => {
-    const odd = {
-      cid: rawCidOf(Buffer.from('not a profile document')),
-      bytes: Buffer.from('not a profile document')
-    };
-    const pinner = recordingPinner();
-    const report = await pinProfileDocs([odd.cid], {
-      source: store([odd]),
-      pinner
-    });
-    expect(report).toMatchObject({ undecodable: 1, pinned: 1 });
-  });
-
-  it('pins only CE profile documents when strict', async () => {
-    const odd = {
+  describe('bytes that are not a profile document', () => {
+    const json = {
       cid: rawCidOf(Buffer.from('{"bio":"made-up json"}')),
       bytes: Buffer.from('{"bio":"made-up json"}')
     };
-    const pinner = recordingPinner();
-    const report = await pinProfileDocs([odd.cid, about.cid], {
-      source: store([odd, about]),
-      pinner,
-      strictDocs: true
+    const png = {
+      cid: rawCidOf(Buffer.from('89504e470d0a1a0a00', 'hex')),
+      bytes: Buffer.from('89504e470d0a1a0a00', 'hex')
+    };
+
+    it('refuses them by default and pins only the documents', async () => {
+      const pinner = recordingPinner();
+      const report = await pinProfileDocs([json.cid, about.cid, png.cid], {
+        source: store([json, about, png]),
+        pinner
+      });
+      expect(pinner.sent.map((it) => it.cid)).toEqual([about.cid]);
+      expect(report).toMatchObject({ undecodable: 2, pinned: 1 });
+      expect(report.problems).toEqual([
+        {
+          cid: json.cid,
+          kind: 'undecodable',
+          reason: 'not a CE ProfileDoc.v1'
+        },
+        { cid: png.cid, kind: 'undecodable', reason: 'not a CE ProfileDoc.v1' }
+      ]);
     });
-    expect(pinner.sent.map((it) => it.cid)).toEqual([about.cid]);
-    expect(report).toMatchObject({ undecodable: 1, pinned: 1 });
-    expect(report.problems).toEqual([
-      { cid: odd.cid, kind: 'undecodable', reason: 'not a CE ProfileDoc.v1' }
-    ]);
+
+    it('pins them only when allowed', async () => {
+      const pinner = recordingPinner();
+      const report = await pinProfileDocs([json.cid, png.cid, about.cid], {
+        source: store([json, png, about]),
+        pinner,
+        allowUndecodable: true
+      });
+      expect(pinner.sent.map((it) => it.cid)).toEqual([
+        json.cid,
+        png.cid,
+        about.cid
+      ]);
+      // The older JSON form still decodes loosely; the PNG bytes don't.
+      expect(report).toMatchObject({ undecodable: 1, pinned: 3 });
+      expect(report.problems).toEqual([]);
+    });
+
+    it('never reads or pins a blocked CID, allowed or not', async () => {
+      for (const allowUndecodable of [false, true]) {
+        const pinner = recordingPinner();
+        const source = store([json, png, about]);
+        const report = await pinProfileDocs([json.cid, png.cid, about.cid], {
+          source,
+          pinner,
+          allowUndecodable,
+          isBlocked: (cid) => cid === png.cid || cid === about.cid
+        });
+        expect(source.get).not.toHaveBeenCalledWith(png.cid);
+        expect(source.get).not.toHaveBeenCalledWith(about.cid);
+        expect(pinner.sent.map((it) => it.cid)).toEqual(
+          allowUndecodable ? [json.cid] : []
+        );
+        expect(report).toMatchObject({ blocked: 2 });
+      }
+    });
   });
 
   it('starts no fetch past its deadline and passes the add its own', async () => {

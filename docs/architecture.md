@@ -328,8 +328,12 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   through the public add API with raw leaves and a 1 MiB chunk, so the node
   stores it as one raw block under the chain's CID. Every hash the node
   answers must equal the CID, or the run stops. Adds are spaced to the API's
-  6 a minute. `--dry-run` reads and checks only; `--verify-only <file>` asks
-  gateways for a sample and checks the bytes.
+  6 a minute. It pins only bytes that decode as a CE ProfileDoc.v1
+  (`--allow-undecodable` also pins other bytes the chain names), and needs
+  `--block-list <file>`, a list as `block-list-export.ts` writes it: a CID
+  on it is never read or pinned, and a line the run cannot read stops it.
+  `--dry-run` reads and checks only; `--verify-only <file>` asks gateways
+  for a sample and checks the bytes.
 - With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
   same work as a watcher after its identity steps (with the identity mirror
   on, also after a failed NFTDelegation step). Its budget is at most 2

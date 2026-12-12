@@ -39,8 +39,8 @@ export interface PinDocsReport {
   /** Over a document's 512 KiB. */
   tooLarge: number;
   /**
-   * Fetched but not readable as a profile document: still pinned, unless
-   * `strictDocs` refuses it.
+   * Fetched but not readable as a profile document: refused, unless
+   * `allowUndecodable` pins it.
    */
   undecodable: number;
   /** Not fetched or not added before the deadline; not a try. */
@@ -88,11 +88,12 @@ export interface PinDocsOptions {
   readonly groupSize?: number;
   readonly onProgress?: (report: PinDocsReport) => void;
   /**
-   * Pin only bytes that decode strictly as a CE ProfileDoc.v1; anything
-   * else is refused as `undecodable`. For content the chain names without
-   * 6529 having built it.
+   * Also pin bytes that don't decode as a CE ProfileDoc.v1. Off by
+   * default: only bytes that decode strictly are pinned, and anything
+   * else is refused as `undecodable`. Blocked CIDs are never read or
+   * pinned either way.
    */
-  readonly strictDocs?: boolean;
+  readonly allowUndecodable?: boolean;
   /** No fetch is started, or waited for, at or past this time. */
   readonly fetchUntilMs?: number;
   /** No add is sent, waited for or asked again past this time. */
@@ -245,10 +246,9 @@ function countOutcome(outcome: PinOutcome, report: PinDocsReport) {
  * Pins profile documents' exact bytes as raw blocks: each is read from the
  * store (checked against its CID), bounded to 512 KiB, and added to IPFS
  * under the same CID. A CID on the block list is left out; a CID that
- * isn't raw sha2-256 can't be one block and is left out. Without
- * `strictDocs`, a document that doesn't decode is still pinned (for
- * documents 6529 built); with it, only bytes that decode as a CE
- * ProfileDoc.v1 are pinned. The raw CIDs a document names are counted,
+ * isn't raw sha2-256 can't be one block and is left out. Only bytes that
+ * decode as a CE ProfileDoc.v1 are pinned, unless `allowUndecodable` is
+ * set. The raw CIDs a document names are counted,
  * not pinned.
  */
 export async function pinProfileDocs(
@@ -296,7 +296,7 @@ export async function pinProfileDocs(
         continue;
       }
       report.fetched++;
-      const strict = options.strictDocs === true;
+      const strict = options.allowUndecodable !== true;
       if (!countNamedInside(item.bytes, report, strict)) {
         report.undecodable++;
         if (strict) {
