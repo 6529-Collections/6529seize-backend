@@ -319,6 +319,13 @@ export class E2eePqService {
     return { fields, signature, ...verification };
   }
 
+  private enrolmentConflict() {
+    return e2eeErrors.pqConflict(
+      'enrolled',
+      'The profile already has a different post-quantum enrolment'
+    );
+  }
+
   private async findStoredEnrolment(
     callerProfileId: string,
     request: ApiE2eePqEnrolmentRequest
@@ -351,7 +358,19 @@ export class E2eePqService {
     // An exact retry is a read, even if the original freshness window
     // elapsed. Invalid inputs still go through the normal field checks.
     const retry = await this.findStoredEnrolment(callerProfileId, request);
-    if (retry) return toApiE2eePqEnrolment(retry);
+    if (retry) {
+      // A replica can still show the old enrolment. Serialize the retry
+      // with any reset before acknowledging it as the current root.
+      return this.db.executeNativeQueriesInTransaction(async (connection) => {
+        await this.db.lockProfile(callerProfileId, connection);
+        const current = await this.db.getCurrentPqEnrolment(
+          callerProfileId,
+          connection
+        );
+        if (current?.id !== retry.id) throw this.enrolmentConflict();
+        return toApiE2eePqEnrolment(current);
+      });
+    }
     const verified = await this.verifyEnrolment(callerProfileId, request);
     const { fields } = verified;
     const deviceKeys = sortE2eePqDeviceKeys(request.device_keys);
@@ -362,7 +381,18 @@ export class E2eePqService {
           verified.enrolmentId,
           connection
         );
-        if (existing) return { row: existing, created: false };
+        if (existing) {
+          if (existing.superseded_at !== null) throw this.enrolmentConflict();
+          return { row: existing, created: false };
+        }
+        const current = await this.db.getCurrentPqEnrolment(
+          callerProfileId,
+          connection
+        );
+        // A first enrolment raced by another wallet must never silently
+        // become a reset, even if the owner later enables wallet resets.
+        const expected = request.expected_backup_id;
+        if (current && expected !== undefined) throw this.enrolmentConflict();
         if (await this.db.getPqEnrolmentByNonce(fields.nonce, connection)) {
           throw e2eeErrors.badPqEnrolment('nonce_reused');
         }
@@ -372,13 +402,19 @@ export class E2eePqService {
           fields.control_key_hash,
           connection
         );
-        const current = await this.db.getCurrentPqEnrolment(
+        if (current)
+          await this.requireResetAllowed(callerProfileId, connection);
+        const activeBackupId = await this.db.getActivePqBackupId(
           callerProfileId,
           connection
         );
-        if (current)
-          await this.requireResetAllowed(callerProfileId, connection);
-        if (!(await this.db.hasActivePqBackup(callerProfileId, connection))) {
+        if (expected !== undefined && expected !== activeBackupId) {
+          throw e2eeErrors.pqConflict(
+            'backup_changed',
+            'The backup changed. Verify the current backup before enrolling.'
+          );
+        }
+        if (!activeBackupId) {
           throw e2eeErrors.badPqEnrolment('backup_required');
         }
         const now = this.deps.now();
@@ -558,6 +594,23 @@ export class E2eePqService {
     }
   }
 
+  private async requireCurrentGrant(
+    callerProfileId: string,
+    grant: E2eePqGrantRow,
+    connection: Conn
+  ): Promise<void> {
+    const current = await this.db.getCurrentPqEnrolment(
+      callerProfileId,
+      connection
+    );
+    if (
+      grant.profile_id !== callerProfileId ||
+      current?.id !== grant.enrolment_id
+    ) {
+      throw e2eeErrors.badPqGrant('enrolment');
+    }
+  }
+
   /** Section 2.2 and 7: validated against the chain; idempotent on the id. */
   async createGrant(
     callerProfileId: string,
@@ -574,7 +627,15 @@ export class E2eePqService {
     );
     // Before the expiry check: a stored grant posted again is returned.
     const existing = await this.db.getPqGrant(grantId);
-    if (existing) return toApiE2eePqGrant(existing);
+    if (existing) {
+      return this.db.executeNativeQueriesInTransaction(async (connection) => {
+        await this.db.lockProfile(callerProfileId, connection);
+        const stored = await this.db.getPqGrant(grantId, connection);
+        if (!stored) throw e2eeErrors.badPqGrant('enrolment');
+        await this.requireCurrentGrant(callerProfileId, stored, connection);
+        return toApiE2eePqGrant(stored);
+      });
+    }
     if (fields.expires_at <= nowSeconds(this.deps)) {
       throw e2eeErrors.badPqGrant('expired');
     }
@@ -592,7 +653,10 @@ export class E2eePqService {
       async (connection) => {
         await this.db.lockProfile(callerProfileId, connection);
         const again = await this.db.getPqGrant(grantId, connection);
-        if (again) return { row: again, created: false };
+        if (again) {
+          await this.requireCurrentGrant(callerProfileId, again, connection);
+          return { row: again, created: false };
+        }
         const createdAt = this.deps.now();
         await this.validateNewGrant(
           callerProfileId,

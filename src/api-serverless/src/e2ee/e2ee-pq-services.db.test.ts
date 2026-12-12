@@ -247,8 +247,9 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     return backup.backup_id;
   }
 
-  const enrol = () =>
+  const enrol = (expectedBackupId?: string) =>
     services.pq.createEnrolment(P, {
+      expected_backup_id: expectedBackupId,
       enrolment: { ...V.enrolment.fields },
       device_keys: [...V.enrolment.device_keys],
       wallet_signature: V.enrolment.wallet_signature
@@ -401,6 +402,59 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     expect((await services.pq.getProfilePq(P)).enrolment).toEqual(bound);
     // Losing the active backup must not disable a saved recovery code.
     expect((await postGrant(2)).device_key).toBe(DEVICE_3);
+  });
+
+  it('refuses an in-flight enrolment when the backup rotated before the lock', async () => {
+    const old = await setUpVectorProfile();
+    const next = await services.backups.createBackup(P, {
+      device_key: DEVICE_1,
+      backup_id: `0x${randomBytes(16).toString('hex')}`,
+      envelope: randomBytes(64).toString('base64')
+    });
+    const lock = db.lockProfile.bind(db);
+    jest.spyOn(db, 'lockProfile').mockImplementationOnce(async (...args) => {
+      await services.backups.activate(P, next.backup_id, DEVICE_1);
+      await lock(...args);
+    });
+    await expectE2eeError(enrol(old), 'E2EE_PQ_CONFLICT', 'backup_changed');
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+    // A rejected precondition must not consume the nonce.
+    const bound = await enrol(next.backup_id);
+    await services.backups.deleteAll(P);
+    expect(await enrol(next.backup_id)).toEqual(bound);
+    expect((await postGrant(2)).device_key).toBe(DEVICE_3);
+  });
+
+  it('refuses a guarded enrolment after deletion even with a pending generation', async () => {
+    const pending = await setUpVectorProfile(false);
+    await expectE2eeError(enrol(pending), 'E2EE_PQ_CONFLICT', 'backup_changed');
+    await services.backups.deleteAll(P);
+    await expectE2eeError(enrol(pending), 'E2EE_PQ_CONFLICT', 'backup_changed');
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+  });
+
+  it('never converts a delayed first enrolment into a wallet reset', async () => {
+    const id = await setUpVectorProfile();
+    const winner = await alternateEnrolment();
+    process.env.E2EE_PQ_WALLET_RESET = 'on';
+    await expectE2eeError(enrol(id), 'E2EE_PQ_CONFLICT', 'enrolled');
+    const proof = await services.pq.getProfilePq(P);
+    expect(proof.enrolment).toEqual(winner);
+    expect(proof.previous_enrolments).toEqual([]);
+  });
+
+  it('does not acknowledge superseded enrolments or grants on retry', async () => {
+    const id = await setUpVectorProfile();
+    await enrol(id);
+    await postGrant(0);
+    now += 8 * DAY;
+    process.env.E2EE_PQ_WALLET_RESET = 'on';
+    const winner = await alternateEnrolment();
+    await expectE2eeError(enrol(id), 'E2EE_PQ_CONFLICT', 'enrolled');
+    await expectE2eeError(postGrant(0), 'E2EE_BAD_PQ_GRANT', 'enrolment');
+    const proof = await services.pq.getProfilePq(P);
+    expect(proof.enrolment).toEqual(winner);
+    expect(proof.grants).toEqual([]);
   });
 
   it('serializes competing enrolments with distinct nonces', async () => {

@@ -10,6 +10,7 @@ import {
   resetE2eePqCensusClock
 } from '@/api/e2ee/e2ee-pq-metrics';
 import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
+import { e2eePqEnrolmentSchema } from '@/api/e2ee/e2ee.validation';
 import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
 import {
   E2EE_PQ_MAX_GRANTS_PER_DEVICE,
@@ -115,8 +116,9 @@ class FakePqDb {
     this.onLockProfile();
   }
   async lockPqProfiles(): Promise<void> {}
-  async hasActivePqBackup() {
-    return true;
+  activeBackupId: string | null = `0x${'aa'.repeat(16)}`;
+  async getActivePqBackupId() {
+    return this.activeBackupId;
   }
   async touchDevice(): Promise<void> {}
   async getProfilesSharingRosters(): Promise<string[]> {
@@ -625,6 +627,19 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
   });
 
   describe('enrolments (2.1, 4)', () => {
+    it('validates the optional recovery generation outside the signed fields', () => {
+      const validate = (id: unknown) =>
+        e2eePqEnrolmentSchema.validate({
+          ...vectorEnrolmentRequest(),
+          expected_backup_id: id
+        }).error;
+      expect(validate(undefined)).toBeUndefined();
+      expect(validate(db.activeBackupId)).toBeUndefined();
+      for (const id of ['', '0xaa', '0x' + 'A'.repeat(32), null, 0]) {
+        expect(validate(id)).toBeDefined();
+      }
+    });
+
     it('stores the vector enrolment, idempotently', async () => {
       await announce(0);
       const enrolment = await pq.createEnrolment(P, vectorEnrolmentRequest());

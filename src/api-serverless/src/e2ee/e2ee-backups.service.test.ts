@@ -609,6 +609,64 @@ describe('E2eeBackupsService', () => {
     expect(repo.chunks.map((chunk) => chunk.backup_id)).toEqual([newId]);
   });
 
+  it('does not discard a newer pending rotation when activation is retried', async () => {
+    const original = await activeBackup();
+    const pending = hex(16);
+    await service.createBackup(alice, {
+      backup_id: pending,
+      envelope: envelope(),
+      device_key: aliceOther.device_key
+    });
+    const data = chunkOf();
+    await service.appendChunk(alice, pending, {
+      device_key: aliceOther.device_key,
+      data
+    });
+    const before = await service.getBackup(alice, original);
+    expect(
+      await service.activate(alice, original, aliceDevice.device_key)
+    ).toEqual(before);
+    expect((await service.getChunk(alice, pending, 1)).data).toBe(data);
+    await service.activate(alice, pending, aliceOther.device_key);
+    expect((await service.getStatus(alice)).backup?.backup_id).toBe(pending);
+  });
+
+  it.each(['create', 'append', 'activate', 'compact'])(
+    'checks a concurrent device revocation before backup %s commits',
+    async (operation) => {
+      const active = await activeBackup();
+      const device_key = aliceDevice.device_key;
+      const pending = hex(16);
+      await service.createBackup(alice, {
+        backup_id: pending,
+        device_key,
+        envelope: envelope()
+      });
+      const data = chunkOf();
+      await service.appendChunk(alice, active, { device_key, data });
+      jest.spyOn(repo, 'lockProfile').mockImplementationOnce(async () => {
+        devices.set(device_key, { ...aliceDevice, revoked_at: now });
+      });
+      const write = {
+        create: () =>
+          service.createBackup(alice, {
+            backup_id: hex(16),
+            device_key,
+            envelope: envelope()
+          }),
+        append: () => service.appendChunk(alice, active, { device_key, data }),
+        activate: () => service.activate(alice, pending, device_key),
+        compact: () =>
+          service.compact(alice, active, { device_key, through_seq: 1 })
+      }[operation as 'create' | 'append' | 'activate' | 'compact'];
+      await expectCode(write(), 'E2EE_NOT_YOUR_DEVICE');
+      expect((await service.getStatus(alice)).backup?.backup_id).toBe(active);
+      expect((await service.getBackup(alice, pending)).active).toBe(false);
+      expect((await service.getChunk(alice, active, 1)).data).toBe(data);
+      expect(store.objects.size).toBe(1);
+    }
+  );
+
   it('keeps at most one pending generation per profile', async () => {
     const first = hex(16);
     await service.createBackup(alice, {

@@ -420,17 +420,17 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
   }
 
   /** An active generation is required before enrolling a backup-derived root. */
-  async hasActivePqBackup(
+  async getActivePqBackupId(
     profileId: string,
     connection: Conn
-  ): Promise<boolean> {
-    const row = await this.one<{ active: number }>(
-      `select active from ${E2EE_BACKUPS_TABLE}
-       where profile_id = :profileId and active = true limit 1`,
+  ): Promise<string | null> {
+    const rows = await this.many<{ backup_id: string }>(
+      `select backup_id from ${E2EE_BACKUPS_TABLE}
+       where profile_id = :profileId and active = true limit 2`,
       { profileId },
       connection
     );
-    return !!row;
+    return rows.length === 1 ? rows[0].backup_id : null;
   }
 
   async insertDevice(device: E2eeDeviceRow, connection: Conn): Promise<void> {

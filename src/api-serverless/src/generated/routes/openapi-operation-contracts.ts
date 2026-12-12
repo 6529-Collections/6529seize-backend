@@ -1084,6 +1084,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "expanded_bytes",
   "expected_analysis_id",
   "expected_artist_record_version",
+  "expected_backup_id",
   "expected_base_package_hash",
   "expected_candidate_package_hash",
   "expected_current_package_hash",

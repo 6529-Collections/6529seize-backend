@@ -338,8 +338,17 @@ the E2EE salt and no chain id):
   A pending generation fails with `400 E2EE_BAD_PQ_ENROLMENT`, reason
   `backup_required`. The server sees an opaque envelope. It cannot prove
   recovery-code possession or that the client derived the root correctly.
-  An exact retry returns the stored enrolment even after 24 hours. Deleting
-  or replacing the backup never changes an enrolled key.
+  Clients deriving the root should send the active generation as
+  `expected_backup_id` alongside the signed record. This optional field
+  makes the operation create-only. A different existing enrolment returns
+  `409 E2EE_PQ_CONFLICT` (`enrolled`) even with wallet resets enabled. An
+  absent or different active generation returns the same code with reason
+  `backup_changed`. Refresh the proof and reopen the current backup before
+  retrying. The ID is a concurrency precondition outside the signed v3
+  record. Legacy requests omit it and still require an active backup.
+  An exact retry returns the current enrolment even after 24 hours or a
+  backup change. A superseded retry returns `409 E2EE_PQ_CONFLICT`
+  (`enrolled`). Deleting or replacing a backup never changes an enrolled key.
 - **Key grant** (`POST /e2ee/pq/grants`). `KeyGrant` v3 (profile, enrolment
   id, device key, the device's approval key hash or zero, the device's
   registered wallet-grant suites, issue and expiry times, signer key hash),
@@ -356,7 +365,9 @@ the E2EE salt and no chain id):
   whose device is revoked is refused even if another API instance's clock
   put its `revoked_at` after the grant's `created_at`. Idempotent on the
   grant id, looked up before the expiry check, so a stored grant posted
-  again after it expired is returned. At most 16 grants per device key,
+  again after it expired is returned under the current enrolment. Reposting
+  a superseded enrolment's grant returns `400 E2EE_BAD_PQ_GRANT`
+  (`enrolment`). At most 16 grants per device key,
   whoever signs them, and 448 per enrolment from approval keys, with 64 more
   for grants signed by the root key, up to 512 in all. A new
   device has no grants, so the recovery code approves one while the
@@ -686,7 +697,8 @@ so no guess limiting is needed).
   client-chosen random `backup_id` and envelope; any older pending
   generation of the profile is deleted. `POST .../activate` makes it the
   active one and deletes every other generation (used to rotate the recovery
-  code together with the backup key). A profile has at most one active and
+  code together with the backup key). Retrying activation for the current
+  generation leaves a pending rotation intact. A profile has at most one active and
   one pending generation; a pending generation that is never activated is
   pruned after 24 hours.
 - **Chunks.** `POST .../chunks` appends one ciphertext chunk; the server
@@ -696,14 +708,17 @@ so no guess limiting is needed).
   `POST .../compact` deletes chunks up to `through_seq` after the client
   re-uploaded a snapshot.
 - **Delete.** `DELETE /e2ee/backup` deletes every generation and chunk of the
-  profile (turning backup off and making every recovery code useless).
+  profile. Saved codes can no longer open history stored on this server.
+  A saved code that derives the enrolled root can still authorize recovery.
 - **Quota and limits.** 256 MiB of backup ciphertext per profile across its
   generations (413 `E2EE_BACKUP_QUOTA`), 10,000 chunks per generation, 3,000
   chunk uploads and 1 GiB per profile per UTC day, 50 new generations per
   profile per day, envelope at most 8 KiB.
 - **Authorization.** Profile JWT (no proxies). Writes (create, append,
-  activate, compact) also name an active device of the caller; reads and
-  delete-all need only the profile, so a new device can restore.
+  activate, compact) name an active device of the caller. Device status is
+  checked again under the profile lock before changing backup metadata.
+  A device identifier alone is no proof of key possession. Reads and
+  delete-all still require only the profile.
 - **What the server sees.** Which profile has a backup, generation ids and
   times, chunk counts, padded chunk sizes and upload times, which device
   uploaded each chunk, and the envelope size. Not message content, contacts,

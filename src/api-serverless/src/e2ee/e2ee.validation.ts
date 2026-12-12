@@ -322,6 +322,7 @@ export const e2eePqEnrolmentSchema = Joi.object({
     .min(1)
     .max(E2EE_PQ_MAX_ENROLMENT_DEVICES)
     .required(),
+  expected_backup_id: Joi.string().pattern(E2EE_BLOB_ID_PATTERN),
   wallet_signature: Joi.string()
     .pattern(E2EE_WALLET_SIGNATURE_PATTERN)
     .max(20002)
