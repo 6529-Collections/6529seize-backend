@@ -960,9 +960,13 @@ buckets keyed by the API Gateway source IP, with IPv6 addresses grouped by
 their /64 prefix (zone ids ignored, IPv4-mapped addresses keyed by their IPv4
 address, and any address that cannot be parsed sharing one `ipv6-unparsed`
 key). Anonymous requests use `ip:<address>` with the
-unauthenticated limits. A request with a valid access token uses its
-`wallet:<address>` bucket with the authenticated limits and also a
-per-address ceiling `ip-auth:<address>` (defaults 240 burst, 60 requests per
+unauthenticated limits. For authenticated requests, each wallet gets a
+separate budget per verified sign-in. A v2 session keeps its budget across
+renewals. A legacy token uses its issuance ID. The limiter stores the budget
+under `wallet:<digest>`, a SHA-256 digest of the wallet and sign-in identity.
+If neither ID is available, the wallet shares one budget. Except for session
+refresh, authenticated requests with a known source address also count
+toward the shared ceiling `ip-auth:<address>` (defaults 240 burst, 60 requests per
 second over 60 seconds; `API_RATE_LIMIT_AUTH_IP_BURST`,
 `API_RATE_LIMIT_AUTH_IP_SUSTAINED_RPS`,
 `API_RATE_LIMIT_AUTH_IP_SUSTAINED_WINDOW_SECONDS`). `GET /api/auth/nonce`,
