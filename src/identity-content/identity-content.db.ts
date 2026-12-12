@@ -141,13 +141,15 @@ export class IdentityContentDb extends LazyDbAccessCompatibleService {
     maxAttempts: number,
     nowMs: number
   ): Promise<void> {
+    // status before attempts: MySQL assigns left to right, so status reads
+    // the count before this try.
     await this.db.execute(
       `update ${IDENTITY_CONTENT_PINS_TABLE}
-       set attempts = attempts + 1,
-         status = case
+       set status = case
            when :status <> 'failed' then :status
            when attempts + 1 >= :maxAttempts then 'failed'
            else 'pending' end,
+         attempts = attempts + 1,
          last_error = :error, updated_at = :nowMs
        where cid = :cid and status = 'pending'`,
       { cid, status, error: error.slice(0, 200), maxAttempts, nowMs }

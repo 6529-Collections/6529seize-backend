@@ -5,6 +5,7 @@ import { RawBlock } from './ipfs-add-pinner';
 import {
   IdentityContentWatcher,
   MAX_PIN_ATTEMPTS,
+  PIN_MIN_MS,
   PROFILE_DOCS_WATCH,
   problemStatus,
   WatcherDb
@@ -129,7 +130,7 @@ describe('IdentityContentWatcher', () => {
       now: () => NOW
     });
 
-    const report = await watcher.run({ budgetMs: 60_000 });
+    const report = await watcher.run({ budgetMs: 180_000 });
 
     expect(getChanges).toHaveBeenNthCalledWith(1, 43511, {
       limit: 20,
@@ -180,7 +181,7 @@ describe('IdentityContentWatcher', () => {
       gateway: { getChanges, getDocument: jest.fn(), getMembership } as any,
       pinner: null,
       now: () => NOW
-    }).run({ budgetMs: 60_000 });
+    }).run({ budgetMs: 180_000 });
     expect(getMembership).not.toHaveBeenCalled();
     expect(getChanges).toHaveBeenCalledWith(500, expect.anything());
     expect(db.executeNativeQueriesInTransaction).not.toHaveBeenCalled();
@@ -220,7 +221,7 @@ describe('IdentityContentWatcher', () => {
       } as any,
       pinner,
       now: () => NOW
-    }).run({ budgetMs: 60_000 });
+    }).run({ budgetMs: 180_000 });
 
     expect(getDocument).not.toHaveBeenCalledWith(blockedCid);
     expect(pinner.sent).toEqual([pinnedCid]);
@@ -255,6 +256,25 @@ describe('IdentityContentWatcher', () => {
     });
   });
 
+  it('records but starts no add it could not finish in its budget', async () => {
+    const { db } = fakeDb({ saved: 10, pending: [rawCidOf(first)] });
+    const pinner = recordingPinner();
+    const report = await new IdentityContentWatcher({
+      db: db as unknown as WatcherDb,
+      gateway: {
+        getChanges: jest.fn().mockResolvedValue(atHead(10)),
+        getDocument: jest.fn(),
+        getMembership: jest.fn()
+      } as any,
+      pinner,
+      now: () => NOW
+    }).run({ budgetMs: PIN_MIN_MS - 1 });
+    expect(db.release).toHaveBeenCalled();
+    expect(db.pendingPins).not.toHaveBeenCalled();
+    expect(pinner.pin).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ asked: 0, pinned: 0 });
+  });
+
   it('fails when the gateway gives no import start and no height is saved', async () => {
     const { db } = fakeDb({});
     await expect(
@@ -266,7 +286,7 @@ describe('IdentityContentWatcher', () => {
           getMembership: jest.fn(async () => ({}))
         } as any,
         pinner: null
-      }).run({ budgetMs: 60_000 })
+      }).run({ budgetMs: 180_000 })
     ).rejects.toThrow('no identity import start');
   });
 });

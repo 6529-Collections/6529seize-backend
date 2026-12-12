@@ -24,8 +24,13 @@ export const PROFILE_DOCS_WATCH = 'profile_docs';
 
 /** Blocks asked for in one read of the feed. */
 const FEED_READ_BLOCKS = 20;
-/** Documents taken up for pinning in one pass. */
-const PIN_BATCH = 500;
+/** Documents taken up for pinning in one pass: one add request. */
+const PIN_BATCH = 200;
+/**
+ * Pinning starts only with this much of the budget left: one add of a
+ * batch, with the add API's waits for its rate limit.
+ */
+export const PIN_MIN_MS = 90_000;
 /** Tries before a document that can't be fetched or added is given up. */
 export const MAX_PIN_ATTEMPTS = 5;
 
@@ -102,7 +107,7 @@ export class IdentityContentWatcher {
     const read = await this.readFeed(fromHeight, deadline - budgetMs / 2);
     await this.deps.db.release(this.now(), KEEP_REPLACED_MS);
     const pins =
-      this.deps.pinner && this.now() < deadline
+      this.deps.pinner && deadline - this.now() >= PIN_MIN_MS
         ? await this.pinPending(this.deps.pinner)
         : { asked: 0, pinned: 0, blocked: 0, failed: 0, refused: 0 };
     return { fromHeight, ...read, ...pins };
