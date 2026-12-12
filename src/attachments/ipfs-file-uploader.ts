@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { IPFS_FIXED_PROFILE_CHUNK_BYTES } from '@/decentralized-media/ipfs-fixed-profile-cid';
 import { Logger } from '@/logging';
 
 const FormData = require('form-data');
@@ -34,6 +35,24 @@ function getFileUploadPath(): string {
   const query = params.toString();
   const path = directoryPath.slice(0, queryStart);
   return query ? `${path}?${query}` : path;
+}
+
+/**
+ * The add path of the fixed CID profile (ipfs-fixed-profile-cid.ts): CIDv1,
+ * raw leaves and 262,144-byte chunks. kubo's defaults give the rest of the
+ * profile: sha2-256 and the balanced layout with 174 links per node.
+ */
+function getFixedCidProfileUploadPath(): string {
+  const filePath = getFileUploadPath();
+  const queryStart = filePath.indexOf('?');
+  const path = queryStart < 0 ? filePath : filePath.slice(0, queryStart);
+  const params = new URLSearchParams(
+    queryStart < 0 ? '' : filePath.slice(queryStart + 1)
+  );
+  params.set('cid-version', '1');
+  params.set('raw-leaves', 'true');
+  params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);
+  return `${path}?${params.toString()}`;
 }
 
 export class IpfsFileUploader {
@@ -75,6 +94,23 @@ export class IpfsFileUploader {
   }> {
     const cid = await this.add([file], getFileUploadPath());
     this.logger.info(`Uploaded file to IPFS cid=${cid}`);
+    return { cid, url: `ipfs://${cid}` };
+  }
+
+  /**
+   * Adds and pins one file on its own under the fixed CID profile, so its CID
+   * is the one `ipfsFixedProfileCid` computes from the same bytes. The caller
+   * compares the two: a node set up with other import defaults answers with
+   * another CID.
+   */
+  public async uploadFileWithFixedCidProfile(file: IpfsDirectoryFile): Promise<{
+    cid: string;
+    url: string;
+  }> {
+    const cid = await this.add([file], getFixedCidProfileUploadPath());
+    this.logger.info(
+      `Uploaded file to IPFS under the fixed profile cid=${cid}`
+    );
     return { cid, url: `ipfs://${cid}` };
   }
 

@@ -112,6 +112,43 @@ describe('IpfsFileUploader', () => {
     }
   );
 
+  it.each([
+    [
+      undefined,
+      '/api/v0/add?pin=true&cid-version=1&raw-leaves=true&chunker=size-262144'
+    ],
+    [
+      '/custom/add?wrap-with-directory=true&pin=true&cid-version=0&chunker=size-1048576',
+      '/custom/add?pin=true&cid-version=1&chunker=size-262144&raw-leaves=true'
+    ],
+    [
+      '/custom/add',
+      '/custom/add?cid-version=1&raw-leaves=true&chunker=size-262144'
+    ]
+  ])(
+    'adds one file under the fixed CID profile whatever IPFS_API_UPLOAD_PATH %s sets',
+    async (configuredPath, expectedPath) => {
+      if (configuredPath !== undefined) {
+        process.env.IPFS_API_UPLOAD_PATH = configuredPath;
+      }
+      const cid = 'bafkreifzjut3te2nhyekklss27nh3k72ysco7y32koao5eei66wof36n5e';
+      respond(`{"Name":"media","Hash":"${cid}","Size":"11"}
+`);
+
+      await expect(
+        new IpfsFileUploader().uploadFileWithFixedCidProfile({
+          fileName: 'media',
+          fileBuffer: Buffer.from('hello world'),
+          contentType: 'image/png'
+        })
+      ).resolves.toEqual({ cid, url: `ipfs://${cid}` });
+      expect(fetchMock).toHaveBeenCalledWith(
+        `https://ipfs-api.example.test${expectedPath}`,
+        expect.objectContaining({ method: 'POST' })
+      );
+    }
+  );
+
   it('reports a failed upload with its status', async () => {
     respond('rate limited', 503);
 
