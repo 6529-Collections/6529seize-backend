@@ -31,6 +31,7 @@
     "drop-media:backfill": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/media/metadata-backfill/chat-media-backfill.cli.ts",
     "wallet-transfer-analysis": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/wallet-transfer-analysis/cli.ts",
     "identity:export": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/identity-export/cli.ts",
+    "identity-content:pin-docs": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/identity-content/pin-profile-docs.cli.ts",
     "wallet-transfer-backfill": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/wallet-transfer-analysis/backfill.ts",
     "subscriptions:parity": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/subscriptions-identity/parity/cli.ts",
     "subscriptions:opening": "node scripts/require-6529-command.cjs && ts-node -r tsconfig-paths/register src/subscriptions-identity/opening/cli.ts",

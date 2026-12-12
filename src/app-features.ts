@@ -88,6 +88,22 @@ export class AppFeatures {
   }
 
   /**
+   * The delegations loop keeps the profile documents the chain names pinned
+   * on 6529's IPFS node (src/identity-content).
+   */
+  public isIdentityContentPinningEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_PINNING');
+  }
+
+  /**
+   * The API's identity content routes: the intake and the block list. Off,
+   * they answer 503 and touch no table.
+   */
+  public isIdentityContentApiEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_API');
+  }
+
+  /**
    * Identity lookups by wallet, handle and profile id, login and handle
    * availability read the 6529 chain (src/identity-chain-mirror).
    */

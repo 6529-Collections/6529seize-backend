@@ -44,6 +44,35 @@ jobs:
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/ipfs-pycache" python3 -m compileall -q ops/ipfs
       - name: Validate CloudFormation against AWS resource schemas
         run: cfn-lint ops/ipfs/cloudformation/*.yaml
+  router:
+    name: IPFS upload router tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Install the pinned Go
+        run: |
+          read_version() {
+            python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' ops/ipfs/versions.json "$1"
+          }
+          go_version="$(read_version goVersion)"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            "https://go.dev/dl/go$go_version.linux-amd64.tar.gz" -o "$RUNNER_TEMP/go.tar.gz"
+          printf '%s  %s\n' "$(read_version goLinuxAmd64Sha256)" "$RUNNER_TEMP/go.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+      - name: Format, vet and test the router
+        working-directory: ops/ipfs/router
+        env:
+          GO111MODULE: 'off'
+          GOTOOLCHAIN: local
+          GOFLAGS: -trimpath
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
+          go test -race -count=1 .
   rehearsal:
     name: IPFS pinned build and isolated restore rehearsal
     needs: validate
