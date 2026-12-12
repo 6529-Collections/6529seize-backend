@@ -1,12 +1,23 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { ACTIVITY_EVENTS_TABLE } from '@/constants';
 
+/**
+ * Characters `target_id` holds. A chain id (66 characters) of a wave or drop
+ * made on the 6529 Network doesn't fit until the column is widened; the
+ * recorder leaves out an event whose target doesn't fit.
+ */
+export const ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH = 50;
+
 @Entity(ACTIVITY_EVENTS_TABLE)
 export class ActivityEventEntity {
   @PrimaryGeneratedColumn('increment', { type: 'bigint' })
   readonly id!: bigint;
   @Index('activity_events_target_id_idx')
-  @Column({ type: 'varchar', length: 50, nullable: false })
+  @Column({
+    type: 'varchar',
+    length: ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH,
+    nullable: false
+  })
   readonly target_id!: string;
   @Index('activity_events_target_type_idx')
   @Column({ type: 'varchar', length: 50, nullable: false })

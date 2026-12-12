@@ -26665,6 +26665,8 @@ paths:
                 $ref: "#/components/schemas/ApiWaveSubscriptionActions"
         "404":
           description: Wave not found
+        "409":
+          description: The wave was made on the 6529 Network, and joining such waves isn't open yet.
     delete:
       tags:
         - Waves
