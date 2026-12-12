@@ -12,6 +12,7 @@ import { AdvanceCollectPlanRequest, AdvanceCollectPlanResponse, AnalyzeCollectGo
 import { GetCompetitionEntryContextsV3Request, GetCompetitionEntryContextsV3Response, GetCompetitionEntryV3Request, GetCompetitionEntryV3Response, GetDropCompetitionContextV3Request, GetDropCompetitionContextV3Response, GetWaveCompetitionV3Request, GetWaveCompetitionV3Response, GetWaveHubV3Request, GetWaveHubV3Response, ListCompetitionDecisionsV3Request, ListCompetitionDecisionsV3Response, ListCompetitionEntriesV3Request, ListCompetitionEntriesV3Response, ListCompetitionEntryVotesV3Request, ListCompetitionEntryVotesV3Response, ListCompetitionLeaderboardV3Request, ListCompetitionLeaderboardV3Response, ListCompetitionOutcomeDistributionV3Request, ListCompetitionOutcomeDistributionV3Response, ListCompetitionOutcomesV3Request, ListCompetitionOutcomesV3Response, ListCompetitionPausesV3Request, ListCompetitionPausesV3Response, ListCompetitionVersionsV3Request, ListCompetitionVersionsV3Response, ListCompetitionVoteActivityV3Request, ListCompetitionVoteActivityV3Response, ListCompetitionVotersV3Request, ListCompetitionVotersV3Response, ListCompetitionWinnersV3Request, ListCompetitionWinnersV3Response, ListWaveCompetitionsV3Request, ListWaveCompetitionsV3Response, UpdateWaveHubV3Request, UpdateWaveHubV3Response } from './operations';
 import { AcknowledgeDeviceGrantRequest, AcknowledgeDeviceGrantResponse, GetDeviceGrantsRequest, GetDeviceGrantsResponse, GetDeviceSecurityNoticesRequest, GetDeviceSecurityNoticesResponse, GetDropSignedEventsRequest, GetDropSignedEventsResponse, GetDropsSignedEventsRequest, GetDropsSignedEventsResponse, RegisterDeviceGrantRequest, RegisterDeviceGrantResponse, RenameDeviceGrantRequest, RenameDeviceGrantResponse, RevokeDeviceGrantRequest, RevokeDeviceGrantResponse } from './operations';
 import { E2eeAcknowledgeDeviceNoticeRequest, E2eeAcknowledgeDeviceNoticeResponse, E2eeAckWelcomeRequest, E2eeAckWelcomeResponse, E2eeActivateBackupRequest, E2eeActivateBackupResponse, E2eeAppendBackupChunkRequest, E2eeAppendBackupChunkResponse, E2eeCheckEligibilityRequest, E2eeCheckEligibilityResponse, E2eeClaimKeyPackagesRequest, E2eeClaimKeyPackagesResponse, E2eeCompactBackupRequest, E2eeCompactBackupResponse, E2eeCompleteBlobRequest, E2eeCompleteBlobResponse, E2eeCreateBackupRequest, E2eeCreateBackupResponse, E2eeCreateBlobRequest, E2eeCreateBlobResponse, E2eeCreateGroupRequest, E2eeCreateGroupResponse, E2eeDeleteBackupsRequest, E2eeDeleteBackupsResponse, E2eeGetBackupChunkRequest, E2eeGetBackupChunkResponse, E2eeGetBackupRequest, E2eeGetBackupResponse, E2eeGetBackupStatusRequest, E2eeGetBackupStatusResponse, E2eeGetBlobChunkRequest, E2eeGetBlobChunkResponse, E2eeGetDeviceGroupsRequest, E2eeGetDeviceGroupsResponse, E2eeGetDeviceInboxStatusRequest, E2eeGetDeviceInboxStatusResponse, E2eeGetDeviceRequest, E2eeGetDeviceResponse, E2eeGetGroupLogRequest, E2eeGetGroupLogResponse, E2eeGetGroupRequest, E2eeGetGroupResponse, E2eeGetMeRequest, E2eeGetMeResponse, E2eeGetProfileDevicesRequest, E2eeGetProfileDevicesResponse, E2eeGetTrustAndSafetyReportRequest, E2eeGetTrustAndSafetyReportResponse, E2eeGetWelcomesRequest, E2eeGetWelcomesResponse, E2eeListBackupChunksRequest, E2eeListBackupChunksResponse, E2eeListTrustAndSafetyReportsRequest, E2eeListTrustAndSafetyReportsResponse, E2eeLookupDevicesRequest, E2eeLookupDevicesResponse, E2eePutBlobChunkRequest, E2eePutBlobChunkResponse, E2eeRegisterDeviceRequest, E2eeRegisterDeviceResponse, E2eeRegisterLoginGrantDeviceRequest, E2eeRegisterLoginGrantDeviceResponse, E2eeRenameDeviceRequest, E2eeRenameDeviceResponse, E2eeRepairRosterRequest, E2eeRepairRosterResponse, E2eeReportMessageRequest, E2eeReportMessageResponse, E2eeRevokeDeviceRequest, E2eeRevokeDeviceResponse, E2eeSendMessageRequest, E2eeSendMessageResponse, E2eeSetTrustAndSafetyReportHoldRequest, E2eeSetTrustAndSafetyReportHoldResponse, E2eeSubmitEntryRequest, E2eeSubmitEntryResponse, E2eeUploadKeyPackagesRequest, E2eeUploadKeyPackagesResponse } from './operations';
+import { AddIdentityContentBlockRequest, AddIdentityContentBlockResponse, GetIdentityContentBlocksRequest, GetIdentityContentBlocksResponse, RemoveIdentityContentBlockRequest, RemoveIdentityContentBlockResponse, UploadIdentityContentDocumentRequest, UploadIdentityContentDocumentResponse, UploadIdentityContentImageRequest, UploadIdentityContentImageResponse } from './operations';
 import { BeginMarketTransactionAttemptRequest, BeginMarketTransactionAttemptResponse, ContinueMarketOperationRequest, ContinueMarketOperationResponse, GetMarketBatchCapabilitiesRequest, GetMarketBatchCapabilitiesResponse, GetMarketOperationRequest, GetMarketOperationResponse, GetMarketOrderRequest, GetMarketOrderResponse, GetMarketOrdersRequest, GetMarketOrdersResponse, GetMyMarketOperationsRequest, GetMyMarketOperationsResponse, PreflightMarketBatchRequest, PreflightMarketBatchResponse, PrepareMarketOperationRequest, PrepareMarketOperationResponse, PublishMarketOperationRequest, PublishMarketOperationResponse, RejectMarketTransactionAttemptRequest, RejectMarketTransactionAttemptResponse, SubmitMarketOperationRequest, SubmitMarketOperationResponse } from './operations';
 import { GetModerationAccessRequest, GetModerationAccessResponse, GetModerationCheckRequest, GetModerationCheckResponse, GetModerationChecksRequest, GetModerationChecksResponse, GetModerationCountsRequest, GetModerationCountsResponse, GetModerationProfileCheckRequest, GetModerationProfileCheckResponse, GetModerationReportCheckRequest, GetModerationReportCheckResponse, GetModerationReviewCasesRequest, GetModerationReviewCasesResponse, ModerationCheckActionRequest, ModerationCheckActionResponse } from './operations';
 import { GetProfilePreferencesRequest, GetProfilePreferencesResponse, PutProfilePreferencesRequest, PutProfilePreferencesResponse } from './operations';
@@ -53,6 +54,7 @@ import { handleGetDropV2VoteSummaryById } from '@/api/drops/get-drop-vote-summar
 import { handleCreateProposalFrame } from '@/api/drops/proposal-frame.handlers';
 import { handleE2eeGetTrustAndSafetyReport, handleE2eeListTrustAndSafetyReports, handleE2eeSetTrustAndSafetyReportHold } from '@/api/e2ee/e2ee-trust-and-safety.handlers';
 import { handleE2eeAcknowledgeDeviceNotice, handleE2eeAckWelcome, handleE2eeActivateBackup, handleE2eeAppendBackupChunk, handleE2eeCheckEligibility, handleE2eeClaimKeyPackages, handleE2eeCompactBackup, handleE2eeCompleteBlob, handleE2eeCreateBackup, handleE2eeCreateBlob, handleE2eeCreateGroup, handleE2eeDeleteBackups, handleE2eeGetBackup, handleE2eeGetBackupChunk, handleE2eeGetBackupStatus, handleE2eeGetBlobChunk, handleE2eeGetDevice, handleE2eeGetDeviceGroups, handleE2eeGetDeviceInboxStatus, handleE2eeGetGroup, handleE2eeGetGroupLog, handleE2eeGetMe, handleE2eeGetProfileDevices, handleE2eeGetWelcomes, handleE2eeListBackupChunks, handleE2eeLookupDevices, handleE2eePutBlobChunk, handleE2eeRegisterDevice, handleE2eeRegisterLoginGrantDevice, handleE2eeRenameDevice, handleE2eeRepairRoster, handleE2eeReportMessage, handleE2eeRevokeDevice, handleE2eeSendMessage, handleE2eeSubmitEntry, handleE2eeUploadKeyPackages } from '@/api/e2ee/e2ee.handlers';
+import { handleAddIdentityContentBlock, handleGetIdentityContentBlocks, handleRemoveIdentityContentBlock, handleUploadIdentityContentDocument, handleUploadIdentityContentImage } from '@/api/identity-content/identity-content.handlers';
 import { handleDisableArtistArtworkAlert, handleEnableArtistArtworkAlert, handleGetArtistArtworkAlert } from '@/api/identity-subscriptions/artist-artwork-alerts.handlers';
 import { handleGetIncomingSubscriptionsForTarget, handleGetOutgoingSubscriptions } from '@/api/identity-subscriptions/identity-subscriptions.handlers';
 import { handleGetNftMarketActivity, handleGetNftMarketDepth } from '@/api/market-depth/market-depth.handlers';
@@ -1986,6 +1988,66 @@ router.post(
     res: Response<ApiResponse<EnableArtistArtworkAlertResponse>>
   ) => {
     await runOpenApiOperation(req, res, () => handleEnableArtistArtworkAlert(req));
+  }
+);
+
+router.get(
+  '/identity-content/blocks',
+  openApiOperation('getIdentityContentBlocks'),
+  needsAuthenticatedUser(),
+  async (
+    req: GetIdentityContentBlocksRequest,
+    res: Response<ApiResponse<GetIdentityContentBlocksResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetIdentityContentBlocks(req));
+  }
+);
+
+router.post(
+  '/identity-content/blocks',
+  openApiOperation('addIdentityContentBlock'),
+  needsAuthenticatedUser(),
+  async (
+    req: AddIdentityContentBlockRequest,
+    res: Response<ApiResponse<AddIdentityContentBlockResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleAddIdentityContentBlock(req));
+  }
+);
+
+router.delete(
+  '/identity-content/blocks/:cid',
+  openApiOperation('removeIdentityContentBlock'),
+  needsAuthenticatedUser(),
+  async (
+    req: RemoveIdentityContentBlockRequest,
+    res: Response<ApiResponse<RemoveIdentityContentBlockResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleRemoveIdentityContentBlock(req));
+  }
+);
+
+router.post(
+  '/identity-content/documents',
+  openApiOperation('uploadIdentityContentDocument'),
+  needsAuthenticatedUser(),
+  async (
+    req: UploadIdentityContentDocumentRequest,
+    res: Response<ApiResponse<UploadIdentityContentDocumentResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleUploadIdentityContentDocument(req));
+  }
+);
+
+router.post(
+  '/identity-content/images',
+  openApiOperation('uploadIdentityContentImage'),
+  needsAuthenticatedUser(),
+  async (
+    req: UploadIdentityContentImageRequest,
+    res: Response<ApiResponse<UploadIdentityContentImageResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleUploadIdentityContentImage(req));
   }
 );
 

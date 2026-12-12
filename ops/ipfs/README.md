@@ -170,6 +170,24 @@ must have drained and destination mutable writes must remain fenced. Both old an
 new immutable roots/pins survive reconciliation. Garbage collection and block
 Delete permissions are excluded from the managed runtime.
 
+The node announces only what is linked into its MFS. Public identity documents
+are linked under `/6529-identity/`. The router can take those links from the
+backend on a second loopback listener, `--link-listen`, which is off unless set
+and is never the public add listener. It takes one request,
+`POST /link?cid=<raw CID>&path=/6529-identity/<folders>/<that CID>`, and makes
+three Kubo calls that change state: `files/mkdir` of the parent
+(`cid-version=1`, `flush=false`), `files/cp` from `/ipfs/<cid>` with
+`offline=true` (a CID the node does not hold fails and is never fetched; its
+flush writes the MFS root once per link), and `provide/once` for the CID. When
+`files/cp` fails, a read-only `files/stat` of the path tells a link made before
+from a path holding another CID: linking a path that already holds the same CID
+succeeds; a path holding another CID is refused with 409. Links wait for the MFS root during a handover like `to-files` adds, and a
+forwarding writer refuses them with 503. The listener leaves the public add
+route as it is: if its address cannot be bound, the router logs it and serves
+uploads without links. The router's Go tests run in the IPFS CI workflow. Reaching the listener from the backend needs its own nginx server on
+a separate port, allowed only from the backend's addresses; that is not set up
+by this repository's templates yet.
+
 Private archives include source config, keys, nginx/systemd and TLS recovery
 material. They remain in encrypted private S3 prefixes, separate from the transfer
 objects a candidate can read. GitHub receives only public identifiers, versioned

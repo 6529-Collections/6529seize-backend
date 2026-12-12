@@ -315,6 +315,82 @@ logged as `[PROFILE_PICTURE_IPFS_FORM]` and still accepted unless
 Wave `picture` URLs are checked against the same host; wave updates already
 checked the exact host before, so resent wave pictures are unaffected.
 
+## Identity content pinning and intake
+
+The 6529 chain names each identity's profile document by a CIDv1 with the raw
+codec and sha2-256 (`bafkrei…`, chain hex `0x01551220…`). Such a CID is one
+IPFS block, so one sha256 checks the bytes. `src/identity-content/` keeps
+those documents pinned on 6529's IPFS node so anyone can fetch them.
+
+- `identity-content:pin-docs` (`pin-profile-docs.cli.ts`) reads the Profile
+  writes (family `0x0104`) from the identity import on, reads each document
+  from the gateway's document store (checked against its CID), and adds it
+  through the public add API with raw leaves and a 1 MiB chunk, so the node
+  stores it as one raw block under the chain's CID. Every hash the node
+  answers must equal the CID, or the run stops. Adds are spaced to the API's
+  6 a minute. It pins only bytes that decode as a CE ProfileDoc.v1
+  (`--allow-undecodable` also pins other bytes the chain names), and needs
+  `--block-list <file>`, a list as `block-list-export.ts` writes it: a CID
+  on it is never read or pinned. A file without its `version: 1` and `---`
+  lines (an empty one included), or with a line the run cannot read, stops
+  it.
+  `--dry-run` reads and checks only; `--verify-only <file>` asks gateways
+  for a sample and checks the bytes.
+- With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
+  same work as a watcher after its identity steps (with the identity mirror
+  on, also after a failed NFTDelegation step). Its budget is at most 2
+  minutes, and never more than the run's time left less 1 minute; under 30
+  seconds it waits for the next run. Reading the feed may use half the
+  budget. Pinning starts only with 40 seconds left; document reads stop 20
+  seconds before the end, and an add is sent or retried only while it can
+  finish by the end. A read still in flight at the deadline is left to end
+  on its own and its answer is dropped.
+- The watcher reads the feed on from `identity_content_watch_state`, which
+  also records the chain it read (the gateway's network). Another chain stops
+  it, unless `IDENTITY_CHAIN_MIRROR_RELAUNCH_ALLOWED` is set; then it starts
+  again at the new import. It records in `identity_content_pins`, one row per
+  CID and identity, which document each identity names and which it replaced,
+  each page in the same transaction as the cursor. A failure leaves the
+  cursor where the failing page starts and is written to the watch state's
+  `last_error`.
+- It pins only bytes that decode as a CE ProfileDoc.v1; any other bytes a
+  Profile write names are recorded `refused` and never pinned. A CID that is
+  not raw sha2-256 is refused without a read. A read that fails is tried
+  again after 5 minutes, doubling each time, up to 5 tries; `failed` rows are
+  tried again after a day. When the add API fails as a whole, the CIDs wait 5
+  minutes and the try is not counted. Without `IPFS_API_ENDPOINT` it records
+  and pins nothing. A replaced document stays pinned 30 days, then is marked
+  `released`. Nothing is unpinned: the node has no unpin route. A watcher
+  failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
+  run.
+- `identity_content_blocks` is the block list. A blocked CID is not pinned,
+  read or taken by the intake. `block-list-export.ts` writes the list as
+  nodes read it: a strict subset of the IPFS compact denylist (IPIP-383,
+  version 1), a header with `name` and `sequence`, then one rule per CID,
+  sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
+  no reasons, notes or moderator ids, and no unblock lines: a lifted block
+  is left out of the next list. Nothing publishes the file yet.
+- The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
+  GIF of at most 1 MiB, refused if any metadata block remains) and profile
+  documents (at most 512 KiB, the uploader's own principal, every picture they
+  name already screened, a raw CID or an `ipfs://` link to one; any other
+  `ipfs://` link is refused). It fails closed: content is pinned, and its CID
+  answered, only when the `ScreeningGate` says pass with a verdict it can
+  record. The default gate passes nothing, so every upload is answered 503
+  and nothing is stored. Each upload that reaches screening is recorded in
+  `identity_content_uploads` with its verdict before anything is pinned, and
+  marked once pinned; the bytes of content that did not pass are not kept.
+
+The four tables are created only by the `identity-content` schema scope of
+`dbMigrationsLoop` (additive). Their entities are not in
+`src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
+the test and rebuild schemas built from it. A schema built from that registry
+lacks the four tables until the `identity-content` scope runs on it; until
+then, with its flag on, the watcher fails and logs
+`[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
+`dbMigrationsLoop` with `db_schema_scope=identity-content`, then
+`delegationsLoop` with the flag on.
+
 ## Profile collecting and marketplace operations
 
 The API owns `/collect/*` and `/market/*`. Collecting derives versioned catalogs
