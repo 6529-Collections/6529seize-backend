@@ -287,6 +287,72 @@ describe('IdentityContentWatcher: the feed', () => {
     );
   });
 
+  it('records page after page, each with its own cursor', async () => {
+    const { db } = fakeDb({ saved: { nextHeight: 500, chainId: NET } });
+    const gw = gateway({
+      getChanges: jest
+        .fn()
+        .mockResolvedValueOnce(
+          page(500, 501, [
+            block(501, [profileRecord(ALICE, 1, cidHex(rawCidOf(first)))])
+          ])
+        )
+        .mockResolvedValueOnce(page(502, 503, [block(503, [])]))
+        .mockResolvedValueOnce(atHead(504))
+    });
+    const report = await watcher(db, gw).run({ budgetMs: 120_000 });
+    expect(db.executeNativeQueriesInTransaction).toHaveBeenCalledTimes(2);
+    expect(
+      (db.setWatchPosition.mock.calls as unknown[][]).map((call) => call[1])
+    ).toEqual([
+      { nextHeight: 502, chainId: NET },
+      { nextHeight: 504, chainId: NET }
+    ]);
+    expect(report).toMatchObject({
+      fromHeight: 500,
+      nextHeight: 504,
+      atHead: true,
+      changes: 1
+    });
+  });
+
+  it('stops reading at half its budget and goes on next run', async () => {
+    let t = NOW;
+    const { db } = fakeDb({ saved: { nextHeight: 500, chainId: NET } });
+    const gw = gateway({
+      getChanges: jest.fn(async () => {
+        t += 60_001;
+        return page(500, 501, [block(501, [])]);
+      })
+    });
+    const report = await watcher(db, gw, null, () => t).run({
+      budgetMs: 120_000
+    });
+    expect(gw.getChanges).toHaveBeenCalledTimes(1);
+    expect(report).toMatchObject({ nextHeight: 502, atHead: false });
+  });
+
+  it('stops where the gateway no longer holds the height', async () => {
+    const { db } = fakeDb({ saved: { nextHeight: 500, chainId: NET } });
+    const gone = new ChainGatewayError('gone', 410, 'gone', '/v1/feed');
+    const gw = gateway({ getChanges: jest.fn().mockRejectedValue(gone) });
+    await expect(
+      new IdentityContentWatcher({
+        db: db as unknown as WatcherDb,
+        gateway: gw as any,
+        pinner: null,
+        now: () => NOW,
+        sleep: async () => undefined
+      }).run({ budgetMs: 120_000 })
+    ).rejects.toThrow('no longer holds height 500');
+    expect(db.setWatchPosition).not.toHaveBeenCalled();
+    expect(db.setWatchError).toHaveBeenCalledWith(
+      PROFILE_DOCS_WATCH,
+      expect.stringContaining('no longer holds height 500'),
+      NOW
+    );
+  });
+
   it('fails when the gateway gives no import start, null included', async () => {
     for (const membership of [{}, { import: { startHeight: null } }]) {
       const { db } = fakeDb();
