@@ -478,8 +478,9 @@ function lastBorderIndexAtOrBelow(score: number): number {
 /**
  * The lowest raw score of a level. Negative levels return themselves. A
  * level whose border is not a safe integer (603 and up, past 2^53 - 1)
- * returns Number.MAX_SAFE_INTEGER, a score no identity can reach, so SQL
- * bounds built from it stay exact in practice.
+ * returns Number.MAX_SAFE_INTEGER as a sentinel, not as that level's border
+ * (getLevelFromScore reads it as LAST_SAFE_LEVEL). Callers stop short of it:
+ * the group SQL builds no bound from a level above LAST_SAFE_LEVEL.
  */
 export function getLevelComponentsBorderByLevel(level: number): number {
   if (level < 0) {
