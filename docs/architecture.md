@@ -358,8 +358,12 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
   run.
 - `identity_content_blocks` is the block list. A blocked CID is not pinned,
-  read or taken by the intake. This service does not publish the list to
-  nodes yet; the published list will carry no reasons or notes.
+  read or taken by the intake. `block-list-export.ts` writes the list as
+  nodes read it: a strict subset of the IPFS compact denylist (IPIP-383,
+  version 1), a header with `name` and `sequence`, then one rule per CID,
+  sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
+  no reasons, notes or moderator ids, and no unblock lines: a lifted block
+  is left out of the next list. Nothing publishes the file yet.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
