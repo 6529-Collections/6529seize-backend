@@ -2,9 +2,7 @@ import {
   currentE2eePqCutoffMs,
   E2eePqConfigError,
   isE2eePqEnrolmentEnabled,
-  isE2eePqWalletResetEnabled,
   readE2eePqCutoff,
-  readE2eePqWalletReset,
   resetE2eePqConfigReports
 } from '@/e2ee/e2ee-pq-policy';
 
@@ -118,45 +116,12 @@ describe('E2EE post-quantum settings (D258(b))', () => {
     });
   });
 
-  describe('E2EE_PQ_WALLET_RESET', () => {
-    it('is off unless set to on', () => {
-      expect(readE2eePqWalletReset({})).toBe(false);
-      expect(readE2eePqWalletReset({ E2EE_PQ_WALLET_RESET: 'off' })).toBe(
+  it.each(['on', 'off', 'true', '1'])(
+    'ignores retired wallet reset setting %s',
+    (value) => {
+      expect(isE2eePqEnrolmentEnabled({ E2EE_PQ_WALLET_RESET: value })).toBe(
         false
       );
-      expect(readE2eePqWalletReset({ E2EE_PQ_WALLET_RESET: ' OFF ' })).toBe(
-        false
-      );
-      expect(readE2eePqWalletReset({ E2EE_PQ_WALLET_RESET: 'on' })).toBe(true);
-      expect(readE2eePqWalletReset({ E2EE_PQ_WALLET_RESET: ' On ' })).toBe(
-        true
-      );
-    });
-
-    it.each(['true', '1', 'yes', 'enabled'])('refuses %s', (value) => {
-      expect(() =>
-        readE2eePqWalletReset({ E2EE_PQ_WALLET_RESET: value })
-      ).toThrow(E2eePqConfigError);
-    });
-
-    it('fails safe to off on a malformed value, reported once', () => {
-      const env = { E2EE_PQ_WALLET_RESET: 'true' };
-      let results: boolean[] = [];
-      const metrics = captureMetrics(() => {
-        results = [
-          isE2eePqWalletResetEnabled(env),
-          isE2eePqWalletResetEnabled(env)
-        ];
-      });
-      expect(results).toEqual([false, false]);
-      expect(metrics).toHaveLength(1);
-      expect(metrics[0]).toMatchObject({
-        PqConfigInvalid: 1,
-        Setting: 'E2EE_PQ_WALLET_RESET'
-      });
-      expect(isE2eePqWalletResetEnabled({ E2EE_PQ_WALLET_RESET: 'on' })).toBe(
-        true
-      );
-    });
-  });
+    }
+  );
 });

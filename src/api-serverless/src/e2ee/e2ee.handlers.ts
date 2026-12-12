@@ -38,6 +38,8 @@ import {
   e2eeProfileDevicesQuerySchema,
   e2eePqApprovalKeySchema,
   e2eePqEnrolmentSchema,
+  e2eePqFirstRequestSchema,
+  e2eePqFirstActionSchema,
   e2eePqGrantSchema,
   e2eeProfileIdParamSchema,
   e2eeRegisterDeviceSchema,
@@ -78,6 +80,9 @@ import { ApiE2eeLogItem } from '@/api/generated/models/ApiE2eeLogItem';
 import { ApiE2eeLogPage } from '@/api/generated/models/ApiE2eeLogPage';
 import { ApiE2eeMe } from '@/api/generated/models/ApiE2eeMe';
 import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
+import { ApiE2eePqFirstAction } from '@/api/generated/models/ApiE2eePqFirstAction';
+import { ApiE2eePqFirstRequest } from '@/api/generated/models/ApiE2eePqFirstRequest';
+import { ApiE2eePqFirstState } from '@/api/generated/models/ApiE2eePqFirstState';
 import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
 import { ApiE2eePqEnrolmentRequest } from '@/api/generated/models/ApiE2eePqEnrolmentRequest';
 import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
@@ -106,6 +111,9 @@ import {
   E2eeCreateBackupRequest,
   E2eeCreateBlobRequest,
   E2eeCreatePqEnrolmentRequest,
+  GetE2eePqFirstEnrolmentRequest,
+  RequestE2eePqFirstEnrolmentRequest,
+  ActOnE2eePqFirstEnrolmentRequest,
   E2eeCreatePqGrantRequest,
   E2eeDeleteBackupsRequest,
   E2eeGetBackupChunkRequest,
@@ -205,6 +213,7 @@ function body<T>(value: unknown, schema: Joi.Schema): T {
 export async function handleE2eeGetMe(
   req: E2eeGetMeRequest
 ): Promise<ApiE2eeMe> {
+  req.res?.set('Cache-Control', 'private, no-store');
   return services.devices.getMe(await e2eeCaller(req));
 }
 
@@ -493,6 +502,38 @@ export async function handleE2eeAnnouncePqApprovalKey(
     caller,
     deviceKeyOf(req),
     body<ApiE2eePqApprovalKeyRequest>(req.body, e2eePqApprovalKeySchema)
+  );
+}
+
+export async function handleGetE2eePqFirstEnrolment(
+  req: GetE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  const caller = await e2eeCaller(req);
+  const key = req.query.device_key;
+  return services.pq.getFirstState(
+    caller,
+    key === undefined ? undefined : validateE2ee(key, e2eeDeviceKeyParamSchema)
+  );
+}
+
+export async function handleRequestE2eePqFirstEnrolment(
+  req: RequestE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  return services.pq.requestFirst(
+    await e2eeCaller(req),
+    body<ApiE2eePqFirstRequest>(req.body, e2eePqFirstRequestSchema)
+  );
+}
+
+export async function handleActOnE2eePqFirstEnrolment(
+  req: ActOnE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  return services.pq.actOnFirst(
+    await e2eeCaller(req),
+    body<ApiE2eePqFirstAction>(req.body, e2eePqFirstActionSchema)
   );
 }
 

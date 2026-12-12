@@ -8,18 +8,13 @@ import { Logger } from '@/logging';
 //   ISO 8601 date-time with a zone (a real calendar date) or unix
 //   milliseconds. Unset: no cutoff. After it, claims never return a device
 //   without an approval in force and roster_add refuses one.
-// E2EE_PQ_WALLET_RESET: `off` (default) refuses a second wallet-signed
-//   enrolment for an enrolled profile; `on` accepts it as a reset under the
-//   seven-day rule. Pending the owner.
-//
-// A malformed value is logged as an error, counted in an EMF metric and read
-// as its safe default (no cutoff; resets off), as the suite window setting
-// does (e2ee-suite-policy.ts).
+// Wallet-only reset is unsupported. The gate controls reviewed requests
+// and confirmations. It has no effect on existing trust or cancellation.
+// A malformed cutoff is logged and treated as unset.
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 const CUTOFF_ENV = 'E2EE_PQ_CUTOFF';
-const WALLET_RESET_ENV = 'E2EE_PQ_WALLET_RESET';
 
 /**
  * The cutoff must fall in this range: from the D258 decision (2026-12-07)
@@ -54,21 +49,6 @@ export function readE2eePqCutoff(env: Env = process.env): number | null {
     );
   }
   return ms;
-}
-
-/**
- * Strict read of `E2EE_PQ_WALLET_RESET`: true for `on`, false for `off` or
- * unset (case and surrounding spaces ignored); throws on anything else.
- */
-export function readE2eePqWalletReset(env: Env = process.env): boolean {
-  const text = env[WALLET_RESET_ENV]?.trim().toLowerCase();
-  if (!text || text === 'off') return false;
-  if (text === 'on') return true;
-  throw new E2eePqConfigError(
-    WALLET_RESET_ENV,
-    env[WALLET_RESET_ENV] ?? '',
-    '"on" or "off"'
-  );
 }
 
 const logger = Logger.get('E2EE_PQ_POLICY');
@@ -130,19 +110,6 @@ function readOrDefault<T>(
  */
 export function currentE2eePqCutoffMs(env: Env = process.env): number | null {
   return readOrDefault(CUTOFF_ENV, () => readE2eePqCutoff(env), null, 'UNSET');
-}
-
-/**
- * Whether a second wallet-signed enrolment may reset an enrolled profile. A
- * malformed setting is reported and counts as `off`.
- */
-export function isE2eePqWalletResetEnabled(env: Env = process.env): boolean {
-  return readOrDefault(
-    WALLET_RESET_ENV,
-    () => readE2eePqWalletReset(env),
-    false,
-    'OFF'
-  );
 }
 
 /** Runtime launch gate for first enrolment only. Never controls existing trust. */

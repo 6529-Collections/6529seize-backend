@@ -203,7 +203,7 @@ export class E2eeDevicesService {
   }
 
   async getMe(callerProfileId: string): Promise<ApiE2eeMe> {
-    const { devices, statuses, apiDevices, enrolment } =
+    const { devices, statuses, apiDevices, enrolment, enabled } =
       await this.db.executeNativeQueriesInTransaction(
         async (connection) => {
           const devices = await this.db.getListableDevicesOfProfile(
@@ -227,7 +227,11 @@ export class E2eeDevicesService {
             this.deps.now(),
             connection
           );
-          return { devices, statuses, apiDevices, enrolment };
+          const enabled =
+            !enrolment &&
+            isE2eePqEnrolmentEnabled() &&
+            (await this.db.hasPqRequestGuards(connection));
+          return { devices, statuses, apiDevices, enrolment, enabled };
         },
         { isolationLevel: 'REPEATABLE READ' }
       );
@@ -243,7 +247,9 @@ export class E2eeDevicesService {
       attachments_enabled: this.deps.attachmentsEnabled(),
       pq_cutoff_at: currentE2eePqCutoffMs(),
       pq_enrolment_id: enrolment?.id ?? null,
-      pq_enrolment_enabled: isE2eePqEnrolmentEnabled()
+      pq_enrolment_enabled: false,
+      pq_first_enrolment_version: 1,
+      pq_first_enrolment_enabled: enabled
     };
   }
 

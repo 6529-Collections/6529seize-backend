@@ -19,6 +19,8 @@ import {
   E2EE_LOG_TABLE,
   E2EE_PQ_ENROLMENTS_TABLE,
   E2EE_PQ_GRANTS_TABLE,
+  E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+  E2EE_PQ_REQUESTS_TABLE,
   E2EE_PUSH_THROTTLE_TABLE,
   E2EE_RATE_COUNTERS_TABLE,
   E2EE_REPORT_ACCESS_LOG_TABLE,
@@ -754,4 +756,57 @@ export class E2eePqGrantEntity {
 
   @Column({ type: 'bigint' })
   readonly created_at!: number;
+}
+
+/** Append-only proposals. Only receipt, status and terminal evidence may change. */
+@Entity(E2EE_PQ_REQUESTS_TABLE)
+@Index('e2ee_pq_requests_profile_idx', ['profile_id', 'created_at'])
+export class E2eePqRequestEntity {
+  @PrimaryColumn({ type: 'varchar', length: 66 })
+  readonly id!: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  readonly profile_id!: string;
+
+  @Column({ type: 'mediumtext' })
+  readonly request_json!: string;
+
+  @Column({ type: 'mediumtext' })
+  readonly snapshot_json!: string;
+
+  @Column({ type: 'mediumtext', nullable: true })
+  readonly notice_json!: string | null;
+
+  @Column({ type: 'mediumtext', nullable: true })
+  readonly objection_json!: string | null;
+
+  @Column({ type: 'bigint' })
+  readonly created_at!: number;
+
+  @Column({ type: 'bigint' })
+  readonly ready_at!: number;
+
+  @Column({ type: 'bigint' })
+  readonly expires_at!: number;
+
+  @Column({ type: 'bigint', nullable: true })
+  readonly confirmed_at!: number | null;
+
+  @Column({ type: 'varchar', length: 16 })
+  readonly status!:
+    | 'pending'
+    | 'cancelled'
+    | 'confirmed'
+    | 'frozen'
+    | 'expired';
+}
+
+/** Updated in the same transaction as a primary or consolidation change. */
+@Entity(E2EE_PQ_IDENTITY_REVISIONS_TABLE)
+export class E2eePqIdentityRevisionEntity {
+  @PrimaryColumn({ type: 'varchar', length: 64 })
+  readonly scope_id!: string;
+
+  @Column({ type: 'bigint', unsigned: true })
+  readonly revision!: string;
 }

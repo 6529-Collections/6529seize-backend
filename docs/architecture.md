@@ -3715,8 +3715,11 @@ valid. Enrolment immediately requires approval for claims, roster additions
 and repairs. Claims and roster writes lock target profiles and recheck
 expiry before commit. The cutoff extends the requirement to unenrolled
 profiles, except for their own roster repairs. The `/e2ee/me` and profile
-proof reads each use a consistent snapshot. `E2EE_PQ_WALLET_RESET` (default
-off) decides whether a wallet alone may reset an enrolment. A daily
+proof reads each use a consistent snapshot. A first enrolment stays private
+until an independent prior device or wallet signs its notice receipt, waits
+48 hours, and signs a separate confirmation. The server checks the exact
+proposal, primary, wallet membership history, backup generation and active
+devices under the profile lock. Wallet-only reset is disabled. A daily
 EMF census (`6529/E2EE` `PqEnrolledShare`) is claimed through
 `e2ee_rate_counters` on the write path. See
 [e2ee-messaging.md](./e2ee-messaging.md).

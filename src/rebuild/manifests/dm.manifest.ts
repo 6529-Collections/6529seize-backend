@@ -28,6 +28,14 @@ export const dmManifest: AreaManifest = {
       class: 'EXEMPT',
       why: 'Signed enrolments and reset history exist only in the chat database.'
     },
+    e2ee_pq_identity_revisions: {
+      class: 'EXEMPT',
+      why: 'Current primary and membership rows cannot reconstruct historical changes or reversals.'
+    },
+    e2ee_pq_requests: {
+      class: 'EXEMPT',
+      why: 'Signed first enrolment requests, receipts and objections exist only in the chat database.'
+    },
     e2ee_pq_grants: {
       class: 'EXEMPT',
       why: 'Signed device approvals and their server order have no external source.'

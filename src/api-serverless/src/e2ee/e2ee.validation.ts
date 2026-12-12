@@ -329,6 +329,40 @@ export const e2eePqEnrolmentSchema = Joi.object({
     .required()
 });
 
+export const e2eePqFirstRequestSchema = Joi.object({
+  version: Joi.number().strict().valid(1).required(),
+  proposal: e2eePqEnrolmentSchema
+    .keys({
+      expected_backup_id: Joi.string().pattern(E2EE_BLOB_ID_PATTERN).required()
+    })
+    .required(),
+  device_key: hex32().required(),
+  signature: Joi.string()
+    .pattern(E2EE_WALLET_SIGNATURE_PATTERN)
+    .max(20002)
+    .required()
+});
+
+export const e2eePqFirstActionSchema = Joi.object({
+  version: Joi.number().strict().valid(1).required(),
+  request_id: hex32()
+    .invalid('0x' + '0'.repeat(64))
+    .required(),
+  action: Joi.string().valid('acknowledge', 'confirm', 'cancel').required(),
+  actor: Joi.string()
+    .pattern(/^0x(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+    .required(),
+  challenge: hex32()
+    .invalid('0x' + '0'.repeat(64))
+    .required(),
+  signature: Joi.alternatives()
+    .try(
+      Joi.string().pattern(E2EE_WALLET_SIGNATURE_PATTERN).max(20002),
+      Joi.string().pattern(/^[A-Za-z0-9+/]{86}==$/)
+    )
+    .required()
+});
+
 export const e2eePqGrantSchema = Joi.object({
   grant: Joi.object({
     version: uint8().required(),

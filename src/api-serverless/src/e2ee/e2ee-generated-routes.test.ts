@@ -16,6 +16,8 @@ jest.mock('@/content-moderation/moderation-developer-access', () => ({
 }));
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
+import { E2EE_PQ_VECTORS as V } from '@/tests/fixtures/e2ee-pq.fixture';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { isModerationDeveloper } from '@/content-moderation/moderation-developer-access';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
@@ -69,6 +71,9 @@ describe('E2EE generated routes', () => {
     ['POST', '/e2ee/devices'],
     ['POST', `/e2ee/devices/${HEX32}/acknowledge`],
     ['POST', `/e2ee/devices/${HEX32}/pq-key`],
+    ['GET', '/e2ee/pq/first-enrolment'],
+    ['POST', '/e2ee/pq/first-enrolment'],
+    ['POST', '/e2ee/pq/first-enrolment/actions'],
     ['POST', '/e2ee/pq/enrolments'],
     ['POST', '/e2ee/pq/grants'],
     ['GET', '/e2ee/profiles/profile-1/pq'],
@@ -100,6 +105,9 @@ describe('E2EE generated routes', () => {
 
   it.each([
     ['POST', `/e2ee/devices/${HEX32}/pq-key`],
+    ['GET', '/e2ee/pq/first-enrolment'],
+    ['POST', '/e2ee/pq/first-enrolment'],
+    ['POST', '/e2ee/pq/first-enrolment/actions'],
     ['POST', '/e2ee/pq/enrolments'],
     ['POST', '/e2ee/pq/grants'],
     ['GET', '/e2ee/profiles/profile-1/pq']
@@ -121,6 +129,103 @@ describe('E2EE generated routes', () => {
       });
     }
   );
+
+  it('routes the private first-enrolment inbox and refuses unversioned or incomplete writes', async () => {
+    process.env.E2EE_DMS_ENABLED = 'true';
+    const state = {
+      version: 1,
+      profile_id: V.keys.profile,
+      primary_wallet: V.keys.wallet,
+      enabled: true,
+      request: null,
+      has_independent_proof: true
+    };
+    const caller = {
+      isAuthenticatedAsProxy: () => false,
+      getActingAsId: () => V.keys.profile
+    };
+    const inbox = jest
+      .spyOn(E2eePqService.prototype, 'getFirstState')
+      .mockResolvedValue(state);
+    const start = jest
+      .spyOn(E2eePqService.prototype, 'requestFirst')
+      .mockResolvedValue(state);
+    const act = jest
+      .spyOn(E2eePqService.prototype, 'actOnFirst')
+      .mockResolvedValue(state);
+    try {
+      await withServer(async (base) => {
+        const url = base + '/e2ee/pq/first-enrolment';
+        const call = async (body?: unknown, action = false) => {
+          jest
+            .mocked(getAuthenticationContext)
+            .mockResolvedValueOnce(caller as never);
+          return fetch(url + (action ? '/actions' : ''), {
+            method: body ? 'POST' : 'GET',
+            headers: { 'content-type': 'application/json' },
+            body: body ? JSON.stringify(body) : undefined
+          });
+        };
+        const response = await call();
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toContain('no-store');
+        expect(inbox).toHaveBeenCalledWith(V.keys.profile, undefined);
+        jest
+          .mocked(getAuthenticationContext)
+          .mockResolvedValueOnce(caller as never);
+        const personalized = await fetch(url + '?device_key=' + HEX32);
+        expect(personalized.status).toBe(200);
+        expect(inbox).toHaveBeenLastCalledWith(V.keys.profile, HEX32);
+        jest
+          .mocked(getAuthenticationContext)
+          .mockResolvedValueOnce(caller as never);
+        expect((await fetch(url + '?device_key=invalid')).status).toBe(400);
+        const proposal = {
+          enrolment: V.enrolment.fields,
+          device_keys: V.enrolment.device_keys,
+          wallet_signature: V.enrolment.wallet_signature
+        };
+        const req = {
+          version: 1,
+          proposal,
+          device_key: V.enrolment.device_keys[0],
+          signature: V.enrolment.wallet_signature
+        };
+        expect((await call(req)).status).toBe(400);
+        expect(start).not.toHaveBeenCalled();
+        const valid = {
+          ...req,
+          proposal: { ...proposal, expected_backup_id: '0x' + 'aa'.repeat(16) }
+        };
+        expect((await call(valid)).status).toBe(200);
+        expect(start).toHaveBeenCalledWith(V.keys.profile, valid);
+        const action = {
+          version: 1,
+          request_id: V.enrolment.id,
+          action: 'cancel',
+          actor: V.keys.wallet,
+          challenge: HEX32,
+          signature: V.enrolment.wallet_signature
+        };
+        expect(
+          (await call({ ...action, version: undefined }, true)).status
+        ).toBe(400);
+        expect((await call({ ...action, version: '1' }, true)).status).toBe(
+          400
+        );
+        expect((await call({ ...action, action: 'reset' }, true)).status).toBe(
+          400
+        );
+        expect(act).not.toHaveBeenCalled();
+        expect((await call(action, true)).status).toBe(200);
+        expect(act).toHaveBeenCalledWith(V.keys.profile, action);
+      });
+    } finally {
+      inbox.mockRestore();
+      start.mockRestore();
+      act.mockRestore();
+    }
+  });
 
   it('rejects proxy sessions on the shared device notice list', async () => {
     jest.mocked(getAuthenticationContext).mockResolvedValueOnce({

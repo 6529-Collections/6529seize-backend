@@ -1,4 +1,5 @@
 import {
+  ADDRESS_CONSOLIDATION_KEY,
   DEVICE_GRANTS_TABLE,
   E2EE_BACKUPS_TABLE,
   E2EE_BLOB_CHUNKS_TABLE,
@@ -11,12 +12,15 @@ import {
   E2EE_LOG_TABLE,
   E2EE_PQ_ENROLMENTS_TABLE,
   E2EE_PQ_GRANTS_TABLE,
+  E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+  E2EE_PQ_REQUESTS_TABLE,
   E2EE_PUSH_THROTTLE_TABLE,
   E2EE_RATE_COUNTERS_TABLE,
   E2EE_REPORT_ACCESS_LOG_TABLE,
   E2EE_REPORTS_TABLE,
   E2EE_WELCOME_DELIVERIES_TABLE,
   E2EE_WELCOMES_TABLE,
+  IDENTITIES_TABLE,
   PROFILES_TABLE
 } from '@/constants/db-tables';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
@@ -32,6 +36,7 @@ import {
   E2eeLogEntity,
   E2eePqEnrolmentEntity,
   E2eePqGrantEntity,
+  E2eePqRequestEntity,
   E2eeReportAccessEntity,
   E2eeReportEntity,
   E2eeWelcomeEntity
@@ -42,7 +47,23 @@ import {
   LazyDbAccessCompatibleService
 } from '@/sql-executor';
 
+import { createHash } from 'node:crypto';
+import { PQ_REQUEST_GUARDS, pqRevisionKey } from './e2ee-pq-request-guards';
+
 export type E2eeDeviceRow = E2eeDeviceEntity;
+export type E2eePqRequestRow = E2eePqRequestEntity;
+export type E2eePqRequestStatus = E2eePqRequestRow['status'];
+
+export interface E2eePqRequestSnapshot {
+  primary_wallet: string;
+  wallets: string[];
+  device_keys: string[];
+  devices: Pick<
+    E2eeDeviceRow,
+    'device_key' | 'wallet' | 'created_at' | 'expires_at_seconds'
+  >[];
+  revision: string;
+}
 
 /** How a device was registered; written on every registration or renewal. */
 type E2eeDeviceRegistrationFields = Pick<
@@ -1819,6 +1840,218 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       { nonce },
       connection
     );
+  }
+
+  private async pqRequestGuardGeneration(
+    connection?: Conn
+  ): Promise<string[] | null> {
+    const tables = await this.many<{ name: string }>(
+      `select table_name as name from information_schema.tables
+       where table_schema = database() and table_name in (:names) and engine = 'InnoDB'`,
+      {
+        names: [
+          E2EE_PQ_REQUESTS_TABLE,
+          E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+          PROFILES_TABLE,
+          IDENTITIES_TABLE,
+          ADDRESS_CONSOLIDATION_KEY
+        ]
+      },
+      connection
+    );
+    if (tables.length !== 5) return null;
+    const rows = await this.many<{
+      name: string;
+      source_table: string;
+      event_name: string;
+      body: string;
+      installed: string | null;
+    }>(
+      `select trigger_name as name, event_object_table as source_table,
+              event_manipulation as event_name, action_statement as body, cast(created as char) as installed
+       from information_schema.triggers
+       where trigger_schema = database() and action_timing = 'AFTER' and trigger_name in (:names)`,
+      { names: PQ_REQUEST_GUARDS.map((g) => g.name) },
+      connection
+    );
+    const generation: string[] = [];
+    for (const guard of PQ_REQUEST_GUARDS) {
+      const row = rows.find((r) => r.name === guard.name);
+      if (
+        !row?.installed ||
+        row.source_table !== guard.table ||
+        row.event_name !== guard.event ||
+        row.body !== guard.body
+      )
+        return null;
+      generation.push(row.installed);
+    }
+    return generation;
+  }
+
+  async hasPqRequestGuards(connection?: Conn): Promise<boolean> {
+    return (await this.pqRequestGuardGeneration(connection)) !== null;
+  }
+
+  /** Caller holds the profile lock. Lock every source until publication commits. */
+  async getPqRequestSnapshot(
+    profileId: string,
+    connection: Conn,
+    nowMs: number
+  ): Promise<E2eePqRequestSnapshot | null> {
+    const identities = await this.many<{
+      primary_wallet: string;
+      primary_address: string;
+      consolidation_key: string;
+    }>(
+      `select p.primary_wallet, i.primary_address, i.consolidation_key
+       from ${PROFILES_TABLE} p join ${IDENTITIES_TABLE} i on i.profile_id = p.external_id
+       where p.external_id = :profileId for share`,
+      { profileId },
+      connection
+    );
+    if (identities.length !== 1) return null;
+    const identity = identities[0];
+    const primary_wallet = identity.primary_wallet?.toLowerCase();
+    const key = identity.consolidation_key;
+    if (
+      !primary_wallet ||
+      !key ||
+      identity.primary_address?.toLowerCase() !== primary_wallet
+    )
+      return null;
+    const primary = await this.one<{ address: string }>(
+      `select address from ${ADDRESS_CONSOLIDATION_KEY}
+       where address=:primary_wallet and consolidation_key = :key for share`,
+      { primary_wallet, key },
+      connection
+    );
+    if (!primary) return null;
+    // Check trigger generation after acquiring source metadata locks. A replacement
+    // during maintenance invalidates even proposals whose wallet set looks equal.
+    const generation = await this.pqRequestGuardGeneration(connection);
+    if (!generation) return null;
+    const profileScope = pqRevisionKey('profile', ':profileId');
+    const membershipScope = pqRevisionKey('membership', ':key');
+    // Materialize both counters for profiles predating the guard migration. This
+    // also fences inserts into the membership set at READ COMMITTED.
+    await this.write(
+      `insert into ${E2EE_PQ_IDENTITY_REVISIONS_TABLE} (scope_id,revision)
+      values (${profileScope},0),(${membershipScope},0)
+      on duplicate key update revision = revision`,
+      { profileId, key },
+      connection
+    );
+    const versions = await this.many<{ scope_id: string; revision: string }>(
+      `select scope_id,cast(revision as char) as revision from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+       where scope_id in (${profileScope},${membershipScope}) order by scope_id for share`,
+      { profileId, key },
+      connection
+    );
+    if (versions.length !== 2) return null;
+    // Read the complete set after acquiring the membership fence, including
+    // inserts committed between locking the primary and taking the fence.
+    const members = await this.many<{ address: string }>(
+      `select address from ${ADDRESS_CONSOLIDATION_KEY} where consolidation_key = :key for share`,
+      { key },
+      connection
+    );
+    const wallets = members.map((w) => w.address.toLowerCase()).sort();
+    if (
+      !wallets.includes(primary_wallet) ||
+      wallets.some((w) => !/^0x[0-9a-f]{40}$/.test(w)) ||
+      new Set(wallets).size !== wallets.length
+    )
+      return null;
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([generation, versions, key, primary_wallet, wallets])
+      )
+      .digest('hex');
+    const rows = await this.many<E2eePqRequestSnapshot['devices'][number]>(
+      `select device_key,wallet,created_at,expires_at_seconds from ${E2EE_DEVICES_TABLE}
+       where profile_id=:profileId and revoked_at is null and created_at <= :nowMs
+       and expires_at_seconds > :nowSeconds order by device_key for share`,
+      { profileId, nowMs, nowSeconds: Math.floor(nowMs / 1000) },
+      connection
+    );
+    const devices = rows.map((d) => ({
+      device_key: d.device_key,
+      wallet: d.wallet.toLowerCase(),
+      created_at: Number(d.created_at),
+      expires_at_seconds: Number(d.expires_at_seconds)
+    }));
+    return {
+      primary_wallet,
+      wallets,
+      revision,
+      devices,
+      device_keys: devices.map((d) => d.device_key)
+    };
+  }
+
+  async getLatestPqRequest(
+    profileId: string,
+    connection: Conn
+  ): Promise<E2eePqRequestRow | null> {
+    const row = await this.one<E2eePqRequestRow>(
+      `select * from ${E2EE_PQ_REQUESTS_TABLE} where profile_id=:profileId
+       order by created_at desc, id desc limit 1 for update`,
+      { profileId },
+      connection
+    );
+    return (
+      row && {
+        ...row,
+        created_at: Number(row.created_at),
+        ready_at: Number(row.ready_at),
+        expires_at: Number(row.expires_at),
+        confirmed_at:
+          row.confirmed_at === null ? null : Number(row.confirmed_at)
+      }
+    );
+  }
+
+  async countPqRequestsSince(
+    profileId: string,
+    sinceMs: number,
+    connection: Conn
+  ): Promise<number> {
+    const row = await this.one<{ n: number }>(
+      `select count(*) as n from ${E2EE_PQ_REQUESTS_TABLE}
+       where profile_id=:profileId and created_at >= :sinceMs`,
+      { profileId, sinceMs },
+      connection
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  async insertPqRequest(
+    row: E2eePqRequestRow,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_REQUESTS_TABLE}
+      (id,profile_id,request_json,snapshot_json,created_at,ready_at,expires_at,status,notice_json,objection_json,confirmed_at)
+      values (:id,:profile_id,:request_json,:snapshot_json,:created_at,:ready_at,:expires_at,:status,:notice_json,:objection_json,:confirmed_at)`,
+      { ...row },
+      connection
+    );
+  }
+
+  async updatePqRequest(
+    row: E2eePqRequestRow,
+    connection: Conn
+  ): Promise<void> {
+    const count = await this.write(
+      `update ${E2EE_PQ_REQUESTS_TABLE} set
+       status=:status,ready_at=:ready_at,confirmed_at=:confirmed_at,notice_json=:notice_json,
+       objection_json=coalesce(objection_json,:objection_json)
+       where id=:id and profile_id=:profile_id and status='pending'`,
+      { ...row },
+      connection
+    );
+    if (count !== 1) throw new Error('PQ request is no longer pending');
   }
 
   /** The profile's current (not superseded) enrolment, or null. */

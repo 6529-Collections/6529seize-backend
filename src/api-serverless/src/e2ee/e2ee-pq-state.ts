@@ -93,23 +93,6 @@ function deviceStatesAt(
   return states;
 }
 
-/**
- * A revoked device whose latest grant under the current enrolment was
- * unexpired when it was revoked (no grant is stored after a revocation, so
- * that grant was its approval at that time).
- */
-export function wasE2eePqApprovedWhenRevoked(
-  state: E2eePqDeviceState | undefined,
-  device: Pick<E2eeDeviceRow, 'revoked_at' | 'pq_revoked_at'>
-): boolean {
-  if (!state?.grant || device.revoked_at === null) return false;
-  return isE2eePqApprovedNow(
-    { expires_at: Number(state.grant.expires_at_seconds) },
-    { revoked_at: null },
-    Number(device.pq_revoked_at ?? device.revoked_at)
-  );
-}
-
 export function toApiE2eePqDeviceSummary(
   state: E2eePqDeviceState | undefined
 ): ApiE2eePqDeviceSummary | null {

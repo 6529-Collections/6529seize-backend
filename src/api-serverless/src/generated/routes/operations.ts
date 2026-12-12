@@ -185,6 +185,9 @@ import { ApiE2eeMe } from '@/api/generated/models/ApiE2eeMe';
 import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
 import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
 import { ApiE2eePqEnrolmentRequest } from '@/api/generated/models/ApiE2eePqEnrolmentRequest';
+import { ApiE2eePqFirstAction } from '@/api/generated/models/ApiE2eePqFirstAction';
+import { ApiE2eePqFirstRequest } from '@/api/generated/models/ApiE2eePqFirstRequest';
+import { ApiE2eePqFirstState } from '@/api/generated/models/ApiE2eePqFirstState';
 import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
 import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
 import { ApiE2eePqProfile } from '@/api/generated/models/ApiE2eePqProfile';
@@ -2791,6 +2794,50 @@ export type E2eeCreatePqEnrolmentRequest = Request<
   ApiResponse<E2eeCreatePqEnrolmentResponse>,
   ApiE2eePqEnrolmentRequest,
   E2eeCreatePqEnrolmentQuery,
+  Record<string, never>
+>;
+
+export type GetE2eePqFirstEnrolmentPathParams = Record<string, never>;
+
+export interface GetE2eePqFirstEnrolmentQuery {
+  "device_key"?: string;
+}
+
+export type GetE2eePqFirstEnrolmentResponse = ApiE2eePqFirstState;
+
+export type GetE2eePqFirstEnrolmentRequest = Request<
+  GetE2eePqFirstEnrolmentPathParams,
+  ApiResponse<GetE2eePqFirstEnrolmentResponse>,
+  never,
+  GetE2eePqFirstEnrolmentQuery,
+  Record<string, never>
+>;
+
+export type RequestE2eePqFirstEnrolmentPathParams = Record<string, never>;
+
+export type RequestE2eePqFirstEnrolmentQuery = Record<string, never>;
+
+export type RequestE2eePqFirstEnrolmentResponse = ApiE2eePqFirstState;
+
+export type RequestE2eePqFirstEnrolmentRequest = Request<
+  RequestE2eePqFirstEnrolmentPathParams,
+  ApiResponse<RequestE2eePqFirstEnrolmentResponse>,
+  ApiE2eePqFirstRequest,
+  RequestE2eePqFirstEnrolmentQuery,
+  Record<string, never>
+>;
+
+export type ActOnE2eePqFirstEnrolmentPathParams = Record<string, never>;
+
+export type ActOnE2eePqFirstEnrolmentQuery = Record<string, never>;
+
+export type ActOnE2eePqFirstEnrolmentResponse = ApiE2eePqFirstState;
+
+export type ActOnE2eePqFirstEnrolmentRequest = Request<
+  ActOnE2eePqFirstEnrolmentPathParams,
+  ApiResponse<ActOnE2eePqFirstEnrolmentResponse>,
+  ApiE2eePqFirstAction,
+  ActOnE2eePqFirstEnrolmentQuery,
   Record<string, never>
 >;
 

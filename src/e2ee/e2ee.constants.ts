@@ -228,8 +228,6 @@ export const E2EE_PQ_ROOT_GRANT_RESERVE = 64;
  * enrolment is under its total.
  */
 export const E2EE_PQ_MAX_GRANTS_PER_DEVICE = 16;
-/** An approved device seen within this window blocks a wallet reset. */
-export const E2EE_PQ_RESET_SEEN_WINDOW_MS = 7 * DAY;
 /** The enrolled-share metric counts profiles with a device seen this recently. */
 export const E2EE_PQ_CENSUS_SEEN_WINDOW_MS = 30 * DAY;
 

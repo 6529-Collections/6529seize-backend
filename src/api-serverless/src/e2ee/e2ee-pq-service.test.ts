@@ -2,7 +2,10 @@ jest.mock('@/redis', () => ({
   getRedisClient: jest.fn().mockReturnValue(null)
 }));
 
-import { Wallet } from 'ethers';
+import { Wallet, TypedDataEncoder, getBytes } from 'ethers';
+import { randomBytes } from 'node:crypto';
+import { buildE2eePqFirstIntent } from '@/e2ee/e2ee-pq-first';
+import type { ApiE2eePqFirstNotice } from '@/api/generated/models/ApiE2eePqFirstNotice';
 import { E2eeServiceDeps } from '@/api/e2ee/e2ee-context';
 import { E2eeDevicesService } from '@/api/e2ee/e2ee-devices.service';
 import {
@@ -24,12 +27,14 @@ import {
   E2eeDb,
   E2eeDeviceRow,
   E2eePqEnrolmentRow,
+  E2eePqRequestRow,
   E2eePqGrantRow
 } from '@/e2ee/e2ee.db';
 import { e2eeRevokeDigest, verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
 import { E2eeApiException } from '@/e2ee/e2ee-errors';
 import {
   buildE2eePqEnrolmentTypedData,
+  computeE2eePqEnrolmentId,
   E2EE_PQ_ENROLMENT_TYPES,
   E2EE_PQ_GRANT_VERSION,
   e2eePqAnnouncementDigest,
@@ -47,6 +52,8 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const START = E2EE_PQ_VECTOR_NOW_MS + 60_000;
 const P = V.keys.profile;
+const second = Wallet.createRandom();
+const OTHER = second.address.toLowerCase();
 const CLAIMER = 'profile-claimer';
 const WALLET_ONLY = 'profile-wallet-only';
 const [DEVICE_1, DEVICE_2, DEVICE_3] = V.keys.devices.map(
@@ -96,6 +103,44 @@ function deviceRow(
 /** The parts of E2eeDb the post-quantum paths touch, kept in memory. */
 class FakePqDb {
   readonly devices = new Map<string, E2eeDeviceRow>();
+  requests: E2eePqRequestRow[] = [];
+  guards = true;
+  primary: string = V.keys.wallet;
+  wallets: string[] = [V.keys.wallet, OTHER];
+  revision = '1';
+
+  async hasPqRequestGuards() {
+    return this.guards;
+  }
+  async getPqRequestSnapshot(profileId: string, _c: unknown, now: number) {
+    if (!this.guards) return null;
+    const devices = (await this.getDevicesOfProfile(profileId)).filter(
+      (d) => d.revoked_at === null && Number(d.expires_at_seconds) * 1000 > now
+    );
+    return {
+      primary_wallet: this.primary,
+      wallets: this.wallets,
+      devices,
+      device_keys: devices.map((d) => d.device_key),
+      revision: this.revision
+    };
+  }
+  async getLatestPqRequest() {
+    return this.requests[this.requests.length - 1] ?? null;
+  }
+  async countPqRequestsSince(_p: string, since: number) {
+    return this.requests.filter((r) => r.created_at >= since).length;
+  }
+  async insertPqRequest(row: E2eePqRequestRow) {
+    this.requests.push({ ...row });
+  }
+  async updatePqRequest(row: E2eePqRequestRow) {
+    const i = this.requests.findIndex(
+      (r) => r.id === row.id && r.status === 'pending'
+    );
+    if (i < 0) throw new Error('expected pending');
+    this.requests[i] = { ...row };
+  }
   readonly enrolments: E2eePqEnrolmentRow[] = [];
   readonly grants: E2eePqGrantRow[] = [];
   readonly counters = new Map<string, { windowStart: number; hits: number }>();
@@ -404,7 +449,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         walletProfiles.get(wallet) ?? null,
       now: () => now,
       random: () => 1,
-      randomHex: () => '0x00',
+      randomHex: (bytes) => '0x' + randomBytes(bytes).toString('hex'),
       attachmentsEnabled: () => true,
       blobStores: {} as E2eeServiceDeps['blobStores'],
       admission: {
@@ -496,10 +541,35 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     };
   }
 
+  // The cross-language grant vectors predate delayed activation. Seed their
+  // exact historical parent directly, then exercise the public retry path.
+  async function seedExistingEnrolment() {
+    const { fields } = V.enrolment;
+    await db.insertPqEnrolment({
+      id: V.enrolment.id,
+      profile_id: P,
+      wallet: fields.wallet,
+      key_type: fields.key_type,
+      root_key_hash: fields.root_key_hash,
+      control_key_hash: fields.control_key_hash,
+      previous_root_key_hash: fields.previous_root_key_hash,
+      device_set: fields.device_set,
+      nonce: fields.nonce,
+      device_keys: [...V.enrolment.device_keys].sort().join(','),
+      issued_at_seconds: fields.issued_at,
+      wallet_signature: V.enrolment.wallet_signature,
+      verified_via: 'eoa',
+      created_at: START,
+      superseded_at: null,
+      reset_of: null
+    });
+    return pq.createEnrolment(P, vectorEnrolmentRequest());
+  }
+
   async function enrolWithVectorChain(grantIndexes = [0, 1, 2]) {
     await announce(0);
     await announce(1);
-    await pq.createEnrolment(P, vectorEnrolmentRequest());
+    await seedExistingEnrolment();
     for (const index of grantIndexes) {
       await pq.createGrant(P, vectorGrantRequest(index));
     }
@@ -643,7 +713,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
 
     it('rechecks the launch gate after waiting for the profile lock', async () => {
       await announce(0);
-      expect((await devices.getMe(P)).pq_enrolment_enabled).toBe(true);
+      expect((await devices.getMe(P)).pq_first_enrolment_enabled).toBe(true);
       db.onLockProfile = () => {
         delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
       };
@@ -657,9 +727,9 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect(pqEvents).toHaveLength(1);
     });
 
-    it('stores the vector enrolment, idempotently', async () => {
+    it('reads the stored vector enrolment idempotently without new notifications', async () => {
       await announce(0);
-      const enrolment = await pq.createEnrolment(P, vectorEnrolmentRequest());
+      const enrolment = await seedExistingEnrolment();
       expect(enrolment).toEqual({
         id: V.enrolment.id,
         profile_id: P,
@@ -679,18 +749,18 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         created_at: START,
         reset_of: null
       });
-      expect(pqEvents).toHaveLength(2);
+      expect(pqEvents).toHaveLength(1);
       now += 1000;
       expect(await pq.createEnrolment(P, vectorEnrolmentRequest())).toEqual(
         enrolment
       );
       expect(db.enrolments).toHaveLength(1);
-      expect(pqEvents).toHaveLength(2);
+      expect(pqEvents).toHaveLength(1);
     });
 
     it('permits only exact stored retries past the freshness window', async () => {
       await announce(0);
-      const stored = await pq.createEnrolment(P, vectorEnrolmentRequest());
+      const stored = await seedExistingEnrolment();
       now += 2 * DAY_MS;
       expect(await pq.createEnrolment(P, vectorEnrolmentRequest())).toEqual(
         stored
@@ -848,57 +918,12 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it('never accepts a nonce twice', async () => {
+    it('refuses a second wallet enrolment for any former reset setting (409)', async () => {
       await announce(0);
-      await pq.createEnrolment(P, vectorEnrolmentRequest());
-      process.env.E2EE_PQ_WALLET_RESET = 'on';
-      await expectE2eeError(
-        pq.createEnrolment(
-          P,
-          await signedEnrolmentRequest({ nonce: V.enrolment.fields.nonce })
-        ),
-        'E2EE_BAD_PQ_ENROLMENT',
-        'nonce_reused'
-      );
-    });
-
-    it('reports a nonce another profile took meanwhile (unique key) as nonce_reused', async () => {
-      await announce(0);
-      // Another profile's enrolment with the same nonce committed between
-      // the lookup and the insert.
-      db.enrolments.push({
-        id: `0x${'ee'.repeat(32)}`,
-        profile_id: CLAIMER,
-        wallet: `0x${'11'.repeat(20)}`,
-        key_type: 8,
-        root_key_hash: `0x${'21'.repeat(32)}`,
-        control_key_hash: `0x${'22'.repeat(32)}`,
-        previous_root_key_hash: V.constants.zero32,
-        device_set: `0x${'23'.repeat(32)}`,
-        nonce: V.enrolment.fields.nonce,
-        device_keys: CLAIMER_DEVICE,
-        issued_at_seconds: V.enrolment.fields.issued_at,
-        wallet_signature: '0x',
-        verified_via: 'eoa',
-        created_at: START,
-        superseded_at: null,
-        reset_of: null
-      });
-      jest.spyOn(db, 'getPqEnrolmentByNonce').mockResolvedValueOnce(null);
-      await expectE2eeError(
-        pq.createEnrolment(P, vectorEnrolmentRequest()),
-        'E2EE_BAD_PQ_ENROLMENT',
-        'nonce_reused'
-      );
-      expect(await db.getCurrentPqEnrolment(P)).toBeNull();
-    });
-
-    it('refuses a second wallet enrolment while E2EE_PQ_WALLET_RESET is off (409)', async () => {
-      await announce(0);
-      await pq.createEnrolment(P, vectorEnrolmentRequest());
+      await seedExistingEnrolment();
       const second = await signedEnrolmentRequest({});
       expect(second.enrolment.previous_root_key_hash).toBe(V.constants.zero32);
-      for (const setting of [undefined, 'off', 'nonsense']) {
+      for (const setting of [undefined, 'off', 'nonsense', 'on']) {
         if (setting === undefined) delete process.env.E2EE_PQ_WALLET_RESET;
         else process.env.E2EE_PQ_WALLET_RESET = setting;
         const error = await expectE2eeError(
@@ -911,132 +936,461 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect(db.enrolments).toHaveLength(1);
     });
 
-    it('with resets on, refuses a reset while an approved device was seen in the last 7 days', async () => {
+    it('refuses direct resets even beyond the old idle window', async () => {
       await enrolWithVectorChain([0]);
       process.env.E2EE_PQ_WALLET_RESET = 'on';
-      db.devices.set(
-        DEVICE_1,
-        deviceRow(DEVICE_1, P, {
-          ...db.devices.get(DEVICE_1),
-          last_seen_at: START - 7 * DAY_MS + 1000
-        })
-      );
+      now += 8 * DAY_MS;
       await expectE2eeError(
         pq.createEnrolment(P, await signedEnrolmentRequest({})),
         'E2EE_PQ_CONFLICT',
-        'reset_blocked'
+        'enrolled'
       );
+      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+      await expectE2eeError(
+        pq.createEnrolment(P, await signedEnrolmentRequest({})),
+        'E2EE_PQ_CONFLICT',
+        'enrolment_disabled'
+      );
+      expect((await pq.getProfilePq(P)).enrolment?.id).toBe(V.enrolment.id);
+    });
+  });
+
+  describe('reviewed first enrolment', () => {
+    async function propose(
+      modify: Partial<ReturnType<typeof vectorEnrolmentRequest>> = {}
+    ) {
+      const proposal = {
+        ...vectorEnrolmentRequest(),
+        ...modify,
+        expected_backup_id: db.activeBackupId!
+      };
+      const fields = proposal.enrolment;
+      const notice = {
+        request_id: computeE2eePqEnrolmentId(fields),
+        device_key: DEVICE_1,
+        expected_backup_id: proposal.expected_backup_id,
+        root_key_hash: fields.root_key_hash,
+        primary_wallet: fields.wallet,
+        challenge: fields.nonce
+      };
+      const typed = buildE2eePqFirstIntent('request', P, notice, fields.wallet);
+      const signature = await new Wallet(
+        V.keys.wallet_private_key
+      ).signTypedData(typed.domain, typed.types, typed.message);
+      return { version: 1, proposal, device_key: DEVICE_1, signature };
+    }
+
+    async function proof(
+      action: 'acknowledge' | 'confirm' | 'cancel',
+      notice: ApiE2eePqFirstNotice,
+      actor = OTHER
+    ) {
+      const challenge =
+        (action === 'confirm' ? notice.confirm_challenge : null) ??
+        notice.challenge;
+      const typed = buildE2eePqFirstIntent(
+        action,
+        P,
+        { ...notice, challenge },
+        actor
+      );
+      const signature =
+        actor.length === 66
+          ? Buffer.from(
+              getBytes(
+                deviceKeys[[DEVICE_1, DEVICE_2, DEVICE_3].indexOf(actor)].sign(
+                  TypedDataEncoder.hash(
+                    typed.domain,
+                    typed.types,
+                    typed.message
+                  )
+                )
+              )
+            ).toString('base64')
+          : await (
+              actor === OTHER ? second : new Wallet(V.keys.wallet_private_key)
+            ).signTypedData(typed.domain, typed.types, typed.message);
+      return {
+        version: 1,
+        request_id: notice.request_id,
+        action,
+        actor,
+        challenge,
+        signature
+      };
+    }
+
+    async function begin() {
+      const start = await pq.requestFirst(P, await propose());
+      expect(start.request).toMatchObject({
+        status: 'pending',
+        confirm_after: null,
+        confirm_challenge: null,
+        acknowledged_by: null
+      });
+      return start.request!;
+    }
+
+    async function receive(notice: ApiE2eePqFirstNotice, actor = OTHER) {
+      const waiting = await pq.actOnFirst(
+        P,
+        await proof('acknowledge', notice, actor)
+      );
+      expect(waiting.request).toMatchObject({
+        status: 'waiting',
+        confirm_after: now + 2 * DAY_MS,
+        confirm_challenge: null,
+        acknowledged_by: actor
+      });
+      return waiting.request!;
+    }
+
+    beforeEach(async () => {
+      await announce(0);
     });
 
-    it('with resets on, accepts a reset once no approved device was seen for 7 days', async () => {
-      await enrolWithVectorChain([0]);
-      process.env.E2EE_PQ_WALLET_RESET = 'on';
-      // Device 2 was seen today but is not approved; device 1 is approved
-      // and idle for more than 7 days.
-      db.devices.set(
-        DEVICE_1,
-        deviceRow(DEVICE_1, P, {
-          ...db.devices.get(DEVICE_1),
-          last_seen_at: START - 8 * DAY_MS
-        })
+    it('hides the old switch and never lets the old POST create or replace a binding', async () => {
+      const legacy = () =>
+        expectE2eeError(
+          pq.createEnrolment(P, vectorEnrolmentRequest()),
+          'E2EE_PQ_CONFLICT',
+          'first_enrolment_required'
+        );
+      await legacy();
+      const pending = await begin();
+      expect((await pq.requestFirst(P, await propose())).request).toEqual(
+        pending
       );
+      await legacy();
+      expect(await devices.getMe(P)).toMatchObject({
+        pq_enrolment_enabled: false,
+        pq_first_enrolment_enabled: true,
+        pq_first_enrolment_version: 1,
+        pq_enrolment_id: null
+      });
+      expect((await pq.getProfilePq(P)).enrolment).toBeNull();
+      expect(db.enrolments).toHaveLength(0);
+      expect(db.grants).toHaveLength(0);
+      expect(pqEvents).toHaveLength(1);
+    });
+
+    it('does not allow fresh primary sessions to acknowledge, and requires the independent receipt', async () => {
+      const pending = await begin();
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending, V.keys.wallet)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      now += 3 * DAY_MS;
+      expect((await pq.getFirstState(P)).request).toEqual(pending);
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', pending)),
+        'E2EE_PQ_CONFLICT',
+        'notice_not_received'
+      );
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it.each([undefined, false, true])(
+      'keeps claims consistent across activation for pq_aware=%s',
+      async (aware) => {
+        const claim = async () => {
+          const { results } = await devices.claimKeyPackages(CLAIMER, {
+            targets: [{ profile_id: P }],
+            claimer_device_key: CLAIMER_DEVICE,
+            ciphersuite: 78,
+            ...(aware === undefined ? {} : { pq_aware: aware })
+          });
+          return results[0].key_packages.map((k) => k.device.device_key).sort();
+        };
+        const before = await claim();
+        expect(before).toEqual([DEVICE_1, DEVICE_2, DEVICE_3].sort());
+        await receive(await begin());
+        expect(await claim()).toEqual(before);
+        now += 2 * DAY_MS;
+        const ready = (await pq.getFirstState(P)).request!;
+        expect(await claim()).toEqual(before);
+        await pq.actOnFirst(P, await proof('confirm', ready));
+        expect(await claim()).toEqual([]);
+        expect((await pq.getProfilePq(P)).grants).toEqual([]);
+      }
+    );
+
+    it('requires a second, fresh signed action after 48h from receipt and stores the exact proposal once', async () => {
+      const pending = await begin();
+      now += DAY_MS;
+      const waiting = await receive(pending);
+      now += 2 * DAY_MS - 1;
+      const premature = await proof('confirm', waiting);
+      await expectE2eeError(
+        pq.actOnFirst(P, premature),
+        'E2EE_PQ_CONFLICT',
+        'confirmation_too_early'
+      );
+      expect((await pq.getFirstState(P)).request?.confirm_challenge).toBeNull();
+      now++;
+      const ready = (await pq.getFirstState(P)).request!;
+      expect(ready.status).toBe('ready');
+      expect(ready.confirm_challenge).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(ready.confirm_challenge).not.toBe(pending.challenge);
+      expect(db.enrolments).toHaveLength(0);
+      await expectE2eeError(
+        pq.actOnFirst(P, premature),
+        'E2EE_PQ_CONFLICT',
+        'stale_challenge'
+      );
+      const confirm = await proof('confirm', ready);
+      await expectE2eeError(
+        pq.actOnFirst(P, { ...confirm, signature: premature.signature }),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'signer_mismatch'
+      );
+      const active = await pq.actOnFirst(P, confirm);
+      expect(active.request?.status).toBe('activated');
+      expect((await devices.getMe(P)).pq_enrolment_id).toBe(V.enrolment.id);
+      expect(db.enrolments).toHaveLength(1);
+      expect(db.enrolments[0]).toMatchObject({
+        id: V.enrolment.id,
+        root_key_hash: V.keys.root_key_hash,
+        wallet_signature: V.enrolment.wallet_signature,
+        created_at: now
+      });
+      expect(db.grants).toHaveLength(0);
+      expect((await pq.createEnrolment(P, vectorEnrolmentRequest())).id).toBe(
+        V.enrolment.id
+      );
+      await expectE2eeError(
+        pq.actOnFirst(P, confirm),
+        'E2EE_PQ_CONFLICT',
+        'request_not_pending'
+      );
+      expect(db.enrolments).toHaveLength(1);
+    });
+
+    it('uses only an older registered device and the same recipient for confirmation', async () => {
       db.devices.set(
         DEVICE_2,
-        deviceRow(DEVICE_2, P, {
-          ...db.devices.get(DEVICE_2),
-          last_seen_at: START
-        })
+        deviceRow(DEVICE_2, P, { created_at: START - 2 * DAY_MS })
       );
-      now += 1000;
-      const reset = await pq.createEnrolment(
+      const pending = await begin();
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending, DEVICE_3)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      await receive(pending, DEVICE_2);
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready)),
+        'E2EE_PQ_CONFLICT',
+        'notice_not_received'
+      );
+      const confirmed = await pq.actOnFirst(
         P,
-        await signedEnrolmentRequest({})
+        await proof('confirm', ready, DEVICE_2)
       );
-      expect(reset.reset_of).toBe(V.enrolment.id);
-      const profile = await pq.getProfilePq(P);
-      expect(profile.enrolment!.id).toBe(reset.id);
-      expect(profile.previous_enrolments).toEqual([
-        {
-          id: V.enrolment.id,
-          root_key_hash: V.keys.root_key_hash,
-          created_at: START,
-          superseded_at: START + 1000
-        }
-      ]);
-      // Grants under the superseded enrolment approve nothing.
-      expect(profile.grants).toEqual([]);
-      const lookup = await devices.lookupDevices({ device_keys: [DEVICE_1] });
-      expect(lookup.devices[0].pq).toBeNull();
+      expect(confirmed.request?.status).toBe('activated');
     });
 
-    describe('with resets on, a device approved when it was revoked (v1.2 10.5)', () => {
-      /** A reset from device 2, with device 1 (the old control key) gone. */
-      const resetRequest = () =>
-        signedEnrolmentRequest(
-          { control_key_hash: V.keys.approval_2_key_hash },
-          [DEVICE_2, DEVICE_3]
+    it.each([OTHER, DEVICE_2])(
+      'keeps a signed objection by %s while disabled',
+      async (actor) => {
+        const pending = await begin();
+        const cancel = await proof('cancel', pending, actor);
+        delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+        expect((await pq.actOnFirst(P, cancel)).request?.status).toBe(
+          'cancelled'
         );
+        expect(JSON.parse(db.requests[0].objection_json!)).toMatchObject(
+          cancel
+        );
+        process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+        await expectE2eeError(
+          pq.requestFirst(P, await propose()),
+          'E2EE_PQ_CONFLICT',
+          'request_limit'
+        );
+        expect(db.enrolments).toHaveLength(0);
+      }
+    );
 
-      beforeEach(async () => {
-        await enrolWithVectorChain([0]);
-        process.env.E2EE_PQ_WALLET_RESET = 'on';
+    it.each([
+      'membership',
+      'primary',
+      'changed_back',
+      'backup',
+      'revocation',
+      'guards'
+    ])('freezes on %s changes', async (change) => {
+      await receive(await begin());
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      const restore = [...db.wallets];
+      if (change === 'membership') db.wallets.pop();
+      if (change === 'primary') db.primary = OTHER;
+      if (change === 'changed_back') db.revision = '3';
+      if (change === 'backup') db.activeBackupId = null;
+      if (change === 'revocation')
+        db.devices.set(DEVICE_1, deviceRow(DEVICE_1, P, { revoked_at: now }));
+      if (change === 'guards') db.guards = false;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready)),
+        'E2EE_PQ_CONFLICT',
+        'request_not_pending'
+      );
+      db.wallets = restore;
+      db.primary = V.keys.wallet;
+      db.guards = true;
+      expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('expires a received request and never activates it on a read', async () => {
+      const pending = await begin();
+      await receive(pending);
+      now = pending.expires_at;
+      expect((await pq.getFirstState(P)).request?.status).toBe('expired');
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', pending)),
+        'E2EE_PQ_CONFLICT',
+        'request_not_pending'
+      );
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('invalidates an earlier ready challenge while paused and refuses disabled writes', async () => {
+      await receive(await begin());
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      const confirm = await proof('confirm', ready);
+      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+      await expectE2eeError(
+        pq.actOnFirst(P, confirm),
+        'E2EE_PQ_CONFLICT',
+        'enrolment_disabled'
+      );
+      expect((await pq.getFirstState(P)).request?.confirm_challenge).toBeNull();
+      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+      await expectE2eeError(
+        pq.actOnFirst(P, confirm),
+        'E2EE_PQ_CONFLICT',
+        'stale_challenge'
+      );
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('never counts a sole aged requesting device as an independent factor', async () => {
+      db.wallets = [V.keys.wallet];
+      db.devices.set(DEVICE_1, {
+        ...db.devices.get(DEVICE_1)!,
+        created_at: START - 5 * DAY_MS
       });
+      expect((await pq.getFirstState(P)).has_independent_proof).toBe(false);
+      expect((await pq.getFirstState(P, DEVICE_1)).has_independent_proof).toBe(
+        false
+      );
+      expect(
+        (await pq.getFirstState(P, CLAIMER_DEVICE)).has_independent_proof
+      ).toBe(false);
+      expect((await pq.getFirstState(P, DEVICE_2)).has_independent_proof).toBe(
+        true
+      );
+      await expectE2eeError(
+        pq.requestFirst(P, await propose()),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+    });
 
-      it('blocks a reset for 7 days after its revocation', async () => {
-        db.devices.set(
-          DEVICE_1,
-          deviceRow(DEVICE_1, P, {
-            ...db.devices.get(DEVICE_1),
-            last_seen_at: START,
-            revoked_at: START + DAY_MS
+    it('refuses missing independent evidence, secondary requesters and absent guards', async () => {
+      db.wallets = [V.keys.wallet];
+      expect((await pq.getFirstState(P)).has_independent_proof).toBe(false);
+      await expectE2eeError(
+        pq.requestFirst(P, await propose()),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      db.wallets.push(OTHER);
+      db.primary = OTHER;
+      await expectE2eeError(
+        pq.requestFirst(P, await propose()),
+        'E2EE_PQ_CONFLICT',
+        'primary_wallet_required'
+      );
+      db.guards = false;
+      expect((await devices.getMe(P)).pq_first_enrolment_enabled).toBe(false);
+      await expectE2eeError(
+        pq.requestFirst(P, await propose()),
+        'E2EE_PQ_CONFLICT',
+        'enrolment_disabled'
+      );
+      expect(db.requests).toHaveLength(0);
+    });
+
+    it('binds the exact backup, device and signed action', async () => {
+      const req = await propose();
+      await expectE2eeError(
+        pq.requestFirst(P, { ...req, device_key: DEVICE_2 }),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'signer_mismatch'
+      );
+      await expectE2eeError(
+        pq.requestFirst(P, {
+          ...req,
+          proposal: { ...req.proposal, expected_backup_id: undefined }
+        }),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'first_enrolment_request'
+      );
+      const pending = await begin();
+      const cancel = await proof('cancel', pending);
+      await expectE2eeError(
+        pq.actOnFirst(P, { ...cancel, action: 'acknowledge' }),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'signer_mismatch'
+      );
+      expect(db.requests[0].status).toBe('pending');
+    });
+
+    it('limits requests over the entire month, retaining earlier objections', async () => {
+      for (let i = 0; i < 4; i++) {
+        const req = await propose(
+          await signedEnrolmentRequest({
+            nonce: '0x' + String(i + 1).padStart(64, '0')
           })
         );
-        now = START + 8 * DAY_MS - 1000;
-        await expectE2eeError(
-          pq.createEnrolment(P, await resetRequest()),
-          'E2EE_PQ_CONFLICT',
-          'reset_blocked'
-        );
-        now = START + 8 * DAY_MS + 1000;
-        const reset = await pq.createEnrolment(P, await resetRequest());
-        expect(reset.reset_of).toBe(V.enrolment.id);
-      });
-
-      it('keeps the reset blocker if ordering pushed revoked_at past expiry', async () => {
-        const expiry = START + DAY_MS;
-        db.grants[0] = {
-          ...db.grants[0],
-          expires_at_seconds: Math.floor(expiry / 1000),
-          created_at: expiry - 1
-        };
-        now = expiry - 1;
-        expect((await revoke(0, 0)).revoked_at).toBe(expiry);
+        if (i === 3) {
+          await expectE2eeError(
+            pq.requestFirst(P, req),
+            'E2EE_PQ_CONFLICT',
+            'request_limit'
+          );
+          break;
+        }
+        const pending = (await pq.requestFirst(P, req)).request!;
+        await pq.actOnFirst(P, await proof('cancel', pending));
         now += DAY_MS;
-        await expectE2eeError(
-          pq.createEnrolment(P, await resetRequest()),
-          'E2EE_PQ_CONFLICT',
-          'reset_blocked'
-        );
-      });
+      }
+      expect(db.requests.filter((r) => r.objection_json)).toHaveLength(3);
+    });
 
-      it('does not count a device whose approval had expired when it was revoked', async () => {
-        const [grant] = db.grants;
-        db.grants[0] = {
-          ...grant,
-          expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
-        };
-        db.devices.set(
-          DEVICE_1,
-          deviceRow(DEVICE_1, P, {
-            ...db.devices.get(DEVICE_1),
-            last_seen_at: START,
-            revoked_at: START + 2 * DAY_MS
-          })
-        );
-        now = START + 3 * DAY_MS;
-        const reset = await pq.createEnrolment(P, await resetRequest());
-        expect(reset.reset_of).toBe(V.enrolment.id);
-      });
+    it('rolls back a nonce collision even at the final insertion', async () => {
+      await receive(await begin());
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      jest.spyOn(db, 'insertPqEnrolment').mockRejectedValueOnce(
+        Object.assign(new Error('duplicate'), {
+          code: 'ER_DUP_ENTRY',
+          errno: 1062
+        })
+      );
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready)),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'nonce_reused'
+      );
+      expect(db.enrolments).toHaveLength(0);
     });
   });
 
@@ -1044,7 +1398,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     it('stores the vector chain in server order, idempotently', async () => {
       await announce(0);
       await announce(1);
-      await pq.createEnrolment(P, vectorEnrolmentRequest());
+      await seedExistingEnrolment();
       const stored = [];
       for (const index of [0, 1, 2]) {
         stored.push(await pq.createGrant(P, vectorGrantRequest(index)));
@@ -1459,7 +1813,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     it('refuses a grant signed by the unbound control key unless it binds it (v1.2 10.1)', async () => {
       await announce(0);
       await announce(1);
-      await pq.createEnrolment(P, vectorEnrolmentRequest());
+      await seedExistingEnrolment();
       // Vector grant 2 (approval key 1 introducing approval key 2) before
       // grant 1 bound approval key 1 to device 1.
       await expectE2eeError(

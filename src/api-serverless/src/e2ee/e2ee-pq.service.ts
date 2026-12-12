@@ -1,3 +1,4 @@
+import { E2eePqFirstService } from '@/api/e2ee/e2ee-pq-first.service';
 import {
   E2eeServiceDeps,
   enforceE2eeRateLimit,
@@ -12,11 +13,7 @@ import {
   toApiE2eePqProfileDevice
 } from '@/api/e2ee/e2ee.mappers';
 import { maybeRecordE2eePqCensus } from '@/api/e2ee/e2ee-pq-metrics';
-import {
-  loadE2eePqDeviceStates,
-  toApiE2eeDevicesWithPq,
-  wasE2eePqApprovedWhenRevoked
-} from '@/api/e2ee/e2ee-pq-state';
+import { toApiE2eeDevicesWithPq } from '@/api/e2ee/e2ee-pq-state';
 import { ApiE2eeDevice } from '@/api/generated/models/ApiE2eeDevice';
 import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
 import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
@@ -29,7 +26,6 @@ import {
   E2EE_PQ_MAX_GRANTS_PER_DEVICE,
   E2EE_PQ_MAX_GRANTS_PER_ENROLMENT,
   E2EE_PQ_ROOT_GRANT_RESERVE,
-  E2EE_PQ_RESET_SEEN_WINDOW_MS,
   E2EE_RATE_LIMITS
 } from '@/e2ee/e2ee.constants';
 import {
@@ -39,7 +35,6 @@ import {
   E2eePqGrantRow
 } from '@/e2ee/e2ee.db';
 import { verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
-import { isDuplicateKeyError } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import {
   computeE2eePqEnrolmentId,
@@ -47,7 +42,6 @@ import {
   E2EE_PQ_GRANT_VERSION,
   e2eePqAnnouncementDigest,
   E2eePqDeviceFacts,
-  E2eePqEnrolmentFields,
   E2eePqGrantFields,
   E2eePqGrantInput,
   e2eePqKeyHash,
@@ -56,14 +50,11 @@ import {
   findE2eePqDeviceSetProblem,
   findE2eePqEnrolmentProblem,
   findE2eePqGrantFieldProblem,
-  sortE2eePqDeviceKeys,
-  verifyE2eePqEnrolment,
   verifyE2eePqSignature
 } from '@/e2ee/e2ee-pq';
 import {
   currentE2eePqCutoffMs,
-  isE2eePqEnrolmentEnabled,
-  isE2eePqWalletResetEnabled
+  isE2eePqEnrolmentEnabled
 } from '@/e2ee/e2ee-pq-policy';
 import {
   decodeE2eeSuiteSet,
@@ -116,19 +107,17 @@ function toStoredGrantInput(row: E2eePqGrantMetaRow): E2eePqGrantInput {
   };
 }
 
-export class E2eePqService {
+export class E2eePqService extends E2eePqFirstService {
   constructor(
-    private readonly deps: E2eeServiceDeps,
+    deps: E2eeServiceDeps,
     /** SLH-DSA verification; injectable for tests. */
     private readonly verifySignature: E2eePqSignatureVerifier = verifyE2eePqSignature
-  ) {}
-
-  private get db() {
-    return this.deps.db;
+  ) {
+    super(deps);
   }
 
   /** E2EE_PQ_CHANGED to the profile and the profiles sharing rosters with it. */
-  private async notifyChanged(profileId: string): Promise<void> {
+  protected async notifyChanged(profileId: string): Promise<void> {
     try {
       const recipients = await this.db.getProfilesSharingRosters(
         { profileId },
@@ -211,115 +200,6 @@ export class E2eePqService {
 
   // ----------------------------------------------------------- enrolments
 
-  /** Section 2.1: every listed key an active own device; the control key announced by one. */
-  private async requireEnrolmentDevices(
-    callerProfileId: string,
-    deviceKeys: readonly string[],
-    controlKeyHash: string,
-    connection: Conn
-  ): Promise<void> {
-    const devices = await this.db.getDevices(deviceKeys, connection);
-    const byKey = new Map(devices.map((device) => [device.device_key, device]));
-    const atSeconds = nowSeconds(this.deps);
-    for (const key of deviceKeys) {
-      const device = byKey.get(key);
-      if (
-        device?.profile_id !== callerProfileId ||
-        !isActiveDevice(device, atSeconds)
-      ) {
-        throw e2eeErrors.badPqEnrolment('device_not_active');
-      }
-    }
-    // The set MUST include the enrolling device, whose approval key is the
-    // control key: one listed device must have announced that key.
-    const listsEnrollingDevice = devices.some(
-      (device) =>
-        !!device.pq_approval_public_key &&
-        e2eePqKeyHash(device.pq_approval_public_key) === controlKeyHash
-    );
-    if (!listsEnrollingDevice) {
-      throw e2eeErrors.badPqEnrolment('control_key_not_listed');
-    }
-  }
-
-  /**
-   * Section 4: a second enrolment is refused while E2EE_PQ_WALLET_RESET is
-   * off; when on, it is a reset, refused while a device approved under the
-   * current enrolment was seen in the last 7 days, or (v1.2 10.5) a device
-   * that was approved when it was revoked was revoked in the last 7 days, so
-   * revoking the approved devices does not open the way to a wallet reset.
-   */
-  private async requireResetAllowed(
-    callerProfileId: string,
-    connection: Conn
-  ): Promise<void> {
-    if (!isE2eePqWalletResetEnabled()) {
-      throw e2eeErrors.pqConflict(
-        'enrolled',
-        'The profile already has a post-quantum enrolment'
-      );
-    }
-    const devices = await this.db.getDevicesOfProfile(
-      callerProfileId,
-      connection,
-      true
-    );
-    const now = this.deps.now();
-    const states = await loadE2eePqDeviceStates(
-      this.db,
-      devices,
-      now,
-      connection
-    );
-    const since = now - E2EE_PQ_RESET_SEEN_WINDOW_MS;
-    const blocks = (device: E2eeDeviceRow): boolean => {
-      const state = states.get(device.device_key);
-      if (state?.approved) {
-        return Number(device.last_seen_at ?? device.created_at) >= since;
-      }
-      return (
-        device.revoked_at !== null &&
-        Number(device.pq_revoked_at ?? device.revoked_at) >= since &&
-        wasE2eePqApprovedWhenRevoked(state, device)
-      );
-    };
-    if (devices.some(blocks)) {
-      throw e2eeErrors.pqConflict(
-        'reset_blocked',
-        'A device approved under the current enrolment was used or revoked in the last 7 days; approve new devices from an approved device or with the recovery code'
-      );
-    }
-  }
-
-  private async verifyEnrolment(
-    callerProfileId: string,
-    request: ApiE2eePqEnrolmentRequest
-  ) {
-    const fields: E2eePqEnrolmentFields = { ...request.enrolment };
-    if (fields.profile !== callerProfileId) {
-      throw e2eeErrors.badPqEnrolment('profile');
-    }
-    const setProblem = findE2eePqDeviceSetProblem(fields, request.device_keys);
-    if (setProblem) throw e2eeErrors.badPqEnrolment(setProblem);
-    const signature = request.wallet_signature.toLowerCase();
-    const verification = await verifyE2eePqEnrolment({
-      fields,
-      signature,
-      nowSeconds: nowSeconds(this.deps),
-      contractWalletVerifier: this.deps.contractWalletVerifier
-    });
-    if ('reason' in verification) {
-      throw e2eeErrors.badPqEnrolment(verification.reason);
-    }
-    if (
-      (await this.deps.resolveWalletProfileId(fields.wallet)) !==
-      callerProfileId
-    ) {
-      throw e2eeErrors.badPqEnrolment('wallet_not_in_profile');
-    }
-    return { fields, signature, ...verification };
-  }
-
   private enrolmentConflict() {
     return e2eeErrors.pqConflict(
       'enrolled',
@@ -346,7 +226,7 @@ export class E2eePqService {
       : null;
   }
 
-  /** Sections 2.1 and 4. Idempotent on the enrolment id. */
+  /** Compatibility endpoint. Only an exact current stored retry may succeed. */
   async createEnrolment(
     callerProfileId: string,
     request: ApiE2eePqEnrolmentRequest
@@ -374,104 +254,29 @@ export class E2eePqService {
     }
     const verified = await this.verifyEnrolment(callerProfileId, request);
     const { fields } = verified;
-    const deviceKeys = sortE2eePqDeviceKeys(request.device_keys);
-    const { row, created } = await this.db.executeNativeQueriesInTransaction(
-      async (connection) => {
-        await this.db.lockProfile(callerProfileId, connection);
-        const existing = await this.db.getPqEnrolment(
-          verified.enrolmentId,
-          connection
+    return this.db.executeNativeQueriesInTransaction(async (connection) => {
+      await this.db.lockProfile(callerProfileId, connection);
+      if (!isE2eePqEnrolmentEnabled()) {
+        throw e2eeErrors.pqConflict(
+          'enrolment_disabled',
+          'Post-quantum enrolment is currently disabled'
         );
-        if (existing) {
-          if (existing.superseded_at !== null) throw this.enrolmentConflict();
-          return { row: existing, created: false };
-        }
-        // Existing records are retries. Every new row, including a wallet
-        // reset, requires the switch to be on under the profile lock.
-        if (!isE2eePqEnrolmentEnabled()) {
-          throw e2eeErrors.pqConflict(
-            'enrolment_disabled',
-            'Post-quantum enrolment is currently disabled'
-          );
-        }
-        const current = await this.db.getCurrentPqEnrolment(
-          callerProfileId,
-          connection
-        );
-        // A first enrolment raced by another wallet must never silently
-        // become a reset, even if the owner later enables wallet resets.
-        const expected = request.expected_backup_id;
-        if (current && expected !== undefined) throw this.enrolmentConflict();
-        if (await this.db.getPqEnrolmentByNonce(fields.nonce, connection)) {
-          throw e2eeErrors.badPqEnrolment('nonce_reused');
-        }
-        await this.requireEnrolmentDevices(
-          callerProfileId,
-          deviceKeys,
-          fields.control_key_hash,
-          connection
-        );
-        if (current)
-          await this.requireResetAllowed(callerProfileId, connection);
-        const activeBackupId = await this.db.getActivePqBackupId(
-          callerProfileId,
-          connection
-        );
-        if (expected !== undefined && expected !== activeBackupId) {
-          throw e2eeErrors.pqConflict(
-            'backup_changed',
-            'The backup changed. Verify the current backup before enrolling.'
-          );
-        }
-        if (!activeBackupId) {
-          throw e2eeErrors.badPqEnrolment('backup_required');
-        }
-        const now = this.deps.now();
-        const problem = findE2eePqEnrolmentProblem(
-          fields,
-          Math.floor(now / 1000)
-        );
-        if (problem) throw e2eeErrors.badPqEnrolment(problem);
-        if (current) {
-          await this.db.supersedePqEnrolment(current.id, now, connection);
-        }
-        const inserted: E2eePqEnrolmentRow = {
-          id: verified.enrolmentId,
-          profile_id: callerProfileId,
-          wallet: fields.wallet,
-          key_type: fields.key_type,
-          root_key_hash: fields.root_key_hash,
-          control_key_hash: fields.control_key_hash,
-          previous_root_key_hash: fields.previous_root_key_hash,
-          device_set: fields.device_set,
-          nonce: fields.nonce,
-          device_keys: deviceKeys.join(','),
-          issued_at_seconds: fields.issued_at,
-          wallet_signature: verified.signature,
-          verified_via: verified.verifiedVia,
-          created_at: now,
-          superseded_at: null,
-          reset_of: current?.id ?? null
-        };
-        try {
-          await this.db.insertPqEnrolment(inserted, connection);
-        } catch (error) {
-          // The same id is the same profile, serialized by its lock, so a
-          // unique-key collision here is another profile's enrolment that
-          // took the nonce meanwhile (e2ee_pq_enrolments_nonce_uq).
-          if (isDuplicateKeyError(error)) {
-            throw e2eeErrors.badPqEnrolment('nonce_reused');
-          }
-          throw error;
-        }
-        return { row: inserted, created: true };
       }
-    );
-    if (created) {
-      await this.notifyChanged(callerProfileId);
-      await maybeRecordE2eePqCensus(this.deps);
-    }
-    return toApiE2eePqEnrolment(row);
+      if (await this.db.getCurrentPqEnrolment(callerProfileId, connection))
+        throw this.enrolmentConflict();
+      const problem = findE2eePqEnrolmentProblem(fields, nowSeconds(this.deps));
+      if (problem) throw e2eeErrors.badPqEnrolment(problem);
+      await this.requireEnrolmentDevices(
+        callerProfileId,
+        request.device_keys,
+        fields.control_key_hash,
+        connection
+      );
+      throw e2eeErrors.pqConflict(
+        'first_enrolment_required',
+        'Use a reviewed first enrolment request'
+      );
+    });
   }
 
   // --------------------------------------------------------------- grants

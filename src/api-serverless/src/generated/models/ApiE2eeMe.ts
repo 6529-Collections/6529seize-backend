@@ -35,9 +35,17 @@ export class ApiE2eeMe {
     */
     'pq_enrolment_id': string | null;
     /**
-    * Whether this server permits new post-quantum enrolments. Wallet resets also require the separate reset policy to allow them. Missing or false never disables protection or recovery for an already enrolled profile.
+    * Always false. Legacy direct enrolment is disabled.
     */
     'pq_enrolment_enabled'?: boolean;
+    /**
+    * Version 1 supports signed notice, delay and confirmation.
+    */
+    'pq_first_enrolment_version'?: number;
+    /**
+    * Only true with version 1 permits a new request.
+    */
+    'pq_first_enrolment_enabled'?: boolean;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -89,6 +97,18 @@ export class ApiE2eeMe {
         {
             "name": "pq_enrolment_enabled",
             "baseName": "pq_enrolment_enabled",
+            "type": "boolean",
+            "format": ""
+        },
+        {
+            "name": "pq_first_enrolment_version",
+            "baseName": "pq_first_enrolment_version",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "pq_first_enrolment_enabled",
+            "baseName": "pq_first_enrolment_enabled",
             "type": "boolean",
             "format": ""
         }    ];
