@@ -21,15 +21,50 @@ function fixture(current = rows) {
   };
 }
 
+const SWITCH_ON_ENV = ['FEATURE_IDENTITY_ON_CHAIN', 'IDENTITY_SWITCH_ON_AT'];
+
+// Runs the body with the switch-on env set as given (unset when undefined)
+// and restores the caller's env afterwards.
+async function withSwitchOnEnv(
+  values: Record<string, string | undefined>,
+  body: () => Promise<void>
+) {
+  const original = SWITCH_ON_ENV.map((name) => ({
+    name,
+    value: process.env[name]
+  }));
+  const set = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  for (const name of SWITCH_ON_ENV) set(name, values[name]);
+  try {
+    await body();
+  } finally {
+    for (const { name, value } of original) set(name, value);
+  }
+}
+
 it('publishes all xTDH fields together using current REP and TDH', async () => {
-  const { repo, execute } = fixture();
-  await repo.publish({ connection });
-  expect(execute.mock.calls[0][0]).toContain('FOR UPDATE');
-  expect(execute.mock.calls[2][0]).toContain(
-    'i.level_raw = i.rep + i.tdh + w.xtdh'
-  );
-  expect(execute.mock.calls[2][0]).not.toMatch(/SET i\.rep|i\.tdh =/);
-  expect(execute.mock.calls[2][2]).toEqual({ wrappedConnection: connection });
+  await withSwitchOnEnv({}, async () => {
+    const { repo, execute } = fixture();
+    await repo.publish({ connection });
+    expect(execute.mock.calls[0][0]).toContain('FOR UPDATE');
+    expect(execute.mock.calls[2][0]).toMatch(
+      /i\.xtdh_rate = w\.xtdh_rate,\s+i\.level_raw = i\.rep \+ i\.tdh \+ w\.xtdh$/
+    );
+    expect(execute.mock.calls[2][0]).not.toMatch(/SET i\.rep|i\.tdh =/);
+    expect(execute.mock.calls[2][2]).toEqual({ wrappedConnection: connection });
+  });
+});
+
+it('leaves levels alone once identities are on the chain', async () => {
+  await withSwitchOnEnv({ FEATURE_IDENTITY_ON_CHAIN: 'true' }, async () => {
+    const { repo, execute } = fixture();
+    await repo.publish({ connection });
+    expect(execute.mock.calls[2][0]).toMatch(/i\.xtdh_rate = w\.xtdh_rate$/);
+    expect(execute.mock.calls[2][0]).not.toContain('level_raw');
+  });
 });
 
 it.each(
