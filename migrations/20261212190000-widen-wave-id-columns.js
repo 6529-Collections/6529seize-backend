@@ -15,12 +15,21 @@ const { setTimeout: wait } = require('node:timers/promises');
  * two, so MySQL copies the table: ALGORITHM=COPY, LOCK=SHARED. Reads go on;
  * writes to the table wait until the copy ends. A statement MySQL refuses
  * changes nothing, and the run stops before the sync.
+ *
+ * A metadata lock it can't get within 3 seconds is tried again only when the
+ * attempt failed quickly, at the start. One that failed at the end of a copy,
+ * where MySQL takes the lock again to swap the tables, would repeat the whole
+ * copy, so it stops the run instead.
  */
+// The widths the entities declare. A later change to them changes them here
+// too, or this stops every full run on a column wider than its width here.
 const COLUMNS = [
   { table: 'identity_subscriptions', column: 'target_id', length: 100 },
   { table: 'activity_events', column: 'target_id', length: 100 }
 ];
 const RETRY_DELAYS_MS = [2000, 5000];
+/** A lock timeout after longer than this came at the end of a copy. */
+const QUICK_LOCK_FAILURE_MS = 10_000;
 const NAME = /^[A-Za-z0-9_]+$/u;
 
 async function currentColumn(db, { table, column }) {
@@ -28,7 +37,7 @@ async function currentColumn(db, { table, column }) {
     'SELECT DATA_TYPE AS data_type, CHARACTER_MAXIMUM_LENGTH AS max_length, ' +
       'CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation_name, ' +
       'IS_NULLABLE AS is_nullable, COLUMN_DEFAULT AS column_default, ' +
-      'COLUMN_COMMENT AS column_comment ' +
+      'COLUMN_COMMENT AS column_comment, EXTRA AS extra ' +
       'FROM information_schema.columns ' +
       'WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
     [table, column]
@@ -47,6 +56,8 @@ function wideningStatement({ table, column, length }, current) {
     current.is_nullable !== 'NO' ||
     current.column_default !== null ||
     (current.column_comment ?? '') !== '' ||
+    // MODIFY would drop a generated or invisible column's attribute.
+    (current.extra ?? '') !== '' ||
     !NAME.test(current.charset ?? '') ||
     !NAME.test(current.collation_name ?? '')
   ) {
@@ -59,14 +70,20 @@ function wideningStatement({ table, column, length }, current) {
   );
 }
 
-async function runWithRetries(db, statement, sleep) {
+async function runWithRetries(db, statement, sleep, now) {
   for (const delay of RETRY_DELAYS_MS) {
+    const started = now();
     try {
       await db.runSql(statement);
       return;
     } catch (error) {
       const cause = error.driverError ?? error;
-      if (cause.code !== 'ER_LOCK_WAIT_TIMEOUT') throw error;
+      if (
+        cause.code !== 'ER_LOCK_WAIT_TIMEOUT' ||
+        now() - started > QUICK_LOCK_FAILURE_MS
+      ) {
+        throw error;
+      }
       await sleep(delay);
     }
   }
@@ -74,13 +91,19 @@ async function runWithRetries(db, statement, sleep) {
   await db.runSql(statement);
 }
 
-async function widenWaveIdColumns(db, sleep = wait) {
+async function widenWaveIdColumns(db, sleep = wait, now = Date.now) {
   const statements = [];
   for (const target of COLUMNS) {
     const current = await currentColumn(db, target);
     // On a fresh database, the schema sync creates the table at full width.
     if (current === null) continue;
-    if (Number(current.max_length) >= target.length) continue;
+    // The sync would narrow a wider column by dropping it and adding it back.
+    if (Number(current.max_length) > target.length) {
+      throw new Error(
+        `${target.table}.${target.column} is wider than ${target.length}`
+      );
+    }
+    if (Number(current.max_length) === target.length) continue;
     statements.push(wideningStatement(target, current));
   }
   if (!statements.length) return;
@@ -102,7 +125,7 @@ async function widenWaveIdColumns(db, sleep = wait) {
   try {
     // The smaller table first, one at a time.
     for (const statement of statements) {
-      await runWithRetries(db, statement, sleep);
+      await runWithRetries(db, statement, sleep, now);
     }
   } finally {
     await db.runSql('SET SESSION lock_wait_timeout = ?', [previousTimeout]);

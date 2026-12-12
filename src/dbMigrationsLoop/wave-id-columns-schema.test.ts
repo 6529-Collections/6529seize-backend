@@ -15,7 +15,8 @@ const { widenWaveIdColumns, WAVE_ID_COLUMNS } =
   require('../../migrations/20261212190000-widen-wave-id-columns.js') as {
     widenWaveIdColumns: (
       db: { runSql: RunSql },
-      sleep: (delay: number) => Promise<void>
+      sleep: (delay: number) => Promise<void>,
+      now?: () => number
     ) => Promise<void>;
     WAVE_ID_COLUMNS: { table: string; column: string; length: number }[];
   };
@@ -28,6 +29,7 @@ interface LiveColumn {
   is_nullable: string;
   column_default: string | null;
   column_comment: string;
+  extra: string;
 }
 
 const varchar = (
@@ -41,6 +43,7 @@ const varchar = (
   is_nullable: 'NO',
   column_default: null,
   column_comment: '',
+  extra: '',
   ...overrides
 });
 
@@ -167,6 +170,45 @@ describe('wave id column widening migration', () => {
     );
   });
 
+  it('stops on a lock timeout at the end of a copy, without copying again', async () => {
+    const lockTimeout = Object.assign(new Error('Lock wait timeout exceeded'), {
+      code: 'ER_LOCK_WAIT_TIMEOUT'
+    });
+    const { runSql, statements } = aDb(
+      { identity_subscriptions: varchar(50), activity_events: varchar(50) },
+      lockTimeout
+    );
+    // The first ALTER copies for a minute before its lock wait runs out.
+    let clock = 0;
+    const now = () => {
+      const time = clock;
+      clock += 60_000;
+      return time;
+    };
+    await expect(widenWaveIdColumns({ runSql }, sleep, now)).rejects.toThrow(
+      'Lock wait timeout exceeded'
+    );
+    expect(statements().filter((sql) => sql.startsWith('ALTER'))).toHaveLength(
+      1
+    );
+    expect(sleep).not.toHaveBeenCalled();
+    expect(runSql).toHaveBeenLastCalledWith(
+      'SET SESSION lock_wait_timeout = ?',
+      [31536000]
+    );
+  });
+
+  it('stops before any change on a column wider than its entity declares', async () => {
+    const { runSql, statements } = aDb({
+      identity_subscriptions: varchar(50),
+      activity_events: varchar(255)
+    });
+    await expect(widenWaveIdColumns({ runSql }, sleep)).rejects.toThrow(
+      'activity_events.target_id is wider than 100'
+    );
+    expect(statements()).toEqual([]);
+  });
+
   it('stops on any other error, restoring the session timeout', async () => {
     const { runSql } = aDb(
       { identity_subscriptions: varchar(50), activity_events: varchar(50) },
@@ -188,7 +230,8 @@ describe('wave id column widening migration', () => {
     ['nullable', { is_nullable: 'YES' }],
     ['with a default', { column_default: '' }],
     ['of another type', { data_type: 'char' }],
-    ['with an odd collation name', { collation_name: 'utf8mb4; DROP' }]
+    ['with an odd collation name', { collation_name: 'utf8mb4; DROP' }],
+    ['generated or invisible', { extra: 'INVISIBLE' }]
   ])(
     'refuses a column that is %s before any change',
     async (_name, overrides) => {
