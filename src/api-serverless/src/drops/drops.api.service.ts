@@ -15,7 +15,6 @@ import {
   ForbiddenException,
   NotFoundException
 } from '@/exceptions';
-import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
 import { ApiDrop } from '../generated/models/ApiDrop';
 import { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import {
@@ -582,16 +581,6 @@ export class DropsApiService {
       },
       { authenticationContext }
     ).then((it) => it.wave.id);
-    if (dropId.length > IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH) {
-      // A drop made on the 6529 Network has its 66-character chain id as its
-      // 6529.io id, which the subscriptions table can't hold until its
-      // column is widened.
-      throw new CustomApiCompliantException(
-        409,
-        `Following posts made on the 6529 Network isn't open yet.`,
-        'CHAIN_DROP_FOLLOW_NOT_OPEN'
-      );
-    }
     const proposedActions = Object.values(actions).map((it) =>
       enums.resolveOrThrow(ActivityEventAction, it)
     );

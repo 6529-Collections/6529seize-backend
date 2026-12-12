@@ -1,14 +1,12 @@
 import { ApiWaveSubscriptionTargetAction } from '@/api/generated/models/ApiWaveSubscriptionTargetAction';
 import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
-import { CustomApiCompliantException, NotFoundException } from '@/exceptions';
+import { NotFoundException } from '@/exceptions';
 import { wavesChangedNotifier } from './waves-changed.notifier';
 import { WaveApiService } from './wave.api.service';
 
 /** A wave made on the 6529 Network: its 6529.io id is its chain id. */
 const CHAIN_WAVE = `0x${'ab'.repeat(32)}`;
 const WAVE = '6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11';
-/** An id longer than the subscriptions column holds. */
-const TOO_LONG = 'x'.repeat(IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH + 1);
 
 /** A WaveApiService with only what joining and leaving use. */
 function aService(options: { waveFound?: boolean } = {}) {
@@ -78,24 +76,6 @@ describe('WaveApiService: joining a wave made on the 6529 Network', () => {
       expect.objectContaining({ target_id: CHAIN_WAVE, wave_id: CHAIN_WAVE }),
       'tx'
     );
-  });
-
-  it("answers 409 with a plain reason, writing nothing, for an id the subscriptions column can't hold", async () => {
-    const { svc, subscriptionsDb, findWave } = aService();
-    const refused = await join(svc, TOO_LONG).catch((e: unknown) => e);
-    expect(refused).toBeInstanceOf(CustomApiCompliantException);
-    expect((refused as CustomApiCompliantException).getStatusCode()).toBe(409);
-    expect((refused as CustomApiCompliantException).message).toBe(
-      "Joining waves made on the 6529 Network isn't open yet."
-    );
-    expect((refused as CustomApiCompliantException).code).toBe(
-      'CHAIN_WAVE_JOIN_NOT_OPEN'
-    );
-    expect(findWave).toHaveBeenCalledWith(TOO_LONG, [], {});
-    expect(
-      subscriptionsDb.executeNativeQueriesInTransaction
-    ).not.toHaveBeenCalled();
-    expect(notify).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a wave that is not there or not visible, whatever its id', async () => {

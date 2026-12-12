@@ -1,6 +1,6 @@
 import { ApiDropSubscriptionTargetAction } from '@/api/generated/models/ApiDropSubscriptionTargetAction';
 import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
-import { CustomApiCompliantException, NotFoundException } from '@/exceptions';
+import { NotFoundException } from '@/exceptions';
 import { DropsApiService } from './drops.api.service';
 
 /** A drop made on the 6529 Network: its 6529.io id is its chain id. */
@@ -61,24 +61,6 @@ describe('DropsApiService: following a drop made on the 6529 Network', () => {
       expect.objectContaining({ target_id: CHAIN_DROP, wave_id: WAVE }),
       'tx'
     );
-  });
-
-  it("still answers 409, writing nothing, for an id the column can't hold", async () => {
-    const tooLong = 'x'.repeat(IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH + 1);
-    const { svc, subscriptionsDb, findDrop } = aService();
-    const refused = await follow(svc, tooLong).catch((e: unknown) => e);
-    expect(refused).toBeInstanceOf(CustomApiCompliantException);
-    expect((refused as CustomApiCompliantException).getStatusCode()).toBe(409);
-    expect((refused as CustomApiCompliantException).code).toBe(
-      'CHAIN_DROP_FOLLOW_NOT_OPEN'
-    );
-    expect(findDrop).toHaveBeenCalledWith(
-      { dropId: tooLong },
-      { authenticationContext: {} }
-    );
-    expect(
-      subscriptionsDb.executeNativeQueriesInTransaction
-    ).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a drop that is not there or not visible, whatever its id', async () => {
