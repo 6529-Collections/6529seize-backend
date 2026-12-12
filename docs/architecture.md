@@ -384,9 +384,12 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
 The four tables are created only by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Their entities are not in
 `src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
-the test and rebuild schemas built from it. Deploy order: `dbMigrationsLoop`
-with `db_schema_scope=identity-content`, then `delegationsLoop` with the flag
-on.
+the test and rebuild schemas built from it. A schema built from that registry
+lacks the four tables until the `identity-content` scope runs on it; until
+then, with its flag on, the watcher fails and logs
+`[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
+`dbMigrationsLoop` with `db_schema_scope=identity-content`, then
+`delegationsLoop` with the flag on.
 
 ## Profile collecting and marketplace operations
 

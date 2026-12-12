@@ -864,7 +864,7 @@ export const identityManifest: AreaManifest = {
     },
     identity_content_blocks: {
       class: 'EXEMPT',
-      why: "the moderators' block list; nodes get it through the signed release feed, which keeps no reasons or notes; kept by the database backups, not by the rebuild"
+      why: "the moderators' block list; meant for nodes through the signed release feed, which keeps no reasons or notes, but nothing publishes it there yet; kept by the database backups, not by the rebuild"
     }
   },
   seeds: [SEED, ACTORS_CHECK_SEED, REFERENCES_SEED],
