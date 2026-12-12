@@ -21,6 +21,8 @@ export const dmManifest: AreaManifest = {
       why: 'One-time KeyPackages; devices upload fresh ones.'
     },
     e2ee_log: { class: 'INDEX' },
+    e2ee_pq_enrolments: { class: 'INDEX' },
+    e2ee_pq_grants: { class: 'INDEX' },
     e2ee_push_throttle: { class: 'EPHEMERAL', why: 'Rate state.' },
     e2ee_rate_counters: { class: 'EPHEMERAL', why: 'Rate state.' },
     e2ee_welcome_deliveries: { class: 'INDEX' },
