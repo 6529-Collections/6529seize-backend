@@ -11,7 +11,6 @@ import { wavesScopeService } from '@/waves-scope/waves-scope.service';
 import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   BadRequestException,
-  CustomApiCompliantException,
   ForbiddenException,
   NotFoundException
 } from '@/exceptions';

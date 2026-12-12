@@ -46,7 +46,6 @@ import {
 import { enums } from '../../../enums';
 import {
   BadRequestException,
-  CustomApiCompliantException,
   ForbiddenException,
   NotFoundException
 } from '../../../exceptions';
