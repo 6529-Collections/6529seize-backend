@@ -20,6 +20,7 @@ import {
   WAVES_TABLE
 } from '@/constants';
 import {
+  IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH,
   IdentityNotificationCause,
   IdentityNotificationEntity
 } from '../entities/IIdentityNotification';
@@ -245,11 +246,40 @@ export class IdentityNotificationsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * Leaves out, with a WARN each, the notifications naming a drop whose id
+   * `related_drop_id` or `related_drop_2_id` can't hold: a drop made on the
+   * 6529 Network, whose 6529.io id is its 66-character chain id. The write
+   * they belong to (a reply, a quote, a reaction or a boost) still goes
+   * through.
+   */
+  private withStorableDropIds<T extends NewIdentityNotification>(
+    notifications: T[]
+  ): T[] {
+    const fits = (dropId: string | null) =>
+      dropId === null ||
+      dropId.length <= IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH;
+    return notifications.filter((notification) => {
+      if (
+        fits(notification.related_drop_id) &&
+        fits(notification.related_drop_2_id)
+      ) {
+        return true;
+      }
+      this.logger.warn(
+        `Notification ${notification.cause} to ${notification.identity_id} left out: drop ${notification.related_drop_id} or ${notification.related_drop_2_id} is longer than ${IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH} characters`
+      );
+      return false;
+    });
+  }
+
   private async filterNotificationRowsForWrite<
     T extends NewIdentityNotification
   >(notifications: T[], connection?: ConnectionWrapper<any>): Promise<T[]> {
+    const storable = this.withStorableDropIds(notifications);
+    if (!storable.length) return [];
     const unmuted = await this.filterMutedNotificationRowsForWrite(
-      notifications,
+      storable,
       connection
     );
     if (!unmuted.length) return [];

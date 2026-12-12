@@ -1,6 +1,15 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { IDENTITY_NOTIFICATIONS_TABLE } from '@/constants';
 
+/**
+ * Characters `related_drop_id` and `related_drop_2_id` hold. A drop made on
+ * the 6529 Network has its 66-character chain id as its 6529.io id, so a
+ * notification naming one is left out until the columns are widened. Raise
+ * only after the live columns are widened: the schema sync changes a varchar
+ * length by dropping and re-adding the column.
+ */
+export const IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH = 50;
+
 @Entity(IDENTITY_NOTIFICATIONS_TABLE)
 @Index(['identity_id', 'created_at', 'read_at'])
 @Index('idx_identity_notifications_read_all', ['identity_id', 'read_at'])
@@ -22,14 +31,24 @@ export class IdentityNotificationEntity {
   readonly additional_identity_id!: string | null;
 
   @Index(`${IDENTITY_NOTIFICATIONS_TABLE}_related_drop_id_idx`)
-  @Column({ type: 'varchar', length: 50, nullable: true, default: null })
+  @Column({
+    type: 'varchar',
+    length: IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH,
+    nullable: true,
+    default: null
+  })
   readonly related_drop_id!: string | null;
 
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly related_drop_part_no!: number | null;
 
   @Index(`${IDENTITY_NOTIFICATIONS_TABLE}_related_drop_2_id_idx`)
-  @Column({ type: 'varchar', length: 50, nullable: true, default: null })
+  @Column({
+    type: 'varchar',
+    length: IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH,
+    nullable: true,
+    default: null
+  })
   readonly related_drop_2_id!: string | null;
 
   @Column({ type: 'bigint', nullable: true, default: null })
