@@ -1,16 +1,13 @@
 import { asyncRouter } from '../async.router';
 import { Request, Response } from 'express';
-import * as Joi from 'joi';
 import { ApiResponse } from '../api-response';
 import {
   getAuthenticatedProfileIdOrNull,
   needsAuthenticatedUser
 } from '../auth/auth';
 import { ForbiddenException } from '../../../exceptions';
-import { NotFoundException } from '@/exceptions';
 import { uploadMediaService } from '../media/upload-media.service';
 import { multipartCompletionClientError } from '../media/multipart-completion-errors';
-import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { ApiCreateMediaUrlResponse } from '../generated/models/ApiCreateMediaUrlResponse';
 import { ApiCreateMediaUploadUrlRequest } from '../generated/models/ApiCreateMediaUploadUrlRequest';
@@ -28,51 +25,10 @@ import {
   DROP_MEDIA_ALLOWED_EXTENSIONS_BY_MIME_TYPE,
   DROP_MEDIA_ALLOWED_MIME_TYPES
 } from '@/api/media/media-mime-types';
-import {
-  isMediaUploadFinished,
-  mediaUploadReadyWait,
-  toMediaUploadStatusResponse
-} from '@/api/media/media-upload-ready-wait';
-import { DropMediaUploadEntity } from '@/entities/IDropMediaUpload';
+import { mediaUploadReadyWait } from '@/api/media/media-upload-ready-wait';
 import { Timer } from '@/time';
 
 const router = asyncRouter();
-
-const GetDropMediaUploadStatusParamsSchema = Joi.object({
-  media_upload_id: Joi.string().uuid().required()
-});
-
-router.get(
-  '/uploads/:media_upload_id',
-  needsAuthenticatedUser(),
-  async (
-    req: Request<{ media_upload_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiCompleteMultipartUploadResponse>>
-  ) => {
-    const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
-    if (!authenticatedProfileId) {
-      throw new ForbiddenException(`Please create a profile first`);
-    }
-    const { media_upload_id } = getValidatedByJoiOrThrow(
-      req.params,
-      GetDropMediaUploadStatusParamsSchema
-    );
-    const upload = await findUploadForStatusRead(media_upload_id);
-    if (!upload) {
-      throw new NotFoundException('Media upload not found');
-    }
-    if (upload.profile_id !== authenticatedProfileId) {
-      throw new ForbiddenException('Cannot read this media upload');
-    }
-    // A completed image is held until it is ready or failed, up to
-    // MEDIA_READY_WAIT, so a polling client learns it at once.
-    const settled = await mediaUploadReadyWait.untilSettled(
-      upload,
-      Timer.getFromRequest(req)
-    );
-    res.send(toMediaUploadStatusResponse(settled));
-  }
-);
 
 router.post(
   '/prep',
@@ -196,21 +152,6 @@ router.post(
     );
   }
 );
-
-/**
- * A ready or failed upload never changes again, so the replica may answer
- * it. A missing or unfinished row may only be replica lag (an upload just
- * started or completed), so it is read again on the primary.
- */
-async function findUploadForStatusRead(
-  id: string
-): Promise<DropMediaUploadEntity | null> {
-  const replicaRow = await dropMediaUploadsDb.findById(id);
-  if (replicaRow && isMediaUploadFinished(replicaRow.status)) {
-    return replicaRow;
-  }
-  return await dropMediaUploadsDb.findByIdOnPrimary(id);
-}
 
 const MediaPrepRequestSchema = createMediaPrepRequestSchema({
   allowedMimeTypes: [...DROP_MEDIA_ALLOWED_MIME_TYPES],
