@@ -333,11 +333,9 @@ class AddressesWithoutProfile extends Error {
 }
 
 /**
- * identity_subscriptions.target_id holds this many characters: a wave id
- * longer (a chain id is 66 characters) can't be followed until it is
- * widened. When the column-widening change widens it to 100, this follows,
- * and the chain waves written before get their creator's follow by a
- * backfill.
+ * identity_subscriptions.target_id holds this many characters, a chain id
+ * (66) included. The chain waves written while it held 50 get their
+ * creator's follow from a one-time backfill.
  */
 export const FOLLOW_TARGET_MAX = IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH;
 

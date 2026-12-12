@@ -2,11 +2,11 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { ACTIVITY_EVENTS_TABLE } from '@/constants';
 
 /**
- * Characters `target_id` holds. A chain id (66 characters) of a wave or drop
- * made on the 6529 Network doesn't fit until the column is widened; the
- * recorder leaves out an event whose target doesn't fit.
+ * Characters `target_id` holds: a chain id (66 characters) of a wave or drop
+ * made on the 6529 Network fits. The column was varchar(50); the recorder
+ * leaves out an event whose target doesn't fit.
  */
-export const ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH = 50;
+export const ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH = 100;
 
 @Entity(ACTIVITY_EVENTS_TABLE)
 export class ActivityEventEntity {

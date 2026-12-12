@@ -1992,9 +1992,9 @@ describe('WavesChainObjectsMirror: waves', () => {
       parts: [{ content: 'What this wave is about', media: [] }]
     });
     expect(create.metadata).toEqual({ 'wave_display.rules.custom': 'Be kind' });
-    // identity_subscriptions.target_id can't hold a chain id yet.
-    expect(create.follow).toBe(false);
-    expect(counter.waiting).toEqual({ wave_creator_follow_id_too_long: 1 });
+    // identity_subscriptions.target_id holds a chain id.
+    expect(create.follow).toBe(true);
+    expect(counter.waiting).toEqual({});
     expect(gate.check).toHaveBeenCalledWith(
       expect.objectContaining({
         dropId: waveDescriptionDropId(W),
@@ -2012,7 +2012,7 @@ describe('WavesChainObjectsMirror: waves', () => {
       drops: { insert: 1 },
       waves_metadatas: { insert: 1 }
     });
-    expect(counter.changes.identity_subscriptions).toBeUndefined();
+    expect(counter.changes.identity_subscriptions).toMatchObject({ insert: 1 });
 
     const again = await run();
     expect(again.report.waves).toMatchObject({ mirrored: 0, unchanged: 1 });
@@ -2044,10 +2044,9 @@ describe('WavesChainObjectsMirror: waves', () => {
       { content: 'A place to talk about the cards', media: [] }
     ]);
     expect(create.metadata).toEqual({});
-    // The only wait is the creator's follow, until the column is widened.
-    expect(first.counter.waiting).toEqual({
-      wave_creator_follow_id_too_long: 1
-    });
+    // Nothing waits; the creator follows the wave.
+    expect(create.follow).toBe(true);
+    expect(first.counter.waiting).toEqual({});
 
     // Groups made before, a picture, media, display settings and a parent
     // its creator manages on the chain.
