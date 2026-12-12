@@ -335,7 +335,8 @@ class AddressesWithoutProfile extends Error {
 /**
  * identity_subscriptions.target_id holds this many characters, a chain id
  * (66) included. The chain waves written while it held 50 get their
- * creator's follow from a one-time backfill.
+ * creator's follow from the migration 20261212190100-chain-wave-creator-follows.js,
+ * which db-migrate runs in the `full` run that widens the column.
  */
 export const FOLLOW_TARGET_MAX = IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH;
 
