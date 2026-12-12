@@ -1,5 +1,6 @@
 import { inSequence } from '@/db/in-sequence';
 import {
+  CHAIN_POLLS_TABLE,
   DROP_POLL_OPTIONS_TABLE,
   DROP_POLL_VOTES_TABLE,
   DROP_POLLS_TABLE,
@@ -60,6 +61,47 @@ type DropPollRowWithCreatedAt = DropPollEntity & {
 
 function toBoolean(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
+}
+
+/** A poll made on the 6529 chain has its chain id as its 6529.io id. */
+export function isChainPollId(pollId: string): boolean {
+  return /^0x[0-9a-f]{64}$/.test(pollId);
+}
+
+/** A chain poll's tallies from its chain_polls data; null when unreadable. */
+export function talliesOf(data: unknown): number[] | null {
+  let parsed: unknown = data;
+  if (typeof data === 'string') {
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  const tallies =
+    parsed && typeof parsed === 'object'
+      ? (parsed as { tallies?: unknown }).tallies
+      : undefined;
+  if (!Array.isArray(tallies)) return null;
+  const out = tallies.map((it) => Number(it));
+  return out.every((n) => Number.isSafeInteger(n) && n >= 0) ? out : null;
+}
+
+/**
+ * The options with each count the chain's: for a poll made on the 6529
+ * chain, a choice's count is its tally on the chain, not the rows of who
+ * answered (a ballot whose identity 6529.io can't read yet counts there
+ * only). Other polls, and a chain poll with no readable tallies, keep their
+ * counted rows.
+ */
+export function withChainTallies<
+  T extends { readonly option_no: number; readonly votes: number }
+>(options: T[], tallies: readonly number[] | null | undefined): T[] {
+  if (!tallies) return options;
+  return options.map((option) => {
+    const tally = tallies[option.option_no - 1];
+    return tally === undefined ? option : { ...option, votes: tally };
+  });
 }
 
 export class DropPollsDb extends LazyDbAccessCompatibleService {
@@ -137,7 +179,20 @@ export class DropPollsDb extends LazyDbAccessCompatibleService {
         { dropIds, contextProfileId },
         { wrappedConnection: ctx.connection }
       );
-      return this.mapPollRowsByDropId(rows);
+      const polls = this.mapPollRowsByDropId(rows);
+      const tallies = await this.findChainTallies(
+        Object.values(polls).map((poll) => poll.id),
+        ctx
+      );
+      if (!tallies.size) return polls;
+      const shown: Record<string, DropPollWithOptions> = {};
+      for (const [dropId, poll] of Object.entries(polls)) {
+        shown[dropId] = {
+          ...poll,
+          options: withChainTallies(poll.options, tallies.get(poll.id))
+        };
+      }
+      return shown;
     } finally {
       ctx.timer?.stop(timerKey);
     }
@@ -659,7 +714,8 @@ export class DropPollsDb extends LazyDbAccessCompatibleService {
       { pollIds, contextProfileId },
       { wrappedConnection: ctx.connection }
     );
-    return rows.reduce(
+    const tallies = await this.findChainTallies(pollIds, ctx);
+    const byPoll = rows.reduce(
       (acc, row) => {
         const options = acc[row.poll_id] ?? [];
         options.push({
@@ -676,6 +732,34 @@ export class DropPollsDb extends LazyDbAccessCompatibleService {
       },
       {} as Record<string, DropPollOptionWithVotes[]>
     );
+    for (const [pollId, options] of Object.entries(byPoll)) {
+      byPoll[pollId] = withChainTallies(options, tallies.get(pollId));
+    }
+    return byPoll;
+  }
+
+  /**
+   * The chain's tallies of the polls among these made on the 6529 chain,
+   * by poll id: one primary-key read of chain_polls, and none when no poll
+   * is one.
+   */
+  private async findChainTallies(
+    pollIds: readonly string[],
+    ctx: RequestContext
+  ): Promise<Map<string, number[]>> {
+    const ids = Array.from(new Set(pollIds.filter(isChainPollId)));
+    const out = new Map<string, number[]>();
+    if (!ids.length) return out;
+    const rows = await this.db.execute<{ poll_id: string; data: unknown }>(
+      `select poll_id, data from ${CHAIN_POLLS_TABLE} where poll_id in (:ids)`,
+      { ids },
+      { wrappedConnection: ctx.connection }
+    );
+    for (const row of rows) {
+      const tallies = talliesOf(row.data);
+      if (tallies) out.set(row.poll_id, tallies);
+    }
+    return out;
   }
 
   private async findVoterOptionNos(
