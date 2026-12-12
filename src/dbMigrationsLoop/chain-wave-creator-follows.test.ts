@@ -33,15 +33,17 @@ describe('chain wave creator follows', () => {
     expect(db.runSql).toHaveBeenLastCalledWith(CREATOR_FOLLOW_COUNTS);
   });
 
-  it('recounts only waves made on the 6529 Network, and only counts that differ', () => {
+  it('recounts every wave made on the 6529 Network from its own follows', () => {
     expect(CREATOR_FOLLOW_COUNTS).toMatch(/^UPDATE wave_metrics m /);
-    expect(CREATOR_FOLLOW_COUNTS).toContain('CHAR_LENGTH(s.target_id) > 50');
-    expect(CREATOR_FOLLOW_COUNTS).toContain(
-      'COUNT(DISTINCT s.subscriber_id) AS followers_count'
+    expect(CREATOR_FOLLOW_COUNTS).toMatch(
+      /WHERE CHAR_LENGTH\(m\.wave_id\) > 50$/
     );
     expect(CREATOR_FOLLOW_COUNTS).toContain(
-      'WHERE m.subscribers_count <> x.followers_count'
+      'SET m.subscribers_count = (SELECT COUNT(DISTINCT s.subscriber_id)'
     );
+    // Each wave's follows by the target id index, never a scan of them all.
+    expect(CREATOR_FOLLOW_COUNTS).toContain('WHERE s.target_id = m.wave_id');
+    expect(CREATOR_FOLLOW_COUNTS).not.toContain('CHAR_LENGTH(s.target_id)');
   });
 
   it('writes with no IGNORE, only where no follow exists, and never for a direct message', () => {

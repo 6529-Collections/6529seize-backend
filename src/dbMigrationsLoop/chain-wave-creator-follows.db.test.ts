@@ -44,6 +44,14 @@ describeWithSeed(
           target_action: 'DROP_CREATED',
           wave_id: FOLLOWED_CHAIN_WAVE,
           subscribed_to_all_drops: true
+        },
+        {
+          subscriber_id: 'grace',
+          target_id: SITE_WAVE,
+          target_type: 'WAVE',
+          target_action: 'DROP_CREATED',
+          wave_id: SITE_WAVE,
+          subscribed_to_all_drops: false
         }
       ]
     },
@@ -53,7 +61,9 @@ describeWithSeed(
       rows: [
         { wave_id: CHAIN_WAVE, subscribers_count: 0 },
         { wave_id: FOLLOWED_CHAIN_WAVE, subscribers_count: 1 },
-        { wave_id: CHAIN_DIRECT_MESSAGE, subscribers_count: 0 },
+        // Leaving a wave one didn't follow still lowers its count.
+        { wave_id: CHAIN_DIRECT_MESSAGE, subscribers_count: -1 },
+        // Out of step with its one follow, so a recount would change it.
         { wave_id: SITE_WAVE, subscribers_count: 5 }
       ]
     }
@@ -91,6 +101,14 @@ describeWithSeed(
           target_action: 'DROP_CREATED',
           wave_id: FOLLOWED_CHAIN_WAVE,
           subscribed_to_all_drops: true
+        },
+        {
+          subscriber_id: 'grace',
+          target_id: SITE_WAVE,
+          target_type: 'WAVE',
+          target_action: 'DROP_CREATED',
+          wave_id: SITE_WAVE,
+          subscribed_to_all_drops: false
         }
       ]);
     });
@@ -109,8 +127,9 @@ describeWithSeed(
       expect(counts).toEqual({
         [CHAIN_WAVE]: 1,
         [FOLLOWED_CHAIN_WAVE]: 1,
+        // No follow, so its count is 0, wherever it was.
         [CHAIN_DIRECT_MESSAGE]: 0,
-        // A 6529.io wave keeps its count, whatever its follows.
+        // A 6529.io wave keeps its count even when its follows disagree.
         [SITE_WAVE]: 5
       });
     });

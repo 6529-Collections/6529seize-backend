@@ -33,19 +33,18 @@ const CREATOR_FOLLOWS =
   "AND s.target_type = 'WAVE' AND s.target_action = 'DROP_CREATED')";
 
 // The follower count 6529.io keeps beside each follow
-// (identitySubscriptionsDb.addIdentitySubscription), recounted as
-// resyncWaveSubscriptionsMetrics does. Nobody could follow these waves
-// before the widening, so their only follows are the ones just added.
+// (identitySubscriptionsDb.addIdentitySubscription), recounted for every
+// wave with a long id, as resyncWaveSubscriptionsMetrics counts it. A wave
+// with no follow gets 0: leaving one it didn't follow still lowered its
+// count. It reads wave_metrics, one row per wave, and finds each wave's
+// follows by the target id index, so it never reads all the follows.
 const CREATOR_FOLLOW_COUNTS =
   'UPDATE wave_metrics m ' +
-  'JOIN (SELECT s.target_id AS wave_id, ' +
-  'COUNT(DISTINCT s.subscriber_id) AS followers_count ' +
-  'FROM identity_subscriptions s ' +
-  "WHERE s.target_type = 'WAVE' AND s.target_action = 'DROP_CREATED' " +
-  'AND CHAR_LENGTH(s.target_id) > 50 ' +
-  'GROUP BY s.target_id) x ON x.wave_id = m.wave_id ' +
-  'SET m.subscribers_count = x.followers_count ' +
-  'WHERE m.subscribers_count <> x.followers_count';
+  'SET m.subscribers_count = (' +
+  'SELECT COUNT(DISTINCT s.subscriber_id) FROM identity_subscriptions s ' +
+  "WHERE s.target_id = m.wave_id AND s.target_type = 'WAVE' " +
+  "AND s.target_action = 'DROP_CREATED') " +
+  'WHERE CHAR_LENGTH(m.wave_id) > 50';
 
 async function targetIdLength(db) {
   const rows = await db.runSql(
