@@ -627,7 +627,8 @@ describe('buildIdentityExport', () => {
       rep: 'sum_of_file_ratings',
       cic: 'as_stored',
       level: 'rep+tdh',
-      level_table: '6529.io levels, capped at 100',
+      level_table:
+        '6529.io levels: the table to 100, then each level a 25th more',
       tdh: 'boosted',
       xtdh: 'as_stored',
       bulk_threshold: 2,
