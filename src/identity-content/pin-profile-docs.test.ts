@@ -1,0 +1,196 @@
+import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
+import { encodeTestProfileDoc } from '@/tests/fixtures/profile-cms-chain.fixture';
+import { PinOutcome, RawBlock } from './ipfs-add-pinner';
+import { pinProfileDocs } from './pin-profile-docs';
+import { MAX_PROFILE_DOC_BYTES, rawCidOf } from './raw-cid';
+
+// Made-up identities and documents.
+const PRINCIPAL = `0x${'c3'.repeat(32)}`;
+
+function doc(fields: Record<string, string>): { cid: string; bytes: Buffer } {
+  const bytes = encodeTestProfileDoc({
+    principal: PRINCIPAL,
+    version: 1,
+    fields
+  });
+  return { cid: rawCidOf(bytes), bytes };
+}
+
+function store(entries: { cid: string; bytes: Buffer }[]) {
+  const byCid = new Map(entries.map((it) => [it.cid, it.bytes]));
+  return { get: jest.fn(async (cid: string) => byCid.get(cid) ?? null) };
+}
+
+function recordingPinner() {
+  const sent: RawBlock[] = [];
+  return {
+    sent,
+    pin: jest.fn(async (blocks: readonly RawBlock[]): Promise<PinOutcome[]> => {
+      sent.push(...blocks);
+      return blocks.map((it) => ({ cid: it.cid, status: 'pinned' as const }));
+    })
+  };
+}
+
+describe('pinProfileDocs', () => {
+  const picture = rawCidOf(Buffer.from('a made-up picture'));
+  const about = doc({
+    bio: 'Made-up About text.',
+    banner1: '#112233',
+    banner2: '#445566',
+    'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'https://x.example/someone'
+  });
+  const withPicture = doc({ avatar: picture, banner1: '#000000' });
+
+  it("pins each document's exact bytes under its own CID", async () => {
+    const pinner = recordingPinner();
+    const report = await pinProfileDocs([about.cid, withPicture.cid], {
+      source: store([about, withPicture]),
+      pinner
+    });
+
+    expect(pinner.sent).toEqual([about, withPicture]);
+    expect(report).toMatchObject({
+      asked: 2,
+      fetched: 2,
+      pinned: 2,
+      undecodable: 0,
+      problems: []
+    });
+    // The picture a document names is counted, not pinned here.
+    expect(report.namedInside).toEqual({ avatar: 1 });
+  });
+
+  it('takes the chain hex form and asks for each CID once', async () => {
+    const pinner = recordingPinner();
+    const source = store([about]);
+    const hex = `0x01551220${require('node:crypto')
+      .createHash('sha256')
+      .update(about.bytes)
+      .digest('hex')}`;
+
+    const report = await pinProfileDocs([hex, about.cid], { source, pinner });
+
+    expect(source.get).toHaveBeenCalledTimes(1);
+    expect(source.get).toHaveBeenCalledWith(about.cid);
+    expect(report.pinned).toBe(1);
+  });
+
+  it('pins nothing on a dry run', async () => {
+    const report = await pinProfileDocs([about.cid], {
+      source: store([about]),
+      pinner: null
+    });
+    expect(report).toMatchObject({ fetched: 1, pinned: 0 });
+  });
+
+  it('leaves out and names what it cannot pin', async () => {
+    const big = Buffer.alloc(MAX_PROFILE_DOC_BYTES + 1, 0x20);
+    const tooLarge = { cid: rawCidOf(big), bytes: big };
+    const mismatched = rawCidOf(Buffer.from('bytes the store mangles'));
+    const blocked = doc({ bio: 'A document on the block list.' });
+    const missing = rawCidOf(Buffer.from('a document no store holds'));
+    const source = {
+      get: jest.fn(async (cid: string) => {
+        if (cid === mismatched) {
+          throw new ChainGatewayError(
+            'the document does not match its CID',
+            200,
+            'cid_mismatch',
+            '/v1/docs'
+          );
+        }
+        if (cid === tooLarge.cid) return tooLarge.bytes;
+        if (cid === blocked.cid) return blocked.bytes;
+        return null;
+      })
+    };
+    const pinner = recordingPinner();
+
+    const report = await pinProfileDocs(
+      [
+        tooLarge.cid,
+        mismatched,
+        blocked.cid,
+        missing,
+        'QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH'
+      ],
+      { source, pinner, isBlocked: (cid) => cid === blocked.cid }
+    );
+
+    expect(pinner.sent).toEqual([]);
+    expect(source.get).not.toHaveBeenCalledWith(blocked.cid);
+    expect(report).toMatchObject({
+      asked: 5,
+      tooLarge: 1,
+      mismatched: 1,
+      blocked: 1,
+      missing: 1,
+      notRawCid: 1,
+      pinned: 0
+    });
+    expect(
+      report.problems.map((it) => it.cid).sort((a, b) => a.localeCompare(b))
+    ).toEqual(
+      [
+        tooLarge.cid,
+        mismatched,
+        missing,
+        'QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH'
+      ].sort((a, b) => a.localeCompare(b))
+    );
+  });
+
+  it('pins a document it cannot decode: the chain names those bytes', async () => {
+    const odd = {
+      cid: rawCidOf(Buffer.from('not a profile document')),
+      bytes: Buffer.from('not a profile document')
+    };
+    const pinner = recordingPinner();
+    const report = await pinProfileDocs([odd.cid], {
+      source: store([odd]),
+      pinner
+    });
+    expect(report).toMatchObject({ undecodable: 1, pinned: 1 });
+  });
+
+  it('counts a failed add and a failed read', async () => {
+    const source = {
+      get: jest.fn(async (cid: string) => {
+        if (cid === about.cid) return about.bytes;
+        throw new Error('socket hang up');
+      })
+    };
+    const pinner = {
+      pin: jest.fn(async (blocks: readonly RawBlock[]) =>
+        blocks.map((it) => ({
+          cid: it.cid,
+          status: 'failed' as const,
+          reason: 'HTTP 500'
+        }))
+      )
+    };
+    const report = await pinProfileDocs([about.cid, withPicture.cid], {
+      source,
+      pinner
+    });
+    expect(report).toMatchObject({ fetched: 1, failed: 2, pinned: 0 });
+  });
+
+  it('pins group by group', async () => {
+    const docs = [1, 2, 3, 4, 5].map((n) => doc({ bio: `Made-up text ${n}` }));
+    const pinner = recordingPinner();
+    const progress: number[] = [];
+    await pinProfileDocs(
+      docs.map((it) => it.cid),
+      {
+        source: store(docs),
+        pinner,
+        groupSize: 2,
+        onProgress: (report) => progress.push(report.pinned)
+      }
+    );
+    expect(pinner.pin).toHaveBeenCalledTimes(3);
+    expect(progress).toEqual([2, 4, 5]);
+  });
+});
