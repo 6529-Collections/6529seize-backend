@@ -129,14 +129,18 @@ class FakePqDb {
   async getPqRequestSnapshot(profileId: string) {
     const now = this.writerClock();
     if (!this.guards) return null;
-    const devices = (await this.getDevicesOfProfile(profileId)).filter(
-      (d) => d.revoked_at === null && Number(d.expires_at_seconds) * 1000 > now
+    const unrevoked_devices = (
+      await this.getDevicesOfProfile(profileId)
+    ).filter((d) => d.revoked_at === null);
+    const devices = unrevoked_devices.filter(
+      (d) => Number(d.expires_at_seconds) * 1000 > now
     );
     return {
       primary_wallet: this.primary,
       wallets: this.wallets,
       wallet_history_ms: this.walletHistoryMs,
       primary_history_ms: this.primaryHistoryMs,
+      unrevoked_devices,
       devices,
       device_keys: devices.map((d) => d.device_key),
       revision: this.revision
@@ -1273,6 +1277,141 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
       expect(db.enrolments).toHaveLength(0);
     });
+
+    it('keeps a request pending when an original outside the proposal expires', async () => {
+      db.devices.set(
+        CLAIMER_DEVICE,
+        deviceRow(CLAIMER_DEVICE, P, {
+          expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+        })
+      );
+      const pending = await begin();
+      expect(V.enrolment.device_keys).not.toContain(CLAIMER_DEVICE);
+      now += DAY_MS;
+      const state = (await pq.getFirstState(P)).request!;
+      expect(state.status).toBe('pending');
+      expect(state.cancel_actors).toContain(CLAIMER_DEVICE);
+      expect(state.eligible_actors).not.toContain(CLAIMER_DEVICE);
+      await receive(pending);
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      const activated = await pq.actOnFirst(P, await proof('confirm', ready));
+      expect(activated.request?.status).toBe('activated');
+    });
+
+    it('allows only an objection from an original device after natural expiry', async () => {
+      db.devices.set(
+        DEVICE_2,
+        deviceRow(DEVICE_2, P, {
+          created_at: START - 3 * DAY_MS,
+          expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+        })
+      );
+      const pending = await begin();
+      expect(pending.eligible_actors).toContain(DEVICE_2);
+      now += DAY_MS;
+      const expired = (await pq.getFirstState(P)).request!;
+      expect(expired.status).toBe('pending');
+      expect(expired.eligible_actors).not.toContain(DEVICE_2);
+      expect(expired.cancel_actors).toContain(DEVICE_2);
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', expired, DEVICE_2)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
+      const cancelled = await pq.actOnFirst(
+        P,
+        await proof('cancel', expired, DEVICE_2)
+      );
+      expect(cancelled.request?.status).toBe('cancelled');
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('requires renewal of an expired witness before it can confirm a receipt', async () => {
+      const original = deviceRow(DEVICE_2, P, {
+        created_at: START - 3 * DAY_MS,
+        expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+      });
+      db.devices.set(DEVICE_2, original);
+      await receive(await begin(), DEVICE_2);
+      now += 2 * DAY_MS;
+      const expired = (await pq.getFirstState(P)).request!;
+      expect(expired.status).toBe('ready');
+      expect(expired.eligible_actors).not.toContain(DEVICE_2);
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', expired, DEVICE_2)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      expect(db.enrolments).toHaveLength(0);
+      db.devices.set(DEVICE_2, {
+        ...original,
+        expires_at_seconds: Math.floor((now + DAY_MS) / 1000)
+      });
+      const renewed = (await pq.getFirstState(P)).request!;
+      expect(renewed.eligible_actors).toContain(DEVICE_2);
+      const activated = await pq.actOnFirst(
+        P,
+        await proof('confirm', renewed, DEVICE_2)
+      );
+      expect(activated.request?.status).toBe('activated');
+    });
+
+    it('does not enrol an expired proposal device', async () => {
+      db.devices.set(DEVICE_1, {
+        ...db.devices.get(DEVICE_1)!,
+        expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+      });
+      await receive(await begin());
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      expect(ready.status).toBe('ready');
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready)),
+        'E2EE_BAD_PQ_ENROLMENT',
+        'device_not_active'
+      );
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('never adds a previously expired device to the original roster', async () => {
+      db.devices.set(
+        CLAIMER_DEVICE,
+        deviceRow(CLAIMER_DEVICE, P, {
+          expires_at_seconds: Math.floor(START / 1000)
+        })
+      );
+      const pending = await begin();
+      expect(pending.cancel_actors).not.toContain(CLAIMER_DEVICE);
+      expect(db.requests[0].snapshot_json).not.toContain(CLAIMER_DEVICE);
+      db.devices.set(CLAIMER_DEVICE, deviceRow(CLAIMER_DEVICE, P));
+      const renewed = (await pq.getFirstState(P)).request!;
+      expect(renewed.cancel_actors).not.toContain(CLAIMER_DEVICE);
+      expect(renewed.eligible_actors).not.toContain(CLAIMER_DEVICE);
+    });
+
+    it.each(['missing', 'wallet', 'registration', 'revoked'])(
+      'freezes on a %s change even after an original device expired',
+      async (change) => {
+        const original = deviceRow(CLAIMER_DEVICE, P, {
+          expires_at_seconds: Math.floor((START + DAY_MS) / 1000)
+        });
+        db.devices.set(CLAIMER_DEVICE, original);
+        await begin();
+        now += DAY_MS;
+        expect((await pq.getFirstState(P)).request?.status).toBe('pending');
+        if (change === 'missing') db.devices.delete(CLAIMER_DEVICE);
+        if (change === 'wallet')
+          db.devices.set(CLAIMER_DEVICE, { ...original, wallet: OTHER });
+        if (change === 'registration')
+          db.devices.set(CLAIMER_DEVICE, { ...original, created_at: now });
+        if (change === 'revoked')
+          db.devices.set(CLAIMER_DEVICE, { ...original, revoked_at: now });
+        expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
+        expect(db.enrolments).toHaveLength(0);
+      }
+    );
 
     it('uses writer time for receipt and readiness even with an advanced app clock', async () => {
       db.primaryHistoryMs = 2 * DAY_MS;

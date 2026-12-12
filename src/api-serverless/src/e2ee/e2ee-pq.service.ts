@@ -1,3 +1,4 @@
+import { firstEnrolmentConflict } from '@/e2ee/e2ee-pq-first';
 import { E2eePqFirstService } from '@/api/e2ee/e2ee-pq-first.service';
 import {
   E2eeServiceDeps,
@@ -212,10 +213,7 @@ export class E2eePqService extends E2eePqFirstService {
   // ----------------------------------------------------------- enrolments
 
   private enrolmentConflict() {
-    return e2eeErrors.pqConflict(
-      'enrolled',
-      'The profile already has a different post-quantum enrolment'
-    );
+    return firstEnrolmentConflict('enrolled');
   }
 
   private async findStoredEnrolment(
@@ -267,10 +265,7 @@ export class E2eePqService extends E2eePqFirstService {
     return this.db.executeNativeQueriesInTransaction(async (connection) => {
       await this.db.lockProfile(callerProfileId, connection);
       if (!isE2eePqEnrolmentEnabled()) {
-        throw e2eeErrors.pqConflict(
-          'enrolment_disabled',
-          'Post-quantum enrolment is currently disabled'
-        );
+        throw firstEnrolmentConflict('enrolment_disabled');
       }
       if (await this.db.getCurrentPqEnrolment(callerProfileId, connection))
         throw this.enrolmentConflict();
@@ -282,10 +277,7 @@ export class E2eePqService extends E2eePqFirstService {
         fields.control_key_hash,
         connection
       );
-      throw e2eeErrors.pqConflict(
-        'first_enrolment_required',
-        'Use a reviewed first enrolment request'
-      );
+      throw firstEnrolmentConflict('first_enrolment_required');
     });
   }
 

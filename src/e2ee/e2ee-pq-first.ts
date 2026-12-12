@@ -16,6 +16,40 @@ export const PQ_FIRST_LIMITS = {
   cancel: { scope: 'pf-cancel', limit: 120, windowMs: HOUR },
   rpc: { scope: 'pf-rpc', limit: 120, windowMs: HOUR }
 } as const;
+// Developer diagnostics. The web maps the machine code and reason to local text.
+export const PQ_FIRST_CONFLICT_MESSAGES = {
+  acknowledgement_too_late:
+    'The confirmation wait would reach or exceed request expiry',
+  actor_not_eligible: 'The actor cannot cancel this request',
+  backup_changed: 'The active backup differs from the proposed backup',
+  confirmation_too_early:
+    'The confirmation wait has not elapsed or the confirmation challenge is unavailable',
+  enrolled: 'The profile already has a different post-quantum enrolment',
+  enrolment_disabled: 'Post-quantum enrolment is currently disabled',
+  first_enrolment_required: 'Use a reviewed first enrolment request',
+  independent_proof_required:
+    'The request requires an eligible independent wallet or device',
+  notice_already_received: 'An actor has already acknowledged the notice',
+  notice_not_received: 'The confirming actor has not acknowledged this notice',
+  notice_unavailable: 'The stored notice is unavailable',
+  primary_too_recent:
+    'The primary wallet lacks 48 hours of verified continuity',
+  primary_wallet_required: 'The proposal must use the current primary wallet',
+  request_changed: 'The request or its identity snapshot has changed',
+  request_limit: 'The first enrolment request limit has been reached',
+  request_not_pending: 'The specified request is no longer pending',
+  request_not_ready: 'The request is outside its confirmation window',
+  request_pending: 'A different first enrolment request is pending',
+  request_used: 'The request identifier has already been used',
+  stale_challenge: 'The signed challenge does not match the current action'
+} as const;
+
+export function firstEnrolmentConflict(
+  reason: keyof typeof PQ_FIRST_CONFLICT_MESSAGES
+) {
+  return e2eeErrors.pqConflict(reason, PQ_FIRST_CONFLICT_MESSAGES[reason]);
+}
+
 export type PqFirstAction = 'request' | 'acknowledge' | 'confirm' | 'cancel';
 
 interface FirstIntent {
@@ -102,11 +136,7 @@ export async function verifyE2eePqFirstIntent(
       } catch {
         throw e2eeErrors.badPqEnrolment('contract_wallet_unavailable');
       }
-      if (hasCode)
-        throw e2eeErrors.pqConflict(
-          'independent_proof_required',
-          'Use an independent wallet or existing device'
-        );
+      if (hasCode) throw firstEnrolmentConflict('independent_proof_required');
       return;
     }
     if (ownKey) return;

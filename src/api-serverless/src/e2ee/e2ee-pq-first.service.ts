@@ -35,6 +35,7 @@ import {
   PQ_FIRST_PERIOD_MS,
   PQ_FIRST_MAX_REQUESTS,
   PQ_FIRST_LIMITS,
+  firstEnrolmentConflict as conflict,
   verifyE2eePqFirstIntent
 } from '@/e2ee/e2ee-pq-first';
 import { isE2eePqEnrolmentEnabled } from '@/e2ee/e2ee-pq-policy';
@@ -42,7 +43,7 @@ import type { ConnectionWrapper } from '@/sql-executor';
 
 type Conn = ConnectionWrapper<unknown>;
 type Row = { -readonly [K in keyof E2eePqRequestRow]: E2eePqRequestRow[K] };
-type Snapshot = E2eePqRequestSnapshot & {
+type Snapshot = Omit<E2eePqRequestSnapshot, 'unrevoked_devices'> & {
   /** EOA-only witness set attested against the membership at request time. */
   eoa_witnesses?: string[];
 };
@@ -56,7 +57,7 @@ interface Evidence {
 interface Locked {
   state: ApiE2eePqFirstState;
   row: Row | null;
-  snapshot: Snapshot | null;
+  snapshot: E2eePqRequestSnapshot | null;
   enrolled: boolean;
   now: number;
 }
@@ -65,13 +66,6 @@ function establishedPrimary(snapshot: Snapshot) {
   return (
     Number.isSafeInteger(snapshot.primary_history_ms) &&
     snapshot.primary_history_ms >= PQ_FIRST_WAIT_MS
-  );
-}
-
-function conflict(reason: string) {
-  return e2eeErrors.pqConflict(
-    reason,
-    'Refresh the first enrolment request before continuing'
   );
 }
 
@@ -397,8 +391,10 @@ export abstract class E2eePqFirstService {
       throw conflict('request_changed');
     const proof = evidence(row);
     const createdAt = Number(row.created_at);
-    const active = new Set(
-      snapshot?.devices
+    // Keep the same registration for continuity and cancellation even after
+    // grant expiry. Missing, revoked or rebound devices cannot qualify.
+    const continuous = new Set(
+      snapshot?.unrevoked_devices
         .filter((d) =>
           original.devices.some(
             (old) =>
@@ -410,13 +406,21 @@ export abstract class E2eePqFirstService {
         .map((d) => d.device_key)
     );
     const independent = snapshot ? independentWallets(snapshot) : [];
-    const eligible = proofActors(original, intent.device_key, createdAt).filter(
-      (actor) => independent.includes(actor) || active.has(actor)
+    const witnesses = proofActors(
+      original,
+      intent.device_key,
+      createdAt
+    ).filter((actor) => independent.includes(actor) || continuous.has(actor));
+    // Expiry suspends positive actions until a same-wallet renewal. It does
+    // not invalidate a receipt signed while the device was active.
+    const eligible = witnesses.filter(
+      (actor) =>
+        independent.includes(actor) || snapshot?.device_keys.includes(actor)
     );
     // Prior members can still cancel while they wait to qualify as witnesses.
     const cancellers = [
       ...original.wallets.filter((w) => snapshot?.wallets.includes(w)),
-      ...Array.from(active)
+      ...Array.from(continuous)
     ];
     const readyAt = proof.acknowledged ? Number(row.ready_at) : null;
     const ready =
@@ -435,9 +439,9 @@ export abstract class E2eePqFirstService {
         !establishedPrimary(original) ||
         !establishedPrimary(snapshot) ||
         !unchanged(original, snapshot) ||
-        !original.device_keys.every((k) => active.has(k)) ||
-        !request.proposal.device_keys.every((k) => active.has(k)) ||
-        (proof.acknowledged && !eligible.includes(proof.acknowledged.actor)) ||
+        !original.device_keys.every((k) => continuous.has(k)) ||
+        !request.proposal.device_keys.every((k) => continuous.has(k)) ||
+        (proof.acknowledged && !witnesses.includes(proof.acknowledged.actor)) ||
         (await this.db.getActivePqBackupId(profileId, connection)) !==
           intent.expected_backup_id
       ) {
@@ -565,7 +569,9 @@ export abstract class E2eePqFirstService {
         }
         if (!establishedPrimary(snapshot) || !unchanged(previous, snapshot))
           throw conflict('request_changed');
-        const recorded: Snapshot = { ...snapshot, eoa_witnesses: witnesses };
+        // Persist only the original active roster, never the continuity view.
+        const { unrevoked_devices: _, ...original } = snapshot;
+        const recorded: Snapshot = { ...original, eoa_witnesses: witnesses };
         if (
           row &&
           (now - Number(row.created_at) < PQ_FIRST_RETRY_MS ||

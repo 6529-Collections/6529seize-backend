@@ -64,11 +64,14 @@ export interface E2eePqRequestSnapshot {
   primary_history_ms: number;
   primary_wallet: string;
   wallets: string[];
+  /** Active at the writer clock, for enrollment and positive signatures. */
   device_keys: string[];
   devices: Pick<
     E2eeDeviceRow,
     'device_key' | 'wallet' | 'created_at' | 'expires_at_seconds'
   >[];
+  /** Lock-time continuity only. An expired original device can still object. */
+  unrevoked_devices: E2eePqRequestSnapshot['devices'];
   revision: string;
 }
 
@@ -2121,19 +2124,25 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     const rows = await this.many<E2eePqRequestSnapshot['devices'][number]>(
       `select device_key,wallet,created_at,expires_at_seconds from ${E2EE_DEVICES_TABLE}
        where profile_id=:profileId and revoked_at is null and created_at <= :nowMs
-       and expires_at_seconds > :nowSeconds order by device_key for share`,
-      { profileId, nowMs, nowSeconds: Math.floor(nowMs / 1000) },
+       order by device_key for share`,
+      { profileId, nowMs },
       connection
     );
-    const devices = rows.map((d) => ({
+    const unrevoked_devices = rows.map((d) => ({
       device_key: d.device_key,
       wallet: d.wallet.toLowerCase(),
       created_at: Number(d.created_at),
       expires_at_seconds: Number(d.expires_at_seconds)
     }));
+    // Derive both views from one locked read and the same writer timestamp.
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const devices = unrevoked_devices.filter(
+      (device) => device.expires_at_seconds > nowSeconds
+    );
     return {
       primary_wallet,
       wallets,
+      unrevoked_devices,
       wallet_history_ms: observation.age,
       primary_history_ms: primaryObservation.age,
       revision,

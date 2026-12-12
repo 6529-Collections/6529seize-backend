@@ -1172,6 +1172,206 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     expect(await db.hasPqRequestGuards()).toBe(true);
   });
 
+  async function requestWithExpiringWitness() {
+    const id = await setUpVectorProfile();
+    const outside = randomE2eeKey();
+    const alreadyExpired = randomE2eeKey();
+    await registerDevice(vectorProfile, outside.publicKey);
+    await registerDevice(vectorProfile, alreadyExpired.publicKey);
+    const witness = await independentWallet();
+    const start = await db.getPqRequestNow();
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set created_at=:created,
+       expires_at_seconds=case when device_key=:outside then :tomorrow else :today end
+       where device_key in (:keys)`,
+      {
+        created: start - 2 * DAY,
+        outside: outside.publicKey,
+        today: Math.floor(start / 1000),
+        tomorrow: Math.floor((start + DAY) / 1000),
+        keys: [outside.publicKey, alreadyExpired.publicKey]
+      }
+    );
+    const pending = (await request(id)).request!;
+    expect(pending.eligible_actors).toContain(outside.publicKey);
+    expect(pending.cancel_actors).not.toContain(alreadyExpired.publicKey);
+    return { pending, outside, alreadyExpired, witness };
+  }
+
+  function signedDeviceAction(
+    notice: ApiE2eePqFirstNotice,
+    device: E2eeTestKey,
+    verb: 'acknowledge' | 'confirm' | 'cancel'
+  ) {
+    const challenge =
+      verb === 'confirm'
+        ? (notice.confirm_challenge ?? notice.challenge)
+        : notice.challenge;
+    const intent = buildE2eePqFirstIntent(
+      verb,
+      P,
+      { ...notice, challenge },
+      device.publicKey
+    );
+    const digest = TypedDataEncoder.hash(
+      intent.domain,
+      intent.types,
+      intent.message
+    );
+    return {
+      version: 1,
+      request_id: notice.request_id,
+      action: verb,
+      actor: device.publicKey,
+      challenge,
+      signature: Buffer.from(device.sign(digest).slice(2), 'hex').toString(
+        'base64'
+      )
+    };
+  }
+
+  it('preserves only an original device’s objection at natural grant expiry', async () => {
+    const { outside, alreadyExpired } = await requestWithExpiringWitness();
+    now += DAY - 1;
+    expect(
+      (await services.pq.getFirstState(P)).request?.eligible_actors
+    ).toContain(outside.publicKey);
+    now++;
+    const current = (await services.pq.getFirstState(P)).request!;
+    expect(current.status).toBe('pending');
+    expect(current.eligible_actors).not.toContain(outside.publicKey);
+    expect(current.cancel_actors).toContain(outside.publicKey);
+    expect(current.cancel_actors).not.toContain(alreadyExpired.publicKey);
+    expect((await services.devices.getMe(P)).pq_first_enrolment_pending).toBe(
+      true
+    );
+    await expectE2eeError(
+      services.pq.actOnFirst(
+        P,
+        signedDeviceAction(current, outside, 'acknowledge')
+      ),
+      'E2EE_PQ_CONFLICT',
+      'independent_proof_required'
+    );
+    await expectE2eeError(
+      services.pq.actOnFirst(
+        P,
+        signedDeviceAction(current, alreadyExpired, 'cancel')
+      ),
+      'E2EE_PQ_CONFLICT',
+      'actor_not_eligible'
+    );
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
+    expect(
+      (
+        await services.pq.actOnFirst(
+          P,
+          signedDeviceAction(current, outside, 'cancel')
+        )
+      ).request?.status
+    ).toBe('cancelled');
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+  });
+
+  it('does not grant confirmation authority to an expired original witness', async () => {
+    const { pending, outside } = await requestWithExpiringWitness();
+    await services.pq.actOnFirst(
+      P,
+      signedDeviceAction(pending, outside, 'acknowledge')
+    );
+    now += 2 * DAY;
+    const current = (await services.pq.getFirstState(P)).request!;
+    expect(current.status).not.toBe('frozen');
+    expect(current.eligible_actors).not.toContain(outside.publicKey);
+    expect(current.cancel_actors).toContain(outside.publicKey);
+    await expectE2eeError(
+      services.pq.actOnFirst(
+        P,
+        signedDeviceAction(current, outside, 'confirm')
+      ),
+      'E2EE_PQ_CONFLICT',
+      'independent_proof_required'
+    );
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+  });
+
+  it('permits a valid wallet to confirm despite an unrelated device expiring', async () => {
+    const { pending, witness } = await requestWithExpiringWitness();
+    await services.pq.actOnFirst(
+      P,
+      await action(pending, 'acknowledge', witness)
+    );
+    now += 2 * DAY;
+    const ready = (await services.pq.getFirstState(P)).request!;
+    expect(ready.status).toBe('ready');
+    expect(
+      (await services.pq.actOnFirst(P, await action(ready, 'confirm', witness)))
+        .request?.status
+    ).toBe('activated');
+    expect((await services.pq.getProfilePq(P)).enrolment?.id).toBe(
+      pending.request_id
+    );
+  });
+
+  it.each(['revoked', 'removed', 'wallet changed'])(
+    'still freezes after expiry when an original device is %s',
+    async (change) => {
+      const { outside, witness } = await requestWithExpiringWitness();
+      now += DAY;
+      const actor = outside.publicKey;
+      if (change === 'removed') {
+        await sqlExecutor.execute(
+          `delete from ${E2EE_DEVICES_TABLE} where device_key=:actor`,
+          { actor }
+        );
+      } else if (change === 'revoked') {
+        await sqlExecutor.execute(
+          `update ${E2EE_DEVICES_TABLE} set revoked_at=:at where device_key=:actor`,
+          { at: await db.getPqRequestNow(), actor }
+        );
+      } else {
+        await sqlExecutor.execute(
+          `update ${E2EE_DEVICES_TABLE} set wallet=:wallet where device_key=:actor`,
+          { wallet: witness.address.toLowerCase(), actor }
+        );
+      }
+      expect((await services.pq.getFirstState(P)).request?.status).toBe(
+        'frozen'
+      );
+      expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+    }
+  );
+
+  it('keeps an expired proposed device pending without approving it', async () => {
+    const id = await setUpVectorProfile();
+    const witness = await independentWallet();
+    const expires_at_seconds = Math.floor(
+      ((await db.getPqRequestNow()) + DAY) / 1000
+    );
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set expires_at_seconds=:expires_at_seconds where device_key=:actor`,
+      { actor: DEVICE_3, expires_at_seconds }
+    );
+    const pending = (await request(id)).request!;
+    await services.pq.actOnFirst(
+      P,
+      await action(pending, 'acknowledge', witness)
+    );
+    now += 2 * DAY;
+    const ready = (await services.pq.getFirstState(P)).request!;
+    expect(ready.status).toBe('ready');
+    expect(ready.cancel_actors).toContain(DEVICE_3);
+    await expectE2eeError(
+      services.pq.actOnFirst(P, await action(ready, 'confirm', witness)),
+      'E2EE_BAD_PQ_ENROLMENT',
+      'device_not_active'
+    );
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+    expect((await services.devices.getMe(P)).pq_first_enrolment_pending).toBe(
+      true
+    );
+  });
+
   it('freezes on revocation of an original device outside the proposal', async () => {
     const id = await setUpVectorProfile();
     const outside = randomE2eeKey().publicKey;
@@ -1372,22 +1572,11 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
   });
 
   function deviceReceipt(pending: ApiE2eePqFirstNotice) {
-    const actor = DEVICE_2;
-    const intent = buildE2eePqFirstIntent('acknowledge', P, pending, actor);
-    const digest = TypedDataEncoder.hash(
-      intent.domain,
-      intent.types,
-      intent.message
+    return signedDeviceAction(
+      pending,
+      e2eeKeyFromSeed(V.keys.devices[1].ed25519_seed),
+      'acknowledge'
     );
-    const signed = e2eeKeyFromSeed(V.keys.devices[1].ed25519_seed).sign(digest);
-    return {
-      version: 1,
-      request_id: pending.request_id,
-      action: 'acknowledge',
-      actor,
-      challenge: pending.challenge,
-      signature: Buffer.from(signed.slice(2), 'hex').toString('base64')
-    };
   }
 
   it('requires an older active device for independent receipt and freezes on its revocation', async () => {

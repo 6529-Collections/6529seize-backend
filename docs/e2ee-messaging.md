@@ -351,12 +351,19 @@ the E2EE salt and no chain id):
   enabled. The API rechecks the signed proposal and current evidence and
   activates it atomically. No delivery, no signed receipt or no independent
   actor means no activation. A new session alone never qualifies. Prior
-  wallets and active prior devices can sign `cancel` with the original
-  challenge even while enrolment is paused. Objections are retained.
+  wallets and original unrevoked devices can sign `cancel` with the
+  original challenge even while enrolment is paused. Expiry of a device
+  grant alone preserves that cancellation right and the pending request.
+  It confers no approval rights. A device needs an active grant to
+  acknowledge or confirm. A listed proposal requires active devices at
+  activation. Objections are retained.
   Requests expire after seven days, with one start per day and at most
   three per rolling 30 days. A primary or wallet membership revision,
   including a change back, freezes the request and requires a fresh review.
-  Revoking any device in the original snapshot also freezes the request.
+  Revoking an original device, removing its registration or changing
+  its wallet also freezes the request. Session-v2 read and verification
+  quotas follow the session. Older callers use an opaque key derived
+  from verified issuance metadata. Missing identity fails closed.
   See [the migration and observation rules](e2ee-pq-first-migration.md).
 - **Signature format**. Use the `PqEnrolment` domain and the exact type
   `PqFirstEnrolmentIntent(string action,string profile,bytes32 requestId,bytes32 deviceKey,bytes32 rootKeyHash,address primaryWallet,string backupId,string actor,bytes32 challenge)`.
@@ -495,6 +502,69 @@ also `require()` it directly. Jest runs the backend as CommonJS, so
 `jest.config.ts` sends `@noble/post-quantum` and the `@noble` 2.x packages it
 imports, and nothing else in `node_modules`, through
 `scripts/jest-esm-to-cjs.cjs` (esbuild, format `cjs`).
+
+### First enrolment refusal reasons
+
+The versioned inbox and both writes use the following reason codes.
+The legacy write can also return `first_enrolment_required`.
+Select local screen text from the error code and `reason`, never from
+the developer message. Field validation (`E2EE_BAD_REQUEST`) and rate
+limits (`E2EE_RATE_LIMITED`) use the error code alone. Ordinary
+authentication and permission failures still apply. A missing verified
+caller identity cannot share a fallback read allowance.
+See `x-6529-e2ee-first-enrolment-reasons` in the OpenAPI document.
+
+#### E2EE_PQ_CONFLICT
+
+| Reason                       | Developer message                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------- |
+| `acknowledgement_too_late`   | The confirmation wait would reach or exceed request expiry                         |
+| `actor_not_eligible`         | The actor cannot cancel this request                                               |
+| `backup_changed`             | The active backup differs from the proposed backup                                 |
+| `confirmation_too_early`     | The confirmation wait has not elapsed or the confirmation challenge is unavailable |
+| `enrolled`                   | The profile already has a different post-quantum enrolment                         |
+| `enrolment_disabled`         | Post-quantum enrolment is currently disabled                                       |
+| `first_enrolment_required`   | Use a reviewed first enrolment request                                             |
+| `independent_proof_required` | The request requires an eligible independent wallet or device                      |
+| `notice_already_received`    | An actor has already acknowledged the notice                                       |
+| `notice_not_received`        | The confirming actor has not acknowledged this notice                              |
+| `notice_unavailable`         | The stored notice is unavailable                                                   |
+| `primary_too_recent`         | The primary wallet lacks 48 hours of verified continuity                           |
+| `primary_wallet_required`    | The proposal must use the current primary wallet                                   |
+| `request_changed`            | The request or its identity snapshot has changed                                   |
+| `request_limit`              | The first enrolment request limit has been reached                                 |
+| `request_not_pending`        | The specified request is no longer pending                                         |
+| `request_not_ready`          | The request is outside its confirmation window                                     |
+| `request_pending`            | A different first enrolment request is pending                                     |
+| `request_used`               | The request identifier has already been used                                       |
+| `stale_challenge`            | The signed challenge does not match the current action                             |
+
+#### E2EE_BAD_PQ_ENROLMENT
+
+| Reason                        | Developer message                                                   |
+| ----------------------------- | ------------------------------------------------------------------- |
+| `action`                      | The post-quantum enrolment is invalid (action)                      |
+| `contract_wallet_unavailable` | The post-quantum enrolment is invalid (contract_wallet_unavailable) |
+| `control_key_not_listed`      | The post-quantum enrolment is invalid (control_key_not_listed)      |
+| `device_keys`                 | The post-quantum enrolment is invalid (device_keys)                 |
+| `device_not_active`           | The post-quantum enrolment is invalid (device_not_active)           |
+| `device_set`                  | The post-quantum enrolment is invalid (device_set)                  |
+| `first_enrolment_request`     | The post-quantum enrolment is invalid (first_enrolment_request)     |
+| `hash_format`                 | The post-quantum enrolment is invalid (hash_format)                 |
+| `issued_in_future`            | The post-quantum enrolment is invalid (issued_in_future)            |
+| `issued_too_long_ago`         | The post-quantum enrolment is invalid (issued_too_long_ago)         |
+| `key_type`                    | The post-quantum enrolment is invalid (key_type)                    |
+| `nonce`                       | The post-quantum enrolment is invalid (nonce)                       |
+| `nonce_reused`                | The post-quantum enrolment is invalid (nonce_reused)                |
+| `previous_root_key_hash`      | The post-quantum enrolment is invalid (previous_root_key_hash)      |
+| `profile`                     | The post-quantum enrolment is invalid (profile)                     |
+| `same_keys`                   | The post-quantum enrolment is invalid (same_keys)                   |
+| `signature_format`            | The post-quantum enrolment is invalid (signature_format)            |
+| `signer_mismatch`             | The post-quantum enrolment is invalid (signer_mismatch)             |
+| `time_format`                 | The post-quantum enrolment is invalid (time_format)                 |
+| `wallet_format`               | The post-quantum enrolment is invalid (wallet_format)               |
+| `wallet_not_in_profile`       | The post-quantum enrolment is invalid (wallet_not_in_profile)       |
+| `zero_key_hash`               | The post-quantum enrolment is invalid (zero_key_hash)               |
 
 ## Ordering rules
 

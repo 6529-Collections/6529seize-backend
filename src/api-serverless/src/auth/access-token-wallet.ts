@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Algorithm } from 'jsonwebtoken';
 import * as jwt from 'jsonwebtoken';
 import type { AccessTokenBinding, AccessTokenClientType } from '@/auth-context';
@@ -23,6 +24,17 @@ export interface AccessTokenClaims {
   readonly clientType?: AccessTokenClientType;
   readonly binding?: AccessTokenBinding;
   readonly sessionId?: string;
+}
+
+// issueAccessToken generates a fresh UUID for each issuance. Keep only its
+// opaque quota key on the lifetime of the validated request principal. This
+// metadata is never serialized or stored in the wallet-wide context cache.
+const legacyQuotaKeys = new WeakMap<object, string>();
+const ISSUANCE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function getLegacyQuotaKey(user: object | undefined): string | null {
+  return user ? (legacyQuotaKeys.get(user) ?? null) : null;
 }
 
 export function getBearerTokenOrNull(authorization: unknown): string | null {
@@ -68,7 +80,7 @@ export function getAccessTokenClaimsOrNull(
     return null;
   }
   const session = readAccessTokenSessionClaims(payload);
-  return {
+  const claims: AccessTokenClaims = {
     wallet: sub.toLowerCase(),
     role,
     exp,
@@ -76,6 +88,17 @@ export function getAccessTokenClaimsOrNull(
     ...(session.binding ? { binding: session.binding } : {}),
     ...(session.sessionId ? { sessionId: session.sessionId } : {})
   };
+  if (
+    !session.sessionId &&
+    typeof payload.id === 'string' &&
+    ISSUANCE_ID.test(payload.id)
+  ) {
+    legacyQuotaKeys.set(
+      claims,
+      createHash('sha256').update(payload.id.toLowerCase()).digest('hex')
+    );
+  }
+  return claims;
 }
 
 /**

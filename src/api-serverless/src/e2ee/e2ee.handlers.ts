@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getLegacyQuotaKey } from '@/api/auth/access-token-wallet';
 import {
   getAccessTokenSessionOrNull,
   getAuthenticationContext
@@ -200,14 +201,19 @@ async function e2eeCaller(req: Request<any, any, any, any, any>) {
 
 async function firstCaller(req: Request<any, any, any, any, any>) {
   const { profileId, context } = await directE2eeContext(req);
-  // Only validated claims can identify the caller. Never key the RPC
-  // allowance by a wallet or a session supplied in the request body.
+  // Never derive a quota identity from the body, headers or cached wallet
+  // context alone. Preserve the existing session-v2 principal byte for byte.
+  const wallet = context.authenticatedWallet;
+  const session = context.accessTokenSession?.sessionId;
+  const legacy = session == null ? getLegacyQuotaKey(req.user) : null;
+  if (!wallet || (!session && !legacy)) {
+    throw e2eeErrors.forbidden(
+      'First enrolment requires an authenticated caller'
+    );
+  }
   const principal = createHash('sha256')
     .update(
-      JSON.stringify([
-        context.authenticatedWallet,
-        context.accessTokenSession?.sessionId
-      ])
+      JSON.stringify(session ? [wallet, session] : [wallet, 'legacy', legacy])
     )
     .digest('hex');
   return { profileId, principal };
