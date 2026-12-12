@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {
   DROP_CURATIONS_TABLE,
   DROP_MEDIA_TABLE,
+  DROP_METADATA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
   DROP_RELATIONS_TABLE,
   DROPS_PARTS_TABLE,
@@ -1627,6 +1628,75 @@ describeWithSeed(
           ctx
         )
       ).resolves.toEqual([{ id: 'collapsed-root', serial_no: 501 }]);
+    });
+  }
+);
+
+describeWithSeed(
+  'DropsDb chain poll pointer rows',
+  {
+    table: DROP_METADATA_TABLE,
+    rows: [
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'chain_poll',
+        data_value: '0xpoll',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'chain_poll_document',
+        data_value: 'cid',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'colour',
+        data_value: 'red',
+        wave_id: publicWaveA.id
+      },
+      // Spellings the column's collation matches (accent, case): ordinary
+      // metadata, shown and naming no poll.
+      {
+        drop_id: 'lookalike-drop',
+        data_key: 'chaín_poll',
+        data_value: '0xpoll',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'lookalike-drop',
+        data_key: 'CHAIN_POLL_DOCUMENT',
+        data_value: 'cid',
+        wave_id: publicWaveA.id
+      }
+    ]
+  },
+  () => {
+    it('hides and counts the reserved keys only as spelled exactly', async () => {
+      await expect(repo.hasChainPollPointer('pointer-drop', ctx)).resolves.toBe(
+        true
+      );
+      await expect(
+        repo.hasChainPollPointer('lookalike-drop', ctx)
+      ).resolves.toBe(false);
+
+      const keysOf = (rows: { drop_id: string; data_key: string }[]) =>
+        rows.map((row) => `${row.drop_id}:${row.data_key}`).sort();
+      expect(
+        keysOf(
+          await repo.findMetadataByDropIds(['pointer-drop', 'lookalike-drop'])
+        )
+      ).toEqual([
+        'lookalike-drop:CHAIN_POLL_DOCUMENT',
+        'lookalike-drop:chaín_poll',
+        'pointer-drop:colour'
+      ]);
+      expect(
+        keysOf(await repo.findMetadataByDropId('lookalike-drop', ctx))
+      ).toEqual([
+        'lookalike-drop:CHAIN_POLL_DOCUMENT',
+        'lookalike-drop:chaín_poll'
+      ]);
     });
   }
 );

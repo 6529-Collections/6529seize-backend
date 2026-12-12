@@ -9,8 +9,9 @@
  * Reserved: only a new chat message in a wave that moved takes them, with
  * FEATURE_WAVES_CHAIN_POLLS on (waves-chain-polls.ts), and no response
  * shows them (the drops db's metadata reads leave them out). A key is
- * reserved in any case, as the database compares keys, and taken only in
- * lower case, as the mirror looks it up.
+ * refused in any other case and taken only in lower case. The drops db and
+ * the mirror compare keys exactly, so any other spelling (an accented one,
+ * which the column's collation would match) is ordinary metadata.
  */
 export const CHAIN_POLL_METADATA_KEY = 'chain_poll';
 export const CHAIN_POLL_DOCUMENT_METADATA_KEY = 'chain_poll_document';

@@ -164,7 +164,8 @@ export class WavesChainPollsDb
   async pollMessages(pollId: string, waveId: string): Promise<PollMessage[]> {
     // Keys compared exactly (the cast): drop creation takes the reserved
     // keys only in lower case (chain-poll-pointer.ts), and the column's
-    // collation ignores case. The plain compare keeps the index.
+    // collation ignores case and accents. The rows are found by wave_id's
+    // index; data_key has none.
     const drops = await this.db.execute<{
       id: string;
       author_id: string;
