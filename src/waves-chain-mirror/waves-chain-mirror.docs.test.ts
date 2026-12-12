@@ -296,6 +296,43 @@ describe('waves chain mirror documents', () => {
       ).toBe(true);
     });
 
+    it('takes the document the frontend makes for its pinned example', () => {
+      // The frontend's own vector for this poll: its bytes, its CID and its
+      // options hash, computed there.
+      const bytes = new Uint8Array(
+        Buffer.from(
+          '{"anonymous":true,"author":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","created_at":1764000000000,"kind":"poll","multichoice":false,"nonce":"0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a","options":["Red","Blue","Green"],"question":"Which one?","v":1,"wave":"0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}\n',
+          'utf8'
+        )
+      );
+      const documentCid =
+        '0x01551220c9b6ae894cd0f306dc2171648ce64f403bf62217773267ebef81dcef93d1c47f';
+      const optionsHash =
+        '0x0d1356fe15197c401c8999e021a92b243d4ea1290acd28e8003136fbd0d76b1b';
+      const wave = `0x${'a1'.repeat(32)}`;
+      expect(docCid(bytes)).toBe(documentCid);
+      expect(
+        checkPollDocument(bytes, {
+          documentCid,
+          optionsHash,
+          waveId: wave,
+          optionCount: 3,
+          maxChoices: 1
+        })
+      ).toEqual({
+        ok: true,
+        document: {
+          nonce: `0x${'5a'.repeat(16)}`,
+          wave,
+          author: `0x${'aa'.repeat(32)}`,
+          options: ['Red', 'Blue', 'Green'],
+          multichoice: false,
+          anonymous: true,
+          createdAt: 1_764_000_000_000
+        }
+      });
+    });
+
     it("refuses one that does not match its poll or 6529.io's choices", () => {
       const doc = made();
       const reason = (bytes: Uint8Array, poll: ReturnType<typeof pollOf>) => {
