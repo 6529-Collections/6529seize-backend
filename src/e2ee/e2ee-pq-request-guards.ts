@@ -7,19 +7,19 @@ import {
 
 const guardSources = [
   {
-    table: PROFILES_TABLE,
+    sourceTable: PROFILES_TABLE,
     scope: 'profile',
     key: 'external_id',
     fields: ['external_id', 'primary_wallet']
   },
   {
-    table: IDENTITIES_TABLE,
+    sourceTable: IDENTITIES_TABLE,
     scope: 'profile',
     key: 'profile_id',
     fields: ['profile_id', 'primary_address']
   },
   {
-    table: ADDRESS_CONSOLIDATION_KEY,
+    sourceTable: ADDRESS_CONSOLIDATION_KEY,
     scope: 'membership',
     key: 'consolidation_key',
     fields: ['address', 'consolidation_key']
@@ -52,7 +52,7 @@ export function pqRevisionKey(
  * A move between scopes invalidates pending proposals in both scopes.
  */
 export const PQ_REQUEST_GUARDS = guardSources.flatMap(
-  ({ table, scope, key, fields }) => {
+  ({ sourceTable: table, scope, key, fields }) => {
     const bump = (row: 'NEW' | 'OLD', membership = false) => {
       const column = `${row}.${membership ? 'consolidation_key' : key}`;
       return `if ${column} is not null then insert into ${E2EE_PQ_IDENTITY_REVISIONS_TABLE} (scope_id, revision) values (${pqRevisionKey(membership ? 'membership' : scope, column)}, 1) on duplicate key update revision = revision + 1, observed_revision = null, observed_at_ms = null, primary_observed_revision = null, primary_observed_at_ms = null, observed_primary_hash = null; end if;`;
