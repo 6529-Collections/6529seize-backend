@@ -1,9 +1,15 @@
 type RunSql = (sql: string, params?: unknown[]) => Promise<unknown>;
 
-const { addChainWaveCreatorFollows, CREATOR_FOLLOWS, up } =
+const {
+  addChainWaveCreatorFollows,
+  CREATOR_FOLLOWS,
+  CREATOR_FOLLOW_COUNTS,
+  up
+} =
   require('../../migrations/20261212190100-chain-wave-creator-follows.js') as {
     addChainWaveCreatorFollows: (db: { runSql: RunSql }) => Promise<void>;
     CREATOR_FOLLOWS: string;
+    CREATOR_FOLLOW_COUNTS: string;
     up: (db: { runSql: RunSql }) => Promise<void>;
   };
 
@@ -19,11 +25,23 @@ function aDb(length: number | string | null) {
 }
 
 describe('chain wave creator follows', () => {
-  it('adds the follows once the column holds 100', async () => {
+  it('adds the follows once the column holds 100, then recounts those waves', async () => {
     const db = aDb('100');
     await up(db);
-    expect(db.runSql).toHaveBeenCalledTimes(2);
-    expect(db.runSql).toHaveBeenLastCalledWith(CREATOR_FOLLOWS);
+    expect(db.runSql).toHaveBeenCalledTimes(3);
+    expect(db.runSql).toHaveBeenNthCalledWith(2, CREATOR_FOLLOWS);
+    expect(db.runSql).toHaveBeenLastCalledWith(CREATOR_FOLLOW_COUNTS);
+  });
+
+  it('recounts only waves made on the 6529 Network, and only counts that differ', () => {
+    expect(CREATOR_FOLLOW_COUNTS).toMatch(/^UPDATE wave_metrics m /);
+    expect(CREATOR_FOLLOW_COUNTS).toContain('CHAR_LENGTH(s.target_id) > 50');
+    expect(CREATOR_FOLLOW_COUNTS).toContain(
+      'COUNT(DISTINCT s.subscriber_id) AS followers_count'
+    );
+    expect(CREATOR_FOLLOW_COUNTS).toContain(
+      'WHERE m.subscribers_count <> x.followers_count'
+    );
   });
 
   it('writes with no IGNORE, only where no follow exists, and never for a direct message', () => {

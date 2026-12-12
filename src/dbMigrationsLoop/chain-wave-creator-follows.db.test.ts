@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { IDENTITY_SUBSCRIPTIONS_TABLE } from '@/constants';
+import { IDENTITY_SUBSCRIPTIONS_TABLE, WAVE_METRICS_TABLE } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
@@ -46,6 +46,16 @@ describeWithSeed(
           subscribed_to_all_drops: true
         }
       ]
+    },
+    {
+      // The mirror's description drop writes each chain wave's row at 0.
+      table: WAVE_METRICS_TABLE,
+      rows: [
+        { wave_id: CHAIN_WAVE, subscribers_count: 0 },
+        { wave_id: FOLLOWED_CHAIN_WAVE, subscribers_count: 1 },
+        { wave_id: CHAIN_DIRECT_MESSAGE, subscribers_count: 0 },
+        { wave_id: SITE_WAVE, subscribers_count: 5 }
+      ]
     }
   ],
   () => {
@@ -83,6 +93,26 @@ describeWithSeed(
           subscribed_to_all_drops: true
         }
       ]);
+    });
+
+    it("sets each chain wave's follower count to match its follows, and leaves other waves as they were", async () => {
+      await addChainWaveCreatorFollows({ runSql });
+      await addChainWaveCreatorFollows({ runSql });
+
+      const rows: { wave_id: string; subscribers_count: unknown }[] =
+        await sqlExecutor.execute(
+          `SELECT wave_id, subscribers_count FROM ${WAVE_METRICS_TABLE}`
+        );
+      const counts = Object.fromEntries(
+        rows.map((row) => [row.wave_id, Number(row.subscribers_count)])
+      );
+      expect(counts).toEqual({
+        [CHAIN_WAVE]: 1,
+        [FOLLOWED_CHAIN_WAVE]: 1,
+        [CHAIN_DIRECT_MESSAGE]: 0,
+        // A 6529.io wave keeps its count, whatever its follows.
+        [SITE_WAVE]: 5
+      });
     });
   }
 );

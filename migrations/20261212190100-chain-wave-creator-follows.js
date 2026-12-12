@@ -5,6 +5,8 @@
  * creator's follow, the one 6529.io gives a wave's creator. While
  * `identity_subscriptions.target_id` held 50 characters, the chain mirror
  * left that follow out for a wave made on the 6529 Network (66-character id).
+ * It also sets each such wave's follower count to match, as 6529.io does
+ * beside every follow it writes.
  *
  * db-migrate runs this once, after the schema sync, in the `full` run whose
  * first step widened the column (20261212190000-widen-wave-id-columns.js).
@@ -30,6 +32,21 @@ const CREATOR_FOLLOWS =
   'WHERE s.subscriber_id = w.created_by AND s.target_id = w.id ' +
   "AND s.target_type = 'WAVE' AND s.target_action = 'DROP_CREATED')";
 
+// The follower count 6529.io keeps beside each follow
+// (identitySubscriptionsDb.addIdentitySubscription), recounted as
+// resyncWaveSubscriptionsMetrics does. Nobody could follow these waves
+// before the widening, so their only follows are the ones just added.
+const CREATOR_FOLLOW_COUNTS =
+  'UPDATE wave_metrics m ' +
+  'JOIN (SELECT s.target_id AS wave_id, ' +
+  'COUNT(DISTINCT s.subscriber_id) AS followers_count ' +
+  'FROM identity_subscriptions s ' +
+  "WHERE s.target_type = 'WAVE' AND s.target_action = 'DROP_CREATED' " +
+  'AND CHAR_LENGTH(s.target_id) > 50 ' +
+  'GROUP BY s.target_id) x ON x.wave_id = m.wave_id ' +
+  'SET m.subscribers_count = x.followers_count ' +
+  'WHERE m.subscribers_count <> x.followers_count';
+
 async function targetIdLength(db) {
   const rows = await db.runSql(
     'SELECT CHARACTER_MAXIMUM_LENGTH AS max_length ' +
@@ -50,9 +67,11 @@ async function addChainWaveCreatorFollows(db) {
     );
   }
   await db.runSql(CREATOR_FOLLOWS);
+  await db.runSql(CREATOR_FOLLOW_COUNTS);
 }
 
 exports.CREATOR_FOLLOWS = CREATOR_FOLLOWS;
+exports.CREATOR_FOLLOW_COUNTS = CREATOR_FOLLOW_COUNTS;
 exports.addChainWaveCreatorFollows = addChainWaveCreatorFollows;
 exports.up = function (db) {
   return addChainWaveCreatorFollows(db);
