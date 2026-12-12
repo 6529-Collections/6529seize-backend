@@ -31,7 +31,7 @@ describeWithSeed(
     });
     afterEach(() => jest.restoreAllMocks());
 
-    it('stores a drop posted in it, with the author event naming the wave', async () => {
+    it('stores a drop posted in it, with the author event and the wave event', async () => {
       await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
         activityRecorder.recordDropCreated(
           {
@@ -53,24 +53,21 @@ describeWithSeed(
          where drop_id = :drop order by id`,
         { drop: DROP }
       );
-      // The wave's own event is left out until target_id is widened.
       expect(rows).toEqual([
         {
           target_id: 'alice',
           target_type: ActivityEventTargetType.IDENTITY,
+          wave_id: CHAIN_WAVE
+        },
+        {
+          target_id: CHAIN_WAVE,
+          target_type: ActivityEventTargetType.WAVE,
           wave_id: CHAIN_WAVE
         }
       ]);
     });
 
     it("refuses a target id longer than the entities' limits, as the code assumes", async () => {
-      // Both limits are 50 here, under a chain id's 66 characters.
-      expect(CHAIN_WAVE.length).toBeGreaterThan(
-        ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH
-      );
-      expect(CHAIN_WAVE.length).toBeGreaterThan(
-        IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH
-      );
       const tooLongForEvents = 'x'.repeat(
         ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH + 1
       );
@@ -94,6 +91,21 @@ describeWithSeed(
           { target: tooLongForFollows, wave: CHAIN_WAVE }
         )
       ).rejects.toThrow(/too long|ER_DATA_TOO_LONG/i);
+    });
+
+    it('lets a person join it: the subscription row holds its id', async () => {
+      await sqlExecutor.execute(
+        `insert into ${IDENTITY_SUBSCRIPTIONS_TABLE}
+           (subscriber_id, target_id, target_type, target_action, wave_id)
+         values ('alice', :wave, 'WAVE', 'DROP_CREATED', :wave)`,
+        { wave: CHAIN_WAVE }
+      );
+      await expect(
+        sqlExecutor.execute(
+          `select target_id from ${IDENTITY_SUBSCRIPTIONS_TABLE}
+           where subscriber_id = 'alice'`
+        )
+      ).resolves.toEqual([{ target_id: CHAIN_WAVE }]);
     });
   }
 );
