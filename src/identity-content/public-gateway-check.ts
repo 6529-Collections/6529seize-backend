@@ -3,11 +3,15 @@ import { MAX_BLOCK_BYTES, rawCidOf } from './raw-cid';
 
 /**
  * Public IPFS gateways that answer the trustless form
- * (`/ipfs/{cid}?format=raw`). None is 6529's: the check is that content
- * 6529 pinned can be found by anyone through the IPFS network.
+ * (`/ipfs/{cid}?format=raw`), asked in this order. None is 6529's: the check
+ * is that content 6529 pinned can be found by anyone through the IPFS network.
+ * ipfs.io and dweb.link can send a raw request on to trustless-gateway.link,
+ * so one outage there fails all three; the second gateway is run by another
+ * operator.
  */
 export const DEFAULT_PUBLIC_GATEWAYS = [
   'https://trustless-gateway.link',
+  'https://ipfs.filebase.io',
   'https://ipfs.io',
   'https://dweb.link'
 ] as const;

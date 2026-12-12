@@ -1,4 +1,8 @@
-import { checkThroughGateways, sampleOf } from './public-gateway-check';
+import {
+  checkThroughGateways,
+  DEFAULT_PUBLIC_GATEWAYS,
+  sampleOf
+} from './public-gateway-check';
 import { rawCidOf } from './raw-cid';
 
 const GOOD = Buffer.from('a made-up document');
@@ -65,6 +69,43 @@ describe('checkThroughGateways', () => {
     expect(report.byGateway['https://one.example'].failures).toEqual({
       timeout: 1
     });
+  });
+});
+
+describe('DEFAULT_PUBLIC_GATEWAYS', () => {
+  it('asks a gateway of another operator second', () => {
+    expect(DEFAULT_PUBLIC_GATEWAYS).toEqual([
+      'https://trustless-gateway.link',
+      'https://ipfs.filebase.io',
+      'https://ipfs.io',
+      'https://dweb.link'
+    ]);
+    // ipfs.io and dweb.link can send raw requests on to trustless-gateway.link.
+    const oneOperator = new Set<string>([
+      'https://trustless-gateway.link',
+      'https://ipfs.io',
+      'https://dweb.link'
+    ]);
+    expect(
+      DEFAULT_PUBLIC_GATEWAYS.slice(0, 2).filter(
+        (gateway) => !oneOperator.has(gateway)
+      )
+    ).toEqual(['https://ipfs.filebase.io']);
+  });
+
+  it('is what the check asks, in order, when no gateway is named', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(respond(521));
+
+    const report = await checkThroughGateways([CID], {
+      fetchImpl: fetchImpl as any
+    });
+
+    expect(fetchImpl.mock.calls.map((call) => call[0])).toEqual(
+      DEFAULT_PUBLIC_GATEWAYS.map(
+        (gateway) => `${gateway}/ipfs/${CID}?format=raw`
+      )
+    );
+    expect(report).toMatchObject({ checked: 1, unreachable: 1 });
   });
 });
 
