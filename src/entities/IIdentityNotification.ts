@@ -5,8 +5,10 @@ import { IDENTITY_NOTIFICATIONS_TABLE } from '@/constants';
  * Characters `related_drop_id` and `related_drop_2_id` hold. A drop made on
  * the 6529 Network has its 66-character chain id as its 6529.io id, so a
  * notification naming one is left out until the columns are widened. Raise
- * only after the live columns are widened: the schema sync changes a varchar
- * length by dropping and re-adding the column.
+ * it only with a migration that widens the live columns before the schema
+ * sync, in the same run (`runMigrationBeforeSchemaSync`): the sync changes a
+ * varchar length, in either direction, by dropping the column and adding it
+ * back empty.
  */
 export const IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH = 50;
 
