@@ -1080,26 +1080,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/waves",
     "reason": "legacy, migrate"

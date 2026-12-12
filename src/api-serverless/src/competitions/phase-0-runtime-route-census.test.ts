@@ -143,6 +143,10 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
   [
     '/api/tdh-editions/consolidation/:consolidation_key',
     GENERATED_ROUTE_SOURCE

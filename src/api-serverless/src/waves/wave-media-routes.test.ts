@@ -2,21 +2,28 @@ import express from 'express';
 import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import { getAuthenticatedProfileIdOrNull } from '@/api/auth/auth';
 import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { uploadMediaService } from '@/api/media/upload-media.service';
 import { mediaUploadReadyWait } from '@/api/media/media-upload-ready-wait';
 import { Timer } from '@/time';
-import waveMediaRoutes from './wave-media.routes';
 
 jest.mock('@/api/auth/auth', () => ({
-  getAuthenticatedProfileIdOrNull: jest.fn(async () => 'profile-1'),
+  getAuthenticatedProfileIdOrNull: jest.fn(),
+  getAuthenticationContext: jest.fn(),
+  maybeAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
   needsAuthenticatedUser:
     () => (_req: unknown, _res: unknown, next: () => void) =>
       next()
 }));
 jest.mock('@/api/media/upload-media.service', () => ({
   uploadMediaService: {
+    createSingedWaveMediaUploadUrl: jest.fn(),
     getWaveMediaMultipartUploadKeyAndUploadId: jest.fn(),
+    getSignedUrlForPartOfMultipartUpload: jest.fn(),
     completeMultipartUpload: jest.fn()
   }
 }));
@@ -24,50 +31,122 @@ jest.mock('@/api/media/media-upload-ready-wait', () => ({
   mediaUploadReadyWait: { settleCompletion: jest.fn() }
 }));
 
+const profileId = jest.mocked(getAuthenticatedProfileIdOrNull);
+const prep = jest.mocked(uploadMediaService.createSingedWaveMediaUploadUrl);
+const startUpload = jest.mocked(
+  uploadMediaService.getWaveMediaMultipartUploadKeyAndUploadId
+);
+const partUrl = jest.mocked(
+  uploadMediaService.getSignedUrlForPartOfMultipartUpload
+);
+const complete = jest.mocked(uploadMediaService.completeMultipartUpload);
+const settleCompletion = jest.mocked(mediaUploadReadyWait.settleCompletion);
+
+const KEY = 'waves/author_profile-1/media-1.webp';
+const BODIES = {
+  '/wave-media/prep': {
+    content_type: 'image/webp',
+    file_name: 'picture.webp',
+    purpose: 'decision_entry'
+  },
+  '/wave-media/multipart-upload': {
+    content_type: 'image/webp',
+    file_name: 'picture.webp',
+    purpose: 'decision_entry'
+  },
+  '/wave-media/multipart-upload/part': {
+    upload_id: 'upload-1',
+    key: KEY,
+    part_no: 1
+  },
+  '/wave-media/multipart-upload/completion': {
+    upload_id: 'upload-1',
+    key: KEY,
+    parts: [{ etag: '"etag-1"', part_no: 1 }]
+  }
+};
+type WaveMediaPath = keyof typeof BODIES;
+const PATHS = Object.keys(BODIES) as WaveMediaPath[];
+
+let server: Server;
+let baseUrl: string;
+
+function post(path: WaveMediaPath, body: unknown = BODIES[path]) {
+  return fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+}
+
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as any).timer = new Timer(`${req.method} ${req.url}`);
+    next();
+  });
+  app.use(generatedOpenApiRoutes);
+  app.use(customErrorMiddleware());
+  server = await new Promise<Server>((resolve) => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  profileId.mockResolvedValue('profile-1');
+});
+
+describe('POST /wave-media/prep', () => {
+  it('signs an upload URL for the caller and ignores purpose', async () => {
+    const signed = {
+      upload_url: 'https://s3.example/upload',
+      content_type: 'image/webp',
+      media_url: `https://media.example/${KEY}`
+    };
+    prep.mockResolvedValue(signed);
+
+    const response = await post('/wave-media/prep');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(signed);
+    expect(prep).toHaveBeenCalledWith({
+      content_type: 'image/webp',
+      file_name: 'picture.webp',
+      author_id: 'profile-1'
+    });
+  });
+
+  it('refuses a file type that is not a picture', async () => {
+    const response = await post('/wave-media/prep', {
+      content_type: 'video/mp4',
+      file_name: 'clip.mp4'
+    });
+
+    expect(response.status).toBe(400);
+    expect(prep).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /wave-media/multipart-upload', () => {
-  const startUpload = jest.mocked(
-    uploadMediaService.getWaveMediaMultipartUploadKeyAndUploadId
-  );
-  let server: Server;
-  let url: string;
-
-  beforeAll(async () => {
-    const app = express();
-    app.use(express.json());
-    app.use('/wave-media', waveMediaRoutes);
-    app.use(customErrorMiddleware());
-    server = await new Promise<Server>((resolve) => {
-      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
-    });
-    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/wave-media/multipart-upload`;
-  });
-
-  afterAll(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-  });
-
-  beforeEach(() => startUpload.mockReset());
-
   it('accepts WebP and ignores a client-supplied decision-entry purpose', async () => {
     const upload = {
-      key: 'waves/author_profile-1/media-1.webp',
+      key: KEY,
       upload_id: 'upload-1',
       media_upload_id: 'media-1',
       media_status: ApiDropMediaStatus.Uploading
     };
     startUpload.mockResolvedValue(upload);
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        content_type: 'image/webp',
-        file_name: 'picture.webp',
-        purpose: 'decision_entry'
-      })
-    });
+    const response = await post('/wave-media/multipart-upload');
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(upload);
@@ -79,41 +158,40 @@ describe('POST /wave-media/multipart-upload', () => {
   });
 });
 
+describe('POST /wave-media/multipart-upload/part', () => {
+  it('signs the part for the caller', async () => {
+    partUrl.mockResolvedValue('https://s3.example/part-1');
+
+    const response = await post('/wave-media/multipart-upload/part');
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      upload_url: 'https://s3.example/part-1'
+    });
+    expect(partUrl).toHaveBeenCalledWith({
+      upload_id: 'upload-1',
+      key: KEY,
+      part_no: 1,
+      authenticatedProfileId: 'profile-1'
+    });
+  });
+
+  it('refuses a part number below 1', async () => {
+    const response = await post('/wave-media/multipart-upload/part', {
+      upload_id: 'upload-1',
+      key: KEY,
+      part_no: 0
+    });
+
+    expect(response.status).toBe(400);
+    expect(partUrl).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /wave-media/multipart-upload/completion', () => {
-  const complete = jest.mocked(uploadMediaService.completeMultipartUpload);
-  const settleCompletion = jest.mocked(mediaUploadReadyWait.settleCompletion);
-  let server: Server;
-  let url: string;
-
-  beforeAll(async () => {
-    const app = express();
-    app.use(express.json());
-    app.use((req, _res, next) => {
-      (req as any).timer = new Timer(`${req.method} ${req.url}`);
-      next();
-    });
-    app.use('/wave-media', waveMediaRoutes);
-    app.use(customErrorMiddleware());
-    server = await new Promise<Server>((resolve) => {
-      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
-    });
-    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/wave-media/multipart-upload/completion`;
-  });
-
-  afterAll(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-  });
-
-  beforeEach(() => {
-    complete.mockReset();
-    settleCompletion.mockReset();
-  });
-
   it('holds the wave picture for its outcome like drop media', async () => {
     const processing = {
-      media_url: 'https://media.example/waves/author_profile-1/media-1.webp',
+      media_url: `https://media.example/${KEY}`,
       mime_type: 'image/webp',
       media_upload_id: 'media-1',
       media_status: ApiDropMediaStatus.Processing
@@ -122,15 +200,7 @@ describe('POST /wave-media/multipart-upload/completion', () => {
     complete.mockResolvedValue(processing);
     settleCompletion.mockResolvedValue(ready);
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        upload_id: 'upload-1',
-        key: 'waves/author_profile-1/media-1.webp',
-        parts: [{ etag: '"etag-1"', part_no: 1 }]
-      })
-    });
+    const response = await post('/wave-media/multipart-upload/completion');
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(ready);
@@ -142,4 +212,23 @@ describe('POST /wave-media/multipart-upload/completion', () => {
       expect.any(Timer)
     );
   });
+});
+
+describe('every wave media route', () => {
+  it.each(PATHS)(
+    '%s refuses a caller without a profile with 403',
+    async (path) => {
+      profileId.mockResolvedValue(null);
+
+      const response = await post(path);
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'Please create a profile first'
+      });
+      for (const service of [prep, startUpload, partUrl, complete]) {
+        expect(service).not.toHaveBeenCalled();
+      }
+    }
+  );
 });
