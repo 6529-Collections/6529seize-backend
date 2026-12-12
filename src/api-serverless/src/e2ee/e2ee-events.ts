@@ -108,12 +108,13 @@ export class WsE2eeEventPublisher implements E2eeEventPublisher {
     profileIds: string[],
     messageForProfile: (profileId: string) => string | null
   ): Promise<void> {
-    const unique = Array.from(new Set(profileIds.filter((id) => !!id)));
-    if (!unique.length) return;
+    const unique = new Set(profileIds.filter((id) => !!id));
+    if (!unique.size) return;
     try {
-      const connections = await this.findConnections(unique);
+      const connections = await this.findConnections(Array.from(unique));
       await Promise.all(
         connections.map(async ({ connectionId, identityId }) => {
+          if (!unique.has(identityId)) return;
           const message = messageForProfile(identityId);
           if (message === null) return;
           try {
@@ -125,7 +126,7 @@ export class WsE2eeEventPublisher implements E2eeEventPublisher {
       );
     } catch (error) {
       this.logger.warn(
-        `E2EE websocket hint failed for ${unique.length} profiles: ${
+        `E2EE websocket hint failed for ${unique.size} profiles: ${
           (error as Error)?.message ?? 'unknown'
         }`
       );

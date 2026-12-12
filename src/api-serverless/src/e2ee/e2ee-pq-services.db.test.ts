@@ -8,7 +8,9 @@ import { createE2eeServices } from '@/api/e2ee/e2ee.handlers';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   E2EE_DEVICES_TABLE,
+  E2EE_PQ_ENROLMENTS_TABLE,
   E2EE_PQ_GRANTS_TABLE,
+  E2EE_PQ_IDENTITY_REVISIONS_TABLE,
   IDENTITIES_TABLE,
   PROFILES_TABLE
 } from '@/constants/db-tables';
@@ -31,7 +33,10 @@ import {
 } from '@/e2ee/e2ee-pq';
 import { ApiE2eePqFirstNotice } from '@/api/generated/models/ApiE2eePqFirstNotice';
 import { buildE2eePqFirstIntent } from '@/e2ee/e2ee-pq-first';
-import { PQ_REQUEST_GUARDS } from '@/e2ee/e2ee-pq-request-guards';
+import {
+  PQ_REQUEST_GUARDS,
+  pqGuardUpperBoundMs
+} from '@/e2ee/e2ee-pq-request-guards';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import {
@@ -60,13 +65,18 @@ interface Profile {
   readonly wallet: HDNodeWallet | Wallet;
 }
 
-async function insertRow(table: string, row: Record<string, unknown>) {
+async function insertRow(
+  table: string,
+  row: Record<string, unknown>,
+  connection?: Parameters<E2eeDb['getPqRequestSnapshot']>[1]
+) {
   const columns = Object.keys(row);
   await sqlExecutor.execute(
     `insert into ${table} (${columns.join(', ')}) values (${columns
       .map((column) => `:${column}`)
       .join(', ')})`,
-    row
+    row,
+    connection ? { wrappedConnection: connection } : undefined
   );
 }
 
@@ -90,6 +100,21 @@ async function expectE2eeError(
 
 const sortedKeys = (keys: string[]) =>
   [...keys].sort((a, b) => a.localeCompare(b));
+
+it('requires supported guard timestamps and bounds even fractional metadata conservatively', () => {
+  expect(pqGuardUpperBoundMs('1700000000.01')).toBe(1700000001000);
+  expect(pqGuardUpperBoundMs('1700000000')).toBe(1700000001000);
+  for (const stamp of [
+    '',
+    '0',
+    'NaN',
+    '-1',
+    '2026-01-01',
+    '1700000000.1234567'
+  ]) {
+    expect(pqGuardUpperBoundMs(stamp)).toBeNull();
+  }
+});
 
 describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
   let now: number;
@@ -162,9 +187,8 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       blobStores: createE2eeBlobStores({ rows: db, env: () => ({}) })
     };
     services = createE2eeServices(deps);
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'true';
     delete process.env.E2EE_PQ_CUTOFF;
-    delete process.env.E2EE_PQ_WALLET_RESET;
   });
 
   afterEach(() => {
@@ -305,7 +329,14 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       await db.lockProfile(P, c);
       const current = await db.getCurrentPqEnrolment(P, c);
       if (current && !replace) return;
-      if (current) await db.supersedePqEnrolment(current.id, now, c);
+      if (current) {
+        // Reproduce an imported historical chain without a production reset path.
+        await sqlExecutor.execute(
+          `update ${E2EE_PQ_ENROLMENTS_TABLE} set superseded_at=:now where id=:id`,
+          { now, id: current.id },
+          { wrappedConnection: c }
+        );
+      }
       await db.insertPqEnrolment(
         {
           id: computeE2eePqEnrolmentId(fields),
@@ -333,7 +364,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     return binding;
   }
 
-  async function independentWallet() {
+  async function linkWallet() {
     const wallet = Wallet.createRandom();
     const address = wallet.address.toLowerCase();
     walletProfiles.set(address, P);
@@ -344,9 +375,70 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     return wallet;
   }
 
+  // Keep vector time for historical grants. Simulate the database's
+  // independently advancing UTC clock on a private Jest worker connection.
+  // Each call still exercises the actual timestamp SQL and restores the session.
+  async function membershipClock() {
+    const [sample] = await sqlExecutor.execute<{
+      seconds_now: number;
+      db_name: string;
+    }>('select unix_timestamp() as seconds_now, database() as db_name');
+    if (!/_jest_worker_[0-9]+$/.test(sample.db_name))
+      throw new Error('Expected a Jest worker database');
+    const baseMs = (Number(sample.seconds_now) + 30) * 1000;
+    let elapsed = 0;
+    let tick = now;
+    type Connection = Parameters<E2eeDb['getPqRequestSnapshot']>[1];
+    const timed = async <T>(connection: Connection, read: () => Promise<T>) => {
+      const options = { wrappedConnection: connection };
+      await sqlExecutor.execute(
+        'set session timestamp = :seconds',
+        { seconds: (baseMs + elapsed + now - tick) / 1000 },
+        options
+      );
+      try {
+        return await read();
+      } finally {
+        await sqlExecutor.execute('set session timestamp = 0', {}, options);
+      }
+    };
+    const snapshot = db.getPqRequestSnapshot.bind(db);
+    jest
+      .spyOn(db, 'getPqRequestSnapshot')
+      .mockImplementation((profileId, c) =>
+        timed(c, () => snapshot(profileId, c))
+      );
+    const clock = db.getPqRequestNow.bind(db);
+    jest.spyOn(db, 'getPqRequestNow').mockImplementation((c) => {
+      const read = (conn: Connection) => timed(conn, () => clock(conn));
+      return c ? read(c) : db.executeNativeQueriesInTransaction(read);
+    });
+    // These devices are new at the 48h boundary. Tests explicitly age a
+    // separate device when it should qualify as an independent witness.
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set created_at=:created where profile_id=:profile`,
+      { created: baseMs + 2 * DAY - 1000, profile: P }
+    );
+    return (ms: number) => {
+      elapsed = ms;
+      tick = now;
+    };
+  }
+
+  async function independentWallet() {
+    const wallet = await linkWallet();
+    const advance = await membershipClock();
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      false
+    );
+    advance(2 * DAY + 1000);
+    return wallet;
+  }
+
   async function proposal(id: string, other = false) {
     const fields = {
       ...V.enrolment.fields,
+      issued_at: Math.floor((await db.getPqRequestNow()) / 1000),
       ...(other ? { nonce: `0x${'4b'.repeat(32)}` } : {})
     };
     const primary = fields.wallet;
@@ -557,7 +649,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
   }
 
   it('requires the first enrolment protocol across runtime changes and older clients', async () => {
-    delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+    delete process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED;
     const id = await setUpVectorProfile();
     const claimer = await newProfileWithDevice();
     expect(await services.devices.getMe(P)).toMatchObject({
@@ -575,7 +667,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       'enrolment_disabled'
     );
     expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'true';
     expect(await services.devices.getMe(P)).toMatchObject({
       pq_enrolment_enabled: false,
       pq_first_enrolment_enabled: true,
@@ -587,7 +679,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       'first_enrolment_required'
     );
     const bound = await enrol();
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
     expect(await services.devices.getMe(P)).toMatchObject({
       pq_enrolment_enabled: false,
       pq_enrolment_id: bound.id
@@ -667,8 +759,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       const id = await setUpVectorProfile();
       const original = await enrol();
       now += 8 * DAY;
-      process.env.E2EE_PQ_WALLET_RESET = 'on';
-      process.env.E2EE_PQ_ENROLMENT_ENABLED = enabled;
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = enabled;
       const error = await expectE2eeError(
         alternateEnrolment(),
         'E2EE_PQ_CONFLICT',
@@ -685,7 +776,6 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
   it('never converts a delayed first enrolment into a wallet reset', async () => {
     const id = await setUpVectorProfile();
     const winner = await enrol(true);
-    process.env.E2EE_PQ_WALLET_RESET = 'on';
     await expectE2eeError(legacyEnrol(id), 'E2EE_PQ_CONFLICT', 'enrolled');
     const proof = await services.pq.getProfilePq(P);
     expect(proof.enrolment).toEqual(winner);
@@ -697,13 +787,421 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await enrol();
     await postGrant(0);
     now += 8 * DAY;
-    process.env.E2EE_PQ_WALLET_RESET = 'on';
     const winner = await enrol(true);
     await expectE2eeError(legacyEnrol(id), 'E2EE_PQ_CONFLICT', 'enrolled');
     await expectE2eeError(postGrant(0), 'E2EE_BAD_PQ_GRANT', 'enrolment');
     const proof = await services.pq.getProfilePq(P);
     expect(proof.enrolment).toEqual(winner);
     expect(proof.grants).toEqual([]);
+  });
+
+  it('starts membership age only after complete installation and a committed observation', async () => {
+    const id = await setUpVectorProfile();
+    const guard = PQ_REQUEST_GUARDS[PQ_REQUEST_GUARDS.length - 1];
+    await sqlExecutor.execute(`drop trigger ${guard.name}`);
+    const witness = await linkWallet();
+    expect(await db.hasPqRequestGuards()).toBe(false);
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      false
+    );
+    await sqlExecutor.execute(guard.sql);
+    const advance = await membershipClock();
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      false
+    );
+    // Advancing the application clock cannot age a wallet.
+    now += 3 * DAY;
+    advance(0);
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      false
+    );
+    now -= 3 * DAY;
+    advance(2 * DAY - 1);
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      false
+    );
+    await expectE2eeError(
+      request(id),
+      'E2EE_PQ_CONFLICT',
+      'primary_too_recent'
+    );
+    advance(2 * DAY);
+    expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+      true
+    );
+    const pending = (await request(id)).request!;
+    expect(pending.eligible_actors).toEqual([witness.address.toLowerCase()]);
+    const row = await db.executeNativeQueriesInTransaction((c) =>
+      db.getLatestPqRequest(P, c)
+    );
+    expect(JSON.parse(row!.snapshot_json).wallet_history_ms).toBe(2 * DAY);
+    advance(2 * DAY + 1000);
+    expect(
+      (await services.pq.getFirstState(P)).request?.eligible_actors
+    ).toEqual(pending.eligible_actors);
+  });
+
+  it.each(['linked', 're-linked', 'moved back', 'identity rekeyed'])(
+    'a recently %s wallet cannot acknowledge or confirm, but may object',
+    async (change) => {
+      const id = await setUpVectorProfile();
+      const advance = await membershipClock();
+      await services.pq.getFirstState(P);
+      if (change === 'linked') advance(3 * DAY);
+      const witness = await linkWallet();
+      const address = witness.address.toLowerCase();
+      const primary = V.enrolment.fields.wallet;
+      if (change !== 'linked') {
+        await services.pq.getFirstState(P);
+        advance(3 * DAY);
+        expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+          true
+        );
+        if (change === 're-linked') {
+          await sqlExecutor.execute(
+            `delete from ${ADDRESS_CONSOLIDATION_KEY} where address=:address`,
+            { address }
+          );
+          await insertRow(ADDRESS_CONSOLIDATION_KEY, {
+            address,
+            consolidation_key: primary
+          });
+        } else if (change === 'moved back') {
+          const move = `update ${ADDRESS_CONSOLIDATION_KEY} set consolidation_key=:key where address=:address`;
+          await sqlExecutor.execute(move, { key: address, address });
+          await sqlExecutor.execute(move, { key: primary, address });
+        } else {
+          const set = `update ${IDENTITIES_TABLE} set consolidation_key=:wallet where profile_id=:id`;
+          await sqlExecutor.execute(set, { wallet: address, id: P });
+          await sqlExecutor.execute(set, { wallet: primary, id: P });
+        }
+      }
+      expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
+        false
+      );
+      advance(3 * DAY + DAY / 24);
+      await expectE2eeError(
+        request(id),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      await sqlExecutor.execute(
+        `update ${E2EE_DEVICES_TABLE} set created_at=:created where device_key=:actor`,
+        { created: (await db.getPqRequestNow()) - 2 * DAY, actor: DEVICE_2 }
+      );
+      const pending = (await request(id)).request!;
+      expect(pending.eligible_actors).toEqual([DEVICE_2]);
+      expect(pending.cancel_actors).toContain(address);
+      await expectE2eeError(
+        services.pq.actOnFirst(
+          P,
+          await action(pending, 'acknowledge', witness)
+        ),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      await services.pq.actOnFirst(P, deviceReceipt(pending));
+      now += 2 * DAY;
+      advance(6 * DAY);
+      const ready = (await services.pq.getFirstState(P)).request!;
+      expect(ready.status).toBe('ready');
+      expect(ready.eligible_actors).toEqual([DEVICE_2]);
+      await expectE2eeError(
+        services.pq.actOnFirst(P, await action(ready, 'confirm', witness)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
+      expect(
+        (
+          await services.pq.actOnFirst(
+            P,
+            await action(ready, 'cancel', witness)
+          )
+        ).request?.status
+      ).toBe('cancelled');
+      expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+    }
+  );
+
+  it('requires new observations after missing timestamps, removal or a guard reinstall', async () => {
+    await setUpVectorProfile();
+    const witness = await linkWallet();
+    const advance = await membershipClock();
+    const eligible = async () =>
+      (await services.pq.getFirstState(P)).has_independent_proof;
+    expect(await eligible()).toBe(false);
+    advance(3 * DAY);
+    expect(await eligible()).toBe(true);
+    await sqlExecutor.execute(
+      `update ${E2EE_PQ_IDENTITY_REVISIONS_TABLE} set observed_at_ms=null where observed_revision is not null`
+    );
+    expect(await eligible()).toBe(false);
+    advance(6 * DAY);
+    expect(await eligible()).toBe(true);
+    const guard = PQ_REQUEST_GUARDS[1];
+    await sqlExecutor.execute(`drop trigger ${guard.name}`);
+    expect(await eligible()).toBe(false);
+    await sqlExecutor.execute(guard.sql);
+    expect(await eligible()).toBe(false);
+    advance(9 * DAY);
+    expect(await eligible()).toBe(true);
+    await sqlExecutor.execute(
+      `delete from ${ADDRESS_CONSOLIDATION_KEY} where address=:address`,
+      { address: witness.address.toLowerCase() }
+    );
+    expect(await eligible()).toBe(false);
+  });
+
+  it('never reuses a warm zero revision after loss of a counter or repeated unseen guard replacements', async () => {
+    await setUpVectorProfile();
+    await linkWallet();
+    // Model a profile that existed before both counters were introduced.
+    await sqlExecutor.execute(
+      `delete from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}`
+    );
+    const advance = await membershipClock();
+    const eligible = async () =>
+      (await services.pq.getFirstState(P)).has_independent_proof;
+    expect(await eligible()).toBe(false);
+    advance(3 * DAY);
+    expect(await eligible()).toBe(true);
+    await sqlExecutor.execute(`delete from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+      where observed_revision is null and revision = 0`);
+    expect(await eligible()).toBe(false);
+    advance(6 * DAY);
+    expect(await eligible()).toBe(true);
+    const guard = PQ_REQUEST_GUARDS[PQ_REQUEST_GUARDS.length - 1];
+    await sqlExecutor.execute(`drop trigger ${guard.name}`);
+    await sqlExecutor.execute(guard.sql);
+    await sqlExecutor.execute(`drop trigger ${guard.name}`);
+    await sqlExecutor.execute(guard.sql);
+    expect(await eligible()).toBe(false);
+  });
+
+  it('rejects a 47-hour wallet and accepts that unchanged link at 48 hours', async () => {
+    const id = await setUpVectorProfile();
+    const advance = await membershipClock();
+    await services.pq.getFirstState(P);
+    advance(3 * DAY);
+    const witness = await linkWallet();
+    const primary = await services.pq.getFirstState(P);
+    expect(primary.has_independent_proof).toBe(false);
+    advance(5 * DAY - DAY / 24);
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set created_at=:created where profile_id=:profile`,
+      { created: await db.getPqRequestNow(), profile: P }
+    );
+    expect(
+      (await services.pq.getFirstState(P, DEVICE_1)).has_independent_proof
+    ).toBe(false);
+    await expectE2eeError(
+      request(id),
+      'E2EE_PQ_CONFLICT',
+      'independent_proof_required'
+    );
+    advance(5 * DAY);
+    expect(
+      (await services.pq.getFirstState(P, DEVICE_1)).has_independent_proof
+    ).toBe(true);
+    expect((await request(id)).request?.eligible_actors).toEqual([
+      witness.address.toLowerCase()
+    ]);
+  });
+
+  it('requires 48 hours of unchanged primary evidence even with a qualifying device', async () => {
+    const id = await setUpVectorProfile();
+    const advance = await membershipClock();
+    await services.pq.getFirstState(P);
+    advance(3 * DAY);
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set created_at=:created where device_key=:actor`,
+      { created: (await db.getPqRequestNow()) - 2 * DAY, actor: DEVICE_2 }
+    );
+    expect(
+      (await services.pq.getFirstState(P, DEVICE_1)).has_independent_proof
+    ).toBe(true);
+    const set = `update ${PROFILES_TABLE} set primary_wallet=:wallet where external_id=:id`;
+    await sqlExecutor.execute(set, {
+      wallet: Wallet.createRandom().address.toLowerCase(),
+      id: P
+    });
+    await sqlExecutor.execute(set, {
+      wallet: V.enrolment.fields.wallet,
+      id: P
+    });
+    expect(
+      (await services.pq.getFirstState(P, DEVICE_1)).has_independent_proof
+    ).toBe(false);
+    advance(5 * DAY - 1);
+    await expectE2eeError(
+      request(id),
+      'E2EE_PQ_CONFLICT',
+      'primary_too_recent'
+    );
+    advance(5 * DAY);
+    expect((await request(id)).request?.eligible_actors).toContain(DEVICE_2);
+  });
+
+  it.each([false, true])(
+    'distinguishes a mirror key replacement from an intervening primary change (%s)',
+    async (changed) => {
+      const id = await setUpVectorProfile();
+      const advance = await membershipClock();
+      await services.pq.getFirstState(P);
+      advance(3 * DAY);
+      const primary = V.enrolment.fields.wallet;
+      const wallet = Wallet.createRandom().address.toLowerCase();
+      const key = [primary, wallet].sort().join('-');
+      const identity = (address: string) =>
+        anIdentity(
+          {},
+          {
+            consolidation_key: key,
+            profile_id: P,
+            primary_address: address,
+            handle: `h${P.replace(/-/g, '')}`.slice(0, 30)
+          }
+        );
+      await sqlExecutor.execute(
+        `update ${E2EE_DEVICES_TABLE} set created_at=:created where device_key=:actor`,
+        { created: (await db.getPqRequestNow()) - 2 * DAY, actor: DEVICE_2 }
+      );
+      await db.executeNativeQueriesInTransaction(async (c) => {
+        const opts = { wrappedConnection: c };
+        await sqlExecutor.execute(
+          `delete from ${ADDRESS_CONSOLIDATION_KEY} where consolidation_key=:primary`,
+          { primary },
+          opts
+        );
+        await sqlExecutor.execute(
+          `delete from ${IDENTITIES_TABLE} where consolidation_key=:primary`,
+          { primary },
+          opts
+        );
+        if (changed) {
+          await insertRow(IDENTITIES_TABLE, { ...identity(wallet) }, c);
+          await sqlExecutor.execute(
+            `delete from ${IDENTITIES_TABLE} where consolidation_key=:key`,
+            { key },
+            opts
+          );
+        }
+        await insertRow(IDENTITIES_TABLE, { ...identity(primary) }, c);
+        for (const address of [primary, wallet]) {
+          await insertRow(
+            ADDRESS_CONSOLIDATION_KEY,
+            { address, consolidation_key: key },
+            c
+          );
+        }
+        await sqlExecutor.execute(
+          `update ${PROFILES_TABLE} set primary_wallet=:primary where external_id=:id`,
+          { primary, id: P },
+          opts
+        );
+      });
+      await services.pq.getFirstState(P, DEVICE_1);
+      advance(3 * DAY + DAY / 24);
+      expect(
+        (await services.pq.getFirstState(P, DEVICE_1)).has_independent_proof
+      ).toBe(!changed);
+      if (changed) {
+        await expectE2eeError(
+          request(id),
+          'E2EE_PQ_CONFLICT',
+          'primary_too_recent'
+        );
+      } else {
+        expect((await request(id)).request?.eligible_actors).toEqual([
+          DEVICE_2
+        ]);
+      }
+    }
+  );
+
+  it('locks identity and consolidation keys before the profile writer lock', async () => {
+    await setUpVectorProfile();
+    const spy = jest.spyOn(sqlExecutor, 'execute');
+    try {
+      await db.executeNativeQueriesInTransaction((c) =>
+        db.getPqRequestSnapshot(P, c)
+      );
+      const calls = spy.mock.calls.map(([sql]) =>
+        sql.toLowerCase().replace(/\s+/g, ' ')
+      );
+      const identity = calls.findIndex(
+        (sql) =>
+          sql.includes(`from ${IDENTITIES_TABLE} where`) &&
+          sql.endsWith('for share')
+      );
+      const keys = calls.findIndex(
+        (sql) =>
+          sql.includes(`from ${ADDRESS_CONSOLIDATION_KEY} where`) &&
+          sql.endsWith('for share')
+      );
+      const profile = calls.findIndex(
+        (sql) =>
+          sql.includes(`from ${PROFILES_TABLE} where`) &&
+          sql.endsWith('for update')
+      );
+      expect(identity).toBeGreaterThanOrEqual(0);
+      expect(keys).toBeGreaterThan(identity);
+      expect(profile).toBeGreaterThan(keys);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('rejects extra source or revision-table triggers even if all nine expected guards remain', async () => {
+    for (const source of [
+      PROFILES_TABLE,
+      IDENTITIES_TABLE,
+      ADDRESS_CONSOLIDATION_KEY,
+      E2EE_PQ_IDENTITY_REVISIONS_TABLE
+    ]) {
+      await sqlExecutor.execute(
+        `create trigger e2ee_pq_unexpected before update on ${source} for each row begin do 1; end`
+      );
+      try {
+        expect(await db.hasPqRequestGuards()).toBe(false);
+      } finally {
+        await sqlExecutor.execute('drop trigger e2ee_pq_unexpected');
+      }
+    }
+    expect(await db.hasPqRequestGuards()).toBe(true);
+  });
+
+  it('freezes on revocation of an original device outside the proposal', async () => {
+    const id = await setUpVectorProfile();
+    const outside = randomE2eeKey().publicKey;
+    await registerDevice(vectorProfile, outside);
+    await independentWallet();
+    const pending = (await request(id)).request!;
+    expect(pending.cancel_actors).toContain(outside);
+    await sqlExecutor.execute(
+      `update ${E2EE_DEVICES_TABLE} set revoked_at=:at where device_key=:outside`,
+      { at: await db.getPqRequestNow(), outside }
+    );
+    expect((await services.pq.getFirstState(P)).request?.status).toBe('frozen');
+    expect((await services.devices.getMe(P)).pq_first_enrolment_pending).toBe(
+      false
+    );
+  });
+
+  it('does not accept a receipt whose 48-hour wait reaches expiry', async () => {
+    const id = await setUpVectorProfile();
+    const witness = await independentWallet();
+    const pending = (await request(id)).request!;
+    now += 5 * DAY;
+    await expectE2eeError(
+      services.pq.actOnFirst(P, await action(pending, 'acknowledge', witness)),
+      'E2EE_PQ_CONFLICT',
+      'acknowledgement_too_late'
+    );
+    expect((await services.pq.getFirstState(P)).request?.status).toBe(
+      'pending'
+    );
   });
 
   it('serializes competing first requests with distinct nonces', async () => {
@@ -732,7 +1230,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await expectE2eeError(
       request(id),
       'E2EE_PQ_CONFLICT',
-      'independent_proof_required'
+      'primary_too_recent'
     );
     const witness = await independentWallet();
     const pending = (await request(id)).request!;
@@ -743,13 +1241,25 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       eligible_actors: [witness.address.toLowerCase()]
     });
     expect((await request(id)).request).toEqual(pending);
-    expect((await services.devices.getMe(P)).pq_enrolment_id).toBeNull();
+    expect(await services.devices.getMe(P)).toMatchObject({
+      pq_enrolment_id: null,
+      pq_first_enrolment_pending: true
+    });
     now += DAY;
     const receipt = await action(pending, 'acknowledge', witness);
     const waiting = (await services.pq.actOnFirst(P, receipt)).request!;
+    expect(
+      events
+        .filter((e) => e.method === 'pqChanged')
+        .slice(-2)
+        .map((e) => e.args)
+    ).toEqual([
+      [[P], { profile_id: P }],
+      [[P], { profile_id: P }]
+    ]);
     expect(waiting).toMatchObject({
       status: 'waiting',
-      confirm_after: now + 2 * DAY,
+      confirm_after: (await db.getPqRequestNow()) + 2 * DAY,
       confirm_challenge: null
     });
     now += 2 * DAY - 1;
@@ -773,9 +1283,12 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       'activated'
     );
     expect((await services.pq.getProfilePq(P)).enrolment?.id).toBe(
-      V.enrolment.id
+      pending.request_id
     );
-    expect(events.filter((e) => e.method === 'pqChanged')).toHaveLength(3);
+    expect((await services.devices.getMe(P)).pq_first_enrolment_pending).toBe(
+      false
+    );
+    expect(events.filter((e) => e.method === 'pqChanged')).toHaveLength(5);
   });
 
   it.each(['profiles', 'identities', 'membership'])(
@@ -842,7 +1355,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     const witness = await independentWallet();
     const body = await proposal(id);
     const pending = (await services.pq.requestFirst(P, body)).request!;
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
     const cancellation = await action(pending, 'cancel', witness);
     expect(
       (await services.pq.actOnFirst(P, cancellation)).request?.status
@@ -853,13 +1366,35 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     expect(JSON.parse(row!.request_json)).toEqual(body);
     expect(JSON.parse(row!.objection_json!)).toEqual({
       ...cancellation,
-      at: now
+      at: await db.getPqRequestNow()
     });
     expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
   });
 
+  function deviceReceipt(pending: ApiE2eePqFirstNotice) {
+    const actor = DEVICE_2;
+    const intent = buildE2eePqFirstIntent('acknowledge', P, pending, actor);
+    const digest = TypedDataEncoder.hash(
+      intent.domain,
+      intent.types,
+      intent.message
+    );
+    const signed = e2eeKeyFromSeed(V.keys.devices[1].ed25519_seed).sign(digest);
+    return {
+      version: 1,
+      request_id: pending.request_id,
+      action: 'acknowledge',
+      actor,
+      challenge: pending.challenge,
+      signature: Buffer.from(signed.slice(2), 'hex').toString('base64')
+    };
+  }
+
   it('requires an older active device for independent receipt and freezes on its revocation', async () => {
     const id = await setUpVectorProfile();
+    const advance = await membershipClock();
+    await services.pq.getFirstState(P);
+    advance(2 * DAY);
     const actor = DEVICE_2;
     const update = async (created: number) => {
       await sqlExecutor.execute(
@@ -867,13 +1402,13 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
         { created, actor }
       );
     };
-    await update(now - 2 * DAY + 1);
+    await update((await db.getPqRequestNow()) - 2 * DAY + 1);
     await expectE2eeError(
       request(id),
       'E2EE_PQ_CONFLICT',
       'independent_proof_required'
     );
-    await update(now - 2 * DAY);
+    await update((await db.getPqRequestNow()) - 2 * DAY);
     expect((await services.pq.getFirstState(P)).has_independent_proof).toBe(
       false
     );
@@ -886,21 +1421,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     const pending = (await request(id)).request!;
     expect(pending.eligible_actors).toEqual([actor]);
     expect(pending.cancel_actors).toContain(DEVICE_3);
-    const intent = buildE2eePqFirstIntent('acknowledge', P, pending, actor);
-    const digest = TypedDataEncoder.hash(
-      intent.domain,
-      intent.types,
-      intent.message
-    );
-    const signed = e2eeKeyFromSeed(V.keys.devices[1].ed25519_seed).sign(digest);
-    const receipt = {
-      version: 1,
-      request_id: pending.request_id,
-      action: 'acknowledge',
-      actor,
-      challenge: pending.challenge,
-      signature: Buffer.from(signed.slice(2), 'hex').toString('base64')
-    };
+    const receipt = deviceReceipt(pending);
     expect((await services.pq.actOnFirst(P, receipt)).request?.status).toBe(
       'waiting'
     );
@@ -922,6 +1443,9 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     now += 7 * DAY - 1;
     expect((await services.pq.getFirstState(P)).request).toEqual(pending);
     now++;
+    expect((await services.devices.getMe(P)).pq_first_enrolment_pending).toBe(
+      false
+    );
     expect((await services.pq.getFirstState(P)).request?.status).toBe(
       'expired'
     );
@@ -963,7 +1487,6 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       const original = await enrol();
       const grant = await postGrant(0);
       now += 8 * DAY;
-      process.env.E2EE_PQ_WALLET_RESET = 'on';
       const load = db.getCurrentPqEnrolment.bind(db);
       jest
         .spyOn(db, 'getCurrentPqEnrolment')
@@ -1089,7 +1612,6 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await repair([DEVICE_1]);
     await postGrant(1);
     now += 8 * DAY;
-    process.env.E2EE_PQ_WALLET_RESET = 'on';
     const lock = db.lockPqProfiles.bind(db);
     jest.spyOn(db, 'lockPqProfiles').mockImplementationOnce(async (...args) => {
       await enrol(true);
@@ -1316,7 +1838,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await enrol();
     await postGrant(0);
     await postGrant(2);
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
     // Grant 3 (the root key's, for device 3) was stored by an API instance
     // whose clock runs a minute ahead.
     await sqlExecutor.execute(

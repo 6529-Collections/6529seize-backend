@@ -934,8 +934,8 @@ describe('post-quantum device approval (D258(b) v1.2)', () => {
 
   describe('claims (section 6)', () => {
     const CUTOFF = Date.UTC(2027, 0, 1);
-    const enrolled = { reset_of: null };
-    const reset = { reset_of: `0x${'cd'.repeat(32)}` };
+    const enrolled = { legacy_compatible: true };
+    const historical = { legacy_compatible: false };
     const before = { pqAware: false, cutoffMs: CUTOFF, nowMs: CUTOFF - 1 };
     const after = { pqAware: false, cutoffMs: CUTOFF, nowMs: CUTOFF };
 
@@ -965,14 +965,14 @@ describe('post-quantum device approval (D258(b) v1.2)', () => {
         false
       ],
       [
-        'a reset, approved',
-        { enrolment: reset, approved: true, created_at: 0 },
+        'a historical replacement, approved',
+        { enrolment: historical, approved: true, created_at: 0 },
         before,
         false
       ],
       [
-        'a reset, approved, pq_aware',
-        { enrolment: reset, approved: true, created_at: 0 },
+        'a historical replacement, approved, pq_aware',
+        { enrolment: historical, approved: true, created_at: 0 },
         { ...before, pqAware: true },
         true
       ],

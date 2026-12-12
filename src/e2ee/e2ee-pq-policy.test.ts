@@ -26,7 +26,7 @@ function captureMetrics(run: () => void): Record<string, unknown>[] {
 describe('E2EE post-quantum settings (D258(b))', () => {
   beforeEach(() => resetE2eePqConfigReports());
 
-  describe('E2EE_PQ_ENROLMENT_ENABLED', () => {
+  describe('E2EE_PQ_FIRST_REQUESTS_ENABLED', () => {
     it('requires the exact runtime value true in every environment', () => {
       for (const value of [
         undefined,
@@ -40,19 +40,19 @@ describe('E2EE post-quantum settings (D258(b))', () => {
         expect(
           isE2eePqEnrolmentEnabled({
             NODE_ENV: 'local',
-            E2EE_PQ_ENROLMENT_ENABLED: value
+            E2EE_PQ_FIRST_REQUESTS_ENABLED: value
           })
         ).toBe(false);
       }
       expect(
-        isE2eePqEnrolmentEnabled({ E2EE_PQ_ENROLMENT_ENABLED: 'true' })
+        isE2eePqEnrolmentEnabled({ E2EE_PQ_FIRST_REQUESTS_ENABLED: 'true' })
       ).toBe(true);
     });
 
     it('fails closed if the runtime setting is unreadable', () => {
       expect(
         isE2eePqEnrolmentEnabled({
-          get E2EE_PQ_ENROLMENT_ENABLED(): string {
+          get E2EE_PQ_FIRST_REQUESTS_ENABLED(): string {
             throw new Error('unavailable');
           }
         })
@@ -116,12 +116,26 @@ describe('E2EE post-quantum settings (D258(b))', () => {
     });
   });
 
-  it.each(['on', 'off', 'true', '1'])(
-    'ignores retired wallet reset setting %s',
-    (value) => {
-      expect(isE2eePqEnrolmentEnabled({ E2EE_PQ_WALLET_RESET: value })).toBe(
-        false
-      );
+  it.each(['true', 'TRUE', '1', 'on', '', ' false '])(
+    'does not open either path when the retired switch is %p',
+    (legacy) => {
+      expect(
+        isE2eePqEnrolmentEnabled({ E2EE_PQ_ENROLMENT_ENABLED: legacy })
+      ).toBe(false);
+      expect(
+        isE2eePqEnrolmentEnabled({
+          E2EE_PQ_FIRST_REQUESTS_ENABLED: 'true',
+          E2EE_PQ_ENROLMENT_ENABLED: legacy
+        })
+      ).toBe(false);
     }
   );
+  it('allows only reviewed requests with the retired switch explicitly off', () => {
+    expect(
+      isE2eePqEnrolmentEnabled({
+        E2EE_PQ_FIRST_REQUESTS_ENABLED: 'true',
+        E2EE_PQ_ENROLMENT_ENABLED: 'false'
+      })
+    ).toBe(true);
+  });
 });

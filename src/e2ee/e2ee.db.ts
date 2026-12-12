@@ -48,13 +48,20 @@ import {
 } from '@/sql-executor';
 
 import { createHash } from 'node:crypto';
-import { PQ_REQUEST_GUARDS, pqRevisionKey } from './e2ee-pq-request-guards';
+import {
+  PQ_REQUEST_GUARDS,
+  pqGuardUpperBoundMs,
+  pqRevisionKey
+} from './e2ee-pq-request-guards';
 
 export type E2eeDeviceRow = E2eeDeviceEntity;
 export type E2eePqRequestRow = E2eePqRequestEntity;
 export type E2eePqRequestStatus = E2eePqRequestRow['status'];
 
 export interface E2eePqRequestSnapshot {
+  /** Conservative writer-observed age of this exact guarded membership. */
+  wallet_history_ms: number;
+  primary_history_ms: number;
   primary_wallet: string;
   wallets: string[];
   device_keys: string[];
@@ -1864,21 +1871,32 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       name: string;
       source_table: string;
       event_name: string;
+      timing: string;
       body: string;
       installed: string | null;
     }>(
       `select trigger_name as name, event_object_table as source_table,
-              event_manipulation as event_name, action_statement as body, cast(created as char) as installed
+              event_manipulation as event_name, action_timing as timing, action_statement as body, cast(unix_timestamp(created) as char) as installed
        from information_schema.triggers
-       where trigger_schema = database() and action_timing = 'AFTER' and trigger_name in (:names)`,
-      { names: PQ_REQUEST_GUARDS.map((g) => g.name) },
+       where trigger_schema = database() and event_object_table in (:sources)`,
+      {
+        sources: [
+          E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+          PROFILES_TABLE,
+          IDENTITIES_TABLE,
+          ADDRESS_CONSOLIDATION_KEY
+        ]
+      },
       connection
     );
+    if (rows.length !== PQ_REQUEST_GUARDS.length) return null;
     const generation: string[] = [];
     for (const guard of PQ_REQUEST_GUARDS) {
       const row = rows.find((r) => r.name === guard.name);
       if (
         !row?.installed ||
+        pqGuardUpperBoundMs(row.installed) === null ||
+        row.timing !== 'AFTER' ||
         row.source_table !== guard.table ||
         row.event_name !== guard.event ||
         row.body !== guard.body
@@ -1893,46 +1911,82 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     return (await this.pqRequestGuardGeneration(connection)) !== null;
   }
 
-  /** Caller holds the profile lock. Lock every source until publication commits. */
+  private async pqWriterClockMicros(connection?: Conn): Promise<number> {
+    const sample = await this.one<{ clock_us: string }>(
+      `select cast(timestampdiff(microsecond, '1970-01-01', utc_timestamp(6)) as char) as clock_us`,
+      {},
+      connection
+    );
+    const micros = Number(sample?.clock_us);
+    if (!Number.isSafeInteger(micros) || micros <= 0)
+      throw new Error('Missing PQ writer timestamp');
+    return micros;
+  }
+
+  async getPqRequestNow(connection?: Conn): Promise<number> {
+    return Math.floor((await this.pqWriterClockMicros(connection)) / 1000);
+  }
+
+  async hasPendingPqRequest(
+    profileId: string,
+    connection?: Conn
+  ): Promise<boolean> {
+    const table = await this.one<{ present: number }>(
+      `select 1 as present from information_schema.tables where table_schema=database() and table_name=:table`,
+      { table: E2EE_PQ_REQUESTS_TABLE },
+      connection
+    );
+    if (!table) return false;
+    return !!(await this.one<{ pending: number }>(
+      `select 1 as pending from ${E2EE_PQ_REQUESTS_TABLE}
+       where profile_id=:profileId and status='pending' and expires_at>:nowMs limit 1`,
+      { profileId, nowMs: await this.getPqRequestNow(connection) },
+      connection
+    ));
+  }
+
+  /** Acquire source locks in mirror order before taking the profile lock. */
   async getPqRequestSnapshot(
     profileId: string,
-    connection: Conn,
-    nowMs: number
+    connection: Conn
   ): Promise<E2eePqRequestSnapshot | null> {
     const identities = await this.many<{
-      primary_wallet: string;
       primary_address: string;
       consolidation_key: string;
     }>(
-      `select p.primary_wallet, i.primary_address, i.consolidation_key
-       from ${PROFILES_TABLE} p join ${IDENTITIES_TABLE} i on i.profile_id = p.external_id
-       where p.external_id = :profileId for share`,
+      `select primary_address,consolidation_key from ${IDENTITIES_TABLE}
+       where profile_id=:profileId for share`,
       { profileId },
       connection
     );
-    if (identities.length !== 1) return null;
     const identity = identities[0];
-    const primary_wallet = identity.primary_wallet?.toLowerCase();
-    const key = identity.consolidation_key;
+    const key = identity?.consolidation_key;
     if (
-      !primary_wallet ||
+      identities.length !== 1 ||
       !key ||
-      identity.primary_address?.toLowerCase() !== primary_wallet
-    )
+      !(await this.hasPqRequestGuards(connection))
+    ) {
+      await this.lockProfile(profileId, connection);
       return null;
-    const primary = await this.one<{ address: string }>(
-      `select address from ${ADDRESS_CONSOLIDATION_KEY}
-       where address=:primary_wallet and consolidation_key = :key for share`,
-      { primary_wallet, key },
+    }
+    // Lock the current key rows before their revision counters, as writes
+    // to those rows fire the guards. Repeat the key read after the fence.
+    await this.many(
+      `select address from ${ADDRESS_CONSOLIDATION_KEY} where consolidation_key=:key for share`,
+      { key },
       connection
     );
-    if (!primary) return null;
-    // Check trigger generation after acquiring source metadata locks. A replacement
-    // during maintenance invalidates even proposals whose wallet set looks equal.
-    const generation = await this.pqRequestGuardGeneration(connection);
-    if (!generation) return null;
     const profileScope = pqRevisionKey('profile', ':profileId');
     const membershipScope = pqRevisionKey('membership', ':key');
+    // A missing membership counter may have had revision zero, so merely
+    // recreating it with zero could reproduce a previous fingerprint. Check
+    // both rows under lock before allowing any observation to carry over.
+    const existingScopes = await this.many<{ scope_id: string }>(
+      `select scope_id from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+       where scope_id in (${profileScope},${membershipScope}) order by scope_id for update`,
+      { profileId, key },
+      connection
+    );
     // Materialize both counters for profiles predating the guard migration. This
     // also fences inserts into the membership set at READ COMMITTED.
     await this.write(
@@ -1942,13 +1996,25 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       { profileId, key },
       connection
     );
-    const versions = await this.many<{ scope_id: string; revision: string }>(
-      `select scope_id,cast(revision as char) as revision from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+    const versions = await this.many<{
+      scope_id: string;
+      revision: string;
+      profile_scope: number;
+      observed_primary_hash: string | null;
+      primary_observed_revision: string | null;
+      primary_observed_at_ms: string | null;
+      observed_revision: string | null;
+      observed_at_ms: string | null;
+    }>(
+      `select scope_id,cast(revision as char) as revision,scope_id=${profileScope} as profile_scope,
+              observed_revision,cast(observed_at_ms as char) as observed_at_ms,
+              observed_primary_hash,primary_observed_revision,cast(primary_observed_at_ms as char) as primary_observed_at_ms
+       from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
        where scope_id in (${profileScope},${membershipScope}) order by scope_id for share`,
       { profileId, key },
       connection
     );
-    if (versions.length !== 2) return null;
+    if (versions.length !== 2) throw new Error('Missing PQ scope');
     // Read the complete set after acquiring the membership fence, including
     // inserts committed between locking the primary and taking the fence.
     const members = await this.many<{ address: string }>(
@@ -1956,6 +2022,22 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       { key },
       connection
     );
+    await this.lockProfile(profileId, connection);
+    const profiles = await this.many<{ primary_wallet: string }>(
+      `select primary_wallet from ${PROFILES_TABLE} where external_id=:profileId for update`,
+      { profileId },
+      connection
+    );
+    const primary_wallet = profiles[0]?.primary_wallet?.toLowerCase();
+    if (
+      profiles.length !== 1 ||
+      !primary_wallet ||
+      identity.primary_address?.toLowerCase() !== primary_wallet
+    )
+      return null;
+    // Every protected source now has a transaction metadata lock.
+    const generation = await this.pqRequestGuardGeneration(connection);
+    if (!generation) return null;
     const wallets = members.map((w) => w.address.toLowerCase()).sort();
     if (
       !wallets.includes(primary_wallet) ||
@@ -1963,9 +2045,75 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       new Set(wallets).size !== wallets.length
     )
       return null;
+    const profile = versions.find((v) => Number(v.profile_scope) === 1);
+    if (!profile) return null;
+    const micros = await this.pqWriterClockMicros(connection);
+    const nowMs = Math.floor(micros / 1000);
+    const primaryFingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          'pq-primary-v1',
+          profileId,
+          primary_wallet,
+          profile.scope_id,
+          profile.revision,
+          generation
+        ])
+      )
+      .digest('hex');
+    const primaryHash = createHash('sha256')
+      .update(primary_wallet)
+      .digest('hex');
+    const primaryObservation = await this.observePqMembership(
+      {
+        scope_id: profile.scope_id,
+        observed_revision:
+          profile.observed_primary_hash === primaryHash
+            ? profile.primary_observed_revision
+            : null,
+        observed_at_ms: profile.primary_observed_at_ms
+      },
+      primaryFingerprint,
+      generation,
+      connection,
+      micros,
+      primaryHash
+    );
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          'pq-first-membership-v2',
+          profileId,
+          generation,
+          versions.map((v) => [v.scope_id, v.revision]),
+          key,
+          primary_wallet,
+          wallets
+        ])
+      )
+      .digest('hex');
+    const observation = await this.observePqMembership(
+      existingScopes.length === 2
+        ? profile
+        : {
+            scope_id: profile.scope_id,
+            observed_revision: null,
+            observed_at_ms: null
+          },
+      fingerprint,
+      generation,
+      connection,
+      micros,
+      null
+    );
+    // Include the fixed observation, never the advancing clock or age.
     const revision = createHash('sha256')
       .update(
-        JSON.stringify([generation, versions, key, primary_wallet, wallets])
+        JSON.stringify([
+          fingerprint,
+          observation.start,
+          primaryObservation.start
+        ])
       )
       .digest('hex');
     const rows = await this.many<E2eePqRequestSnapshot['devices'][number]>(
@@ -1984,9 +2132,64 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     return {
       primary_wallet,
       wallets,
+      wallet_history_ms: observation.age,
+      primary_history_ms: primaryObservation.age,
       revision,
       devices,
       device_keys: devices.map((d) => d.device_key)
+    };
+  }
+
+  /**
+   * A trigger timestamp may precede commit by an arbitrary interval. Only
+   * start the clock on the first locking read of the committed source rows
+   * and both counters. The writer's clock is sampled after those locks.
+   * A missing, replaced or reset scope cannot inherit an older observation.
+   */
+  private async observePqMembership(
+    profile: {
+      scope_id: string;
+      observed_revision: string | null;
+      observed_at_ms: string | null;
+    },
+    fingerprint: string,
+    generation: string[],
+    connection: Conn,
+    micros: number,
+    primaryHash: string | null
+  ): Promise<{ start: number | null; age: number }> {
+    const observed = Number(profile.observed_at_ms);
+    const same =
+      profile.observed_revision === fingerprint &&
+      Number.isSafeInteger(observed) &&
+      observed > 0;
+    const cold = { start: same ? observed : null, age: 0 };
+    const now = Math.floor(micros / 1000);
+    const latest = Math.ceil(micros / 1000);
+    let installed = 0;
+    for (const stamp of generation) {
+      const upper = pqGuardUpperBoundMs(stamp);
+      if (upper === null || upper - 1000 > now) return cold;
+      installed = Math.max(installed, upper);
+    }
+    if (!same) {
+      const assignment = primaryHash
+        ? 'primary_observed_revision=:fingerprint, primary_observed_at_ms=:latest, observed_primary_hash=:primaryHash'
+        : 'observed_revision=:fingerprint, observed_at_ms=:latest';
+      const changed = await this.write(
+        `update ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+         set ${assignment}
+         where scope_id=:scopeId`,
+        { fingerprint, latest, primaryHash, scopeId: profile.scope_id },
+        connection
+      );
+      if (changed !== 1)
+        throw new Error('Unable to record PQ membership observation');
+      return { start: latest, age: 0 };
+    }
+    return {
+      start: observed,
+      age: Math.max(0, now - Math.max(observed, installed))
     };
   }
 
@@ -2113,19 +2316,6 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
         :created_at, :superseded_at, :reset_of
       )`,
       { ...row },
-      connection
-    );
-  }
-
-  async supersedePqEnrolment(
-    id: string,
-    atMs: number,
-    connection: Conn
-  ): Promise<void> {
-    await this.write(
-      `update ${E2EE_PQ_ENROLMENTS_TABLE} set superseded_at = :atMs
-       where id = :id and superseded_at is null`,
-      { id, atMs },
       connection
     );
   }

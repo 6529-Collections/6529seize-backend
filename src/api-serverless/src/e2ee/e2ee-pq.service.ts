@@ -116,6 +116,17 @@ export class E2eePqService extends E2eePqFirstService {
     super(deps);
   }
 
+  /** Only the owner's authenticated connections need to refresh their private
+   * inbox. Never disclose a pending request to the owner's chat partners. */
+  protected async notifyPending(profileId: string): Promise<void> {
+    try {
+      await this.deps.events.pqChanged([profileId], { profile_id: profileId });
+    } catch {
+      // A wake is not a receipt. The pending status remains available on /me.
+      logger.warn('Private encrypted chat update notification failed');
+    }
+  }
+
   /** E2EE_PQ_CHANGED to the profile and the profiles sharing rosters with it. */
   protected async notifyChanged(profileId: string): Promise<void> {
     try {
@@ -240,8 +251,7 @@ export class E2eePqService extends E2eePqFirstService {
     // elapsed. Invalid inputs still go through the normal field checks.
     const retry = await this.findStoredEnrolment(callerProfileId, request);
     if (retry) {
-      // A replica can still show the old enrolment. Serialize the retry
-      // with any reset before acknowledging it as the current root.
+      // Confirm the current root on the writer before acknowledging the retry.
       return this.db.executeNativeQueriesInTransaction(async (connection) => {
         await this.db.lockProfile(callerProfileId, connection);
         const current = await this.db.getCurrentPqEnrolment(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   getAccessTokenSessionOrNull,
   getAuthenticationContext
@@ -177,9 +178,7 @@ export function createE2eeServices(
 
 const services = createE2eeServices(defaultE2eeServiceDeps);
 
-async function e2eeCaller(
-  req: Request<any, any, any, any, any>
-): Promise<string> {
+async function directE2eeContext(req: Request<any, any, any, any, any>) {
   if (!isE2eeEnabled()) throw e2eeErrors.disabled();
   const context = await getAuthenticationContext(
     req,
@@ -192,7 +191,26 @@ async function e2eeCaller(
   if (!profileId) {
     throw e2eeErrors.forbidden('Create a profile to use encrypted messaging');
   }
-  return profileId;
+  return { profileId, context };
+}
+
+async function e2eeCaller(req: Request<any, any, any, any, any>) {
+  return (await directE2eeContext(req)).profileId;
+}
+
+async function firstCaller(req: Request<any, any, any, any, any>) {
+  const { profileId, context } = await directE2eeContext(req);
+  // Only validated claims can identify the caller. Never key the RPC
+  // allowance by a wallet or a session supplied in the request body.
+  const principal = createHash('sha256')
+    .update(
+      JSON.stringify([
+        context.authenticatedWallet,
+        context.accessTokenSession?.sessionId
+      ])
+    )
+    .digest('hex');
+  return { profileId, principal };
 }
 
 const deviceKeyOf = (req: { params: { device_key: string } }) =>
@@ -509,11 +527,12 @@ export async function handleGetE2eePqFirstEnrolment(
   req: GetE2eePqFirstEnrolmentRequest
 ): Promise<ApiE2eePqFirstState> {
   req.res?.set('Cache-Control', 'private, no-store');
-  const caller = await e2eeCaller(req);
+  const { profileId, principal } = await firstCaller(req);
   const key = req.query.device_key;
   return services.pq.getFirstState(
-    caller,
-    key === undefined ? undefined : validateE2ee(key, e2eeDeviceKeyParamSchema)
+    profileId,
+    key === undefined ? undefined : validateE2ee(key, e2eeDeviceKeyParamSchema),
+    principal
   );
 }
 
@@ -521,9 +540,11 @@ export async function handleRequestE2eePqFirstEnrolment(
   req: RequestE2eePqFirstEnrolmentRequest
 ): Promise<ApiE2eePqFirstState> {
   req.res?.set('Cache-Control', 'private, no-store');
+  const { profileId, principal } = await firstCaller(req);
   return services.pq.requestFirst(
-    await e2eeCaller(req),
-    body<ApiE2eePqFirstRequest>(req.body, e2eePqFirstRequestSchema)
+    profileId,
+    body<ApiE2eePqFirstRequest>(req.body, e2eePqFirstRequestSchema),
+    principal
   );
 }
 
@@ -531,9 +552,11 @@ export async function handleActOnE2eePqFirstEnrolment(
   req: ActOnE2eePqFirstEnrolmentRequest
 ): Promise<ApiE2eePqFirstState> {
   req.res?.set('Cache-Control', 'private, no-store');
+  const { profileId, principal } = await firstCaller(req);
   return services.pq.actOnFirst(
-    await e2eeCaller(req),
-    body<ApiE2eePqFirstAction>(req.body, e2eePqFirstActionSchema)
+    profileId,
+    body<ApiE2eePqFirstAction>(req.body, e2eePqFirstActionSchema),
+    principal
   );
 }
 

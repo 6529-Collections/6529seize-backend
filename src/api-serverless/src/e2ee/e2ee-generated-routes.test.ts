@@ -141,6 +141,8 @@ describe('E2EE generated routes', () => {
       has_independent_proof: true
     };
     const caller = {
+      authenticatedWallet: V.keys.wallet,
+      accessTokenSession: { sessionId: 'synthetic-session' },
       isAuthenticatedAsProxy: () => false,
       getActingAsId: () => V.keys.profile
     };
@@ -169,13 +171,22 @@ describe('E2EE generated routes', () => {
         const response = await call();
         expect(response.status).toBe(200);
         expect(response.headers.get('cache-control')).toContain('no-store');
-        expect(inbox).toHaveBeenCalledWith(V.keys.profile, undefined);
+        expect(inbox).toHaveBeenCalledWith(
+          V.keys.profile,
+          undefined,
+          expect.stringMatching(/^[0-9a-f]{64}$/)
+        );
+        const principal = inbox.mock.calls[0][2];
         jest
           .mocked(getAuthenticationContext)
           .mockResolvedValueOnce(caller as never);
         const personalized = await fetch(url + '?device_key=' + HEX32);
         expect(personalized.status).toBe(200);
-        expect(inbox).toHaveBeenLastCalledWith(V.keys.profile, HEX32);
+        expect(inbox).toHaveBeenLastCalledWith(
+          V.keys.profile,
+          HEX32,
+          principal
+        );
         jest
           .mocked(getAuthenticationContext)
           .mockResolvedValueOnce(caller as never);
@@ -198,7 +209,7 @@ describe('E2EE generated routes', () => {
           proposal: { ...proposal, expected_backup_id: '0x' + 'aa'.repeat(16) }
         };
         expect((await call(valid)).status).toBe(200);
-        expect(start).toHaveBeenCalledWith(V.keys.profile, valid);
+        expect(start).toHaveBeenCalledWith(V.keys.profile, valid, principal);
         const action = {
           version: 1,
           request_id: V.enrolment.id,
@@ -218,7 +229,7 @@ describe('E2EE generated routes', () => {
         );
         expect(act).not.toHaveBeenCalled();
         expect((await call(action, true)).status).toBe(200);
-        expect(act).toHaveBeenCalledWith(V.keys.profile, action);
+        expect(act).toHaveBeenCalledWith(V.keys.profile, action, principal);
       });
     } finally {
       inbox.mockRestore();

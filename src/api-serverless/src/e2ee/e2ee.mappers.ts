@@ -143,6 +143,14 @@ function parseDeviceKeyList(value: string): string[] {
   return value ? value.split(',') : [];
 }
 
+/** Historical replacements remain readable but need a proof-aware client.
+ * No current writer can create one. Missing provenance is not permission. */
+export function toE2eePqClaimBinding(
+  row: Pick<E2eePqEnrolmentRow, 'reset_of'>
+) {
+  return { legacy_compatible: row.reset_of === null };
+}
+
 export function toApiE2eePqEnrolment(
   row: E2eePqEnrolmentRow
 ): ApiE2eePqEnrolment {

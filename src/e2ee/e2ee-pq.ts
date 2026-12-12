@@ -720,7 +720,7 @@ export function evaluateE2eePqGrants(input: {
 /** What decides whether a claim returns one device (section 6). */
 export interface E2eePqClaimFacts {
   /** The device's profile's current enrolment, or null. */
-  readonly enrolment: { readonly reset_of: string | null } | null;
+  readonly enrolment: { readonly legacy_compatible: boolean } | null;
   /** Approved now under that enrolment (section 3). */
   readonly approved: boolean;
   /** Unix ms, the device's registration. */
@@ -737,8 +737,8 @@ export function isAfterE2eePqCutoff(
 
 /**
  * Enrolment opts the profile in immediately. The cutoff extends the
- * requirement to the remaining profiles. Only clients that verify the
- * chain themselves can evaluate a reset.
+ * requirement to the remaining profiles. A historical change of root still
+ * needs a client capable of checking the proof.
  */
 export function isE2eePqClaimable(
   facts: E2eePqClaimFacts,
@@ -752,6 +752,7 @@ export function isE2eePqClaimable(
     return !isAfterE2eePqCutoff(options.cutoffMs, options.nowMs);
   }
   return (
-    facts.approved && (options.pqAware || facts.enrolment.reset_of === null)
+    facts.approved &&
+    (options.pqAware || facts.enrolment.legacy_compatible === true)
   );
 }

@@ -115,7 +115,12 @@ export function currentE2eePqCutoffMs(env: Env = process.env): number | null {
 /** Runtime launch gate for first enrolment only. Never controls existing trust. */
 export function isE2eePqEnrolmentEnabled(env?: Env): boolean {
   try {
-    return (env ?? process.env).E2EE_PQ_ENROLMENT_ENABLED === 'true';
+    const runtime = env ?? process.env;
+    const retired = runtime.E2EE_PQ_ENROLMENT_ENABLED;
+    return (
+      runtime.E2EE_PQ_FIRST_REQUESTS_ENABLED === 'true' &&
+      (retired === undefined || retired === 'false')
+    );
   } catch {
     return false;
   }

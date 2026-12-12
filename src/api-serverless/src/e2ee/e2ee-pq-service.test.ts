@@ -2,9 +2,9 @@ jest.mock('@/redis', () => ({
   getRedisClient: jest.fn().mockReturnValue(null)
 }));
 
-import { Wallet, TypedDataEncoder, getBytes } from 'ethers';
+import { Wallet, TypedDataEncoder, getBytes, recoverAddress } from 'ethers';
 import { randomBytes } from 'node:crypto';
-import { buildE2eePqFirstIntent } from '@/e2ee/e2ee-pq-first';
+import { buildE2eePqFirstIntent, PQ_FIRST_LIMITS } from '@/e2ee/e2ee-pq-first';
 import type { ApiE2eePqFirstNotice } from '@/api/generated/models/ApiE2eePqFirstNotice';
 import { E2eeServiceDeps } from '@/api/e2ee/e2ee-context';
 import { E2eeDevicesService } from '@/api/e2ee/e2ee-devices.service';
@@ -102,17 +102,32 @@ function deviceRow(
 
 /** The parts of E2eeDb the post-quantum paths touch, kept in memory. */
 class FakePqDb {
+  constructor(private readonly writerClock: () => number) {}
+  async getPqRequestNow() {
+    return this.writerClock();
+  }
+  async hasPendingPqRequest(profileId: string) {
+    return this.requests.some(
+      (row) =>
+        row.profile_id === profileId &&
+        row.status === 'pending' &&
+        row.expires_at > this.writerClock()
+    );
+  }
+  primaryHistoryMs: number | undefined = 3 * DAY_MS;
   readonly devices = new Map<string, E2eeDeviceRow>();
   requests: E2eePqRequestRow[] = [];
   guards = true;
   primary: string = V.keys.wallet;
   wallets: string[] = [V.keys.wallet, OTHER];
   revision = '1';
+  walletHistoryMs: number | undefined = 3 * DAY_MS;
 
   async hasPqRequestGuards() {
     return this.guards;
   }
-  async getPqRequestSnapshot(profileId: string, _c: unknown, now: number) {
+  async getPqRequestSnapshot(profileId: string) {
+    const now = this.writerClock();
     if (!this.guards) return null;
     const devices = (await this.getDevicesOfProfile(profileId)).filter(
       (d) => d.revoked_at === null && Number(d.expires_at_seconds) * 1000 > now
@@ -120,6 +135,8 @@ class FakePqDb {
     return {
       primary_wallet: this.primary,
       wallets: this.wallets,
+      wallet_history_ms: this.walletHistoryMs,
+      primary_history_ms: this.primaryHistoryMs,
       devices,
       device_keys: devices.map((d) => d.device_key),
       revision: this.revision
@@ -255,10 +272,6 @@ class FakePqDb {
       });
     }
     this.enrolments.push({ ...row });
-  }
-  async supersedePqEnrolment(id: string, atMs: number) {
-    const index = this.enrolments.findIndex((row) => row.id === id);
-    this.enrolments[index] = { ...this.enrolments[index], superseded_at: atMs };
   }
   async getPqGrant(id: string) {
     return this.grants.find((row) => row.id === id) ?? null;
@@ -426,7 +439,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
 
   beforeEach(() => {
     now = START;
-    db = new FakePqDb();
+    db = new FakePqDb(() => now);
     walletProfiles = new Map([[V.keys.wallet, P]]);
     pqEvents = [];
     for (const key of [DEVICE_1, DEVICE_2, DEVICE_3]) {
@@ -466,9 +479,9 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     pq = new E2eePqService(deps);
     lenient = new E2eePqService(deps, () => true);
     devices = new E2eeDevicesService(deps);
-    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+    process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'true';
     delete process.env.E2EE_PQ_CUTOFF;
-    delete process.env.E2EE_PQ_WALLET_RESET;
+    delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
   });
 
   afterEach(() => {
@@ -715,7 +728,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       await announce(0);
       expect((await devices.getMe(P)).pq_first_enrolment_enabled).toBe(true);
       db.onLockProfile = () => {
-        delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+        delete process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED;
       };
       await expectE2eeError(
         pq.createEnrolment(P, vectorEnrolmentRequest()),
@@ -918,34 +931,29 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
     });
 
-    it('refuses a second wallet enrolment for any former reset setting (409)', async () => {
+    it('refuses a second wallet enrolment (409)', async () => {
       await announce(0);
       await seedExistingEnrolment();
       const second = await signedEnrolmentRequest({});
       expect(second.enrolment.previous_root_key_hash).toBe(V.constants.zero32);
-      for (const setting of [undefined, 'off', 'nonsense', 'on']) {
-        if (setting === undefined) delete process.env.E2EE_PQ_WALLET_RESET;
-        else process.env.E2EE_PQ_WALLET_RESET = setting;
-        const error = await expectE2eeError(
-          pq.createEnrolment(P, second),
-          'E2EE_PQ_CONFLICT',
-          'enrolled'
-        );
-        expect(error.getStatusCode()).toBe(409);
-      }
+      const error = await expectE2eeError(
+        pq.createEnrolment(P, second),
+        'E2EE_PQ_CONFLICT',
+        'enrolled'
+      );
+      expect(error.getStatusCode()).toBe(409);
       expect(db.enrolments).toHaveLength(1);
     });
 
     it('refuses direct resets even beyond the old idle window', async () => {
       await enrolWithVectorChain([0]);
-      process.env.E2EE_PQ_WALLET_RESET = 'on';
       now += 8 * DAY_MS;
       await expectE2eeError(
         pq.createEnrolment(P, await signedEnrolmentRequest({})),
         'E2EE_PQ_CONFLICT',
         'enrolled'
       );
-      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
       await expectE2eeError(
         pq.createEnrolment(P, await signedEnrolmentRequest({})),
         'E2EE_PQ_CONFLICT',
@@ -1071,7 +1079,238 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       expect((await pq.getProfilePq(P)).enrolment).toBeNull();
       expect(db.enrolments).toHaveLength(0);
       expect(db.grants).toHaveLength(0);
-      expect(pqEvents).toHaveLength(1);
+      expect(pqEvents).toHaveLength(2);
+    });
+
+    it.each([OTHER, DEVICE_2])(
+      'does not let 125 invalid actions exhaust a cancel by %s',
+      async (actor) => {
+        const pending = await begin();
+        const junk = await proof('acknowledge', pending, V.keys.wallet);
+        const badSignature = {
+          ...(await proof('acknowledge', pending)),
+          signature: junk.signature
+        };
+        for (let i = 0; i < 125; i++) {
+          await expectE2eeError(
+            pq.actOnFirst(P, junk),
+            'E2EE_PQ_CONFLICT',
+            'independent_proof_required'
+          );
+          await expectE2eeError(
+            pq.actOnFirst(P, badSignature),
+            'E2EE_BAD_PQ_ENROLMENT',
+            'signer_mismatch'
+          );
+        }
+        expect(
+          Array.from(db.counters.keys()).some((k) => k.startsWith('pf-cancel:'))
+        ).toBe(false);
+        const signed = Array.from(db.counters.entries()).filter(([k]) =>
+          k.startsWith('pf-write:')
+        );
+        expect(signed.map(([, counter]) => counter.hits)).toEqual([1]);
+        const done = await pq.actOnFirst(
+          P,
+          await proof('cancel', pending, actor)
+        );
+        expect(done.request?.status).toBe('cancelled');
+        expect(
+          Array.from(db.counters.keys()).some((k) => k.startsWith('pf-cancel:'))
+        ).toBe(true);
+      }
+    );
+
+    it('limits inbox reads independently of another session and signed cancellation', async () => {
+      const pending = await begin();
+      for (let i = 0; i < PQ_FIRST_LIMITS.read.limit; i++) {
+        await pq.getFirstState(P, DEVICE_1, 'one');
+      }
+      await expectE2eeError(
+        pq.getFirstState(P, DEVICE_1, 'one'),
+        'E2EE_RATE_LIMITED'
+      );
+      expect((await pq.getFirstState(P, DEVICE_1, 'two')).request?.status).toBe(
+        'pending'
+      );
+      expect(
+        (await pq.actOnFirst(P, await proof('cancel', pending), 'one')).request
+          ?.status
+      ).toBe('cancelled');
+    });
+
+    const SAFE = '0x' + '12'.repeat(20);
+    function useContract() {
+      walletProfiles.set(SAFE, P);
+      const contractWalletVerifier = {
+        hasCode: jest.fn(async (address: string) => address === SAFE),
+        isValidSignature: jest.fn(
+          async (address: string, digest: string, signature: string) =>
+            address === SAFE &&
+            recoverAddress(digest, signature).toLowerCase() === V.keys.wallet
+        )
+      };
+      pq = new E2eePqService({ ...deps, contractWalletVerifier });
+      return contractWalletVerifier;
+    }
+
+    it('requires an older device when the primary Safe also has its owner linked', async () => {
+      db.primary = SAFE;
+      db.wallets = [SAFE, V.keys.wallet];
+      useContract();
+      const request = await propose(
+        await signedEnrolmentRequest({ wallet: SAFE })
+      );
+      expect((await pq.getFirstState(P, DEVICE_1)).has_independent_proof).toBe(
+        false
+      );
+      await expectE2eeError(
+        pq.requestFirst(P, request),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      db.devices.set(
+        DEVICE_2,
+        deviceRow(DEVICE_2, P, { created_at: START - 3 * DAY_MS })
+      );
+      const pending = (await pq.requestFirst(P, request)).request!;
+      expect(pending.eligible_actors).toEqual([DEVICE_2]);
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending, V.keys.wallet)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      await receive(pending, DEVICE_2);
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready, V.keys.wallet)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      expect(
+        (await pq.actOnFirst(P, await proof('confirm', ready, DEVICE_2)))
+          .request?.status
+      ).toBe('activated');
+    });
+
+    it('refuses approval through a linked Safe controlled by the primary EOA, while preserving signed objections', async () => {
+      db.wallets = [V.keys.wallet, SAFE];
+      const verifier = useContract();
+      expect((await pq.getFirstState(P, DEVICE_1)).has_independent_proof).toBe(
+        false
+      );
+      await expectE2eeError(
+        pq.requestFirst(P, await propose()),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      db.devices.set(
+        DEVICE_2,
+        deviceRow(DEVICE_2, P, { created_at: START - 3 * DAY_MS })
+      );
+      const pending = await begin();
+      expect(pending.eligible_actors).toEqual([DEVICE_2]);
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending, SAFE)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      await receive(pending, DEVICE_2);
+      now += 2 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('confirm', ready, SAFE)),
+        'E2EE_PQ_CONFLICT',
+        'independent_proof_required'
+      );
+      expect(verifier.isValidSignature).not.toHaveBeenCalled();
+      const cancellation = await proof('cancel', ready, SAFE);
+      const junk = {
+        ...cancellation,
+        signature: (await proof('cancel', ready, OTHER)).signature
+      };
+      for (let i = 0; i < 125; i++) {
+        await expect(
+          pq.actOnFirst(P, junk, 'unrelated-caller')
+        ).rejects.toBeDefined();
+      }
+      expect(verifier.isValidSignature.mock.calls.length).toBeLessThan(125);
+      expect(
+        (await pq.actOnFirst(P, cancellation, 'owner')).request?.status
+      ).toBe('cancelled');
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it.each([undefined, 0, 2 * DAY_MS - 1])(
+      'refuses unproven primary history (%s ms) with either proof type',
+      async (age) => {
+        db.primaryHistoryMs = age;
+        db.devices.set(
+          DEVICE_2,
+          deviceRow(DEVICE_2, P, { created_at: START - 3 * DAY_MS })
+        );
+        expect(
+          (await pq.getFirstState(P, DEVICE_1)).has_independent_proof
+        ).toBe(false);
+        await expectE2eeError(
+          pq.requestFirst(P, await propose()),
+          'E2EE_PQ_CONFLICT',
+          'primary_too_recent'
+        );
+        expect(db.requests).toHaveLength(0);
+      }
+    );
+
+    it('freezes if any original active device is revoked, even one outside the proposal', async () => {
+      db.devices.set(CLAIMER_DEVICE, deviceRow(CLAIMER_DEVICE, P));
+      const pending = await begin();
+      expect(pending.cancel_actors).toContain(CLAIMER_DEVICE);
+      db.devices.set(
+        CLAIMER_DEVICE,
+        deviceRow(CLAIMER_DEVICE, P, { revoked_at: START })
+      );
+      expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('uses writer time for receipt and readiness even with an advanced app clock', async () => {
+      db.primaryHistoryMs = 2 * DAY_MS;
+      jest.spyOn(deps, 'now').mockReturnValue(START + 11 * DAY_MS);
+      const pending = await begin();
+      expect(pending.created_at).toBe(START);
+      const waiting = await receive(pending);
+      expect(waiting.confirm_after).toBe(START + 2 * DAY_MS);
+      expect((await pq.getFirstState(P)).request?.confirm_challenge).toBeNull();
+      now += 2 * DAY_MS;
+      expect((await pq.getFirstState(P)).request?.status).toBe('ready');
+    });
+
+    it('does not acknowledge when confirmation would first become possible at expiry', async () => {
+      const pending = await begin();
+      now = pending.expires_at - 2 * DAY_MS;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending)),
+        'E2EE_PQ_CONFLICT',
+        'acknowledgement_too_late'
+      );
+      expect((await pq.getFirstState(P)).request?.status).toBe('pending');
+    });
+
+    it('keeps start and receipt wakes private and sends neither for an exact retry', async () => {
+      const partners = jest.spyOn(db, 'getProfilesSharingRosters');
+      pqEvents.length = 0;
+      const pending = await begin();
+      await pq.requestFirst(P, await propose());
+      await receive(pending);
+      expect(partners).not.toHaveBeenCalled();
+      expect(pqEvents).toEqual([
+        [[P], { profile_id: P }],
+        [[P], { profile_id: P }]
+      ]);
+      expect((await devices.getMe(P)).pq_first_enrolment_pending).toBe(true);
+      await pq.actOnFirst(P, await proof('cancel', pending));
+      expect((await devices.getMe(P)).pq_first_enrolment_pending).toBe(false);
     });
 
     it('does not allow fresh primary sessions to acknowledge, and requires the independent receipt', async () => {
@@ -1198,14 +1437,14 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       async (actor) => {
         const pending = await begin();
         const cancel = await proof('cancel', pending, actor);
-        delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+        delete process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED;
         expect((await pq.actOnFirst(P, cancel)).request?.status).toBe(
           'cancelled'
         );
         expect(JSON.parse(db.requests[0].objection_json!)).toMatchObject(
           cancel
         );
-        process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+        process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'true';
         await expectE2eeError(
           pq.requestFirst(P, await propose()),
           'E2EE_PQ_CONFLICT',
@@ -1264,14 +1503,14 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       now += 2 * DAY_MS;
       const ready = (await pq.getFirstState(P)).request!;
       const confirm = await proof('confirm', ready);
-      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
       await expectE2eeError(
         pq.actOnFirst(P, confirm),
         'E2EE_PQ_CONFLICT',
         'enrolment_disabled'
       );
       expect((await pq.getFirstState(P)).request?.confirm_challenge).toBeNull();
-      process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'true';
       await expectE2eeError(
         pq.actOnFirst(P, confirm),
         'E2EE_PQ_CONFLICT',
@@ -1279,6 +1518,128 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       );
       expect(db.enrolments).toHaveLength(0);
     });
+
+    it.each([undefined, 0, 47 * 3600000, 2 * DAY_MS - 1])(
+      'excludes a secondary with insufficient guarded history (%s ms) before proposing',
+      async (age) => {
+        db.walletHistoryMs = age;
+        expect((await pq.getFirstState(P)).has_independent_proof).toBe(false);
+        expect(
+          (await pq.getFirstState(P, DEVICE_1)).has_independent_proof
+        ).toBe(false);
+        await expectE2eeError(
+          pq.requestFirst(P, await propose()),
+          'E2EE_PQ_CONFLICT',
+          'independent_proof_required'
+        );
+        expect(db.requests).toHaveLength(0);
+      }
+    );
+
+    it('accepts a continuously linked secondary at the full 48-hour threshold', async () => {
+      db.walletHistoryMs = 2 * DAY_MS;
+      expect((await pq.getFirstState(P, DEVICE_1)).has_independent_proof).toBe(
+        true
+      );
+      const pending = await begin();
+      await receive(pending);
+      now += 2 * DAY_MS;
+      db.walletHistoryMs = 4 * DAY_MS;
+      const ready = (await pq.getFirstState(P)).request!;
+      expect(
+        (await pq.actOnFirst(P, await proof('confirm', ready))).request?.status
+      ).toBe('activated');
+    });
+
+    it.each([undefined, 0, 3600000, 2 * DAY_MS - 1])(
+      'cannot gain a wallet witness by waiting after a request (%s ms of initial history)',
+      async (age) => {
+        db.walletHistoryMs = age;
+        db.devices.set(
+          DEVICE_2,
+          deviceRow(DEVICE_2, P, { created_at: START - 3 * DAY_MS })
+        );
+        const pending = await begin();
+        expect(pending.eligible_actors).toEqual([DEVICE_2]);
+        expect(pending.cancel_actors).toContain(OTHER);
+        now += 2 * DAY_MS;
+        db.walletHistoryMs = 4 * DAY_MS;
+        const refreshed = (await pq.getFirstState(P)).request!;
+        await expectE2eeError(
+          pq.actOnFirst(P, await proof('acknowledge', refreshed)),
+          'E2EE_PQ_CONFLICT',
+          'independent_proof_required'
+        );
+        await receive(refreshed, DEVICE_2);
+        now += 2 * DAY_MS;
+        const ready = (await pq.getFirstState(P)).request!;
+        await expectE2eeError(
+          pq.actOnFirst(P, await proof('confirm', ready)),
+          'E2EE_PQ_CONFLICT',
+          'independent_proof_required'
+        );
+        expect(db.enrolments).toHaveLength(0);
+        expect(
+          (await pq.actOnFirst(P, await proof('cancel', ready))).request?.status
+        ).toBe('cancelled');
+      }
+    );
+
+    it('retains an objection by a newly linked wallet even while paused', async () => {
+      db.walletHistoryMs = 0;
+      db.devices.set(
+        DEVICE_2,
+        deviceRow(DEVICE_2, P, { created_at: START - 3 * DAY_MS })
+      );
+      const pending = await begin();
+      expect(pending.eligible_actors).not.toContain(OTHER);
+      process.env.E2EE_PQ_FIRST_REQUESTS_ENABLED = 'false';
+      const cancel = await proof('cancel', pending);
+      expect((await pq.actOnFirst(P, cancel)).request?.status).toBe(
+        'cancelled'
+      );
+      expect(JSON.parse(db.requests[0].objection_json!)).toMatchObject(cancel);
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it('rejects an acknowledgement after a wallet is removed then re-linked', async () => {
+      const pending = await begin();
+      db.revision = '3';
+      db.walletHistoryMs = 0;
+      await expectE2eeError(
+        pq.actOnFirst(P, await proof('acknowledge', pending)),
+        'E2EE_PQ_CONFLICT',
+        'request_not_pending'
+      );
+      expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
+      expect(db.enrolments).toHaveLength(0);
+    });
+
+    it.each(['guard_changed', 'history_lost', 'prior_request'])(
+      'rejects confirmation with broken history (%s)',
+      async (reason) => {
+        await receive(await begin());
+        now += 2 * DAY_MS;
+        const ready = (await pq.getFirstState(P)).request!;
+        if (reason === 'guard_changed') db.revision = 'changed';
+        if (reason === 'history_lost') db.walletHistoryMs = 0;
+        if (reason === 'prior_request') {
+          const original = JSON.parse(db.requests[0].snapshot_json);
+          delete original.wallet_history_ms;
+          db.requests[0] = {
+            ...db.requests[0],
+            snapshot_json: JSON.stringify(original)
+          };
+        }
+        await expectE2eeError(
+          pq.actOnFirst(P, await proof('confirm', ready)),
+          'E2EE_PQ_CONFLICT',
+          'request_not_pending'
+        );
+        expect((await pq.getFirstState(P)).request?.status).toBe('frozen');
+        expect(db.enrolments).toHaveLength(0);
+      }
+    );
 
     it('never counts a sole aged requesting device as an independent factor', async () => {
       db.wallets = [V.keys.wallet];

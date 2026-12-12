@@ -42528,6 +42528,9 @@ components:
         pq_first_enrolment_enabled:
           type: boolean
           description: Only true with version 1 permits a new request.
+        pq_first_enrolment_pending:
+          type: boolean
+          description: A private request awaits a decision. Refresh the signed notice inbox even during a pause. This is never proof of activation.
     ApiE2eePqFirstRequest:
       type: object
       additionalProperties: false

@@ -490,7 +490,7 @@ export class E2eeGroupsService {
     const inRoster = new Set(roster.map((row) => row.device_key));
     const toAdd = addKeys.filter((key) => !inRoster.has(key));
     // Resolve the owners first, then re-read their devices under the same
-    // profile locks as enrolment, reset, grant and revocation writers. An
+    // profile locks as enrolment, grant and revocation writers. An
     // existing member's profile needs this even when admission is skipped.
     const discovered = await this.db.getDevices(toAdd, connection);
     const owners = new Map(discovered.map((d) => [d.device_key, d.profile_id]));

@@ -71,6 +71,9 @@ class FakeE2eeDb {
   async getCurrentPqGrantsOfDevices(): Promise<never[]> {
     return [];
   }
+  async hasPendingPqRequest() {
+    return false;
+  }
   async getCurrentPqEnrolment(): Promise<null> {
     return null;
   }

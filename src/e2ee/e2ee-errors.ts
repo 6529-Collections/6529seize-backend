@@ -197,9 +197,8 @@ export const e2eeErrors = {
     ),
   /**
    * The post-quantum record conflicts with what is stored: another approval
-   * key already announced (`approval_key_announced`), an enrolment already in
-   * place while wallet resets are off (`enrolled`), or a reset blocked by an
-   * approved device seen in the last 7 days (`reset_blocked`).
+   * key already announced (`approval_key_announced`), a binding already in
+   * place (`enrolled`) or a request whose signed state no longer matches.
    */
   pqConflict: (reason: string, message: string) =>
     new E2eeApiException(409, E2EE_ERROR_CODES.PQ_CONFLICT, message, {

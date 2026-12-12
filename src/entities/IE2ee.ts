@@ -809,4 +809,21 @@ export class E2eePqIdentityRevisionEntity {
 
   @Column({ type: 'bigint', unsigned: true })
   readonly revision!: string;
+
+  /** A profile-bound observation of the committed revisions under all guards. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  readonly observed_revision!: string | null;
+
+  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  readonly observed_at_ms!: string | null;
+
+  /** Profile stability survives an unrelated change to its linked wallets. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  readonly primary_observed_revision!: string | null;
+
+  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  readonly primary_observed_at_ms!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  readonly observed_primary_hash!: string | null;
 }

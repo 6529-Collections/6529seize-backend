@@ -203,7 +203,7 @@ export class E2eeDevicesService {
   }
 
   async getMe(callerProfileId: string): Promise<ApiE2eeMe> {
-    const { devices, statuses, apiDevices, enrolment, enabled } =
+    const { devices, statuses, apiDevices, enrolment, enabled, pending } =
       await this.db.executeNativeQueriesInTransaction(
         async (connection) => {
           const devices = await this.db.getListableDevicesOfProfile(
@@ -231,7 +231,11 @@ export class E2eeDevicesService {
             !enrolment &&
             isE2eePqEnrolmentEnabled() &&
             (await this.db.hasPqRequestGuards(connection));
-          return { devices, statuses, apiDevices, enrolment, enabled };
+          // A pause must not hide the owner's notice or objection path.
+          const pending =
+            !enrolment &&
+            (await this.db.hasPendingPqRequest(callerProfileId, connection));
+          return { devices, statuses, apiDevices, enrolment, enabled, pending };
         },
         { isolationLevel: 'REPEATABLE READ' }
       );
@@ -249,7 +253,8 @@ export class E2eeDevicesService {
       pq_enrolment_id: enrolment?.id ?? null,
       pq_enrolment_enabled: false,
       pq_first_enrolment_version: 1,
-      pq_first_enrolment_enabled: enabled
+      pq_first_enrolment_enabled: enabled,
+      pq_first_enrolment_pending: pending
     };
   }
 

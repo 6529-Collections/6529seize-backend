@@ -161,7 +161,8 @@ Other settings, read per request:
 | `E2EE_BLOB_S3_BUCKET`, `E2EE_BLOB_S3_PREFIX` | The private bucket and key prefix for S3 storage; required for `s3` and to read blobs already in S3. The prefix must contain the environment's stage segment (`staging` for `development`, `prod` for `production`, `local` for `local`) and must not sit inside an expiring ingest prefix                                                                                                              | Unset                                                                                   |
 | `E2EE_BLOB_S3_REGION`                        | The bucket's region                                                                                                                                                                                                                                                                                                                                                                                     | `AWS_REGION`, then `eu-west-1`                                                          |
 | `E2EE_PQ_CUTOFF`                             | When wallet-only devices stop being trusted (Post-quantum device approval, below): an ISO 8601 date-time with a zone or unix milliseconds, from 2026-12-07 on. A malformed value logs an error, emits `6529/E2EE` `PqConfigInvalid` and counts as unset                                                                                                                                                 | Unset: no cutoff                                                                        |
-| `E2EE_PQ_ENROLMENT_ENABLED` | Only the literal `true` enables the reviewed first enrolment flow. Cancellation and existing enrolments remain available when it is off. | `false` |
+| `E2EE_PQ_FIRST_REQUESTS_ENABLED` | Only the literal `true` enables reviewed requests and approvals. Signed cancellation and existing enrolments remain available during a pause. | `false` |
+| `E2EE_PQ_ENROLMENT_ENABLED` | Retired. Keep this explicitly `false` on all revisions, including rollback. An unexpected value closes new requests. | `false` |
 
 ## API
 
@@ -337,9 +338,15 @@ the E2EE salt and no chain id):
   `POST /e2ee/pq/first-enrolment/actions`). The authenticated profile inbox
   includes a random challenge. Supply the current device as the `device_key`
   query parameter when checking eligibility before a request. Omission
-  cannot establish a second device. A different prior wallet or an active device
-  registered at least 48 hours before the request must sign `acknowledge`.
-  This signed receipt starts the 48-hour wait. The same actor then signs
+  cannot establish a second device. The writer must have observed the same
+  primary wallet for at least 48 hours before the request. The actor who
+  signs `acknowledge` must be a different active device registered at least
+  48 hours earlier or a different externally owned wallet in an unchanged
+  set of linked wallets observed for at least 48 hours. A contract wallet
+  can cancel but cannot acknowledge or confirm. If the primary is a contract
+  wallet, only another eligible device can supply independent proof.
+  This signed receipt starts a separate 48-hour wait. It must leave time
+  for confirmation before expiry. The same actor then signs
   `confirm` using a separate fresh challenge issued only when ready and
   enabled. The API rechecks the signed proposal and current evidence and
   activates it atomically. No delivery, no signed receipt or no independent
@@ -349,11 +356,14 @@ the E2EE salt and no chain id):
   Requests expire after seven days, with one start per day and at most
   three per rolling 30 days. A primary or wallet membership revision,
   including a change back, freezes the request and requires a fresh review.
+  Revoking any device in the original snapshot also freezes the request.
+  See [the migration and observation rules](e2ee-pq-first-migration.md).
 - **Signature format**. Use the `PqEnrolment` domain and the exact type
   `PqFirstEnrolmentIntent(string action,string profile,bytes32 requestId,bytes32 deviceKey,bytes32 rootKeyHash,address primaryWallet,string backupId,string actor,bytes32 challenge)`.
   The request ID is the proposal digest. For `request` the actor is the
   primary wallet and the challenge is the signed nonce. Wallet actions
-  use EOA or mainnet EIP-1271 verification. Devices sign the raw EIP-712
+  for a proposal or cancellation use EOA or mainnet EIP-1271 verification.
+  Independent wallet approvals require a direct EOA signature. Devices sign the raw EIP-712
   digest with Ed25519 and encode the signature as padded standard base64.
 - **Compatibility**. The original `POST /e2ee/pq/enrolments` only reads an
   exact retry of the current binding. It cannot create, publish or replace
@@ -412,8 +422,7 @@ A stored grant stays valid: only grants valid when posted are stored, each
 validated and stored under the profile's lock with the device rows locked; a
 revocation takes the same lock and writes `revoked_at` after the profile's
 latest grant (see revocations above), so it never reaches back to or before
-a stored grant; and announcements are write-once. Expiry, revocation and a
-reset are evaluated on every read. Each `ApiE2eeDevice` carries `approval_public_key`
+a stored grant; and announcements are write-once. Reads check expiry and revocation. Each `ApiE2eeDevice` carries `approval_public_key`
 and `pq`: the latest grant under the profile's current enrolment with the
 server's `approved` verdict (no signature), or null. `GET /e2ee/me` adds
 `pq_enrolment_id` and `pq_cutoff_at`. `GET /e2ee/profiles/{profile_id}/pq`
@@ -436,10 +445,9 @@ A device in the discovery list may still be ineligible for a new group.
   through roster repair. A missing approval on group creation, addition
   or repair returns `400 E2EE_BAD_REQUEST` with reason `pq_approval_required`.
   Until the cutoff, profiles that have yet to enrol continue to work.
-- With `pq_aware: true`, clients verify the approval chain and can decide
-  whether to trust a reset. Older clients receive no devices for a reset
-  profile. Neither kind of client receives unapproved devices for an
-  enrolled profile.
+- With `pq_aware: true`, clients verify the approval chain. Older clients
+  cannot claim devices for a profile with a historical replacement.
+  Neither kind of client receives unapproved devices for an enrolled profile.
 - From `E2EE_PQ_CUTOFF`, claims and `roster_add` require approval for
   every profile. A repair still permits the requester's own devices for
   an unenrolled profile. An unenrolled creator can start a self-only group.
@@ -456,11 +464,22 @@ legacy writes including replacements return `409 E2EE_PQ_CONFLICT`
 (`enrolment_disabled`). When enabled the legacy route still refuses a new
 binding (`first_enrolment_required`) or replacement (`enrolled`). An exact
 current retry still reads the stored record. Historical superseded enrolments
-remain readable, and their grants confer no approval.
+remain readable, and their grants confer no approval. If someone loses all
+approved devices and the recovery code, they cannot recover the authority to
+approve another device. A wallet signature alone cannot restore it.
 
 A new approval key, enrolment or grant sends a best-effort `E2EE_PQ_CHANGED
 { profile_id }` to the profile and the profiles sharing a roster with it.
-The PQ writes share one rate limit (120 per profile per hour). A revoked
+A new private request and its signed receipt wake only the owner's
+authenticated WebSocket connections. The hint contains the profile ID alone.
+A disconnected client sees `pq_first_enrolment_pending` on its next
+`GET /e2ee/me`. A hint or a status read never acknowledges delivery.
+
+Ordinary PQ writes share a limit of 120 per profile per hour. The first
+request service limits status reads separately. Valid signed writes and
+valid cancellations each use a separate per-actor allowance. Contract wallet
+checks have a separate RPC budget for each caller, actor and operation.
+An invalid signature cannot spend the signer's cancellation allowance. A revoked
 device whose approval key a grant bound is kept past the 365-day retention,
 because its revocation time decides which later grants its key could sign.
 
@@ -892,15 +911,19 @@ Post-quantum device approval adds the tables `e2ee_pq_enrolments` and
 `e2ee_pq_grants` and four nullable `e2ee_devices` columns. Deploy
 `dbMigrationsLoop` (entity sync) before `api`, then the clients.
 
-Keep `E2EE_PQ_ENROLMENT_ENABLED` off until compatible clients are available.
+Keep `E2EE_PQ_ENROLMENT_ENABLED` explicitly `false` on every revision. Never
+set it to `true` again. An older API could reopen direct enrolment. The
+separate `E2EE_PQ_FIRST_REQUESTS_ENABLED` defaults to `false`. Leave it off
+until the owner approves the new flow and compatible clients are available.
 Install the owner-approved request and revision tables and their identity
 revision triggers before the API. Verify the migrations Lambda's
 `SCHEMA_SYNC_DESTRUCTIVE_GUARD=block` before full sync. Under
 `GET /e2ee/me`, legacy `pq_enrolment_enabled` stays false. Require
 `pq_first_enrolment_version` equal to 1, boolean
 `pq_first_enrolment_enabled` true and matching private inbox state. Old
-API versions cannot establish reviewed enrolment. Set the runtime flag
-explicitly false to pause and refresh all warm API instances. Drain older
+API versions cannot establish reviewed enrolment. Set
+`E2EE_PQ_FIRST_REQUESTS_ENABLED` explicitly to `false` to pause and refresh
+all warm API instances. Drain older
 versions before relying on this control. Never run an older writer.
 
 Keep `E2EE_PQ_CUTOFF` unset until all

@@ -4,8 +4,18 @@ import { E2eeContractWalletVerifier } from '@/e2ee/e2ee-grant';
 import { verifyE2eeEd25519 } from '@/e2ee/e2ee-digests';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 
-export const PQ_FIRST_WAIT_MS = 48 * 60 * 60 * 1000;
-export const PQ_FIRST_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+export const PQ_FIRST_WAIT_MS = 48 * HOUR;
+export const PQ_FIRST_EXPIRY_MS = 7 * 24 * HOUR;
+export const PQ_FIRST_RETRY_MS = 24 * HOUR;
+export const PQ_FIRST_PERIOD_MS = 30 * PQ_FIRST_RETRY_MS;
+export const PQ_FIRST_MAX_REQUESTS = 3;
+export const PQ_FIRST_LIMITS = {
+  read: { scope: 'pf-get', limit: 240, windowMs: HOUR },
+  signed: { scope: 'pf-write', limit: 120, windowMs: HOUR },
+  cancel: { scope: 'pf-cancel', limit: 120, windowMs: HOUR },
+  rpc: { scope: 'pf-rpc', limit: 120, windowMs: HOUR }
+} as const;
 export type PqFirstAction = 'request' | 'acknowledge' | 'confirm' | 'cancel';
 
 interface FirstIntent {
@@ -76,11 +86,30 @@ export async function verifyE2eePqFirstIntent(
     /^0x[0-9a-f]{40}$/.test(actor) &&
     /^0x(?:[0-9a-fA-F]{2})+$/.test(signature)
   ) {
+    let ownKey = false;
     try {
-      if (recoverAddress(digest, signature).toLowerCase() === actor) return;
+      ownKey = recoverAddress(digest, signature).toLowerCase() === actor;
     } catch {
       // Contract-wallet signatures can have a different encoding.
     }
+    // Independent proofs require a direct EOA signature. A Safe may share
+    // control with the primary even if both have long membership histories.
+    if (action === 'acknowledge' || action === 'confirm') {
+      if (!ownKey) throw e2eeErrors.badPqEnrolment('signer_mismatch');
+      let hasCode;
+      try {
+        hasCode = await verifier.hasCode(actor);
+      } catch {
+        throw e2eeErrors.badPqEnrolment('contract_wallet_unavailable');
+      }
+      if (hasCode)
+        throw e2eeErrors.pqConflict(
+          'independent_proof_required',
+          'Use an independent wallet or existing device'
+        );
+      return;
+    }
+    if (ownKey) return;
     try {
       if (
         (await verifier.hasCode(actor)) &&

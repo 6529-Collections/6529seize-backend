@@ -1,4 +1,4 @@
-import { toApiE2eeDevice } from '@/api/e2ee/e2ee.mappers';
+import { toApiE2eeDevice, toE2eePqClaimBinding } from '@/api/e2ee/e2ee.mappers';
 import { ApiE2eeDevice } from '@/api/generated/models/ApiE2eeDevice';
 import { ApiE2eePqDeviceSummary } from '@/api/generated/models/ApiE2eePqDeviceSummary';
 import {
@@ -21,8 +21,7 @@ import { ConnectionWrapper } from '@/sql-executor';
 //   before a stored grant whatever the API instances' clocks say;
 // - announcements are write-once, and a stored grant's suites are not
 //   compared with the device's later registrations (10.2).
-// What changes over time is expiry, revocation and a reset that supersedes
-// the enrolment, and those are evaluated on every read.
+// Check expiry and revocation again on every read.
 
 type Conn = ConnectionWrapper<unknown>;
 
@@ -154,7 +153,7 @@ export async function loadE2eePqClaimFacts(
       }
       facts.set(device.device_key, {
         ...state,
-        enrolment: enrolment ? { reset_of: enrolment.reset_of } : null,
+        enrolment: enrolment ? toE2eePqClaimBinding(enrolment) : null,
         created_at: Number(device.created_at)
       });
     }

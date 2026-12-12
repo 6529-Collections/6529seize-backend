@@ -46,6 +46,10 @@ export class ApiE2eeMe {
     * Only true with version 1 permits a new request.
     */
     'pq_first_enrolment_enabled'?: boolean;
+    /**
+    * A private request awaits a decision. Refresh the signed notice inbox even during a pause. This is never proof of activation.
+    */
+    'pq_first_enrolment_pending'?: boolean;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -109,6 +113,12 @@ export class ApiE2eeMe {
         {
             "name": "pq_first_enrolment_enabled",
             "baseName": "pq_first_enrolment_enabled",
+            "type": "boolean",
+            "format": ""
+        },
+        {
+            "name": "pq_first_enrolment_pending",
+            "baseName": "pq_first_enrolment_pending",
             "type": "boolean",
             "format": ""
         }    ];
