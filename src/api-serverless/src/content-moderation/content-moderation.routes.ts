@@ -143,6 +143,8 @@ router.delete(
   ) => {
     const { profileId, timer, authenticationContext } =
       await getRequiredProfileId(req);
+    // Unhiding writes the drop id to the audit log, which holds 50.
+    assertDropModerationOpen(req.params.drop_id);
     await contentModerationDb.unhideDrop(profileId, req.params.drop_id, {
       timer,
       authenticationContext
