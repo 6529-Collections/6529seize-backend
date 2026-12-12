@@ -438,13 +438,14 @@ describe('legacy entries during the waves freeze', () => {
 
     function run(
       forDrop: ReturnType<typeof useCase>,
-      purpose: 'DELETE' | 'UPDATE' | 'SYSTEM_DELETE'
+      purpose: 'DELETE' | 'UPDATE' | 'SYSTEM_DELETE',
+      deleter = 'author'
     ) {
       return forDrop.result.execute(
         {
           drop_id: 'drop',
-          deleter_id: purpose === 'SYSTEM_DELETE' ? null : 'author',
-          deleter_identity: 'author',
+          deleter_id: purpose === 'SYSTEM_DELETE' ? null : deleter,
+          deleter_identity: deleter,
           deletion_purpose: purpose
         } as any,
         { connection }
@@ -478,19 +479,28 @@ describe('legacy entries during the waves freeze', () => {
       }
     );
 
-    it.each(['DELETE', 'UPDATE'] as const)(
-      'neither deletes nor edits a message naming a poll made on the chain, before it shows (%s)',
-      async (purpose) => {
+    it('does not edit a message naming a poll made on the chain, before it shows', async () => {
+      process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+      const forDrop = useCase({ poll: false, chainPoll: true });
+      await expect(run(forDrop, 'UPDATE')).rejects.toBeInstanceOf(
+        WavesOnChainException
+      );
+      expect(forDrop.dropsDb.hasChainPollPointer).toHaveBeenCalledWith(
+        'drop',
+        expect.objectContaining({ connection })
+      );
+      expect(memeCollaborationsService.closeDeleted).not.toHaveBeenCalled();
+    });
+
+    it.each(['author', 'wave-admin'])(
+      'deletes a message naming a poll made on the chain, before it shows (%s)',
+      async (deleter) => {
+        // Anyone who can post can name a poll: the name alone locks nothing.
         process.env.FEATURE_WAVES_ON_CHAIN = 'true';
         const forDrop = useCase({ poll: false, chainPoll: true });
-        await expect(run(forDrop, purpose)).rejects.toBeInstanceOf(
-          WavesOnChainException
-        );
-        expect(forDrop.dropsDb.hasChainPollPointer).toHaveBeenCalledWith(
-          'drop',
-          expect.objectContaining({ connection })
-        );
-        expect(memeCollaborationsService.closeDeleted).not.toHaveBeenCalled();
+        await expect(run(forDrop, 'DELETE', deleter)).rejects.toBe(PAST_FREEZE);
+        expect(forDrop.dropsDb.hasChainPollPointer).not.toHaveBeenCalled();
+        expect(memeCollaborationsService.closeDeleted).toHaveBeenCalled();
       }
     );
 
