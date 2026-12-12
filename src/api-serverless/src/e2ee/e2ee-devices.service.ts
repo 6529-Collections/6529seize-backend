@@ -71,7 +71,10 @@ import {
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
 import { readE2eeKeyPackageCiphersuite } from '@/e2ee/e2ee-key-package';
 import { isE2eePqClaimable } from '@/e2ee/e2ee-pq';
-import { currentE2eePqCutoffMs } from '@/e2ee/e2ee-pq-policy';
+import {
+  currentE2eePqCutoffMs,
+  isE2eePqEnrolmentEnabled
+} from '@/e2ee/e2ee-pq-policy';
 import {
   E2eeDeviceGrant,
   E2eeGrantVerifiedVia,
@@ -239,7 +242,8 @@ export class E2eeDevicesService {
       max_devices: E2EE_MAX_ACTIVE_DEVICES,
       attachments_enabled: this.deps.attachmentsEnabled(),
       pq_cutoff_at: currentE2eePqCutoffMs(),
-      pq_enrolment_id: enrolment?.id ?? null
+      pq_enrolment_id: enrolment?.id ?? null,
+      pq_enrolment_enabled: isE2eePqEnrolmentEnabled()
     };
   }
 

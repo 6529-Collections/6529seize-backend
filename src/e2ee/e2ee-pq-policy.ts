@@ -145,6 +145,15 @@ export function isE2eePqWalletResetEnabled(env: Env = process.env): boolean {
   );
 }
 
+/** Runtime launch gate for first enrolment only. Never controls existing trust. */
+export function isE2eePqEnrolmentEnabled(env?: Env): boolean {
+  try {
+    return (env ?? process.env).E2EE_PQ_ENROLMENT_ENABLED === 'true';
+  } catch {
+    return false;
+  }
+}
+
 /** Tests: forget which malformed values were already reported. */
 export function resetE2eePqConfigReports(): void {
   reportedConfigErrors.clear();

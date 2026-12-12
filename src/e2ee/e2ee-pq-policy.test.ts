@@ -1,6 +1,7 @@
 import {
   currentE2eePqCutoffMs,
   E2eePqConfigError,
+  isE2eePqEnrolmentEnabled,
   isE2eePqWalletResetEnabled,
   readE2eePqCutoff,
   readE2eePqWalletReset,
@@ -26,6 +27,40 @@ function captureMetrics(run: () => void): Record<string, unknown>[] {
 
 describe('E2EE post-quantum settings (D258(b))', () => {
   beforeEach(() => resetE2eePqConfigReports());
+
+  describe('E2EE_PQ_ENROLMENT_ENABLED', () => {
+    it('requires the exact runtime value true in every environment', () => {
+      for (const value of [
+        undefined,
+        '',
+        'false',
+        'on',
+        '1',
+        'TRUE',
+        ' true '
+      ]) {
+        expect(
+          isE2eePqEnrolmentEnabled({
+            NODE_ENV: 'local',
+            E2EE_PQ_ENROLMENT_ENABLED: value
+          })
+        ).toBe(false);
+      }
+      expect(
+        isE2eePqEnrolmentEnabled({ E2EE_PQ_ENROLMENT_ENABLED: 'true' })
+      ).toBe(true);
+    });
+
+    it('fails closed if the runtime setting is unreadable', () => {
+      expect(
+        isE2eePqEnrolmentEnabled({
+          get E2EE_PQ_ENROLMENT_ENABLED(): string {
+            throw new Error('unavailable');
+          }
+        })
+      ).toBe(false);
+    });
+  });
 
   describe('E2EE_PQ_CUTOFF', () => {
     it('is unset when missing or blank', () => {

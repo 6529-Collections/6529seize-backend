@@ -288,7 +288,7 @@ A revocation is an Ed25519 signature over
 device itself or another active device of the same profile, with
 `revoked_at` within 10 minutes of server time. For a profile with a
 post-quantum enrolment, a device approved under it is revoked only by itself
-or by another device approved under it (`403 E2EE_NOT_YOUR_DEVICE`, reason
+or by another device approved under it (`403 E2EE_FORBIDDEN`, reason
 `revoker_not_approved`); the wallet session's sign-in grant revocation above
 is not affected. The server stores the signed seconds as signed (the record's
 `revocation.revoked_at`), removes the device from every delivery roster at
@@ -423,7 +423,8 @@ A device in the discovery list may still be ineligible for a new group.
 
 - Enrolment immediately requires a current post-quantum approval to claim
   a device, to create a new group, to add it to the roster, or to restore it
-  through roster repair.
+  through roster repair. A missing approval on group creation, addition
+  or repair returns `400 E2EE_BAD_REQUEST` with reason `pq_approval_required`.
   Until the cutoff, profiles that have yet to enrol continue to work.
 - With `pq_aware: true`, clients verify the approval chain and can decide
   whether to trust a reset. Older clients receive no devices for a reset
@@ -887,6 +888,17 @@ keep the S3 settings so blobs already in S3 stay readable.
 Post-quantum device approval adds the tables `e2ee_pq_enrolments` and
 `e2ee_pq_grants` and four nullable `e2ee_devices` columns. Deploy
 `dbMigrationsLoop` (entity sync) before `api`, then the clients.
+
+Keep `E2EE_PQ_ENROLMENT_ENABLED` off until compatible clients are available.
+Only the literal API runtime value `true` enables first enrolment. The API
+reports `pq_enrolment_enabled` on `GET /e2ee/me`. Clients must require a
+boolean `true` to offer first enrolment. Under the profile lock, a disabled
+first enrolment returns `409 E2EE_PQ_CONFLICT` (`enrolment_disabled`), even
+when the client omits `expected_backup_id`. The gate leaves existing trust,
+exact retries, approvals, recovery, notices and revocations in force. Refresh
+warm API instances when changing runtime configuration and verify the flag
+before relying on it. Never roll back to an API that ignores the gate.
+
 Leave `E2EE_PQ_WALLET_RESET` off. Keep `E2EE_PQ_CUTOFF` unset until all
 chat clients offer enrolment. The owner policy puts the cutoff seven days
 after the latest launch on 6529.io, Desktop and any independently bundled

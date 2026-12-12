@@ -48,9 +48,16 @@ export const e2eeErrors = {
   revokerNotApproved: () =>
     new E2eeApiException(
       403,
-      E2EE_ERROR_CODES.NOT_YOUR_DEVICE,
+      E2EE_ERROR_CODES.FORBIDDEN,
       'Only the device itself or another device approved under your post-quantum enrolment can revoke an approved device',
       { reason: 'revoker_not_approved' }
+    ),
+  pqApprovalRequired: (deviceKey: string) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_REQUEST,
+      `Device ${deviceKey} has no post-quantum approval`,
+      { reason: 'pq_approval_required' }
     ),
   deviceLimit: (max: number) =>
     new E2eeApiException(

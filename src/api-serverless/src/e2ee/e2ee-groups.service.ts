@@ -579,9 +579,7 @@ export class E2eeGroupsService {
           fact?.enrolment ||
           (afterCutoff && device.profile_id !== unenrolledOwner);
         if (!fact || (required && !fact.approved)) {
-          throw e2eeErrors.badRequest(
-            `Device ${device.device_key} has no post-quantum approval`
-          );
+          throw e2eeErrors.pqApprovalRequired(device.device_key);
         }
       }
       return now;

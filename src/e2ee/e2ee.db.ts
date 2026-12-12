@@ -1058,13 +1058,40 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     removedAt: number,
     connection: Conn
   ): Promise<void> {
+    // Roster writers own the group before the profile. Revocation already
+    // owns the profile, so it must never lock the group (including via an
+    // UPDATE JOIN). Lock current windows, then read epochs without a lock.
+    const windows = await this.many<Pick<E2eeRosterRow, 'id' | 'group_handle'>>(
+      `select id, group_handle from ${E2EE_GROUP_ROSTER_TABLE}
+       where device_key = :deviceKey and removed_epoch is null for update`,
+      { deviceKey },
+      connection
+    );
+    if (!windows.length) return;
+    const heads = await this.many<Pick<E2eeGroupRow, 'group_handle' | 'epoch'>>(
+      `select group_handle, epoch from ${E2EE_GROUPS_TABLE}
+       where group_handle in (:groups)`,
+      { groups: windows.map((row) => row.group_handle) },
+      connection
+    );
+    const epochs = new Map(heads.map((row) => [row.group_handle, row.epoch]));
+    const params: Record<string, unknown> = {
+      ids: windows.map((row) => row.id),
+      removedAt
+    };
+    // A login-grant transaction's snapshot can predate a new membership.
+    // Close such a window at its start rather than leaving delivery active.
+    const cases = windows.map((row, index) => {
+      params[`id${index}`] = row.id;
+      params[`epoch${index}`] = epochs.get(row.group_handle) ?? 0;
+      return `when :id${index} then :epoch${index}`;
+    });
     await this.write(
-      `update ${E2EE_GROUP_ROSTER_TABLE} r
-       join ${E2EE_GROUPS_TABLE} g on g.group_handle = r.group_handle
-       set r.removed_epoch = g.epoch, r.removed_at = :removedAt,
-           r.removal_kind = 'revoke'
-       where r.device_key = :deviceKey and r.removed_epoch is null`,
-      { deviceKey, removedAt },
+      `update ${E2EE_GROUP_ROSTER_TABLE}
+       set removed_epoch = greatest(joined_epoch, case id ${cases.join(' ')} end),
+           removed_at = :removedAt, removal_kind = 'revoke'
+       where id in (:ids) and removed_epoch is null`,
+      params,
       connection
     );
   }

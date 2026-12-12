@@ -421,6 +421,7 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     pq = new E2eePqService(deps);
     lenient = new E2eePqService(deps, () => true);
     devices = new E2eeDevicesService(deps);
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
     delete process.env.E2EE_PQ_CUTOFF;
     delete process.env.E2EE_PQ_WALLET_RESET;
   });
@@ -640,6 +641,22 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       }
     });
 
+    it('rechecks the launch gate after waiting for the profile lock', async () => {
+      await announce(0);
+      expect((await devices.getMe(P)).pq_enrolment_enabled).toBe(true);
+      db.onLockProfile = () => {
+        delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+      };
+      await expectE2eeError(
+        pq.createEnrolment(P, vectorEnrolmentRequest()),
+        'E2EE_PQ_CONFLICT',
+        'enrolment_disabled'
+      );
+      expect((await devices.getMe(P)).pq_enrolment_enabled).toBe(false);
+      expect(db.enrolments).toHaveLength(0);
+      expect(pqEvents).toHaveLength(1);
+    });
+
     it('stores the vector enrolment, idempotently', async () => {
       await announce(0);
       const enrolment = await pq.createEnrolment(P, vectorEnrolmentRequest());
@@ -775,6 +792,42 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
       await expectE2eeError(run(), 'E2EE_BAD_PQ_ENROLMENT', reason);
     });
 
+    it.each([
+      ['invalid', 'signer_mismatch'],
+      ['hasCode', 'contract_wallet_unavailable'],
+      ['isValidSignature', 'contract_wallet_unavailable']
+    ])(
+      'distinguishes EIP-1271 rejection from %s failure',
+      async (failure, reason) => {
+        await announce(0);
+        const verifier = {
+          hasCode: jest.fn(async () => true),
+          isValidSignature: jest.fn(async () => false)
+        };
+        if (failure === 'hasCode' || failure === 'isValidSignature') {
+          verifier[failure].mockRejectedValueOnce(new Error('RPC offline'));
+        }
+        const service = new E2eePqService({
+          ...deps,
+          contractWalletVerifier: verifier
+        });
+        const error = await expectE2eeError(
+          service.createEnrolment(P, {
+            ...vectorEnrolmentRequest(),
+            wallet_signature: '0xabcd'
+          }),
+          'E2EE_BAD_PQ_ENROLMENT',
+          reason
+        );
+        expect(error.getStatusCode()).toBe(400);
+        expect(verifier.hasCode).toHaveBeenCalledTimes(1);
+        expect(verifier.isValidSignature).toHaveBeenCalledTimes(
+          failure === 'hasCode' ? 0 : 1
+        );
+        expect(db.enrolments).toHaveLength(0);
+      }
+    );
+
     it('refuses a wallet that does not belong to the caller', async () => {
       await announce(0);
       walletProfiles.set(V.keys.wallet, CLAIMER);
@@ -843,14 +896,17 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
     it('refuses a second wallet enrolment while E2EE_PQ_WALLET_RESET is off (409)', async () => {
       await announce(0);
       await pq.createEnrolment(P, vectorEnrolmentRequest());
+      const second = await signedEnrolmentRequest({});
+      expect(second.enrolment.previous_root_key_hash).toBe(V.constants.zero32);
       for (const setting of [undefined, 'off', 'nonsense']) {
         if (setting === undefined) delete process.env.E2EE_PQ_WALLET_RESET;
         else process.env.E2EE_PQ_WALLET_RESET = setting;
-        await expectE2eeError(
-          pq.createEnrolment(P, await signedEnrolmentRequest({})),
+        const error = await expectE2eeError(
+          pq.createEnrolment(P, second),
           'E2EE_PQ_CONFLICT',
           'enrolled'
         );
+        expect(error.getStatusCode()).toBe(409);
       }
       expect(db.enrolments).toHaveLength(1);
     });
@@ -1058,6 +1114,31 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
         'E2EE_BAD_PQ_GRANT',
         'enrolment'
       );
+    });
+
+    it('refuses a correctly signed grant for another profile’s device', async () => {
+      await enrolWithVectorChain([]);
+      db.devices.set(DEVICE_3, deviceRow(DEVICE_3, CLAIMER));
+      const error = await expectE2eeError(
+        pq.createGrant(P, vectorGrantRequest(2)),
+        'E2EE_NOT_YOUR_DEVICE'
+      );
+      expect(error.getStatusCode()).toBe(403);
+      expect(db.grants).toHaveLength(0);
+    });
+
+    it('refuses a grant whose submitted signer key does not match its hash', async () => {
+      await enrolWithVectorChain([]);
+      const error = await expectE2eeError(
+        pq.createGrant(P, {
+          ...vectorGrantRequest(0),
+          signer_public_key: V.keys.approval_2_public_key
+        }),
+        'E2EE_BAD_PQ_GRANT',
+        'signer_key_hash'
+      );
+      expect(error.getStatusCode()).toBe(400);
+      expect(db.grants).toHaveLength(0);
     });
 
     it('refuses a grant of another profile, an expired one, and one for a revoked device', async () => {
@@ -1538,11 +1619,12 @@ describe('E2EE post-quantum device approval service (D258(b))', () => {
 
     it('keeps an approved device from being revoked by a device that is not approved', async () => {
       await enrolWithVectorChain([0]);
-      await expectE2eeError(
+      const error = await expectE2eeError(
         revoke(0, 1),
-        'E2EE_NOT_YOUR_DEVICE',
+        'E2EE_FORBIDDEN',
         'revoker_not_approved'
       );
+      expect(error.getStatusCode()).toBe(403);
       expect(db.devices.get(DEVICE_1)!.revoked_at).toBeNull();
     });
 

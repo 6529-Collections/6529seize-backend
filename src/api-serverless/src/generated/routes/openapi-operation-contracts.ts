@@ -1825,6 +1825,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "pq",
   "pq_aware",
   "pq_cutoff_at",
+  "pq_enrolment_enabled",
   "pq_enrolment_id",
   "predicted_final_vote",
   "prepare_request",

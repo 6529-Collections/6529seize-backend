@@ -138,6 +138,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
       blobStores: createE2eeBlobStores({ rows: db, env: () => ({}) })
     };
     services = createE2eeServices(deps);
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
     delete process.env.E2EE_PQ_CUTOFF;
     delete process.env.E2EE_PQ_WALLET_RESET;
   });
@@ -392,6 +393,36 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     });
   }
 
+  it('blocks only first enrolment across runtime changes and older clients', async () => {
+    delete process.env.E2EE_PQ_ENROLMENT_ENABLED;
+    const id = await setUpVectorProfile();
+    const claimer = await newProfileWithDevice();
+    expect(await services.devices.getMe(P)).toMatchObject({
+      pq_enrolment_enabled: false,
+      pq_enrolment_id: null
+    });
+    await expectE2eeError(enrol(), 'E2EE_PQ_CONFLICT', 'enrolment_disabled');
+    await expectE2eeError(enrol(id), 'E2EE_PQ_CONFLICT', 'enrolment_disabled');
+    expect((await services.pq.getProfilePq(P)).enrolment).toBeNull();
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'true';
+    expect((await services.devices.getMe(P)).pq_enrolment_enabled).toBe(true);
+    const bound = await enrol(id);
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
+    expect(await services.devices.getMe(P)).toMatchObject({
+      pq_enrolment_enabled: false,
+      pq_enrolment_id: bound.id
+    });
+    expect(await enrol()).toEqual(bound);
+    await expectE2eeError(alternateEnrolment(), 'E2EE_PQ_CONFLICT', 'enrolled');
+    await postGrant(0);
+    expect((await claimed(claimer, true)).get(P)).toEqual([DEVICE_1]);
+    await services.backups.deleteAll(P);
+    expect((await postGrant(2)).device_key).toBe(DEVICE_3);
+    expect(events.filter((event) => event.method === 'pqChanged')).toHaveLength(
+      5
+    );
+  });
+
   it('requires an activated backup and preserves the binding after its deletion', async () => {
     const id = await setUpVectorProfile(false);
     await expectE2eeError(enrol(), 'E2EE_BAD_PQ_ENROLMENT', 'backup_required');
@@ -626,15 +657,11 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     ).not.toContain(DEVICE_2);
   });
 
-  it('after the cutoff refuses roster_add of a device without an approval', async () => {
+  async function groupForRosterAdd() {
     await setUpVectorProfile();
     await enrol();
     await postGrant(0);
     const creator = await newProfileWithDevice();
-    const walletOnly = await newProfileWithDevice();
-    // The vectors date from 2026-11-30; cutoffs start at 2026-12-07.
-    now = Date.UTC(2026, 11, 20);
-    process.env.E2EE_PQ_CUTOFF = '2026-12-10T00:00:00Z';
     const group = randomE2eeGroupHandle();
     const commitKey = randomE2eeKey();
     await services.groups.createGroup(creator.profile.id, {
@@ -669,11 +696,111 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
         roster_add: [deviceKey]
       });
     };
-    const refused = await expectE2eeError(
-      commitAdding(walletOnly.device.publicKey),
-      'E2EE_BAD_REQUEST'
+    return { creator, group, commitKey, commitAdding };
+  }
+
+  it('refuses roster_add of an enrolled but unapproved device before cutoff', async () => {
+    const { group, commitAdding } = await groupForRosterAdd();
+    expect(process.env.E2EE_PQ_CUTOFF).toBeUndefined();
+    const error = await expectE2eeError(
+      commitAdding(DEVICE_2),
+      'E2EE_BAD_REQUEST',
+      'pq_approval_required'
     );
-    expect(refused.message).toContain('post-quantum approval');
+    expect(error.getStatusCode()).toBe(400);
+    expect(Number((await db.getGroup(group))!.epoch)).toBe(0);
+    expect(
+      (await db.getCurrentRoster(group)).map((row) => row.device_key)
+    ).not.toContain(DEVICE_2);
+  });
+
+  it('finishes adding device B while another connection revokes device A in the group', async () => {
+    const { group, creator, commitKey, commitAdding } =
+      await groupForRosterAdd();
+    await postGrant(1);
+    const deviceKeys = [creator.device.publicKey, DEVICE_1];
+    await services.groups.repairRoster(creator.profile.id, group, {
+      epoch: 0,
+      device_keys: deviceKeys,
+      requester_device_key: creator.device.publicKey,
+      signature: commitKey.sign(
+        e2eeRosterDigest({ group, epoch: 0, deviceKeys })
+      )
+    });
+    const revokedAt = nowSeconds();
+    const selfRevocation = {
+      revoker_device_key: DEVICE_1,
+      revoked_at: revokedAt,
+      signature: e2eeKeyFromSeed(V.keys.devices[0].ed25519_seed).sign(
+        e2eeRevokeDigest({
+          targetDeviceKey: DEVICE_1,
+          revokerDeviceKey: DEVICE_1,
+          revokedAtSeconds: revokedAt
+        })
+      )
+    };
+    // T1 holds G. Start T2 and resume T1 only when T2 holds P. The old
+    // UPDATE JOIN then waits for G while T1 waits for P, forming a cycle.
+    let releaseGroup!: () => void;
+    let releaseProfile!: () => void;
+    const groupHeld = new Promise<void>((resolve) => {
+      releaseGroup = resolve;
+    });
+    const profileHeld = new Promise<void>((resolve) => {
+      releaseProfile = resolve;
+    });
+    const lockGroup = db.lockGroup.bind(db);
+    const lockProfile = db.lockProfile.bind(db);
+    let groupConnection: unknown;
+    let profileConnection: unknown;
+    jest
+      .spyOn(db, 'lockGroup')
+      .mockImplementationOnce(async (handle, connection) => {
+        const row = await lockGroup(handle, connection);
+        groupConnection = connection.connection;
+        releaseGroup();
+        await profileHeld;
+        return row;
+      });
+    jest
+      .spyOn(db, 'lockProfile')
+      .mockImplementationOnce(async (profileId, connection) => {
+        await lockProfile(profileId, connection);
+        profileConnection = connection.connection;
+        releaseProfile();
+      });
+    const addition = commitAdding(DEVICE_2).finally(releaseGroup);
+    const revocation = groupHeld
+      .then(() => services.devices.revokeDevice(P, DEVICE_1, selfRevocation))
+      .finally(releaseProfile);
+    const results = await Promise.allSettled([addition, revocation]);
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+    expect(groupConnection).toBeDefined();
+    expect(profileConnection).toBeDefined();
+    expect(groupConnection).not.toBe(profileConnection);
+    expect(
+      sortedKeys(
+        (await db.getCurrentRoster(group)).map((row) => row.device_key)
+      )
+    ).toEqual(sortedKeys([creator.device.publicKey, DEVICE_2]));
+    const [closed] = await db.getDeviceWindows(group, DEVICE_1);
+    expect(closed.removal_kind).toBe('revoke');
+    expect(Number(closed.removed_epoch)).toBe(0);
+    expect(Number((await db.getGroup(group))!.epoch)).toBe(1);
+  });
+
+  it('after the cutoff refuses roster_add of a device without an approval', async () => {
+    const { creator, commitAdding } = await groupForRosterAdd();
+    const walletOnly = await newProfileWithDevice();
+    now = Date.UTC(2026, 11, 20);
+    process.env.E2EE_PQ_CUTOFF = '2026-12-10T00:00:00Z';
+    await expectE2eeError(
+      commitAdding(walletOnly.device.publicKey),
+      'E2EE_BAD_REQUEST',
+      'pq_approval_required'
+    );
     await expectE2eeError(commitAdding(DEVICE_2), 'E2EE_BAD_REQUEST');
     // Claims leave the same devices out, for every claimer.
     const claims = await claimed(creator, true, [P, walletOnly.profile.id]);
@@ -720,11 +847,11 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
           e2eeRosterDigest({ group, epoch: 0, deviceKeys })
         )
       });
-    const refused = await expectE2eeError(
+    await expectE2eeError(
       repair([creator.device.publicKey, walletOnly.device.publicKey]),
-      'E2EE_BAD_REQUEST'
+      'E2EE_BAD_REQUEST',
+      'pq_approval_required'
     );
-    expect(refused.message).toContain('post-quantum approval');
     await expectE2eeError(
       repair([creator.device.publicKey, DEVICE_2]),
       'E2EE_BAD_REQUEST'
@@ -745,6 +872,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     await enrol();
     await postGrant(0);
     await postGrant(2);
+    process.env.E2EE_PQ_ENROLMENT_ENABLED = 'false';
     // Grant 3 (the root key's, for device 3) was stored by an API instance
     // whose clock runs a minute ahead.
     await sqlExecutor.execute(
@@ -772,7 +900,7 @@ describeWithSeed('E2EE post-quantum device approval (D258(b))', [], () => {
     // Device 2 has no grant: it cannot revoke approved device 1.
     await expectE2eeError(
       services.devices.revokeDevice(P, DEVICE_1, revocation(DEVICE_1, 1)),
-      'E2EE_NOT_YOUR_DEVICE',
+      'E2EE_FORBIDDEN',
       'revoker_not_approved'
     );
     expect((await db.getDevice(DEVICE_1))!.revoked_at).toBeNull();
