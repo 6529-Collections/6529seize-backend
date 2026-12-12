@@ -4,6 +4,7 @@ import {
   base58btc,
   BLOCK_LIST_MAX_BYTES,
   blockListRule,
+  byCodeUnits,
   exportBlockList,
   readBlockList
 } from './block-list-export';
@@ -54,6 +55,50 @@ describe('blockListRule', () => {
         'not a raw sha2-256 CID'
       );
     }
+  });
+});
+
+describe('byCodeUnits', () => {
+  it('orders by UTF-16 code units, as a sort with no compare does, never by locale', () => {
+    const eAcute = String.fromCharCode(0xe9);
+    const aUmlaut = String.fromCharCode(0xe4);
+    const ligature = String.fromCharCode(0xfb00);
+    // One code point above U+FFFF: two code units, the first 0xd83d.
+    const emoji = String.fromCharCode(0xd83d, 0xde00);
+    const words = [
+      'b',
+      'B',
+      'a',
+      'Z',
+      '_',
+      '1',
+      eAcute,
+      'e',
+      aUmlaut,
+      ligature,
+      emoji,
+      'z'
+    ];
+    const sorted = [...words].sort(byCodeUnits);
+    expect(sorted).toEqual([
+      '1',
+      'B',
+      'Z',
+      '_',
+      'a',
+      'b',
+      'e',
+      'z',
+      aUmlaut,
+      eAcute,
+      emoji,
+      ligature
+    ]);
+    expect(sorted).toEqual([...words].sort());
+    expect(sorted).not.toEqual(
+      [...words].sort((x, y) => x.localeCompare(y, 'en'))
+    );
+    expect(byCodeUnits('a', 'a')).toBe(0);
   });
 });
 

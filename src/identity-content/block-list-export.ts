@@ -92,6 +92,15 @@ export function blockListRule(cid: string, form: BlockListForm): string {
   return `//${base58btc(sha2_256Multihash(hash))}`;
 }
 
+/**
+ * UTF-16 code-unit order, as a sort with no compare function gives: the same
+ * on every machine, where a locale order is not.
+ */
+export function byCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,98}[A-Za-z0-9._-])?$/;
 
 /**
@@ -119,7 +128,7 @@ export function exportBlockList(
     `name: ${header.name}`,
     `sequence: ${header.sequence}`,
     '---',
-    ...Array.from(rules).sort()
+    ...Array.from(rules).sort(byCodeUnits)
   ];
   const bytes = Buffer.from(`${lines.join('\n')}\n`, 'utf8');
   if (bytes.length > BLOCK_LIST_MAX_BYTES) {
