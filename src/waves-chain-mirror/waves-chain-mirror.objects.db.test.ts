@@ -516,6 +516,32 @@ describe('WavesChainObjectsMirror in the database', () => {
     }
   });
 
+  it('lists the imported waves whose document or policy the chain replaced, and closed ones past their close', async () => {
+    const legacy = (id: string, fields: Parameters<typeof aChainWaveRow>[1]) =>
+      seedWave(
+        aChainWaveRow(chainWord(id), {
+          origin: 'legacy',
+          legacyId: `00000000-0000-4000-8000-0000000000${id}`,
+          ...fields
+        })
+      );
+    await legacy('a1', {});
+    await legacy('a2', { version: 2 });
+    await legacy('a3', { status: 'closed', version: 2 });
+    await legacy('a4', { status: 'closed', version: 3 });
+    await legacy('a5', { policyVersion: 2, version: 2 });
+    const listed = (await objectsDb.chainWavesToMirror()).map((row) =>
+      row.wave_id.toLowerCase()
+    );
+    // A closed wave is listed for its close (6529.io's chat off) either
+    // way; isChainChangedImport decides whether its document is taken.
+    expect(listed).toEqual(
+      [chainWord('a2'), chainWord('a3'), chainWord('a4'), chainWord('a5')].map(
+        (id) => id.toLowerCase()
+      )
+    );
+  });
+
   it("keeps a wave description's moderation hold in chain_entry_holds, and reads it from there", async () => {
     await ensurePrincipalMap(sqlExecutor);
     await mapPrincipals(sqlExecutor, { [P1]: 'profile-1' });

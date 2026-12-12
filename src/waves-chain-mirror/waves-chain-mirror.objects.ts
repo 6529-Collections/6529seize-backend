@@ -59,6 +59,7 @@ import {
   DESCRIPTION_DEFERRED,
   DESCRIPTION_REFUSED,
   EMPTY_DESCRIPTION,
+  isChainChangedImport,
   isChainOwnedWave,
   metadataChangesOf,
   parseWaveDocument,
@@ -1711,7 +1712,7 @@ export class WavesChainObjectsMirror {
     // unless a rebuild writes its row.
     const document =
       wave.origin === 'native' ||
-      wave.policyVersion > 1 ||
+      isChainChangedImport(wave) ||
       (!existing && this.store.mode === 'rebuild')
         ? await this.document(wave, input.documents)
         : ({ kind: 'none' } as const);
@@ -2530,10 +2531,10 @@ export class WavesChainObjectsMirror {
     const { counter, write } = input;
     const waveId = existing.id;
     // An imported wave takes its document only once the chain replaced its
-    // policy; one only closed keeps 6529.io's own fields.
+    // policy or its document; one only closed keeps 6529.io's own fields.
     const doc =
       document.kind === 'read' &&
-      (wave.origin === 'native' || wave.policyVersion > 1)
+      (wave.origin === 'native' || isChainChangedImport(wave))
         ? document.doc
         : null;
     if (document.kind === 'refused') counter.wait(document.reason);
@@ -2561,6 +2562,12 @@ export class WavesChainObjectsMirror {
         chat_enabled: chatEnabled,
         ...(chatEnabled ? { chat_group_id: groups.chat } : {})
       };
+    // An imported wave's description is a 6529.io post its author can still
+    // edit, so it can be newer than the one in the chain's document. It is
+    // taken from the document only for a wave made on the chain, or once
+    // the chain replaced the imported wave's policy; a change to the
+    // document alone (its managers' settings) leaves it as 6529.io has it.
+    const takesDescription = wave.origin === 'native' || wave.policyVersion > 1;
     let descriptionParts: readonly WaveDocumentPart[] | null = null;
     if (doc && docChanged) {
       const checked = checkedWaveRequest({
@@ -2584,15 +2591,16 @@ export class WavesChainObjectsMirror {
         for (const field of checked.dropped) {
           counter.wait(`wave_${field}_left_out`);
         }
-        descriptionParts = checked.dropped.includes('description')
-          ? null
-          : doc.description.length
-            ? doc.description
-            : EMPTY_DESCRIPTION;
+        descriptionParts =
+          !takesDescription || checked.dropped.includes('description')
+            ? null
+            : doc.description.length
+              ? doc.description
+              : EMPTY_DESCRIPTION;
       } else {
         counter.wait(checked.reason);
       }
-    } else if (doc && descriptionRetry) {
+    } else if (doc && descriptionRetry && takesDescription) {
       descriptionParts = doc.description.length
         ? doc.description
         : EMPTY_DESCRIPTION;

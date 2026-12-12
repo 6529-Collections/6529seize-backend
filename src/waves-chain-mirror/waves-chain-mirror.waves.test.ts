@@ -4,6 +4,7 @@ import {
   chainWaveOf,
   checkedWaveRequest,
   EMPTY_DESCRIPTION,
+  isChainChangedImport,
   isChainOwnedWave,
   metadataChangesOf,
   parseWaveDocument,
@@ -55,7 +56,16 @@ describe('waves chain mirror waves', () => {
     const imported = { ...wave, origin: 'legacy', legacyId: 'u-1' };
     expect(isChainOwnedWave(imported)).toBe(false);
     expect(isChainOwnedWave({ ...imported, policyVersion: 2 })).toBe(true);
+    // A new document alone raises the wave's version, not policyVersion.
+    expect(isChainOwnedWave({ ...imported, version: 2 })).toBe(true);
     expect(isChainOwnedWave({ ...imported, status: 'closed' })).toBe(true);
+    // Closing raises the version by one: a wave only closed is at 2 and
+    // keeps 6529.io's own fields; one whose document changed too is past it.
+    const closed = { ...imported, status: 'closed', version: 2 };
+    expect(isChainChangedImport(closed)).toBe(false);
+    expect(isChainChangedImport({ ...closed, version: 3 })).toBe(true);
+    expect(isChainChangedImport({ ...imported, version: 2 })).toBe(true);
+    expect(isChainChangedImport(imported)).toBe(false);
     expect(waveIdOf(imported)).toBe('u-1');
     expect(waveWrittenKey({ ...wave, readGroupId: G })).not.toBe(
       waveWrittenKey(wave)
@@ -123,6 +133,31 @@ describe('waves chain mirror waves', () => {
       ok: false,
       reason: 'wave_document_invalid'
     });
+  });
+
+  it('reads slow mode only as a whole number of milliseconds or none', () => {
+    const withSlowMode = (value: unknown) =>
+      parseWaveDocument(
+        bytes(
+          aWaveDoc({
+            chat: { ...aWaveDoc().chat, slow_mode_cooldown_ms: value }
+          })
+        )
+      );
+    for (const value of ['5000', 1500.5, '86400000', [86_400_000]]) {
+      expect(withSlowMode(value)).toEqual({
+        ok: false,
+        reason: 'wave_document_invalid'
+      });
+    }
+    const read = (value: unknown) => {
+      const result = withSlowMode(value);
+      if (!result.ok) throw new Error(result.reason);
+      return result.doc.chat.slowModeCooldownMs;
+    };
+    expect(read(5000)).toBe(5000);
+    expect(read(null)).toBeNull();
+    expect(read(undefined)).toBeNull();
   });
 
   it("checks a document with 6529.io's create-wave schema", () => {
