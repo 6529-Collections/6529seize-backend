@@ -1,7 +1,10 @@
 import 'reflect-metadata';
 import { connect, disconnect, getDataSource } from '@/db';
-import { NFTOwner } from '@/entities/INFTOwner';
-import { fetchAllNftOwners } from './db.nft_owners';
+import { ConsolidatedNFTOwner, NFTOwner } from '@/entities/INFTOwner';
+import {
+  fetchAllNftOwners,
+  persistConsolidatedNftOwners
+} from './db.nft_owners';
 
 const MEMES = '0xmemescontract';
 const OTHER = '0xothercontract';
@@ -85,5 +88,50 @@ describe('fetchAllNftOwners', () => {
       `0xalice|${MEMES}|1|2`,
       `0xbob|${MEMES}|2|1`
     ]);
+  });
+});
+
+describe('consolidated NFT ownership reset', () => {
+  beforeAll(async () => {
+    await connect([ConsolidatedNFTOwner], true);
+  });
+
+  afterAll(async () => {
+    await disconnect();
+  });
+
+  it('keeps the existing holdings if a reset fails to insert the replacement', async () => {
+    const repo = getDataSource().getRepository(ConsolidatedNFTOwner);
+    await repo.clear();
+    const existing = {
+      consolidation_key: '0xalice',
+      contract: MEMES,
+      token_id: 1,
+      balance: 8
+    };
+    const replacement = { ...existing, consolidation_key: '0xbob' };
+    // Keep expected snapshots separate from values TypeORM can hydrate on insert.
+    await repo.insert({ ...existing });
+
+    await expect(
+      persistConsolidatedNftOwners(
+        [{ ...replacement }, { ...replacement }],
+        new Set(),
+        true
+      )
+    ).rejects.toThrow();
+    const readHoldings = async () =>
+      (await repo.find()).map(
+        ({ consolidation_key, contract, token_id, balance }) => ({
+          consolidation_key,
+          contract,
+          token_id: Number(token_id),
+          balance
+        })
+      );
+    expect(await readHoldings()).toEqual([existing]);
+
+    await persistConsolidatedNftOwners([{ ...replacement }], new Set(), true);
+    expect(await readHoldings()).toEqual([replacement]);
   });
 });
