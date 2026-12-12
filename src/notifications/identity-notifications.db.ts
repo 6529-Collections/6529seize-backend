@@ -75,6 +75,47 @@ const IDENTITY_NOTIFICATION_INSERT_COLUMNS = [
   'wave_id'
 ] as const;
 
+type NotificationDropIds = Pick<
+  NewIdentityNotification,
+  'cause' | 'identity_id' | 'related_drop_id' | 'related_drop_2_id'
+>;
+
+const dropIdFits = (dropId: string | null | undefined): boolean =>
+  dropId == null ||
+  dropId.length <= IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH;
+
+/**
+ * Whether `related_drop_id` and `related_drop_2_id` can hold a notification's
+ * drop ids. A drop made on the 6529 Network has its 66-character chain id as
+ * its 6529.io id, which they can't hold yet.
+ */
+export function notificationDropIdsFit(
+  notification: Pick<
+    NewIdentityNotification,
+    'related_drop_id' | 'related_drop_2_id'
+  >
+): boolean {
+  return (
+    dropIdFits(notification.related_drop_id) &&
+    dropIdFits(notification.related_drop_2_id)
+  );
+}
+
+/** The WARN for a notification left out, naming only the ids that don't fit. */
+export function notificationLeftOutMessage(
+  notification: NotificationDropIds
+): string {
+  const tooLong = [
+    notification.related_drop_id,
+    notification.related_drop_2_id
+  ].filter((dropId) => !dropIdFits(dropId));
+  const naming =
+    tooLong.length === 1
+      ? `drop ${tooLong[0]} is`
+      : `drops ${tooLong.join(' and ')} are`;
+  return `Notification ${notification.cause} to ${notification.identity_id} left out: ${naming} longer than ${IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH} characters`;
+}
+
 export class IdentityNotificationsDb extends LazyDbAccessCompatibleService {
   private readonly logger = Logger.get(IdentityNotificationsDb.name);
 
@@ -256,19 +297,11 @@ export class IdentityNotificationsDb extends LazyDbAccessCompatibleService {
   private withStorableDropIds<T extends NewIdentityNotification>(
     notifications: T[]
   ): T[] {
-    const fits = (dropId: string | null) =>
-      dropId === null ||
-      dropId.length <= IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH;
     return notifications.filter((notification) => {
-      if (
-        fits(notification.related_drop_id) &&
-        fits(notification.related_drop_2_id)
-      ) {
+      if (notificationDropIdsFit(notification)) {
         return true;
       }
-      this.logger.warn(
-        `Notification ${notification.cause} to ${notification.identity_id} left out: drop ${notification.related_drop_id} or ${notification.related_drop_2_id} is longer than ${IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH} characters`
-      );
+      this.logger.warn(notificationLeftOutMessage(notification));
       return false;
     });
   }

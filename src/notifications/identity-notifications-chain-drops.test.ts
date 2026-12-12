@@ -72,7 +72,11 @@ describe('IdentityNotificationsDb: a notification naming a drop made on the 6529
       .mockImplementation(() => undefined);
   });
   afterEach(() => {
-    process.env.USER_NOTIFIER_ACTIVATED = notifierActivated;
+    if (notifierActivated === undefined) {
+      delete process.env.USER_NOTIFIER_ACTIVATED;
+    } else {
+      process.env.USER_NOTIFIER_ACTIVATED = notifierActivated;
+    }
     jest.restoreAllMocks();
   });
 
@@ -97,8 +101,10 @@ describe('IdentityNotificationsDb: a notification naming a drop made on the 6529
 
     expect(db.execute).not.toHaveBeenCalled();
     expect(identityMutesDb.filterMutedNotificationRows).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain(CHAIN_DROP);
+    // It names only the id that doesn't fit, not the reply's own.
+    expect(warn).toHaveBeenCalledWith(
+      `Notification DROP_REPLIED to recipient-1 left out: drop ${CHAIN_DROP} is longer than ${IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH} characters`
+    );
   });
 
   it('bulk inserts the other notifications and leaves out a reaction to it', async () => {
