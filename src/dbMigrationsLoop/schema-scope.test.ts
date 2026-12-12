@@ -7,6 +7,8 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
   ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
@@ -389,6 +391,14 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       ]
     },
     {
+      scope: 'validator-accounts',
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ]
+    },
+    {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
     }
@@ -666,6 +676,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-kind-first-activity-index',
     'voting-credit-returns',
     'validator-wallets',
+    'validator-accounts',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -683,7 +694,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'claims-media-upload',
     'market-depth-publication-lock',
     'voting-credit-returns',
-    'validator-wallets'
+    'validator-wallets',
+    'validator-accounts'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {
