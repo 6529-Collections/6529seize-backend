@@ -140,10 +140,12 @@ export interface BlockListReader {
 }
 
 /**
- * Reads a list in the form exportBlockList writes: an optional header up
- * to `---`, then `/ipfs/<raw CID>` and `//<double hash>` rules, comments
- * and blank lines. It fails closed: any other line (an unblock, another
- * CID form, a path) stops the read, so that no rule is ever skipped.
+ * Reads a list in the form exportBlockList writes: a header with
+ * `version: 1` up to a `---` line, then `/ipfs/<raw CID>` and
+ * `//<double hash>` rules, comments and blank lines. It fails closed: an
+ * empty file, a missing `version: 1` or `---` line, or any other line (an
+ * unblock, another CID form, a path) stops the read, so that a lost or
+ * cut file never reads as a list that blocks nothing.
  */
 export function readBlockList(text: string): BlockListReader {
   if (text.charCodeAt(0) === 0xfeff) {
@@ -151,6 +153,16 @@ export function readBlockList(text: string): BlockListReader {
   }
   const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
   const end = lines.indexOf('---');
+  if (end < 0) {
+    throw new Error('the block list has no `---` line after its header');
+  }
+  const versions = lines
+    .slice(0, end)
+    .filter((line) => /^version\s*:/.test(line))
+    .map((line) => line.slice(line.indexOf(':') + 1).trim());
+  if (versions.length !== 1 || versions[0] !== '1') {
+    throw new Error('the block list header needs one `version: 1` line');
+  }
   const raw = new Set<string>();
   const hashed = new Set<string>();
   for (let n = end + 1; n < lines.length; n++) {

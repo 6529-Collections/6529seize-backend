@@ -200,12 +200,36 @@ describe('readBlockList', () => {
       `//${'ab'.repeat(32)}`,
       'version: 1'
     ]) {
-      expect(() => readBlockList(`---\n${line}\n`)).toThrow(
-        'block list line 2'
+      expect(() => readBlockList(`version: 1\n---\n${line}\n`)).toThrow(
+        'block list line 3'
       );
     }
     expect(() =>
-      readBlockList(`${String.fromCharCode(0xfeff)}---\n/ipfs/${a}\n`)
+      readBlockList(
+        `${String.fromCharCode(0xfeff)}version: 1\n---\n/ipfs/${a}\n`
+      )
     ).toThrow('byte order mark');
+  });
+
+  it('never reads an empty or cut file as a list that blocks nothing', () => {
+    expect(() => readBlockList('')).toThrow('no `---` line');
+    expect(() => readBlockList('\n')).toThrow('no `---` line');
+    // Rules with no header at all.
+    expect(() => readBlockList(`/ipfs/${a}\n`)).toThrow('no `---` line');
+    // A header cut before its `---` line.
+    expect(() => readBlockList('version: 1\nname: made-up list\n')).toThrow(
+      'no `---` line'
+    );
+    // No version line, another version, or two.
+    for (const head of [
+      '',
+      'name: made-up list\n',
+      'version: 2\n',
+      'version: 1\nversion: 1\n'
+    ]) {
+      expect(() => readBlockList(`${head}---\n/ipfs/${a}\n`)).toThrow(
+        'one `version: 1` line'
+      );
+    }
   });
 });

@@ -331,7 +331,9 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   6 a minute. It pins only bytes that decode as a CE ProfileDoc.v1
   (`--allow-undecodable` also pins other bytes the chain names), and needs
   `--block-list <file>`, a list as `block-list-export.ts` writes it: a CID
-  on it is never read or pinned, and a line the run cannot read stops it.
+  on it is never read or pinned. A file without its `version: 1` and `---`
+  lines (an empty one included), or with a line the run cannot read, stops
+  it.
   `--dry-run` reads and checks only; `--verify-only <file>` asks gateways
   for a sample and checks the bytes.
 - With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
