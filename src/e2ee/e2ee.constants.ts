@@ -196,8 +196,42 @@ export const E2EE_RATE_LIMITS = {
     windowMs: DAY
   },
   /** Log and welcome ciphertext bytes per profile per UTC day. */
-  logBytesPerProfile: { scope: 'bytes', limit: 256 * MIB, windowMs: DAY }
+  logBytesPerProfile: { scope: 'bytes', limit: 256 * MIB, windowMs: DAY },
+  /**
+   * Post-quantum writes (approval-key announcements, enrolments and key
+   * grants) per profile. Enrolling grants every device at most once; renewals
+   * are one grant per device per ~166 days.
+   */
+  pqWritesPerProfile: { scope: 'pq', limit: 120, windowMs: HOUR }
 } satisfies Record<string, E2eeRateLimit>;
+
+/**
+ * Key grants signed by approval keys per enrolment (D258(b) contract v1.4,
+ * section 12). Every grant stays part of the chain the validity algorithm
+ * replays, and GET /e2ee/profiles/{id}/pq returns them all (about 11.2 KB
+ * each with its 10,476-character signature), so the count is bounded.
+ */
+export const E2EE_PQ_MAX_GRANTS_PER_ENROLMENT = 448;
+/**
+ * Grants signed by the root key (the recovery code) beyond that cap, so the
+ * recovery code still approves a new device once approval keys have used
+ * theirs: 512 grants in all, about 5.7 MB as the profile record, under the
+ * API's 6 MB response limit (a test keeps it there).
+ */
+export const E2EE_PQ_ROOT_GRANT_RESERVE = 64;
+/**
+ * Key grants stored per device key per enrolment, whoever signs them
+ * (renewals and re-approvals, the root key included): a device renewing every
+ * ~166 days takes about seven years to reach it, while a device cannot crowd
+ * out the others. A device at the cap can no longer be renewed by anyone; it
+ * registers a new device key, which the recovery code can approve while the
+ * enrolment is under its total.
+ */
+export const E2EE_PQ_MAX_GRANTS_PER_DEVICE = 16;
+/** An approved device seen within this window blocks a wallet reset. */
+export const E2EE_PQ_RESET_SEEN_WINDOW_MS = 7 * DAY;
+/** The enrolled-share metric counts profiles with a device seen this recently. */
+export const E2EE_PQ_CENSUS_SEEN_WINDOW_MS = 30 * DAY;
 
 export const E2EE_ERROR_CODES = {
   DISABLED: 'E2EE_DISABLED',
@@ -221,5 +255,8 @@ export const E2EE_ERROR_CODES = {
   BACKUP_QUOTA: 'E2EE_BACKUP_QUOTA',
   BACKUP_SEQ_CONFLICT: 'E2EE_BACKUP_SEQ_CONFLICT',
   ATTACHMENTS_DISABLED: 'E2EE_ATTACHMENTS_DISABLED',
-  STORAGE_UNAVAILABLE: 'E2EE_STORAGE_UNAVAILABLE'
+  STORAGE_UNAVAILABLE: 'E2EE_STORAGE_UNAVAILABLE',
+  BAD_PQ_ENROLMENT: 'E2EE_BAD_PQ_ENROLMENT',
+  BAD_PQ_GRANT: 'E2EE_BAD_PQ_GRANT',
+  PQ_CONFLICT: 'E2EE_PQ_CONFLICT'
 } as const;

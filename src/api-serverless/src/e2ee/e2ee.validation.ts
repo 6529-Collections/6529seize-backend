@@ -23,6 +23,10 @@ import {
   E2EE_WALLET_SIGNATURE_PATTERN
 } from '@/e2ee/e2ee-encoding';
 import { e2eeErrors } from '@/e2ee/e2ee-errors';
+import {
+  E2EE_PQ_MAX_ENROLMENT_DEVICES,
+  E2EE_PQ_SIGNATURE_BASE64_LENGTH
+} from '@/e2ee/e2ee-pq';
 import { ApiE2eeReportCategory } from '@/api/generated/models/ApiE2eeReportCategory';
 
 const UINT32_MAX = 4294967295;
@@ -163,7 +167,8 @@ export const e2eeClaimKeyPackagesSchema = Joi.object({
     .required(),
   group: hex32().optional(),
   claimer_device_key: hex32().required(),
-  ciphersuite: ciphersuite().optional()
+  ciphersuite: ciphersuite().optional(),
+  pq_aware: Joi.boolean().optional()
 });
 
 export const e2eeEligibilitySchema = Joi.object({
@@ -287,4 +292,61 @@ export const e2eeBackupChunkListQuerySchema = Joi.object({
     .min(1)
     .max(E2EE_BACKUP_LIST_MAX_LIMIT)
     .optional()
+});
+
+// ------------------------------------------- post-quantum device approval
+
+/** A signed string field: taken exactly as sent (no trimming). */
+const signedProfile = () => Joi.string().min(1).max(100);
+const uint8 = () => Joi.number().integer().min(0).max(255);
+
+export const e2eePqApprovalKeySchema = Joi.object({
+  approval_public_key: hex32().required(),
+  signature: sig64().required()
+});
+
+export const e2eePqEnrolmentSchema = Joi.object({
+  enrolment: Joi.object({
+    wallet: Joi.string().pattern(E2EE_WALLET_PATTERN).required(),
+    profile: signedProfile().required(),
+    key_type: uint8().required(),
+    root_key_hash: hex32().required(),
+    control_key_hash: hex32().required(),
+    previous_root_key_hash: hex32().required(),
+    device_set: hex32().required(),
+    nonce: hex32().required(),
+    issued_at: unixSeconds().required()
+  }).required(),
+  device_keys: Joi.array()
+    .items(hex32())
+    .min(1)
+    .max(E2EE_PQ_MAX_ENROLMENT_DEVICES)
+    .required(),
+  wallet_signature: Joi.string()
+    .pattern(E2EE_WALLET_SIGNATURE_PATTERN)
+    .max(20002)
+    .required()
+});
+
+export const e2eePqGrantSchema = Joi.object({
+  grant: Joi.object({
+    version: uint8().required(),
+    profile: signedProfile().required(),
+    enrolment: hex32().required(),
+    device_key: hex32().required(),
+    approval_key_hash: hex32().required(),
+    ciphersuites: Joi.array()
+      .items(Joi.number().integer().min(1).max(0xffff))
+      .min(1)
+      .max(4)
+      .required(),
+    issued_at: unixSeconds().required(),
+    expires_at: unixSeconds().required(),
+    signer_key_hash: hex32().required()
+  }).required(),
+  signer_public_key: hex32().required(),
+  signature: Joi.string()
+    .length(E2EE_PQ_SIGNATURE_BASE64_LENGTH)
+    .pattern(/^[A-Za-z0-9+/]+={0,2}$/)
+    .required()
 });

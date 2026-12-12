@@ -182,6 +182,12 @@ import { ApiE2eeKeyPackageStatus } from '@/api/generated/models/ApiE2eeKeyPackag
 import { ApiE2eeLogItem } from '@/api/generated/models/ApiE2eeLogItem';
 import { ApiE2eeLogPage } from '@/api/generated/models/ApiE2eeLogPage';
 import { ApiE2eeMe } from '@/api/generated/models/ApiE2eeMe';
+import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
+import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
+import { ApiE2eePqEnrolmentRequest } from '@/api/generated/models/ApiE2eePqEnrolmentRequest';
+import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
+import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
+import { ApiE2eePqProfile } from '@/api/generated/models/ApiE2eePqProfile';
 import { ApiE2eeRegisterDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterDeviceRequest';
 import { ApiE2eeRegisterLoginGrantDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterLoginGrantDeviceRequest';
 import { ApiE2eeReport } from '@/api/generated/models/ApiE2eeReport';
@@ -2539,6 +2545,22 @@ export type E2eeRenameDeviceRequest = Request<
   Record<string, never>
 >;
 
+export interface E2eeAnnouncePqApprovalKeyPathParams {
+  "device_key": string;
+}
+
+export type E2eeAnnouncePqApprovalKeyQuery = Record<string, never>;
+
+export type E2eeAnnouncePqApprovalKeyResponse = ApiE2eeDevice;
+
+export type E2eeAnnouncePqApprovalKeyRequest = Request<
+  E2eeAnnouncePqApprovalKeyPathParams,
+  ApiResponse<E2eeAnnouncePqApprovalKeyResponse>,
+  ApiE2eePqApprovalKeyRequest,
+  E2eeAnnouncePqApprovalKeyQuery,
+  Record<string, never>
+>;
+
 export interface E2eeRevokeDevicePathParams {
   "device_key": string;
 }
@@ -2758,6 +2780,34 @@ export type E2eeGetMeRequest = Request<
   Record<string, never>
 >;
 
+export type E2eeCreatePqEnrolmentPathParams = Record<string, never>;
+
+export type E2eeCreatePqEnrolmentQuery = Record<string, never>;
+
+export type E2eeCreatePqEnrolmentResponse = ApiE2eePqEnrolment;
+
+export type E2eeCreatePqEnrolmentRequest = Request<
+  E2eeCreatePqEnrolmentPathParams,
+  ApiResponse<E2eeCreatePqEnrolmentResponse>,
+  ApiE2eePqEnrolmentRequest,
+  E2eeCreatePqEnrolmentQuery,
+  Record<string, never>
+>;
+
+export type E2eeCreatePqGrantPathParams = Record<string, never>;
+
+export type E2eeCreatePqGrantQuery = Record<string, never>;
+
+export type E2eeCreatePqGrantResponse = ApiE2eePqGrant;
+
+export type E2eeCreatePqGrantRequest = Request<
+  E2eeCreatePqGrantPathParams,
+  ApiResponse<E2eeCreatePqGrantResponse>,
+  ApiE2eePqGrantRequest,
+  E2eeCreatePqGrantQuery,
+  Record<string, never>
+>;
+
 export interface E2eeGetProfileDevicesPathParams {
   "profile_id": string;
 }
@@ -2773,6 +2823,22 @@ export type E2eeGetProfileDevicesRequest = Request<
   ApiResponse<E2eeGetProfileDevicesResponse>,
   never,
   E2eeGetProfileDevicesQuery,
+  Record<string, never>
+>;
+
+export interface E2eeGetProfilePqPathParams {
+  "profile_id": string;
+}
+
+export type E2eeGetProfilePqQuery = Record<string, never>;
+
+export type E2eeGetProfilePqResponse = ApiE2eePqProfile;
+
+export type E2eeGetProfilePqRequest = Request<
+  E2eeGetProfilePqPathParams,
+  ApiResponse<E2eeGetProfilePqResponse>,
+  never,
+  E2eeGetProfilePqQuery,
   Record<string, never>
 >;
 
