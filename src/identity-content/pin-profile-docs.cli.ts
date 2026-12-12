@@ -7,6 +7,7 @@ import {
 import { IpfsAddPinner } from './ipfs-add-pinner';
 import { pinProfileDocs, PinDocsReport } from './pin-profile-docs';
 import { ProfileDocHistory, readProfileDocHistory } from './profile-doc-cids';
+import { checkProviders, DEFAULT_ROUTING_URL } from './provider-check';
 import {
   checkThroughGateways,
   DEFAULT_PUBLIC_GATEWAYS,
@@ -24,10 +25,13 @@ import {
  *     [--dry-run] [--from <height>] [--limit <n>]
  *     [--verify-sample <n>] [--gateways <url,url>]
  *     [--verify-only <file of CIDs>]
+ *     [--providers-peer <peer id>] [--routing <url>]
  *
  * --dry-run reads and checks every document and pins nothing. The run
  * writes cids.txt (the documents asked for), report.json and problems.json
- * to --out.
+ * to --out. With --providers-peer, the verify step also asks delegated
+ * routing (--routing, by default delegated-ipfs.dev) whether that peer
+ * provides each sampled CID, and writes providers.json.
  */
 
 interface Args {
@@ -40,6 +44,8 @@ interface Args {
   verifySample: number;
   gateways: string[];
   verifyOnly: string | null;
+  providersPeer: string | null;
+  routing: string;
 }
 
 function parseArgs(argv: readonly string[]): Args {
@@ -52,7 +58,9 @@ function parseArgs(argv: readonly string[]): Args {
     limit: null,
     verifySample: 200,
     gateways: [...DEFAULT_PUBLIC_GATEWAYS],
-    verifyOnly: null
+    verifyOnly: null,
+    providersPeer: null,
+    routing: DEFAULT_ROUTING_URL
   };
   const count = (name: string, value: string | undefined): number => {
     const n = Number(value);
@@ -100,6 +108,14 @@ function parseArgs(argv: readonly string[]): Args {
         args.verifyOnly = value;
         i++;
         break;
+      case '--providers-peer':
+        args.providersPeer = value || null;
+        i++;
+        break;
+      case '--routing':
+        args.routing = value ?? '';
+        i++;
+        break;
       default:
         throw new Error(`Unknown argument ${flag}`);
     }
@@ -132,6 +148,16 @@ async function verify(args: Args, cids: readonly string[]) {
   });
   const result = { ...report, ms: Date.now() - started };
   writeJson(args.out, 'verify.json', result);
+  if (args.providersPeer) {
+    const providers = await checkProviders(sample, {
+      peerId: args.providersPeer,
+      routingUrl: args.routing
+    });
+    writeJson(args.out, 'providers.json', providers);
+    log(
+      `providers: checked ${providers.checked}, listed ${providers.listed}, not listed ${providers.notListed}, failures ${JSON.stringify(providers.failures)}`
+    );
+  }
   log(
     `verify: checked ${report.checked}, verified ${report.verified}, mismatched ${report.mismatched}, unreachable ${report.unreachable}`
   );
