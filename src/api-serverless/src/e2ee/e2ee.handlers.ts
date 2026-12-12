@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { getLegacyQuotaKey } from '@/api/auth/access-token-wallet';
 import {
   getAccessTokenSessionOrNull,
   getAuthenticationContext
@@ -14,6 +16,7 @@ import {
 } from '@/api/e2ee/e2ee-context';
 import { E2eeDevicesService } from '@/api/e2ee/e2ee-devices.service';
 import { E2eeGroupsService } from '@/api/e2ee/e2ee-groups.service';
+import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
 import {
   e2eeBackupChunkListQuerySchema,
   e2eeBackupChunkUploadSchema,
@@ -35,6 +38,11 @@ import {
   e2eeGroupParamSchema,
   e2eeLogQuerySchema,
   e2eeProfileDevicesQuerySchema,
+  e2eePqApprovalKeySchema,
+  e2eePqEnrolmentSchema,
+  e2eePqFirstRequestSchema,
+  e2eePqFirstActionSchema,
+  e2eePqGrantSchema,
   e2eeProfileIdParamSchema,
   e2eeRegisterDeviceSchema,
   e2eeRegisterLoginGrantDeviceSchema,
@@ -73,6 +81,15 @@ import { ApiE2eeKeyPackageStatus } from '@/api/generated/models/ApiE2eeKeyPackag
 import { ApiE2eeLogItem } from '@/api/generated/models/ApiE2eeLogItem';
 import { ApiE2eeLogPage } from '@/api/generated/models/ApiE2eeLogPage';
 import { ApiE2eeMe } from '@/api/generated/models/ApiE2eeMe';
+import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
+import { ApiE2eePqFirstAction } from '@/api/generated/models/ApiE2eePqFirstAction';
+import { ApiE2eePqFirstRequest } from '@/api/generated/models/ApiE2eePqFirstRequest';
+import { ApiE2eePqFirstState } from '@/api/generated/models/ApiE2eePqFirstState';
+import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
+import { ApiE2eePqEnrolmentRequest } from '@/api/generated/models/ApiE2eePqEnrolmentRequest';
+import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
+import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
+import { ApiE2eePqProfile } from '@/api/generated/models/ApiE2eePqProfile';
 import { ApiE2eeRegisterDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterDeviceRequest';
 import { ApiE2eeRegisterLoginGrantDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterLoginGrantDeviceRequest';
 import { ApiE2eeReport } from '@/api/generated/models/ApiE2eeReport';
@@ -87,6 +104,7 @@ import { ApiE2eeWelcome } from '@/api/generated/models/ApiE2eeWelcome';
 import {
   E2eeAckWelcomeRequest,
   E2eeActivateBackupRequest,
+  E2eeAnnouncePqApprovalKeyRequest,
   E2eeAppendBackupChunkRequest,
   E2eeCheckEligibilityRequest,
   E2eeClaimKeyPackagesRequest,
@@ -94,6 +112,11 @@ import {
   E2eeCompleteBlobRequest,
   E2eeCreateBackupRequest,
   E2eeCreateBlobRequest,
+  E2eeCreatePqEnrolmentRequest,
+  GetE2eePqFirstEnrolmentRequest,
+  RequestE2eePqFirstEnrolmentRequest,
+  ActOnE2eePqFirstEnrolmentRequest,
+  E2eeCreatePqGrantRequest,
   E2eeDeleteBackupsRequest,
   E2eeGetBackupChunkRequest,
   E2eeGetBackupRequest,
@@ -109,6 +132,7 @@ import {
   E2eeGetGroupRequest,
   E2eeGetMeRequest,
   E2eeGetProfileDevicesRequest,
+  E2eeGetProfilePqRequest,
   E2eeGetWelcomesRequest,
   E2eeListBackupChunksRequest,
   E2eeLookupDevicesRequest,
@@ -148,15 +172,14 @@ export function createE2eeServices(
     devices: new E2eeDevicesService(deps),
     groups: new E2eeGroupsService(deps),
     blobs: new E2eeBlobsService(deps),
+    pq: new E2eePqService(deps),
     backups: new E2eeBackupsService({ ...backupDeps, e2ee: deps })
   };
 }
 
 const services = createE2eeServices(defaultE2eeServiceDeps);
 
-async function e2eeCaller(
-  req: Request<any, any, any, any, any>
-): Promise<string> {
+async function directE2eeContext(req: Request<any, any, any, any, any>) {
   if (!isE2eeEnabled()) throw e2eeErrors.disabled();
   const context = await getAuthenticationContext(
     req,
@@ -169,7 +192,31 @@ async function e2eeCaller(
   if (!profileId) {
     throw e2eeErrors.forbidden('Create a profile to use encrypted messaging');
   }
-  return profileId;
+  return { profileId, context };
+}
+
+async function e2eeCaller(req: Request<any, any, any, any, any>) {
+  return (await directE2eeContext(req)).profileId;
+}
+
+async function firstCaller(req: Request<any, any, any, any, any>) {
+  const { profileId, context } = await directE2eeContext(req);
+  // Never derive a quota identity from the body, headers or cached wallet
+  // context alone. Preserve the existing session-v2 principal byte for byte.
+  const wallet = context.authenticatedWallet;
+  const session = context.accessTokenSession?.sessionId;
+  const legacy = session == null ? getLegacyQuotaKey(req.user) : null;
+  if (!wallet || (!session && !legacy)) {
+    throw e2eeErrors.forbidden(
+      'First enrolment requires an authenticated caller'
+    );
+  }
+  const principal = createHash('sha256')
+    .update(
+      JSON.stringify(session ? [wallet, session] : [wallet, 'legacy', legacy])
+    )
+    .digest('hex');
+  return { profileId, principal };
 }
 
 const deviceKeyOf = (req: { params: { device_key: string } }) =>
@@ -190,6 +237,7 @@ function body<T>(value: unknown, schema: Joi.Schema): T {
 export async function handleE2eeGetMe(
   req: E2eeGetMeRequest
 ): Promise<ApiE2eeMe> {
+  req.res?.set('Cache-Control', 'private, no-store');
   return services.devices.getMe(await e2eeCaller(req));
 }
 
@@ -465,6 +513,85 @@ export async function handleE2eeReportMessage(
   return services.blobs.report(
     caller,
     body<ApiE2eeReportRequest>(req.body, e2eeReportSchema)
+  );
+}
+
+// --------------------------------------------- post-quantum device approval
+
+export async function handleE2eeAnnouncePqApprovalKey(
+  req: E2eeAnnouncePqApprovalKeyRequest
+): Promise<ApiE2eeDevice> {
+  const caller = await e2eeCaller(req);
+  return services.pq.announceApprovalKey(
+    caller,
+    deviceKeyOf(req),
+    body<ApiE2eePqApprovalKeyRequest>(req.body, e2eePqApprovalKeySchema)
+  );
+}
+
+export async function handleGetE2eePqFirstEnrolment(
+  req: GetE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  const { profileId, principal } = await firstCaller(req);
+  const key = req.query.device_key;
+  return services.pq.getFirstState(
+    profileId,
+    key === undefined ? undefined : validateE2ee(key, e2eeDeviceKeyParamSchema),
+    principal
+  );
+}
+
+export async function handleRequestE2eePqFirstEnrolment(
+  req: RequestE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  const { profileId, principal } = await firstCaller(req);
+  return services.pq.requestFirst(
+    profileId,
+    body<ApiE2eePqFirstRequest>(req.body, e2eePqFirstRequestSchema),
+    principal
+  );
+}
+
+export async function handleActOnE2eePqFirstEnrolment(
+  req: ActOnE2eePqFirstEnrolmentRequest
+): Promise<ApiE2eePqFirstState> {
+  req.res?.set('Cache-Control', 'private, no-store');
+  const { profileId, principal } = await firstCaller(req);
+  return services.pq.actOnFirst(
+    profileId,
+    body<ApiE2eePqFirstAction>(req.body, e2eePqFirstActionSchema),
+    principal
+  );
+}
+
+export async function handleE2eeCreatePqEnrolment(
+  req: E2eeCreatePqEnrolmentRequest
+): Promise<ApiE2eePqEnrolment> {
+  const caller = await e2eeCaller(req);
+  return services.pq.createEnrolment(
+    caller,
+    body<ApiE2eePqEnrolmentRequest>(req.body, e2eePqEnrolmentSchema)
+  );
+}
+
+export async function handleE2eeCreatePqGrant(
+  req: E2eeCreatePqGrantRequest
+): Promise<ApiE2eePqGrant> {
+  const caller = await e2eeCaller(req);
+  return services.pq.createGrant(
+    caller,
+    body<ApiE2eePqGrantRequest>(req.body, e2eePqGrantSchema)
+  );
+}
+
+export async function handleE2eeGetProfilePq(
+  req: E2eeGetProfilePqRequest
+): Promise<ApiE2eePqProfile> {
+  await e2eeCaller(req);
+  return services.pq.getProfilePq(
+    validateE2ee(req.params.profile_id, e2eeProfileIdParamSchema)
   );
 }
 

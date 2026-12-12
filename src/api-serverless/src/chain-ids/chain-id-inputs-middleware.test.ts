@@ -1,4 +1,19 @@
+jest.mock('@/api/auth/auth', () => ({
+  maybeAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  needsAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  getAuthenticationContext: jest.fn()
+}));
+
 import express from 'express';
+import { getAuthenticationContext } from '@/api/auth/auth';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { e2eeDb } from '@/e2ee/e2ee.db';
+import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
+import { E2EE_PQ_VECTORS } from '@/tests/fixtures/e2ee-pq.fixture';
 import fc from 'fast-check';
 import * as http from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -216,6 +231,18 @@ describe('chainIdInputs', () => {
     });
   });
 
+  it.each([
+    ['/e2ee/pq/grants', 'grant'],
+    ['/e2ee/pq/enrolments', 'enrolment']
+  ])('leaves the signed profile in %s untouched', async (url, field) => {
+    const req = await send(resolver, url, {
+      method: 'POST',
+      body: { [field]: { profile: IDENTITY } }
+    });
+    expect(req.body).toEqual({ [field]: { profile: IDENTITY } });
+    expect(resolver.toSiteIds).not.toHaveBeenCalled();
+  });
+
   it('asks the resolver once per kind', async () => {
     await send(resolver, `/v3/waves/${WAVE}/competitions/${DECISION}/entries`, {
       method: 'POST',
@@ -376,6 +403,15 @@ describe('chainIdInputs in an Express app', () => {
     router.get('/drops', echo);
     router.post('/drops', echo);
     router.get('/waves/:id', echo);
+    router.use(generatedOpenApiRoutes);
+    const errors: express.ErrorRequestHandler = (err, _req, res, next) => {
+      if (err instanceof ApiCompliantException) {
+        res.status(err.getStatusCode()).send(apiCompliantErrorBody(err));
+        return;
+      }
+      next(err);
+    };
+    router.use(errors);
     app.use('/api', router);
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -423,6 +459,74 @@ describe('chainIdInputs in an Express app', () => {
       wave_id: WAVE_ID,
       author: PROFILE_ID,
       ids: `${DROP_ID},${UNKNOWN}`
+    });
+  });
+
+  describe('post-quantum device approval', () => {
+    const originalFlag = process.env.E2EE_DMS_ENABLED;
+
+    beforeEach(() => {
+      process.env.E2EE_DMS_ENABLED = 'true';
+      jest.mocked(getAuthenticationContext).mockResolvedValue({
+        isAuthenticatedAsProxy: () => false,
+        getActingAsId: () => PROFILE_ID
+      } as never);
+    });
+
+    afterEach(() => {
+      if (originalFlag === undefined) delete process.env.E2EE_DMS_ENABLED;
+      else process.env.E2EE_DMS_ENABLED = originalFlag;
+      jest.restoreAllMocks();
+      jest.mocked(getAuthenticationContext).mockReset();
+    });
+
+    it('returns the same PQ record by chain identity and profile id', async () => {
+      jest
+        .spyOn(e2eeDb, 'executeNativeQueriesInTransaction')
+        .mockImplementation((read) => read({} as never));
+      const lookup = jest
+        .spyOn(e2eeDb, 'getCurrentPqEnrolment')
+        .mockResolvedValue(null);
+      jest.spyOn(e2eeDb, 'getPreviousPqEnrolments').mockResolvedValue([]);
+      jest.spyOn(e2eeDb, 'getDevicesOfProfile').mockResolvedValue([]);
+      const get = async (id: string) => {
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/e2ee/profiles/${id}/pq`
+        );
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const record = await get(PROFILE_ID);
+      expect(record).toMatchObject({ profile_id: PROFILE_ID });
+      expect(await get(IDENTITY)).toEqual(record);
+      expect(lookup.mock.calls.map(([id]) => id)).toEqual([
+        PROFILE_ID,
+        PROFILE_ID
+      ]);
+    });
+
+    it('rejects a chain id in a signed grant without rewriting its profile', async () => {
+      jest.spyOn(e2eeDb, 'hitRateCounters').mockResolvedValue(new Map());
+      const lookup = jest.spyOn(e2eeDb, 'getPqGrant').mockResolvedValue(null);
+      const vector = E2EE_PQ_VECTORS.grants[0];
+      const response = await fetch(
+        `http://127.0.0.1:${port}/api/e2ee/pq/grants`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            grant: { ...vector.fields, profile: IDENTITY },
+            signer_public_key: vector.signer_public_key,
+            signature: vector.signature
+          })
+        }
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: 'E2EE_BAD_PQ_GRANT',
+        reason: 'profile'
+      });
+      expect(lookup).not.toHaveBeenCalled();
     });
   });
 

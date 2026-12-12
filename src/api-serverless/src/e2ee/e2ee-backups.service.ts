@@ -135,6 +135,21 @@ export class E2eeBackupsService {
     );
   }
 
+  /** Recheck after acquiring the same profile lock as device revocation. */
+  private async lockWriter(
+    profileId: string,
+    deviceKey: string,
+    connection: Parameters<E2eeBackupRepository['lockProfile']>[1]
+  ): Promise<void> {
+    await this.repo.lockProfile(profileId, connection);
+    await requireOwnActiveDevice(
+      this.deps.e2ee,
+      profileId,
+      deviceKey,
+      connection
+    );
+  }
+
   /** Object deletes run after the metadata delete committed (best effort). */
   private async deleteObjects(keys: readonly string[]): Promise<void> {
     if (!keys.length) return;
@@ -210,7 +225,7 @@ export class E2eeBackupsService {
     };
     const replacedKeys = await this.repo.executeNativeQueriesInTransaction(
       async (connection) => {
-        await this.repo.lockProfile(callerProfileId, connection);
+        await this.lockWriter(callerProfileId, request.device_key, connection);
         if (await this.repo.getBackup(request.backup_id, connection)) {
           throw e2eeErrors.badRequest('backup_id is already in use');
         }
@@ -273,7 +288,11 @@ export class E2eeBackupsService {
     try {
       return await this.repo.executeNativeQueriesInTransaction(
         async (connection) => {
-          await this.repo.lockProfile(callerProfileId, connection);
+          await this.lockWriter(
+            callerProfileId,
+            request.device_key,
+            connection
+          );
           // The generation row stays locked until commit, so next_seq cannot
           // move between the precondition and the insert.
           const backup = requireOwn(
@@ -366,12 +385,14 @@ export class E2eeBackupsService {
     await requireOwnActiveDevice(this.deps.e2ee, callerProfileId, deviceKey);
     const { backup, keys } = await this.repo.executeNativeQueriesInTransaction(
       async (connection) => {
-        await this.repo.lockProfile(callerProfileId, connection);
+        await this.lockWriter(callerProfileId, deviceKey, connection);
         const target = await this.ownBackup(
           callerProfileId,
           backupId,
           connection
         );
+        // A late retry must leave a newer pending rotation alone.
+        if (target.active) return { backup: target, keys: [] };
         const others = (
           await this.repo.listProfileBackups(callerProfileId, connection)
         )
@@ -379,7 +400,6 @@ export class E2eeBackupsService {
           .filter((id) => id !== backupId);
         const objectKeys = await this.repo.listObjectKeys(others, connection);
         await this.repo.deleteBackups(others, connection);
-        if (target.active) return { backup: target, keys: objectKeys };
         const activatedAt = this.now();
         await this.repo.activateBackup(backupId, activatedAt, connection);
         return {
@@ -410,7 +430,7 @@ export class E2eeBackupsService {
     );
     const { backup, keys } = await this.repo.executeNativeQueriesInTransaction(
       async (connection) => {
-        await this.repo.lockProfile(callerProfileId, connection);
+        await this.lockWriter(callerProfileId, request.device_key, connection);
         const target = await this.ownBackup(
           callerProfileId,
           backupId,

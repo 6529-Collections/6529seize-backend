@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
+import { createHash } from 'node:crypto';
 import { getIp } from '../policies/policies';
 import {
   clearConfigCache,
@@ -13,6 +14,12 @@ import {
 
 const mockJwtSecret = 'rate-limit-test-jwt-secret';
 const WALLET = '0x123abc0000000000000000000000000000000def';
+// bearer() uses an opaque pre-session fixture without a validated issuance.
+const WALLET_BUDGET =
+  'wallet:' +
+  createHash('sha256')
+    .update(JSON.stringify([WALLET]))
+    .digest('hex');
 const OTHER_WALLET = '0x456def0000000000000000000000000000000abc';
 const AUTHENTICATED_ADDRESS_CONFIG = {
   burst: 240,
@@ -152,7 +159,7 @@ describe('rateLimitingMiddleware', () => {
     await middleware(req as Request, res as Response, next);
 
     expect(rateLimitingService.checkRateLimit).toHaveBeenCalledWith(
-      `wallet:${WALLET}`,
+      WALLET_BUDGET,
       expect.objectContaining({
         burst: 30,
         sustainedRps: 10,
@@ -171,7 +178,7 @@ describe('rateLimitingMiddleware', () => {
     await middleware(req as Request, res as Response, next);
 
     expect(rateLimitingService.checkRateLimit).toHaveBeenCalledWith(
-      `wallet:${WALLET}`,
+      WALLET_BUDGET,
       expect.any(Object)
     );
   });
@@ -365,7 +372,7 @@ describe('rateLimitingMiddleware', () => {
     await middleware(req as Request, res as Response, next);
 
     expect(rateLimitingService.checkRateLimit).toHaveBeenCalledWith(
-      `wallet:${WALLET}`,
+      WALLET_BUDGET,
       expect.objectContaining({ burst: 30 })
     );
   });
@@ -446,7 +453,7 @@ describe('rateLimitingMiddleware', () => {
 
       expect(rateLimitingService.checkRateLimit).toHaveBeenCalledTimes(2);
       expect(rateLimitingService.checkRateLimit).toHaveBeenCalledWith(
-        `wallet:${WALLET}`,
+        WALLET_BUDGET,
         expect.objectContaining({ burst: 30, sustainedRps: 10 })
       );
       expect(rateLimitingService.checkRateLimit).toHaveBeenCalledWith(
@@ -548,7 +555,7 @@ describe('rateLimitingMiddleware', () => {
       await rateLimitingMiddleware()(req as Request, res as Response, next);
 
       expect(checkedKeys()).toEqual([
-        `wallet:${WALLET}`,
+        WALLET_BUDGET,
         'ip-auth:2001:db8:1:2::/64'
       ]);
     });

@@ -449,6 +449,12 @@ export const E2EE_RATE_COUNTERS_TABLE = 'e2ee_rate_counters';
 export const E2EE_BACKUPS_TABLE = 'e2ee_backups';
 export const E2EE_BACKUP_CHUNKS_TABLE = 'e2ee_backup_chunks';
 export const E2EE_CIPHERTEXT_OBJECTS_TABLE = 'e2ee_ciphertext_objects';
+// Post-quantum device approval (D258(b)): wallet-signed enrolments and the
+// SLH-DSA key grants that approve devices under them.
+export const E2EE_PQ_ENROLMENTS_TABLE = 'e2ee_pq_enrolments';
+export const E2EE_PQ_GRANTS_TABLE = 'e2ee_pq_grants';
+export const E2EE_PQ_REQUESTS_TABLE = 'e2ee_pq_requests';
+export const E2EE_PQ_IDENTITY_REVISIONS_TABLE = 'e2ee_pq_identity_revisions';
 
 export const MEME_COLLABORATIONS_TABLE = 'meme_collaborations';
 export const MEME_COLLABORATION_INVITATIONS_TABLE =

@@ -960,9 +960,13 @@ buckets keyed by the API Gateway source IP, with IPv6 addresses grouped by
 their /64 prefix (zone ids ignored, IPv4-mapped addresses keyed by their IPv4
 address, and any address that cannot be parsed sharing one `ipv6-unparsed`
 key). Anonymous requests use `ip:<address>` with the
-unauthenticated limits. A request with a valid access token uses its
-`wallet:<address>` bucket with the authenticated limits and also a
-per-address ceiling `ip-auth:<address>` (defaults 240 burst, 60 requests per
+unauthenticated limits. For authenticated requests, each wallet gets a
+separate budget per verified sign-in. A v2 session keeps its budget across
+renewals. A legacy token uses its issuance ID. The limiter stores the budget
+under `wallet:<digest>`, a SHA-256 digest of the wallet and sign-in identity.
+If neither ID is available, the wallet shares one budget. Except for session
+refresh, authenticated requests with a known source address also count
+toward the shared ceiling `ip-auth:<address>` (defaults 240 burst, 60 requests per
 second over 60 seconds; `API_RATE_LIMIT_AUTH_IP_BURST`,
 `API_RATE_LIMIT_AUTH_IP_SUSTAINED_RPS`,
 `API_RATE_LIMIT_AUTH_IP_SUSTAINED_WINDOW_SECONDS`). `GET /api/auth/nonce`,
@@ -3730,7 +3734,7 @@ against the pinned address. Funding never grants settings or on-chain admin righ
 
 ### End-to-end encrypted messaging (D109)
 
-The API serves 35 generated `x-6529-router` routes under `/e2ee/...`
+The API serves 43 generated `x-6529-router` routes under `/e2ee/...`
 (handlers in `src/api-serverless/src/e2ee/`, database and pure helpers in
 `src/e2ee/`). They are on only when `E2EE_DMS_ENABLED` is `true`, or when it is
 unset and `NODE_ENV` is `local` or `development`; otherwise they return 404
@@ -3747,7 +3751,8 @@ New tables, created by `dbMigrationsLoop` entity sync: `e2ee_devices`,
 `e2ee_key_packages`, `e2ee_groups`, `e2ee_group_epochs`, `e2ee_group_roster`,
 `e2ee_log`, `e2ee_welcomes`, `e2ee_welcome_deliveries`, `e2ee_blobs`,
 `e2ee_blob_chunks`, `e2ee_reports`, `e2ee_report_access_log`,
-`e2ee_push_throttle`, `e2ee_rate_counters`, and for encrypted message-history
+`e2ee_push_throttle`, `e2ee_rate_counters`, `e2ee_pq_enrolments`,
+`e2ee_pq_grants`, and for encrypted message-history
 backups `e2ee_backups`, `e2ee_backup_chunks` and `e2ee_ciphertext_objects`
 (the MySQL implementation of the `E2eeCiphertextStore` object-store interface,
 which an S3 store can replace). Their SQL is a private query
@@ -3773,9 +3778,36 @@ optional `E2EE_TRUST_AND_SAFETY_GROUP_ID` group through
 DB-backed fixed windows, and retention runs opportunistically in the API
 (no new Lambda). E2EE reads use the primary pool.
 
+Post-quantum device approval (D258(b)) adds four routes
+(`POST /e2ee/devices/{device_key}/pq-key`, `POST /e2ee/pq/enrolments`,
+`POST /e2ee/pq/grants`, `GET /e2ee/profiles/{profile_id}/pq`) and the tables
+`e2ee_pq_enrolments` and `e2ee_pq_grants`, plus three nullable approval-key
+columns and a nullable effective revocation time on `e2ee_devices`.
+The rebuild check retains all three tables as EXEMPT. The API requires
+an active encrypted backup for new enrolments and verifies wallet signatures
+(EIP-712, EIP-1271 on mainnet) and SLH-DSA-SHAKE-128s key grants with
+`@noble/post-quantum` (pinned 0.7.1, ESM-only: bundled to CommonJS by
+esbuild, and rewritten for Jest by `scripts/jest-esm-to-cjs.cjs`), stores only
+grants valid under the chain, and reads the server verdict (`pq` on every
+device record) without verifying signatures; revocations take the profile
+lock first and land after the profile's latest grant, so stored grants stay
+valid. Enrolment immediately requires approval for claims, roster additions
+and repairs. Claims and roster writes lock target profiles and recheck
+expiry before commit. The cutoff extends the requirement to unenrolled
+profiles, except for their own roster repairs. The `/e2ee/me` and profile
+proof reads each use a consistent snapshot. A first enrolment stays private
+until an independent prior device or wallet signs its notice receipt, waits
+48 hours, and signs a separate confirmation. The server checks the exact
+proposal, primary, wallet membership history, backup generation and active
+devices under the profile lock. Wallet-only reset is disabled. A daily
+EMF census (`6529/E2EE` `PqEnrolledShare`) is claimed through
+`e2ee_rate_counters` on the write path. See
+[e2ee-messaging.md](./e2ee-messaging.md).
+
 After commit, the API sends best-effort WebSocket hints to primary
 connections (`E2EE_GROUP_EVENT`, `E2EE_WELCOME`, `E2EE_DEVICE_ADDED`,
-`E2EE_DEVICE_REVOKED`, `E2EE_ROSTER_CHANGED`; items inline only up to 16 KiB)
+`E2EE_DEVICE_REVOKED`, `E2EE_ROSTER_CHANGED`, `E2EE_PQ_CHANGED`; items inline
+only up to 16 KiB)
 and, throttled to one per (profile, group) per 60 s through
 `e2ee_push_throttle`, enqueues `{ "type": "e2ee_wake", "profile_ids", "reason" }`
 on the existing `firebase-push-notifications` queue. Separately, the API

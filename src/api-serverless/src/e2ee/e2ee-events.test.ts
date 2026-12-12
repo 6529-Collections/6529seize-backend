@@ -48,6 +48,57 @@ describe('E2EE websocket events', () => {
     ).toBeLessThan(28 * 1024);
   });
 
+  it('sends a private wake to all owner connections and no other identity', async () => {
+    const send = jest.fn(async (_id: string, _message: string) => undefined);
+    const publisher = new WsE2eeEventPublisher(
+      {} as unknown as E2eeDb,
+      async (ids) => {
+        expect(ids).toEqual(['owner']);
+        return [
+          { connectionId: 'device', identityId: 'owner' },
+          { connectionId: 'wallet', identityId: 'owner' },
+          { connectionId: 'partner', identityId: 'partner' }
+        ];
+      },
+      send,
+      async () => false
+    );
+    await publisher.pqChanged(['owner'], { profile_id: 'owner' });
+    const hint = JSON.stringify({
+      type: 'E2EE_PQ_CHANGED',
+      data: { profile_id: 'owner' }
+    });
+    expect(send.mock.calls).toEqual([
+      ['device', hint],
+      ['wallet', hint]
+    ]);
+  });
+
+  it('sends E2EE_PQ_CHANGED with the changed profile (D258(b))', async () => {
+    const sent: { connectionId: string; message: string }[] = [];
+    const publisher = new WsE2eeEventPublisher(
+      {} as unknown as E2eeDb,
+      async (profileIds) =>
+        profileIds.map((identityId) => ({
+          connectionId: `c-${identityId}`,
+          identityId
+        })),
+      async (connectionId, message) => {
+        sent.push({ connectionId, message });
+      },
+      jest.fn(async () => undefined)
+    );
+    await publisher.pqChanged(['p1', 'p2', 'p1'], { profile_id: 'p1' });
+    const message = JSON.stringify({
+      type: 'E2EE_PQ_CHANGED',
+      data: { profile_id: 'p1' }
+    });
+    expect(sent).toEqual([
+      { connectionId: 'c-p1', message },
+      { connectionId: 'c-p2', message }
+    ]);
+  });
+
   it('sends hints to every primary connection and never throws', async () => {
     const sent: { connectionId: string; message: string }[] = [];
     const publisher = new WsE2eeEventPublisher(

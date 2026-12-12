@@ -1,5 +1,11 @@
 import type { Config } from 'jest';
 
+/**
+ * Files of the ESM-only @noble packages, including their nested
+ * node_modules (@noble/post-quantum bundles @noble/hashes 2.x there).
+ */
+const NOBLE_ESM_FILES = String.raw`[/\\]node_modules[/\\]@noble[/\\](post-quantum|curves|ciphers)[/\\].+\.js$`;
+
 const config: Config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -8,9 +14,15 @@ const config: Config = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   transform: {
-    '^.+\\.ts?$': 'ts-jest'
+    '^.+\\.ts?$': 'ts-jest',
+    // @noble/post-quantum (D258(b) device approval) and the @noble 2.x
+    // packages it imports ship ES modules only: rewrite those, and only
+    // those, to CommonJS (see the transform file for why).
+    [NOBLE_ESM_FILES]: '<rootDir>/scripts/jest-esm-to-cjs.cjs'
   },
-  transformIgnorePatterns: ['<rootDir>/node_modules/'],
+  transformIgnorePatterns: [
+    '<rootDir>/node_modules/(?!@noble/(post-quantum|curves|ciphers)/)'
+  ],
   modulePathIgnorePatterns: ['<rootDir>/src/.*/dist/'],
   testPathIgnorePatterns: [
     '<rootDir>/build/',

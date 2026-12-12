@@ -363,18 +363,18 @@ Both limits are checked for each request. If either limit is exceeded, the reque
 
 The rate limiter identifies users in the following priority order:
 
-1. **Authenticated Wallet** (highest priority)
-
-   - Uses the wallet address from JWT authentication
-   - Gets higher rate limits (authenticated config)
-   - Format: `wallet:{walletAddress}`
-
-2. **Signed Internal Request** (for SSR requests)
+1. **Signed Internal Request** (for SSR requests)
 
    - Used for server-side requests from the web app (e.g., AWS Elastic Beanstalk)
    - Requires signed headers to prevent spoofing
    - **Skips rate limiting entirely** (bypasses all rate limit checks)
    - The signature ensures only the web app (with the secret) can generate valid requests
+
+2. **Authenticated wallet and verified sign-in**
+
+   - Each wallet has a separate budget for each verified sign-in. A v2 session keeps its budget across renewals. A legacy token uses its issuance ID.
+   - The rate limiter stores the budget under `wallet:<digest>`, using a SHA-256 digest of the wallet and sign-in identity. If neither ID is available, the budget is shared by that wallet.
+   - The shared source address ceiling `ip-auth:<address>` still applies when the source address is known. Session refresh uses its own budget.
 
 3. **IP Address** (fallback)
    - Used when no authentication or internal request headers are present
@@ -449,14 +449,14 @@ Rate limiting is configured via environment variables (see `.env.sample`):
 
 **Authenticated Users:**
 
-- `API_RATE_LIMIT_AUTH_BURST`: Burst limit per second (default: 30)
-- `API_RATE_LIMIT_AUTH_SUSTAINED_RPS`: Sustained requests per second (default: 10)
+- `API_RATE_LIMIT_AUTH_BURST`: Burst limit per second (default: 45)
+- `API_RATE_LIMIT_AUTH_SUSTAINED_RPS`: Sustained requests per second (default: 15)
 - `API_RATE_LIMIT_AUTH_SUSTAINED_WINDOW_SECONDS`: Time window for sustained limit (default: 60)
 
 **Unauthenticated Users:**
 
-- `API_RATE_LIMIT_UNAUTH_BURST`: Burst limit per second (default: 20)
-- `API_RATE_LIMIT_UNAUTH_SUSTAINED_RPS`: Sustained requests per second (default: 5)
+- `API_RATE_LIMIT_UNAUTH_BURST`: Burst limit per second (default: 30)
+- `API_RATE_LIMIT_UNAUTH_SUSTAINED_RPS`: Sustained requests per second (default: 10)
 - `API_RATE_LIMIT_UNAUTH_SUSTAINED_WINDOW_SECONDS`: Time window for sustained limit (default: 60)
 
 **Internal Requests (SSR):**

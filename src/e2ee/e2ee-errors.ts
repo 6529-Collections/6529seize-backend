@@ -1,4 +1,5 @@
 import { ApiErrorDetails, CustomApiCompliantException } from '@/exceptions';
+import type { PqEnrolmentInvalidReason } from '@/e2ee/e2ee-pq';
 import { E2EE_ERROR_CODES } from '@/e2ee/e2ee.constants';
 import {
   DIRECT_MESSAGE_ADMISSION_ERROR_CODES,
@@ -40,6 +41,24 @@ export const e2eeErrors = {
       403,
       E2EE_ERROR_CODES.NOT_YOUR_DEVICE,
       'The device is not an active device of your profile'
+    ),
+  /**
+   * D258(b) v1.2 10.4: a device approved under its profile's post-quantum
+   * enrolment is revoked only by itself or another approved device.
+   */
+  revokerNotApproved: () =>
+    new E2eeApiException(
+      403,
+      E2EE_ERROR_CODES.FORBIDDEN,
+      'Only the device itself or another device approved under your post-quantum enrolment can revoke an approved device',
+      { reason: 'revoker_not_approved' }
+    ),
+  pqApprovalRequired: (deviceKey: string) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_REQUEST,
+      `Device ${deviceKey} has no post-quantum approval`,
+      { reason: 'pq_approval_required' }
     ),
   deviceLimit: (max: number) =>
     new E2eeApiException(
@@ -161,6 +180,31 @@ export const e2eeErrors = {
     ),
   notFound: (what: string) =>
     new E2eeApiException(404, E2EE_ERROR_CODES.NOT_FOUND, `${what} not found`),
+  /** A post-quantum enrolment that fails a rule of D258(b) 2.1; `reason` says which. */
+  badPqEnrolment: (reason: PqEnrolmentInvalidReason) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_PQ_ENROLMENT,
+      `The post-quantum enrolment is invalid (${reason})`,
+      { reason }
+    ),
+  /** A key grant that is not valid under section 3; `reason` says why. */
+  badPqGrant: (reason: string) =>
+    new E2eeApiException(
+      400,
+      E2EE_ERROR_CODES.BAD_PQ_GRANT,
+      `The post-quantum key grant is invalid (${reason})`,
+      { reason }
+    ),
+  /**
+   * The post-quantum record conflicts with what is stored: another approval
+   * key already announced (`approval_key_announced`), a binding already in
+   * place (`enrolled`) or a request whose signed state no longer matches.
+   */
+  pqConflict: (reason: string, message: string) =>
+    new E2eeApiException(409, E2EE_ERROR_CODES.PQ_CONFLICT, message, {
+      reason
+    }),
   /** Attachment storage is misconfigured or unreachable (fails closed). */
   storageUnavailable: () =>
     new E2eeApiException(

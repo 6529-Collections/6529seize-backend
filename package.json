@@ -124,6 +124,7 @@
     "@contentauth/c2pa-node": "file:vendor/c2pa-node/c2pa-node-0.9.5-6529.1.tgz",
     "@emoji-mart/data": "^1.2.1",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@noble/post-quantum": "0.7.1",
     "@opensea/sdk": "^12.7.0",
     "@sentry/serverless": "^7.120.4",
     "@smithy/node-http-handler": "^4.0.4",
