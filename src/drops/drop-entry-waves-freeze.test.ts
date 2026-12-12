@@ -384,12 +384,15 @@ describe('legacy entries during the waves freeze', () => {
     function useCase({
       poll,
       directMessage = false,
-      chainPoll = false
+      chainPoll = false,
+      checkRights = false
     }: {
       poll: boolean;
       directMessage?: boolean;
       /** It names a poll made on the chain, not shown yet. */
       chainPoll?: boolean;
+      /** The deleter's rights are checked as they are, not stubbed. */
+      checkRights?: boolean;
     }) {
       const dropsDb = {
         hasChainPollPointer: jest.fn().mockResolvedValue(chainPoll),
@@ -402,7 +405,9 @@ describe('legacy entries during the waves freeze', () => {
         findWaveByIdOrNull: jest.fn().mockResolvedValue({
           id: 'wave',
           is_direct_message: directMessage,
-          description_drop_id: 'description'
+          description_drop_id: 'description',
+          created_by: 'wave-admin',
+          admin_drop_deletion_enabled: true
         })
       };
       const dropPollsDb = {
@@ -427,13 +432,15 @@ describe('legacy entries during the waves freeze', () => {
           beforeDelete: jest.fn().mockResolvedValue(undefined)
         } as any
       );
-      jest
-        .spyOn(result as any, 'assertDeleterIsAllowedToDeleteDrop')
-        .mockResolvedValue(undefined);
+      const rights = jest.spyOn(
+        result as any,
+        'assertDeleterIsAllowedToDeleteDrop'
+      );
+      if (!checkRights) rights.mockResolvedValue(undefined);
       jest
         .spyOn(memeCollaborationsService, 'closeDeleted')
         .mockRejectedValue(PAST_FREEZE);
-      return { result, dropPollsDb, dropsDb };
+      return { result, dropPollsDb, dropsDb, rights };
     }
 
     function run(
@@ -496,9 +503,18 @@ describe('legacy entries during the waves freeze', () => {
       'deletes a message naming a poll made on the chain, before it shows (%s)',
       async (deleter) => {
         // Anyone who can post can name a poll: the name alone locks nothing.
+        // The wave admin (its creator, with admin deletes on) deletes
+        // another profile's message by the rights check as it is.
         process.env.FEATURE_WAVES_ON_CHAIN = 'true';
-        const forDrop = useCase({ poll: false, chainPoll: true });
+        const forDrop = useCase({
+          poll: false,
+          chainPoll: true,
+          checkRights: true
+        });
         await expect(run(forDrop, 'DELETE', deleter)).rejects.toBe(PAST_FREEZE);
+        expect(forDrop.rights).toHaveBeenCalledWith(
+          expect.objectContaining({ deleterId: deleter })
+        );
         expect(forDrop.dropsDb.hasChainPollPointer).not.toHaveBeenCalled();
         expect(memeCollaborationsService.closeDeleted).toHaveBeenCalled();
       }

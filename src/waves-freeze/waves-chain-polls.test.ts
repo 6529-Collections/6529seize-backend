@@ -328,7 +328,7 @@ describe('new polls in moved waves from the switch-on', () => {
       ).toBe('taken');
     });
 
-    it('reserves the keys in any case, as the database compares them', async () => {
+    it('refuses the keys in any other case', async () => {
       const shouting = [
         { data_key: 'CHAIN_POLL', data_value: POLL },
         { data_key: 'Chain_Poll_Document', data_value: CID }

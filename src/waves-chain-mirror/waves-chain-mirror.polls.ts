@@ -37,8 +37,9 @@ const logger = Logger.get('WAVES_CHAIN_MIRROR_POLLS');
  *    poll's commitment, so any message that can link names the same one.
  *    A message whose document no store holds DOCUMENT_GRACE_MS after it was
  *    posted is refused: the website stores the document before the poll is
- *    signed. A run reads each document once, and one poll's failure
- *    doesn't stop the others.
+ *    signed. A run reads each document once, and stops reading a poll's
+ *    messages when its time is up; one poll's failure doesn't stop the
+ *    others.
  * 2. keeps drop_poll_votes of linked polls equal to the chain's ballots: for
  *    the polls this run's POLL_BALLOT events name, those it just linked, and
  *    on a full pass every linked one closing in the last VOTES_WINDOW_MS or
