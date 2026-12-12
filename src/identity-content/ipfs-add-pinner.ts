@@ -46,7 +46,16 @@ export type PinOutcome =
       readonly cid: string;
       readonly status: 'failed';
       readonly reason: string;
+      /**
+       * The whole add failed, so nothing says this block is at fault:
+       * `failed` (no answer or an error status) or `no_time` (not sent
+       * before the deadline).
+       */
+      readonly batch?: 'failed' | 'no_time';
     };
+
+/** Sending an add needs at least this much time before the deadline. */
+const MIN_ADD_MS = 1_000;
 
 /**
  * The node answered another CID for a block: the add didn't store it as
@@ -72,6 +81,13 @@ export interface IpfsAddPinnerOptions {
   readonly fetchImpl?: typeof fetch;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly now?: () => number;
+  /** How long one add may take (default ADD_TIMEOUT_MS). */
+  readonly timeoutMs?: number;
+  /**
+   * The waits before asking again after no answer or a rate refusal
+   * (default RATE_BACKOFF_MS); empty asks once.
+   */
+  readonly retryWaitsMs?: readonly number[];
 }
 
 type FetchResponse = {
@@ -152,6 +168,8 @@ export class IpfsAddPinner {
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
+  private readonly timeoutMs: number;
+  private readonly retryWaitsMs: readonly number[];
   private lastRequestAt: number | null = null;
   private requests = 0;
 
@@ -169,6 +187,8 @@ export class IpfsAddPinner {
       options.sleep ??
       ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
+    this.timeoutMs = options.timeoutMs ?? ADD_TIMEOUT_MS;
+    this.retryWaitsMs = options.retryWaitsMs ?? RATE_BACKOFF_MS;
   }
 
   /** Adds sent so far, retries included. */
@@ -178,11 +198,14 @@ export class IpfsAddPinner {
 
   /**
    * One outcome per distinct CID, in the order given. Throws
-   * PinMismatchError when the node answers another CID for a block.
+   * PinMismatchError when the node answers another CID for a block. With
+   * `untilMs`, no add is sent, waited for or asked again past that time:
+   * what is left fails as a batch.
    */
   async pin(
     blocks: readonly RawBlock[],
-    onBatch?: (done: number, total: number) => void
+    onBatch?: (done: number, total: number) => void,
+    untilMs?: number
   ): Promise<PinOutcome[]> {
     const outcomes = new Map<string, PinOutcome>();
     const sendable: RawBlock[] = [];
@@ -208,7 +231,7 @@ export class IpfsAddPinner {
     const batches = batchesOf(sendable, this.maxBatchFiles, this.maxBatchBytes);
     let done = 0;
     for (const batch of batches) {
-      for (const outcome of await this.addBatch(batch)) {
+      for (const outcome of await this.addBatch(batch, untilMs)) {
         outcomes.set(outcome.cid, outcome);
       }
       done += batch.length;
@@ -217,13 +240,21 @@ export class IpfsAddPinner {
     return Array.from(outcomes.values());
   }
 
-  private async waitForSlot(): Promise<void> {
-    if (this.lastRequestAt === null) return;
-    const wait = this.lastRequestAt + this.minIntervalMs - this.now();
-    if (wait > 0) await this.sleep(wait);
+  /** The wait before the next add may be sent. */
+  private slotWait(): number {
+    if (this.lastRequestAt === null) return 0;
+    return Math.max(0, this.lastRequestAt + this.minIntervalMs - this.now());
   }
 
-  private async send(batch: readonly RawBlock[]): Promise<FetchResponse> {
+  /** Time left before `untilMs` (unbounded without one). */
+  private left(untilMs: number | undefined): number {
+    return untilMs === undefined ? Infinity : untilMs - this.now();
+  }
+
+  private async send(
+    batch: readonly RawBlock[],
+    untilMs: number | undefined
+  ): Promise<FetchResponse> {
     const form = new FormData();
     for (const block of batch) {
       form.append('file', block.bytes, {
@@ -231,7 +262,9 @@ export class IpfsAddPinner {
         contentType: 'application/octet-stream'
       });
     }
-    await this.waitForSlot();
+    const wait = this.slotWait();
+    if (wait > 0) await this.sleep(wait);
+    const timeoutMs = Math.min(this.timeoutMs, this.left(untilMs));
     this.lastRequestAt = this.now();
     this.requests++;
     return (await this.fetchImpl(`${this.endpoint}${RAW_BLOCK_ADD_PATH}`, {
@@ -239,17 +272,23 @@ export class IpfsAddPinner {
       body: form as any,
       headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
       // node-fetch also aborts reading the body when this signal fires.
-      signal: AbortSignal.timeout(ADD_TIMEOUT_MS) as any
+      signal: AbortSignal.timeout(Math.max(1, timeoutMs)) as any
     })) as unknown as FetchResponse;
   }
 
-  private async addBatch(batch: readonly RawBlock[]): Promise<PinOutcome[]> {
+  private async addBatch(
+    batch: readonly RawBlock[],
+    untilMs: number | undefined
+  ): Promise<PinOutcome[]> {
     let response: FetchResponse | null = null;
     let body = '';
-    let failure: string | null = null;
+    let failure: string | null = 'no time left to send the add';
+    let sent = false;
     for (let attempt = 0; ; attempt++) {
+      if (this.left(untilMs) - this.slotWait() < MIN_ADD_MS) break;
+      sent = true;
       try {
-        response = await this.send(batch);
+        response = await this.send(batch, untilMs);
         body = await response.text();
         failure = null;
       } catch (error) {
@@ -260,8 +299,9 @@ export class IpfsAddPinner {
         response !== null &&
         (response.status === 429 || response.status === 503);
       const transient = response === null || limited;
-      if (!transient || attempt >= RATE_BACKOFF_MS.length) break;
-      const wait = RATE_BACKOFF_MS[attempt];
+      if (!transient || attempt >= this.retryWaitsMs.length) break;
+      const wait = this.retryWaitsMs[attempt];
+      if (wait + MIN_ADD_MS > this.left(untilMs)) break;
       logger.warn(
         `[ADD ${response ? `HTTP ${response.status}` : failure}] ${batch.length} files; waiting ${wait} ms`
       );
@@ -274,7 +314,8 @@ export class IpfsAddPinner {
       return batch.map((block) => ({
         cid: block.cid,
         status: 'failed' as const,
-        reason
+        reason,
+        batch: sent ? ('failed' as const) : ('no_time' as const)
       }));
     }
     const hashes = addedHashes(body);

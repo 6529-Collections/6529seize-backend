@@ -40,12 +40,16 @@ const HOUR_MS = 60 * 60 * 1000;
 /** Document keys whose value may be a raw CID naming an image. */
 const IMAGE_KEYS = ['avatar', 'banner1', 'banner2'];
 
+/**
+ * The intake's answer, as the HTTP route gives it: 200 stored (the CID is
+ * answered only then), 202 held for review, or an error.
+ */
 export type IntakeAnswer =
   | {
-      readonly status: 201;
+      readonly status: 200;
       readonly body:
-        | { cid: string; size: number; type: string }
-        | { cid: string; cid_hex: string; size: number };
+        | { status: 'stored'; cid: string; size: number; content_type: string }
+        | { status: 'stored'; cid: string; cid_hex: string; size: number };
     }
   | { readonly status: 202; readonly body: { status: 'held' } }
   | {
@@ -55,8 +59,26 @@ export type IntakeAnswer =
 
 export type IntakeDb = Pick<
   IdentityContentDb,
-  'blockedOf' | 'recordUpload' | 'passedUpload' | 'countUploadsSince'
+  | 'blockedOf'
+  | 'recordUpload'
+  | 'markUploadPinned'
+  | 'passedUpload'
+  | 'countUploadsSince'
 >;
+
+/**
+ * The CID a picture value names for the screened-picture check: a raw CID
+ * (base32 or the chain's hex), or `ipfs://` with one, alone. Null: not
+ * IPFS content. `unscreenable`: an IPFS link to anything else (another
+ * kind of CID, a path), which no upload here could have screened.
+ */
+export function pictureCidOf(value: string): string | null | 'unscreenable' {
+  const raw = rawCidText(value);
+  if (raw) return raw;
+  const link = /^ipfs:\/\/(?:ipfs\/)?(.*)$/i.exec(value.trim());
+  if (!link) return null;
+  return rawCidText(link[1]) ?? 'unscreenable';
+}
 
 interface IntakeDeps {
   readonly db: IntakeDb;
@@ -123,10 +145,15 @@ export class IdentityContentIntake {
       };
     }
     const answer = await this.take('image', type, input);
-    if (answer.status !== 201) return answer;
+    if (answer.status !== 200) return answer;
     return {
-      status: 201,
-      body: { cid: answer.cid, size: input.bytes.length, type }
+      status: 200,
+      body: {
+        status: 'stored',
+        cid: answer.cid,
+        size: input.bytes.length,
+        content_type: type
+      }
     };
   }
 
@@ -157,8 +184,13 @@ export class IdentityContentIntake {
     const unscreened: string[] = [];
     for (const key of IMAGE_KEYS) {
       const value = fields[key];
-      const cid = value ? rawCidText(value) : null;
-      if (cid && !(await this.deps.db.passedUpload(cid))) unscreened.push(key);
+      const cid = value ? pictureCidOf(value) : null;
+      if (
+        cid === 'unscreenable' ||
+        (cid !== null && !(await this.deps.db.passedUpload(cid)))
+      ) {
+        unscreened.push(key);
+      }
     }
     if (unscreened.length) {
       return {
@@ -171,10 +203,11 @@ export class IdentityContentIntake {
       'application/octet-stream',
       input
     );
-    if (answer.status !== 201) return answer;
+    if (answer.status !== 200) return answer;
     return {
-      status: 201,
+      status: 200,
       body: {
+        status: 'stored',
         cid: answer.cid,
         cid_hex: cidHex(answer.cid),
         size: input.bytes.length
@@ -192,7 +225,7 @@ export class IdentityContentIntake {
     contentType: string,
     input: { readonly profileId: string; readonly bytes: Buffer }
   ): Promise<
-    { status: 201; cid: string } | Exclude<IntakeAnswer, { status: 201 }>
+    { status: 200; cid: string } | Exclude<IntakeAnswer, { status: 200 }>
   > {
     const cid = rawCidOf(input.bytes);
     const nowMs = this.now();
@@ -235,26 +268,34 @@ export class IdentityContentIntake {
           return { status: 503, body: { error: 'screening_unavailable' } };
       }
     }
-    const [outcome] = await this.deps.pinner!.pin([
-      { cid, bytes: input.bytes }
-    ]);
-    const pinned = outcome?.status === 'pinned';
-    await this.record(
+    // Recorded before the pin, so nothing is stored that isn't recorded;
+    // it counts as passed only once marked pinned.
+    const id = await this.record(
       kind,
       contentType,
       input,
       cid,
       'pass',
       verdict,
-      nowMs,
-      pinned ? this.now() : null
+      nowMs
     );
+    let pinned = false;
+    try {
+      const [outcome] = await this.deps.pinner!.pin([
+        { cid, bytes: input.bytes }
+      ]);
+      pinned = outcome?.status === 'pinned';
+    } catch {
+      // The node answered another CID for these bytes: not stored.
+    }
     if (!pinned) {
       return { status: 503, body: { error: 'store_unavailable' } };
     }
-    return { status: 201, cid };
+    await this.deps.db.markUploadPinned(id, this.now());
+    return { status: 200, cid };
   }
 
+  /** Records an upload and its verdict; returns its id. */
   private async record(
     kind: IdentityContentKind,
     contentType: string,
@@ -262,11 +303,11 @@ export class IdentityContentIntake {
     cid: string,
     verdict: IdentityContentVerdict,
     answer: ScreeningVerdict | null,
-    createdAt: number,
-    pinnedAt: number | null = null
-  ): Promise<void> {
+    createdAt: number
+  ): Promise<string> {
+    const id = this.newId();
     const upload: IdentityContentUploadEntity = {
-      id: this.newId(),
+      id,
       cid,
       kind,
       content_type: contentType,
@@ -280,9 +321,10 @@ export class IdentityContentIntake {
           ? ((answer.reason ?? null)?.slice(0, 100) ?? null)
           : null,
       created_at: createdAt,
-      pinned_at: pinnedAt
+      pinned_at: null
     };
     await this.deps.db.recordUpload(upload);
+    return id;
   }
 }
 

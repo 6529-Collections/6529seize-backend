@@ -34,7 +34,7 @@ function echo(blocks: RawBlock[], status = 200) {
 /** A pinner on a fake clock; `sleeps` records every wait. */
 function pinnerWith(
   fetchImpl: jest.Mock,
-  options: { maxBatchFiles?: number } = {}
+  options: { maxBatchFiles?: number; retryWaitsMs?: number[] } = {}
 ) {
   let clock = 1_000_000;
   const sleeps: number[] = [];
@@ -146,6 +146,45 @@ describe('IpfsAddPinner', () => {
     ]);
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(sleeps.slice(0, 1)).toEqual([15_000]);
+  });
+
+  it('sends nothing with no time left before its deadline', async () => {
+    const it = block('too late');
+    const fetchImpl = jest.fn();
+    const { pinner } = pinnerWith(fetchImpl);
+
+    const [outcome] = await pinner.pin([it], undefined, 1_000_000 + 500);
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      cid: it.cid,
+      status: 'failed',
+      batch: 'no_time'
+    });
+  });
+
+  it('asks again only if the wait ends before its deadline', async () => {
+    const it = block('rate limited near the end');
+    const fetchImpl = jest.fn().mockResolvedValue(answer([], 429));
+    const { pinner, sleeps } = pinnerWith(fetchImpl);
+
+    // 20 s left: the first wait (15 s) fits, the second (30 s) doesn't.
+    const [outcome] = await pinner.pin([it], undefined, 1_000_000 + 20_000);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([15_000]);
+    expect(outcome).toMatchObject({ status: 'failed', batch: 'failed' });
+  });
+
+  it('asks once when it may not wait', async () => {
+    const it = block('rate limited once');
+    const fetchImpl = jest.fn().mockResolvedValue(answer([], 429));
+    const { pinner, sleeps } = pinnerWith(fetchImpl, { retryWaitsMs: [] });
+
+    const [outcome] = await pinner.pin([it]);
+    expect(outcome).toMatchObject({ cid: it.cid, status: 'failed' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
   });
 
   it('fails the batch on another refusal, and a file the node left out', async () => {

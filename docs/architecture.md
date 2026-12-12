@@ -331,25 +331,45 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   6 a minute. `--dry-run` reads and checks only; `--verify-only <file>` asks
   gateways for a sample and checks the bytes.
 - With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
-  same work as a watcher after its identity steps, for up to 2 minutes a run:
-  it reads the feed on from `identity_content_watch_state`, records in
-  `identity_content_pins` which document each identity names and which it
-  replaced, and pins what waits (`IPFS_API_ENDPOINT`; without it, it records
-  and pins nothing). A replaced document stays pinned 30 days, then is marked
+  same work as a watcher after its identity steps (with the identity mirror
+  on, also after a failed NFTDelegation step). Its budget is at most 2
+  minutes, and never more than the run's time left less 1 minute; under 30
+  seconds it waits for the next run. Reading the feed may use half the
+  budget. Pinning starts only with 40 seconds left; document reads stop 20
+  seconds before the end, and an add is sent or retried only while it can
+  finish by the end. A read still in flight at the deadline is left to end
+  on its own and its answer is dropped.
+- The watcher reads the feed on from `identity_content_watch_state`, which
+  also records the chain it read (the gateway's network). Another chain stops
+  it, unless `IDENTITY_CHAIN_MIRROR_RELAUNCH_ALLOWED` is set; then it starts
+  again at the new import. It records in `identity_content_pins`, one row per
+  CID and identity, which document each identity names and which it replaced,
+  each page in the same transaction as the cursor. A failure leaves the
+  cursor where the failing page starts and is written to the watch state's
+  `last_error`.
+- It pins only bytes that decode as a CE ProfileDoc.v1; any other bytes a
+  Profile write names are recorded `refused` and never pinned. A CID that is
+  not raw sha2-256 is refused without a read. A read that fails is tried
+  again after 5 minutes, doubling each time, up to 5 tries; `failed` rows are
+  tried again after a day. When the add API fails as a whole, the CIDs wait 5
+  minutes and the try is not counted. Without `IPFS_API_ENDPOINT` it records
+  and pins nothing. A replaced document stays pinned 30 days, then is marked
   `released`. Nothing is unpinned: the node has no unpin route. A watcher
   failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
   run.
 - `identity_content_blocks` is the block list. A blocked CID is not pinned,
-  served or taken by the intake; nodes get the list through the signed
-  release feed, which carries no reasons or notes.
+  read or taken by the intake. This service does not publish the list to
+  nodes yet; the published list will carry no reasons or notes.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
-  name already screened). It fails closed: content is pinned, and its CID
-  answered, only when the `ScreeningGate` says pass. The default gate passes
-  nothing, so every upload is answered 503 and nothing is stored. Each upload
-  that reaches screening is recorded in `identity_content_uploads` with its
-  verdict; the bytes of content that did not pass are not kept.
+  name already screened, a raw CID or an `ipfs://` link to one; any other
+  `ipfs://` link is refused). It fails closed: content is pinned, and its CID
+  answered, only when the `ScreeningGate` says pass with a verdict it can
+  record. The default gate passes nothing, so every upload is answered 503
+  and nothing is stored. Each upload that reaches screening is recorded in
+  `identity_content_uploads` with its verdict before anything is pinned, and
+  marked once pinned; the bytes of content that did not pass are not kept.
 
 The four tables are created by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Deploy order: `dbMigrationsLoop` with

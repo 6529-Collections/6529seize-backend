@@ -51,23 +51,54 @@ export const closedScreeningGate: ScreeningGate = {
   }
 };
 
-/** Asks `gate`, taking a throw or a malformed answer as `unavailable`. */
+/** The longest values the uploads table keeps. */
+const MAX_PROVIDER = 50;
+const MAX_REF = 200;
+const MAX_REASON = 100;
+
+function textUpTo(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length <= max;
+}
+
+function optionalUpTo(value: unknown, max: number): boolean {
+  return value === undefined || value === null || textUpTo(value, max);
+}
+
+/**
+ * Asks `gate`, taking a throw or a malformed answer as `unavailable`. An
+ * answer is malformed if a field is of the wrong type or too long to
+ * record; only the known fields are kept.
+ */
 export async function screenFailingClosed(
   gate: ScreeningGate,
   request: ScreeningRequest
 ): Promise<ScreeningVerdict> {
   try {
-    const answer = await gate.screen(request);
-    switch (answer?.verdict) {
+    const answer: unknown = await gate.screen(request);
+    const it = (answer ?? {}) as Record<string, unknown>;
+    switch (it.verdict) {
       case 'pass':
       case 'hold':
       case 'refuse':
-        if (typeof answer.provider === 'string' && answer.provider) {
-          return answer;
+        if (
+          textUpTo(it.provider, MAX_PROVIDER) &&
+          it.provider.length > 0 &&
+          optionalUpTo(it.ref, MAX_REF) &&
+          (it.verdict === 'pass' || optionalUpTo(it.reason, MAX_REASON))
+        ) {
+          const ref = typeof it.ref === 'string' ? it.ref : undefined;
+          if (it.verdict === 'pass') {
+            return { verdict: 'pass', provider: it.provider, ref };
+          }
+          const reason = typeof it.reason === 'string' ? it.reason : undefined;
+          return { verdict: it.verdict, provider: it.provider, ref, reason };
         }
         break;
       case 'unavailable':
-        return answer;
+        if (textUpTo(it.reason, MAX_REASON)) {
+          return { verdict: 'unavailable', reason: it.reason };
+        }
+        break;
     }
     return { verdict: 'unavailable', reason: 'malformed_answer' };
   } catch {

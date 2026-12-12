@@ -1,5 +1,8 @@
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
-import { decodeProfileDoc } from '@/identity-chain-mirror/profile-doc';
+import {
+  decodeCeProfileDoc,
+  decodeProfileDoc
+} from '@/identity-chain-mirror/profile-doc';
 import { IpfsAddPinner, PinOutcome, RawBlock } from './ipfs-add-pinner';
 import { MAX_PROFILE_DOC_BYTES, rawCidText } from './raw-cid';
 
@@ -35,8 +38,13 @@ export interface PinDocsReport {
   mismatched: number;
   /** Over a document's 512 KiB. */
   tooLarge: number;
-  /** Fetched but not readable as a profile document (still pinned). */
+  /**
+   * Fetched but not readable as a profile document: still pinned, unless
+   * `strictDocs` refuses it.
+   */
   undecodable: number;
+  /** Not fetched or not added before the deadline; not a try. */
+  deferred: number;
   /** Not a raw sha2-256 CID, so not one block. */
   notRawCid: number;
   pinned: number;
@@ -59,6 +67,7 @@ export function emptyReport(): PinDocsReport {
     mismatched: 0,
     tooLarge: 0,
     undecodable: 0,
+    deferred: 0,
     notRawCid: 0,
     pinned: 0,
     refused: 0,
@@ -78,6 +87,17 @@ export interface PinDocsOptions {
   /** Documents fetched, then pinned, per group, so a stop loses little. */
   readonly groupSize?: number;
   readonly onProgress?: (report: PinDocsReport) => void;
+  /**
+   * Pin only bytes that decode strictly as a CE ProfileDoc.v1; anything
+   * else is refused as `undecodable`. For content the chain names without
+   * 6529 having built it.
+   */
+  readonly strictDocs?: boolean;
+  /** No fetch is started, or waited for, at or past this time. */
+  readonly fetchUntilMs?: number;
+  /** No add is sent, waited for or asked again past this time. */
+  readonly addUntilMs?: number;
+  readonly now?: () => number;
 }
 
 async function mapLimit<T, R>(
@@ -99,10 +119,24 @@ async function mapLimit<T, R>(
   return results;
 }
 
-type FetchProblem = 'missing' | 'tooLarge' | 'mismatched' | 'failed';
+type FetchProblem =
+  | 'missing'
+  | 'tooLarge'
+  | 'mismatched'
+  | 'failed'
+  | 'deferred';
 
-/** Why a document was not pinned. */
-export type PinProblemKind = FetchProblem | 'notRawCid' | 'refused';
+/**
+ * Why a document was not pinned. `deferred`: out of time, not tried;
+ * `unavailable`: the whole add failed, so the node, not the document, is
+ * the likely cause.
+ */
+export type PinProblemKind =
+  | FetchProblem
+  | 'notRawCid'
+  | 'refused'
+  | 'undecodable'
+  | 'unavailable';
 
 type Fetched =
   | { readonly cid: string; readonly bytes: Buffer }
@@ -112,10 +146,14 @@ type Fetched =
       readonly reason: string;
     };
 
-function countNamedInside(bytes: Buffer, report: PinDocsReport): boolean {
+function countNamedInside(
+  bytes: Buffer,
+  report: PinDocsReport,
+  strict: boolean
+): boolean {
   let fields: Record<string, string>;
   try {
-    fields = decodeProfileDoc(bytes);
+    fields = strict ? decodeCeProfileDoc(bytes) : decodeProfileDoc(bytes);
   } catch {
     return false;
   }
@@ -128,9 +166,40 @@ function countNamedInside(bytes: Buffer, report: PinDocsReport): boolean {
   return true;
 }
 
-async function fetchDoc(source: DocBytesSource, cid: string): Promise<Fetched> {
+const DEFERRED = Symbol('deferred');
+
+/** The promise's value, or DEFERRED if it isn't settled by `untilMs`. */
+async function by<T>(
+  promise: Promise<T>,
+  untilMs: number | undefined,
+  now: () => number
+): Promise<T | typeof DEFERRED> {
+  if (untilMs === undefined) return promise;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<typeof DEFERRED>((resolve) => {
+    timer = setTimeout(() => resolve(DEFERRED), Math.max(0, untilMs - now()));
+  });
   try {
-    const bytes = await source.get(cid);
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchDoc(
+  source: DocBytesSource,
+  cid: string,
+  untilMs: number | undefined,
+  now: () => number
+): Promise<Fetched> {
+  if (untilMs !== undefined && now() >= untilMs) {
+    return { cid, problem: 'deferred', reason: 'no time left to fetch' };
+  }
+  try {
+    const bytes = await by(source.get(cid), untilMs, now);
+    if (bytes === DEFERRED) {
+      return { cid, problem: 'deferred', reason: 'the fetch ran out of time' };
+    }
     if (bytes === null) {
       return { cid, problem: 'missing', reason: 'the store holds none' };
     }
@@ -157,24 +226,30 @@ async function fetchDoc(source: DocBytesSource, cid: string): Promise<Fetched> {
 function countOutcome(outcome: PinOutcome, report: PinDocsReport) {
   if (outcome.status === 'pinned') {
     report.pinned++;
-  } else {
-    report[outcome.status]++;
-    report.problems.push({
-      cid: outcome.cid,
-      kind: outcome.status,
-      reason: outcome.reason
-    });
+    return;
   }
+  let kind: PinProblemKind = outcome.status;
+  if (outcome.status === 'failed' && outcome.batch === 'no_time') {
+    kind = 'deferred';
+    report.deferred++;
+  } else {
+    if (outcome.status === 'failed' && outcome.batch === 'failed') {
+      kind = 'unavailable';
+    }
+    report[outcome.status]++;
+  }
+  report.problems.push({ cid: outcome.cid, kind, reason: outcome.reason });
 }
 
 /**
  * Pins profile documents' exact bytes as raw blocks: each is read from the
  * store (checked against its CID), bounded to 512 KiB, and added to IPFS
  * under the same CID. A CID on the block list is left out; a CID that
- * isn't raw sha2-256 can't be one block and is left out. A document that
- * doesn't decode is still pinned: the chain names those exact bytes, and
- * each reader decides what it shows. The raw CIDs a document names are
- * counted, not pinned.
+ * isn't raw sha2-256 can't be one block and is left out. Without
+ * `strictDocs`, a document that doesn't decode is still pinned (for
+ * documents 6529 built); with it, only bytes that decode as a CE
+ * ProfileDoc.v1 are pinned. The raw CIDs a document names are counted,
+ * not pinned.
  */
 export async function pinProfileDocs(
   cids: readonly string[],
@@ -205,8 +280,9 @@ export async function pinProfileDocs(
   }
   for (let start = 0; start < wanted.length; start += groupSize) {
     const group = wanted.slice(start, start + groupSize);
+    const now = options.now ?? Date.now;
     const fetched = await mapLimit(group, options.concurrency ?? 16, (cid) =>
-      fetchDoc(options.source, cid)
+      fetchDoc(options.source, cid, options.fetchUntilMs, now)
     );
     const blocks: RawBlock[] = [];
     for (const item of fetched) {
@@ -220,11 +296,27 @@ export async function pinProfileDocs(
         continue;
       }
       report.fetched++;
-      if (!countNamedInside(item.bytes, report)) report.undecodable++;
+      const strict = options.strictDocs === true;
+      if (!countNamedInside(item.bytes, report, strict)) {
+        report.undecodable++;
+        if (strict) {
+          report.problems.push({
+            cid: item.cid,
+            kind: 'undecodable',
+            reason: 'not a CE ProfileDoc.v1'
+          });
+          continue;
+        }
+      }
       blocks.push({ cid: item.cid, bytes: item.bytes });
     }
-    if (options.pinner) {
-      for (const outcome of await options.pinner.pin(blocks)) {
+    if (options.pinner && blocks.length) {
+      const outcomes = await options.pinner.pin(
+        blocks,
+        undefined,
+        options.addUntilMs
+      );
+      for (const outcome of outcomes) {
         countOutcome(outcome, report);
       }
     }

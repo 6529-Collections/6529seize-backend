@@ -164,6 +164,78 @@ describe('pinProfileDocs', () => {
     expect(report).toMatchObject({ undecodable: 1, pinned: 1 });
   });
 
+  it('pins only CE profile documents when strict', async () => {
+    const odd = {
+      cid: rawCidOf(Buffer.from('{"bio":"made-up json"}')),
+      bytes: Buffer.from('{"bio":"made-up json"}')
+    };
+    const pinner = recordingPinner();
+    const report = await pinProfileDocs([odd.cid, about.cid], {
+      source: store([odd, about]),
+      pinner,
+      strictDocs: true
+    });
+    expect(pinner.sent.map((it) => it.cid)).toEqual([about.cid]);
+    expect(report).toMatchObject({ undecodable: 1, pinned: 1 });
+    expect(report.problems).toEqual([
+      { cid: odd.cid, kind: 'undecodable', reason: 'not a CE ProfileDoc.v1' }
+    ]);
+  });
+
+  it('starts no fetch past its deadline and passes the add its own', async () => {
+    const pinner = recordingPinner();
+    const source = store([about]);
+    const report = await pinProfileDocs([about.cid], {
+      source,
+      pinner,
+      fetchUntilMs: 1_000,
+      addUntilMs: 2_000,
+      now: () => 1_000
+    });
+    expect(source.get).not.toHaveBeenCalled();
+    expect(pinner.pin).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ deferred: 1, failed: 0 });
+    expect(report.problems[0]).toMatchObject({ kind: 'deferred' });
+
+    await pinProfileDocs([about.cid], {
+      source,
+      pinner,
+      fetchUntilMs: 5_000,
+      addUntilMs: 9_000,
+      now: () => 1_000
+    });
+    expect(pinner.pin).toHaveBeenCalledWith(
+      expect.any(Array),
+      undefined,
+      9_000
+    );
+  });
+
+  it('tells an add that failed as a whole, or was not sent in time, from one file', async () => {
+    const other = doc({ bio: 'Another made-up text.' });
+    const pinner = {
+      pin: jest.fn(async (blocks: readonly RawBlock[]) =>
+        blocks.map(
+          (it, i): PinOutcome => ({
+            cid: it.cid,
+            status: 'failed',
+            reason: 'made-up',
+            batch: i === 0 ? 'failed' : 'no_time'
+          })
+        )
+      )
+    };
+    const report = await pinProfileDocs([about.cid, other.cid], {
+      source: store([about, other]),
+      pinner
+    });
+    expect(report.problems.map((it) => it.kind)).toEqual([
+      'unavailable',
+      'deferred'
+    ]);
+    expect(report).toMatchObject({ failed: 1, deferred: 1 });
+  });
+
   it('counts a failed add and a failed read', async () => {
     const source = {
       get: jest.fn(async (cid: string) => {

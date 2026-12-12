@@ -5,6 +5,7 @@ import {
   ceDocPrincipal,
   IdentityContentIntake,
   IntakeDb,
+  pictureCidOf,
   UPLOADS_PER_HOUR
 } from './identity-content-intake';
 import { RawBlock } from './ipfs-add-pinner';
@@ -37,7 +38,8 @@ function fakeDb(
       async (cids: readonly string[]) =>
         new Set(cids.filter((cid) => (opts.blocked ?? []).includes(cid)))
     ),
-    recordUpload: jest.fn(async () => undefined),
+    recordUpload: jest.fn(async (_upload: unknown) => undefined),
+    markUploadPinned: jest.fn(async () => undefined),
     passedUpload: jest.fn(async (cid: string) =>
       (opts.passed ?? []).includes(cid)
     ),
@@ -108,20 +110,76 @@ describe('IdentityContentIntake images', () => {
       bytes: clean
     });
     expect(answer).toEqual({
-      status: 201,
-      body: { cid: rawCidOf(clean), size: clean.length, type: 'image/png' }
+      status: 200,
+      body: {
+        status: 'stored',
+        cid: rawCidOf(clean),
+        size: clean.length,
+        content_type: 'image/png'
+      }
     });
     expect(pinner.pin).toHaveBeenCalledWith([
       { cid: rawCidOf(clean), bytes: clean }
     ]);
+    // Recorded before the pin, then marked stored.
     expect(db.recordUpload).toHaveBeenCalledWith(
       expect.objectContaining({
+        id: 'upload-1',
         verdict: 'pass',
         provider: 'test-provider',
         provider_ref: 'r1',
-        pinned_at: NOW
+        pinned_at: null
       })
     );
+    expect(db.recordUpload.mock.invocationCallOrder[0]).toBeLessThan(
+      pinner.pin.mock.invocationCallOrder[0]
+    );
+    expect(db.markUploadPinned).toHaveBeenCalledWith('upload-1', NOW);
+  });
+
+  it('stores nothing unrecorded: a failed record stops before the pin', async () => {
+    const db = fakeDb();
+    db.recordUpload.mockRejectedValue(new Error('made-up write failure'));
+    const pinner = pinnerOf();
+    await expect(
+      intake(
+        db,
+        gateAnswering({ verdict: 'pass', provider: 'p' }),
+        pinner
+      ).submitImage({
+        profileId: PROFILE,
+        contentType: 'image/png',
+        bytes: clean
+      })
+    ).rejects.toThrow('made-up write failure');
+    expect(pinner.pin).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 and marks nothing stored when the pin fails', async () => {
+    const db = fakeDb();
+    const pinner = {
+      pin: jest.fn(async (blocks: readonly RawBlock[]) =>
+        blocks.map((it) => ({
+          cid: it.cid,
+          status: 'failed' as const,
+          reason: 'HTTP 502'
+        }))
+      )
+    };
+    const answer = await intake(
+      db,
+      gateAnswering({ verdict: 'pass', provider: 'p' }),
+      pinner as any
+    ).submitImage({
+      profileId: PROFILE,
+      contentType: 'image/png',
+      bytes: clean
+    });
+    expect(answer).toEqual({
+      status: 503,
+      body: { error: 'store_unavailable' }
+    });
+    expect(db.markUploadPinned).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -149,7 +207,30 @@ describe('IdentityContentIntake images', () => {
   it('fails closed when the provider throws or answers nonsense', async () => {
     for (const gate of [
       { screen: jest.fn(async () => Promise.reject(new Error('down'))) },
-      { screen: jest.fn(async () => ({ verdict: 'pass' }) as any) }
+      { screen: jest.fn(async () => ({ verdict: 'pass' }) as any) },
+      // Too long, or of the wrong type, to record.
+      {
+        screen: jest.fn(
+          async () => ({ verdict: 'pass', provider: 'p'.repeat(51) }) as any
+        )
+      },
+      {
+        screen: jest.fn(
+          async () =>
+            ({ verdict: 'pass', provider: 'p', ref: 'r'.repeat(201) }) as any
+        )
+      },
+      {
+        screen: jest.fn(
+          async () => ({ verdict: 'pass', provider: 'p', ref: 7 }) as any
+        )
+      },
+      {
+        screen: jest.fn(
+          async () =>
+            ({ verdict: 'refuse', provider: 'p', reason: { x: 1 } }) as any
+        )
+      }
     ]) {
       const pinner = pinnerOf();
       const answer = await intake(fakeDb(), gate, pinner).submitImage({
@@ -254,7 +335,7 @@ describe('IdentityContentIntake documents', () => {
       gateAnswering({ verdict: 'pass', provider: 'p' })
     ).submitDoc({ profileId: PROFILE, bytes });
     const cid = rawCidOf(bytes);
-    expect(answer.status).toBe(201);
+    expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ cid, size: bytes.length });
     expect((answer.body as { cid_hex: string }).cid_hex).toMatch(
       /^0x01551220[0-9a-f]{64}$/
@@ -284,6 +365,36 @@ describe('IdentityContentIntake documents', () => {
       body: { error: 'unscreened_image', keys: ['avatar'] }
     });
     expect(gate.screen).not.toHaveBeenCalled();
+  });
+
+  it('checks an ipfs:// picture link the same way, and refuses one it cannot screen', async () => {
+    const screened = rawCidOf(Buffer.from('a screened made-up picture'));
+    const unscreened = rawCidOf(Buffer.from('an unscreened made-up picture'));
+    const gate = gateAnswering({ verdict: 'pass', provider: 'p' });
+    const db = fakeDb({ passed: [screened] });
+    const answer = await intake(db, gate).submitDoc({
+      profileId: PROFILE,
+      bytes: docOf(PRINCIPAL, {
+        avatar: `ipfs://${unscreened}`,
+        banner1: `ipfs://ipfs/${screened}`,
+        banner2: 'ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG'
+      })
+    });
+    expect(answer).toEqual({
+      status: 422,
+      body: { error: 'unscreened_image', keys: ['avatar', 'banner2'] }
+    });
+    expect(db.passedUpload).toHaveBeenCalledWith(screened);
+    expect(gate.screen).not.toHaveBeenCalled();
+  });
+
+  it('reads the picture CID a value names', () => {
+    const cid = rawCidOf(Buffer.from('made-up'));
+    expect(pictureCidOf(cid)).toBe(cid);
+    expect(pictureCidOf(`IPFS://${cid}`)).toBe(cid);
+    expect(pictureCidOf(`ipfs://${cid}/a.png`)).toBe('unscreenable');
+    expect(pictureCidOf('https://media.example.test/a.png')).toBeNull();
+    expect(pictureCidOf('#112233')).toBeNull();
   });
 
   it('holds documents too while no provider is set up', async () => {

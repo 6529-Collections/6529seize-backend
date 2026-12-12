@@ -8,11 +8,27 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 export type IdentityContentKind = 'profile_doc' | 'image';
 
+/** The block list's reason codes: the ones a node's block list reads. */
+export const IDENTITY_CONTENT_BLOCK_REASONS = [
+  'copyright',
+  'privacy',
+  'impersonation',
+  'abuse',
+  'illegal',
+  'malware',
+  'spam',
+  'other'
+] as const;
+
+export type IdentityContentBlockReason =
+  (typeof IDENTITY_CONTENT_BLOCK_REASONS)[number];
+
 /**
  * `pending` waits to be pinned; `pinned` is on 6529's IPFS node; `failed`
- * gave up after its tries; `refused` can't be pinned as named (not a raw
- * CID, too large, bytes missing or not matching); `blocked` is on the block
- * list; `released` was replaced over 30 days ago and may be unpinned.
+ * gave up after its tries (tried again a day later); `refused` can't be
+ * pinned as named (not a raw CID, too large, not matching its CID, or not a
+ * profile document); `blocked` is on the block list; `released` was
+ * replaced over 30 days ago and may be unpinned.
  */
 export type IdentityContentPinStatus =
   | 'pending'
@@ -24,32 +40,34 @@ export type IdentityContentPinStatus =
 
 /**
  * Content a chain record names, which 6529's IPFS node keeps so anyone can
- * fetch it. An index of the chain: a rebuild from empty refills it from the
- * change feed.
+ * fetch it: one row per CID and the principal naming it, so each identity's
+ * naming and replacing is its own. A CID's rows share its pin state. An
+ * index of the chain: a rebuild from empty refills it from the change feed.
  */
 @Entity(IDENTITY_CONTENT_PINS_TABLE)
+@Index('identity_content_pins_status_height_idx', ['status', 'named_height'])
+@Index('identity_content_pins_principal_idx', ['principal', 'kind'])
 export class IdentityContentPinEntity {
   /** CIDv1, raw codec, sha2-256, base32. */
   @PrimaryColumn({ type: 'varchar', length: 100 })
   readonly cid!: string;
 
+  /** The principal whose record names it (0x and 64 hex). */
+  @PrimaryColumn({ type: 'varchar', length: 100 })
+  readonly principal!: string;
+
   @Column({ type: 'varchar', length: 20 })
   readonly kind!: IdentityContentKind;
-
-  /** The principal whose record names it. */
-  @Index('identity_content_pins_principal_idx')
-  @Column({ type: 'varchar', length: 100, nullable: true, default: null })
-  readonly principal!: string | null;
 
   /** The height of the record that named it last. */
   @Column({ type: 'bigint' })
   readonly named_height!: number;
 
   /** Block time the principal's record stopped naming it; null while named. */
+  @Index('identity_content_pins_replaced_idx')
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly replaced_at!: number | null;
 
-  @Index('identity_content_pins_status_idx')
   @Column({ type: 'varchar', length: 20 })
   readonly status!: IdentityContentPinStatus;
 
@@ -58,6 +76,10 @@ export class IdentityContentPinEntity {
 
   @Column({ type: 'int', default: 0 })
   readonly attempts!: number;
+
+  /** A pending CID isn't tried again before this time. */
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly next_try_at!: number | null;
 
   @Column({ type: 'varchar', length: 200, nullable: true, default: null })
   readonly last_error!: string | null;
@@ -83,6 +105,10 @@ export class IdentityContentWatchStateEntity {
   @Column({ type: 'bigint' })
   readonly next_height!: number;
 
+  /** The network id of the chain the height is of; null if not told. */
+  @Column({ type: 'varchar', length: 100, nullable: true, default: null })
+  readonly chain_id!: string | null;
+
   @Column({ type: 'bigint' })
   readonly updated_at!: number;
 
@@ -92,22 +118,25 @@ export class IdentityContentWatchStateEntity {
 
 /**
  * `pass` cleared screening; `hold` waits for review; `refuse` failed it;
- * `unavailable` found no screening to ask; `blocked` is on the block list;
- * `invalid` failed the checks before screening.
+ * `unavailable` found no screening to ask; `blocked` is on the block list.
+ * Uploads refused by the checks before screening aren't recorded.
  */
 export type IdentityContentVerdict =
   | 'pass'
   | 'hold'
   | 'refuse'
   | 'unavailable'
-  | 'blocked'
-  | 'invalid';
+  | 'blocked';
 
 /**
  * One upload to the identity content intake and what screening said. The
  * bytes are not kept here: only content that passed is pinned.
  */
 @Entity(IDENTITY_CONTENT_UPLOADS_TABLE)
+@Index('identity_content_uploads_profile_time_idx', [
+  'profile_id',
+  'created_at'
+])
 export class IdentityContentUploadEntity {
   @PrimaryColumn({ type: 'varchar', length: 36 })
   readonly id!: string;
@@ -125,7 +154,6 @@ export class IdentityContentUploadEntity {
   @Column({ type: 'int' })
   readonly size!: number;
 
-  @Index('identity_content_uploads_profile_idx')
   @Column({ type: 'varchar', length: 100 })
   readonly profile_id!: string;
 
@@ -160,7 +188,7 @@ export class IdentityContentBlockEntity {
   @PrimaryColumn({ type: 'varchar', length: 100 })
   readonly cid!: string;
 
-  /** A category code; the published list carries no reasons. */
+  /** One of IDENTITY_CONTENT_BLOCK_REASONS; not published. */
   @Column({ type: 'varchar', length: 50 })
   readonly reason!: string;
 
