@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
 import {
   CONTENT_MODERATION_EVALUATIONS_TABLE,
   CONTENT_MODERATION_ITEMS_TABLE,

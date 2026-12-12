@@ -1,7 +1,11 @@
 import * as mysql from 'mysql';
 import { mysqlSslConnectionOptions } from '@/db-ssl';
 import { DbQueryOptions } from '@/db-query.options';
-import { CustomTypeCaster, execSQLWithConnection } from '@/db/my-sql.helpers';
+import {
+  execSQLWithConnection,
+  MysqljsCustomTypeCaster
+} from '@/db/my-sql.helpers';
+import type { PoolConnection as Mysql2PoolConnection } from 'mysql2';
 import { Logger } from '@/logging';
 import { ConnectionWrapper, SqlExecutor } from '@/sql-executor';
 import { Time } from '@/time';
@@ -161,7 +165,9 @@ export class ReadOnlySnapshotExecutor extends SqlExecutor {
     await this.sameConnection();
     return execSQLWithConnection<T>(
       sql,
-      { connection: this.connection },
+      // A mysqljs connection: the shared helpers call only query() and
+      // config.queryFormat on it, which mysqljs has as mysql2 does.
+      { connection: this.connection as unknown as Mysql2PoolConnection },
       params,
       { ...options, wrappedConnection: undefined }
     );
@@ -513,7 +519,9 @@ export async function openReadOnlySnapshot(
     password: target.password,
     database: target.database,
     charset: 'utf8mb4',
-    typeCast: CustomTypeCaster,
+    // This pool is mysqljs, so it takes the caster without mysql2's
+    // emulation of mysqljs defaults.
+    typeCast: MysqljsCustomTypeCaster as unknown as mysql.TypeCast,
     ...mysqlSslConnectionOptions()
   });
   const endPool = () =>

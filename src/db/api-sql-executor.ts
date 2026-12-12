@@ -1,11 +1,12 @@
-import * as mysql from 'mysql';
+import type * as mysql from 'mysql2';
 import { legacyCompetitionGetSql } from '@/competitions/legacy-competition-get-facade';
 import {
-  attachDbAuthTokenSource,
   createDbAuthTokenSource,
+  dbAuthPlugins,
   DbConnectionTarget,
   sslOptionsFor
 } from '@/db-iam-auth';
+import { createMysqlPool } from '@/db/mysql-pool';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import {
   CustomTypeCaster,
@@ -25,38 +26,45 @@ import { Time } from '@/time';
 const logger = Logger.get('DB_API');
 
 /**
- * A mysql pool as the API opens one: its timeouts, utf8mb4, the API's type
- * casting (CustomTypeCaster), TLS for the target and, for an IAM target,
- * its auth token source.
+ * A mysql2 pool as the API opens one: its timeouts, utf8mb4, the API's type
+ * casting (CustomTypeCaster), TLS for the target and, for an IAM target, a
+ * login with its auth token source (dbAuthPlugins).
  */
 export function createApiDbPool(
   target: DbConnectionTarget,
   port: number,
   connectionLimit: number
 ): mysql.Pool {
-  const pool = mysql.createPool({
-    connectionLimit,
-    connectTimeout: Time.seconds(30).toMillis(),
-    acquireTimeout: Time.seconds(30).toMillis(),
-    timeout: Time.seconds(30).toMillis(),
-    host: target.host,
-    port: port,
-    user: target.user,
-    password: target.password,
-    charset: 'utf8mb4',
-    database: process.env.DB_NAME,
-    typeCast: CustomTypeCaster,
-    ...sslOptionsFor(target)
-  });
-  if (target.iam) {
-    attachDbAuthTokenSource(
-      pool,
-      createDbAuthTokenSource({ host: target.host, port, user: target.user }),
-      (error) =>
-        logger.error(`[DB IAM TOKEN SIGNING FAILED] [${target.host}] ${error}`)
-    );
-  }
-  return pool;
+  // The 30 s acquire bound is the former mysqljs acquireTimeout. mysqljs
+  // never read the pool-level `timeout` option, so it has no replacement.
+  return createMysqlPool(
+    {
+      connectionLimit,
+      connectTimeout: Time.seconds(30).toMillis(),
+      host: target.host,
+      port: port,
+      user: target.user,
+      password: target.password,
+      charset: 'utf8mb4',
+      database: process.env.DB_NAME,
+      typeCast: CustomTypeCaster,
+      authPlugins: dbAuthPlugins(
+        target.iam
+          ? createDbAuthTokenSource({
+              host: target.host,
+              port,
+              user: target.user
+            })
+          : null,
+        (error) =>
+          logger.error(
+            `[DB IAM TOKEN SIGNING FAILED] [${target.host}] ${error}`
+          )
+      ),
+      ...sslOptionsFor(target)
+    },
+    { acquireTimeoutMs: Time.seconds(30).toMillis() }
+  );
 }
 
 /** A connection of `pool`, logged and rejected when the pool has none. */
@@ -66,7 +74,7 @@ export function apiDbConnection(
 ): Promise<mysql.PoolConnection> {
   return new Promise((resolve, reject) => {
     pool.getConnection(function (
-      err: mysql.MysqlError,
+      err: NodeJS.ErrnoException | null,
       dbcon: mysql.PoolConnection
     ) {
       if (err) {
@@ -76,6 +84,7 @@ export function apiDbConnection(
           )}]`
         );
         reject(err);
+        return;
       }
       resolve(dbcon);
     });
