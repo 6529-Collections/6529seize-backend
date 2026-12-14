@@ -1,8 +1,10 @@
 import { JsonRpcProvider } from 'ethers';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import * as wake from '@/drop-forge/drop-forge.wake';
 import {
+  claimAbi,
   encodeLaunchAction,
   EthereumLaunchChain
 } from '@/drop-forge/drop-forge.chain';
@@ -51,9 +53,9 @@ beforeEach(() => {
   jest
     .spyOn(dropForgeRepository, 'change')
     .mockImplementation(async (_id, fn) => {
-      await fn(record, {});
+      const result = await fn(record, {});
       record.revision++;
-      return record;
+      return result;
     });
   jest.spyOn(wake, 'wakeDropForge').mockResolvedValue();
 });
@@ -231,6 +233,129 @@ describe('Museum transaction evidence before a launch', () => {
       block_hash: receipt.blockHash
     });
     expect(record.data.manual_lease?.action).toBe(hint);
+  });
+
+  it.each(['DRAFT', 'ARMED'] as const)(
+    'retains a rejected Museum submission after another operator takes a lease on a %s claim',
+    async (priorState) => {
+      record.state = priorState;
+      const competingLease = {
+        id: 'competing-lease',
+        wallet: testConfig.receiver,
+        previous_state: priorState,
+        nonce: 7
+      };
+      const archived: Awaited<ReturnType<typeof evidence.evidenceForClaim>> =
+        [];
+      jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue(archived);
+      jest
+        .spyOn(evidence, 'storeEvidence')
+        .mockImplementation(async (_config, _claim, storedHash, action) => {
+          archived.push({ hash: storedHash, action });
+        });
+      jest
+        .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+        .mockResolvedValue({
+          calldata: claimAbi.encodeFunctionData('airdrop', [
+            testConfig.creator,
+            1,
+            [NETWORK_MUSEUM_ALLOCATION.address],
+            [1]
+          ]),
+          receipt: null
+        });
+      jest.spyOn(EthereumLaunchChain.prototype, 'nonce').mockResolvedValue(7);
+      jest
+        .spyOn(EthereumLaunchChain.prototype, 'receipt')
+        .mockResolvedValue(null);
+      const pending = { launch_id: null, action_id: null };
+      const lock = jest.spyOn(dropForgeRepository, 'wallet');
+      const commit = jest.fn();
+      lock
+        .mockImplementationOnce(async (_id, fn) => {
+          record.state = 'PAUSED';
+          record.data.manual_lease = competingLease;
+          const result = await fn(pending, {});
+          commit();
+          return result;
+        })
+        .mockImplementation(async (_id, fn) => fn(pending, {}));
+
+      await expect(
+        coordinateManual(
+          1,
+          testConfig.signer,
+          'SUBMIT',
+          undefined,
+          hash,
+          hint,
+          {}
+        )
+      ).rejects.toThrow('ownership changed');
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(archived).toEqual([{ hash, action: hint }]);
+      expect(record.data.manual_transactions).toEqual([
+        expect.objectContaining({ hash, action: hint, state: 'PENDING' })
+      ]);
+      expect(record.data.manual_lease).toEqual(competingLease);
+
+      await coordinateManual(
+        1,
+        competingLease.wallet,
+        'CANCEL',
+        competingLease.id,
+        undefined,
+        undefined,
+        {}
+      );
+      expect(record.state).toBe(priorState);
+      await expect(
+        coordinateManual(
+          1,
+          testConfig.signer,
+          'BEGIN',
+          undefined,
+          undefined,
+          hint,
+          {}
+        )
+      ).rejects.toThrow('requires a confirmed revert');
+      expect(record.data.manual_lease).toBeUndefined();
+    }
+  );
+
+  it('archives a validated Museum submission without a launch record', async () => {
+    jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: claimAbi.encodeFunctionData('airdrop', [
+          testConfig.creator,
+          1,
+          [NETWORK_MUSEUM_ALLOCATION.address],
+          [1]
+        ]),
+        receipt: null
+      });
+    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'SUBMIT',
+        undefined,
+        hash,
+        hint,
+        {}
+      )
+    ).resolves.toBeNull();
+    expect(archive).toHaveBeenCalledWith(testConfig, 1, hash, hint, {});
   });
 
   it('requires a new check if evidence arrives before the signer lock is acquired', async () => {

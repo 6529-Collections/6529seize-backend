@@ -282,9 +282,10 @@ async function prepareManualSubmission(
     throw new LaunchSafetyError(
       'The transaction must send exactly one copy to the Network Museum'
     );
-  // Archive a managed transaction independently of the lease. Assign its
-  // category in the same transaction that accepts the submission.
-  await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
+  // Museum proofs are archived with their category under the signer lock.
+  // Keep the existing independent archive for other manual operations.
+  if (category !== 'NETWORK_MUSEUM_AIRDROP')
+    await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
   return {
     ...request,
     lease: owned?.id ?? lease,
@@ -410,21 +411,33 @@ export async function coordinateManual(
       : request;
   const museumBegin =
     operation === 'BEGIN' && actionHint === 'NETWORK_MUSEUM_AIRDROP';
-  const current = museumBegin ? await dropForgeRepository.find(id, ctx) : null;
-  const reverts =
-    museumBegin && (!current || current.state === 'DRAFT')
-      ? await verifiedMuseumReverts(config, chain, claim, ctx)
-      : new Map<string, ChainReceipt>();
+  const reverts = museumBegin
+    ? await verifiedMuseumReverts(config, chain, claim, ctx)
+    : new Map<string, ChainReceipt>();
 
   let leaseId: string | null = null;
-  await dropForgeRepository.wallet(
+  const rejection = await dropForgeRepository.wallet(
     `${config.chainId}:${config.signer.toLowerCase()}`,
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
-      if (museumBegin && (!found || found.state === 'DRAFT'))
+      if (museumBegin)
         await assertMuseumEvidenceUnchanged(config, claim, reverts, txCtx);
-      if (!found) return;
-      await dropForgeRepository.change(
+      if (!found) {
+        if (
+          submission.operation === 'SUBMIT' &&
+          submission.hash &&
+          submission.actionHint === 'NETWORK_MUSEUM_AIRDROP'
+        )
+          await storeEvidence(
+            config,
+            claim,
+            submission.hash,
+            submission.actionHint,
+            txCtx
+          );
+        return;
+      }
+      return dropForgeRepository.change(
         id,
         async (record) => {
           if (operation === 'BEGIN') {
@@ -437,7 +450,13 @@ export async function coordinateManual(
             );
             return;
           }
-          await finishManualOperation(record, chain, submission, txCtx, config);
+          return finishManualOperation(
+            record,
+            chain,
+            submission,
+            txCtx,
+            config
+          );
         },
         txCtx,
         true
@@ -445,6 +464,7 @@ export async function coordinateManual(
     },
     ctx
   );
+  if (rejection) throw rejection;
   return leaseId;
 }
 
@@ -480,31 +500,40 @@ function ownsManualLease(
   );
 }
 
+async function assertManualNonceUnchanged(
+  chain: EthereumLaunchChain,
+  wallet: string,
+  nonce: number
+): Promise<void> {
+  const [latest, pending] = await Promise.all([
+    chain.nonce(wallet, false),
+    chain.nonce(wallet, true)
+  ]);
+  if (latest !== nonce || pending !== nonce)
+    throw new LaunchSafetyError(
+      'Manual transaction outcome is uncertain; register its hash before resuming'
+    );
+}
+
 async function finishManualOperation(
   record: LaunchRecord,
   chain: EthereumLaunchChain,
   submission: ManualRequest,
   ctx: RequestContext,
   config: ReturnType<typeof getDropForgeConfig>
-): Promise<void> {
+): Promise<LaunchSafetyError | void> {
   const { wallet, operation, lease, hash, actionHint, calldata } = submission;
   const held = record.data.manual_lease;
-  if (
+  const ownershipChanged =
     held &&
     (!ownsManualLease(held, wallet, lease) ||
-      (operation === 'SUBMIT' && lease === undefined))
-  )
+      (operation === 'SUBMIT' && lease === undefined));
+  const verifiedMuseumSubmission =
+    operation === 'SUBMIT' && hash && actionHint === 'NETWORK_MUSEUM_AIRDROP';
+  if (ownershipChanged && !verifiedMuseumSubmission)
     throw new LaunchSafetyError('Manual operation ownership changed');
-  if (operation === 'CANCEL' && held) {
-    const [latest, pendingNonce] = await Promise.all([
-      chain.nonce(wallet, false),
-      chain.nonce(wallet, true)
-    ]);
-    if (latest !== held.nonce || pendingNonce !== held.nonce)
-      throw new LaunchSafetyError(
-        'Manual transaction outcome is uncertain; register its hash before resuming'
-      );
-  }
+  if (operation === 'CANCEL' && held)
+    await assertManualNonceUnchanged(chain, wallet, held.nonce);
   const registered =
     operation === 'SUBMIT' && hash
       ? await attachSubmittedProof(
@@ -516,6 +545,10 @@ async function finishManualOperation(
           ctx
         )
       : false;
+  // Commit an already broadcast Museum transaction for reconciliation before
+  // reporting the stale lease. Leave the other operator’s hold untouched.
+  if (ownershipChanged)
+    return new LaunchSafetyError('Manual operation ownership changed');
   if (held) {
     record.state =
       held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
