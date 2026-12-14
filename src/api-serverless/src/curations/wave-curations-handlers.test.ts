@@ -12,6 +12,7 @@ jest.mock('@/api/auth/auth', () => ({
 }));
 
 import { getAuthenticationContext } from '@/api/auth/auth';
+import { membershipEligibilityUnavailable } from '@/api/community-members/eligibility-unavailable';
 import { curationsApiService } from '@/api/curations/curations.api.service';
 import { handleListWaveCurations } from '@/api/curations/wave-curations.handlers';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
@@ -143,6 +144,19 @@ describe('wave curations read', () => {
     await expect(get('/waves/wave-9/curations')).resolves.toEqual({
       status: 404,
       body: { error: 'Wave wave-9 not found' }
+    });
+  });
+
+  // Eligibility is read only for a signed-in caller; the spec declares the 503.
+  it('answers 503 when membership eligibility is temporarily unavailable', async () => {
+    jest
+      .spyOn(curationsApiService, 'findWaveCurations')
+      .mockRejectedValue(membershipEligibilityUnavailable('timeout'));
+
+    const response = await get('/waves/wave-1/curations');
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({
+      error: 'Membership eligibility is temporarily unavailable'
     });
   });
 });

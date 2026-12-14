@@ -13,6 +13,7 @@ jest.mock('@/api/auth/auth', () => ({
 
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { handleGetIdentityGroupIdentities } from '@/api/community-members/user-groups.handlers';
+import { membershipEligibilityUnavailable } from '@/api/community-members/eligibility-unavailable';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
 import { ApiGroupFull } from '@/api/generated/models/ApiGroupFull';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
@@ -176,6 +177,19 @@ describe('identity group identities read', () => {
     ).resolves.toEqual({
       status: 404,
       body: { error: 'Group with id group-9 not found' }
+    });
+  });
+
+  // Eligibility is read only for a signed-in caller; the spec declares the 503.
+  it('answers 503 when membership eligibility is temporarily unavailable', async () => {
+    jest
+      .spyOn(userGroupsService, 'getByIdOrThrow')
+      .mockRejectedValue(membershipEligibilityUnavailable('timeout'));
+
+    const response = await get('/groups/group-1/identity_groups/included-1');
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({
+      error: 'Membership eligibility is temporarily unavailable'
     });
   });
 });
