@@ -4809,8 +4809,11 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
         readPositions.slice(start, start + UNREAD_COUNT_WAVES_PER_STATEMENT)
       );
     }
-    // One statement at a time: the counts run on one pooled connection, or
-    // on the caller's transaction connection.
+    // One statement at a time, on the caller's transaction connection or on
+    // at most one pooled connection at a time (each statement borrows its
+    // own, so the two steps share no snapshot outside a transaction). The
+    // overview reads run beside other queries on a 10-connection pool, and a
+    // count statement for caught-up readers takes a few ms.
     const rows = await statements.reduce<Promise<WaveUnreadSummaryRow[]>>(
       (previous, positions) =>
         previous.then(async (counted) =>
