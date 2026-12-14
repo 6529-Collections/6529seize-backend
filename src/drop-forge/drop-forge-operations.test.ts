@@ -371,6 +371,49 @@ it('maps confirmation counts and distinguishes due, signed, and completed retrie
   });
 });
 
+it('distinguishes an open wallet hold from pending registration errors and observed review states', () => {
+  record.data.manual_lease = {
+    id: 'lease',
+    wallet: testConfig.creator,
+    previous_state: 'RUNNING',
+    nonce: 0
+  };
+  record.data.manual_transactions = [
+    { hash: 'unverified', state: 'PENDING' },
+    {
+      hash: 'category-error',
+      state: 'PENDING',
+      verification_error: 'Category is ambiguous'
+    },
+    {
+      hash: 'observed-mismatch',
+      method: 'initializeClaim',
+      state: 'CONFIRMED',
+      display_phase: 0
+    }
+  ];
+  expect(mapLaunch(record)).toMatchObject({
+    manual_pending: true,
+    manual_wallet_hold: true,
+    recoverable_manual_transaction_hashes: ['category-error']
+  });
+  delete record.data.manual_lease;
+  expect(mapLaunch(record).manual_wallet_hold).toBe(false);
+});
+
+it('reports automatic confirmation progress only for the current signed transaction', () => {
+  const action = record.data.actions[0];
+  action.state = 'SIGNED';
+  action.confirmations = 5;
+  expect(mapLaunch(record).actions[0]).toMatchObject({
+    confirmations: 5,
+    required_confirmations: 6
+  });
+  action.state = 'PENDING';
+  expect(mapLaunch(record).actions[0].confirmations).toBeUndefined();
+  expect(mapLaunch(record).actions[0].required_confirmations).toBeUndefined();
+});
+
 it('does not offer a wallet retry for Research while supply still needs verification', () => {
   const research = record.data.actions.find(
     (action) => action.id === 'research-airdrop'

@@ -98,6 +98,34 @@ it.each([
   }
 );
 
+it.each(['UPDATE', 'METADATA', 'PAY_ARTIST'] as const)(
+  'keeps %s pending at eleven confirmations',
+  async (kind) => {
+    const { worker, data, record, pending, chain } = setup();
+    const action = data.actions.find((item) => item.kind === kind) ?? {
+      ...data.actions[0],
+      kind,
+      id: 'metadata'
+    };
+    if (kind === 'METADATA') data.actions.push(action);
+    Object.assign(action, { state: 'SIGNED', hash: 'original-transaction' });
+    pending.launch_id = record.id;
+    pending.action_id = action.id;
+    chain.now.mockResolvedValue(action.due);
+    chain.receipt.mockResolvedValue({
+      status: 1,
+      blockNumber: 101,
+      blockHash: 'original-block',
+      confirmations: 11
+    });
+
+    await worker.tick(record.id);
+
+    expect(action.state).toBe('SIGNED');
+    expect(pending.action_id).toBe(action.id);
+  }
+);
+
 function setup(total = 287) {
   const config = { ...testConfig, creator: MEMES_CONTRACT };
   const source = { ...testSource, edition: 305 };

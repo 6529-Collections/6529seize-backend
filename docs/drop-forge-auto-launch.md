@@ -349,6 +349,12 @@ No data migration is introduced. Enable and exercise a manually configured
 Sepolia launch before a separately authorized mainnet rollout. No deployment is
 part of this PR implementation request.
 
+Roll out confirmation-depth changes between launch windows, when there are no
+pending signed transactions or manual receipts. Update the launch handler and
+API and allow old invocations to finish before accepting new launch work. Older
+versions still require twelve confirmations and can block a launch if they
+recheck a receipt the new worker settled at six.
+
 ## Grouped readiness and wave reporting
 
 Each scheduled readiness checkpoint posts a signed `[👀 MINT WATCH]` result in
@@ -404,8 +410,9 @@ work still fits. Authorized
 operators can use **Retry now** after fixing the wallet while the window allows.
 Other unsigned failures retry no more than once per minute within their submission
 window. Expired work remains outstanding and is not sent late automatically.
-Current matching configuration is read at the configured confirmation depth;
-manual airdrops require confirmed exact ERC-1155 mint events and category-aware
+Matching initialization is observed at six confirmations. Phase updates,
+metadata and sold-out checks use twelve. Manual airdrops require confirmed exact
+ERC-1155 mint events and category-aware
 remaining-allocation credits. A manual initialization and Phase 0 deliveries can
 therefore be skipped while the next scheduled group proceeds without Resume.
 A later update may advance any compatible earlier configuration once its own
