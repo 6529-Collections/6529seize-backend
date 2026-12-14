@@ -223,6 +223,10 @@ Full manual schema synchronization ensures all four migration-managed
 `market_depth_events` indexes, each a whole-table build of up to several
 minutes. On an environment missing more than one, run their dedicated scopes
 first; otherwise a `full` run can reach the 900-second limit and need reruns.
+After those four, a `full` run ensures the two `transactions` indexes of
+[Member list last activity](#member-list-last-activity). Run their dedicated
+scope in each environment before its next `full` run as well, so a `full` run
+never carries that build or fails on its metadata-lock wait.
 
 ### Member list last activity
 
@@ -234,12 +238,20 @@ creates `idx_transactions_from_address_date` (`from_address`,
 `ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
 definition check, and in-place adoption of a matching invisible index. It skips
 unrelated synchronization, migrations and maintenance. Full manual schema
-synchronization also ensures both indexes.
+synchronization also ensures both indexes, but run this scope first in every
+environment: a `full` run that still has to build them does so after schema
+sync and the `market_depth_events` indexes, and a failure there stops the
+steps that follow it (the group UUID backfill, the compatibility facade and
+`db-migrate`).
 
-The build reads the whole table once for both indexes. If the invocation fails
-because the table is busy or times out, check the Lambda logs and whether the
-indexes exist, then rerun the scope; it changes nothing when both are already
-in place. A successful run has checked that both are visible on the writer.
+The build reads the whole table once for both indexes: about 425,000 rows in
+production in December 2026, and four seconds on a local copy of 374,000. The
+transaction loops write to this table, and a statement that holds it when the
+`ALTER` asks for its metadata lock makes the two-second wait fail the run
+without changing anything. If the invocation fails that way or times out, check
+the Lambda logs and whether the indexes exist, then rerun the scope; it changes
+nothing when both are already in place. A successful run has checked that both
+are visible on the writer.
 
 The member list's last-activity lookup names the indexes in optimizer hints.
 MySQL ignores a hint while its index is missing, so the old `api` works with
