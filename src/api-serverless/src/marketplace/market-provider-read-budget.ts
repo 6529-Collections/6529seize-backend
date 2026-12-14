@@ -20,25 +20,39 @@ const logger = Logger.get('MARKET_PROVIDER_READ_BUDGET');
  * so these reads spend a budget before they reach it, and a caller over it
  * gets 429 with Retry-After instead of using up the key.
  *
- * Two token buckets, taken together in one Redis script; a rejected request
- * takes nothing from either:
- * - caller: one per source address (IPv6 by /64, as the API's limiter keys
- *   it), or per wallet for a request with a valid access token. Default 50
- *   at once, refilled at 0.5 a second (30 a minute).
- * - anonymous: one shared by every request without an access token, so a
- *   caller spread over many addresses cannot multiply its share. Default 40
- *   at once, refilled at 2 a second (120 a minute).
+ * Every request takes one token from each of its buckets in one Redis
+ * script; a rejected request takes nothing:
+ * - address: one per source address (IPv6 by /64, as the API's limiter
+ *   keys it), for every request, signed in or not. Default 50 at once,
+ *   refilled at 0.25 a second (15 a minute).
+ * - wallet: one per wallet, for a request with a valid access token.
+ *   Default 50 at once, refilled at 0.5 a second.
+ * - anonymous or authenticated: one pool shared by every request without,
+ *   or with, a valid access token, so a caller spread over many addresses
+ *   or wallets cannot multiply its share. Default 120 at once, refilled at
+ *   2 a second, each.
+ *
+ * One address can take at most 50 of a pool's 120 at once and 0.25 of its 2
+ * a second, so a few hostile addresses cannot lock everyone else out; eight
+ * at their full rate hold an anonymous pool empty, and its callers then get
+ * 429 until the burst ends. That is the price of the pool: without it the
+ * same burst uses up the provider key for every caller, signed-in traders
+ * included.
  *
  * In prod from 11 to 14 December 2026, before the burst, these routes peaked
- * at 78 anonymous requests a minute and 34 from one address in ten seconds;
- * neither bucket would have rejected any of them. Tune them with
- * MARKET_PROVIDER_READ_{CALLER,ANONYMOUS}_{BURST,PER_SECOND}, read on use;
- * MARKET_PROVIDER_READ_BUDGET_ENABLED=false turns the budget off.
+ * at 78 anonymous requests a minute and 34 from one address in ten seconds,
+ * and a listings poller sent 45 pages in 25 seconds every five minutes; no
+ * bucket would have rejected any of them. Tune them with
+ * MARKET_PROVIDER_READ_{ADDRESS,WALLET,ANONYMOUS,AUTHENTICATED}_{BURST,PER_SECOND},
+ * read on use; MARKET_PROVIDER_READ_BUDGET_ENABLED=false turns the budget
+ * off.
  */
 export interface MarketProviderReadLimits {
   readonly enabled: boolean;
-  readonly caller: TokenBucketLimits;
+  readonly address: TokenBucketLimits;
+  readonly wallet: TokenBucketLimits;
   readonly anonymous: TokenBucketLimits;
+  readonly authenticated: TokenBucketLimits;
 }
 
 export interface TokenBucketLimits {
@@ -46,13 +60,14 @@ export interface TokenBucketLimits {
   readonly perSecond: number;
 }
 
-export const MARKET_PROVIDER_READ_CALLER_DEFAULT: TokenBucketLimits = {
-  burst: 50,
-  perSecond: 0.5
-};
-export const MARKET_PROVIDER_READ_ANONYMOUS_DEFAULT: TokenBucketLimits = {
-  burst: 40,
-  perSecond: 2
+export const MARKET_PROVIDER_READ_DEFAULTS: Omit<
+  MarketProviderReadLimits,
+  'enabled'
+> = {
+  address: { burst: 50, perSecond: 0.25 },
+  wallet: { burst: 50, perSecond: 0.5 },
+  anonymous: { burst: 120, perSecond: 2 },
+  authenticated: { burst: 120, perSecond: 2 }
 };
 
 export const MARKET_PROVIDER_BUSY_CODE = 'MARKET_PROVIDER_BUSY';
@@ -78,9 +93,10 @@ function positiveNumber(
 
 function bucketLimits(
   env: NodeJS.ProcessEnv,
-  prefix: string,
-  defaults: TokenBucketLimits
+  bucket: keyof typeof MARKET_PROVIDER_READ_DEFAULTS
 ): TokenBucketLimits {
+  const prefix = `MARKET_PROVIDER_READ_${bucket.toUpperCase()}`;
+  const defaults = MARKET_PROVIDER_READ_DEFAULTS[bucket];
   return {
     burst: positiveNumber(env, `${prefix}_BURST`, defaults.burst),
     perSecond: positiveNumber(env, `${prefix}_PER_SECOND`, defaults.perSecond)
@@ -93,30 +109,25 @@ export function marketProviderReadLimits(
   return {
     enabled:
       env.MARKET_PROVIDER_READ_BUDGET_ENABLED?.trim().toLowerCase() !== 'false',
-    caller: bucketLimits(
-      env,
-      'MARKET_PROVIDER_READ_CALLER',
-      MARKET_PROVIDER_READ_CALLER_DEFAULT
-    ),
-    anonymous: bucketLimits(
-      env,
-      'MARKET_PROVIDER_READ_ANONYMOUS',
-      MARKET_PROVIDER_READ_ANONYMOUS_DEFAULT
-    )
+    address: bucketLimits(env, 'address'),
+    wallet: bucketLimits(env, 'wallet'),
+    anonymous: bucketLimits(env, 'anonymous'),
+    authenticated: bucketLimits(env, 'authenticated')
   };
 }
 
 /** Who a provider read is charged to. */
 export interface MarketProviderReadCaller {
-  /** `wallet:<address>` for a valid access token, else `ip:<address key>`. */
-  readonly key: string;
-  readonly anonymous: boolean;
+  /** `ip:<address key>` of the source address, or `ip:unknown`. */
+  readonly address: string;
+  /** `wallet:<address>` for a valid access token, else null (anonymous). */
+  readonly wallet: string | null;
 }
 
 /**
- * The caller of a request, as the API's rate limiter identifies it: the
- * wallet of a valid Bearer access token, else the API Gateway source
- * address (never X-Forwarded-For). An invalid token counts as anonymous.
+ * The caller of a request, as the API's rate limiter identifies it: the API
+ * Gateway source address (never X-Forwarded-For), and the wallet of a valid
+ * Bearer access token. An invalid token counts as anonymous.
  */
 export function marketProviderReadCaller(
   req: Pick<Request, 'headers'>
@@ -125,12 +136,10 @@ export function marketProviderReadCaller(
     req.headers?.authorization,
     getJwtSecret
   );
-  if (wallet)
-    return { key: `wallet:${wallet.toLowerCase()}`, anonymous: false };
   const ip = getIp(req as Request);
   return {
-    key: `ip:${ip ? rateLimitAddressKey(ip) : 'unknown'}`,
-    anonymous: true
+    address: `ip:${ip ? rateLimitAddressKey(ip) : 'unknown'}`,
+    wallet: wallet ? `wallet:${wallet.toLowerCase()}` : null
   };
 }
 
@@ -161,7 +170,7 @@ export class MarketProviderReadRejectionReporter {
   ) {}
 
   record(caller: MarketProviderReadCaller): void {
-    if (caller.anonymous) this.anonymous++;
+    if (caller.wallet === null) this.anonymous++;
     else this.authenticated++;
     const now = this.now();
     if (this.lastReportAt !== null && now - this.lastReportAt < this.intervalMs)
@@ -183,6 +192,14 @@ export class MarketProviderReadRejectionReporter {
 // that takes them together requires.
 const KEY_TAG = '{market_provider_reads}';
 
+function bucket(name: string, limits: TokenBucketLimits): RedisTokenBucket {
+  return {
+    key: `${KEY_TAG}:${name}`,
+    capacity: limits.burst,
+    refillPerSecond: limits.perSecond
+  };
+}
+
 export class MarketProviderReadBudget {
   private lastFallbackWarningAt: number | null = null;
 
@@ -202,18 +219,15 @@ export class MarketProviderReadBudget {
     const limits = this.limits();
     if (!limits.enabled) return;
     const buckets: RedisTokenBucket[] = [
-      {
-        key: `${KEY_TAG}:caller:${sanitizeIdentifier(caller.key)}`,
-        capacity: limits.caller.burst,
-        refillPerSecond: limits.caller.perSecond
-      }
+      bucket(`address:${sanitizeIdentifier(caller.address)}`, limits.address)
     ];
-    if (caller.anonymous) {
-      buckets.push({
-        key: `${KEY_TAG}:anonymous`,
-        capacity: limits.anonymous.burst,
-        refillPerSecond: limits.anonymous.perSecond
-      });
+    if (caller.wallet === null) {
+      buckets.push(bucket('anonymous', limits.anonymous));
+    } else {
+      buckets.push(
+        bucket(`wallet:${sanitizeIdentifier(caller.wallet)}`, limits.wallet),
+        bucket('authenticated', limits.authenticated)
+      );
     }
     const now = this.now();
     // Long enough for the slowest bucket to refill completely.
@@ -230,7 +244,7 @@ export class MarketProviderReadBudget {
     }
     if (shared ?? this.local.take(buckets, now)) return;
     this.reporter.record(caller);
-    // The time the slowest bucket needs for one token; the faster one has
+    // The time the slowest bucket needs for one token; the faster ones have
     // refilled by then too.
     throw new MarketProviderBusyException(
       Math.max(

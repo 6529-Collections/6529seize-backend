@@ -13,8 +13,7 @@ import { Logger } from '@/logging';
 import { RedisTokenBucket } from '@/redis';
 import {
   MARKET_PROVIDER_BUSY_CODE,
-  MARKET_PROVIDER_READ_ANONYMOUS_DEFAULT,
-  MARKET_PROVIDER_READ_CALLER_DEFAULT,
+  MARKET_PROVIDER_READ_DEFAULTS,
   MarketProviderBusyException,
   MarketProviderReadBudget,
   MarketProviderReadCaller,
@@ -27,13 +26,19 @@ import {
 
 const DEFAULT_LIMITS: MarketProviderReadLimits = {
   enabled: true,
-  caller: MARKET_PROVIDER_READ_CALLER_DEFAULT,
-  anonymous: MARKET_PROVIDER_READ_ANONYMOUS_DEFAULT
+  ...MARKET_PROVIDER_READ_DEFAULTS
 };
 
+const address = (n: number) => `ip:203.0.${Math.floor(n / 256)}.${n % 256}`;
+
 const anon = (n: number): MarketProviderReadCaller => ({
-  key: `ip:203.0.113.${n}`,
-  anonymous: true
+  address: address(n),
+  wallet: null
+});
+
+const signedIn = (n: number, wallet: number): MarketProviderReadCaller => ({
+  address: address(n),
+  wallet: `wallet:0x${wallet.toString(16).padStart(40, '0')}`
 });
 
 /**
@@ -64,20 +69,31 @@ function containers(count: number, limits = DEFAULT_LIMITS) {
   };
 }
 
+interface ReplayRequest {
+  at: number;
+  caller: MarketProviderReadCaller;
+}
+
 interface Outcome {
   admitted: number;
   rejected: MarketProviderBusyException[];
   admittedAt: number[];
+  rejectedRequests: ReplayRequest[];
 }
 
 async function replay(
-  requests: readonly { at: number; caller: MarketProviderReadCaller }[],
+  requests: readonly ReplayRequest[],
   limits = DEFAULT_LIMITS,
   containerCount = 4
 ): Promise<Outcome> {
   const { budgets, setNow } = containers(containerCount, limits);
   const sorted = [...requests].sort((a, b) => a.at - b.at);
-  const outcome: Outcome = { admitted: 0, rejected: [], admittedAt: [] };
+  const outcome: Outcome = {
+    admitted: 0,
+    rejected: [],
+    admittedAt: [],
+    rejectedRequests: []
+  };
   for (let i = 0; i < sorted.length; i++) {
     setNow(sorted[i].at);
     try {
@@ -87,6 +103,7 @@ async function replay(
     } catch (error) {
       if (!(error instanceof MarketProviderBusyException)) throw error;
       outcome.rejected.push(error);
+      outcome.rejectedRequests.push(sorted[i]);
     }
   }
   return outcome;
@@ -125,25 +142,62 @@ describe('market provider read budget', () => {
       expect(rejection.code).toBe(MARKET_PROVIDER_BUSY_CODE);
       expect(rejection.retryAfterSeconds).toBeGreaterThanOrEqual(1);
     }
-    // At most the shared anonymous burst plus its refill reach the provider.
-    expect(outcome.admitted).toBeLessThanOrEqual(40 + 2 * 600);
+    // At most the anonymous pool's burst plus its refill reach the provider.
+    expect(outcome.admitted).toBeLessThanOrEqual(120 + 2 * 600);
     const lastMinute = outcome.admittedAt.filter((at) => at >= 9 * 60_000);
     expect(lastMinute.length).toBeLessThanOrEqual(120 + 1);
   });
 
-  it('needs the shared bucket: per-address limits alone let twice as much through', async () => {
-    const requests = Array.from({ length: 8 }, (_, a) =>
-      evenly(anon(a), a * 150, 10 * 60_000, 470)
+  it('needs the anonymous pool: per-address limits alone grow with the addresses', async () => {
+    const requests = Array.from({ length: 32 }, (_, a) =>
+      evenly(anon(a), a * 40, 10 * 60_000, 470)
     ).flat();
+    const lastMinute = (outcome: Outcome) =>
+      outcome.admittedAt.filter((at) => at >= 9 * 60_000).length;
+
     const perAddressOnly = await replay(requests, {
       ...DEFAULT_LIMITS,
       anonymous: { burst: 1_000_000, perSecond: 1_000_000 }
     });
-    const lastMinute = perAddressOnly.admittedAt.filter(
-      (at) => at >= 9 * 60_000
+    // 32 addresses at 15 a minute each.
+    expect(lastMinute(perAddressOnly)).toBeGreaterThanOrEqual(32 * 15 - 32);
+    expect(lastMinute(await replay(requests))).toBeLessThanOrEqual(120 + 1);
+  });
+
+  it('keeps one hostile address from locking other anonymous callers out', async () => {
+    // One address asks ten times a second for ten minutes; 40 others read
+    // once every 40 seconds each.
+    const hostile = anon(1);
+    const others = Array.from({ length: 40 }, (_, a) =>
+      evenly(anon(100 + a), a * 1_000, 10 * 60_000, 15)
+    ).flat();
+    const outcome = await replay([
+      ...evenly(hostile, 0, 10 * 60_000, 6_000),
+      ...others
+    ]);
+    expect(
+      outcome.rejectedRequests.filter((r) => r.caller !== hostile)
+    ).toEqual([]);
+    // The hostile address gets 50 at once, then 0.25 a second.
+    expect(outcome.admitted - others.length).toBeLessThanOrEqual(
+      50 + 0.25 * 600 + 1
     );
-    // Eight addresses at 30 a minute each.
-    expect(lastMinute.length).toBeGreaterThanOrEqual(8 * 30 - 8);
+  });
+
+  it('lets other anonymous callers back in once a few hostile addresses spent their burst', async () => {
+    const hostile = [anon(1), anon(2), anon(3)];
+    const others = Array.from({ length: 40 }, (_, a) =>
+      evenly(anon(100 + a), a * 1_000, 10 * 60_000, 15)
+    ).flat();
+    const outcome = await replay([
+      ...hostile.flatMap((caller, a) => evenly(caller, a, 10 * 60_000, 6_000)),
+      ...others
+    ]);
+    // Three addresses at their full rate take 0.75 of the pool's 2 a second.
+    const othersRejected = outcome.rejectedRequests.filter(
+      (r) => !hostile.includes(r.caller)
+    );
+    expect(othersRejected.filter((r) => r.at >= 2 * 60_000)).toEqual([]);
   });
 
   it('leaves the busiest address seen in prod alone: 40 reads in one minute', async () => {
@@ -199,7 +253,7 @@ describe('market provider read budget', () => {
           const outcome = await replay(requests);
           const seconds = at / 1000;
           expect(outcome.admitted).toBeLessThanOrEqual(
-            Math.floor(40 + 2 * seconds)
+            Math.floor(120 + 2 * seconds)
           );
           const perAddress = new Map<string, number>();
           const { budgets, setNow } = containers(1);
@@ -208,8 +262,8 @@ describe('market provider read budget', () => {
             try {
               await budgets[0].take(request.caller);
               perAddress.set(
-                request.caller.key,
-                (perAddress.get(request.caller.key) ?? 0) + 1
+                request.caller.address,
+                (perAddress.get(request.caller.address) ?? 0) + 1
               );
             } catch {
               // Rejected reads take nothing.
@@ -217,7 +271,7 @@ describe('market provider read budget', () => {
           }
           for (const admitted of Array.from(perAddress.values()))
             expect(admitted).toBeLessThanOrEqual(
-              Math.floor(50 + 0.5 * seconds)
+              Math.floor(50 + 0.25 * seconds)
             );
         }
       ),
@@ -225,27 +279,67 @@ describe('market provider read budget', () => {
     );
   });
 
-  it('keeps signed-in callers out of the shared anonymous bucket', async () => {
+  it('keeps signed-in callers out of the anonymous pool', async () => {
     const { budgets, setNow } = containers(1);
     setNow(0);
-    for (let a = 0; a < 40; a++) await budgets[0].take(anon(a));
-    await expect(budgets[0].take(anon(41))).rejects.toBeInstanceOf(
+    for (let a = 0; a < 120; a++) await budgets[0].take(anon(a));
+    await expect(budgets[0].take(anon(500))).rejects.toBeInstanceOf(
       MarketProviderBusyException
     );
-    await expect(
-      budgets[0].take({ key: 'wallet:0xabc', anonymous: false })
-    ).resolves.toBeUndefined();
+    await expect(budgets[0].take(signedIn(501, 1))).resolves.toBeUndefined();
   });
 
-  it('limits each signed-in wallet on its own budget', async () => {
-    const wallet = { key: 'wallet:0xabc', anonymous: false };
-    const outcome = await replay(
-      evenly(wallet, 0, 1_000, 60),
-      DEFAULT_LIMITS,
-      1
-    );
+  it('limits throwaway wallets from one address by that address', async () => {
+    const requests = Array.from({ length: 100 }, (_, w) => ({
+      at: w * 10,
+      caller: signedIn(1, w)
+    }));
+    const outcome = await replay(requests);
     expect(outcome.admitted).toBe(50);
-    expect(outcome.rejected[0].retryAfterSeconds).toBe(2);
+  });
+
+  it('caps throwaway wallets spread over many addresses with the authenticated pool', async () => {
+    const requests = Array.from({ length: 60 }, (_, a) =>
+      Array.from({ length: 10 }, (_, w) => ({
+        at: 0,
+        caller: signedIn(a, a * 10 + w)
+      }))
+    ).flat();
+    const outcome = await replay(requests);
+    expect(outcome.admitted).toBe(120);
+    // The anonymous pool is untouched.
+    const { budgets, setNow } = containers(1);
+    setNow(0);
+    for (const request of requests)
+      await budgets[0].take(request.caller).catch(() => undefined);
+    await expect(budgets[0].take(anon(999))).resolves.toBeUndefined();
+  });
+
+  it('limits each signed-in wallet on its own budget, wherever it calls from', async () => {
+    const requests = Array.from({ length: 60 }, (_, i) => ({
+      at: i * 10,
+      caller: signedIn(i, 7)
+    }));
+    const outcome = await replay(requests, DEFAULT_LIMITS, 1);
+    expect(outcome.admitted).toBe(50);
+    expect(outcome.rejected[0].retryAfterSeconds).toBe(4);
+  });
+
+  it('keeps every bucket of a read in one Redis Cluster slot', async () => {
+    const take = jest.fn().mockResolvedValue(true);
+    const budget = new MarketProviderReadBudget(
+      take,
+      new InMemoryTokenBuckets(),
+      () => 0,
+      () => DEFAULT_LIMITS
+    );
+    await budget.take(anon(1));
+    await budget.take(signedIn(2, 3));
+    const keys = take.mock.calls.flatMap(([buckets]) =>
+      (buckets as RedisTokenBucket[]).map((bucket) => bucket.key)
+    );
+    expect(keys).toHaveLength(5);
+    for (const key of keys) expect(key).toMatch(/^\{market_provider_reads\}:/);
   });
 
   it('keeps limiting in this container while Redis is unreachable', async () => {
@@ -257,7 +351,7 @@ describe('market provider read budget', () => {
       () => 0,
       () => DEFAULT_LIMITS
     );
-    for (let i = 0; i < 40; i++) await budget.take(anon(1));
+    for (let i = 0; i < 50; i++) await budget.take(anon(1));
     await expect(budget.take(anon(1))).rejects.toBeInstanceOf(
       MarketProviderBusyException
     );
@@ -300,15 +394,19 @@ describe('market provider read limits', () => {
     expect(
       marketProviderReadLimits({
         MARKET_PROVIDER_READ_BUDGET_ENABLED: 'false',
-        MARKET_PROVIDER_READ_CALLER_BURST: '80',
-        MARKET_PROVIDER_READ_CALLER_PER_SECOND: 'fast',
+        MARKET_PROVIDER_READ_ADDRESS_BURST: '80',
+        MARKET_PROVIDER_READ_ADDRESS_PER_SECOND: 'fast',
+        MARKET_PROVIDER_READ_WALLET_PER_SECOND: '1',
         MARKET_PROVIDER_READ_ANONYMOUS_BURST: '-1',
-        MARKET_PROVIDER_READ_ANONYMOUS_PER_SECOND: '3.5'
+        MARKET_PROVIDER_READ_ANONYMOUS_PER_SECOND: '3.5',
+        MARKET_PROVIDER_READ_AUTHENTICATED_BURST: '200'
       })
     ).toEqual({
       enabled: false,
-      caller: { burst: 80, perSecond: 0.5 },
-      anonymous: { burst: 40, perSecond: 3.5 }
+      address: { burst: 80, perSecond: 0.25 },
+      wallet: { burst: 50, perSecond: 1 },
+      anonymous: { burst: 120, perSecond: 3.5 },
+      authenticated: { burst: 200, perSecond: 2 }
     });
   });
 });
@@ -320,19 +418,19 @@ describe('market provider read caller', () => {
       requestContext: { identity: { sourceIp } }
     }) as unknown as Request;
 
-  it('charges a valid access token to its wallet', () => {
+  it('charges a valid access token to its wallet and its address', () => {
     expect(
       marketProviderReadCaller(request('198.51.100.7', 'Bearer valid-token'))
     ).toEqual({
-      key: 'wallet:0xabc0000000000000000000000000000000000001',
-      anonymous: false
+      address: 'ip:198.51.100.7',
+      wallet: 'wallet:0xabc0000000000000000000000000000000000001'
     });
   });
 
   it('charges other requests to the source address, IPv6 by /64', () => {
     expect(
       marketProviderReadCaller(request('198.51.100.7', 'Bearer expired'))
-    ).toEqual({ key: 'ip:198.51.100.7', anonymous: true });
+    ).toEqual({ address: 'ip:198.51.100.7', wallet: null });
     expect(marketProviderReadCaller(request('2001:db8:1:2:aaaa::1'))).toEqual(
       marketProviderReadCaller(request('2001:db8:1:2:bbbb::9'))
     );
@@ -344,8 +442,8 @@ describe('market provider read caller', () => {
       take
     } as unknown as MarketProviderReadBudget);
     expect(take).toHaveBeenCalledWith({
-      key: 'ip:198.51.100.7',
-      anonymous: true
+      address: 'ip:198.51.100.7',
+      wallet: null
     });
   });
 });

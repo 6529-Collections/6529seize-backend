@@ -4672,6 +4672,11 @@ paths:
           description: >-
             Too many marketplace reads; code MARKET_PROVIDER_BUSY. Retry after
             the Retry-After header.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
         "503":
           description: Source unavailable
   /collect/tdh-listings:
@@ -15533,6 +15538,11 @@ paths:
           description: >-
             Too many marketplace reads; code MARKET_PROVIDER_BUSY. Retry after
             the Retry-After header.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
         "503":
           description: Trading unavailable
   /market/orders/{order_hash}:
@@ -15600,6 +15610,11 @@ paths:
           description: >-
             Too many marketplace reads; code MARKET_PROVIDER_BUSY. Retry after
             the Retry-After header.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
         "503":
           description: Provider or chain status could not be verified in time
   /market/operations:

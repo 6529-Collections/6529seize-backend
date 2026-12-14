@@ -46,6 +46,8 @@ describe('droppedConnection', () => {
     new ClientClosedError(),
     new ConnectionTimeoutError(),
     resetError('ETIMEDOUT'),
+    resetError('ENOTFOUND'),
+    resetError('EAI_AGAIN'),
     new Error('Socket closed unexpectedly'),
     'Socket closed unexpectedly',
     null
