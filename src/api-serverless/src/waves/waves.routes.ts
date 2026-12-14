@@ -21,9 +21,7 @@ import * as Joi from 'joi';
 import {
   DropLogsQueryParams,
   DropVotersStatsParams,
-  DropVotersStatsSort,
-  LeaderboardParams,
-  LeaderboardSort
+  DropVotersStatsSort
 } from '../../../drops/drops.db';
 import { DROP_LOG_TYPES } from '../../../entities/IProfileActivityLog';
 import { ProfileProxyActionType } from '../../../entities/IProfileProxyAction';
@@ -58,18 +56,13 @@ import {
 } from './wave-response-cache';
 import { ApiCreateNewWave } from '../generated/models/ApiCreateNewWave';
 import { ApiDropSearchStrategy } from '../generated/models/ApiDropSearchStrategy';
-import { ApiDropsLeaderboardPage } from '../generated/models/ApiDropsLeaderboardPage';
 import { ApiDropType } from '../generated/models/ApiDropType';
-import { ApiDropWithoutWavesPageWithoutCount } from '../generated/models/ApiDropWithoutWavesPageWithoutCount';
 import { ApiSetPinnedDropRequest } from '../generated/models/ApiSetPinnedDropRequest';
 import { ApiUpdateWaveDecisionPause } from '../generated/models/ApiUpdateWaveDecisionPause';
 import { ApiUpdateWaveRequest } from '../generated/models/ApiUpdateWaveRequest';
 import { ApiWave } from '../generated/models/ApiWave';
-import { ApiWaveDecisionsPage } from '../generated/models/ApiWaveDecisionsPage';
 import { ApiWaveDropsFeed } from '../generated/models/ApiWaveDropsFeed';
 import { ApiWaveLog } from '../generated/models/ApiWaveLog';
-import { ApiWaveOutcomeDistributionItemsPage } from '../generated/models/ApiWaveOutcomeDistributionItemsPage';
-import { ApiWaveOutcomesPage } from '../generated/models/ApiWaveOutcomesPage';
 import { ApiWaveSubscriptionActions } from '../generated/models/ApiWaveSubscriptionActions';
 import { ApiWaveSubscriptionTargetAction } from '../generated/models/ApiWaveSubscriptionTargetAction';
 import { ApiWaveType } from '../generated/models/ApiWaveType';
@@ -77,20 +70,12 @@ import { ApiWaveVotersPage } from '../generated/models/ApiWaveVotersPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { PageSortDirection } from '../page-request';
 import { getValidatedByJoiOrThrow } from '../validation';
-import {
-  waveDecisionsApiService,
-  WaveDecisionsQuery,
-  WaveDecisionsQuerySort,
-  WaveOutcomeDistributionQuery,
-  WaveOutcomesQuery
-} from './wave-decisions-api.service';
 import { waveApiService } from './wave.api.service';
 import { SearchWavesParams } from './waves.api.db';
 import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveCurationRequest } from '@/api/generated/models/ApiWaveCurationRequest';
 import { WaveCurationSchema } from '@/api/curations/wave-curation.schema';
 import { curationsApiService } from '@/api/curations/curations.api.service';
-import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
 import waveRepRoutes from './wave-rep.routes';
 import { getValidatedDirectMessageRecipientAddresses } from './direct-message-wave-request';
 import {
@@ -539,64 +524,6 @@ router.get(
 );
 
 router.get(
-  '/:id/leaderboard',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string },
-      any,
-      any,
-      Omit<LeaderboardParams, 'wave_id'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiDropsLeaderboardPage>>
-  ) => {
-    const { id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req);
-    const params: LeaderboardParams = {
-      wave_id: id,
-      ...getValidatedByJoiOrThrow(
-        req.query,
-        Joi.object<Omit<LeaderboardParams, 'wave_id'>>({
-          page_size: Joi.number().integer().min(1).max(100).default(50),
-          page: Joi.number().integer().min(1).default(1),
-          curation_id: Joi.string().optional().default(null),
-          unvoted_by_me: Joi.boolean().optional().default(false),
-          is_additional_action_promised: Joi.boolean()
-            .optional()
-            .allow(null)
-            .default(null),
-          price_currency: Joi.string()
-            .trim()
-            .empty('')
-            .optional()
-            .default(null),
-          min_price: Joi.number().min(0).optional().default(null),
-          max_price: Joi.number().min(0).optional().default(null),
-          sort_direction: Joi.string()
-            .valid(...Object.values(PageSortDirection))
-            .default(PageSortDirection.ASC),
-          sort: Joi.string()
-            .valid(...Object.values(LeaderboardSort))
-            .default(LeaderboardSort.RANK)
-        })
-      )
-    };
-    const result = await dropsService.findLeaderboard(
-      {
-        ...params
-      },
-      {
-        authenticationContext,
-        timer
-      }
-    );
-    res.send(result);
-  }
-);
-
-router.get(
   '/:id/curations',
   maybeAuthenticatedUser(),
   async (
@@ -630,44 +557,6 @@ router.post(
     );
     await giveReadReplicaTimeToCatchUp();
     res.send(created);
-  }
-);
-
-router.get(
-  '/:id/curations/:curation_id/drops',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string; curation_id: string },
-      any,
-      any,
-      { page?: number; page_size?: number },
-      any
-    >,
-    res: Response<ApiResponse<ApiCurationDropsPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const { page, page_size } = getValidatedByJoiOrThrow<{
-      page: number;
-      page_size: number;
-    }>(
-      req.query as { page: number; page_size: number },
-      Joi.object<{ page: number; page_size: number }>({
-        page: Joi.number().integer().min(1).optional().default(1),
-        page_size: Joi.number().integer().min(1).max(100).optional().default(50)
-      })
-    );
-    const result = await dropsService.findWaveCurationDrops(
-      {
-        wave_id: req.params.id,
-        curation_id: req.params.curation_id,
-        page,
-        page_size
-      },
-      { authenticationContext, timer }
-    );
-    res.send(result);
   }
 );
 
@@ -832,169 +721,6 @@ router.get(
       authenticationContext,
       timer
     });
-    res.send(result);
-  }
-);
-
-router.get(
-  '/:wave_id/search',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { wave_id: string },
-      any,
-      any,
-      { term: string; page: number; size: number },
-      any
-    >,
-    res: Response<ApiResponse<ApiDropWithoutWavesPageWithoutCount>>
-  ) => {
-    const { wave_id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req);
-    const { term, page, size } = getValidatedByJoiOrThrow(
-      req.query,
-      Joi.object<{ term: string; page: number; size: number }>({
-        term: Joi.string().min(1).required(),
-        size: Joi.number().integer().min(1).max(100).optional().default(20),
-        page: Joi.number().integer().min(1).optional().default(1)
-      })
-    );
-    const result = await dropsService.searchDropsContainingPhraseInWave(
-      { term, page, size, wave_id },
-      {
-        authenticationContext,
-        timer
-      }
-    );
-    res.send(result);
-  }
-);
-
-router.get(
-  '/:id/decisions',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string },
-      any,
-      any,
-      Omit<WaveDecisionsQuery, 'wave_id'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiWaveDecisionsPage>>
-  ) => {
-    const { id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-
-    const params: WaveDecisionsQuery = {
-      wave_id: id,
-      ...getValidatedByJoiOrThrow(
-        req.query,
-        Joi.object<Omit<WaveDecisionsQuery, 'wave_id'>>({
-          page_size: Joi.number().integer().min(1).max(2000).default(100),
-          page: Joi.number().integer().min(1).default(1),
-          is_additional_action_promised: Joi.boolean()
-            .optional()
-            .allow(null)
-            .default(null),
-          sort_direction: Joi.string()
-            .valid(...Object.values(PageSortDirection))
-            .default(PageSortDirection.DESC),
-          sort: Joi.string()
-            .valid(...Object.values(WaveDecisionsQuerySort))
-            .default(WaveDecisionsQuerySort.decision_time)
-        })
-      )
-    };
-    const result = await waveDecisionsApiService.searchConcludedWaveDecisions(
-      params,
-      {
-        authenticationContext,
-        timer
-      }
-    );
-    res.send(result);
-  }
-);
-
-router.get(
-  '/:wave_id/outcomes',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { wave_id: string },
-      any,
-      any,
-      Omit<WaveOutcomesQuery, 'wave_id'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiWaveOutcomesPage>>
-  ) => {
-    const { wave_id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-
-    const params: WaveOutcomesQuery = {
-      wave_id: wave_id,
-      ...getValidatedByJoiOrThrow(
-        req.query,
-        Joi.object<Omit<WaveOutcomesQuery, 'wave_id'>>({
-          page_size: Joi.number().integer().min(1).max(2000).default(100),
-          page: Joi.number().integer().min(1).default(1),
-          sort_direction: Joi.string()
-            .valid(...Object.values(PageSortDirection))
-            .default(PageSortDirection.DESC)
-        })
-      )
-    };
-    const result = await waveDecisionsApiService.getOutcomes(params, {
-      authenticationContext,
-      timer
-    });
-    res.send(result);
-  }
-);
-
-router.get(
-  '/:wave_id/outcomes/:index/distribution',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { wave_id: string; index: number },
-      any,
-      any,
-      Omit<WaveOutcomeDistributionQuery, 'wave_id' | 'outcome_index'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiWaveOutcomeDistributionItemsPage>>
-  ) => {
-    const { wave_id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-
-    const params: WaveOutcomeDistributionQuery = {
-      wave_id: wave_id,
-      ...getValidatedByJoiOrThrow(
-        { ...req.query, outcome_index: req.params.index },
-        Joi.object<Omit<WaveOutcomeDistributionQuery, 'wave_id'>>({
-          page_size: Joi.number().integer().min(1).max(2000).default(100),
-          page: Joi.number().integer().min(1).default(1),
-          sort_direction: Joi.string()
-            .valid(...Object.values(PageSortDirection))
-            .default(PageSortDirection.DESC),
-          outcome_index: Joi.number().required().integer().min(1)
-        })
-      )
-    };
-    const result = await waveDecisionsApiService.getOutcomeDistribution(
-      params,
-      {
-        authenticationContext,
-        timer
-      }
-    );
     res.send(result);
   }
 );

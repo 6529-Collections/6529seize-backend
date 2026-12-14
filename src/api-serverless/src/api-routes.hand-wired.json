@@ -331,11 +331,6 @@
   },
   {
     "method": "GET",
-    "path": "/drop-media/uploads/:media_upload_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/drops",
     "reason": "legacy, migrate"
   },
@@ -440,18 +435,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups/:group_id",
     "reason": "legacy, migrate"
   },
   {
@@ -885,11 +870,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/proxies/:proxy_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/proxies/:proxy_id/actions",
     "reason": "legacy, migrate"
@@ -932,11 +912,6 @@
   {
     "method": "POST",
     "path": "/ratings",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/ratings/credit",
     "reason": "legacy, migrate"
   },
   {
@@ -1161,22 +1136,7 @@
   },
   {
     "method": "GET",
-    "path": "/waves/:id/curations/:curation_id/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/decisions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/waves/:id/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/leaderboard",
     "reason": "legacy, migrate"
   },
   {
@@ -1215,33 +1175,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/waves/:id/rep/categories",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/categories/:category/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/waves/:id/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/ratings/by-rater",
     "reason": "legacy, migrate"
   },
   {
@@ -1267,21 +1202,6 @@
   {
     "method": "DELETE",
     "path": "/waves/:waveId/pauses/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/outcomes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/outcomes/:index/distribution",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/search",
     "reason": "legacy, migrate"
   },
   {
