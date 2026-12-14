@@ -654,24 +654,6 @@ export const aWaveDoc = (fields: Record<string, unknown> = {}) => ({
   ...fields
 });
 
-/**
- * The documents 6529.io's create-wave form writes for a new wave: canonical
- * JSON and a newline, with no key it doesn't set (never null), and never
- * replies, slow mode, a legacy id or a description drop id. The frontend's
- * tests write these same bytes.
- */
-export const SITE_WAVE_DOC_PLAIN =
-  '{"admin_drop_deletion_enabled":false,"chat":{"enabled":true,"links_disabled":false},' +
-  '"created_at":1765540000000,"description":[{"content":"A place to talk about the cards","media":[]}],' +
-  '"kind":"wave","name":"Card talk","v":1}\n';
-export const SITE_WAVE_DOC_FULL =
-  '{"admin_drop_deletion_enabled":true,"chat":{"enabled":true,"links_disabled":true},' +
-  '"created_at":1765540000000,"description":[{"content":"The rules are below",' +
-  `"media":[{"mime_type":"image/png","url":"${CLOUDFRONT_LINK}/drops/rules.png"}]},` +
-  `{"media":[{"mime_type":"video/mp4","url":"${CLOUDFRONT_LINK}/drops/intro.mp4"}]}],` +
-  '"kind":"wave","metadata":{"wave_display.rules.custom":"Be kind"},"name":"Card talk",' +
-  `"parent_wave":"6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11","picture":"${CLOUDFRONT_LINK}/waves/card-talk.png","v":1}\n`;
-
 /** A decision's result time in the fixtures' future. */
 export const FIRST_RESULT = 1_766_000_000_000;
 
