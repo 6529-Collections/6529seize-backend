@@ -3318,7 +3318,9 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
    * latest drop is at or after the cutoff. Every drop insert sets its
    * wave's latest_drop_timestamp to the insert time, and a deletion sets it
    * to the newest drop left, so every wave with a drop since the cutoff is
-   * here.
+   * here. An API post writes it after its commit; if that write fails,
+   * waveDropMetricsRefreshLoop recounts the wave within a minute, and a
+   * rebuild recounts after it finishes. Until then the wave is not listed.
    */
   private async findHotWaveCandidateIds(
     {

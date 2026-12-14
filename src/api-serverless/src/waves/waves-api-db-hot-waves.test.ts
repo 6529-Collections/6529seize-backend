@@ -280,3 +280,56 @@ describeWithSeed(
     });
   }
 );
+
+// Candidates come from wave_metrics, not from the drops themselves. Every drop
+// insert moves latest_drop_timestamp (an API post after its commit, with a
+// recount by waveDropMetricsRefreshLoop within a minute if that write fails;
+// rebuilds recount after they finish), so a wave is missing here only until
+// its metrics catch up.
+const recorded = wave('hot-waves-recorded');
+const unrecorded = wave('hot-waves-unrecorded');
+const behind = wave('hot-waves-metrics-behind');
+const metricsCaseDrops = [
+  ...drops(recorded.id, [1, 2, 3], recent),
+  ...drops(unrecorded.id, [1, 2, 3, 4], recent),
+  ...drops(behind.id, [1, 2, 3, 4], recent)
+];
+const metricsRow = (waveId: string, latestDropTimestamp: number) => ({
+  wave_id: waveId,
+  drops_count: 0,
+  subscribers_count: 0,
+  participatory_drops_count: 0,
+  latest_drop_timestamp: latestDropTimestamp
+});
+
+describeWithSeed(
+  'WavesApiDb.findHotWaves candidates',
+  [
+    withWaves([recorded, unrecorded, behind]),
+    { table: DROPS_TABLE, rows: metricsCaseDrops },
+    {
+      table: WAVE_METRICS_TABLE,
+      rows: [
+        metricsRow(recorded.id, recent + 10_000),
+        metricsRow(behind.id, old)
+      ]
+    }
+  ],
+  () => {
+    itInReadScopes(
+      'lists only the waves whose metrics show a drop since the cutoff',
+      async () => {
+        const waves = await repo.findHotWaves(
+          {
+            cutoffTimestamp: CUTOFF,
+            limit: 20,
+            authenticated_user_id: null,
+            exclude_followed: false
+          },
+          ctx
+        );
+        expect(waves.map((it) => it.id)).toEqual([recorded.id]);
+      }
+    );
+  }
+);
