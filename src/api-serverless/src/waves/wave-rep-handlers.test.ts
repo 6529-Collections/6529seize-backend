@@ -9,6 +9,8 @@ import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { AuthenticationContext } from '@/auth-context';
 import { RateMatter } from '@/entities/IRating';
 import { BadRequestException, NotFoundException } from '@/exceptions';
+import { calculateLevel } from '@/profiles/profile-level';
+import { creditTdh } from '@/rates/rating-credit';
 import { ratingsDb } from '@/rates/ratings.db';
 import {
   handleGetWaveRepCategories,
@@ -111,6 +113,46 @@ describe('wave REP read handlers', () => {
       order: 'ASC',
       order_by: 'tdh',
       category: null
+    });
+  });
+
+  it('adds each rater level the way the profile by-rater routes do', async () => {
+    waveExists();
+    const row = {
+      profile_id: 'rater-1',
+      handle: 'rater',
+      wallets: ['0xabc'],
+      tdh: 120000,
+      xtdh: 3000,
+      rating: 7,
+      cic: 2,
+      last_modified: '2026-12-01T00:00:00.000Z'
+    };
+    jest
+      .spyOn(ratingsDb, 'getRatingsByRatersForMatter')
+      .mockResolvedValue({ page: 1, next: false, count: 1, data: [row] });
+    const reps = jest
+      .spyOn(ratingsDb, 'getRatingsForTargetsOnMatters')
+      .mockResolvedValue([{ matter_target_id: 'rater-1', rating: 50000 }]);
+
+    const page = await handleGetWaveRepRatingsByRater(
+      request({ id: 'wave-1' }, {})
+    );
+
+    expect(reps).toHaveBeenCalledWith(
+      { targetIds: ['rater-1'], matter: RateMatter.REP },
+      undefined
+    );
+    const level = calculateLevel({
+      tdh: creditTdh(row.tdh, row.xtdh),
+      rep: 50000
+    });
+    expect(level).toBeGreaterThan(0);
+    expect(page).toEqual({
+      page: 1,
+      next: false,
+      count: 1,
+      data: [{ ...row, level }]
     });
   });
 
