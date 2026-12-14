@@ -1,4 +1,6 @@
 import { mock } from 'ts-jest-mocker';
+import { PROXY_PIN_STATEMENT_BYTES } from '@/db/proxy-session-pinning';
+import { formatNamedParameters } from '@/db/sql-named-parameters';
 import { SqlExecutor } from '@/sql-executor';
 import { ApiCommunityMembersSortOption } from '../generated/models/ApiCommunityMembersSortOption';
 import { ApiGroupTdhInclusionStrategy } from '../generated/models/ApiGroupTdhInclusionStrategy';
@@ -273,5 +275,159 @@ describe('CommunityMembersDb every-identity list', () => {
     );
     expect(sql).not.toContain('page_keys');
     expect(execute.mock.calls[0][1]).toEqual({ tdh_min: 1 });
+  });
+});
+
+describe('CommunityMembersDb last activity', () => {
+  function dbOver(execute: jest.Mock) {
+    return new CommunityMembersDb(
+      () => ({ execute }) as unknown as SqlExecutor,
+      mock<UserGroupsService>()
+    );
+  }
+
+  function someKeys(count: number): string[] {
+    return Array.from(
+      { length: count },
+      (_, index) => `0x${index.toString(16).padStart(40, '0')}`
+    );
+  }
+
+  function keysOf(execute: jest.Mock): string[][] {
+    return execute.mock.calls.map(
+      ([, params]) => params.consolidationKeys as string[]
+    );
+  }
+
+  it('runs no statement for no members', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+
+    await expect(
+      dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+        [],
+        {}
+      )
+    ).resolves.toEqual({});
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('looks up a 2,000 member page in 8 statements under the proxy limit', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const keys = someKeys(2_000);
+
+    await dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+      keys,
+      {}
+    );
+
+    expect(execute).toHaveBeenCalledTimes(8);
+    expect(
+      keysOf(execute)
+        .flat()
+        .sort((a, b) => a.localeCompare(b))
+    ).toEqual(keys);
+    for (const [sql, params] of execute.mock.calls) {
+      // The list is inlined wherever it is named, so it is named once.
+      expect(sql.match(/:consolidationKeys/g)).toHaveLength(1);
+      expect(
+        Buffer.byteLength(formatNamedParameters(sql, params), 'utf8')
+      ).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+    }
+  });
+
+  it('uses more statements to stay under the proxy limit when every member has three wallets', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const wallets = someKeys(6_000);
+    const keys = Array.from({ length: 2_000 }, (_, index) =>
+      wallets.slice(index * 3, index * 3 + 3).join('-')
+    );
+
+    await dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+      keys,
+      {}
+    );
+
+    // The byte budget, not the usual 8, decides the count for keys this
+    // long: 22 lists would hold them, so they get three rounds of 8.
+    expect(execute).toHaveBeenCalledTimes(24);
+    expect(keysOf(execute).flat()).toHaveLength(keys.length);
+    for (const [sql, params] of execute.mock.calls) {
+      expect(
+        Buffer.byteLength(formatNamedParameters(sql, params), 'utf8')
+      ).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+    }
+  });
+
+  it('puts the first members of a page in separate statements', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const keys = someKeys(50);
+
+    await dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+      keys,
+      {}
+    );
+
+    // The first members of the default order have the most transactions.
+    expect(keysOf(execute).map((group) => group[0])).toEqual(keys.slice(0, 8));
+  });
+
+  it.each([
+    [1, 1],
+    [5, 1],
+    [20, 4],
+    [40, 8],
+    [100, 8]
+  ])('looks up %d members in %d statements', async (members, statements) => {
+    const execute = jest.fn().mockResolvedValue([]);
+
+    await dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+      someKeys(members),
+      {}
+    );
+
+    expect(execute).toHaveBeenCalledTimes(statements);
+  });
+
+  it('returns the rows of every statement as epoch milliseconds by key', async () => {
+    const keys = someKeys(12);
+    const activityOf = (key: string) =>
+      new Date(Date.UTC(2026, 0, 1 + keys.indexOf(key)));
+    const execute = jest
+      .fn()
+      .mockImplementation(
+        async (_sql: string, params: { consolidationKeys: string[] }) =>
+          params.consolidationKeys
+            // The last member has no activity, so no row.
+            .filter((key) => key !== keys[11])
+            .map((key) => ({
+              consolidation_key: key,
+              last_activity: activityOf(key)
+            }))
+      );
+
+    const lastActivities = await dbOver(
+      execute
+    ).getCommunityMembersLastActivitiesByConsolidationKeys(keys, {});
+
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(lastActivities).toEqual(
+      Object.fromEntries(
+        keys.slice(0, 11).map((key) => [key, activityOf(key).getTime()])
+      )
+    );
+  });
+
+  it('stops its timer when a statement fails', async () => {
+    const execute = jest.fn().mockRejectedValue(new Error('read failed'));
+    const timer = { start: jest.fn(), stop: jest.fn() };
+
+    await expect(
+      dbOver(execute).getCommunityMembersLastActivitiesByConsolidationKeys(
+        someKeys(3),
+        { timer: timer as never }
+      )
+    ).rejects.toThrow('read failed');
+    expect(timer.stop).toHaveBeenCalledTimes(1);
+    expect(timer.stop).toHaveBeenCalledWith(timer.start.mock.calls[0][0]);
   });
 });
