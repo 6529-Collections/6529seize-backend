@@ -313,7 +313,7 @@ async function verifiedMuseumReverts(
         );
       if (receipt?.status !== 0 || receipt.confirmations < config.confirmations)
         throw new LaunchSafetyError(
-          `The Network Museum airdrop outcome is still uncertain. Reconcile transaction ${hash} before retrying.`
+          `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
         );
       return [hash.toLowerCase(), receipt] as const;
     })

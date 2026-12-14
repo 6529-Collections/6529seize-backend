@@ -143,13 +143,13 @@ describe('Museum transaction evidence before a launch', () => {
       description: 'unknown to the RPC node',
       status: null,
       confirmations: 0,
-      error: 'outcome is still uncertain'
+      error: 'Drop Forge requires a confirmed revert before it can retry.'
     },
     {
       description: 'reverted without enough confirmations',
       status: 0,
       confirmations: 1,
-      error: 'outcome is still uncertain'
+      error: 'Drop Forge requires a confirmed revert before it can retry.'
     },
     {
       description: 'reverted at the configured confirmation depth',
