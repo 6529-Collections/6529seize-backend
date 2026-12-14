@@ -107,7 +107,8 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
     '/api/waves/:wave_id/outcomes/:index/distribution',
     '/api/waves/:waveId/outcomes/:outcomeIndex/distribution'
   ],
-  ['/api/waves/:wave_id/search', '/api/waves/:waveId/search']
+  ['/api/waves/:wave_id/search', '/api/waves/:waveId/search'],
+  ['/api/drops/:drop_id/curations', '/api/drops/:dropId/curations']
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
@@ -197,6 +198,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves/:wave_id/search', GENERATED_ROUTE_SOURCE],
   ['/api/waves', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
+  ['/api/drops/:drop_id/curations', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]

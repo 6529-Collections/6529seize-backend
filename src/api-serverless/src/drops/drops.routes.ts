@@ -48,7 +48,6 @@ import { reactionsService } from './reactions.service';
 import { dropBookmarksApiService } from './drop-bookmarks.api.service';
 import { curationsApiService } from '@/api/curations/curations.api.service';
 import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
-import { ApiDropCuration } from '@/api/generated/models/ApiDropCuration';
 import { ApiDropCurationRequest } from '@/api/generated/models/ApiDropCurationRequest';
 import { helpBotTriggerService } from '@/help-bot/help-bot-trigger.service';
 import { Logger } from '@/logging';
@@ -433,26 +432,6 @@ router.post(
     });
     await giveReadReplicaTimeToCatchUp();
     res.send({});
-  }
-);
-
-router.get(
-  '/:drop_id/curations',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<{ drop_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiDropCuration[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const result = await curationsApiService.findDropCurations(
-      req.params.drop_id,
-      {
-        timer,
-        authenticationContext
-      }
-    );
-    res.send(result);
   }
 );
 
