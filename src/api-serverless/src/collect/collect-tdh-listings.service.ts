@@ -30,9 +30,20 @@ import {
   decodeMarketCursor,
   encodeMarketCursor
 } from '@/api/market-depth/market-depth.validation';
-import { CustomApiCompliantException } from '@/exceptions';
+import {
+  CustomApiCompliantException,
+  TemporarilyUnavailableException
+} from '@/exceptions';
 import { getRedisCacheKeyForPath, redisCachedWithRefreshLease } from '@/redis';
 import { Time } from '@/time';
+
+/** A designed retry: the indexed listing snapshot is being rebuilt. */
+export function listingsRefreshing(): TemporarilyUnavailableException {
+  return new TemporarilyUnavailableException(
+    'Indexed listings are refreshing. Please try again shortly.',
+    { code: 'LISTINGS_REFRESHING' }
+  );
+}
 
 const MAX_INDEXED_ASKS = MAX_MARKET_DEPTH_COLLECTION_ASKS;
 const FRESH_MILLIS = 3600000;
@@ -168,12 +179,7 @@ export function rankIndexedTdhListings(
     if (interrupted) break;
   }
   const entries = Array.from(bestByAsset.values()).sort(compareTdhListings);
-  if (interrupted && entries.length === 0)
-    throw new CustomApiCompliantException(
-      503,
-      'Indexed listings are refreshing. Please try again shortly.',
-      'LISTINGS_REFRESHING'
-    );
+  if (interrupted && entries.length === 0) throw listingsRefreshing();
   const oldest = books.length
     ? Math.min(...books.map((book) => book.snapshot.completed_at.getTime()))
     : null;
@@ -281,12 +287,7 @@ export async function getCollectTdhListings(
       () => sharedSnapshot(family, budget)
     )
   );
-  if (snapshot === undefined)
-    throw new CustomApiCompliantException(
-      503,
-      'Indexed listings are refreshing. Please try again shortly.',
-      'LISTINGS_REFRESHING'
-    );
+  if (snapshot === undefined) throw listingsRefreshing();
   let offset = 0;
   if (cursor) {
     const value = z

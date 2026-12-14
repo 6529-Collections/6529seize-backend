@@ -8,7 +8,7 @@ import { getValidatedByJoiOrThrow } from '../validation';
 import {
   SearchUserGroupsQuery,
   SearchUserGroupsQuerySchema
-} from './user-groups.routes';
+} from './user-groups.handlers';
 
 describe('user groups search query validation', () => {
   it('normalizes blank optional filters to their legacy defaults', () => {
