@@ -88,3 +88,61 @@ export function apiCompliantErrorBody(
     ...(err.code ? { code: err.code } : {})
   };
 }
+
+/**
+ * A designed "temporarily unavailable, try again" answer: the API means to
+ * send this 503, so it is not an unhandled error. Any API error opts in by
+ * carrying a `designedRetryLabel`, a fixed token naming the condition for
+ * logs; it is never part of the response body.
+ */
+export interface DesignedRetryResponse {
+  readonly designedRetryLabel: string;
+}
+
+/**
+ * True for a 503 API error that opted in as a designed retry response. Only
+ * 503 qualifies, so a 500 or any error that is not an API error is never
+ * treated as designed, whatever it carries.
+ */
+export function isDesignedRetryResponse(
+  value: unknown
+): value is ApiCompliantException & DesignedRetryResponse {
+  if (!(value instanceof ApiCompliantException)) return false;
+  const label = (value as Partial<DesignedRetryResponse>).designedRetryLabel;
+  return (
+    value.getStatusCode() === 503 &&
+    typeof label === 'string' &&
+    label.length > 0
+  );
+}
+
+type TemporarilyUnavailableOptions = {
+  readonly retryAfterSeconds?: number;
+  readonly details?: ApiErrorDetails;
+} & (
+  | { readonly code: string; readonly label?: string }
+  | { readonly code?: string; readonly label: string }
+);
+
+/**
+ * A designed 503 the client should retry. Sentry does not capture it as an
+ * error; the API logs one `[DESIGNED_RETRY]` warning per response with its
+ * label (the code unless `label` is given), and the request record keeps
+ * its Status per route. `label` names a response that has no code without
+ * changing its body.
+ */
+export class TemporarilyUnavailableException
+  extends CustomApiCompliantException
+  implements DesignedRetryResponse
+{
+  readonly designedRetryLabel: string;
+  readonly retryAfterSeconds?: number;
+
+  constructor(message: string, options: TemporarilyUnavailableOptions) {
+    super(503, message, options.code, options.details);
+    this.designedRetryLabel = options.label ?? options.code ?? '';
+    if (options.retryAfterSeconds !== undefined) {
+      this.retryAfterSeconds = options.retryAfterSeconds;
+    }
+  }
+}

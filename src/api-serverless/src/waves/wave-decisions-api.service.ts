@@ -16,6 +16,7 @@ import { NotFoundException } from '../../../exceptions';
 import { DropsApiService, dropsService } from '../drops/drops.api.service';
 import { ApiWaveDecision } from '../generated/models/ApiWaveDecision';
 import { ApiWaveDecisionAward } from '../generated/models/ApiWaveDecisionAward';
+import { ApiWaveDecisionWinnerAward } from '@/api/generated/models/ApiWaveDecisionWinnerAward';
 import { ApiWaveDecisionV2 } from '@/api/generated/models/ApiWaveDecisionV2';
 import { ApiWaveOutcomesPage } from '../generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOutcomeDistributionItemsPage } from '../generated/models/ApiWaveOutcomeDistributionItemsPage';
@@ -81,7 +82,7 @@ export class WaveDecisionsApiService {
               drop: drops[winner.drop_id],
               place: winner.ranking,
               awards: winner.prizes.map(
-                (it) => it as unknown as ApiWaveDecisionAward
+                (it) => it as unknown as ApiWaveDecisionWinnerAward
               )
             }))
           };

@@ -150,6 +150,78 @@ describe('WaveDecisionsApiService', () => {
       }
     ]);
   });
+
+  it('serves V1 awards exactly as stored, null fields and outcome_position included', async () => {
+    const storedPrizes = [
+      {
+        type: WaveOutcomeType.AUTOMATIC,
+        subtype: WaveOutcomeSubType.CREDIT_DISTRIBUTION,
+        description: 'REP award',
+        credit: WaveOutcomeCredit.REP,
+        rep_category: 'builder',
+        amount: 25
+      },
+      {
+        outcome_position: 1,
+        type: WaveOutcomeType.MANUAL,
+        subtype: null,
+        description: 'Manual award',
+        credit: null,
+        rep_category: null,
+        amount: null
+      }
+    ];
+    const waveDecisionsDb = {
+      searchForDecisions: jest
+        .fn()
+        .mockResolvedValue([{ wave_id: 'wave-1', decision_time: 1000 }]),
+      countDecisions: jest.fn().mockResolvedValue(1),
+      findAllDecisionWinners: jest.fn().mockResolvedValue([
+        {
+          wave_id: 'wave-1',
+          decision_time: 1000,
+          drop_id: 'drop-1',
+          ranking: 1,
+          final_vote: 42,
+          prizes: storedPrizes
+        }
+      ])
+    };
+    const service = new WaveDecisionsApiService(
+      waveDecisionsDb as any,
+      {
+        getGroupsUserIsEligibleFor: jest.fn().mockResolvedValue([])
+      } as any,
+      {
+        findWaveById: jest
+          .fn()
+          .mockResolvedValue({ id: 'wave-1', visibility_group_id: null })
+      } as any,
+      {
+        findDropsByIds: jest
+          .fn()
+          .mockResolvedValue({ 'drop-1': { id: 'drop-1' } })
+      } as any,
+      {} as any,
+      {} as any
+    );
+
+    const result = await service.searchConcludedWaveDecisions(
+      {
+        wave_id: 'wave-1',
+        page: 1,
+        page_size: 100,
+        sort_direction: PageSortDirection.DESC,
+        sort: WaveDecisionsQuerySort.decision_time,
+        is_additional_action_promised: null
+      },
+      { authenticationContext: AuthenticationContext.fromProfileId('viewer-1') }
+    );
+
+    expect(JSON.stringify(result.data[0].winners[0].awards)).toBe(
+      JSON.stringify(storedPrizes)
+    );
+  });
 });
 
 describe('WaveDecisionsApiService proxy read context', () => {

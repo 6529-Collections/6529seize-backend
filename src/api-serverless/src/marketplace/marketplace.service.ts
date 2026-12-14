@@ -17,7 +17,10 @@ import {
   MarketPrepared,
   MarketPrepareRequest
 } from '@/marketplace/market-preparation';
-import { OpenSeaMarketplaceProvider } from '@/marketplace/provider.opensea';
+import {
+  marketCollectionSlugs,
+  OpenSeaMarketplaceProvider
+} from '@/marketplace/provider.opensea';
 import { MarketValidationError } from '@/marketplace/provider.types';
 import {
   marketOperationRevision,
@@ -53,7 +56,8 @@ import {
 
 export function marketplaceProvider() {
   return new OpenSeaMarketplaceProvider({
-    apiKey: process.env.OPENSEA_API_KEY ?? ''
+    apiKey: process.env.OPENSEA_API_KEY ?? '',
+    collectionSlugs: marketCollectionSlugs
   });
 }
 
