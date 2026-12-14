@@ -347,8 +347,9 @@ describe('CommunityMembersDb last activity', () => {
       {}
     );
 
-    // The byte budget, not the usual 8, decides the count for keys this long.
-    expect(execute).toHaveBeenCalledTimes(23);
+    // The byte budget, not the usual 8, decides the count for keys this
+    // long: 22 lists would hold them, so they get three rounds of 8.
+    expect(execute).toHaveBeenCalledTimes(24);
     expect(keysOf(execute).flat()).toHaveLength(keys.length);
     for (const [sql, params] of execute.mock.calls) {
       expect(

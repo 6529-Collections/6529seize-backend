@@ -87,9 +87,14 @@ function dealtGroupsFit(
  * statement, and the caller waits for the slowest statement.
  *
  * The values go to `groups` groups, fewer while a group would hold less than
- * `minValuesPerGroup`, and more when the groups' escaped, comma-separated
- * lists would not fit maxBytes. A value larger than the budget forms its own
- * group.
+ * `minValuesPerGroup`. When the groups' escaped, comma-separated lists would
+ * not fit maxBytes there are more groups, a whole multiple of that number.
+ * On a pool that runs at least `groups` statements at once, the extra
+ * statements start as earlier ones finish, so a multiple takes no longer than
+ * `groups`-way parallel work. The fewest groups that fit can take longer: 13
+ * statements on 10 connections take as long as two of them, each a 13th of
+ * the work, where 16 take two 16ths. A value larger than the budget forms its
+ * own group.
  */
 export function dealSqlInListValues<T extends string | number>(
   values: readonly T[],
@@ -123,22 +128,19 @@ export function dealSqlInListValues<T extends string | number>(
   }
   const listBytes =
     sizes.reduce((total, size) => total + size, 0) + 2 * (dealt.length - 1);
-  let groupCount = Math.min(
-    dealt.length,
-    Math.max(
-      Math.min(
-        Math.floor(options.groups),
-        Math.ceil(dealt.length / minValuesPerGroup)
-      ),
-      Math.ceil(listBytes / maxBytes)
-    )
+  const perRound = Math.min(
+    Math.floor(options.groups),
+    Math.ceil(dealt.length / minValuesPerGroup)
   );
+  let rounds = Math.max(1, Math.ceil(listBytes / maxBytes / perRound));
+  let groupCount = Math.min(dealt.length, perRound * rounds);
   // Dealing does not balance bytes exactly, so a group can still be over.
   while (
     groupCount < dealt.length &&
     !dealtGroupsFit(sizes, groupCount, maxBytes)
   ) {
-    groupCount++;
+    rounds++;
+    groupCount = Math.min(dealt.length, perRound * rounds);
   }
   const groups: T[][] = Array.from({ length: groupCount }, () => []);
   dealt.forEach((value, index) => groups[index % groupCount].push(value));

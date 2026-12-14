@@ -175,6 +175,16 @@ describe('dealSqlInListValues', () => {
     }
   });
 
+  it('adds groups a whole round at a time', () => {
+    // Each escapes to 12 bytes; 16 of them need 4 groups of a 60 byte budget.
+    const values = Array.from({ length: 16 }, (_, index) =>
+      `${index}`.padStart(10, '0')
+    );
+    const groups = dealSqlInListValues(values, { groups: 3, maxBytes: 60 });
+    expect(groups).toHaveLength(6);
+    expect(groups.flat()).toHaveLength(16);
+  });
+
   it('adds groups when dealing leaves one group over the budget', () => {
     // Two groups would hold 26 bytes in total, but the long values would all
     // be dealt to the first one.
@@ -250,9 +260,17 @@ describe('dealSqlInListValues', () => {
             expect(group.length).toBeGreaterThan(0);
             expect(inlinedBytes(group)).toBeLessThanOrEqual(maxBytes);
           }
-          // The byte budget alone may ask for more groups than the caller.
+          // The byte budget alone may ask for more groups than the caller,
+          // and then in whole rounds unless every value is alone.
           if (inlinedBytes(fitting) <= maxBytes) {
             expect(dealt.length).toBeLessThanOrEqual(groupCount);
+          }
+          const perRound = Math.min(
+            groupCount,
+            Math.ceil(fitting.length / minValuesPerGroup)
+          );
+          if (dealt.length < fitting.length) {
+            expect(dealt.length % perRound).toBe(0);
           }
         }
       ),
