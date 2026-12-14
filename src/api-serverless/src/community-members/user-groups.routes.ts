@@ -17,56 +17,11 @@ import { ApiGroupFull } from '../generated/models/ApiGroupFull';
 import { ApiCreateGroup } from '../generated/models/ApiCreateGroup';
 import { Timer } from '../../../time';
 import { RequestContext } from '../../../request.context';
-import { identityFetcher } from '../identities/identity.fetcher';
 import { waveApiService } from '../waves/wave.api.service';
 import { GroupDescriptionSchema } from './group-description.schema';
 import { rejectProxySession } from '@/api/proxy-session-guard';
 
 const router = asyncRouter();
-
-export interface SearchUserGroupsQuery {
-  group_name: string | null;
-  author_identity: string | null;
-  created_at_less_than: number | null;
-  include_profile_groups: boolean;
-}
-
-router.get(
-  '/',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<any, any, any, SearchUserGroupsQuery, any>,
-    res: Response<ApiResponse<ApiGroupFull[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const query = getValidatedByJoiOrThrow<SearchUserGroupsQuery>(
-      req.query,
-      SearchUserGroupsQuerySchema
-    );
-    const groupName = query.group_name;
-    const createdAtLessThan = query.created_at_less_than;
-    let authorId: string | null = null;
-    if (query.author_identity) {
-      authorId = await identityFetcher.getProfileIdByIdentityKey(
-        { identityKey: query.author_identity },
-        {}
-      );
-      if (!authorId) {
-        res.send([]);
-        return;
-      }
-    }
-    const response = await userGroupsService.searchByNameOrAuthor(
-      groupName,
-      authorId,
-      createdAtLessThan,
-      true,
-      { authenticationContext, timer }
-    );
-    res.send(response);
-  }
-);
 
 router.get(
   '/:group_id',
@@ -191,27 +146,6 @@ router.post(
     res.send(response);
   }
 );
-
-const SearchNullableStringSchema: Joi.StringSchema = Joi.string()
-  .empty('')
-  .optional()
-  .allow(null)
-  .default(null);
-
-const SearchNullableIntegerSchema: Joi.NumberSchema = Joi.number()
-  .integer()
-  .empty('')
-  .optional()
-  .allow(null)
-  .default(null);
-
-export const SearchUserGroupsQuerySchema: Joi.ObjectSchema<SearchUserGroupsQuery> =
-  Joi.object<SearchUserGroupsQuery>({
-    group_name: SearchNullableStringSchema,
-    author_identity: SearchNullableStringSchema,
-    created_at_less_than: SearchNullableIntegerSchema,
-    include_profile_groups: Joi.boolean().empty('').optional().default(false)
-  });
 
 const NewUserGroupSchema = Joi.object<ApiCreateGroup>({
   name: Joi.string()
