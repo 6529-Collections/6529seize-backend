@@ -380,11 +380,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/drops/:drop_id/curations",
     "reason": "legacy, migrate"

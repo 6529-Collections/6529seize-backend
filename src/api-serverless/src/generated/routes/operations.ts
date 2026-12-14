@@ -127,6 +127,7 @@ import { ApiDropAndWave } from '@/api/generated/models/ApiDropAndWave';
 import { ApiDropBookmarksStatus } from '@/api/generated/models/ApiDropBookmarksStatus';
 import { ApiDropBoostV2 } from '@/api/generated/models/ApiDropBoostV2';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
+import { ApiDropCuration } from '@/api/generated/models/ApiDropCuration';
 import { ApiDropForgeControlRequest } from '@/api/generated/models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '@/api/generated/models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '@/api/generated/models/ApiDropForgeFundingResponse';
@@ -2202,6 +2203,22 @@ export type RespondToMemeCollaborationRequest = Request<
   ApiResponse<RespondToMemeCollaborationResponse>,
   ApiMemeCollaborationResponseRequest,
   RespondToMemeCollaborationQuery,
+  Record<string, never>
+>;
+
+export interface GetDropCurationsPathParams {
+  "dropId": string;
+}
+
+export type GetDropCurationsQuery = Record<string, never>;
+
+export type GetDropCurationsResponse = ApiDropCuration[];
+
+export type GetDropCurationsRequest = Request<
+  GetDropCurationsPathParams,
+  ApiResponse<GetDropCurationsResponse>,
+  never,
+  GetDropCurationsQuery,
   Record<string, never>
 >;
 
