@@ -39,6 +39,7 @@ type SuggestedCategoryRow = Awaited<
 function makeProfile(id: string): ApiProfileMin {
   return {
     id,
+    chain_id: null,
     handle: id,
     primary_address: `${id}-wallet`,
     pfp: null,

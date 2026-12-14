@@ -4,6 +4,7 @@ import {
   NewIdentityNotification
 } from '@/notifications/identity-notifications.db';
 import { UserNotifier } from '@/notifications/user.notifier';
+import { Logger } from '@/logging';
 import { ConnectionWrapper } from '@/sql-executor';
 
 describe('UserNotifier notifyWaveDropCreatedRecipients', () => {
@@ -100,6 +101,112 @@ describe('UserNotifier notifyWaveDropCreatedRecipients', () => {
         expect.objectContaining({
           identity_id: 'all-drops-recipient',
           cause: IdentityNotificationCause.ALL_DROPS
+        })
+      ],
+      {}
+    );
+  });
+
+  it('a mention reaches the author of a drop made on the 6529 Network when the reply to it can not be stored', async () => {
+    // Its 6529.io id is its 66-character chain id, which the reply
+    // notification's related_drop_2_id can't hold yet.
+    const chainDrop = `0x${'cd'.repeat(32)}`;
+    const reply = '0c9a3a52-55d4-4b0e-8a39-2c5c1d2f7b10';
+    const identityNotificationsDb = {
+      findIdentitiesNotifiedForDropCreation: jest.fn().mockResolvedValue([]),
+      insertManyNotifications: jest.fn().mockResolvedValue([1])
+    };
+    const notifier = new UserNotifier(identityNotificationsDb as any);
+    const warn = jest
+      .spyOn(Logger.get(UserNotifier.name), 'warn')
+      .mockImplementation(() => undefined);
+
+    await notifier.notifyWaveDropCreatedRecipients(
+      {
+        waveId: 'wave-1',
+        dropId: reply,
+        relatedIdentityId: 'replier',
+        replyNotification: {
+          reply_drop_id: reply,
+          reply_drop_author_id: 'replier',
+          replied_drop_id: chainDrop,
+          replied_drop_part: 1,
+          replied_drop_author_id: 'author',
+          wave_id: 'wave-1'
+        },
+        quoteNotifications: [],
+        mentionedIdentityIds: ['author'],
+        allDropsSubscriberIds: ['author', 'subscriber']
+      },
+      null,
+      { connection: {} as any }
+    );
+
+    expect(
+      identityNotificationsDb.insertManyNotifications
+    ).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          identity_id: 'author',
+          cause: IdentityNotificationCause.IDENTITY_MENTIONED,
+          related_drop_id: reply,
+          related_drop_2_id: null
+        }),
+        expect.objectContaining({
+          identity_id: 'subscriber',
+          cause: IdentityNotificationCause.ALL_DROPS
+        })
+      ],
+      {}
+    );
+    expect(warn).toHaveBeenCalledWith(
+      `Notification DROP_REPLIED to author left out: drop ${chainDrop} is longer than 50 characters`
+    );
+  });
+
+  it('an all-drops notice reaches the author of a drop made on the 6529 Network quoted in a new drop', async () => {
+    const chainDrop = `0x${'ce'.repeat(32)}`;
+    const identityNotificationsDb = {
+      findIdentitiesNotifiedForDropCreation: jest.fn().mockResolvedValue([]),
+      insertManyNotifications: jest.fn().mockResolvedValue([1])
+    };
+    const notifier = new UserNotifier(identityNotificationsDb as any);
+    jest
+      .spyOn(Logger.get(UserNotifier.name), 'warn')
+      .mockImplementation(() => undefined);
+
+    await notifier.notifyWaveDropCreatedRecipients(
+      {
+        waveId: 'wave-1',
+        dropId: 'drop-1',
+        relatedIdentityId: 'quoter',
+        replyNotification: null,
+        quoteNotifications: [
+          {
+            quote_drop_id: 'drop-1',
+            quote_drop_part: 1,
+            quote_drop_author_id: 'quoter',
+            quoted_drop_id: chainDrop,
+            quoted_drop_part: 1,
+            quoted_drop_author_id: 'author',
+            wave_id: 'wave-1'
+          }
+        ],
+        mentionedIdentityIds: [],
+        allDropsSubscriberIds: ['author']
+      },
+      null,
+      { connection: {} as any }
+    );
+
+    expect(
+      identityNotificationsDb.insertManyNotifications
+    ).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          identity_id: 'author',
+          cause: IdentityNotificationCause.ALL_DROPS,
+          related_drop_id: 'drop-1'
         })
       ],
       {}
@@ -439,6 +546,70 @@ describe('UserNotifier notifyOfDropVote', () => {
       }),
       connection
     );
+  });
+
+  it('stores the proxy who set a REP or NIC rating, and no proxy key without one', async () => {
+    const identityNotificationsDb = {
+      insertNotification: jest.fn()
+    };
+    const notifier = new UserNotifier(identityNotificationsDb as any);
+    const connection = {} as any;
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'rated-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+
+    await notifier.notifyOfIdentityRep(
+      { ...change, category: 'Memes', proxy_id: 'proxy-1' },
+      connection
+    );
+    await notifier.notifyOfIdentityNic(
+      { ...change, proxy_id: 'proxy-1' },
+      connection
+    );
+    await notifier.notifyOfIdentityNic(
+      { ...change, proxy_id: null },
+      connection
+    );
+
+    const stored = identityNotificationsDb.insertNotification.mock.calls.map(
+      ([it]) => [
+        it.cause,
+        it.identity_id,
+        it.additional_identity_id,
+        it.additional_data
+      ]
+    );
+    expect(stored).toEqual([
+      [
+        IdentityNotificationCause.IDENTITY_REP,
+        'rated-1',
+        'rater-1',
+        {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy_id: 'proxy-1'
+        }
+      ],
+      [
+        IdentityNotificationCause.IDENTITY_NIC,
+        'rated-1',
+        'rater-1',
+        { amount: 5, rater_rating: 5, total: 50, proxy_id: 'proxy-1' }
+      ],
+      [
+        IdentityNotificationCause.IDENTITY_NIC,
+        'rated-1',
+        'rater-1',
+        { amount: 5, rater_rating: 5, total: 50 }
+      ]
+    ]);
+    expect(stored[2][3]).not.toHaveProperty('proxy_id');
   });
 });
 

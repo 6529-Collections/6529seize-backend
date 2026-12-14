@@ -4,6 +4,7 @@ import { GRADIENT_CONTRACT, MARKET_DEPTH_EVENTS_TABLE } from '@/constants';
 import { resolveEns } from '@/db-api';
 import {
   MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX,
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX,
   MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
   MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX,
   MarketDepthEventEntity
@@ -14,6 +15,7 @@ import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { applyMarketDepthCollectionActivityIndex } from '@/dbMigrationsLoop/market-depth-collection-activity-index';
 import { applyMarketDepthTokenKindActivityIndex } from '@/dbMigrationsLoop/market-depth-token-kind-activity-index';
+import { applyMarketDepthKindFirstActivityIndex } from '@/dbMigrationsLoop/market-depth-kind-first-activity-index';
 import { marketDepthApiDb } from './market-depth-api.db';
 import { NftMarketActivityService } from './nft-market-activity.service';
 
@@ -30,6 +32,8 @@ const collectionIndex = MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX.name;
 const tokenKindIndex = MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name;
 const tokenIndexHint = `FORCE INDEX (\`${tokenIndex}\`)`;
 const tokenKindIndexHint = `/*+ INDEX(e \`${tokenKindIndex}\`) */`;
+const kindFirstIndex = MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX.name;
+const kindFirstIndexHint = `/*+ INDEX(e \`${kindFirstIndex}\`) */`;
 
 interface RecordedQuery {
   sql: string;
@@ -89,6 +93,7 @@ describeWithSeed(
       // be missing them (see their own index tests).
       await applyMarketDepthCollectionActivityIndex(source);
       await applyMarketDepthTokenKindActivityIndex(source);
+      await applyMarketDepthKindFirstActivityIndex(source);
     });
     afterAll(async () => {
       await source.destroy();
@@ -151,19 +156,28 @@ describeWithSeed(
         name: 'collection-level matches',
         filter: 'offers',
         action: 'offer',
-        size: 25
+        size: 25,
+        kinds: [
+          'offer',
+          'item_received_bid',
+          'offer_created',
+          'collection_offer',
+          'trait_offer'
+        ]
       },
       {
-        // No collection-level listing exists, so the collection-level branch
-        // reads its whole 30-day window: the shape that timed out.
+        // No collection-level listing exists. A time-ordered index reads the
+        // collection-level branch's whole 30-day window to find none: the
+        // shape that was slow.
         name: 'no collection-level match',
         filter: 'listings',
         action: 'listing',
-        size: 1
+        size: 1,
+        kinds: ['listing', 'item_listed', 'listing_created']
       }
     ] as const)(
-      'tests the action on kind index entries in both branches with $name',
-      async ({ filter, action, size }) => {
+      'reads collection-level events kind by kind with $name',
+      async ({ filter, action, size, kinds }) => {
         const { page, sql, plan } = await tokenActivity({
           filter,
           page_size: 25
@@ -176,22 +190,45 @@ describeWithSeed(
               event.action === action
           )
         ).toBe(true);
-        expect(sql.split(tokenKindIndexHint)).toHaveLength(3);
+        expect(sql.split(tokenKindIndexHint)).toHaveLength(2);
+        expect(sql.split(kindFirstIndexHint)).toHaveLength(kinds.length + 1);
         expect(sql).not.toContain('FORCE INDEX');
-        // The token's own branch needs nothing outside the index, and the
-        // collection-level branch reads only rows whose kind matched.
+        // The token's own branch tests the kind on index entries.
         expect(plan).toContain(
           `Covering index range scan on e using ${tokenKindIndex} over (chain_id = '1' AND contract = '${gradient}' AND token_id = '96'`
         );
-        expect(plan).toMatch(
-          new RegExp(
-            `Index range scan on e using ${tokenKindIndex} over \\([^\\n]*token_id = NULL[^\\n]*with index condition: [^\\n]*lower\\(e\\.kind\\) in`
-          )
-        );
+        // Each kind's collection-level events come newest first from the
+        // index, so its branch stops at the row limit and a kind without
+        // events is one lookup.
+        for (const kind of kinds)
+          expect(plan).toMatch(
+            new RegExp(
+              `Index range scan on e using ${kindFirstIndex} over \\(chain_id = '1' AND contract = '${gradient}' AND token_id = NULL AND kind = '${kind}' AND [^\\n]*\\(reverse\\)`
+            )
+          );
+        expect(plan).not.toContain('Sort: e.occurred_at');
         expect(plan).not.toContain(`using ${tokenIndex} `);
         expect(plan).not.toContain(collectionIndex);
       }
     );
+
+    it('matches a collection-level kind stored in another case', async () => {
+      // `e.kind=:kindN` relies on the column's case-insensitive collation to
+      // match what `LOWER(e.kind) IN` matches.
+      await source.query(
+        `INSERT INTO \`${MARKET_DEPTH_EVENTS_TABLE}\`
+           (event_id, kind, source, contract, collection_slug, token_id, observed_at, raw)
+         VALUES ('token-plan-mixed-case', 'Collection_Offer', 'opensea_stream', ?, ?, NULL,
+                 TIMESTAMP('2026-12-08 11:59:30'), '{}')`,
+        [gradient, slug]
+      );
+      const { page } = await tokenActivity({ filter: 'offers', page_size: 25 });
+      expect(page.data[0]).toMatchObject({
+        event_id: 'm:token-plan-mixed-case',
+        token_id: null,
+        action: 'offer'
+      });
+    });
 
     it.each([
       {
@@ -224,28 +261,41 @@ describeWithSeed(
         // Only the token's own branch names an index.
         expect(sql.split(named.hint)).toHaveLength(2);
         expect(sql).not.toContain(unnamed);
+        expect(sql).not.toContain(kindFirstIndexHint);
         expect(sql).toMatch(
           new RegExp(`token_events AS \\(\\s*SELECT[^)]*${named.index}`)
         );
       }
     );
 
-    it('still answers while the kind index is missing', async () => {
-      await source.query(
-        `ALTER TABLE \`${MARKET_DEPTH_EVENTS_TABLE}\` DROP INDEX \`${tokenKindIndex}\``
-      );
-      try {
-        const { page, plan } = await tokenActivity({
-          filter: 'listings',
-          page_size: 25
-        });
-        expect(page.data.map((event) => event.action)).toEqual(['listing']);
-        expect(plan).not.toContain(tokenKindIndex);
-      } finally {
-        await expect(
-          applyMarketDepthTokenKindActivityIndex(source)
-        ).resolves.toBe(1);
+    it.each([
+      {
+        name: 'token/time/kind',
+        index: tokenKindIndex,
+        apply: applyMarketDepthTokenKindActivityIndex
+      },
+      {
+        name: 'kind-first',
+        index: kindFirstIndex,
+        apply: applyMarketDepthKindFirstActivityIndex
       }
-    });
+    ])(
+      'still answers while the $name index is missing',
+      async ({ index, apply }) => {
+        await source.query(
+          `ALTER TABLE \`${MARKET_DEPTH_EVENTS_TABLE}\` DROP INDEX \`${index}\``
+        );
+        try {
+          const { page, plan } = await tokenActivity({
+            filter: 'listings',
+            page_size: 25
+          });
+          expect(page.data.map((event) => event.action)).toEqual(['listing']);
+          expect(plan).not.toContain(index);
+        } finally {
+          await expect(apply(source)).resolves.toBe(1);
+        }
+      }
+    );
   }
 );

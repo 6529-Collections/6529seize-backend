@@ -32,8 +32,10 @@ describe('community member minimal search handler', () => {
   });
 
   it('opts into raw-level ordering when requested', async () => {
+    const timer = { name: 'request timer' };
     await handleGetCommunityMembers({
-      query: { param: 'GEL', only_profile_owners: 'true', sort: 'level' }
+      query: { param: 'GEL', only_profile_owners: 'true', sort: 'level' },
+      timer
     } as any);
 
     expect(
@@ -42,7 +44,8 @@ describe('community member minimal search handler', () => {
       param: 'gel',
       onlyProfileOwners: true,
       limit: 10,
-      sort: 'level'
+      sort: 'level',
+      ctx: { timer }
     });
   });
 
@@ -57,7 +60,8 @@ describe('community member minimal search handler', () => {
       param: 'gel',
       onlyProfileOwners: true,
       limit: 10,
-      sort: undefined
+      sort: undefined,
+      ctx: { timer: undefined }
     });
   });
 

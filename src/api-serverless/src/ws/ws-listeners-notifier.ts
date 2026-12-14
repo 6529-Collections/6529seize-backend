@@ -42,6 +42,11 @@ import { identitiesDb } from '@/identities/identities.db';
 import { enums } from '@/enums';
 import { getLevelFromScore } from '@/profiles/profile-level';
 import { ApiProfileMin } from '../generated/models/ApiProfileMin';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { ApiNftLinkData } from '@/api/generated/models/ApiNftLinkData';
@@ -69,6 +74,10 @@ import {
   reactionsDb
 } from '@/api/drops/reactions.db';
 import { ApiDropReaction } from '@/api/generated/models/ApiDropReaction';
+import {
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 const scalarForLog = (value: unknown): string =>
   typeof value === 'string' ||
@@ -675,7 +684,11 @@ export class WsListenersNotifier {
     private readonly broadcastReactionsDb: Pick<
       ReactionsDb,
       'getByDropIds'
-    > = reactionsDb
+    > = reactionsDb,
+    private readonly identityChainIdsFinder: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    > = identityChainIds
   ) {}
 
   async notifyAboutCompetitionUpdate(
@@ -1153,16 +1166,21 @@ export class WsListenersNotifier {
         mainStageWins,
         artistOfPrevoteCards,
         waveCreatorIds,
-        profileWaveIds
+        profileWaveIds,
+        chainIds,
+        validatorSince
       ] = await Promise.all([
         identitiesDb.getActiveMainStageDropIds([identityId], {}),
         identitiesDb.getMainStageWinnerDropIds([identityId], {}),
         identitiesDb.getArtistOfPrevoteCards([identityId], {}),
         identitiesDb.getWaveCreatorProfileIds([identityId]),
-        profileWavesDb.findProfileWaveIdsByProfileIds([identityId], {})
+        profileWavesDb.findProfileWaveIdsByProfileIds([identityId], {}),
+        this.identityChainIdsFinder.findByProfileIds([identityId], {}),
+        validatorBadges.getValidatorSinceByProfileIds([identityId])
       ]);
       const profile: Omit<ApiProfileMin, 'subscribed_actions'> = {
         id: identityId,
+        chain_id: identityChainIdOf(chainIds, identityId),
         handle: identityEntity.handle!,
         pfp: identityEntity.pfp,
         banner1_color: identityEntity.banner1,
@@ -1188,7 +1206,8 @@ export class WsListenersNotifier {
           mainStageSubscriptions[identityId] ?? [],
         winner_main_stage_drop_ids: mainStageWins[identityId] ?? [],
         artist_of_prevote_cards: artistOfPrevoteCards[identityId] ?? [],
-        is_wave_creator: waveCreatorIds.has(identityId)
+        is_wave_creator: waveCreatorIds.has(identityId),
+        ...validatorSinceOf(validatorSince, identityId)
       };
       const message = JSON.stringify(
         userIsTypingMessage({

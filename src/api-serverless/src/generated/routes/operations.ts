@@ -201,12 +201,18 @@ import { ApiGlobalRepCategoryGiversPage } from '@/api/generated/models/ApiGlobal
 import { ApiGlobalRepCategoryOverview } from '@/api/generated/models/ApiGlobalRepCategoryOverview';
 import { ApiGlobalRepCategoryRatingsPage } from '@/api/generated/models/ApiGlobalRepCategoryRatingsPage';
 import { ApiGlobalRepCategoryRecipientsPage } from '@/api/generated/models/ApiGlobalRepCategoryRecipientsPage';
+import { ApiGlobalRepCategorySuggestedCategory } from '@/api/generated/models/ApiGlobalRepCategorySuggestedCategory';
 import { ApiGlobalRepCategoryWaveContributorsPage } from '@/api/generated/models/ApiGlobalRepCategoryWaveContributorsPage';
 import { ApiGlobalRepCategoryWaveOverview } from '@/api/generated/models/ApiGlobalRepCategoryWaveOverview';
 import { ApiGlobalRepCategoryWavesPage } from '@/api/generated/models/ApiGlobalRepCategoryWavesPage';
 import { ApiGlobalTdhHistoryPage } from '@/api/generated/models/ApiGlobalTdhHistoryPage';
 import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
+import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityContentBlock';
+import { ApiIdentityContentBlockRequest } from '@/api/generated/models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentDocumentUpload } from '@/api/generated/models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImageUpload } from '@/api/generated/models/ApiIdentityContentImageUpload';
+import { ApiIdentityContentUploadResult } from '@/api/generated/models/ApiIdentityContentUploadResult';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
@@ -248,6 +254,7 @@ import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts'
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
+import { ApiNftLinkResponse } from '@/api/generated/models/ApiNftLinkResponse';
 import { ApiNftMedia } from '@/api/generated/models/ApiNftMedia';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
@@ -2906,6 +2913,78 @@ export type EnableArtistArtworkAlertRequest = Request<
   Record<string, never>
 >;
 
+export type GetIdentityContentBlocksPathParams = Record<string, never>;
+
+export type GetIdentityContentBlocksQuery = Record<string, never>;
+
+export type GetIdentityContentBlocksResponse = ApiIdentityContentBlock[];
+
+export type GetIdentityContentBlocksRequest = Request<
+  GetIdentityContentBlocksPathParams,
+  ApiResponse<GetIdentityContentBlocksResponse>,
+  never,
+  GetIdentityContentBlocksQuery,
+  Record<string, never>
+>;
+
+export type AddIdentityContentBlockPathParams = Record<string, never>;
+
+export type AddIdentityContentBlockQuery = Record<string, never>;
+
+export type AddIdentityContentBlockResponse = ApiIdentityContentBlock;
+
+export type AddIdentityContentBlockRequest = Request<
+  AddIdentityContentBlockPathParams,
+  ApiResponse<AddIdentityContentBlockResponse>,
+  ApiIdentityContentBlockRequest,
+  AddIdentityContentBlockQuery,
+  Record<string, never>
+>;
+
+export interface RemoveIdentityContentBlockPathParams {
+  "cid": string;
+}
+
+export type RemoveIdentityContentBlockQuery = Record<string, never>;
+
+export type RemoveIdentityContentBlockResponse = ApiIdentityContentBlock;
+
+export type RemoveIdentityContentBlockRequest = Request<
+  RemoveIdentityContentBlockPathParams,
+  ApiResponse<RemoveIdentityContentBlockResponse>,
+  never,
+  RemoveIdentityContentBlockQuery,
+  Record<string, never>
+>;
+
+export type UploadIdentityContentDocumentPathParams = Record<string, never>;
+
+export type UploadIdentityContentDocumentQuery = Record<string, never>;
+
+export type UploadIdentityContentDocumentResponse = ApiIdentityContentUploadResult;
+
+export type UploadIdentityContentDocumentRequest = Request<
+  UploadIdentityContentDocumentPathParams,
+  ApiResponse<UploadIdentityContentDocumentResponse>,
+  ApiIdentityContentDocumentUpload,
+  UploadIdentityContentDocumentQuery,
+  Record<string, never>
+>;
+
+export type UploadIdentityContentImagePathParams = Record<string, never>;
+
+export type UploadIdentityContentImageQuery = Record<string, never>;
+
+export type UploadIdentityContentImageResponse = ApiIdentityContentUploadResult;
+
+export type UploadIdentityContentImageRequest = Request<
+  UploadIdentityContentImagePathParams,
+  ApiResponse<UploadIdentityContentImageResponse>,
+  ApiIdentityContentImageUpload,
+  UploadIdentityContentImageQuery,
+  Record<string, never>
+>;
+
 export interface GetIncomingSubscriptionsForTargetPathParams {
   "target_type": "IDENTITY" | "WAVE" | "DROP";
   "target_id": string;
@@ -3425,6 +3504,22 @@ export type GetNftMarketActivityRequest = Request<
   ApiResponse<GetNftMarketActivityResponse>,
   never,
   GetNftMarketActivityQuery,
+  Record<string, never>
+>;
+
+export type GetNftLinkDataPathParams = Record<string, never>;
+
+export interface GetNftLinkDataQuery {
+  "url": string;
+}
+
+export type GetNftLinkDataResponse = ApiNftLinkResponse;
+
+export type GetNftLinkDataRequest = Request<
+  GetNftLinkDataPathParams,
+  ApiResponse<GetNftLinkDataResponse>,
+  never,
+  GetNftLinkDataQuery,
   Record<string, never>
 >;
 
@@ -4259,6 +4354,22 @@ export type GetRememesUploadsRequest = Request<
   Record<string, never>
 >;
 
+export type SearchRepCategoriesPathParams = Record<string, never>;
+
+export interface SearchRepCategoriesQuery {
+  "param"?: string;
+}
+
+export type SearchRepCategoriesResponse = string[];
+
+export type SearchRepCategoriesRequest = Request<
+  SearchRepCategoriesPathParams,
+  ApiResponse<SearchRepCategoriesResponse>,
+  never,
+  SearchRepCategoriesQuery,
+  Record<string, never>
+>;
+
 export interface GetGlobalRepCategoryGiversPathParams {
   "category": string;
 }
@@ -4396,6 +4507,36 @@ export type GetGlobalRepCategoryWavesRequest = Request<
   ApiResponse<GetGlobalRepCategoryWavesResponse>,
   never,
   GetGlobalRepCategoryWavesQuery,
+  Record<string, never>
+>;
+
+export type CheckRepCategoryAvailabilityPathParams = Record<string, never>;
+
+export interface CheckRepCategoryAvailabilityQuery {
+  "param": string;
+}
+
+export type CheckRepCategoryAvailabilityResponse = boolean;
+
+export type CheckRepCategoryAvailabilityRequest = Request<
+  CheckRepCategoryAvailabilityPathParams,
+  ApiResponse<CheckRepCategoryAvailabilityResponse>,
+  never,
+  CheckRepCategoryAvailabilityQuery,
+  Record<string, never>
+>;
+
+export type GetTopRepCategoriesPathParams = Record<string, never>;
+
+export type GetTopRepCategoriesQuery = Record<string, never>;
+
+export type GetTopRepCategoriesResponse = ApiGlobalRepCategorySuggestedCategory[];
+
+export type GetTopRepCategoriesRequest = Request<
+  GetTopRepCategoriesPathParams,
+  ApiResponse<GetTopRepCategoriesResponse>,
+  never,
+  GetTopRepCategoriesQuery,
   Record<string, never>
 >;
 

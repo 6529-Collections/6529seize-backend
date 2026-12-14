@@ -6,11 +6,14 @@ import { ApiCompetitionType } from '@/api/generated/models/ApiCompetitionType';
 import { ApiCompetitionParticipationConfigRequiredMediaEnum } from '@/api/generated/models/ApiCompetitionParticipationConfig';
 import { ApiCompetitionEntry } from '@/api/generated/models/ApiCompetitionEntry';
 import { ApiCompetitionEntryPage } from '@/api/generated/models/ApiCompetitionEntryPage';
+import { ApiCompetitionLeaderboardPage } from '@/api/generated/models/ApiCompetitionLeaderboardPage';
+import { findChainIdsOfEntryDropIds } from '@/api/drops/drop-entry-chain-ids';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { memeCardDropMappingsDb } from '@/minting-claims/meme-card-drop-mappings.db';
 import { PublicCompetition } from '@/competitions/competition.service';
 import {
   CompetitionEntry,
+  CompetitionLeaderboardEntry,
   CompetitionPage
 } from '@/competitions/competition.types';
 import { RequestContext } from '@/request.context';
@@ -57,6 +60,7 @@ export function toApiCompetition(
   const traitRules = mainStageTraitRules(competition.capabilities);
   return {
     ...details,
+    chain_id: competition.chain_id ?? null,
     stays_on_site: staysOnSite,
     type: enums.resolveOrThrow(ApiCompetitionType, competition.type),
     lifecycle: enums.resolveOrThrow(
@@ -103,10 +107,10 @@ export async function toApiEntry(
     throw new NotFoundException(`Entry submitter not found`);
   }
   const { submitter_id: _submitterId, ...data } = entry;
-  const hiddenDropIds = await competitionAnonymityService.hiddenDropIds(
-    [entry.drop_id],
-    ctx
-  );
+  const [hiddenDropIds, chainIds] = await Promise.all([
+    competitionAnonymityService.hiddenDropIds([entry.drop_id], ctx),
+    findChainIdsOfEntryDropIds([entry.drop_id], ctx)
+  ]);
   const memeCardIds = await memeCardDropMappingsDb.findMemeCardIdsByEntryIds(
     entry.competition_id,
     [entry.id],
@@ -114,11 +118,24 @@ export async function toApiEntry(
   );
   return {
     ...data,
+    chain_id: entryChainId(entry.drop_id, chainIds, hiddenDropIds),
     submitter: hiddenDropIds.has(entry.drop_id)
       ? anonymousCompetitionAuthor(submitter, entry.drop_id)
       : submitter,
     meme_card_id: memeCardIds[entry.id] ?? null
   } as unknown as ApiCompetitionEntry;
+}
+
+/**
+ * An entry's chain id, or null while it has none or while its author is
+ * hidden: the entry on the chain names its author.
+ */
+function entryChainId(
+  dropId: string,
+  chainIds: ReadonlyMap<string, string>,
+  hiddenDropIds: ReadonlySet<string>
+): string | null {
+  return hiddenDropIds.has(dropId) ? null : (chainIds.get(dropId) ?? null);
 }
 
 export async function toApiEntryPage(
@@ -129,10 +146,11 @@ export async function toApiEntryPage(
     new Set(page.data.map((it) => it.submitter_id))
   );
   const submitters = await identityFetcher.getOverviewsByIds(profileIds, ctx);
-  const hiddenDropIds = await competitionAnonymityService.hiddenDropIds(
-    page.data.map((entry) => entry.drop_id),
-    ctx
-  );
+  const dropIds = page.data.map((entry) => entry.drop_id);
+  const [hiddenDropIds, chainIds] = await Promise.all([
+    competitionAnonymityService.hiddenDropIds(dropIds, ctx),
+    findChainIdsOfEntryDropIds(dropIds, ctx)
+  ]);
   const memeCardIds = page.data.length
     ? await memeCardDropMappingsDb.findMemeCardIdsByEntryIds(
         page.data[0].competition_id,
@@ -148,6 +166,7 @@ export async function toApiEntryPage(
       const { submitter_id: _submitterId, ...data } = entry;
       return {
         ...data,
+        chain_id: entryChainId(entry.drop_id, chainIds, hiddenDropIds),
         submitter: hiddenDropIds.has(entry.drop_id)
           ? anonymousCompetitionAuthor(submitter, entry.drop_id)
           : submitter,
@@ -155,4 +174,27 @@ export async function toApiEntryPage(
       } as unknown as ApiCompetitionEntry;
     })
   };
+}
+
+/** A leaderboard page with each entry's chain id, in one query. */
+export async function toApiLeaderboardPage(
+  page: CompetitionPage<CompetitionLeaderboardEntry>,
+  ctx: RequestContext
+): Promise<ApiCompetitionLeaderboardPage> {
+  const dropIds = page.data.map((entry) => entry.drop_id);
+  const chainIds = await findChainIdsOfEntryDropIds(dropIds, ctx);
+  // Only entries on the chain can give their author away.
+  const hiddenDropIds = chainIds.size
+    ? await competitionAnonymityService.hiddenDropIds(
+        dropIds.filter((dropId) => chainIds.has(dropId)),
+        ctx
+      )
+    : new Set<string>();
+  return {
+    ...page,
+    data: page.data.map((entry) => ({
+      ...entry,
+      chain_id: entryChainId(entry.drop_id, chainIds, hiddenDropIds)
+    }))
+  } as unknown as ApiCompetitionLeaderboardPage;
 }

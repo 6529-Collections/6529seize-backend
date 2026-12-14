@@ -110,6 +110,11 @@ export interface IdentityRepNotificationData {
   rater_rating?: number | null;
   total: number;
   category: string;
+  /**
+   * The identity that set the rating as the rater's proxy, when one did;
+   * the rater granted it proxy TDH.
+   */
+  proxy_id?: string | null;
 }
 
 export interface IdentityNicNotificationData {
@@ -118,6 +123,8 @@ export interface IdentityNicNotificationData {
   amount: number;
   rater_rating?: number | null;
   total: number;
+  /** As IdentityRepNotificationData's. */
+  proxy_id?: string | null;
 }
 
 export type SubscriptionCoverageNotificationStatus =

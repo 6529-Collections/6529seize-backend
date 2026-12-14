@@ -8,11 +8,14 @@ import {
 } from '@/drops/drops.db';
 import { ConnectionWrapper } from '@/sql-executor';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   BadRequestException,
+  CustomApiCompliantException,
   ForbiddenException,
   NotFoundException
 } from '@/exceptions';
+import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
 import { ApiDrop } from '../generated/models/ApiDrop';
 import { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import {
@@ -579,6 +582,16 @@ export class DropsApiService {
       },
       { authenticationContext }
     ).then((it) => it.wave.id);
+    if (dropId.length > IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH) {
+      // A drop made on the 6529 Network has its 66-character chain id as its
+      // 6529.io id, which the subscriptions table can't hold until its
+      // column is widened.
+      throw new CustomApiCompliantException(
+        409,
+        `Following posts made on the 6529 Network isn't open yet.`,
+        'CHAIN_DROP_FOLLOW_NOT_OPEN'
+      );
+    }
     const proposedActions = Object.values(actions).map((it) =>
       enums.resolveOrThrow(ActivityEventAction, it)
     );
@@ -754,10 +767,10 @@ export class DropsApiService {
         },
         ctx.connection
       );
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWave.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWave.id], ctx),
+      toChainIdsForOutput('wave', [visibleWave.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWave,
@@ -770,7 +783,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(wave_id),
       identityWave: identityWaveIds.has(wave_id),
       authenticatedProfileId: context_profile_id,
-      staysOnSite: staysOnSite.get(visibleWave.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWave.id) ?? false,
+      chainId: waveChainIds.get(visibleWave.id) ?? null
     });
     if (drop_id) {
       const dropEntity = await this.dropsDb.findDropByIdWithEligibilityCheck(
@@ -1087,10 +1101,10 @@ export class DropsApiService {
         ctx.connection
       );
     const votingPeriodEnd = visibleWaveEntity.voting_period_end;
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWaveEntity.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWaveEntity.id], ctx),
+      toChainIdsForOutput('wave', [visibleWaveEntity.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWaveEntity,
@@ -1105,7 +1119,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(params.wave_id),
       identityWave: identityWaveIds.has(params.wave_id),
       authenticatedProfileId,
-      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false,
+      chainId: waveChainIds.get(visibleWaveEntity.id) ?? null
     });
     const isTimeLockedWave =
       visibleWaveEntity.time_lock_ms !== null &&

@@ -1,6 +1,7 @@
 import { Logger } from '@/logging';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { anonymousNotificationProfiles } from '@/api/notifications/notifications-competition-anonymity';
+import { ratingProxyVisibility } from '@/api/notifications/rating-proxy-visibility';
 import { ApiVotingCreditReleaseReason } from '@/api/generated/models/ApiVotingCreditReleaseReason';
 import { requestDeviceBadgeRefresh } from '@/api/push-notifications/push-notifications.service';
 import { assertUnreachable } from '../../../assertions';
@@ -56,7 +57,8 @@ import { ApiUpdateWaveNotificationPreferencesRequest } from '../generated/models
 import { ApiWaveNotificationPreferences } from '../generated/models/ApiWaveNotificationPreferences';
 import {
   identityFetcher,
-  IdentityFetcher
+  IdentityFetcher,
+  NOT_FOUND_PRIMARY_ADDRESS
 } from '../identities/identity.fetcher';
 import {
   identitySubscriptionsDb,
@@ -253,6 +255,7 @@ export class NotificationsApiService {
       });
     const apiNotifications = await this.mapToApiNotifications(
       notifications.notifications,
+      authenticationContext.getActingAsId()!,
       authenticationContext
     );
     return {
@@ -287,6 +290,7 @@ export class NotificationsApiService {
       });
     const apiNotifications = await this.mapToApiNotificationsV2(
       notifications.notifications,
+      authenticationContext.getActingAsId()!,
       eligible_group_ids,
       requestContext
     );
@@ -318,6 +322,7 @@ export class NotificationsApiService {
 
   private async mapToApiNotificationsV2(
     notifications: UserNotification[],
+    recipientId: string,
     eligibleGroupIds: string[],
     ctx: RequestContext
   ): Promise<ApiNotificationV2[]> {
@@ -329,16 +334,18 @@ export class NotificationsApiService {
     );
     const reactorProfileIds =
       this.getAllReactorProfileIds(reactionRowsByDropId);
-    const [drops, profiles, waves, hiddenDropIds] = await Promise.all([
-      this.dropsService.findDropsV2ByIds(dropIds, ctx),
-      this.identityFetcher.getApiIdentityOverviewsByIds(
-        collections.distinct([...profileIds, ...reactorProfileIds]),
-        ctx
-      ),
-      this.findRelatedWaveOverviews(waveIds, eligibleGroupIds, ctx),
-      competitionAnonymityService.hiddenDropIds(dropIds, ctx)
-    ]);
-    return notifications
+    const [drops, profiles, waves, hiddenDropIds, hiddenProxyIds] =
+      await Promise.all([
+        this.dropsService.findDropsV2ByIds(dropIds, ctx),
+        this.identityFetcher.getApiIdentityOverviewsByIds(
+          collections.distinct([...profileIds, ...reactorProfileIds]),
+          ctx
+        ),
+        this.findRelatedWaveOverviews(waveIds, eligibleGroupIds, ctx),
+        competitionAnonymityService.hiddenDropIds(dropIds, ctx),
+        this.findHiddenRatingProxyIds(recipientId, notifications)
+      ]);
+    return this.withoutHiddenProxies(notifications, hiddenProxyIds)
       .filter((notification) => this.hasAllRelatedDropsV2(notification, drops))
       .filter((notification) => this.hasKnownCreditReturnReason(notification))
       .map((notification) =>
@@ -412,19 +419,21 @@ export class NotificationsApiService {
 
   private async mapToApiNotifications(
     notifications: UserNotification[],
+    recipientId: string,
     authenticationContext: AuthenticationContext
   ): Promise<ApiNotification[]> {
     const { profileIds, dropIds } = this.getAllRelatedIds(notifications);
-    const [drops, profiles, hiddenDropIds] = await Promise.all([
+    const [drops, profiles, hiddenDropIds, hiddenProxyIds] = await Promise.all([
       this.dropsService.findDropsByIds(dropIds, authenticationContext),
       this.identityFetcher.getOverviewsByIds(profileIds, {
         authenticationContext
       }),
       competitionAnonymityService.hiddenDropIds(dropIds, {
         authenticationContext
-      })
+      }),
+      this.findHiddenRatingProxyIds(recipientId, notifications)
     ]);
-    return notifications
+    return this.withoutHiddenProxies(notifications, hiddenProxyIds)
       .filter((notification) =>
         this.hasAllRelatedDropsV1({ notification, drops })
       )
@@ -511,6 +520,7 @@ export class NotificationsApiService {
         case IdentityNotificationCause.IDENTITY_NIC: {
           const data = notification.data;
           profileIds.push(data.rater_id);
+          if (data.proxy_id) profileIds.push(data.proxy_id);
           break;
         }
         case IdentityNotificationCause.DROP_VOTED: {
@@ -749,30 +759,9 @@ export class NotificationsApiService {
           additional_context: {}
         };
       }
-      case IdentityNotificationCause.IDENTITY_REP: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(data)
-        };
-      }
-      case IdentityNotificationCause.IDENTITY_NIC: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(data)
-        };
-      }
+      case IdentityNotificationCause.IDENTITY_REP:
+      case IdentityNotificationCause.IDENTITY_NIC:
+        return this.mapIdentityRatingNotification(notification, profiles);
       case IdentityNotificationCause.DROP_VOTED: {
         const data = notification.data;
         return {
@@ -980,15 +969,118 @@ export class NotificationsApiService {
     return wave ? { ...apiNotification, related_wave: wave } : apiNotification;
   }
 
-  private getIdentityRepAdditionalContext(
-    data: IdentityRepNotification['data']
+  /** A REP or NIC rating's notification, the same in V1 and V2. */
+  private mapIdentityRatingNotification<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(
+    notification: IdentityRepNotification | IdentityNicNotification,
+    profiles: Record<string, Profile>
   ) {
+    return {
+      id: notification.id,
+      created_at: notification.created_at,
+      read_at: notification.read_at,
+      cause: enums.resolveOrThrow(ApiNotificationCause, notification.cause),
+      related_identity: profiles[notification.data.rater_id],
+      related_drops: [],
+      additional_context:
+        notification.cause === IdentityNotificationCause.IDENTITY_REP
+          ? this.getIdentityRepAdditionalContext(notification.data, profiles)
+          : this.getIdentityNicAdditionalContext(notification.data, profiles)
+    };
+  }
+
+  private getIdentityRepAdditionalContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(data: IdentityRepNotification['data'], profiles: Record<string, Profile>) {
     return {
       amount: data.amount,
       rater_rating: data.rater_rating ?? undefined,
       total: data.total,
-      category: data.category
+      category: data.category,
+      ...this.getRatingProxyContext(data, profiles)
     };
+  }
+
+  /**
+   * The page's proxies the recipient muted or blocked. When that can't be
+   * read, every proxy on the page: a proxy is named only when we know the
+   * recipient hasn't muted or blocked it.
+   */
+  private async findHiddenRatingProxyIds(
+    recipientId: string,
+    notifications: UserNotification[]
+  ): Promise<Set<string>> {
+    const proxyIds = this.getRatingProxyIds(notifications);
+    return ratingProxyVisibility
+      .hiddenProxyIds(recipientId, proxyIds)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `[PROXY MUTES NOT READ] [RECIPIENT ${recipientId}] Leaving out ${proxyIds.length} proxies: ${error}`
+        );
+        return new Set(proxyIds);
+      });
+  }
+
+  /** The proxies the page's REP and NIC notifications name. */
+  private getRatingProxyIds(notifications: UserNotification[]): string[] {
+    return collections.distinct(
+      notifications.flatMap((notification) =>
+        this.isRatingNotification(notification) && notification.data.proxy_id
+          ? [notification.data.proxy_id]
+          : []
+      )
+    );
+  }
+
+  /**
+   * The notifications, where a rating set by a proxy the recipient muted or
+   * blocked names no proxy. The rating still shows, by its rater.
+   */
+  private withoutHiddenProxies(
+    notifications: UserNotification[],
+    hiddenProxyIds: Set<string>
+  ): UserNotification[] {
+    if (!hiddenProxyIds.size) return notifications;
+    return notifications.map((notification) =>
+      this.isRatingNotification(notification) &&
+      notification.data.proxy_id &&
+      hiddenProxyIds.has(notification.data.proxy_id)
+        ? this.withoutProxy(notification)
+        : notification
+    );
+  }
+
+  private withoutProxy<
+    T extends IdentityRepNotification | IdentityNicNotification
+  >(notification: T): T {
+    return { ...notification, data: { ...notification.data, proxy_id: null } };
+  }
+
+  private isRatingNotification(
+    notification: UserNotification
+  ): notification is IdentityRepNotification | IdentityNicNotification {
+    return (
+      notification.cause === IdentityNotificationCause.IDENTITY_REP ||
+      notification.cause === IdentityNotificationCause.IDENTITY_NIC
+    );
+  }
+
+  /**
+   * The identity that set a rating with the rater's proxy TDH, when the
+   * notification names one and its profile was found: never the overview
+   * of an id with no identity found.
+   */
+  private getRatingProxyContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(
+    data: { readonly proxy_id?: string | null },
+    profiles: Record<string, Profile>
+  ): { proxy?: Profile } {
+    const proxy = data.proxy_id ? profiles[data.proxy_id] : undefined;
+    return proxy && proxy.primary_address !== NOT_FOUND_PRIMARY_ADDRESS
+      ? { proxy }
+      : {};
   }
 
   private mapArtistArtworkNotification<
@@ -1013,13 +1105,14 @@ export class NotificationsApiService {
     };
   }
 
-  private getIdentityNicAdditionalContext(
-    data: IdentityNicNotification['data']
-  ) {
+  private getIdentityNicAdditionalContext<
+    Profile extends ApiProfileMin | ApiIdentityOverview
+  >(data: IdentityNicNotification['data'], profiles: Record<string, Profile>) {
     return {
       amount: data.amount,
       rater_rating: data.rater_rating ?? undefined,
-      total: data.total
+      total: data.total,
+      ...this.getRatingProxyContext(data, profiles)
     };
   }
 
@@ -1124,30 +1217,9 @@ export class NotificationsApiService {
           additional_context: {}
         };
       }
-      case IdentityNotificationCause.IDENTITY_REP: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityRepAdditionalContext(data)
-        };
-      }
-      case IdentityNotificationCause.IDENTITY_NIC: {
-        const data = notification.data;
-        return {
-          id: notification.id,
-          created_at: notification.created_at,
-          read_at: notification.read_at,
-          cause: enums.resolveOrThrow(ApiNotificationCause, notificationCause),
-          related_identity: profiles[data.rater_id],
-          related_drops: [],
-          additional_context: this.getIdentityNicAdditionalContext(data)
-        };
-      }
+      case IdentityNotificationCause.IDENTITY_REP:
+      case IdentityNotificationCause.IDENTITY_NIC:
+        return this.mapIdentityRatingNotification(notification, profiles);
       case IdentityNotificationCause.DROP_VOTED: {
         const data = notification.data;
         return {

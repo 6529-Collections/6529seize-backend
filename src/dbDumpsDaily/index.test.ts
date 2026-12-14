@@ -1,8 +1,17 @@
-const mockDoInDbContext = jest.fn(async () => undefined);
+const mockDoInDbContext = jest.fn(
+  async (_run?: () => Promise<void>) => undefined
+);
 const mockIdentityRun = jest.fn(async () => ({ job: 'identityExport' }));
 const mockSiteRun = jest.fn(async () => ({ job: 'profileSiteExport' }));
+const mockRetry = jest.fn(async () => ({ skipped: 'made-up' }));
+const mockWrite = jest.fn(async () => null);
 
 jest.mock('../secrets', () => ({ doInDbContext: mockDoInDbContext }));
+jest.mock('./xtdh-grants-file', () => ({
+  ...jest.requireActual('./xtdh-grants-file'),
+  retryXTdhGrantsFile: mockRetry,
+  writeXTdhGrantsFile: mockWrite
+}));
 jest.mock('./identity-export.handler', () => ({
   ...jest.requireActual('./identity-export.handler'),
   runIdentityExportJob: mockIdentityRun
@@ -135,6 +144,59 @@ describe('dbDumpsDaily handler', () => {
     ).rejects.toThrow(/action must be "upload-link"/);
     expect(mockUploadLink).toHaveBeenCalledTimes(1);
     expect(mockWavesRun).not.toHaveBeenCalled();
+  });
+
+  describe('the grants file retry', () => {
+    // Only the clock is fake, so promises and timers run as usual.
+    const setClock = (at: string) =>
+      jest.useFakeTimers({
+        now: new Date(at),
+        doNotFake: [
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'setImmediate',
+          'clearImmediate',
+          'setInterval',
+          'clearInterval',
+          'setTimeout',
+          'clearTimeout'
+        ]
+      });
+    afterEach(() => jest.useRealTimers());
+
+    it('runs the retry for its schedule, and no dump or export', async () => {
+      setClock('2026-12-11T03:00:00.000Z');
+      mockDoInDbContext.mockImplementationOnce(async (run) => {
+        await run?.();
+        return undefined;
+      });
+      await expect(invoke({ job: 'xtdhGrantsFile' })).resolves.toBeUndefined();
+      expect(mockDoInDbContext).toHaveBeenCalledTimes(1);
+      expect(mockRetry).toHaveBeenCalledTimes(1);
+      expect(mockRetry).toHaveBeenCalledWith(
+        expect.objectContaining({ now: new Date('2026-12-11T03:00:00.000Z') })
+      );
+      expect(mockWrite).not.toHaveBeenCalled();
+      expect(mockIdentityRun).not.toHaveBeenCalled();
+      expect(mockSiteRun).not.toHaveBeenCalled();
+      expect(mockWavesRun).not.toHaveBeenCalled();
+    });
+
+    it('opens no database context outside 11 to 14 December', async () => {
+      for (const at of [
+        '2026-12-10T23:59:59.999Z',
+        '2026-12-15T03:00:00.000Z'
+      ]) {
+        setClock(at);
+        await expect(
+          invoke({ job: 'xtdhGrantsFile' })
+        ).resolves.toBeUndefined();
+      }
+      expect(mockDoInDbContext).not.toHaveBeenCalled();
+      expect(mockRetry).not.toHaveBeenCalled();
+    });
   });
 
   it('runs the dump for an empty event', async () => {

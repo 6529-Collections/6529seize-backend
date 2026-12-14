@@ -5,7 +5,8 @@ import {
 import {
   ChainFeedBlock,
   ChainRating,
-  ChainRatingTotal
+  ChainRatingTotal,
+  ChainWalletHistory
 } from '@/chain-gateway/chain-gateway.types';
 import { isHelpBotCreditCategory } from './help-bot-credit-category';
 import { Logger } from '@/logging';
@@ -38,6 +39,7 @@ import {
   ChainRatingChange,
   ledgerKeyOf,
   ledgerRowOfRating,
+  proxyGrantOf,
   RATING_EVENT_FAMILIES,
   ratingChangesOf,
   ratingEventOrigin,
@@ -65,6 +67,56 @@ const CATEGORY_NAME_MAX = 100;
  * the page is read again while time is left, going on from there.
  */
 export const RATING_EVENTS_MAPPED_A_PAGE = 200;
+/**
+ * Gateway reads the proxy step makes in one try of a page at most: a
+ * grant, and for a wallet grantee its binding history and its identity.
+ * Rows past them are written and notified naming the rater only, and
+ * counted in the report, so a page of many proxied ratings still ends.
+ */
+export const RATING_EVENTS_PROXY_READS_A_PAGE = 100;
+/**
+ * The proxy step reads nothing once less than this is left of the run. A
+ * page that isn't the run's first then waits for the next run (OutOfTime),
+ * so a run's end loses no proxy name. The run's first page is written with
+ * the rows still unread naming the rater only, counted in the report, so
+ * slow proxy reads never hold the follower back. The first page waits too
+ * when the run ended before its first proxy read. A first page that
+ * reaches the reserve before its first proxy read, but before the
+ * deadline, is still written with its rows naming the rater only, so a
+ * page whose earlier steps take nearly the whole run still moves on. The
+ * reserve is one gateway read's timeout (CHAIN_GATEWAY_TIMEOUT_MS's
+ * default), so a read started before it ends by the deadline unless it is
+ * retried.
+ */
+export const RATING_EVENTS_PROXY_WRITE_RESERVE_MS = 10_000;
+
+/**
+ * A proxy read past the page's RATING_EVENTS_PROXY_READS_A_PAGE, or on the
+ * run's first page once the run is inside
+ * RATING_EVENTS_PROXY_WRITE_RESERVE_MS of its deadline.
+ */
+const PAST_THE_LIMIT = Symbol('past the page limit');
+/** A proxy read that failed, already reported. */
+const NOT_READ = Symbol('not read');
+
+/**
+ * One try's proxy reads: each answer once, the reads left, and whether the
+ * run's time stopped them (timeShort).
+ */
+interface ProxyReads {
+  left: number;
+  timeShort: boolean;
+  readonly answers: Map<string, unknown>;
+}
+
+/** The run, as the proxy step's reads see it. */
+interface ProxyRun {
+  readonly importStart: number | null;
+  readonly deadline: number;
+  readonly report: RatingEventsReport;
+  /** No page written yet this run: this one is written in the reserve. */
+  readonly firstPage: boolean;
+}
 
 type Gateway = Pick<
   ChainGatewayClient,
@@ -76,7 +128,13 @@ type Gateway = Pick<
   | 'listIdentities'
   | 'getRatings'
   | 'getIdentityByPrincipal'
+  | 'getIdentityByWallet'
+  | 'getMembershipWalletHistory'
+  | 'getPtdhGrant'
 >;
+
+/** A page's row, with the proxy TDH grant a PTDH_RATE set it through. */
+type PageRow = RatingEventRow & { readonly proxy_grant: string | null };
 
 /** The identity sync's profile ids (one ProfileIds for the whole mirror). */
 type Ids = Pick<ProfileIds, 'profileIdOf' | 'profileIdForSites'>;
@@ -226,6 +284,34 @@ function isGoneForGood(error: unknown, height: number): boolean {
   );
 }
 
+/**
+ * Whether a wallet's binding history shows it bound the same from `height`
+ * to the history's read height: 'changed' with a change in that block or
+ * after it, 'unknown' when the history isn't exact over that span.
+ */
+function bindingSince(
+  history: ChainWalletHistory,
+  height: number
+): 'same' | 'changed' | 'unknown' {
+  if (history.changes.some((it) => it.height >= height)) return 'changed';
+  const exact = history.ranges.some(
+    ([from, to]) => from <= height && to >= history.readHeight
+  );
+  return exact && height <= history.readHeight ? 'same' : 'unknown';
+}
+
+/** A proxy not named, logged and reported: the rater alone is named. */
+function noteNoProxy(
+  report: RatingEventsReport,
+  message: string,
+  failed = false
+) {
+  const line = `[RATING EVENTS: ${message}] [NO PROXY NAMED]`;
+  if (failed) logger.error(line);
+  else logger.warn(line);
+  noteRatingEventProblem(report, message);
+}
+
 function cursorOf(state: MirrorState): RatingEventsCursor {
   return {
     next: Number(state.events_next_height),
@@ -258,7 +344,10 @@ function cursorOf(state: MirrorState): RatingEventsCursor {
  * RATING_EVENTS_MAPPED_A_PAGE a try of the page. Other rows, an id that can't be
  * settled yet and one whose mapping fails other than in passing are
  * written without it: the fill (fillRatingEventProfiles) sets it once the
- * identity sync maps it.
+ * identity sync maps it. A notifying row set as the rater's proxy (a
+ * PTDH_RATE) also names the identity that set it in its notification,
+ * when its profile id is already stored, with at most
+ * RATING_EVENTS_PROXY_READS_A_PAGE reads a try of the page (withProxies).
  *
  * Each Rating record of an identity gives a row: the value before, the new
  * one, the total after, the origin from its writer. The value before is
@@ -431,6 +520,7 @@ export class RatingEventsFollower {
     } else {
       cursor = cursorOf(state);
     }
+    let pagesWritten = 0;
     while (this.now() < deadline) {
       if (cursor.rebuildHeight !== null) {
         cursor = await this.rebuild(cursor, deadline, report);
@@ -465,9 +555,11 @@ export class RatingEventsFollower {
           from,
           // A page read: a gone seen earlier was a node's.
           { ...cursor, next, goneAt: null },
+          importStart,
           importDone,
           deadline,
-          report
+          report,
+          pagesWritten === 0
         );
       } catch (error) {
         if (error instanceof MoreToMap) {
@@ -479,6 +571,7 @@ export class RatingEventsFollower {
         logger.warn(`[OUT OF TIME IN THE PAGE AT ${from}] [NEXT RUN]`);
         break;
       }
+      pagesWritten++;
       cursor = written.cursor;
       countWithoutWriter(written.withoutWriter);
       report.eventsNextHeight = cursor.next;
@@ -703,9 +796,11 @@ export class RatingEventsFollower {
     blocks: readonly ChainFeedBlock[],
     from: number,
     after: RatingEventsCursor,
+    importStart: number | null,
     importDone: number | null,
     deadline: number,
-    report: RatingEventsReport
+    report: RatingEventsReport,
+    firstPage: boolean
   ): Promise<{ cursor: RatingEventsCursor; withoutWriter: number }> {
     const { changes, categoryNames, totals, unreadable } =
       ratingChangesOf(blocks);
@@ -728,7 +823,7 @@ export class RatingEventsFollower {
     const set = new Map<string, RatingLedgerKey & RatingLedgerRow>();
     const removed = new Map<string, RatingLedgerKey>();
     const totalsAt = new Map<string, readonly ChainRatingTotal[] | null>();
-    const rows: RatingEventRow[] = [];
+    const rows: PageRow[] = [];
     let withoutWriter = 0;
     for (const change of changes) {
       const key = ledgerKeyOf(change);
@@ -844,7 +939,8 @@ export class RatingEventsFollower {
             ? 'IMPORT'
             : ratingEventOrigin(change.writer, change.byImport),
         by_import: change.byImport === true,
-        writer: writerText(change.writer)
+        writer: writerText(change.writer),
+        proxy_grant: proxyGrantOf(change)
       });
     }
     await this.mapForNotifications(
@@ -861,7 +957,16 @@ export class RatingEventsFollower {
       target_profile_id: mapped.get(it.target_principal) ?? null
     }));
     const names = this.unstoredNames(changes, categoryNames);
-    const notifiable = notifiableRatingEvents(named, this.now());
+    // A proxy is named by its stored profile id only: one named for the
+    // page without storing it (page.named) is read again.
+    const stored = new Map(
+      Array.from(mapped).filter(([it]) => !this.page?.named.has(it))
+    );
+    const notifiable = await this.withProxies(
+      notifiableRatingEvents(named, this.now()),
+      stored,
+      { importStart, deadline, report, firstPage }
+    );
     const written = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
         await this.db.writeRatingLedger(
@@ -996,6 +1101,249 @@ export class RatingEventsFollower {
     logger.info(
       `[RATING EVENTS: ${named} RATERS AND TARGETS MAPPED FOR NOTIFICATIONS] [${unmapped.length - named} LEFT FOR THE FILL]`
     );
+  }
+
+  /**
+   * The notifying rows, each a PTDH_RATE's with the profile id of the
+   * identity that set it as the rater's proxy (proxy_profile_id), so the
+   * notification names the proxy as well as the rater. A row keeps no
+   * proxy when the grant's grantor isn't the row's rater, when the grant
+   * or the wallet grantee can't say who set it (proxyPrincipalOf), when
+   * that identity has no profile id stored yet (nothing is stored here),
+   * when it is the rater's own profile, past the page's
+   * RATING_EVENTS_PROXY_READS_A_PAGE reads or, on the run's first page,
+   * once less than RATING_EVENTS_PROXY_WRITE_RESERVE_MS of the run is left
+   * (counted), and on a failed read, of the chain or of the stored profile
+   * id. All are reported but three, which name no one quietly: an identity
+   * with no profile id stored yet, the rater's own profile, and a wallet
+   * grantee bound to no identity. The notification goes out all the same,
+   * naming the rater only. A later page that reaches the reserve isn't
+   * written (OutOfTime: the next run names its proxies), nor is the first
+   * page when the run ended before its first proxy read. `stored` holds
+   * profile ids already read as stored.
+   */
+  private async withProxies(
+    rows: readonly (PageRow & NotifiableRatingEvent)[],
+    stored: ReadonlyMap<string, string>,
+    run: ProxyRun
+  ): Promise<NotifiableRatingEvent[]> {
+    const reads: ProxyReads = {
+      left: RATING_EVENTS_PROXY_READS_A_PAGE,
+      timeShort: false,
+      answers: new Map()
+    };
+    const profiles = new Map<string, string | null>(stored);
+    let pastTheLimit = 0;
+    const result: NotifiableRatingEvent[] = [];
+    for (const row of rows) {
+      const { proxy_grant: grantId, ...event } = row;
+      const principal =
+        grantId === null
+          ? null
+          : await this.proxyPrincipalOf(grantId, row, reads, run);
+      if (principal === PAST_THE_LIMIT) pastTheLimit++;
+      if (principal === null || principal === PAST_THE_LIMIT) {
+        result.push(event);
+        continue;
+      }
+      if (!profiles.has(principal)) {
+        profiles.set(
+          principal,
+          await this.storedProfileIdOf(principal, run.report)
+        );
+      }
+      const proxyProfileId = profiles.get(principal) ?? null;
+      result.push(
+        proxyProfileId === null || proxyProfileId === row.rater_profile_id
+          ? event
+          : { ...event, proxy_profile_id: proxyProfileId }
+      );
+    }
+    if (pastTheLimit) {
+      const message = reads.timeShort
+        ? `rows naming the rater only, with less than ${RATING_EVENTS_PROXY_WRITE_RESERVE_MS / 1000} s of the run left for proxy reads: ${pastTheLimit}`
+        : `rows naming the rater only past the page's limit of ${RATING_EVENTS_PROXY_READS_A_PAGE} proxy reads: ${pastTheLimit}`;
+      logger.warn(`[RATING EVENTS: ${message}]`);
+      noteRatingEventProblem(run.report, message);
+    }
+    return result;
+  }
+
+  /**
+   * A proxy's stored profile id, or null when none is stored. A failed
+   * read is reported and names no proxy: the rating is written all the
+   * same.
+   */
+  private async storedProfileIdOf(
+    principal: string,
+    report: RatingEventsReport
+  ): Promise<string | null> {
+    try {
+      return await this.db.profileIdOfPrincipal(principal);
+    } catch (error) {
+      noteNoProxy(
+        report,
+        `the profile id of proxy ${principal} not read: ${messageOf(error)}`,
+        true
+      );
+      return null;
+    }
+  }
+
+  /**
+   * The principal of the identity that set a PTDH_RATE row as the rater's
+   * proxy: the grant's grantee identity, or for a wallet grantee the
+   * identity holding the wallet (walletProxyOf). The grant is read at the
+   * latest finalized height: its grantor and grantee never change, but one
+   * revoked, lapsed or ended and settled before the read is gone (reported).
+   * Null with no proxy to name; PAST_THE_LIMIT once the page's reads are
+   * used.
+   */
+  private async proxyPrincipalOf(
+    grantId: string,
+    row: PageRow,
+    reads: ProxyReads,
+    run: ProxyRun
+  ): Promise<string | null | typeof PAST_THE_LIMIT> {
+    const grant = await this.proxyRead(
+      reads,
+      `grant ${grantId}`,
+      `proxy TDH grant ${grantId}`,
+      run,
+      async () => {
+        const it = await this.gateway.getPtdhGrant(grantId);
+        if (!it) {
+          noteNoProxy(
+            run.report,
+            `proxy TDH grant ${grantId} gone before it was read: no proxy named`
+          );
+        }
+        return it;
+      }
+    );
+    if (grant === PAST_THE_LIMIT) return grant;
+    if (grant === NOT_READ || grant === null) return null;
+    const rater = row.rater_principal;
+    if (grant.grantor.toLowerCase() !== rater.toLowerCase()) {
+      noteNoProxy(
+        run.report,
+        `proxy TDH grant ${grantId} has grantor ${grant.grantor}, not the rater ${rater}`,
+        true
+      );
+      return null;
+    }
+    const { grantee } = grant;
+    if (grantee.kind === 'identity') {
+      return grantee.principalId?.toLowerCase() ?? null;
+    }
+    if (!grantee.wallet) return null;
+    return await this.walletProxyOf(
+      grantee.wallet.toLowerCase(),
+      row.height,
+      reads,
+      run
+    );
+  }
+
+  /**
+   * The principal of the identity holding a wallet grantee, read at the
+   * height its binding history was read at, when that history shows the
+   * wallet bound the same from the rating's block on. A wallet bound again
+   * since, or a history that can't tell, names no one (reported): a
+   * rebound wallet never names an identity that didn't set the rating.
+   */
+  private async walletProxyOf(
+    wallet: string,
+    height: number,
+    reads: ProxyReads,
+    run: ProxyRun
+  ): Promise<string | null | typeof PAST_THE_LIMIT> {
+    const history = await this.proxyRead(
+      reads,
+      `history ${wallet}`,
+      `the binding history of proxy TDH wallet ${wallet}`,
+      run,
+      () =>
+        this.gateway.getMembershipWalletHistory(wallet, {
+          noBindingsBefore: run.importStart
+        })
+    );
+    if (history === PAST_THE_LIMIT) return history;
+    if (history === NOT_READ) return null;
+    const since = history ? bindingSince(history, height) : 'unknown';
+    if (!history || since !== 'same') {
+      noteNoProxy(
+        run.report,
+        since === 'changed'
+          ? `proxy TDH wallet ${wallet} bound again at or after ${height}: no proxy named`
+          : `proxy TDH wallet ${wallet}: its binding history can't tell from ${height}: no proxy named`
+      );
+      return null;
+    }
+    const holder = await this.proxyRead(
+      reads,
+      `holder ${wallet} ${history.readHeight}`,
+      `the identity of proxy TDH wallet ${wallet}`,
+      run,
+      async () => {
+        const it = await this.gateway.getIdentityByWallet(wallet, {
+          height: history.readHeight
+        });
+        // Checked inside the read: an identity without a principal id is
+        // a failed read (reported), never a throw that holds the page back.
+        if (it && typeof it.principalId !== 'string') {
+          throw new Error('an identity without a principal id');
+        }
+        return it;
+      }
+    );
+    if (holder === PAST_THE_LIMIT) return holder;
+    if (holder === NOT_READ || holder === null) return null;
+    return holder.principalId.toLowerCase();
+  }
+
+  /**
+   * One read of the proxy step, once a try of the page for its key: the
+   * answer is kept, and a failure is logged and reported once (NOT_READ).
+   * PAST_THE_LIMIT once the try's reads are used. From the first read
+   * asked for with less than RATING_EVENTS_PROXY_WRITE_RESERVE_MS of the
+   * run left, a page that isn't the run's first waits for the next run
+   * (OutOfTime). So does the run's first page when the run ended before the
+   * try's first proxy read, as it does past the deadline at any other step.
+   * Otherwise the first page gets PAST_THE_LIMIT and no read after it
+   * (timeShort), so it is written.
+   */
+  private async proxyRead<T>(
+    reads: ProxyReads,
+    key: string,
+    what: string,
+    run: ProxyRun,
+    read: () => Promise<T>
+  ): Promise<T | typeof NOT_READ | typeof PAST_THE_LIMIT> {
+    if (reads.answers.has(key)) {
+      return reads.answers.get(key) as T | typeof NOT_READ;
+    }
+    if (reads.left <= 0) return PAST_THE_LIMIT;
+    const now = this.now();
+    if (now >= run.deadline - RATING_EVENTS_PROXY_WRITE_RESERVE_MS) {
+      const noReadYet = reads.left === RATING_EVENTS_PROXY_READS_A_PAGE;
+      if (!run.firstPage || (noReadYet && now >= run.deadline)) {
+        throw new OutOfTime();
+      }
+      reads.left = 0;
+      reads.timeShort = true;
+      return PAST_THE_LIMIT;
+    }
+    reads.left--;
+    let answer: T | typeof NOT_READ;
+    try {
+      answer = await read();
+    } catch (error) {
+      noteNoProxy(run.report, `${what} not read: ${messageOf(error)}`, true);
+      answer = NOT_READ;
+    }
+    reads.answers.set(key, answer);
+    return answer;
   }
 
   /**

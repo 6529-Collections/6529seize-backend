@@ -3,7 +3,8 @@ import {
   toApiCompetitionInScope,
   toApiCompetitions,
   toApiEntry,
-  toApiEntryPage
+  toApiEntryPage,
+  toApiLeaderboardPage
 } from './competition-api.mapper';
 export {
   toApiCompetition,
@@ -396,19 +397,22 @@ export async function handleListCompetitionLeaderboardV3(
   );
   const query = getValidatedByJoiOrThrow(req.query, LeaderboardQuerySchema);
   const ctx = await getContext(req);
-  const page = (await competitionService.listLeaderboard(
-    wave_id,
-    competition_id,
-    {
-      ...toCursorRequest(query),
-      sort: query.sort,
-      price_currency: query.price_currency,
-      min_price: query.min_price,
-      max_price: query.max_price,
-      is_additional_action_promised: query.is_additional_action_promised
-    },
+  const page = await toApiLeaderboardPage(
+    await competitionService.listLeaderboard(
+      wave_id,
+      competition_id,
+      {
+        ...toCursorRequest(query),
+        sort: query.sort,
+        price_currency: query.price_currency,
+        min_price: query.min_price,
+        max_price: query.max_price,
+        is_additional_action_promised: query.is_additional_action_promised
+      },
+      ctx
+    ),
     ctx
-  )) as unknown as ApiCompetitionLeaderboardPage;
+  );
   if (query.include !== 'cards') return page;
   return withCompetitionCards(
     page,

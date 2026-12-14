@@ -28,9 +28,11 @@ handled errors require their owning service's telemetry integration. The active
 to that service's deploy verification targets and structured-log coverage.
 
 Production source coverage for `signedRecordLogLoop` is deferred until its
-production rollout creates both Lambdas and log groups. Remove the production
-exclusion in `scripts/templates.mjs` and regenerate the templates when that
-happens. Staging source coverage remains enabled. The production source
+production rollout creates both Lambdas and log groups, and for
+`validatorRosterLoop` until its first production deploy (which waits for the
+`ValidatorRosterProductionDeployment` policy) creates its log group. Remove a
+service from `PROD_SOURCE_DEFERRED` in `scripts/templates.mjs` and regenerate
+the templates when that happens. Staging source coverage remains enabled. The production source
 inventory no longer includes `rpcProxy` because the Lambda is absent from that
 account and region. The public `rpc1.6529.io` hostname points to CloudFront.
 
@@ -510,6 +512,24 @@ resolve it exactly, `excluded:` when the contract gives it no template label
 (its requests are `(unmatched)`). A router mounted on the Express app under a
 path other than `/` is unresolved, because labels start at the root router.
 The PR check of this package runs when API sources change.
+
+#### Routes that wait by design
+
+Three routes hold the request while an uploaded image is processed, up to
+`MEDIA_READY_WAIT` (3 seconds), and answer as soon as the image is ready or
+failed (since the media upload speed-up, December 2026):
+
+- `POST /api/drop-media/multipart-upload/completion`
+- `POST /api/wave-media/multipart-upload/completion`
+- `GET /api/drop-media/uploads/:media_upload_id`
+
+Their `Latency` is mostly that wait, so they are often `warn` (slow) records,
+they lead the latency rankings, and their percentiles jumped at the deploy
+without a regression. Their `Timings` show the wait as the step
+`mediaReadyWait`. Leave them out of slowest-endpoint rankings, compare them
+only with themselves after the deploy, and do not give them a latency alarm
+below about 4 seconds. A completion or status request well over 3 seconds
+plus its usual time is a real slowdown.
 
 ### Dashboard
 

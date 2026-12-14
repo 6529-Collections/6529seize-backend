@@ -13,7 +13,6 @@ import lightDropsRoutes from './drops/light-drops.routes';
 import feedRoutes from './feed/feed.routes';
 import gasRoutes from './gas/gas.routes';
 import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes';
-import { competitionChainIdPaths } from './competitions/competition-chain-id.middleware';
 import identitiesRoutes from './identities/identities.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
 import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
@@ -22,10 +21,10 @@ import notificationsRoutes from './notifications/notifications.routes';
 import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
 import profilesRoutes from './profiles/profiles.routes';
-import repCategorySearchRoutes from './profiles/rep-category-search.routes';
 import proxiesRoutes from './proxies/proxies.routes';
 import chainRoutes from './chain/chain.routes';
 import { identityFreezeMiddleware } from './identity-freeze/identity-freeze.middleware';
+import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
 import { wavesFreezeMiddleware } from '@/api/waves-freeze/waves-freeze.middleware';
 import pushNotificationsRoutes from './push-notifications/push-notifications.routes';
 import bulkRepRoutes from './ratings/bulk-rep.routes';
@@ -39,7 +38,6 @@ import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
-import nftLinksRoutes from './nft-links/nft-links.routes';
 
 import { Router } from 'express';
 import { setNoStoreHeaders } from '@/api/response-headers';
@@ -67,6 +65,9 @@ export function registerApiRoutes(apiRouter: Router): void {
     });
   });
 
+  // A chain object's chain id wherever its 6529.io id is taken (path, query,
+  // body): rewritten to the 6529.io id before the freeze checks and routes.
+  apiRouter.use(chainIdInputs());
   // Identities move to the 6529 chain: while FEATURE_IDENTITY_FROZEN is on,
   // profile, statement, REP, NIC, rating and REP/NIC proxy writes are refused.
   apiRouter.use(identityFreezeMiddleware());
@@ -93,7 +94,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/nextgen`, nextgenRoutes);
   apiRouter.use(`/gas`, gasRoutes);
   apiRouter.use(`/royalties`, royaltiesRoutes);
-  apiRouter.use(`/rep/categories`, repCategorySearchRoutes);
   apiRouter.use(`/tdh`, tdhRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
   apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
@@ -115,8 +115,5 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);
-  apiRouter.use(`/nft-link`, nftLinksRoutes);
-  // A decision's chain id in place of its competition id (v3 routes).
-  apiRouter.use(competitionChainIdPaths());
   apiRouter.use(``, generatedOpenApiRoutes);
 }

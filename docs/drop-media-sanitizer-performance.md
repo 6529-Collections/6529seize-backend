@@ -1,4 +1,4 @@
-# Drop media sanitizer: timing and publishing
+# Drop media sanitizer: warm instance, timing and publishing
 
 `dropMediaSanitizer` validates, strips and publishes drop/wave image uploads
 (see [image upload format validation](image-upload-format-validation.md) and
@@ -13,6 +13,42 @@ The sanitized original and both previews are stored with three parallel
 and the private ingest object is deleted only after that. If any write fails,
 the attempt waits until every write has settled, then fails as one retryable
 attempt, as it did when the writes ran one after another.
+
+## Warm instance
+
+A cold start delays a run by about 2 seconds and, at production's traffic,
+hits a third or more of uploads (an idle instance is reclaimed after a few
+minutes). `src/dropMediaSanitizer/serverless.yaml` keeps
+`custom.provisionedConcurrency` instances initialised per stage: 1 in
+production, 0 in staging (it has almost no traffic). With a non-zero value
+Serverless publishes the function as a version, creates the alias
+`provisioned` with that provisioned concurrency, and points the SQS event
+source mapping at the alias instead of the unqualified function. The mapping
+keeps its CloudFormation logical ID, so a deploy updates it in place (same
+mapping UUID). Setting a stage to `0` removes the alias and points the
+mapping back at the function.
+
+- Cost: about 22 USD a month per warm 2048 MB instance, plus the usual
+  per-request and duration charges.
+- Limits: reserved concurrency (2) and the mapping's maximum concurrency (2)
+  are unchanged. The warm instance takes the first upload; a second
+  concurrent upload runs on an on-demand instance within the same reserved
+  limit.
+- Versions: Serverless publishes a version on every deploy and retains them
+  (`DeletionPolicy: Retain`). Only the version behind the alias holds
+  provisioned concurrency.
+- Messages: they wait in SQS while the mapping switches target. The database
+  claim keeps a redelivered message from processing an upload twice, and a
+  ready upload only retries its ingest cleanup.
+- Deploy permissions: the deploy role needs alias and provisioned-concurrency
+  actions and mapping updates that target a `provisioned` alias. The staging
+  role has them; production has them through `LambdaWarmInstanceDeployment`
+  (see `ops/iam/backend-production/README.md`).
+- Verification: the deploy workflow compares the unqualified function's code
+  digest with the artifact. Check the alias's `CodeSha256` against that digest
+  with `get-function-configuration` and `--qualifier provisioned`. A run on
+  the warm instance logs `init=provisioned-concurrency` in its timing line and
+  has no `Init Duration` in its `REPORT` line.
 
 ## Timing line
 
@@ -67,8 +103,10 @@ filter @message like /drop_media_sanitizer_timing v=1 /
 
 Replace the `filter outcome` and `stats` lines to group by `strip`,
 `animated` or `first_run`, or to list failures by `failed_in` and `error`.
-`first_run=true` lines are the runs that paid for a cold start; the `REPORT`
-line of the same invocation has its `Init Duration`.
+Lines with `first_run=true init=on-demand` are the runs that paid for a cold
+start; the `REPORT` line of the same invocation has its `Init Duration`. A
+warm instance's first run logs `first_run=true init=provisioned-concurrency`
+and paid nothing, because its instance was initialised ahead of time.
 
 ## Decode work stays serial
 

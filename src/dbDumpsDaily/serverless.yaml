@@ -27,6 +27,12 @@ functions:
     ephemeralStorageSize: 10240
     events:
       - schedule: cron(0 1 * * ? *)
+      # The xTDH grants file retry, for a day whose file the daily dump
+      # couldn't write yet. Its input is the whole event.
+      - schedule:
+          rate: cron(0 3,6,9,12 * * ? *)
+          input:
+            job: 'xtdhGrantsFile'
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
       subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}

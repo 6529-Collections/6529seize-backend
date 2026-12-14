@@ -20,21 +20,26 @@ export type RatingEventNotifier = Pick<
 export type NotifiableRatingEvent = RatingEventRow & {
   readonly rater_profile_id: string;
   readonly target_profile_id: string;
+  /**
+   * For a rating set as the rater's proxy (a PTDH_RATE), the profile id of
+   * the identity that set it, when it is known; absent or null otherwise.
+   */
+  readonly proxy_profile_id?: string | null;
 };
 
 /**
  * The rows that notify, as 6529.io notified a rating given on the site: a
- * rater's own change (OPERATION) of someone else's REP or NIC, with both
- * mapped to a profile, written within RATING_NOTIFICATION_MAX_AGE_MS of its
- * block.
+ * rater's own change (OPERATION, set by the rater or by its proxy) of
+ * someone else's REP or NIC, with both mapped to a profile, written within
+ * RATING_NOTIFICATION_MAX_AGE_MS of its block.
  */
-export function notifiableRatingEvents(
-  rows: readonly RatingEventRow[],
+export function notifiableRatingEvents<T extends RatingEventRow>(
+  rows: readonly T[],
   now: number
-): NotifiableRatingEvent[] {
+): (T & NotifiableRatingEvent)[] {
   const since = now - RATING_NOTIFICATION_MAX_AGE_MS;
   return rows.filter(
-    (it): it is NotifiableRatingEvent =>
+    (it): it is T & NotifiableRatingEvent =>
       it.origin === 'OPERATION' &&
       it.rater_profile_id !== null &&
       it.target_profile_id !== null &&
@@ -55,8 +60,9 @@ export type NotificationStep = (
 /**
  * The REP and NIC notifications of the rows, in the caller's transaction,
  * each on its own: the target is told who changed their rating, by how
- * much, the rater's rating now and the target's total after. Returns the
- * rows whose notification failed, with the error.
+ * much, the rater's rating now and the target's total after, and the
+ * proxy who set it, when one did and is known. Returns the rows whose
+ * notification failed, with the error.
  */
 export async function notifyOfRatingEvents(
   rows: readonly NotifiableRatingEvent[],
@@ -82,7 +88,8 @@ async function notifyOf(
     rated_id: row.target_profile_id,
     amount: row.new_rating - row.old_rating,
     rater_rating: row.new_rating,
-    total: row.total_after
+    total: row.total_after,
+    ...(row.proxy_profile_id ? { proxy_id: row.proxy_profile_id } : {})
   };
   if (row.matter === 'REP') {
     await notifier.notifyOfIdentityRep(

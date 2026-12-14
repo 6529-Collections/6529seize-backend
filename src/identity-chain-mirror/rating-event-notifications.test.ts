@@ -174,3 +174,75 @@ describe('notifyOfRatingEvents', () => {
     expect(notifier.notifyOfIdentityRep).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('a rating set by a proxy', () => {
+  it('names the proxy in REP and NIC, and only when there is one', async () => {
+    const notifier = {
+      notifyOfIdentityRep: jest.fn(async () => undefined),
+      notifyOfIdentityNic: jest.fn(async () => undefined)
+    };
+    const connection = { connection: 'tx' };
+    const proxied = { writer: 'tx:PTDH_RATE' };
+    const [rep, nic, unnamed] = notifiableRatingEvents(
+      [
+        row(proxied),
+        row({ ...proxied, matter: 'CIC', matter_category: '' }),
+        row({ ...proxied, height: 102 })
+      ],
+      NOW
+    );
+    const onItsOwn = async (step: () => Promise<void>) => {
+      await step();
+      return null;
+    };
+    await notifyOfRatingEvents(
+      [
+        { ...rep, proxy_profile_id: 'carol' },
+        { ...nic, proxy_profile_id: 'carol' },
+        { ...unnamed, proxy_profile_id: null }
+      ],
+      notifier,
+      connection,
+      onItsOwn
+    );
+    expect(notifier.notifyOfIdentityRep).toHaveBeenNthCalledWith(
+      1,
+      {
+        rater_id: 'bob',
+        rated_id: 'alice',
+        amount: 2,
+        rater_rating: 7,
+        total: 12,
+        category: 'Kind',
+        proxy_id: 'carol'
+      },
+      connection
+    );
+    expect(notifier.notifyOfIdentityNic).toHaveBeenCalledWith(
+      {
+        rater_id: 'bob',
+        rated_id: 'alice',
+        amount: 2,
+        rater_rating: 7,
+        total: 12,
+        proxy_id: 'carol'
+      },
+      connection
+    );
+    // No proxy known: the notification names the rater only.
+    expect(notifier.notifyOfIdentityRep).toHaveBeenNthCalledWith(
+      2,
+      {
+        rater_id: 'bob',
+        rated_id: 'alice',
+        amount: 2,
+        rater_rating: 7,
+        total: 12,
+        category: 'Kind'
+      },
+      connection
+    );
+    const calls = notifier.notifyOfIdentityRep.mock.calls as unknown[][];
+    expect(calls[1][0]).not.toHaveProperty('proxy_id');
+  });
+});

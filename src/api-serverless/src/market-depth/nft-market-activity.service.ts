@@ -17,6 +17,7 @@ import {
 import { resolveEns } from '@/db-api';
 import { DbPoolName } from '@/db-query.options';
 import {
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX,
   MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
   MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX
 } from '@/entities/IMarketDepth';
@@ -247,6 +248,46 @@ function transactionTypePredicate(filter: string): string | null {
 
 type MarketEventScope = [name: string, predicate: string, index?: IndexChoice];
 
+/** The query parameter holding the action filter's `index`-th kind. */
+function kindParam(index: number): string {
+  return `kind${index}`;
+}
+
+function kindParams(kinds: string[] | null): Record<string, string> {
+  return Object.fromEntries(
+    (kinds ?? []).map((kind, index) => [kindParam(index), kind])
+  );
+}
+
+/**
+ * A token page's collection-level branch: events with `token_id IS NULL`.
+ * Many collection offers share it, while some actions (listings, for one)
+ * never happen at collection level. A time-ordered index would then read
+ * every collection-level event of the 30-day window to find none. With an
+ * action filter, each of its kinds gets a branch on the kind-first index,
+ * which reads that kind's newest events and stops at the row limit; a kind
+ * with no events is one index lookup. The column's case-insensitive
+ * collation makes `kind=` match what `LOWER(kind) IN` matches.
+ */
+function collectionLevelScopes(
+  selection: ActivitySelection,
+  kinds: string[] | null,
+  tokenIndex: IndexChoice
+): MarketEventScope[] {
+  const predicate = 'e.token_id IS NULL AND e.collection_slug IN (:slugs)';
+  // No token index has the maker or taker, so MySQL chooses with a wallet.
+  if (selection.walletRequested)
+    return [['collection_events', predicate, NO_INDEX_CHOICE]];
+  if (!kinds) return [['collection_events', predicate, tokenIndex]];
+  return kinds.map(
+    (_, index): MarketEventScope => [
+      `collection_events_${index}`,
+      `${predicate} AND e.kind=:${kindParam(index)}`,
+      indexHint(MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX.name)
+    ]
+  );
+}
+
 /** The branches selected separately before their IDs are merged. */
 function marketEventScopes(
   selection: ActivitySelection,
@@ -254,18 +295,16 @@ function marketEventScopes(
   splitByWalletRole: boolean
 ): MarketEventScope[] {
   if (selection.tokenId) {
-    // Both token indexes read one token's events, or with `token_id IS NULL`
-    // the collection-level ones, newest first. Left to choose, MySQL can
-    // take the contract/time/kind index instead and read every recent event
-    // of the collection to find a few of the branch's.
+    // The token indexes read one token's events newest first. Left to
+    // choose, MySQL can take the contract/time/kind index instead and read
+    // every recent event of the collection to find a few of the token's.
     // Without an action filter nearly every event matches, so the token
-    // index stops at the row limit. With one, matches can be rare or
-    // absent: the token index would read each event of the 30-day window
-    // from the table to test its kind, while the kind index tests it on
-    // index entries. The kind index is migration-managed, so an optimizer
-    // hint names it; MySQL ignores the hint while the index is missing.
-    // Neither index has the maker or taker, so with a wallet filter MySQL
-    // chooses for the collection-level branch.
+    // index stops at the row limit. With one, matches can be rare: the
+    // token index would read each event of the 30-day window from the
+    // table to test its kind, while the token/time/kind index tests it on
+    // index entries. One token has few enough events for that. Both
+    // filtered-query indexes are migration-managed, so optimizer hints name
+    // them; MySQL ignores a hint while its index is missing.
     const tokenIndex = kinds
       ? indexHint(MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name)
       : forceIndex(MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name);
@@ -273,11 +312,7 @@ function marketEventScopes(
       ['token_events', 'e.token_id=:tokenId', tokenIndex]
     ];
     if (selection.slugs?.length)
-      scopes.push([
-        'collection_events',
-        'e.token_id IS NULL AND e.collection_slug IN (:slugs)',
-        selection.walletRequested ? NO_INDEX_CHOICE : tokenIndex
-      ]);
+      scopes.push(...collectionLevelScopes(selection, kinds, tokenIndex));
     return scopes;
   }
   if (splitByWalletRole)
@@ -405,6 +440,7 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
         sql,
         {
           ...this.queryParams(selection),
+          ...kindParams(kinds),
           kinds,
           chainKinds: CHAIN_MARKET_KINDS
         },

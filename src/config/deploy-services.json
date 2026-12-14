@@ -947,6 +947,25 @@
       ]
     },
     {
+      "name": "validatorRosterLoop",
+      "allowed_environments": [
+        "staging",
+        "prod"
+      ],
+      "deploy_adapter": "serverless",
+      "aws_region": {
+        "staging": "eu-west-1",
+        "prod": "us-east-1"
+      },
+      "verification_targets": [
+        "validatorRosterLoop"
+      ],
+      "validation_profile": "lambda-version",
+      "default_dependencies": [
+        "dbMigrationsLoop"
+      ]
+    },
+    {
       "name": "votingCreditReturnNotificationsLoop",
       "allowed_environments": [
         "staging",

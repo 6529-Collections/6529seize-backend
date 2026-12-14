@@ -24,6 +24,10 @@ export class ApiIdentity {
     */
     'id': string | null;
     /**
+    * The object\'s id on the 6529 chain; null while it is not on the chain.
+    */
+    'chain_id': string | null;
+    /**
     * The handle, in its own letter case.
     */
     'handle': string | null;
@@ -74,6 +78,10 @@ export class ApiIdentity {
     'artist_of_prevote_cards': Array<number>;
     'profile_wave_id': string | null;
     'is_wave_creator': boolean;
+    /**
+    * Start of the UTC day the identity\'s validator keys were named on the 6529 Network, in milliseconds since the epoch: the earliest such day among its own account and the wallets the chain binds to it. Present only while the identity is a validator.
+    */
+    'validator_since'?: number;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -89,6 +97,12 @@ export class ApiIdentity {
         {
             "name": "id",
             "baseName": "id",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "chain_id",
+            "baseName": "chain_id",
             "type": "string",
             "format": ""
         },
@@ -235,6 +249,12 @@ export class ApiIdentity {
             "baseName": "is_wave_creator",
             "type": "boolean",
             "format": ""
+        },
+        {
+            "name": "validator_since",
+            "baseName": "validator_since",
+            "type": "number",
+            "format": "int64"
         }    ];
 
     static getAttributeTypeMap() {

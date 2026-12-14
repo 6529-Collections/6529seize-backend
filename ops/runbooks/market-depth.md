@@ -86,19 +86,28 @@ of the collection: a Gradient token page took 12 to 18 seconds in production.
 - Without an action filter, both branches force
   `idx_market_depth_events_token_occurred` (`FORCE INDEX`). Nearly every event
   matches, so the read stops at the limit.
-- With an action filter, both branches name
+- With an action filter, the token's own branch names
   `idx_market_depth_events_token_occurred_kind` (token index plus `kind`) in an
-  optimizer hint. Matching events can be rare or absent: no collection-level
-  listing exists, for example. The kind runs as an index condition, so the
-  branch reads the table only for matching events. Through the token index,
-  each event of the branch in the 30-day window is read from the table to test
-  its kind. On staging, listing, expiration and revalidation token pages timed
-  out at 29 seconds. MySQL ignores the hint while the migration-managed index
-  is missing, so deploy it [before the `api`](../../docs/deployment.md#filtered-token-nft-activity).
-  If filtered token pages are slow after an `api` deploy, first check that the
-  index is visible on the database serving API reads.
-- With a wallet filter, MySQL chooses for the collection-level branch, because
-  neither index has the maker or taker. The token's own branch keeps its index.
+  optimizer hint. The kind runs as an index condition, so the branch reads the
+  table only for matching events. Through the token index, each event of the
+  branch in the 30-day window is read from the table to test its kind. On
+  staging, listing, expiration and revalidation token pages timed out at 29
+  seconds.
+- With an action filter, the collection-level events get one branch per kind
+  of the action, each naming `idx_market_depth_events_token_kind_occurred`
+  (`kind` before the time). Each branch reads its kind's newest events and
+  stops at the limit; a kind without collection-level events is one lookup.
+  Some actions never happen at collection level (listings, for one), so
+  through a time-ordered index the branch read every collection offer of the
+  30-day window to find none: Gradient listing token pages took about 10
+  seconds in production.
+- MySQL ignores a hint while its migration-managed index is missing, so deploy
+  the indexes [before the `api`](../../docs/deployment.md#filtered-token-nft-activity).
+  If filtered token pages are slow after an `api` deploy, first check that
+  both indexes are visible on the database serving API reads.
+- With a wallet filter, MySQL chooses for a single collection-level branch,
+  because no token index has the maker or taker. The token's own branch keeps
+  its index.
 
 Request timer reports separate transaction, marketplace-event, history-start
 and activity-partition query timings.
