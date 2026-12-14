@@ -27,10 +27,11 @@ export interface CommunityMemberFromDb extends Omit<
 /**
  * A page's last-activity lookups are spread over this many statements, which
  * run side by side. The API's read pool holds 10 connections and the member
- * count runs at the same time, so this many get a connection at once. It is
- * not a ceiling: keys that do not fit the statement byte budget take a whole
- * multiple of it (24 for 2,000 members with three wallets each), and the
- * pool runs those a round at a time.
+ * count can still hold one, so this many get a connection at once with one
+ * to spare. It is not a ceiling: keys that do not fit the statement byte
+ * budget take a whole multiple of it (24 for 2,000 members with three wallets
+ * each). The pool starts the extra ones as connections free up, and a
+ * multiple keeps the page as fast as this many statements side by side.
  */
 const LAST_ACTIVITY_PARALLEL_STATEMENTS = 8;
 

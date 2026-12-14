@@ -88,10 +88,13 @@ function dealtGroupsFit(
  *
  * The values go to `groups` groups, fewer while a group would hold less than
  * `minValuesPerGroup`. When the groups' escaped, comma-separated lists would
- * not fit maxBytes there are more groups, a whole multiple of that number:
- * a caller that runs `groups` statements at a time then runs full rounds,
- * where a few extra statements would run alone after the rest. A value larger
- * than the budget forms its own group.
+ * not fit maxBytes there are more groups, a whole multiple of that number.
+ * On a pool that runs at least `groups` statements at once, the extra
+ * statements start as earlier ones finish, so a multiple takes no longer than
+ * `groups`-way parallel work. The fewest groups that fit can take longer: 13
+ * statements on 10 connections take as long as two of them, each a 13th of
+ * the work, where 16 take two 16ths. A value larger than the budget forms its
+ * own group.
  */
 export function dealSqlInListValues<T extends string | number>(
   values: readonly T[],
