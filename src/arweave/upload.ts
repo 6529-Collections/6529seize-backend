@@ -328,6 +328,12 @@ export class ArweaveUploadSession {
         this.state.txPosted = await this.isPersistedTransactionKnown(
           transaction.id
         );
+      if (this.hooks?.useSourceData && this.state.txPosted) {
+        // A verified, previously posted transaction can resume with its chunk
+        // proofs. Repost the header only if a gateway reports a missing root.
+        for (const gateway of GATEWAYS)
+          this.headers.set(gateway, Promise.resolve());
+      }
       return { transaction, data };
     }
     const [anchor, reward] = await Promise.all([

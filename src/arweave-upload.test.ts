@@ -1040,6 +1040,79 @@ describe('compact source-backed Arweave checkpoints', () => {
     expect(sign).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['ardrive.net', ['ardrive.net', 'ardrive.net']],
+    ['arweave.net', ['ardrive.net', 'arweave.net', 'arweave.net']]
+  ])(
+    'resumes a posted transaction through %s when reposting the header fails',
+    async (acceptingGateway, expectedGateways) => {
+      const f = setup(key);
+      f.sign.mockRestore();
+      const sign = jest.spyOn(f.arweave.transactions, 'sign');
+      const source = Buffer.alloc(600000, 7);
+      let saved!: ArweaveUploadState;
+      await expect(
+        f.uploader.uploadFileWithTransactionId(source, 'video/mp4', {
+          useSourceData: true,
+          onState: async (state) => {
+            saved = state;
+            if (state.chunkIndex === 1) throw new Error('upload interrupted');
+          }
+        })
+      ).rejects.toThrow('upload interrupted');
+      expect(saved).toMatchObject({ chunkIndex: 1, txPosted: true });
+      const uploadedChunk = f.post.mock.calls.find(
+        ([path]) => path === 'chunk'
+      )![1];
+      const resumedRequests: Array<{
+        gateway: string;
+        path: string;
+        body: string;
+      }> = [];
+      jest.mocked(global.fetch).mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        resumedRequests.push({
+          gateway: url.hostname,
+          path: url.pathname,
+          body: String(init?.body)
+        });
+        if (url.pathname === '/tx')
+          return new Response('gateway_error', { status: 400 });
+        return url.hostname === acceptingGateway
+          ? new Response('')
+          : new Response('data_root_not_found', { status: 400 });
+      });
+
+      const checkpoints: number[] = [];
+      const result = await f.uploader.uploadFileWithTransactionId(
+        source,
+        'video/mp4',
+        {
+          useSourceData: true,
+          savedState: saved,
+          onState: async (state) => {
+            checkpoints.push(state.chunkIndex);
+          }
+        },
+        undefined,
+        { timeoutMs: 5000 }
+      );
+
+      expect(resumedRequests.map(({ gateway }) => gateway)).toEqual(
+        expectedGateways
+      );
+      for (const { path, body } of resumedRequests) {
+        expect(path).toBe('/chunk');
+        expect(JSON.parse(body).data_root).toBe(saved.transaction.data_root);
+        expect(body).not.toBe(uploadedChunk);
+      }
+      expect(checkpoints).toEqual([1, 2, 3]);
+      expect(result.transaction_id).toBe(saved.transaction.id);
+      expect(f.create).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('honors caller cancellation before starting network work', async () => {
     const f = setup(key);
     const controller = new AbortController();
