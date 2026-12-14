@@ -34,10 +34,11 @@ const logger = Logger.get('MARKET_PROVIDER_READ_BUDGET');
  *
  * One address can take at most 50 of a pool's 120 at once and 0.25 of its 2
  * a second, so a few hostile addresses cannot lock everyone else out; eight
- * at their full rate hold an anonymous pool empty, and its callers then get
- * 429 until the burst ends. That is the price of the pool: without it the
- * same burst uses up the provider key for every caller, signed-in traders
- * included.
+ * at their full rate hold a pool empty, and its callers then get 429 until
+ * the burst ends. For the authenticated pool each of those addresses needs
+ * a signed-in wallet. That is the price of the pools: without them the same
+ * burst uses up the provider key for every caller, and the separate pools
+ * keep an anonymous burst away from signed-in traders.
  *
  * In prod from 11 to 14 December 2026, before the burst, these routes peaked
  * at 78 anonymous requests a minute and 34 from one address in ten seconds,
