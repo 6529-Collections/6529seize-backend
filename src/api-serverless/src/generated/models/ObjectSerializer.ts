@@ -1023,6 +1023,7 @@ export * from '../models/ApiWaveDecisionAward';
 export * from '../models/ApiWaveDecisionPause';
 export * from '../models/ApiWaveDecisionV2';
 export * from '../models/ApiWaveDecisionWinner';
+export * from '../models/ApiWaveDecisionWinnerAward';
 export * from '../models/ApiWaveDecisionWinnerV2';
 export * from '../models/ApiWaveDecisionsPage';
 export * from '../models/ApiWaveDecisionsPageV2';
@@ -2188,6 +2189,7 @@ import { ApiWaveDecisionAward       } from '../models/ApiWaveDecisionAward';
 import { ApiWaveDecisionPause } from '../models/ApiWaveDecisionPause';
 import { ApiWaveDecisionV2 } from '../models/ApiWaveDecisionV2';
 import { ApiWaveDecisionWinner } from '../models/ApiWaveDecisionWinner';
+import { ApiWaveDecisionWinnerAward        } from '../models/ApiWaveDecisionWinnerAward';
 import { ApiWaveDecisionWinnerV2 } from '../models/ApiWaveDecisionWinnerV2';
 import { ApiWaveDecisionsPage } from '../models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '../models/ApiWaveDecisionsPageV2';
@@ -3656,6 +3658,7 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveDecisionPause": ApiWaveDecisionPause,
     "ApiWaveDecisionV2": ApiWaveDecisionV2,
     "ApiWaveDecisionWinner": ApiWaveDecisionWinner,
+    "ApiWaveDecisionWinnerAward": ApiWaveDecisionWinnerAward,
     "ApiWaveDecisionWinnerV2": ApiWaveDecisionWinnerV2,
     "ApiWaveDecisionsPage": ApiWaveDecisionsPage,
     "ApiWaveDecisionsPageV2": ApiWaveDecisionsPageV2,

@@ -98,6 +98,18 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
   ['/api/identity-subscriptions/incoming/:target_type/:target_id', 'optional']
 ]);
 
+// The generated router names a path parameter as the spec does. The
+// parameters are positional, so the route still matches the same URLs.
+const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
+  ['/api/proxies/:proxy_id', '/api/proxies/:proxyId'],
+  ['/api/waves/:wave_id/outcomes', '/api/waves/:waveId/outcomes'],
+  [
+    '/api/waves/:wave_id/outcomes/:index/distribution',
+    '/api/waves/:waveId/outcomes/:outcomeIndex/distribution'
+  ],
+  ['/api/waves/:wave_id/search', '/api/waves/:waveId/search']
+]);
+
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   [
     '/api/identity-subscriptions/incoming/:target_type/:target_id',
@@ -119,6 +131,11 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/rep/categories', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/availability', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/top', GENERATED_ROUTE_SOURCE],
+  ['/api/ratings/credit', GENERATED_ROUTE_SOURCE],
+  ['/api/proxies/:proxy_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/uploads/:media_upload_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups/:group_id', GENERATED_ROUTE_SOURCE],
   ['/api/blocks', GENERATED_ROUTE_SOURCE],
   ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
   ['/api/consolidations', GENERATED_ROUTE_SOURCE],
@@ -168,6 +185,20 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/transactions_memelab', GENERATED_ROUTE_SOURCE],
   ['/api/uploads', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/curations/:curation_id/drops', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/decisions', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/leaderboard', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/categories', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/waves/:id/rep/categories/:category/contributors',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/waves/:id/rep/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/rating', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/outcomes', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/outcomes/:index/distribution', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/search', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
@@ -423,12 +454,14 @@ describe('Phase 0 permanent mounted GET route census', () => {
           callsBySource.set(sourcePath, parsed);
           return parsed;
         })();
+      const mountedPath =
+        ACCEPTED_ROUTE_PARAMETER_RENAMES.get(route.path) ?? route.path;
       const matching = calls
         .filter((call) =>
           call.paths.some((candidatePath) =>
             routerPrefixes
-              ? route.path === candidatePath
-              : localPathMatches(route.path, candidatePath)
+              ? mountedPath === candidatePath
+              : localPathMatches(mountedPath, candidatePath)
           )
         )
         .sort(
