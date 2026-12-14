@@ -55,6 +55,7 @@ import * as mcache from 'memory-cache';
 import { RequestContext } from '@/request.context';
 import { readWaveCatalogueWithDiagnostics } from './wave-catalogue-read-diagnostics';
 import { membershipEligibilityUnavailable } from './eligibility-unavailable';
+import { readEligibilityRedis } from './eligibility-redis-retry';
 import {
   movingWaveRefusal,
   wavesFreezeAtMs,
@@ -1594,7 +1595,9 @@ export class UserGroupsService {
     profileId: string
   ): Promise<string> {
     try {
-      return await readEligibleGroupsInvalidation(profileId);
+      return await readEligibilityRedis('invalidation', () =>
+        readEligibleGroupsInvalidation(profileId)
+      );
     } catch {
       this.eligibilityUnavailable('invalidation_read_redis_error');
     }
@@ -1613,7 +1616,10 @@ export class UserGroupsService {
       async () => {
         let cachedVersion: string | null;
         try {
-          cachedVersion = await redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY);
+          cachedVersion = await readEligibilityRedis(
+            'wave_groups_version',
+            () => redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY)
+          );
         } catch {
           this.eligibilityUnavailable('version_redis_error');
         }
@@ -1641,8 +1647,8 @@ export class UserGroupsService {
       async () => {
         let cachedValue: string | null;
         try {
-          cachedValue = await redisClient.get(
-            this.getEligibleGroupsRedisCacheKey(profileId)
+          cachedValue = await readEligibilityRedis('result', () =>
+            redisClient.get(this.getEligibleGroupsRedisCacheKey(profileId))
           );
         } catch {
           this.eligibilityUnavailable('result_redis_error');

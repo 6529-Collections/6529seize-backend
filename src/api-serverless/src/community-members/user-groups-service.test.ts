@@ -27,6 +27,9 @@ import fc from 'fast-check';
 import { xTdhRepository } from '@/xtdh/xtdh.repository';
 import { ApiCreateGroupDescription } from '@/api/generated/models/ApiCreateGroupDescription';
 import { ApiGroupOwnsNftNameEnum } from '@/api/generated/models/ApiGroupOwnsNft';
+import { ErrorReply, SocketClosedUnexpectedlyError } from 'redis';
+import { Logger } from '@/logging';
+import { eligibleGroupsLeaseKeys } from './eligible-groups-lease';
 
 function buildPreviewGroup(
   overrides: Partial<ApiCreateGroupDescription> = {}
@@ -1302,5 +1305,168 @@ describe('UserGroupsService draft membership SQL', () => {
       )
     ).rejects.toThrow("Can't create group based on grant missing-grant");
     expect(getGrantById).toHaveBeenCalledWith('missing-grant', {});
+  });
+});
+
+describe('UserGroupsService eligibility Redis retry after a dropped connection', () => {
+  const INVALIDATION_KEY = eligibleGroupsLeaseKeys(PROFILE_ID).invalidation;
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+    mcache.clear();
+    delete process.env.USER_GROUPS_ELIGIBILITY_CACHE_TTL_SEC;
+    (waitForRedisReady as jest.Mock).mockResolvedValue(true);
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+
+  /** Redis holding a valid cached result; the given keys fail first. */
+  function redisWithCachedResult(failures: Record<string, unknown[]>) {
+    const redis = buildRedisMock();
+    const pending = new Map(
+      Object.entries(failures).map(([key, errors]) => [key, [...errors]])
+    );
+    redis.get.mockImplementation((key: string) => {
+      const failure = pending.get(key)?.shift();
+      if (failure) return Promise.reject(failure);
+      if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+      if (key === ELIGIBLE_GROUPS_CACHE_KEY)
+        return Promise.resolve(
+          JSON.stringify({
+            eligibleGroupIds: [GROUP_ID],
+            computedAtMillis: 1_000,
+            waveGroupsVersion: 7
+          })
+        );
+      return Promise.resolve(null);
+    });
+    (getRedisClient as jest.Mock).mockReturnValue(redis);
+    return redis;
+  }
+
+  function loggedLines(tag: string): unknown[] {
+    return warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.startsWith(`${tag} `))
+      .map((message) => JSON.parse(message.slice(tag.length + 1)));
+  }
+
+  function invalidationReads(redis: RedisMock): number {
+    return redis.get.mock.calls.filter(([key]) => key === INVALIDATION_KEY)
+      .length;
+  }
+
+  it('answers after the invalidation read fails once on a dropped socket', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).resolves.toEqual([GROUP_ID]);
+
+    expect(waitForRedisReady).toHaveBeenCalledWith(500);
+    expect(invalidationReads(redis)).toBe(3);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([
+      {
+        outcome: 'recovered',
+        read: 'invalidation',
+        dropped: 'socket_closed',
+        reconnected: true
+      }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([]);
+  });
+
+  it('answers after the version and result reads fail once each', async () => {
+    redisWithCachedResult({
+      [WAVE_GROUPS_VERSION_CACHE_KEY]: [new SocketClosedUnexpectedlyError()],
+      [ELIGIBLE_GROUPS_CACHE_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).resolves.toEqual([GROUP_ID]);
+
+    expect(
+      loggedLines('[ELIGIBILITY_REDIS_RETRY]').map(
+        (line) => (line as { read: string }).read
+      )
+    ).toEqual(expect.arrayContaining(['wave_groups_version', 'result']));
+  });
+
+  it('answers 503 with its reason when the retry fails too', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [
+        new SocketClosedUnexpectedlyError(),
+        new SocketClosedUnexpectedlyError()
+      ]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(2);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'invalidation_read_redis_error' }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([
+      expect.objectContaining({ outcome: 'failed', read: 'invalidation' })
+    ]);
+  });
+
+  it('answers 503 without a retry when the client does not reconnect in time', async () => {
+    (waitForRedisReady as jest.Mock).mockResolvedValue(false);
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(1);
+  });
+
+  it('does not retry a read that failed for another reason', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new ErrorReply('WRONGTYPE Operation against a key')]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(1);
+    expect(waitForRedisReady).not.toHaveBeenCalledWith(500);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'invalidation_read_redis_error' }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([]);
+  });
+
+  it('does not retry the lease acquisition after a dropped socket', async () => {
+    const redis = redisWithCachedResult({});
+    redis.get.mockImplementation((key: string) =>
+      Promise.resolve(key === WAVE_GROUPS_VERSION_CACHE_KEY ? '7' : null)
+    );
+    redis.set.mockRejectedValue(new SocketClosedUnexpectedlyError());
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(redis.set).toHaveBeenCalledTimes(1);
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'redis_error' }
+    ]);
   });
 });
