@@ -208,6 +208,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
     GENERATED_ROUTE_SOURCE
   ],
   ['/api/waves/:id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/drops', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
@@ -362,7 +363,12 @@ describe('Phase 0 permanent mounted GET route census', () => {
     const dropGets = getCalls(
       path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
     ).flatMap(({ paths }) => paths);
-    expect(dropGets).toContain('/');
+    const generatedGets = getCalls(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
+    ).flatMap(({ paths }) => paths);
+    // Wave 3 S4 moved the feed (GET /drops) to the generated router.
+    expect(generatedGets).toContain('/drops');
+    expect(dropGets).not.toContain('/');
     expect(dropGets).not.toContain('/:drop_id');
     expect(dropGets).not.toContain('/:drop_id/boosts');
     expect(appSource).not.toMatch(
