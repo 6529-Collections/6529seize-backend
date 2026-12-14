@@ -224,6 +224,35 @@ Full manual schema synchronization ensures all four migration-managed
 minutes. On an environment missing more than one, run their dedicated scopes
 first; otherwise a `full` run can reach the 900-second limit and need reruns.
 
+### Member list last activity
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=transactions-address-date-indexes` before `api`. This scope
+creates `idx_transactions_from_address_date` (`from_address`,
+`transaction_date`) and `idx_transactions_to_address_date` (`to_address`,
+`transaction_date`) on `transactions` through the online index helper:
+`ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
+definition check, and in-place adoption of a matching invisible index. It skips
+unrelated synchronization, migrations and maintenance. Full manual schema
+synchronization also ensures both indexes.
+
+The build reads the whole table once for both indexes. If the invocation fails
+because the table is busy or times out, check the Lambda logs and whether the
+indexes exist, then rerun the scope; it changes nothing when both are already
+in place. A successful run has checked that both are visible on the writer.
+
+The member list's last-activity lookup names the indexes in optimizer hints.
+MySQL ignores a hint while its index is missing, so the old `api` works with
+the indexes and the new `api` works without them, at about the old speed for
+wallets with long histories. The fallback raises no error, so verify the
+indexes before deploying `api`: on the database serving API reads,
+`SHOW INDEX FROM transactions WHERE Key_name LIKE 'idx_transactions_%_address_date'`
+lists two visible columns for each. Staging reads from its single database; in
+production, wait for the schema change to reach the read replica. After the
+`api` deploy, the first page of `GET /api/community-members/top` should spend
+a few milliseconds of SQL time on the lookup. Retain the additive indexes
+during an API rollback.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
