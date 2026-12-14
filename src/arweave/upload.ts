@@ -323,17 +323,7 @@ export class ArweaveUploadSession {
       // an unposted one-chunk transaction is submitted inline.
       transaction.data = data;
       this.transactionId = transaction.id;
-      this.state = structuredClone(saved);
-      if (!this.state.txPosted)
-        this.state.txPosted = await this.isPersistedTransactionKnown(
-          transaction.id
-        );
-      if (this.hooks?.useSourceData && this.state.txPosted) {
-        // A verified, previously posted transaction can resume with its chunk
-        // proofs. Repost the header only if a gateway reports a missing root.
-        for (const gateway of GATEWAYS)
-          this.headers.set(gateway, Promise.resolve());
-      }
+      await this.restoreCheckpointState(saved, transaction.id);
       return { transaction, data };
     }
     const [anchor, reward] = await Promise.all([
@@ -373,6 +363,20 @@ export class ArweaveUploadSession {
       lastResponseError: ''
     };
     return { transaction, data };
+  }
+
+  private async restoreCheckpointState(
+    saved: ArweaveUploadState,
+    transactionId: string
+  ): Promise<void> {
+    const state = structuredClone(saved);
+    this.state = state;
+    state.txPosted ||= await this.isPersistedTransactionKnown(transactionId);
+    if (!this.hooks?.useSourceData || !state.txPosted) return;
+    // Let each gateway try the chunk first. A missing-root response clears
+    // that gateway's entry so the header can be reposted on its next attempt.
+    for (const gateway of GATEWAYS)
+      this.headers.set(gateway, Promise.resolve());
   }
 
   private async verifySourceCheckpoint(

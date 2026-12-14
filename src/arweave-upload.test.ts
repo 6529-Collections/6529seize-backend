@@ -1041,11 +1041,35 @@ describe('compact source-backed Arweave checkpoints', () => {
   });
 
   it.each([
-    ['ardrive.net', ['ardrive.net', 'ardrive.net']],
-    ['arweave.net', ['ardrive.net', 'arweave.net', 'arweave.net']]
+    {
+      label: 'uses the first gateway when it recognizes the data root',
+      missingRoots: [],
+      expectedRequests: ['ardrive.net/chunk', 'ardrive.net/chunk']
+    },
+    {
+      label: 'uses the second gateway when only the first is missing the root',
+      missingRoots: ['ardrive.net'],
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
+        'arweave.net/chunk'
+      ]
+    },
+    {
+      label:
+        'reposts the original header when both gateways are missing the root',
+      missingRoots: ['ardrive.net', 'arweave.net'],
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
+        'ardrive.net/tx',
+        'ardrive.net/chunk',
+        'ardrive.net/chunk'
+      ]
+    }
   ])(
-    'resumes a posted transaction through %s when reposting the header fails',
-    async (acceptingGateway, expectedGateways) => {
+    'resumes a posted transaction and $label',
+    async ({ missingRoots, expectedRequests }) => {
       const f = setup(key);
       f.sign.mockRestore();
       const sign = jest.spyOn(f.arweave.transactions, 'sign');
@@ -1061,53 +1085,70 @@ describe('compact source-backed Arweave checkpoints', () => {
         })
       ).rejects.toThrow('upload interrupted');
       expect(saved).toMatchObject({ chunkIndex: 1, txPosted: true });
-      const uploadedChunk = f.post.mock.calls.find(
-        ([path]) => path === 'chunk'
-      )![1];
+      const [[, signedHeader], [, uploadedChunk]] = f.post.mock.calls;
+      const firstRequest = deferred<void>();
+      const registeredGateways = new Set<string>();
       const resumedRequests: Array<{
-        gateway: string;
-        path: string;
+        endpoint: string;
         body: string;
       }> = [];
       jest.mocked(global.fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
+        firstRequest.resolve();
         resumedRequests.push({
-          gateway: url.hostname,
-          path: url.pathname,
+          endpoint: url.hostname + url.pathname,
           body: String(init?.body)
         });
-        if (url.pathname === '/tx')
-          return new Response('gateway_error', { status: 400 });
-        return url.hostname === acceptingGateway
-          ? new Response('')
-          : new Response('data_root_not_found', { status: 400 });
+        if (url.pathname === '/tx') {
+          if (!missingRoots.includes(url.hostname))
+            return new Response('gateway_error', { status: 400 });
+          registeredGateways.add(url.hostname);
+          return new Response('');
+        }
+        return missingRoots.includes(url.hostname) &&
+          !registeredGateways.has(url.hostname)
+          ? new Response('data_root_not_found', { status: 400 })
+          : new Response('');
       });
 
       const checkpoints: number[] = [];
-      const result = await f.uploader.uploadFileWithTransactionId(
-        source,
-        'video/mp4',
-        {
-          useSourceData: true,
-          savedState: saved,
-          onState: async (state) => {
-            checkpoints.push(state.chunkIndex);
-          }
-        },
-        undefined,
-        { timeoutMs: 5000 }
-      );
+      jest.useFakeTimers();
+      try {
+        const upload = f.uploader.uploadFileWithTransactionId(
+          source,
+          'video/mp4',
+          {
+            useSourceData: true,
+            savedState: saved,
+            onState: async (state) => {
+              checkpoints.push(state.chunkIndex);
+            }
+          },
+          undefined,
+          { timeoutMs: 60_000 }
+        );
+        await Promise.race([firstRequest.promise, upload]);
+        const [, result] = await Promise.all([
+          jest.advanceTimersByTimeAsync(60_000),
+          upload
+        ]);
+        expect(result.transaction_id).toBe(saved.transaction.id);
+      } finally {
+        jest.useRealTimers();
+      }
 
-      expect(resumedRequests.map(({ gateway }) => gateway)).toEqual(
-        expectedGateways
+      expect(resumedRequests.map(({ endpoint }) => endpoint)).toEqual(
+        expectedRequests
       );
-      for (const { path, body } of resumedRequests) {
-        expect(path).toBe('/chunk');
-        expect(JSON.parse(body).data_root).toBe(saved.transaction.data_root);
-        expect(body).not.toBe(uploadedChunk);
+      for (const { endpoint, body } of resumedRequests) {
+        if (endpoint.endsWith('/tx')) {
+          expect(body).toBe(signedHeader);
+        } else {
+          expect(JSON.parse(body).data_root).toBe(saved.transaction.data_root);
+          expect(body).not.toBe(uploadedChunk);
+        }
       }
       expect(checkpoints).toEqual([1, 2, 3]);
-      expect(result.transaction_id).toBe(saved.transaction.id);
       expect(f.create).toHaveBeenCalledTimes(1);
       expect(sign).toHaveBeenCalledTimes(1);
     }
