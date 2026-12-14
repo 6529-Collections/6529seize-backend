@@ -13,6 +13,13 @@ import {
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
+import { getMetadataArgsStorage } from 'typeorm';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -399,6 +406,15 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       ]
     },
     {
+      scope: 'identity-content',
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
+      ]
+    },
+    {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
     }
@@ -677,6 +693,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'voting-credit-returns',
     'validator-wallets',
     'validator-accounts',
+    'identity-content',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -695,7 +712,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-publication-lock',
     'voting-credit-returns',
     'validator-wallets',
-    'validator-accounts'
+    'validator-accounts',
+    'identity-content'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {
@@ -733,4 +751,25 @@ it('syncs only the replay job table in the explicit NFT history replay scope', a
     })
   );
   expect(getDataSource().synchronize).not.toHaveBeenCalled();
+});
+
+it('leaves the identity content tables to their own scope, out of the full sync', () => {
+  // The full scope and the test and rebuild schemas sync every entity
+  // entities.ts exports; only the identity-content scope may create these.
+  const fullSync = new Set<unknown>(Object.values(Entities));
+  const fullSyncTables = getMetadataArgsStorage()
+    .tables.filter((table) => fullSync.has(table.target))
+    .map((table) => table.name ?? '');
+  expect(fullSyncTables.length).toBeGreaterThan(0);
+  expect(
+    fullSyncTables.filter((name) => name.startsWith('identity_content_'))
+  ).toEqual([]);
+  for (const entity of [
+    IdentityContentPinEntity,
+    IdentityContentWatchStateEntity,
+    IdentityContentUploadEntity,
+    IdentityContentBlockEntity
+  ]) {
+    expect(fullSync.has(entity)).toBe(false);
+  }
 });

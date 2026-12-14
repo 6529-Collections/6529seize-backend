@@ -849,6 +849,22 @@ export const identityManifest: AreaManifest = {
     validator_accounts: {
       class: 'EXEMPT',
       why: "each account's first validator day (the day the chain named its keys) and last roster day, as validatorRosterLoop records them; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
+    },
+    identity_content_pins: {
+      class: 'EPHEMERAL',
+      why: "Work state for keeping chain-named profile content pinned on 6529's IPFS node; from empty the content watcher reads the change feed again and re-adds, which is idempotent."
+    },
+    identity_content_watch_state: {
+      class: 'EPHEMERAL',
+      why: 'Cursor: the next change feed height the content watcher reads.'
+    },
+    identity_content_uploads: {
+      class: 'EXEMPT',
+      why: 'each identity content upload and what screening said of it; no public source holds it; kept by the database backups, not by the rebuild'
+    },
+    identity_content_blocks: {
+      class: 'EXEMPT',
+      why: "the moderators' block list; meant for nodes through the signed release feed, which keeps no reasons or notes, but nothing publishes it there yet; kept by the database backups, not by the rebuild"
     }
   },
   seeds: [SEED, ACTORS_CHECK_SEED, REFERENCES_SEED],
