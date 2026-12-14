@@ -348,7 +348,7 @@ it('maps confirmation counts and distinguishes due, signed, and completed retrie
       hash: 'manual',
       state: 'PENDING',
       mined: true,
-      confirmations: 8,
+      confirmations: 5,
       method: 'initializeClaim'
     }
   ];
@@ -356,8 +356,8 @@ it('maps confirmation counts and distinguishes due, signed, and completed retrie
     retry_at: 2,
     manual_transaction: {
       state: 'MINED',
-      confirmations: 8,
-      required_confirmations: 12
+      confirmations: 5,
+      required_confirmations: 6
     }
   });
   setup.retry_at = 3;

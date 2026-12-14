@@ -21,7 +21,8 @@ import {
   creatorAdmin
 } from '@/drop-forge/drop-forge.chain';
 import {
-  DROP_FORGE_CONFIRMATIONS,
+  launchActionConfirmations,
+  manualClaimConfirmations,
   getDropForgePolicy
 } from '@/drop-forge/drop-forge.policy';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
@@ -111,7 +112,9 @@ function manualProgress(
     state,
     confirmations: proof.confirmations,
     required_confirmations:
-      proof.confirmations === undefined ? undefined : DROP_FORGE_CONFIRMATIONS,
+      proof.confirmations === undefined
+        ? undefined
+        : manualClaimConfirmations(proof.method),
     error: redactStoredText(proof.verification_error) ?? undefined
   };
 }
@@ -126,6 +129,10 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
     manual_pending:
       !!record.data.manual_lease ||
       !!record.data.manual_transactions?.some((it) => it.state === 'PENDING'),
+    manual_wallet_hold: !!record.data.manual_lease,
+    manual_transactions_needing_review: record.data.manual_transactions
+      ?.filter((proof) => proof.state === 'PENDING' && proof.verification_error)
+      .map((proof) => proof.hash),
     id: record.id,
     revision: record.revision,
     state: record.state as ApiDropForgeLaunch['state'],
@@ -249,6 +256,16 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           waiting_for_finalized_supply: waitingForSupply || undefined,
           observed: observed ?? false,
           manual_transaction: manualProgress(record, original),
+          confirmations:
+            state === 'SIGNED' && !recovery
+              ? original.confirmations
+              : undefined,
+          required_confirmations:
+            state === 'SIGNED' &&
+            !recovery &&
+            original.confirmations !== undefined
+              ? launchActionConfirmations(kind)
+              : undefined,
           label,
           kind: kind as ApiDropForgeLaunch['actions'][number]['kind'],
           state: state as ApiDropForgeLaunch['actions'][number]['state'],

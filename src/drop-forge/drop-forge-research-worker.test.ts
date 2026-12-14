@@ -47,6 +47,57 @@ jest.mock('@/api/minting-claims/minting-claim-actions.db', () => ({
   }
 }));
 
+it.each([
+  ['INITIALIZE', null],
+  ['AIRDROP', 'new-block']
+] as const)(
+  'settles %s after six confirmations and stops if its receipt changes',
+  async (kind, replacementBlock) => {
+    const { worker, data, record, pending, chain, acknowledge, signer } =
+      setup();
+    const index = data.actions.findIndex(
+      (action) => action.kind === kind && action.phase === 0
+    );
+    const action = data.actions[index];
+    const next = data.actions[index + 1];
+    Object.assign(action, { state: 'SIGNED', hash: 'original-transaction' });
+    next.state = 'PENDING';
+    pending.launch_id = record.id;
+    pending.action_id = action.id;
+    chain.now.mockResolvedValue(action.due);
+    chain.completed.mockResolvedValue(null);
+    const receipt: ChainReceipt = {
+      status: 1,
+      blockNumber: 101,
+      blockHash: 'original-block',
+      confirmations: 5
+    };
+    chain.receipt.mockResolvedValue(receipt);
+
+    await worker.tick(record.id);
+    expect(action).toMatchObject({ state: 'SIGNED', confirmations: 5 });
+    expect(pending.action_id).toBe(action.id);
+
+    chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
+    await worker.tick(record.id);
+    expect(action.state).toBe('CONFIRMED');
+    expect(pending.action_id).toBeNull();
+
+    acknowledge();
+    chain.now.mockResolvedValue(next.due);
+    chain.receipt.mockResolvedValue(
+      replacementBlock
+        ? { ...receipt, confirmations: 7, blockHash: replacementBlock }
+        : null
+    );
+    await worker.tick(record.id);
+    expect(record.error).toContain('no longer canonical');
+    expect(record.state).toBe('BLOCKED');
+    expect(next.state).toBe('PENDING');
+    expect(signer.sign).not.toHaveBeenCalled();
+  }
+);
+
 function setup(total = 287) {
   const config = { ...testConfig, creator: MEMES_CONTRACT };
   const source = { ...testSource, edition: 305 };

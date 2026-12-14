@@ -31,8 +31,10 @@ services need the same `DROP_FORGE_ALERT_PROFILE_IDS` configuration.
 | `DROP_FORGE_REPORT_SIGNING_KEY_ID` | ARN of the dedicated Ed25519 report signing key |
 | `DROP_FORGE_REPORT_DEVICE_GRANT_ID` | Active Signed Posts grant issued by the posting profile's wallet |
 
-The stage policy fixes network/creator/proxy/receiver, 12 confirmations, and gas
-ceilings (100 gwei, 5,000,000 gas, 0.1 ETH gas cost per transaction). Deployment supplies the stage; no manual stage secret or calendar URL is needed.
+The stage policy fixes the network, creator, proxy, receiver, and gas ceilings
+(100 gwei, 5,000,000 gas, 0.1 ETH gas cost per transaction). Initialization and
+airdrops use six confirmations for launch sequencing. Other actions use twelve.
+Deployment supplies the stage.
 
 Dedicated execution and Scheduler delivery roles are referenced by versioned
 stage configuration, not GitHub variables. The API publishes targeted SQS work;
@@ -395,7 +397,10 @@ Each due action checks its own completed state and readiness. An initialization
 or funding/admin failure stays on that action and does not suspend later groups.
 Missing creator-admin permission and insufficient operational ETH share a retry
 budget per phase group. The worker reports the initial failure and schedules one
-final attempt if the remaining work can safely fit before cutoff. Authorized
+final attempt if the remaining work fits before cutoff. For Phase 0 it targets
+40 minutes before mint, or the calculated safe retry deadline if that comes
+earlier. If the target has passed, it retries after one minute when the remaining
+work still fits. Authorized
 operators can use **Retry now** after fixing the wallet while the window allows.
 Other unsigned failures retry no more than once per minute within their submission
 window. Expired work remains outstanding and is not sent late automatically.
