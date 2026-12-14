@@ -33,6 +33,7 @@ import {
   ActivityEventAction,
   ActivityEventTargetType
 } from '../../../entities/IActivityEvent';
+import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '../../../entities/IIdentitySubscription';
 import { ProfileProxyActionType } from '../../../entities/IProfileProxyAction';
 import { UserGroupEntity } from '../../../entities/IUserGroup';
 import {
@@ -46,6 +47,7 @@ import {
 import { enums } from '../../../enums';
 import {
   BadRequestException,
+  CustomApiCompliantException,
   ForbiddenException,
   NotFoundException
 } from '../../../exceptions';
@@ -1764,6 +1766,15 @@ export class WaveApiService {
     const groupsUserIsEligibleFor =
       await this.userGroupsService.getGroupsUserIsEligibleFor(subscriber);
     await this.findWaveByIdOrThrow(waveId, groupsUserIsEligibleFor, {});
+    if (waveId.length > IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH) {
+      // A wave made on the 6529 Network has a 66-character id, which the
+      // subscriptions table can't hold until its column is widened.
+      throw new CustomApiCompliantException(
+        409,
+        `Joining waves made on the 6529 Network isn't open yet.`,
+        'CHAIN_WAVE_JOIN_NOT_OPEN'
+      );
+    }
     const proposedActions = Object.values(actions).map((it) =>
       enums.resolveOrThrow(ActivityEventAction, it)
     );
