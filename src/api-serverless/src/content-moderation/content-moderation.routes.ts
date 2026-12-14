@@ -33,7 +33,6 @@ import { ApiContentModerationProfileListItem } from '@/api/generated/models/ApiC
 import { ApiContentModerationReportWithdrawalResponse } from '@/api/generated/models/ApiContentModerationReportWithdrawalResponse';
 import { ApiContentModerationUserReport } from '@/api/generated/models/ApiContentModerationUserReport';
 import { assertModerationDeveloper } from '@/content-moderation/moderation-developer-access';
-import { assertDropModerationOpen } from '@/content-moderation/chain-drop-moderation';
 
 const router = asyncRouter();
 router.use((_req, res, next) => {
@@ -125,7 +124,6 @@ router.put(
       { dropId: req.params.drop_id },
       { timer, authenticationContext }
     );
-    assertDropModerationOpen(req.params.drop_id);
     await contentModerationDb.hideDrop(profileId, req.params.drop_id, {
       timer,
       authenticationContext
@@ -143,8 +141,6 @@ router.delete(
   ) => {
     const { profileId, timer, authenticationContext } =
       await getRequiredProfileId(req);
-    // Unhiding writes the drop id to the audit log, which holds 50.
-    assertDropModerationOpen(req.params.drop_id);
     await contentModerationDb.unhideDrop(profileId, req.params.drop_id, {
       timer,
       authenticationContext
@@ -166,7 +162,6 @@ router.post(
       { dropId: req.params.drop_id },
       { timer, authenticationContext }
     );
-    assertDropModerationOpen(req.params.drop_id);
     const body = getValidatedByJoiOrThrow(req.body, ReportSchema);
     const result = await contentModerationService.submitReport(
       {
