@@ -56156,17 +56156,13 @@ components:
       type: object
       description: >-
         An award as V1 wave decisions serve it: the award as it was stored, so
-        the fields that do not apply to it are null. Awards stored since the
+        the fields that do not apply to it can be null. Awards stored since the
         native competition runtime also carry `outcome_position`. V2 decisions
         and a drop's winning context serve the same award as
         `ApiWaveDecisionAward`, which leaves those fields out.
       required:
         - type
-        - subtype
         - description
-        - credit
-        - rep_category
-        - amount
       properties:
         type:
           $ref: "#/components/schemas/ApiWaveOutcomeType"

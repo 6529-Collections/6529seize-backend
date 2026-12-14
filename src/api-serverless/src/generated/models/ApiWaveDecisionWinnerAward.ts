@@ -16,15 +16,15 @@ import { ApiWaveOutcomeType } from '../models/ApiWaveOutcomeType';
 import { HttpFile } from '../http/http';
 
 /**
-* An award as V1 wave decisions serve it: the award as it was stored, so the fields that do not apply to it are null. Awards stored since the native competition runtime also carry `outcome_position`. V2 decisions and a drop\'s winning context serve the same award as `ApiWaveDecisionAward`, which leaves those fields out.
+* An award as V1 wave decisions serve it: the award as it was stored, so the fields that do not apply to it can be null. Awards stored since the native competition runtime also carry `outcome_position`. V2 decisions and a drop\'s winning context serve the same award as `ApiWaveDecisionAward`, which leaves those fields out.
 */
 export class ApiWaveDecisionWinnerAward {
     'type': ApiWaveOutcomeType;
-    'subtype': ApiWaveOutcomeSubType | null;
+    'subtype'?: ApiWaveOutcomeSubType | null;
     'description': string;
-    'credit': ApiWaveOutcomeCredit | null;
-    'rep_category': string | null;
-    'amount': number | null;
+    'credit'?: ApiWaveOutcomeCredit | null;
+    'rep_category'?: string | null;
+    'amount'?: number | null;
     /**
     * The position of the wave outcome this award comes from. Only on awards stored since the native competition runtime.
     */
