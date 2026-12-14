@@ -9,6 +9,7 @@ import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { AuthenticationContext } from '@/auth-context';
 import { RateMatter } from '@/entities/IRating';
 import { BadRequestException, NotFoundException } from '@/exceptions';
+import { repService } from '@/api/profiles/rep.service';
 import { calculateLevel } from '@/profiles/profile-level';
 import { creditTdh } from '@/rates/rating-credit';
 import { ratingsDb } from '@/rates/ratings.db';
@@ -132,17 +133,14 @@ describe('wave REP read handlers', () => {
       .spyOn(ratingsDb, 'getRatingsByRatersForMatter')
       .mockResolvedValue({ page: 1, next: false, count: 1, data: [row] });
     const reps = jest
-      .spyOn(ratingsDb, 'getRatingsForTargetsOnMatters')
-      .mockResolvedValue([{ matter_target_id: 'rater-1', rating: 50000 }]);
+      .spyOn(repService, 'getRepForProfiles')
+      .mockResolvedValue({ 'rater-1': 50000 });
 
     const page = await handleGetWaveRepRatingsByRater(
       request({ id: 'wave-1' }, {})
     );
 
-    expect(reps).toHaveBeenCalledWith(
-      { targetIds: ['rater-1'], matter: RateMatter.REP },
-      undefined
-    );
+    expect(reps).toHaveBeenCalledWith(['rater-1']);
     const level = calculateLevel({
       tdh: creditTdh(row.tdh, row.xtdh),
       rep: 50000
