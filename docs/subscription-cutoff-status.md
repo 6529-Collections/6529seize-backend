@@ -81,9 +81,32 @@ target is still the failed card, then verify the list before distribution. If
 the target has advanced, escalate recovery for the original card. A successful
 run for the later card leaves the original card's missing list unresolved.
 
-Roll out `ownersBalancesLoop`, `subscriptionsTopUpLoop`, `api`, and then the
-`subscriptionsDaily` stack (including coverage reconciliation) before the
-season's first list. To roll back, restore the previous releases as a group.
-If an affected list has already been published, verify its quantities before
-distribution. Eligibility forecasts refresh through the normal cache and
-coverage reconciliation paths.
+### Rollout
+
+Deploy these backend services in order before the first subscription list of
+the new season.
+
+1. `nftOwnersLoop` keeps the consolidated per-card holdings readable while a
+   reset rebuilds them. The loop advances the ownership checkpoint after it
+   saves the holdings.
+2. `ownersBalancesLoop` uses season-aware eligibility when it synchronizes
+   automatic subscription quantities.
+3. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
+   enables automatic subscriptions.
+4. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
+   quantity edits.
+5. `subscriptionsDaily` applies rollover eligibility when it finalizes each
+   list. This deploy also updates `subscriptionCoverageReconciliationLoop`,
+   which uses the same season rule for funding forecasts.
+
+The rollout uses the existing database schema and scheduled ownership indexing.
+Deploy the companion frontend after the backend services are healthy.
+[Frontend PR #5339](https://github.com/6529-Collections/6529seize-frontend/pull/5339)
+
+Verify the forecast with holdings that differ between seasons. Before
+distributing card 4, verify that the published list uses the indexed holdings
+of all three opening cards and caps saved requests by eligibility and available
+balance.
+
+To roll back, restore the previous service releases as a group. If an affected
+list has already been published, verify its quantities before distribution.
