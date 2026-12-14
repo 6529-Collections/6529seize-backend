@@ -331,11 +331,6 @@
   },
   {
     "method": "GET",
-    "path": "/drop-media/uploads/:media_upload_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/drops",
     "reason": "legacy, migrate"
   },
@@ -437,11 +432,6 @@
   {
     "method": "GET",
     "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups",
     "reason": "legacy, migrate"
   },
   {
@@ -885,11 +875,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/proxies/:proxy_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/proxies/:proxy_id/actions",
     "reason": "legacy, migrate"
@@ -932,11 +917,6 @@
   {
     "method": "POST",
     "path": "/ratings",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/ratings/credit",
     "reason": "legacy, migrate"
   },
   {
