@@ -1040,15 +1040,24 @@ describe('compact source-backed Arweave checkpoints', () => {
     expect(sign).toHaveBeenCalledTimes(1);
   });
 
+  const writeGateways = ['ardrive.net', 'arweave.net'];
+  const headerRepostRequests = [
+    'ardrive.net/chunk',
+    'arweave.net/chunk',
+    'ardrive.net/tx',
+    'ardrive.net/chunk',
+    'ardrive.net/chunk'
+  ];
+
   it.each([
     {
       label: 'uses the first gateway when it recognizes the data root',
-      missingRoots: [],
+      rejectingGateways: [],
       expectedRequests: ['ardrive.net/chunk', 'ardrive.net/chunk']
     },
     {
       label: 'uses the second gateway when only the first is missing the root',
-      missingRoots: ['ardrive.net'],
+      rejectingGateways: ['ardrive.net'],
       expectedRequests: [
         'ardrive.net/chunk',
         'arweave.net/chunk',
@@ -1058,18 +1067,61 @@ describe('compact source-backed Arweave checkpoints', () => {
     {
       label:
         'reposts the original header when both gateways are missing the root',
-      missingRoots: ['ardrive.net', 'arweave.net'],
+      rejectingGateways: writeGateways,
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'reposts after both gateways return an unstructured 400',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Bad Request',
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'reposts after both gateways report a peer upload failure',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: JSON.stringify({
+        successCount: 0,
+        failureCount: 1,
+        results: [{ statusCode: 400 }]
+      }),
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'keeps sending chunks after a transient 503 from each gateway',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Service Unavailable',
+      chunkErrorStatus: 503,
+      rejectOnce: true,
       expectedRequests: [
         'ardrive.net/chunk',
         'arweave.net/chunk',
-        'ardrive.net/tx',
         'ardrive.net/chunk',
+        'ardrive.net/chunk'
+      ]
+    },
+    {
+      label: 'keeps the first header after that gateway accepts a chunk',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Bad Request',
+      rejectOnce: true,
+      acceptFirstChunk: true,
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
         'ardrive.net/chunk'
       ]
     }
   ])(
     'resumes a posted transaction and $label',
-    async ({ missingRoots, expectedRequests }) => {
+    async ({
+      rejectingGateways,
+      expectedRequests,
+      chunkErrorBody = 'data_root_not_found',
+      chunkErrorStatus = 400,
+      rejectOnce = false,
+      acceptFirstChunk = false
+    }) => {
       const f = setup(key);
       f.sign.mockRestore();
       const sign = jest.spyOn(f.arweave.transactions, 'sign');
@@ -1087,7 +1139,7 @@ describe('compact source-backed Arweave checkpoints', () => {
       expect(saved).toMatchObject({ chunkIndex: 1, txPosted: true });
       const [[, signedHeader], [, uploadedChunk]] = f.post.mock.calls;
       const firstRequest = deferred<void>();
-      const registeredGateways = new Set<string>();
+      const gatewaysRejectingChunks = new Set(rejectingGateways);
       const resumedRequests: Array<{
         endpoint: string;
         body: string;
@@ -1100,15 +1152,20 @@ describe('compact source-backed Arweave checkpoints', () => {
           body: String(init?.body)
         });
         if (url.pathname === '/tx') {
-          if (!missingRoots.includes(url.hostname))
+          if (
+            chunkErrorStatus !== 400 ||
+            !gatewaysRejectingChunks.delete(url.hostname)
+          )
             return new Response('gateway_error', { status: 400 });
-          registeredGateways.add(url.hostname);
           return new Response('');
         }
-        return missingRoots.includes(url.hostname) &&
-          !registeredGateways.has(url.hostname)
-          ? new Response('data_root_not_found', { status: 400 })
-          : new Response('');
+        if (
+          !gatewaysRejectingChunks.has(url.hostname) ||
+          (acceptFirstChunk && resumedRequests.length === 1)
+        )
+          return new Response('');
+        if (rejectOnce) gatewaysRejectingChunks.delete(url.hostname);
+        return new Response(chunkErrorBody, { status: chunkErrorStatus });
       });
 
       const checkpoints: number[] = [];

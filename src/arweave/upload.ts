@@ -192,6 +192,7 @@ export class ArweaveUploadSession {
   private transactionId = 'unsigned';
   private signedHeader = '';
   private readonly headers = new Map<string, Promise<void>>();
+  private readonly assumedHeader = Promise.resolve();
   private stopped: Error | undefined;
 
   private state: ArweaveUploadState | undefined;
@@ -373,10 +374,10 @@ export class ArweaveUploadSession {
     this.state = state;
     state.txPosted ||= await this.isPersistedTransactionKnown(transactionId);
     if (!this.hooks?.useSourceData || !state.txPosted) return;
-    // Let each gateway try the chunk first. A missing-root response clears
-    // that gateway's entry so the header can be reposted on its next attempt.
+    // Let each gateway try the chunk first, then confirm or clear the assumption
+    // based on that gateway's response.
     for (const gateway of GATEWAYS)
-      this.headers.set(gateway, Promise.resolve());
+      this.headers.set(gateway, this.assumedHeader);
   }
 
   private async verifySourceCheckpoint(
@@ -576,7 +577,12 @@ export class ArweaveUploadSession {
         requestedOperation = operation;
       }
       const body = await this.fetch(gateway, operation);
-      if (operation.path === 'tx') this.headers.set(gateway, Promise.resolve());
+      if (
+        operation.path === 'tx' ||
+        (registration === this.assumedHeader &&
+          this.headers.get(gateway) === registration)
+      )
+        this.headers.set(gateway, Promise.resolve());
       this.gatewayIndex = index;
       return body;
     } catch (error) {
@@ -614,11 +620,18 @@ export class ArweaveUploadSession {
     failure: GatewayError
   ): void {
     if (
-      operation.path === 'chunk' &&
-      failure.code === 'data_root_not_found' &&
-      registration !== undefined &&
-      this.headers.get(gateway) === registration
+      operation.path !== 'chunk' ||
+      registration === undefined ||
+      this.headers.get(gateway) !== registration
     )
+      return;
+    // Some broadcasters obscure a missing root behind a generic HTTP 400.
+    const rejectedAssumption =
+      registration === this.assumedHeader &&
+      failure.status === 400 &&
+      (failure.code === 'gateway_error' ||
+        failure.code.startsWith('peer_upload_failed:'));
+    if (failure.code === 'data_root_not_found' || rejectedAssumption)
       this.headers.delete(gateway);
   }
 
