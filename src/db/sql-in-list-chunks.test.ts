@@ -196,6 +196,12 @@ describe('dealSqlInListValues', () => {
 
   it('rejects options that cannot form groups', () => {
     expect(() => dealSqlInListValues(['a'], { groups: 0 })).toThrow(RangeError);
+    expect(() => dealSqlInListValues(['a'], { groups: Number.NaN })).toThrow(
+      RangeError
+    );
+    expect(() =>
+      dealSqlInListValues(['a'], { groups: 1, minValuesPerGroup: Number.NaN })
+    ).toThrow(RangeError);
     expect(() =>
       dealSqlInListValues(['a'], { groups: 1, minValuesPerGroup: 0 })
     ).toThrow(RangeError);

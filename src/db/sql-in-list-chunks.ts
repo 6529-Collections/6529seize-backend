@@ -100,10 +100,10 @@ export function dealSqlInListValues<T extends string | number>(
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
     throw new RangeError('maxBytes must be a positive number');
   }
-  if (!(options.groups >= 1)) {
+  if (Number.isNaN(options.groups) || options.groups < 1) {
     throw new RangeError('groups must be at least 1');
   }
-  if (!(minValuesPerGroup >= 1)) {
+  if (Number.isNaN(minValuesPerGroup) || minValuesPerGroup < 1) {
     throw new RangeError('minValuesPerGroup must be at least 1');
   }
   const oversized: T[][] = [];
