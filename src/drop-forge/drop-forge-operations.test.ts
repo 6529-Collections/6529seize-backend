@@ -23,6 +23,14 @@ import {
   testLaunchData
 } from '@/drop-forge/drop-forge.test-fixtures';
 import { LaunchRecord } from '@/drop-forge/drop-forge.types';
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 let record: LaunchRecord;
 beforeEach(() => {
   record = {
@@ -273,6 +281,7 @@ describe('Museum transaction evidence before a launch', () => {
       const lock = jest.spyOn(dropForgeRepository, 'wallet');
       const commit = jest.fn();
       lock
+        .mockImplementationOnce(async (_id, fn) => fn(pending, {}))
         .mockImplementationOnce(async (_id, fn) => {
           record.state = 'PAUSED';
           record.data.manual_lease = competingLease;
@@ -299,6 +308,12 @@ describe('Museum transaction evidence before a launch', () => {
         expect.objectContaining({ hash, action: hint, state: 'PENDING' })
       ]);
       expect(record.data.manual_lease).toEqual(competingLease);
+      expect(record.data.events).toContainEqual(
+        expect.objectContaining({
+          audit_only: true,
+          content: 'Claim #1: Manual transaction evidence recorded: ' + hash
+        })
+      );
 
       await coordinateManual(
         1,
@@ -371,13 +386,15 @@ describe('Museum transaction evidence before a launch', () => {
     async (failingOperation) => {
       const archived: Awaited<ReturnType<typeof evidence.evidenceForClaim>> =
         [];
+      const archiveConnection = { connection: {} };
+      const archiveWrites: typeof archived = [];
       jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue(archived);
       jest
         .spyOn(evidence, 'storeEvidence')
         .mockImplementation(
           async (_config, _claim, storedHash, action, archiveCtx) => {
-            if (!archiveCtx.connection)
-              archived.push({ hash: storedHash, action });
+            if (archiveCtx.connection === archiveConnection)
+              archiveWrites.push({ hash: storedHash, action });
           }
         );
       jest
@@ -395,14 +412,22 @@ describe('Museum transaction evidence before a launch', () => {
         .spyOn(EthereumLaunchChain.prototype, 'receipt')
         .mockResolvedValue(null);
       const launchCtx = { connection: { connection: {} } };
-      jest
+      const pending = { launch_id: null, action_id: null };
+      const lock = jest
         .spyOn(dropForgeRepository, 'wallet')
-        .mockImplementation(async (_id, fn) =>
-          fn({ launch_id: null, action_id: null }, launchCtx)
-        );
-      jest
-        .spyOn(dropForgeRepository, failingOperation)
-        .mockRejectedValueOnce(new Error('Launch write failed'));
+        .mockImplementationOnce(async (_id, fn, parentCtx) => {
+          expect(parentCtx.connection).toBeUndefined();
+          const result = await fn(pending, { connection: archiveConnection });
+          archived.push(...archiveWrites);
+          return result;
+        })
+        .mockImplementation(async (_id, fn) => fn(pending, launchCtx));
+      const failure = new Error('Launch write failed');
+      if (failingOperation === 'wallet') lock.mockRejectedValueOnce(failure);
+      else
+        jest
+          .spyOn(dropForgeRepository, 'change')
+          .mockRejectedValueOnce(failure);
 
       await expect(
         coordinateManual(
@@ -430,6 +455,79 @@ describe('Museum transaction evidence before a launch', () => {
       ).rejects.toThrow('requires a confirmed revert');
     }
   );
+
+  it('waits to archive a Museum submission while another operator holds the BEGIN lock', async () => {
+    record.state = 'ARMED';
+    const checkingNonce = deferred<void>();
+    const nonceRead = deferred<number>();
+    const archiveQueued = deferred<void>();
+    let walletQueue = Promise.resolve();
+    const lock = jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) => {
+        const previous = walletQueue;
+        const release = deferred<void>();
+        walletQueue = release.promise;
+        if (lock.mock.calls.length === 2) archiveQueued.resolve();
+        await previous;
+        try {
+          return await fn({ launch_id: null, action_id: null }, {});
+        } finally {
+          release.resolve();
+        }
+      });
+    jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue([]);
+    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'nonce')
+      .mockImplementation(async () => {
+        checkingNonce.resolve();
+        return nonceRead.promise;
+      });
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: claimAbi.encodeFunctionData('airdrop', [
+          testConfig.creator,
+          1,
+          [NETWORK_MUSEUM_ALLOCATION.address],
+          [1]
+        ]),
+        receipt: null
+      });
+
+    const begin = coordinateManual(
+      1,
+      testConfig.receiver,
+      'BEGIN',
+      undefined,
+      undefined,
+      hint,
+      {}
+    );
+    await checkingNonce.promise;
+    const submit = expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'SUBMIT',
+        undefined,
+        hash,
+        hint,
+        {}
+      )
+    ).rejects.toThrow('ownership changed');
+    await archiveQueued.promise;
+    try {
+      expect(archive).not.toHaveBeenCalled();
+    } finally {
+      nonceRead.resolve(7);
+    }
+    await expect(begin).resolves.toEqual(expect.any(String));
+    await submit;
+    expect(archive).toHaveBeenCalled();
+    expect(record.data.manual_lease?.wallet).toBe(testConfig.receiver);
+  });
 
   it('requires a new check if evidence arrives before the signer lock is acquired', async () => {
     jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);

@@ -283,22 +283,7 @@ async function prepareManualSubmission(
       'The transaction must send exactly one copy to the Network Museum'
     );
   if (category === 'NETWORK_MUSEUM_AIRDROP') {
-    // Keep an already broadcast Museum transaction even if the Launch update
-    // rolls back. The evidence write must not use a caller's transaction.
-    const evidenceCtx = ctx.connection ? { timer: ctx.timer } : ctx;
-    const existing = submittedProof(data, hash);
-    const replaceAction =
-      existing?.state === 'PENDING' && existing.verification_error
-        ? existing.action
-        : undefined;
-    await storeEvidence(
-      config,
-      claim,
-      hash,
-      category,
-      evidenceCtx,
-      replaceAction
-    );
+    await archiveMuseumSubmission(config, claim, hash, data, ctx);
   } else {
     await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
   }
@@ -308,6 +293,35 @@ async function prepareManualSubmission(
     actionHint: category,
     calldata
   };
+}
+
+function manualSignerLockId(
+  config: ReturnType<typeof getDropForgeConfig>
+): string {
+  return `${config.chainId}:${config.signer.toLowerCase()}`;
+}
+
+async function archiveMuseumSubmission(
+  config: ReturnType<typeof getDropForgeConfig>,
+  claim: number,
+  hash: string,
+  data: LaunchRecord['data'] | undefined,
+  ctx: RequestContext
+): Promise<void> {
+  // Commit before updating Launch, while serializing the archive write with BEGIN.
+  await dropForgeRepository.wallet(
+    manualSignerLockId(config),
+    (_, txCtx) =>
+      storeEvidence(
+        config,
+        claim,
+        hash,
+        'NETWORK_MUSEUM_AIRDROP',
+        txCtx,
+        replaceableProofAction(submittedProof(data, hash))
+      ),
+    { timer: ctx.timer }
+  );
 }
 
 async function verifiedMuseumReverts(
@@ -433,7 +447,7 @@ export async function coordinateManual(
 
   let leaseId: string | null = null;
   const rejection = await dropForgeRepository.wallet(
-    `${config.chainId}:${config.signer.toLowerCase()}`,
+    manualSignerLockId(config),
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
       if (museumBegin)
@@ -551,24 +565,31 @@ async function finishManualOperation(
   // reporting the stale lease. Leave the other operator’s hold untouched.
   if (ownershipChanged)
     return new LaunchSafetyError('Manual operation ownership changed');
-  if (held) {
-    record.state =
-      held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
-    delete record.data.manual_lease;
-  }
-  if (!registered && !held) return;
-  const message = registered
-    ? 'Manual transaction evidence recorded: ' + hash
-    : 'Manual wallet hold released.';
-  addLaunchEvent(record, `Claim #${record.data.claim_id}: ${message}`, false, {
-    audit_only: true
-  });
+  if (!held) return;
+  record.state =
+    held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
+  delete record.data.manual_lease;
+  if (!registered)
+    addLaunchEvent(
+      record,
+      `Claim #${record.data.claim_id}: Manual wallet hold released.`,
+      false,
+      { audit_only: true }
+    );
 }
 
 function submittedProof(data: LaunchRecord['data'] | undefined, hash: string) {
   return data?.manual_transactions?.find(
     (proof) => proof.hash.toLowerCase() === hash.toLowerCase()
   );
+}
+
+function replaceableProofAction(
+  existing: ReturnType<typeof submittedProof>
+): string | undefined {
+  return existing?.state === 'PENDING' && existing.verification_error
+    ? existing.action
+    : undefined;
 }
 
 async function attachSubmittedProof(
@@ -579,22 +600,29 @@ async function attachSubmittedProof(
   calldata: string | undefined,
   ctx: RequestContext
 ): Promise<boolean> {
-  const existing = submittedProof(record.data, hash);
-  if (actionHint) {
-    const replaceAction =
-      existing?.state === 'PENDING' && existing.verification_error
-        ? existing.action
-        : undefined;
+  if (actionHint)
     await storeEvidence(
       config,
       record.data.claim_id,
       hash,
       actionHint,
       ctx,
-      replaceAction
+      replaceableProofAction(submittedProof(record.data, hash))
     );
-  }
-  return registerManualTransaction(record, hash, actionHint, calldata);
+  const registered = registerManualTransaction(
+    record,
+    hash,
+    actionHint,
+    calldata
+  );
+  if (registered)
+    addLaunchEvent(
+      record,
+      `Claim #${record.data.claim_id}: Manual transaction evidence recorded: ${hash}`,
+      false,
+      { audit_only: true }
+    );
+  return registered;
 }
 
 function registerManualTransaction(
