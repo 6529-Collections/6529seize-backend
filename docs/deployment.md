@@ -221,8 +221,9 @@ about a second.
 
 Full manual schema synchronization ensures all four migration-managed
 `market_depth_events` indexes, each a whole-table build of up to several
-minutes. On an environment missing more than one, run their dedicated scopes
-first; otherwise a `full` run can reach the 900-second limit and need reruns.
+minutes, and the two `transactions` type filter indexes below. On an
+environment missing more than one, run their dedicated scopes first;
+otherwise a `full` run can reach the 900-second limit and need reruns.
 
 ### Type-filtered transaction pages
 
@@ -233,10 +234,15 @@ creates `idx_transactions_block_value` (`block`, the primary key columns,
 rest of the primary key, `value`) on `transactions` through the same online
 helper as the market depth indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a
 two-second metadata-lock wait, a full definition check, and in-place adoption
-of matching invisible indexes. Full manual schema synchronization also ensures
-both indexes; the entity marks them `synchronize: false`, so keep
-`dbMigrationsLoop` at a revision that declares them, or a `full` run drops
-them.
+of matching invisible indexes. Both are built in one `ALTER`, a read of the
+whole table. Full manual schema synchronization also ensures both indexes; the
+entity marks them `synchronize: false`, so keep `dbMigrationsLoop` at a
+revision that declares them, or a `full` run drops them.
+
+If the invocation times out or fails on the two-second lock wait (the table
+takes writes from `transactionsLoop`), check the Lambda logs and whether the
+indexes exist, then rerun the scope: it changes nothing once both are in place
+and logs `changed_indexes=0`. The run checks visibility on the writer only.
 
 `GET /api/transactions` with a `filter` other than `burns` names these indexes
 in an optimizer hint. MySQL ignores the hint while an index is missing, so the

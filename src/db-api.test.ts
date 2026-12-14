@@ -1010,7 +1010,7 @@ describeWithSeed(
       async ({ query, plan }) => {
         const pageQueries: { sql: string; params: Record<string, any> }[] = [];
         const execute = sqlExecutor.execute.bind(sqlExecutor);
-        jest
+        const spy = jest
           .spyOn(sqlExecutor, 'execute')
           .mockImplementation(async (sql: string, params?: any) => {
             if (normalizeSql(sql).startsWith('select transactions.*')) {
@@ -1018,8 +1018,12 @@ describeWithSeed(
             }
             return execute(sql, params);
           });
-        const result = await fetchTransactionsFor(query, 3, 2);
-        jest.restoreAllMocks();
+        let result: Awaited<ReturnType<typeof fetchTransactionsFor>>;
+        try {
+          result = await fetchTransactionsFor(query, 3, 2);
+        } finally {
+          spy.mockRestore();
+        }
         expect(result.data).toHaveLength(
           Math.min(3, expectedTransactions(query).length - 3)
         );
