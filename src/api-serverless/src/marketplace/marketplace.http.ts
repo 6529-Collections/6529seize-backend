@@ -48,6 +48,23 @@ function copySafeApiError(error: ApiCompliantException): ApiCompliantException {
     : Object.assign(copy, { retryAfterSeconds });
 }
 
+/**
+ * A provider (OpenSea or the chain) that could not answer now is a designed
+ * retry; the provider logs why. A publish it may have taken without
+ * confirming stays a fault. Any other validation failure is a conflict.
+ */
+function marketValidationApiError(
+  error: MarketValidationError
+): ApiCompliantException {
+  if (error.code !== 'PROVIDER_UNAVAILABLE')
+    return new CustomApiCompliantException(409, error.message, error.code);
+  if (error.outcomeUnknown)
+    return new CustomApiCompliantException(503, error.message, error.code);
+  return new TemporarilyUnavailableException(error.message, {
+    code: error.code
+  });
+}
+
 export function sanitizeMarketError(error: unknown): ApiCompliantException {
   if (error instanceof ApiCompliantException) return copySafeApiError(error);
   const parserError = error as { type?: unknown; status?: unknown } | null;
@@ -110,18 +127,7 @@ export async function executeMarketRequest<T>(
     if (error instanceof z.ZodError)
       throw new BadRequestException('Invalid collecting or trade request.');
     if (error instanceof MarketValidationError)
-      // A provider (OpenSea or the chain) that could not answer now is a
-      // designed retry; the provider logs why. A publish it may have taken
-      // without confirming stays a fault.
-      throw error.code === 'PROVIDER_UNAVAILABLE' && !error.outcomeUnknown
-        ? new TemporarilyUnavailableException(error.message, {
-            code: error.code
-          })
-        : new CustomApiCompliantException(
-            error.code === 'PROVIDER_UNAVAILABLE' ? 503 : 409,
-            error.message,
-            error.code
-          );
+      throw marketValidationApiError(error);
     throw new CustomApiCompliantException(
       503,
       'The operation could not be verified. Refresh before trying again.',

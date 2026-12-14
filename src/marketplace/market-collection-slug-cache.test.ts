@@ -58,6 +58,49 @@ describe('market collection slug cache', () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
+  it('lets one aborted request stop waiting without failing a shared lookup', async () => {
+    let answerContract: () => void = () => undefined;
+    const fetch = jest.fn(
+      (input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          if (!String(input).includes('/chain/ethereum/contract/')) {
+            resolve(json({ offers: [] }));
+            return;
+          }
+          init?.signal?.addEventListener('abort', () =>
+            reject(new Error('aborted'))
+          );
+          answerContract = () => resolve(json({ collection: 'thememes6529' }));
+        })
+    );
+    const slugs = new MarketCollectionSlugCache();
+    const controller = new AbortController();
+    const provider = (signal?: AbortSignal) =>
+      new OpenSeaMarketplaceProvider({
+        apiKey: 'key',
+        fetch,
+        signal,
+        collectionSlugs: slugs
+      });
+
+    const aborted = provider(controller.signal).discoverOrders(MEMES, 'OFFER');
+    const healthy = provider(new AbortController().signal).discoverOrders(
+      MEMES,
+      'OFFER'
+    );
+    controller.abort();
+    await expect(aborted).rejects.toBeInstanceOf(MarketValidationError);
+    answerContract();
+
+    await expect(healthy).resolves.toBeDefined();
+    expect(
+      fetch.mock.calls.filter(([url]) => String(url).includes('/contract/'))
+    ).toHaveLength(1);
+    expect(unavailableLines()).toEqual([
+      { provider: 'opensea', operation: 'chain', reason: 'aborted' }
+    ]);
+  });
+
   it('shares one lookup between concurrent reads and reads again after the TTL', async () => {
     let now = 0;
     const slugs = new MarketCollectionSlugCache(1_000, () => now);

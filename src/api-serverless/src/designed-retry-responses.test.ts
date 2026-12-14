@@ -82,14 +82,25 @@ const MARKET_ERRORS: Record<string, () => unknown> = {
   unexpected: () => new Error('wiring bug')
 };
 
+/** The named case's error factory; an unknown name is a test bug. */
+function errorCase(
+  cases: Record<string, () => unknown>,
+  name: string
+): () => unknown {
+  const make = new Map(Object.entries(cases)).get(name);
+  if (typeof make !== 'function') throw new Error(`Unknown case ${name}`);
+  return make;
+}
+
 function testApp() {
   const app = express();
   app.get('/api/thrown/:name', (req: Request, _res: Response, next) => {
-    next(ERRORS[req.params.name]());
+    next(errorCase(ERRORS, req.params.name)());
   });
   app.get('/api/market/orders', (req: Request, res: Response, next) => {
+    const marketError = errorCase(MARKET_ERRORS, String(req.query.case));
     executeMarketRequest(req, async () => {
-      throw MARKET_ERRORS[String(req.query.case)]();
+      throw marketError();
     }).then((body) => res.json(body), next);
   });
   // The order app.ts registers them in.

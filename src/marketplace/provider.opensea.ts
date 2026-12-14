@@ -81,6 +81,10 @@ export class MarketCollectionSlugCache {
   }
 }
 
+function collectionSlugPath(contractAddress: string): string {
+  return `/api/v2/chain/ethereum/contract/${contractAddress.toLowerCase()}`;
+}
+
 /** The slugs the API's production providers share in this container. */
 export const marketCollectionSlugs = new MarketCollectionSlugCache();
 
@@ -396,7 +400,8 @@ export class OpenSeaMarketplaceProvider {
   private async request(
     path: string,
     body?: unknown,
-    allowNotFound = false
+    allowNotFound = false,
+    signal: AbortSignal | null = this.options.signal ?? null
   ): Promise<unknown> {
     if (!this.options.apiKey) {
       logProviderUnavailable(path, 'not_configured');
@@ -407,8 +412,8 @@ export class OpenSeaMarketplaceProvider {
     }
     const controller = new AbortController();
     const abort = () => controller.abort();
-    this.options.signal?.addEventListener('abort', abort, { once: true });
-    if (this.options.signal?.aborted) controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) controller.abort();
     let timedOut = false;
     let reason = 'network';
     const timeout = setTimeout(() => {
@@ -437,7 +442,7 @@ export class OpenSeaMarketplaceProvider {
     } catch {
       // No transport cause, headers, bearer signatures or provider body enter application logs.
       if (timedOut) reason = 'timeout';
-      else if (this.options.signal?.aborted) reason = 'aborted';
+      else if (signal?.aborted) reason = 'aborted';
       logProviderUnavailable(path, reason);
       throw new MarketValidationError(
         'PROVIDER_UNAVAILABLE',
@@ -445,7 +450,7 @@ export class OpenSeaMarketplaceProvider {
       );
     } finally {
       clearTimeout(timeout);
-      this.options.signal?.removeEventListener('abort', abort);
+      signal?.removeEventListener('abort', abort);
       controller.abort();
     }
   }
@@ -456,15 +461,46 @@ export class OpenSeaMarketplaceProvider {
         'Unsupported collection.'
       );
     parseMarketValue(marketUintSchema, asset.tokenId);
-    const load = () => this.collectionSlug(asset.contract);
-    return this.options.collectionSlugs
-      ? this.options.collectionSlugs.get(asset.contract, load)
-      : load();
+    const slugs = this.options.collectionSlugs;
+    if (!slugs)
+      return this.collectionSlug(asset.contract, this.options.signal ?? null);
+    // A shared lookup runs on its own timeout, without this request's abort
+    // signal, so one aborted request cannot fail the others; this request
+    // still stops waiting for it when it is aborted.
+    return this.untilAborted(collectionSlugPath(asset.contract), () =>
+      slugs.get(asset.contract, () => this.collectionSlug(asset.contract, null))
+    );
   }
-  private async collectionSlug(contractAddress: string): Promise<string> {
+  /** The shared work's outcome, or PROVIDER_UNAVAILABLE once this request aborts. */
+  private untilAborted<T>(path: string, start: () => Promise<T>): Promise<T> {
+    const signal = this.options.signal;
+    if (!signal) return start();
+    const aborted = () => {
+      logProviderUnavailable(path, 'aborted');
+      return new MarketValidationError(
+        'PROVIDER_UNAVAILABLE',
+        'The marketplace provider could not complete the request.'
+      );
+    };
+    if (signal.aborted) return Promise.reject(aborted());
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(aborted());
+      signal.addEventListener('abort', onAbort, { once: true });
+      start()
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener('abort', onAbort));
+    });
+  }
+  private async collectionSlug(
+    contractAddress: string,
+    signal: AbortSignal | null
+  ): Promise<string> {
     const contract = record(
       await this.request(
-        `/api/v2/chain/ethereum/contract/${contractAddress.toLowerCase()}`
+        collectionSlugPath(contractAddress),
+        undefined,
+        false,
+        signal
       )
     );
     return parseMarketValue(
