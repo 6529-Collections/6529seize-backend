@@ -195,6 +195,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves/:wave_id/outcomes', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:wave_id/outcomes/:index/distribution', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:wave_id/search', GENERATED_ROUTE_SOURCE],
+  ['/api/waves', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
