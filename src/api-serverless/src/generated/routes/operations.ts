@@ -2159,6 +2159,34 @@ export type GetDropBookmarksStatusRequest = Request<
   Record<string, never>
 >;
 
+export type GetLatestDropsPathParams = Record<string, never>;
+
+export interface GetLatestDropsQuery {
+  "public_only"?: boolean;
+  "limit"?: number;
+  "author"?: string;
+  "group_id"?: string;
+  "wave_id"?: string;
+  "curation_id"?: string;
+  "curation_name"?: string;
+  "serial_no_less_than"?: number;
+  "include_replies"?: boolean;
+  "drop_type"?: string;
+  "ids"?: string;
+  "serial_nos"?: string;
+  "contains_media"?: boolean;
+}
+
+export type GetLatestDropsResponse = ApiDrop[];
+
+export type GetLatestDropsRequest = Request<
+  GetLatestDropsPathParams,
+  ApiResponse<GetLatestDropsResponse>,
+  never,
+  GetLatestDropsQuery,
+  Record<string, never>
+>;
+
 export interface GetMemeCollaborationStatePathParams {
   "drop_id": string;
 }
