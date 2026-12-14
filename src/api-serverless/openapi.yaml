@@ -11478,6 +11478,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Drops
