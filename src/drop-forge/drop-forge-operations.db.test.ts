@@ -14,13 +14,17 @@ import {
 import { populateDistributionNormalized } from '@/api/distributions/api.distributions.service';
 import { insertMintingMerkleRoot } from '@/api/minting-claims/api.minting-claims.db';
 import { sqlExecutor } from '@/sql-executor';
-import { storeEvidence } from '@/drop-forge/drop-forge.evidence';
+import {
+  evidenceForClaim,
+  storeEvidence
+} from '@/drop-forge/drop-forge.evidence';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as schedule from '@/drop-forge/drop-forge.schedule';
 import * as reporting from '@/drop-forge/drop-forge.reporting-access';
 import * as wake from '@/drop-forge/drop-forge.wake';
-import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import { claimAbi, EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
 import {
   testConfig,
   testSource,
@@ -248,6 +252,49 @@ it('records direct ETH payment evidence under its manual lease without treating 
     expect.objectContaining({ hash, action: 'PAY_ARTIST', state: 'PENDING' })
   ]);
   expect(stored.data.manual_lease).toBeUndefined();
+});
+it('keeps Museum evidence after a Launch update rolls back', async () => {
+  const ready = await readyLaunch(1, {});
+  const hint = 'NETWORK_MUSEUM_AIRDROP';
+  const hash = '0x' + 'ab'.repeat(32);
+  const lease = await coordinateManual(
+    1,
+    testConfig.signer,
+    'BEGIN',
+    undefined,
+    undefined,
+    hint,
+    {}
+  );
+  expect(lease).not.toBeNull();
+  jest
+    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+    .mockResolvedValue({
+      calldata: claimAbi.encodeFunctionData('airdrop', [
+        testConfig.creator,
+        1,
+        [NETWORK_MUSEUM_ALLOCATION.address],
+        [1]
+      ]),
+      receipt: null
+    });
+  const save = dropForgeRepository.save.bind(dropForgeRepository);
+  jest
+    .spyOn(dropForgeRepository, 'save')
+    .mockImplementationOnce(async (...args) => {
+      await save(...args);
+      throw new Error('Launch update rolled back');
+    });
+
+  await expect(
+    coordinateManual(1, testConfig.signer, 'SUBMIT', lease!, hash, hint, {})
+  ).rejects.toThrow('Launch update rolled back');
+  await expect(evidenceForClaim(testConfig, 1, {})).resolves.toEqual([
+    { hash, action: hint }
+  ]);
+  const stored = await dropForgeRepository.find(ready.id, {});
+  expect(stored?.data.manual_lease?.id).toBe(lease);
+  expect(stored?.data.manual_transactions ?? []).toEqual([]);
 });
 it('refuses reusing payment evidence on another claim without relabeling the original proof', async () => {
   const hash = '0x' + 'cd'.repeat(32);

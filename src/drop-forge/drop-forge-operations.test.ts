@@ -251,7 +251,8 @@ describe('Museum transaction evidence before a launch', () => {
       jest
         .spyOn(evidence, 'storeEvidence')
         .mockImplementation(async (_config, _claim, storedHash, action) => {
-          archived.push({ hash: storedHash, action });
+          if (!archived.some((proof) => proof.hash === storedHash))
+            archived.push({ hash: storedHash, action });
         });
       jest
         .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
@@ -355,8 +356,80 @@ describe('Museum transaction evidence before a launch', () => {
         {}
       )
     ).resolves.toBeNull();
-    expect(archive).toHaveBeenCalledWith(testConfig, 1, hash, hint, {});
+    expect(archive).toHaveBeenCalledWith(
+      testConfig,
+      1,
+      hash,
+      hint,
+      {},
+      undefined
+    );
   });
+
+  it.each(['wallet', 'change'] as const)(
+    'keeps the Museum hash committed if the Launch %s fails',
+    async (failingOperation) => {
+      const archived: Awaited<ReturnType<typeof evidence.evidenceForClaim>> =
+        [];
+      jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue(archived);
+      jest
+        .spyOn(evidence, 'storeEvidence')
+        .mockImplementation(
+          async (_config, _claim, storedHash, action, archiveCtx) => {
+            if (!archiveCtx.connection)
+              archived.push({ hash: storedHash, action });
+          }
+        );
+      jest
+        .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+        .mockResolvedValue({
+          calldata: claimAbi.encodeFunctionData('airdrop', [
+            testConfig.creator,
+            1,
+            [NETWORK_MUSEUM_ALLOCATION.address],
+            [1]
+          ]),
+          receipt: null
+        });
+      jest
+        .spyOn(EthereumLaunchChain.prototype, 'receipt')
+        .mockResolvedValue(null);
+      const launchCtx = { connection: { connection: {} } };
+      jest
+        .spyOn(dropForgeRepository, 'wallet')
+        .mockImplementation(async (_id, fn) =>
+          fn({ launch_id: null, action_id: null }, launchCtx)
+        );
+      jest
+        .spyOn(dropForgeRepository, failingOperation)
+        .mockRejectedValueOnce(new Error('Launch write failed'));
+
+      await expect(
+        coordinateManual(
+          1,
+          testConfig.signer,
+          'SUBMIT',
+          undefined,
+          hash,
+          hint,
+          launchCtx
+        )
+      ).rejects.toThrow('Launch write failed');
+      expect(archived).toEqual([{ hash, action: hint }]);
+      expect(record.data.manual_transactions).toBeUndefined();
+      await expect(
+        coordinateManual(
+          1,
+          testConfig.signer,
+          'BEGIN',
+          undefined,
+          undefined,
+          hint,
+          {}
+        )
+      ).rejects.toThrow('requires a confirmed revert');
+    }
+  );
 
   it('requires a new check if evidence arrives before the signer lock is acquired', async () => {
     jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);

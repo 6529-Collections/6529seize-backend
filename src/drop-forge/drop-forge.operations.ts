@@ -282,10 +282,26 @@ async function prepareManualSubmission(
     throw new LaunchSafetyError(
       'The transaction must send exactly one copy to the Network Museum'
     );
-  // Museum proofs are archived with their category under the signer lock.
-  // Keep the existing independent archive for other manual operations.
-  if (category !== 'NETWORK_MUSEUM_AIRDROP')
+  if (category === 'NETWORK_MUSEUM_AIRDROP') {
+    // Keep an already broadcast Museum transaction even if the Launch update
+    // rolls back. The evidence write must not use a caller's transaction.
+    const evidenceCtx = ctx.connection ? { timer: ctx.timer } : ctx;
+    const existing = submittedProof(data, hash);
+    const replaceAction =
+      existing?.state === 'PENDING' && existing.verification_error
+        ? existing.action
+        : undefined;
+    await storeEvidence(
+      config,
+      claim,
+      hash,
+      category,
+      evidenceCtx,
+      replaceAction
+    );
+  } else {
     await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
+  }
   return {
     ...request,
     lease: owned?.id ?? lease,
@@ -422,21 +438,7 @@ export async function coordinateManual(
       const found = await dropForgeRepository.find(id, txCtx);
       if (museumBegin)
         await assertMuseumEvidenceUnchanged(config, claim, reverts, txCtx);
-      if (!found) {
-        if (
-          submission.operation === 'SUBMIT' &&
-          submission.hash &&
-          submission.actionHint === 'NETWORK_MUSEUM_AIRDROP'
-        )
-          await storeEvidence(
-            config,
-            claim,
-            submission.hash,
-            submission.actionHint,
-            txCtx
-          );
-        return;
-      }
+      if (!found) return;
       return dropForgeRepository.change(
         id,
         async (record) => {
