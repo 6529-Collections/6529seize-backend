@@ -527,7 +527,7 @@ export async function patchMintingClaim(
   if (
     isMemesContract &&
     body.edition_size !== undefined &&
-    !updated.network_museum_wallet
+    !(Number(updated.network_museum_entries) > 0)
   ) {
     logger.info(
       `[MINTING_CLAIM_EDITION_SIZE_CHANGED] [CONTRACT ${contract}] [CLAIM_ID ${claimId}] [PREVIOUS ${existing.edition_size}] [UPDATED ${updated.edition_size}]`

@@ -1,5 +1,6 @@
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { TransactionDescription } from 'ethers';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import {
   claimAbi,
   LaunchChain,
@@ -22,6 +23,21 @@ import {
   creditManualResearch,
   isResearchAirdrop
 } from '@/drop-forge/drop-forge.research';
+
+export function isNetworkMuseumTransfer(
+  decoded: TransactionDescription | null
+): boolean {
+  if (decoded?.name !== 'airdrop') return false;
+  const wallets = decoded.args[2] as string[];
+  const amounts = decoded.args[3] as bigint[];
+  return (
+    wallets.length === 1 &&
+    wallets[0].toLowerCase() ===
+      NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
+    amounts.length === 1 &&
+    amounts[0] === BigInt(NETWORK_MUSEUM_ALLOCATION.count)
+  );
+}
 
 export function matchesManualAction(
   label: string | undefined,
@@ -267,6 +283,16 @@ function applyManualTransaction(
       )
     )
       creditPlannedAirdrops(record, decoded, proof, receipt);
+    else if (
+      (!proof.action || proof.action === 'NETWORK_MUSEUM_AIRDROP') &&
+      isNetworkMuseumTransfer(decoded) &&
+      record.data.actions.some(
+        (action) => action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      )
+    )
+      throw new LaunchSafetyError(
+        'Network Museum airdrop already completed; review the additional transfer before resuming'
+      );
   }
   if (
     decoded.name === 'updateClaim' &&
@@ -297,9 +323,12 @@ function recordManualProof(
   proof.block_hash = receipt.blockHash;
   const museum =
     decoded.name === 'airdrop' && proof.action === 'NETWORK_MUSEUM_AIRDROP';
+  const description = museum
+    ? 'Network Museum airdrop'
+    : 'Manual ' + decoded.name;
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: ${museum ? 'Network Museum airdrop' : `Manual ${decoded.name}`} confirmed: ${proof.hash}`,
+    `Claim #${record.data.claim_id}: ${description} confirmed: ${proof.hash}`,
     false,
     {
       audit_only:

@@ -492,7 +492,9 @@ describe('patchMintingClaim', () => {
     const existing = baseClaim({
       claim_id: 595,
       edition_size: null,
-      network_museum_wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c'
+      network_museum_wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c',
+      network_museum_entries: 1,
+      network_museum_count: 1
     });
     const updated = { ...existing, edition_size: 328 };
     fetchMintingClaimByClaimIdMock

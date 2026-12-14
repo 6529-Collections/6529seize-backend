@@ -447,3 +447,28 @@ it('reconciles one Network Museum copy and protects the managed send against a r
     assertMuseumAirdropCanStart(record, 'PHASE0_AIRDROP')
   ).not.toThrow();
 });
+
+it('flags an unclassified repeat Museum transfer when the original allocation is settled', async () => {
+  const { record, receipt, chain, inspectTransaction } = setup(1);
+  const action = record.data.actions[1];
+  action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
+  for (const planned of record.data.actions) {
+    if (planned.kind === 'AIRDROP') planned.state = 'CONFIRMED';
+  }
+  action.recipients = [
+    { address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }
+  ];
+  inspectTransaction.mockResolvedValue({
+    receipt,
+    calldata: claimAbi.encodeFunctionData('airdrop', [
+      record.data.contract,
+      record.data.claim_id,
+      [NETWORK_MUSEUM_ALLOCATION.address],
+      [1]
+    ])
+  });
+  await expect(reconcileManual(record, chain, testConfig)).rejects.toThrow(
+    'Network Museum airdrop already completed'
+  );
+  expect(record.data.manual_transactions?.[0].state).toBe('PENDING');
+});

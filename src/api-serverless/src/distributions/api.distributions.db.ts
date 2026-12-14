@@ -257,13 +257,15 @@ export async function fetchDistributionOverview(
     team_addresses_count: number;
     team_total_count: number;
     museum_total_count: number;
+    museum_entries: number;
   }>(
     `SELECT
        COUNT(DISTINCT CASE WHEN phase = :artistPhase THEN wallet END) as artist_addresses_count,
        COALESCE(SUM(CASE WHEN phase = :artistPhase THEN count ELSE 0 END), 0) as artist_total_count,
        COUNT(DISTINCT CASE WHEN phase = :teamPhase THEN wallet END) as team_addresses_count,
        COALESCE(SUM(CASE WHEN phase = :teamPhase THEN count ELSE 0 END), 0) as team_total_count,
-       COALESCE(SUM(CASE WHEN phase = :museumPhase THEN count ELSE 0 END), 0) as museum_total_count
+       COALESCE(SUM(CASE WHEN phase = :museumPhase THEN count ELSE 0 END), 0) as museum_total_count,
+       COUNT(CASE WHEN phase = :museumPhase THEN 1 END) as museum_entries
      FROM ${DISTRIBUTION_TABLE}
      WHERE contract = :contract
        AND card_id = :cardId`,
@@ -286,15 +288,14 @@ export async function fetchDistributionOverview(
   const museumCount = Number(
     automaticAirdropsResult[0]?.museum_total_count ?? 0
   );
-  const airdropPolicy =
-    contractLower === MEMES_CONTRACT.toLowerCase()
-      ? museumCount > 0
-        ? ApiMemesAirdropPolicy.NetworkMuseum
-        : ApiMemesAirdropPolicy.Epoch1
-      : undefined;
+  const museumPolicy = Number(automaticAirdropsResult[0]?.museum_entries) > 0;
+  const airdropPolicy = museumPolicy
+    ? ApiMemesAirdropPolicy.NetworkMuseum
+    : ApiMemesAirdropPolicy.Epoch1;
+  const isMemes = contractLower === MEMES_CONTRACT.toLowerCase();
   const overview = {
-    airdrop_policy: airdropPolicy,
-    network_museum_airdrops_count: museumCount || undefined,
+    airdrop_policy: isMemes ? airdropPolicy : undefined,
+    network_museum_airdrops_count: isMemes ? museumCount : undefined,
     photos_count: photos.length,
     github_publication: publication
       ? {

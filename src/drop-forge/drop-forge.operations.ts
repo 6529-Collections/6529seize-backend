@@ -30,7 +30,10 @@ import {
   evidenceForClaim,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
-import { tagManualConfiguration } from '@/drop-forge/drop-forge.manual';
+import {
+  isNetworkMuseumTransfer,
+  tagManualConfiguration
+} from '@/drop-forge/drop-forge.manual';
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
@@ -269,6 +272,14 @@ export async function coordinateManual(
       calldata = (
         await chain.inspectTransaction(config.creator, claim, hash, wallet)
       ).calldata;
+    if (
+      submittedCategory === 'NETWORK_MUSEUM_AIRDROP' &&
+      (!calldata ||
+        !isNetworkMuseumTransfer(claimAbi.parseTransaction({ data: calldata })))
+    )
+      throw new LaunchSafetyError(
+        'The transaction must send exactly one copy to the Network Museum'
+      );
     // Archive a managed transaction independently of the lease. Assign its
     // category in the same transaction that accepts the submission.
     await storeEvidence(
@@ -284,6 +295,20 @@ export async function coordinateManual(
     `${config.chainId}:${config.signer.toLowerCase()}`,
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
+      if (
+        operation === 'BEGIN' &&
+        actionHint === 'NETWORK_MUSEUM_AIRDROP' &&
+        (!found || found.state === 'DRAFT')
+      ) {
+        const previous = await evidenceForClaim(config, claim, txCtx);
+        for (const proof of previous) {
+          if (proof.action !== actionHint) continue;
+          if ((await chain.receipt(proof.hash))?.status !== 0)
+            throw new LaunchSafetyError(
+              'The Network Museum airdrop is already submitted or completed'
+            );
+        }
+      }
       if (!found) return;
       await dropForgeRepository.change(
         id,

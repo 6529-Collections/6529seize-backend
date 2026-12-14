@@ -22,6 +22,18 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
   const editionSize =
     row.edition_size == null ? undefined : Number(row.edition_size);
 
+  const museumPolicy = Number(row.network_museum_entries) > 0;
+  const policy = museumPolicy
+    ? ApiMemesAirdropPolicy.NetworkMuseum
+    : ApiMemesAirdropPolicy.Epoch1;
+  const museumWallet = row.network_museum_wallet;
+  const museumCount = Number(row.network_museum_count);
+  const validMuseum =
+    museumPolicy &&
+    museumWallet?.toLowerCase() ===
+      NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
+    museumCount === NETWORK_MUSEUM_ALLOCATION.count;
+
   return {
     collaboration_credit: row.collaboration_credit
       ? safeParseJson(
@@ -32,16 +44,9 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
       : undefined,
     drop_id: row.drop_id,
     contract: row.contract,
-    airdrop_policy: isMemesContract(row.contract)
-      ? row.network_museum_wallet
-        ? ApiMemesAirdropPolicy.NetworkMuseum
-        : ApiMemesAirdropPolicy.Epoch1
-      : undefined,
-    network_museum_airdrop: row.network_museum_wallet
-      ? {
-          wallet: row.network_museum_wallet,
-          amount: NETWORK_MUSEUM_ALLOCATION.count
-        }
+    airdrop_policy: isMemesContract(row.contract) ? policy : undefined,
+    network_museum_airdrop: validMuseum
+      ? { wallet: museumWallet, amount: museumCount }
       : undefined,
     claim_id: row.claim_id,
     image_location: row.image_location ?? undefined,
