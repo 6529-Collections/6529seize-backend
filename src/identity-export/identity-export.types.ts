@@ -42,7 +42,7 @@ export interface IdentityExportIdentity {
   readonly rep: number;
   /** As stored. */
   readonly cic: number;
-  /** 6529.io's level table on level_raw (capped at 100: rules.level_table). */
+  /** 6529.io's level on level_raw (rules.level_table). */
   readonly level: number;
   /** rep + TDH, without xTDH or help-bot credits. */
   readonly level_raw: number;

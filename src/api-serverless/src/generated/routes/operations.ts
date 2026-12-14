@@ -211,6 +211,11 @@ import { ApiGlobalTdhHistoryPage } from '@/api/generated/models/ApiGlobalTdhHist
 import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
 import { ApiGroupFull } from '@/api/generated/models/ApiGroupFull';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
+import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityContentBlock';
+import { ApiIdentityContentBlockRequest } from '@/api/generated/models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentDocumentUpload } from '@/api/generated/models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImageUpload } from '@/api/generated/models/ApiIdentityContentImageUpload';
+import { ApiIdentityContentUploadResult } from '@/api/generated/models/ApiIdentityContentUploadResult';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
@@ -2944,6 +2949,78 @@ export type EnableArtistArtworkAlertRequest = Request<
   ApiResponse<EnableArtistArtworkAlertResponse>,
   never,
   EnableArtistArtworkAlertQuery,
+  Record<string, never>
+>;
+
+export type GetIdentityContentBlocksPathParams = Record<string, never>;
+
+export type GetIdentityContentBlocksQuery = Record<string, never>;
+
+export type GetIdentityContentBlocksResponse = ApiIdentityContentBlock[];
+
+export type GetIdentityContentBlocksRequest = Request<
+  GetIdentityContentBlocksPathParams,
+  ApiResponse<GetIdentityContentBlocksResponse>,
+  never,
+  GetIdentityContentBlocksQuery,
+  Record<string, never>
+>;
+
+export type AddIdentityContentBlockPathParams = Record<string, never>;
+
+export type AddIdentityContentBlockQuery = Record<string, never>;
+
+export type AddIdentityContentBlockResponse = ApiIdentityContentBlock;
+
+export type AddIdentityContentBlockRequest = Request<
+  AddIdentityContentBlockPathParams,
+  ApiResponse<AddIdentityContentBlockResponse>,
+  ApiIdentityContentBlockRequest,
+  AddIdentityContentBlockQuery,
+  Record<string, never>
+>;
+
+export interface RemoveIdentityContentBlockPathParams {
+  "cid": string;
+}
+
+export type RemoveIdentityContentBlockQuery = Record<string, never>;
+
+export type RemoveIdentityContentBlockResponse = ApiIdentityContentBlock;
+
+export type RemoveIdentityContentBlockRequest = Request<
+  RemoveIdentityContentBlockPathParams,
+  ApiResponse<RemoveIdentityContentBlockResponse>,
+  never,
+  RemoveIdentityContentBlockQuery,
+  Record<string, never>
+>;
+
+export type UploadIdentityContentDocumentPathParams = Record<string, never>;
+
+export type UploadIdentityContentDocumentQuery = Record<string, never>;
+
+export type UploadIdentityContentDocumentResponse = ApiIdentityContentUploadResult;
+
+export type UploadIdentityContentDocumentRequest = Request<
+  UploadIdentityContentDocumentPathParams,
+  ApiResponse<UploadIdentityContentDocumentResponse>,
+  ApiIdentityContentDocumentUpload,
+  UploadIdentityContentDocumentQuery,
+  Record<string, never>
+>;
+
+export type UploadIdentityContentImagePathParams = Record<string, never>;
+
+export type UploadIdentityContentImageQuery = Record<string, never>;
+
+export type UploadIdentityContentImageResponse = ApiIdentityContentUploadResult;
+
+export type UploadIdentityContentImageRequest = Request<
+  UploadIdentityContentImagePathParams,
+  ApiResponse<UploadIdentityContentImageResponse>,
+  ApiIdentityContentImageUpload,
+  UploadIdentityContentImageQuery,
   Record<string, never>
 >;
 

@@ -12,10 +12,18 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
   ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import * as sentryContext from '../sentry.context';
 import { Logger } from '../logging';
@@ -157,6 +165,8 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
+      scope !== 'validator-accounts' &&
+      scope !== 'identity-content' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
       scope !== 'wave-score-input-index' &&
@@ -341,6 +351,37 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         ValidatorRosterDayEntity,
         ValidatorWalletDayEntity,
         ValidatorWalletEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
+  if (scope === 'validator-accounts') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
+  if (scope === 'identity-content') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
       ],
       syncEntities: true,
       skipRedis: true,
