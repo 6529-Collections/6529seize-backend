@@ -40,8 +40,8 @@ not derive historical releases from a calendar. The upcoming-list starting id
 deliberately uses `getMaxMemeId(true)` (completed cards), while the cutoff uses the
 latest ingested card, so today's ingested card remains visible and closed.
 
-This status handling does not change the daily list-generation job or rebuild
-finalized subscription lists. Subscription selection and allocation remain
+The cutoff and status handling above does not rebuild finalized subscription
+lists. Subscription selection and allocation remain
 separate: a selected card can have no assigned phase. The frontend displays
 `No subscription allocation` only for a subscribed first upcoming card after
 normalized distribution is published and successful lookups establish that no
@@ -51,3 +51,62 @@ Response shapes are unchanged. The frontend help corpus documents these states.
 Deploy `api` and `subscriptionsTopUpLoop` (which bundles the shared mode updater)
 before the companion frontend change. No entity synchronization or migration is
 required.
+
+## Season rollover eligibility
+
+The first three cards of a season use the preceding season's complete set
+count. Card 4 onward uses complete sets of the current season's released cards.
+An account without a qualifying set has a minimum eligibility of one. The
+funding forecast uses the next drop as its estimate. During rollover, the
+profile shows previous-season eligibility for the opening three cards and a
+separate estimate for card 4 onward. The estimate uses complete sets of the
+opening cards whose mints and ownership are indexed so far. Until card 1 is
+indexed, there is no current-season estimate.
+Finalization applies eligibility and available balance to the saved request.
+A lower estimate or allocation leaves a manually saved quantity intact.
+
+Both daily list paths use the same season selection. For card 4, the job reads
+the indexed holdings of all three opening cards directly since the cached
+season set totals may still reflect the first two. The job waits for mint
+transactions for all three cards, an ownership checkpoint through the latest
+of those transactions, and completion of any pending ownership replay for
+those mint recipients. The owner loop advances that checkpoint after saving
+the consolidated per-card holdings.
+
+If the season or owner index is behind, the job fails before publishing and
+the existing daily subscription priority alert reports which index is behind
+when alerts are configured. After indexing catches up, compare the token ID in
+the failure with the current retry target. Retry the daily job only if the
+target is still the failed card, then verify the list before distribution. If
+the target has advanced, escalate recovery for the original card. A successful
+run for the later card leaves the original card's missing list unresolved.
+
+### Rollout
+
+Deploy these backend services in order before the first subscription list of
+the new season.
+
+1. `nftOwnersLoop` keeps the consolidated per-card holdings readable while a
+   reset rebuilds them. The loop advances the ownership checkpoint after it
+   saves the holdings.
+2. `ownersBalancesLoop` uses season-aware eligibility when it synchronizes
+   automatic subscription quantities.
+3. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
+   enables automatic subscriptions.
+4. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
+   quantity edits.
+5. `subscriptionsDaily` applies rollover eligibility when it finalizes each
+   list. This deploy also updates `subscriptionCoverageReconciliationLoop`,
+   which uses the same season rule for funding forecasts.
+
+The rollout uses the existing database schema and scheduled ownership indexing.
+Deploy the companion frontend after the backend services are healthy.
+[Frontend PR #5339](https://github.com/6529-Collections/6529seize-frontend/pull/5339)
+
+Verify the forecast with holdings that differ between seasons. Before
+distributing card 4, verify that the published list uses the indexed holdings
+of all three opening cards and caps saved requests by eligibility and available
+balance.
+
+To roll back, restore the previous service releases as a group. If an affected
+list has already been published, verify its quantities before distribution.

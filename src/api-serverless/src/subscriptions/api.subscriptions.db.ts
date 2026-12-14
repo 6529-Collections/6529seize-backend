@@ -37,11 +37,14 @@ import { BadRequestException } from '@/exceptions';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
 import { equalIgnoreCase } from '@/strings';
-import {
-  fetchSubscriptionEligibility,
-  fetchSubscriptionEligibilityForKeys
-} from '@/subscriptionsDaily/db.subscriptions';
+import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
+import {
+  fetchSubscriptionEligibilityForecast,
+  getRolloverCardEligibility,
+  getSubscriptionCardCounts,
+  SUBSCRIPTION_OPENING_CARDS
+} from '@/subscriptionsDaily/subscription-eligibility.db';
 import {
   assertSubscriptionOpen,
   getSubscriptionCutoffMemeId
@@ -116,9 +119,8 @@ export async function fetchDetailsForConsolidationKey(
     lastUpdate = new Date(mode.updated_at.toString()).getTime();
   }
 
-  const subscriptionEligibility = await fetchSubscriptionEligibility(
-    scope.consolidationKey
-  );
+  const { nextEligibility, rollover } =
+    await fetchSubscriptionEligibilityForecast(scope.consolidationKey);
 
   return {
     consolidation_key: consolidationKey,
@@ -126,7 +128,15 @@ export async function fetchDetailsForConsolidationKey(
     balance: balance?.balance ?? 0,
     automatic: !!mode?.automatic,
     subscribe_all_editions: !!mode?.subscribe_all_editions,
-    subscription_eligibility_count: subscriptionEligibility
+    subscription_eligibility_count: nextEligibility,
+    ...(rollover && rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS
+      ? {
+          eligibility_rollover: {
+            next_card_position: rollover.nextCardPosition,
+            current_season_eligibility: rollover.currentSeasonEligibility
+          }
+        }
+      : {})
   };
 }
 
@@ -429,33 +439,36 @@ export async function fetchUpcomingMemeSubscriptions(
   );
 
   const subscriptions: NFTSubscription[] = [];
-  const subscriptionEligibility = await fetchSubscriptionEligibility(
+  const forecast = await fetchSubscriptionEligibilityForecast(
     scope.consolidationKey
   );
+  const subscribeAllEditions = mode?.subscribe_all_editions ?? false;
   for (let i = 1; i <= cardCount; i++) {
     const id = maxMemeId + i;
     const sub = results.find((r) => Number(r.token_id) === id);
-    if (sub) {
-      subscriptions.push({
-        consolidation_key: scope.tables.identity
-          ? consolidationKey
-          : sub.consolidation_key,
-        contract: sub.contract,
-        token_id: sub.token_id,
-        subscribed: sub.subscribed,
-        subscribed_count: sub.subscribed_count
-      });
-    } else {
-      subscriptions.push({
-        consolidation_key: consolidationKey,
-        contract: MEMES_CONTRACT,
-        token_id: id,
-        subscribed: id > cutoffMemeId && (mode?.automatic ?? false),
-        subscribed_count: mode?.subscribe_all_editions
-          ? subscriptionEligibility
-          : 1
-      });
-    }
+    const eligibility = getRolloverCardEligibility(id, forecast.rollover);
+    const defaultCount = subscribeAllEditions
+      ? getSubscriptionCardCounts(id, forecast).defaultCount
+      : 1;
+
+    subscriptions.push({
+      consolidation_key:
+        sub && !scope.tables.identity
+          ? sub.consolidation_key
+          : consolidationKey,
+      contract: sub?.contract ?? MEMES_CONTRACT,
+      token_id: sub?.token_id ?? id,
+      subscribed: sub
+        ? sub.subscribed
+        : id > cutoffMemeId && (mode?.automatic ?? false),
+      subscribed_count: sub?.subscribed_count ?? defaultCount,
+      ...(eligibility
+        ? {
+            eligibility_count: eligibility.count,
+            eligibility_is_estimate: eligibility.estimated
+          }
+        : {})
+    });
   }
   return subscriptions;
 }
@@ -470,8 +483,8 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   }
 
   const scope = await subscriptionReadScope(consolidationKey);
-  const [subscriptionEligibility, mode, subscription] = await Promise.all([
-    fetchSubscriptionEligibility(scope.consolidationKey),
+  const [forecast, mode, subscription] = await Promise.all([
+    fetchSubscriptionEligibilityForecast(scope.consolidationKey),
     getForConsolidationKey(
       scope.key,
       scope.tables.mode,
@@ -485,6 +498,10 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
       scope.tables
     )
   ]);
+  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
+    memeId,
+    forecast
+  );
   if (subscription && !subscription.subscribed) {
     return {
       subscribed: false,
@@ -539,8 +556,10 @@ export async function updateSubscription(
 
   const mode = await fetchSubscriptionModeForConsolidationKey(consolidationKey);
   let subscribedCount = 1;
-  const subscriptionEligibility =
-    await fetchSubscriptionEligibility(consolidationKey);
+  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(consolidationKey)
+  );
   if (mode?.subscribe_all_editions) {
     subscribedCount = subscriptionEligibility;
   }
@@ -614,8 +633,10 @@ export async function updateSubscriptionCount(
     );
   }
 
-  const subscriptionEligibility =
-    await fetchSubscriptionEligibility(consolidationKey);
+  const { requestLimit: subscriptionEligibility } = getSubscriptionCardCounts(
+    tokenId,
+    await fetchSubscriptionEligibilityForecast(consolidationKey)
+  );
 
   if (count > subscriptionEligibility) {
     throw new BadRequestException(

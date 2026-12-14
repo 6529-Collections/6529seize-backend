@@ -953,6 +953,7 @@ export * from '../models/ApiSubscriptionCoverageScheduleBasis';
 export * from '../models/ApiSubscriptionCoverageSource';
 export * from '../models/ApiSubscriptionCoverageStatus';
 export * from '../models/ApiSubscriptionCoverageUnknownReason';
+export * from '../models/ApiSubscriptionEligibilityRollover';
 export * from '../models/ApiSubwavesSort';
 export * from '../models/ApiTargetAndSubscriptionActions';
 export * from '../models/ApiTdhBoostRules';
@@ -2130,6 +2131,7 @@ import { ApiSubscriptionCoverageScheduleBasis } from '../models/ApiSubscriptionC
 import { ApiSubscriptionCoverageSource } from '../models/ApiSubscriptionCoverageSource';
 import { ApiSubscriptionCoverageStatus } from '../models/ApiSubscriptionCoverageStatus';
 import { ApiSubscriptionCoverageUnknownReason } from '../models/ApiSubscriptionCoverageUnknownReason';
+import { ApiSubscriptionEligibilityRollover } from '../models/ApiSubscriptionEligibilityRollover';
 import { ApiSubwavesSort } from '../models/ApiSubwavesSort';
 import { ApiTargetAndSubscriptionActions } from '../models/ApiTargetAndSubscriptionActions';
 import { ApiTdhBoostRules } from '../models/ApiTdhBoostRules';
@@ -3623,6 +3625,7 @@ let typeMap: {[index: string]: any} = {
     "ApiSubscriptionCoverageNotificationRisk": ApiSubscriptionCoverageNotificationRisk,
     "ApiSubscriptionCoveragePoint": ApiSubscriptionCoveragePoint,
     "ApiSubscriptionCoverageRecommendedTopUp": ApiSubscriptionCoverageRecommendedTopUp,
+    "ApiSubscriptionEligibilityRollover": ApiSubscriptionEligibilityRollover,
     "ApiTargetAndSubscriptionActions": ApiTargetAndSubscriptionActions,
     "ApiTdhBoostRules": ApiTdhBoostRules,
     "ApiTdhEdition": ApiTdhEdition,
