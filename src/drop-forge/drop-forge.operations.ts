@@ -290,24 +290,51 @@ export async function coordinateManual(
       ctx
     );
   }
+  const museumBegin =
+    operation === 'BEGIN' && actionHint === 'NETWORK_MUSEUM_AIRDROP';
+  const checkedMuseumEvidence = new Set<string>();
+  if (museumBegin) {
+    const current = await dropForgeRepository.find(id, ctx);
+    if (!current || current.state === 'DRAFT') {
+      const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
+        (proof) => proof.action === actionHint
+      );
+      // Check the chain before taking the shared signer lock. An absent hash can
+      // be retried once the node has dropped it; known or mined sends still block.
+      const active = await Promise.all(
+        proofs.map(async ({ hash }) => {
+          const receipt = await chain.receipt(hash);
+          if (receipt) return receipt.status !== 0;
+          return chain.hasTransaction(hash);
+        })
+      );
+      if (active.some(Boolean))
+        throw new LaunchSafetyError(
+          'The Network Museum airdrop is already submitted or completed'
+        );
+      proofs.forEach(({ hash }) =>
+        checkedMuseumEvidence.add(hash.toLowerCase())
+      );
+    }
+  }
+
   let leaseId: string | null = null;
   await dropForgeRepository.wallet(
     `${config.chainId}:${config.signer.toLowerCase()}`,
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
-      if (
-        operation === 'BEGIN' &&
-        actionHint === 'NETWORK_MUSEUM_AIRDROP' &&
-        (!found || found.state === 'DRAFT')
-      ) {
+      if (museumBegin && (!found || found.state === 'DRAFT')) {
         const previous = await evidenceForClaim(config, claim, txCtx);
-        for (const proof of previous) {
-          if (proof.action !== actionHint) continue;
-          if ((await chain.receipt(proof.hash))?.status !== 0)
-            throw new LaunchSafetyError(
-              'The Network Museum airdrop is already submitted or completed'
-            );
-        }
+        if (
+          previous.some(
+            (proof) =>
+              proof.action === actionHint &&
+              !checkedMuseumEvidence.has(proof.hash.toLowerCase())
+          )
+        )
+          throw new LaunchSafetyError(
+            'Network Museum transaction evidence changed; refresh and try again'
+          );
       }
       if (!found) return;
       await dropForgeRepository.change(

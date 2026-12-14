@@ -122,6 +122,95 @@ it('leaves manual operations available without automation configuration', async 
   expect(dropForgeRepository.find).not.toHaveBeenCalled();
 });
 
+describe('Museum transaction evidence before a launch', () => {
+  const hint = 'NETWORK_MUSEUM_AIRDROP';
+  const hash = '0x' + 'ab'.repeat(32);
+  const receipt = {
+    blockNumber: 10,
+    blockHash: 'canonical',
+    confirmations: 12,
+    fee_wei: '0'
+  };
+
+  it.each([
+    {
+      description: 'mined successfully',
+      status: 1,
+      known: true,
+      blocked: true
+    },
+    { description: 'still pending', status: null, known: true, blocked: true },
+    { description: 'dropped', status: null, known: false, blocked: false },
+    { description: 'reverted', status: 0, known: true, blocked: false }
+  ])(
+    'handles a transaction that has $description',
+    async ({ status, known, blocked }) => {
+      jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
+      const lock = jest
+        .spyOn(dropForgeRepository, 'wallet')
+        .mockImplementation(async (_id, fn) =>
+          fn({ launch_id: null, action_id: null }, {})
+        );
+      jest
+        .spyOn(evidence, 'evidenceForClaim')
+        .mockResolvedValue([{ hash, action: hint }]);
+      const getReceipt = jest
+        .spyOn(EthereumLaunchChain.prototype, 'receipt')
+        .mockResolvedValue(status === null ? null : { ...receipt, status });
+      const hasTransaction = jest
+        .spyOn(EthereumLaunchChain.prototype, 'hasTransaction')
+        .mockResolvedValue(known);
+
+      const begin = coordinateManual(
+        1,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      );
+      if (blocked) {
+        await expect(begin).rejects.toThrow('already submitted or completed');
+        expect(lock).not.toHaveBeenCalled();
+      } else {
+        await expect(begin).resolves.toBeNull();
+        expect(getReceipt.mock.invocationCallOrder[0]).toBeLessThan(
+          lock.mock.invocationCallOrder[0]
+        );
+      }
+      expect(hasTransaction).toHaveBeenCalledTimes(status === null ? 1 : 0);
+    }
+  );
+
+  it('requires a new check if evidence arrives before the signer lock is acquired', async () => {
+    jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    jest
+      .spyOn(evidence, 'evidenceForClaim')
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ hash, action: hint }]);
+    const getReceipt = jest.spyOn(EthereumLaunchChain.prototype, 'receipt');
+
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      )
+    ).rejects.toThrow('evidence changed');
+    expect(getReceipt).not.toHaveBeenCalled();
+  });
+});
+
 it('routes a manual artist payment hash to native-transfer validation and keeps its exact category', async () => {
   const hash = '0x' + 'ab'.repeat(32);
   const payment = jest

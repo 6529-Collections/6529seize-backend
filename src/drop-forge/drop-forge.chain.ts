@@ -352,6 +352,9 @@ export class EthereumLaunchChain implements LaunchChain {
   receipt(hash: string): Promise<ChainReceipt | null> {
     return readDropForgeReceipt(this.provider, hash);
   }
+  async hasTransaction(hash: string): Promise<boolean> {
+    return (await rpcWithDeadline(this.provider.getTransaction(hash))) !== null;
+  }
   async inspectRecovery(hash: string): Promise<string> {
     const tx = await rpcWithDeadline(this.provider.getTransaction(hash));
     if (!tx)
