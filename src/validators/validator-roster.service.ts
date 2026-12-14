@@ -12,6 +12,7 @@ import {
 } from './validator-roster.reader';
 import {
   admitsAt,
+  firstDayOf,
   listedAtFix,
   RosterCandidate,
   RosterFixAt,
@@ -21,10 +22,10 @@ import {
   walletOfAccount
 } from './validator-roster.rule';
 import {
-  RosterAccount,
-  ValidatorAccountsDb,
-  validatorAccountsDb
-} from './validator-accounts.db';
+  RosterWallet,
+  ValidatorWalletsDb,
+  validatorWalletsDb
+} from './validator-wallets.db';
 
 /** The furthest past the finished weight scan a fixed roster is looked for. */
 const MAX_DAYS_PAST_SCAN = 7;
@@ -56,7 +57,7 @@ export type ValidatorRosterRun =
       readonly day: number;
       readonly admitted: number;
       readonly rosterAccounts: number;
-      readonly accounts: number;
+      readonly wallets: number;
     };
 
 /** The job's count and the chain's for one day, when they differ. */
@@ -92,22 +93,19 @@ function isHeightGone(error: unknown): boolean {
 }
 
 /**
- * Records which accounts are on the 6529 Network's validator roster, one
- * roster day at a time (see docs/architecture.md, "Validator roster"): an
- * address account with its wallet, an identity's own account with none.
+ * Records which wallets are on the 6529 Network's validator roster, one
+ * roster day at a time (see docs/architecture.md, "Validator roster").
  *
  * A run pins one finalized height and reads `RosterScan`. While a weight
  * scan runs it stops. Otherwise it takes the newest fixed roster day: right
  * after the 22:00 UTC fix that is the next day, whose candidates still hold
  * the weights the fix read. A day already recorded (or older) ends the run.
  * Then every `CandidateAt` entry is read at the same height; those
- * authorized after the fix are left out unless their account is on the
- * recorded day just before (a renewal), the roster rule applied, the count
- * compared with `Roster[D].accounts` (both logged; a count below the
- * chain's, or more than a few above it, reported), each admitted account
- * dated by the day its keys were named
- * (`ValidatorRosterReader.readNamedDays`, at the same height) and the day
- * written in one transaction, even with no accounts.
+ * authorized after the fix are left out unless their wallet is on the
+ * recorded day just before (a renewal), the roster rule applied, the count compared
+ * with `Roster[D].accounts` (both logged; a count below the chain's, or more
+ * than a few above it, reported) and the day written in one transaction,
+ * even with no wallets.
  * A height the gateway drops mid-run is pinned again and the run starts over.
  */
 export class ValidatorRosterService {
@@ -116,23 +114,18 @@ export class ValidatorRosterService {
   constructor(
     private readonly reader: ValidatorRosterReader,
     private readonly db: Pick<
-      ValidatorAccountsDb,
-      | 'findNewestRecordedDay'
-      | 'findAccountsOnDay'
-      | 'findWalletAccountsOnDay'
-      | 'recordDay'
+      ValidatorWalletsDb,
+      'findNewestRecordedDay' | 'findWalletsOnDay' | 'recordDay'
     >,
     private readonly reportMismatch: MismatchReporter = reportMismatchToSentry,
     private readonly rules: RosterRuleValues = ROSTER_RULE_VALUES,
-    private readonly attempts = 3,
-    private readonly now: () => number = Date.now
+    private readonly attempts = 3
   ) {}
 
   async run(): Promise<ValidatorRosterRun> {
-    const startedMs = this.now();
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.runPinned(await this.reader.pin(), startedMs);
+        return await this.runPinned(await this.reader.pin());
       } catch (error) {
         if (!isHeightGone(error) || attempt >= this.attempts) {
           throw error;
@@ -144,10 +137,7 @@ export class ValidatorRosterService {
     }
   }
 
-  private async runPinned(
-    pin: RosterPin,
-    startedMs: number
-  ): Promise<ValidatorRosterRun> {
+  private async runPinned(pin: RosterPin): Promise<ValidatorRosterRun> {
     const scan = await this.reader.readScan(pin);
     if (scan.scanDay !== 0) {
       this.logger.info(
@@ -179,7 +169,7 @@ export class ValidatorRosterService {
       recorded
     );
     const admitted = listed.filter((it) => admitsAt(it, at));
-    const accounts = await this.accountsOf(admitted, day, pin);
+    const wallets = this.walletsOf(admitted, day);
     if (admitted.length !== roster.accounts) {
       const mismatch: RosterCountMismatch = {
         day,
@@ -196,36 +186,33 @@ export class ValidatorRosterService {
         this.reportMismatch(mismatch);
       }
     }
-    await this.db.recordDay(day, accounts, {
+    await this.db.recordDay(day, wallets, {
       admitted: admitted.length,
       rosterAccounts: roster.accounts
     });
     this.logger.info(
-      `[RECORDED DAY ${day}] [ACCOUNTS ${accounts.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}] [TOOK ${this.now() - startedMs} MS]`
+      `[RECORDED DAY ${day}] [WALLETS ${wallets.length}] [RULE ${admitted.length}] [ROSTER ${roster.accounts}] [CANDIDATES ${candidates.length}] [RENEWALS ${renewals}] [HEIGHT ${pin.height}]`
     );
     return {
       kind: 'recorded',
       day,
       admitted: admitted.length,
       rosterAccounts: roster.accounts,
-      accounts: accounts.length
+      wallets: wallets.length
     };
   }
 
   /**
    * The candidates the fix of `at` listed: those authorized by its lease
-   * time, and those authorized since whose account is on the recorded day
+   * time, and those authorized since whose wallet is on the recorded day
    * just before it, a renewal of a validator already on the roster. With
-   * that day not in the account tables (`recorded` older or null), the
-   * day's wallets as the job recorded them before those tables stand in,
-   * each as its address account: so the first run after the switch keeps
-   * the renewals of address accounts. With the day in neither, every late
-   * candidate is left off.
+   * that day not recorded (`recorded` older or null), every late candidate
+   * is left off.
    *
-   * A renewal overwrites the earlier authorization time, so an account
-   * whose lease ran out in the day before the fix and that renewed after it
-   * can't be told apart and is kept too: one extra day for an account on
-   * the rosters before and after. A renewal doesn't move its first day.
+   * A renewal overwrites the earlier authorization time, so a wallet whose
+   * lease ran out in the day before the fix and that renewed after it can't
+   * be told apart and is kept too: one extra day for a wallet on the
+   * rosters before and after. Its first day doesn't move.
    */
   private async listedCandidates(
     candidates: RosterCandidate[],
@@ -237,11 +224,7 @@ export class ValidatorRosterService {
       return { listed: candidates, renewals: 0 };
     }
     const dayBefore = at.rosterDay - 1;
-    const fromWallets = recorded !== dayBefore;
-    const previous = fromWallets
-      ? await this.db.findWalletAccountsOnDay(dayBefore)
-      : await this.db.findAccountsOnDay(dayBefore);
-    if (previous === null) {
+    if (recorded !== dayBefore) {
       this.logger.info(
         `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [DAY ${dayBefore} NOT RECORDED] [ALL LEFT OFF]`
       );
@@ -250,11 +233,14 @@ export class ValidatorRosterService {
         renewals: 0
       };
     }
-    const isRenewal = (candidate: RosterCandidate) =>
-      previous.has(candidate.account);
+    const previous = await this.db.findWalletsOnDay(dayBefore);
+    const isRenewal = (candidate: RosterCandidate) => {
+      const wallet = walletOfAccount(candidate.account, candidate.flags);
+      return wallet !== null && previous.has(wallet);
+    };
     const renewals = late.filter(isRenewal).length;
     this.logger.info(
-      `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [${renewals} RENEWALS OF DAY ${dayBefore} KEPT${fromWallets ? ', FROM THE WALLET TABLES' : ''}] [${late.length - renewals} LEFT OFF]`
+      `[${late.length} CANDIDATES AUTHORIZED AFTER THE FIX OF DAY ${at.rosterDay}] [${renewals} RENEWALS OF DAY ${dayBefore} KEPT] [${late.length - renewals} LEFT OFF]`
     );
     return {
       listed: candidates.filter((it) => listedAtFix(it, at) || isRenewal(it)),
@@ -290,54 +276,34 @@ export class ValidatorRosterService {
     return roster ? { day: finishedDay, roster } : null;
   }
 
-  /**
-   * Every admitted account, an address account with its wallet and an
-   * identity's own account with none, each with the day its keys were
-   * named, read at the pinned height (`readNamedDays`). An admitted account
-   * whose keys hold no NAMED one fails the run: no day is made up for it,
-   * and nothing is recorded.
-   */
-  private async accountsOf(
+  /** Address accounts' wallets; an identity's own account names none. */
+  private walletsOf(
     admitted: RosterCandidate[],
-    rosterDay: number,
-    pin: RosterPin
-  ): Promise<RosterAccount[]> {
-    const walletByAccount = new Map<string, string | null>();
-    let ownAccounts = 0;
+    rosterDay: number
+  ): RosterWallet[] {
+    const wallets = new Map<string, RosterWallet>();
+    let identityAccounts = 0;
     for (const candidate of admitted) {
       const wallet = walletOfAccount(candidate.account, candidate.flags);
       if (wallet === null) {
-        ownAccounts++;
+        identityAccounts++;
+        continue;
       }
-      walletByAccount.set(candidate.account, wallet);
+      wallets.set(wallet, {
+        wallet,
+        firstDay: firstDayOf(candidate, rosterDay)
+      });
     }
-    if (ownAccounts) {
+    if (identityAccounts) {
       this.logger.info(
-        `[${ownAccounts} ADMITTED ACCOUNTS ARE AN IDENTITY'S OWN] [RECORDED WITH NO WALLET]`
+        `[${identityAccounts} ADMITTED ACCOUNTS ARE NOT A WALLET'S] [NOT RECORDED]`
       );
     }
-    const namedDays = await this.reader.readNamedDays(
-      Array.from(walletByAccount.keys()),
-      pin
-    );
-    const accounts: RosterAccount[] = [];
-    for (const [account, wallet] of Array.from(walletByAccount)) {
-      const firstDay = namedDays.get(account);
-      if (firstDay === null || firstDay === undefined) {
-        this.logger.error(
-          `[NO NAMED KEY] [ACCOUNT ${account}] [DAY ${rosterDay}] [HEIGHT ${pin.height}] [NOTHING RECORDED]`
-        );
-        throw new Error(
-          `Admitted account ${account} has no NAMED key at height ${pin.height}: roster day ${rosterDay} not recorded`
-        );
-      }
-      accounts.push({ account, wallet, firstDay });
-    }
-    return accounts;
+    return Array.from(wallets.values());
   }
 }
 
 export const validatorRosterService = new ValidatorRosterService(
   new ValidatorRosterReader(chainGatewayClient),
-  validatorAccountsDb
+  validatorWalletsDb
 );
