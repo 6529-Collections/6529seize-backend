@@ -129,6 +129,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/proxies/:proxy_id', GENERATED_ROUTE_SOURCE],
   ['/api/groups', GENERATED_ROUTE_SOURCE],
   ['/api/drop-media/uploads/:media_upload_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups/:group_id', GENERATED_ROUTE_SOURCE],
   ['/api/blocks', GENERATED_ROUTE_SOURCE],
   ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
   ['/api/consolidations', GENERATED_ROUTE_SOURCE],
