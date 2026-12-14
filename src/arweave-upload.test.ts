@@ -1040,6 +1040,177 @@ describe('compact source-backed Arweave checkpoints', () => {
     expect(sign).toHaveBeenCalledTimes(1);
   });
 
+  const writeGateways = ['ardrive.net', 'arweave.net'];
+  const headerRepostRequests = [
+    'ardrive.net/chunk',
+    'arweave.net/chunk',
+    'ardrive.net/tx',
+    'ardrive.net/chunk',
+    'ardrive.net/chunk'
+  ];
+
+  it.each([
+    {
+      label: 'uses the first gateway when it recognizes the data root',
+      rejectingGateways: [],
+      expectedRequests: ['ardrive.net/chunk', 'ardrive.net/chunk']
+    },
+    {
+      label: 'uses the second gateway when only the first is missing the root',
+      rejectingGateways: ['ardrive.net'],
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
+        'arweave.net/chunk'
+      ]
+    },
+    {
+      label:
+        'reposts the original header when both gateways are missing the root',
+      rejectingGateways: writeGateways,
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'reposts after both gateways return an unstructured 400',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Bad Request',
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'reposts after both gateways report a peer upload failure',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: JSON.stringify({
+        successCount: 0,
+        failureCount: 1,
+        results: [{ statusCode: 400 }]
+      }),
+      expectedRequests: headerRepostRequests
+    },
+    {
+      label: 'keeps sending chunks after a transient 503 from each gateway',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Service Unavailable',
+      chunkErrorStatus: 503,
+      rejectOnce: true,
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
+        'ardrive.net/chunk',
+        'ardrive.net/chunk'
+      ]
+    },
+    {
+      label: 'keeps the first header after that gateway accepts a chunk',
+      rejectingGateways: writeGateways,
+      chunkErrorBody: 'Bad Request',
+      rejectOnce: true,
+      acceptFirstChunk: true,
+      expectedRequests: [
+        'ardrive.net/chunk',
+        'ardrive.net/chunk',
+        'arweave.net/chunk',
+        'ardrive.net/chunk'
+      ]
+    }
+  ])(
+    'resumes a posted transaction and $label',
+    async ({
+      rejectingGateways,
+      expectedRequests,
+      chunkErrorBody = 'data_root_not_found',
+      chunkErrorStatus = 400,
+      rejectOnce = false,
+      acceptFirstChunk = false
+    }) => {
+      const f = setup(key);
+      f.sign.mockRestore();
+      const sign = jest.spyOn(f.arweave.transactions, 'sign');
+      const source = Buffer.alloc(600000, 7);
+      let saved!: ArweaveUploadState;
+      await expect(
+        f.uploader.uploadFileWithTransactionId(source, 'video/mp4', {
+          useSourceData: true,
+          onState: async (state) => {
+            saved = state;
+            if (state.chunkIndex === 1) throw new Error('upload interrupted');
+          }
+        })
+      ).rejects.toThrow('upload interrupted');
+      expect(saved).toMatchObject({ chunkIndex: 1, txPosted: true });
+      const [[, signedHeader], [, uploadedChunk]] = f.post.mock.calls;
+      const firstRequest = deferred<void>();
+      const gatewaysRejectingChunks = new Set(rejectingGateways);
+      const resumedRequests: Array<{
+        endpoint: string;
+        body: string;
+      }> = [];
+      jest.mocked(global.fetch).mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        firstRequest.resolve();
+        resumedRequests.push({
+          endpoint: url.hostname + url.pathname,
+          body: String(init?.body)
+        });
+        if (url.pathname === '/tx') {
+          if (
+            chunkErrorStatus !== 400 ||
+            !gatewaysRejectingChunks.delete(url.hostname)
+          )
+            return new Response('gateway_error', { status: 400 });
+          return new Response('');
+        }
+        if (
+          !gatewaysRejectingChunks.has(url.hostname) ||
+          (acceptFirstChunk && resumedRequests.length === 1)
+        )
+          return new Response('');
+        if (rejectOnce) gatewaysRejectingChunks.delete(url.hostname);
+        return new Response(chunkErrorBody, { status: chunkErrorStatus });
+      });
+
+      const checkpoints: number[] = [];
+      jest.useFakeTimers();
+      try {
+        const upload = f.uploader.uploadFileWithTransactionId(
+          source,
+          'video/mp4',
+          {
+            useSourceData: true,
+            savedState: saved,
+            onState: async (state) => {
+              checkpoints.push(state.chunkIndex);
+            }
+          },
+          undefined,
+          { timeoutMs: 60_000 }
+        );
+        await Promise.race([firstRequest.promise, upload]);
+        const [, result] = await Promise.all([
+          jest.advanceTimersByTimeAsync(60_000),
+          upload
+        ]);
+        expect(result.transaction_id).toBe(saved.transaction.id);
+      } finally {
+        jest.useRealTimers();
+      }
+
+      expect(resumedRequests.map(({ endpoint }) => endpoint)).toEqual(
+        expectedRequests
+      );
+      for (const { endpoint, body } of resumedRequests) {
+        if (endpoint.endsWith('/tx')) {
+          expect(body).toBe(signedHeader);
+        } else {
+          expect(JSON.parse(body).data_root).toBe(saved.transaction.data_root);
+          expect(body).not.toBe(uploadedChunk);
+        }
+      }
+      expect(checkpoints).toEqual([1, 2, 3]);
+      expect(f.create).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('honors caller cancellation before starting network work', async () => {
     const f = setup(key);
     const controller = new AbortController();
