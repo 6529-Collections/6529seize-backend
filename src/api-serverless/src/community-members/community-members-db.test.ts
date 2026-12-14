@@ -335,7 +335,7 @@ describe('CommunityMembersDb last activity', () => {
     }
   });
 
-  it('stays under the proxy limit when every member has three wallets', async () => {
+  it('uses more statements to stay under the proxy limit when every member has three wallets', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const wallets = someKeys(6_000);
     const keys = Array.from({ length: 2_000 }, (_, index) =>
@@ -347,6 +347,8 @@ describe('CommunityMembersDb last activity', () => {
       {}
     );
 
+    // The byte budget, not the usual 8, decides the count for keys this long.
+    expect(execute).toHaveBeenCalledTimes(23);
     expect(keysOf(execute).flat()).toHaveLength(keys.length);
     for (const [sql, params] of execute.mock.calls) {
       expect(
