@@ -136,15 +136,30 @@ describe('Museum transaction evidence before a launch', () => {
     {
       description: 'mined successfully',
       status: 1,
-      known: true,
-      blocked: true
+      confirmations: 20,
+      error: 'already completed'
     },
-    { description: 'still pending', status: null, known: true, blocked: true },
-    { description: 'dropped', status: null, known: false, blocked: false },
-    { description: 'reverted', status: 0, known: true, blocked: false }
+    {
+      description: 'unknown to the RPC node',
+      status: null,
+      confirmations: 0,
+      error: 'outcome is still uncertain'
+    },
+    {
+      description: 'reverted without enough confirmations',
+      status: 0,
+      confirmations: 1,
+      error: 'outcome is still uncertain'
+    },
+    {
+      description: 'reverted at the configured confirmation depth',
+      status: 0,
+      confirmations: 20,
+      error: null
+    }
   ])(
     'handles a transaction that has $description',
-    async ({ status, known, blocked }) => {
+    async ({ status, confirmations, error }) => {
       jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
       const lock = jest
         .spyOn(dropForgeRepository, 'wallet')
@@ -156,10 +171,9 @@ describe('Museum transaction evidence before a launch', () => {
         .mockResolvedValue([{ hash, action: hint }]);
       const getReceipt = jest
         .spyOn(EthereumLaunchChain.prototype, 'receipt')
-        .mockResolvedValue(status === null ? null : { ...receipt, status });
-      const hasTransaction = jest
-        .spyOn(EthereumLaunchChain.prototype, 'hasTransaction')
-        .mockResolvedValue(known);
+        .mockResolvedValue(
+          status === null ? null : { ...receipt, status, confirmations }
+        );
 
       const begin = coordinateManual(
         1,
@@ -170,8 +184,8 @@ describe('Museum transaction evidence before a launch', () => {
         hint,
         {}
       );
-      if (blocked) {
-        await expect(begin).rejects.toThrow('already submitted or completed');
+      if (error) {
+        await expect(begin).rejects.toThrow(error);
         expect(lock).not.toHaveBeenCalled();
       } else {
         await expect(begin).resolves.toBeNull();
@@ -179,9 +193,45 @@ describe('Museum transaction evidence before a launch', () => {
           lock.mock.invocationCallOrder[0]
         );
       }
-      expect(hasTransaction).toHaveBeenCalledTimes(status === null ? 1 : 0);
     }
   );
+
+  it('retires a reverted draft proof before granting the replacement lease', async () => {
+    record.state = 'DRAFT';
+    record.data.manual_transactions = [
+      { hash, state: 'PENDING', action: hint }
+    ];
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    jest
+      .spyOn(evidence, 'evidenceForClaim')
+      .mockResolvedValue([{ hash, action: hint }]);
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'receipt')
+      .mockResolvedValue({ ...receipt, status: 0 });
+    jest.spyOn(EthereumLaunchChain.prototype, 'nonce').mockResolvedValue(7);
+
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      )
+    ).resolves.toEqual(expect.any(String));
+    expect(record.data.manual_transactions[0]).toMatchObject({
+      state: 'FAILED',
+      block_number: receipt.blockNumber,
+      block_hash: receipt.blockHash
+    });
+    expect(record.data.manual_lease?.action).toBe(hint);
+  });
 
   it('requires a new check if evidence arrives before the signer lock is acquired', async () => {
     jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);

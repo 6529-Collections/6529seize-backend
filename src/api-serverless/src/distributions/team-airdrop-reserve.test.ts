@@ -1,5 +1,8 @@
 import { DISTRIBUTION_PHASE_AIRDROP_TEAM } from '@/airdrop-phases';
 import { sqlExecutor } from '@/sql-executor';
+import { DbPoolName } from '@/db-query.options';
+import { fetchMintingClaimByClaimId } from '@/api/minting-claims/api.minting-claims.db';
+import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
 import {
   deleteAirdropDistributions,
   fetchWalletTdhData,
@@ -9,13 +12,25 @@ import { replaceMemesTeamAirdrops } from './api.distributions.service';
 
 jest.mock('@/sql-executor', () => ({
   ...jest.requireActual('@/sql-executor'),
-  sqlExecutor: { execute: jest.fn(), oneOrNull: jest.fn() }
+  sqlExecutor: { execute: jest.fn() }
 }));
 jest.mock('./api.distributions.db', () => ({
   deleteAirdropDistributions: jest.fn(),
   fetchWalletTdhData: jest.fn(),
   insertDistributions: jest.fn()
 }));
+
+jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
+  ...jest.requireActual('@/api/minting-claims/api.minting-claims.db'),
+  fetchMintingClaimByClaimId: jest.fn()
+}));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest
+    .mocked(fetchMintingClaimByClaimId)
+    .mockResolvedValue({ network_museum_entries: 0 } as MintingClaimRow);
+});
 
 it('keeps the Craft reserve when a replacement team CSV is uploaded', async () => {
   const museum = '0xc6400a5584db71e41b0e5dfbdc769b54b91256cd';
@@ -51,10 +66,9 @@ it('keeps the Craft reserve when a replacement team CSV is uploaded', async () =
 });
 
 it('rejects a Team CSV for a claim with a Network Museum allocation', async () => {
-  jest.clearAllMocks();
-  jest.mocked(sqlExecutor.oneOrNull).mockResolvedValue({
-    wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c'
-  });
+  jest.mocked(fetchMintingClaimByClaimId).mockResolvedValue({
+    network_museum_entries: 1
+  } as MintingClaimRow);
   await expect(
     replaceMemesTeamAirdrops(
       '0xContract',
@@ -63,6 +77,25 @@ it('rejects a Team CSV for a claim with a Network Museum allocation', async () =
       { connection: { connection: {} } }
     )
   ).rejects.toThrow('Team airdrops are unavailable');
+  expect(deleteAirdropDistributions).not.toHaveBeenCalled();
+  expect(insertDistributions).not.toHaveBeenCalled();
+});
+
+it('rejects a future claim before writing any Team allocations', async () => {
+  const connection = { connection: {} };
+  jest.mocked(fetchMintingClaimByClaimId).mockResolvedValue(null);
+  await expect(
+    replaceMemesTeamAirdrops(
+      '0xContract',
+      595,
+      [{ address: '0x0000000000000000000000000000000000000011', count: 1 }],
+      { connection }
+    )
+  ).rejects.toThrow('Build the claim before uploading Team airdrops');
+  expect(fetchMintingClaimByClaimId).toHaveBeenCalledWith('0xContract', 595, {
+    wrappedConnection: connection,
+    forcePool: DbPoolName.WRITE
+  });
   expect(deleteAirdropDistributions).not.toHaveBeenCalled();
   expect(insertDistributions).not.toHaveBeenCalled();
 });

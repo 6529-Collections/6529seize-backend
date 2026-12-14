@@ -5,11 +5,11 @@ import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
-  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import {
   deleteMintingMerkleForPhase,
+  fetchMintingClaimByClaimId,
   insertMintingMerkleProofs,
   insertMintingMerkleRoot
 } from '@/api/minting-claims/api.minting-claims.db';
@@ -34,6 +34,7 @@ import {
   Distribution
 } from '@/entities/IDistribution';
 import { sqlExecutor } from '@/sql-executor';
+import { DbPoolName } from '@/db-query.options';
 
 const automaticAirdropPhaseSet = new Set<string>(
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES
@@ -243,18 +244,17 @@ export async function replaceMemesTeamAirdrops(
   airdrops: Array<{ address: string; count: number }>,
   ctx: RequestContext
 ): Promise<void> {
-  const museum = await sqlExecutor.oneOrNull<{ wallet: string }>(
-    `SELECT wallet FROM ${DISTRIBUTION_TABLE}
-     WHERE contract = :contract AND card_id = :cardId AND phase = :phase
-     LIMIT 1`,
-    {
-      contract: contract.toLowerCase(),
-      cardId,
-      phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
-    },
-    { wrappedConnection: ctx.connection }
-  );
-  if (museum)
+  // The claim and its initial allocations commit together. Rejecting uploads
+  // before the claim exists closes the race with the claim builder.
+  const claim = await fetchMintingClaimByClaimId(contract, cardId, {
+    wrappedConnection: ctx.connection,
+    forcePool: DbPoolName.WRITE
+  });
+  if (!claim)
+    throw new LaunchSafetyError(
+      'Build the claim before uploading Team airdrops'
+    );
+  if (Number(claim.network_museum_entries ?? 0) > 0)
     throw new LaunchSafetyError(
       'Team airdrops are unavailable under the Network Museum policy'
     );
