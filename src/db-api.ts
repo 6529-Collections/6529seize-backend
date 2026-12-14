@@ -95,6 +95,18 @@ const TRANSACTION_COUNT_CACHE_TTL = Time.days(7);
 const TRANSACTION_COUNT_FULL_REFRESH_INTERVAL = Time.hours(6);
 const MAX_TRANSACTION_PAGE_SIZE = 100;
 const MAX_TRANSACTION_PAGE = 10_000;
+const TRANSACTION_PRIMARY_KEY_COLUMNS = [
+  'transaction',
+  'from_address',
+  'to_address',
+  'contract',
+  'token_id'
+] as const;
+/** Newest block first; the primary key breaks ties, so the order is total. */
+const TRANSACTION_PAGE_ORDER_COLUMNS = [
+  'block',
+  ...TRANSACTION_PRIMARY_KEY_COLUMNS
+] as const;
 
 interface TransactionCountCacheEntry {
   readonly version: number;
@@ -877,13 +889,7 @@ async function fetchPaginatedTransactions(
   filters: { filters: string; params: Record<string, unknown> },
   countCacheKey: string | null
 ): Promise<ApiTransactionPage> {
-  const fields = `${TRANSACTIONS_TABLE}.*,ens1.display as from_display, ens2.display as to_display`;
-  const joins = `LEFT JOIN ${ENS_TABLE} ens1 ON ${TRANSACTIONS_TABLE}.from_address=ens1.wallet LEFT JOIN ${ENS_TABLE} ens2 ON ${TRANSACTIONS_TABLE}.to_address=ens2.wallet`;
-  const orderBy =
-    'block DESC, transaction DESC, from_address DESC, to_address DESC, contract DESC, token_id DESC';
-  const dataSql = `SELECT ${fields} FROM ${TRANSACTIONS_TABLE} ${joins} ${
-    filters.filters
-  } order by ${orderBy} LIMIT :transactionLimit OFFSET :transactionOffset`;
+  const dataSql = transactionPageSql(filters.filters);
   const dataParams = {
     ...filters.params,
     transactionLimit: pageSize + 1,
@@ -915,6 +921,44 @@ async function fetchPaginatedTransactions(
     next: dataResult.data.length > pageSize ? 'true' : null,
     data: dataResult.data.slice(0, pageSize)
   };
+}
+
+/**
+ * A page of transactions as a deferred join. The inner query pages over the
+ * key columns alone: `idx_transaction_block` holds `block` plus the primary
+ * key that InnoDB appends to it, so MySQL can read that index in order and
+ * skip the offset there, at any depth, instead of scanning and sorting whole
+ * rows. The outer query then reads the full rows and the ENS names for the
+ * page's keys only. The order is unique (block, then the primary key), so it
+ * returns the same rows in the same order as a plain `ORDER BY ... LIMIT`.
+ */
+function transactionPageSql(filters: string): string {
+  const pageKeyColumns = TRANSACTION_PAGE_ORDER_COLUMNS.map(
+    (column) => `${TRANSACTIONS_TABLE}.${column}`
+  ).join(', ');
+  const primaryKeyMatch = TRANSACTION_PRIMARY_KEY_COLUMNS.map(
+    (column) => `${TRANSACTIONS_TABLE}.${column} = page_keys.${column}`
+  ).join(' AND ');
+  return `
+    SELECT ${TRANSACTIONS_TABLE}.*, ens1.display as from_display, ens2.display as to_display
+    FROM (
+      SELECT ${pageKeyColumns}
+      FROM ${TRANSACTIONS_TABLE}
+      ${filters}
+      ORDER BY ${transactionPageOrder(TRANSACTIONS_TABLE)}
+      LIMIT :transactionLimit OFFSET :transactionOffset
+    ) page_keys
+    JOIN ${TRANSACTIONS_TABLE} ON ${primaryKeyMatch}
+    LEFT JOIN ${ENS_TABLE} ens1 ON ${TRANSACTIONS_TABLE}.from_address = ens1.wallet
+    LEFT JOIN ${ENS_TABLE} ens2 ON ${TRANSACTIONS_TABLE}.to_address = ens2.wallet
+    ORDER BY ${transactionPageOrder('page_keys')}
+  `;
+}
+
+function transactionPageOrder(table: string): string {
+  return TRANSACTION_PAGE_ORDER_COLUMNS.map(
+    (column) => `${table}.${column} DESC`
+  ).join(', ');
 }
 
 async function fetchTransactionCount(
