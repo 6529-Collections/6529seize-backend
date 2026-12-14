@@ -225,6 +225,29 @@ describe('latest drops read', () => {
     );
   });
 
+  // Outside the spec's 1..20, but request validation only logs (`off` and
+  // `log` are its only modes), so the old fallback still decides.
+  it.each([
+    { limit: '50', amount: 10 },
+    { limit: '0', amount: 0 }
+  ])(
+    'serves limit $limit through the generated router as $amount',
+    async ({ limit, amount }) => {
+      const find = jest
+        .spyOn(dropsService, 'findLatestDrops')
+        .mockResolvedValue([]);
+
+      await expect(get(`/drops?limit=${limit}`)).resolves.toEqual({
+        status: 200,
+        body: []
+      });
+      expect(find).toHaveBeenCalledWith(
+        expect.objectContaining({ amount }),
+        expect.anything()
+      );
+    }
+  );
+
   it('answers 400 with the old message for serial numbers that are not valid', async () => {
     const find = jest.spyOn(dropsService, 'findLatestDrops');
 
