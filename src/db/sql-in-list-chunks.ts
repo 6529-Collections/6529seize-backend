@@ -57,6 +57,94 @@ export function chunkSqlInListValues<T extends string | number>(
   return chunks;
 }
 
+export interface SqlInListDealOptions {
+  /** Groups to spread the values over, when there are enough values. */
+  readonly groups: number;
+  /** Values a group holds before another group is opened. Default 1. */
+  readonly minValuesPerGroup?: number;
+  /** Inlined list budget per statement; divide it by the list's occurrences. */
+  readonly maxBytes?: number;
+}
+
+function dealtGroupsFit(
+  sizes: readonly number[],
+  groupCount: number,
+  maxBytes: number
+): boolean {
+  const totals = new Array<number>(groupCount).fill(0);
+  sizes.forEach((size, index) => {
+    // ", " separates a group's values (my-sql.helpers prepareStatement).
+    totals[index % groupCount] += index < groupCount ? size : size + 2;
+  });
+  return totals.every((total) => total <= maxBytes);
+}
+
+/**
+ * Deals distinct values (first-occurrence order) out in turn into groups, one
+ * statement each, so neighbours in the input land in different statements.
+ * Use it instead of `chunkSqlInListValues` when the input is sorted by what
+ * makes a value slow to look up: chunks would put all the slow values in one
+ * statement, and the caller waits for the slowest statement.
+ *
+ * The values go to `groups` groups, fewer while a group would hold less than
+ * `minValuesPerGroup`, and more when the groups' escaped, comma-separated
+ * lists would not fit maxBytes. A value larger than the budget forms its own
+ * group.
+ */
+export function dealSqlInListValues<T extends string | number>(
+  values: readonly T[],
+  options: SqlInListDealOptions
+): T[][] {
+  const maxBytes = options.maxBytes ?? SQL_IN_LIST_CHUNK_BYTES;
+  const minValuesPerGroup = options.minValuesPerGroup ?? 1;
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new RangeError('maxBytes must be a positive number');
+  }
+  if (!(options.groups >= 1)) {
+    throw new RangeError('groups must be at least 1');
+  }
+  if (!(minValuesPerGroup >= 1)) {
+    throw new RangeError('minValuesPerGroup must be at least 1');
+  }
+  const oversized: T[][] = [];
+  const dealt: T[] = [];
+  const sizes: number[] = [];
+  for (const value of Array.from(new Set(values))) {
+    const bytes = Buffer.byteLength(mysql.escape(value), 'utf8');
+    if (bytes > maxBytes) {
+      oversized.push([value]);
+    } else {
+      dealt.push(value);
+      sizes.push(bytes);
+    }
+  }
+  if (!dealt.length) {
+    return oversized;
+  }
+  const listBytes =
+    sizes.reduce((total, size) => total + size, 0) + 2 * (dealt.length - 1);
+  let groupCount = Math.min(
+    dealt.length,
+    Math.max(
+      Math.min(
+        Math.floor(options.groups),
+        Math.ceil(dealt.length / minValuesPerGroup)
+      ),
+      Math.ceil(listBytes / maxBytes)
+    )
+  );
+  // Dealing does not balance bytes exactly, so a group can still be over.
+  while (
+    groupCount < dealt.length &&
+    !dealtGroupsFit(sizes, groupCount, maxBytes)
+  ) {
+    groupCount++;
+  }
+  const groups: T[][] = Array.from({ length: groupCount }, () => []);
+  dealt.forEach((value, index) => groups[index % groupCount].push(value));
+  return [...groups, ...oversized];
+}
+
 export interface SqlInListChunkOptions {
   /** Inlined list budget per statement; divide it by the list's occurrences. */
   readonly maxBytes?: number;

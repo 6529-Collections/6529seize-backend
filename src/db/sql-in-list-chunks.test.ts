@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import * as mysql from 'mysql';
 import {
   chunkSqlInListValues,
+  dealSqlInListValues,
   querySqlInListChunks,
   SQL_IN_LIST_CHUNK_BYTES,
   SQL_IN_LIST_PAGE_VALUES,
@@ -108,6 +109,148 @@ describe('chunkSqlInListValues', () => {
         }
       ),
       { numRuns: 200 }
+    );
+  });
+});
+
+describe('dealSqlInListValues', () => {
+  it('returns no groups for no values', () => {
+    expect(dealSqlInListValues([], { groups: 8 })).toEqual([]);
+  });
+
+  it('deals values out in turn, so neighbours land in different groups', () => {
+    expect(
+      dealSqlInListValues(['a', 'b', 'c', 'd', 'e'], { groups: 2 })
+    ).toEqual([
+      ['a', 'c', 'e'],
+      ['b', 'd']
+    ]);
+  });
+
+  it('never makes more groups than values', () => {
+    expect(dealSqlInListValues(['a', 'b'], { groups: 8 })).toEqual([
+      ['a'],
+      ['b']
+    ]);
+  });
+
+  it('uses fewer groups while a group would hold too few values', () => {
+    const values = Array.from({ length: 20 }, (_, index) => `v${index}`);
+    const options = { groups: 8, minValuesPerGroup: 5 };
+    expect(dealSqlInListValues(values, options)).toHaveLength(4);
+    expect(dealSqlInListValues(values.slice(0, 5), options)).toEqual([
+      values.slice(0, 5)
+    ]);
+    expect(dealSqlInListValues(values.slice(0, 6), options)).toHaveLength(2);
+  });
+
+  it('dedupes in first-occurrence order', () => {
+    expect(
+      dealSqlInListValues(['b', 'a', 'b', 'c', 'a'], { groups: 2 })
+    ).toEqual([['b', 'c'], ['a']]);
+  });
+
+  it('keeps 2,000 wallet addresses in 8 statements within the byte budget', () => {
+    const addresses = Array.from(
+      { length: 2_000 },
+      (_, index) => `0x${index.toString(16).padStart(40, '0')}`
+    );
+    const groups = dealSqlInListValues(addresses, { groups: 8 });
+    expect(groups).toHaveLength(8);
+    for (const group of groups) {
+      expect(group).toHaveLength(250);
+      expect(inlinedBytes(group)).toBeLessThanOrEqual(SQL_IN_LIST_CHUNK_BYTES);
+    }
+  });
+
+  it('adds groups when the asked number would not fit the byte budget', () => {
+    // Each escapes to 12 bytes; with the separators 4 fit a 60 byte budget.
+    const values = Array.from({ length: 16 }, (_, index) =>
+      `${index}`.padStart(10, '0')
+    );
+    const groups = dealSqlInListValues(values, { groups: 2, maxBytes: 60 });
+    expect(groups).toHaveLength(4);
+    for (const group of groups) {
+      expect(inlinedBytes(group)).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it('adds groups when dealing leaves one group over the budget', () => {
+    // Two groups would hold 26 bytes in total, but the long values would all
+    // be dealt to the first one.
+    const values = ['aaaaaa', 'b', 'cccccc', 'd'];
+    expect(inlinedBytes(values)).toBeLessThanOrEqual(2 * 16);
+    const groups = dealSqlInListValues(values, { groups: 2, maxBytes: 16 });
+    expect(groups.length).toBeGreaterThan(2);
+    for (const group of groups) {
+      expect(inlinedBytes(group)).toBeLessThanOrEqual(16);
+    }
+  });
+
+  it('puts a value larger than the budget in its own group', () => {
+    const big = 'x'.repeat(50);
+    expect(
+      dealSqlInListValues(['a', big, 'b', 'c'], { groups: 2, maxBytes: 10 })
+    ).toEqual([['a', 'c'], ['b'], [big]]);
+  });
+
+  it('rejects options that cannot form groups', () => {
+    expect(() => dealSqlInListValues(['a'], { groups: 0 })).toThrow(RangeError);
+    expect(() =>
+      dealSqlInListValues(['a'], { groups: 1, minValuesPerGroup: 0 })
+    ).toThrow(RangeError);
+    expect(() =>
+      dealSqlInListValues(['a'], { groups: 1, maxBytes: Number.NaN })
+    ).toThrow(RangeError);
+  });
+
+  it('partitions distinct values within the byte budget, dealt in turn', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.oneof(fc.string({ maxLength: 60 }), fc.integer()), {
+          maxLength: 300
+        }),
+        fc.integer({ min: 1, max: 12 }),
+        fc.integer({ min: 1, max: 10 }),
+        fc.integer({ min: 1, max: 2_000 }),
+        (values, groupCount, minValuesPerGroup, maxBytes) => {
+          const distinct = Array.from(new Set(values));
+          const fitting = distinct.filter(
+            (value) => inlinedBytes([value]) <= maxBytes
+          );
+          const groups = dealSqlInListValues(values, {
+            groups: groupCount,
+            minValuesPerGroup,
+            maxBytes
+          });
+          const dealt = groups.slice(
+            0,
+            groups.length - (distinct.length - fitting.length)
+          );
+          const alone = groups.slice(dealt.length);
+
+          expect(alone.flat()).toEqual(
+            distinct.filter((value) => !fitting.includes(value))
+          );
+          for (const group of alone) {
+            expect(group).toHaveLength(1);
+          }
+          // Dealt in turn: value i sits in group i mod the group count.
+          fitting.forEach((value, index) => {
+            expect(dealt[index % dealt.length]).toContain(value);
+          });
+          expect(dealt.flat()).toHaveLength(fitting.length);
+          for (const group of dealt) {
+            expect(group.length).toBeGreaterThan(0);
+            expect(inlinedBytes(group)).toBeLessThanOrEqual(maxBytes);
+          }
+          // The byte budget alone may ask for more groups than the caller.
+          if (inlinedBytes(fitting) <= maxBytes) {
+            expect(dealt.length).toBeLessThanOrEqual(groupCount);
+          }
+        }
+      ),
+      { numRuns: 300 }
     );
   });
 });
