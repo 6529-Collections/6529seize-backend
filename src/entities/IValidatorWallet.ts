@@ -45,10 +45,10 @@ export class ValidatorWalletDayEntity {
 }
 
 /**
- * Every wallet ever on a roster. `first_day` is the UTC day of the wallet's
- * chain authorization when it was first seen (the roster day itself when
- * that time is unknown) and never changes; `last_day` is the newest roster
- * day it was on. The API reads this table.
+ * Every wallet ever on a roster. `first_day` is the smallest
+ * `KeyAuth.changedDay` among its account's NAMED keys, the day they were
+ * named, and only ever moves earlier; `last_day` is the newest roster day
+ * it was on, and only ever moves later. The API reads this table.
  */
 @Entity(VALIDATOR_WALLETS_TABLE)
 export class ValidatorWalletEntity {

@@ -117,19 +117,6 @@ export function listedAtFix(
   return candidate.authorizedMs <= at.leaseAtMs;
 }
 
-/**
- * The first day recorded for a wallet new on `rosterDay`'s roster: the UTC
- * day of its authorization, or the roster day when the chain gives none.
- */
-export function firstDayOf(
-  candidate: RosterCandidate,
-  rosterDay: number
-): number {
-  return candidate.authorizedMs > 0
-    ? utcDayOf(candidate.authorizedMs)
-    : rosterDay;
-}
-
 const ADDRESS_ACCOUNT = /^0x0{24}([0-9a-f]{40})$/;
 
 /**
