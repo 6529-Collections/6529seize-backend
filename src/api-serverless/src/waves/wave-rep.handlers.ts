@@ -1,6 +1,5 @@
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
-import { ApiRatingWithProfileInfoAndLevelPage } from '@/api/generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import type {
   GetWaveRepCategoriesRequest,
   GetWaveRepCategoriesResponse,
@@ -26,6 +25,7 @@ import { REP_CATEGORY_PATTERN } from '@/entities/IAbusivenessDetectionResult';
 import { RateMatter } from '@/entities/IRating';
 import { NotFoundException } from '@/exceptions';
 import { ratingsDb } from '@/rates/ratings.db';
+import { ratingsService } from '@/rates/ratings.service';
 import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
@@ -135,7 +135,7 @@ export async function handleGetWaveRepRatingsByRater(
     order_by: query.order_by,
     category: query.category ?? null
   });
-  return result as ApiRatingWithProfileInfoAndLevelPage;
+  return ratingsService.withLevels(result);
 }
 
 export async function handleGetWaveRepOverview(
