@@ -19,6 +19,7 @@ import {
 import { MARKET_BATCH_LIMITS } from '@/marketplace/market-batch.schema';
 import { marketOperationPrepareSchema } from '@/marketplace/market-operation.types';
 import { discoveredOrderDto } from '@/api/marketplace/marketplace.dto';
+import { takeMarketProviderRead } from './market-provider-read-budget';
 import {
   marketOrderResolutionQuerySchema,
   marketOrderResolutionSchema,
@@ -98,6 +99,8 @@ export async function handleGetMarketOrders(
   req: Operations.GetMarketOrdersRequest
 ): Promise<Operations.GetMarketOrdersResponse> {
   return execute(req, async () => {
+    // Before any validation or lookup: every request here may reach OpenSea.
+    await takeMarketProviderRead(req);
     const query = z
       .object({
         asset_key: z.string().min(1).max(150),
@@ -126,14 +129,15 @@ export async function handleGetMarketOrders(
 export function handleGetMarketOrder(
   req: Operations.GetMarketOrderRequest
 ): Promise<Operations.GetMarketOrderResponse> {
-  return execute(req, () =>
-    resolveMarketOrder(
+  return execute(req, async () => {
+    await takeMarketProviderRead(req);
+    return resolveMarketOrder(
       marketOrderResolutionSchema.parse({
         ...marketOrderResolutionQuerySchema.parse(req.query),
         order_hash: req.params.order_hash
       })
-    )
-  );
+    );
+  });
 }
 
 export function handlePrepareMarketOperation(

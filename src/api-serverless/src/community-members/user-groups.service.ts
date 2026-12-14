@@ -54,6 +54,7 @@ import { Time, Timer } from '@/time';
 import * as mcache from 'memory-cache';
 import { RequestContext } from '@/request.context';
 import { readWaveCatalogueWithDiagnostics } from './wave-catalogue-read-diagnostics';
+import { membershipEligibilityUnavailable } from './eligibility-unavailable';
 import {
   movingWaveRefusal,
   wavesFreezeAtMs,
@@ -1128,12 +1129,7 @@ export class UserGroupsService {
           timeout = setTimeout(() => {
             controller.abort();
             logger.warn('[ELIGIBILITY_COORDINATION] {"outcome":"timeout"}');
-            reject(
-              new CustomApiCompliantException(
-                503,
-                'Membership eligibility is temporarily unavailable'
-              )
-            );
+            reject(membershipEligibilityUnavailable('timeout'));
           }, ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
         })
       ]).finally(() => clearTimeout(timeout));
@@ -1517,10 +1513,7 @@ export class UserGroupsService {
     logger.warn(
       `[ELIGIBILITY_COORDINATION] ${JSON.stringify({ outcome: reason })}`
     );
-    throw new CustomApiCompliantException(
-      503,
-      'Membership eligibility is temporarily unavailable'
-    );
+    throw membershipEligibilityUnavailable(reason);
   }
 
   private logEligibilityRead(param: {

@@ -1,4 +1,5 @@
 import { formatEther, keccak256, toUtf8Bytes, TypedDataEncoder } from 'ethers';
+import { Logger } from '@/logging';
 import { z } from 'zod';
 import {
   MarketAsset,
@@ -44,6 +45,65 @@ import {
 
 export const OPENSEA_REQUEST_TIMEOUT_MS = 8000;
 const MAX_PROVIDER_RESPONSE_BYTES = 2000000;
+const logger = Logger.get('MARKET_PROVIDER');
+
+/** How long a contract's OpenSea collection slug is reused. */
+export const MARKET_COLLECTION_SLUG_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Contract to OpenSea collection slug, kept for an hour and shared by every
+ * provider given it, so a discovery read costs one OpenSea call instead of
+ * two. Concurrent lookups of one contract share one call; a failed lookup
+ * is not kept. Keys are the few supported contracts, checked before use.
+ */
+export class MarketCollectionSlugCache {
+  private readonly entries = new Map<
+    string,
+    { readonly slug: Promise<string>; readonly expiresAt: number }
+  >();
+
+  constructor(
+    private readonly ttlMs = MARKET_COLLECTION_SLUG_TTL_MS,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  get(contract: string, load: () => Promise<string>): Promise<string> {
+    const key = contract.toLowerCase();
+    const now = this.now();
+    const cached = this.entries.get(key);
+    if (cached && cached.expiresAt > now) return cached.slug;
+    const slug = load();
+    this.entries.set(key, { slug, expiresAt: now + this.ttlMs });
+    slug.catch(() => {
+      if (this.entries.get(key)?.slug === slug) this.entries.delete(key);
+    });
+    return slug;
+  }
+}
+
+/** The slugs the API's production providers share in this container. */
+export const marketCollectionSlugs = new MarketCollectionSlugCache();
+
+/** The fixed endpoint family of a provider path, for logs: `orders`, `listings`... */
+function providerOperation(path: string): string {
+  const segment = path.split('/')[3] ?? '';
+  return /^[a-z_]{1,32}$/.test(segment) ? segment : 'other';
+}
+
+/**
+ * One warning per provider call that failed, with a fixed reason only
+ * (`http_<status>`, `timeout`, `aborted`, `network`, `invalid_response`,
+ * `not_configured`): never the transport cause, headers, signatures or body.
+ */
+function logProviderUnavailable(path: string, reason: string): void {
+  logger.warn(
+    `[MARKET_PROVIDER_UNAVAILABLE] ${JSON.stringify({
+      provider: 'opensea',
+      operation: providerOperation(path),
+      reason
+    })}`
+  );
+}
 
 async function readProviderJson(response: Response): Promise<unknown> {
   const length = response.headers.get('content-length');
@@ -327,6 +387,8 @@ export class OpenSeaMarketplaceProvider {
       apiKey: string;
       fetch?: typeof fetch;
       signal?: AbortSignal;
+      /** Reuse collection slugs across requests; none by default. */
+      collectionSlugs?: MarketCollectionSlugCache;
     }
   ) {
     this.fetcher = options.fetch ?? fetch;
@@ -336,19 +398,23 @@ export class OpenSeaMarketplaceProvider {
     body?: unknown,
     allowNotFound = false
   ): Promise<unknown> {
-    if (!this.options.apiKey)
+    if (!this.options.apiKey) {
+      logProviderUnavailable(path, 'not_configured');
       throw new MarketValidationError(
         'PROVIDER_UNAVAILABLE',
         'The marketplace provider is not configured.'
       );
+    }
     const controller = new AbortController();
     const abort = () => controller.abort();
     this.options.signal?.addEventListener('abort', abort, { once: true });
     if (this.options.signal?.aborted) controller.abort();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      OPENSEA_REQUEST_TIMEOUT_MS
-    );
+    let timedOut = false;
+    let reason = 'network';
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, OPENSEA_REQUEST_TIMEOUT_MS);
     try {
       const response = await this.fetcher(`https://api.opensea.io${path}`, {
         method: body === undefined ? 'GET' : 'POST',
@@ -362,10 +428,17 @@ export class OpenSeaMarketplaceProvider {
         signal: controller.signal
       });
       if (allowNotFound && response.status === 404) return null;
-      if (!response.ok) throw new Error('provider response');
+      if (!response.ok) {
+        reason = `http_${response.status}`;
+        throw new Error('provider response');
+      }
+      reason = 'invalid_response';
       return await readProviderJson(response);
     } catch {
       // No transport cause, headers, bearer signatures or provider body enter application logs.
+      if (timedOut) reason = 'timeout';
+      else if (this.options.signal?.aborted) reason = 'aborted';
+      logProviderUnavailable(path, reason);
       throw new MarketValidationError(
         'PROVIDER_UNAVAILABLE',
         'The marketplace provider could not complete the request.'
@@ -383,16 +456,21 @@ export class OpenSeaMarketplaceProvider {
         'Unsupported collection.'
       );
     parseMarketValue(marketUintSchema, asset.tokenId);
+    const load = () => this.collectionSlug(asset.contract);
+    return this.options.collectionSlugs
+      ? this.options.collectionSlugs.get(asset.contract, load)
+      : load();
+  }
+  private async collectionSlug(contractAddress: string): Promise<string> {
     const contract = record(
       await this.request(
-        `/api/v2/chain/ethereum/contract/${asset.contract.toLowerCase()}`
+        `/api/v2/chain/ethereum/contract/${contractAddress.toLowerCase()}`
       )
     );
-    const slug = parseMarketValue(
+    return parseMarketValue(
       z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/),
       contract.collection
     );
-    return slug;
   }
   async getFeePolicy(asset: MarketAsset): Promise<MarketFeePolicy> {
     const slug = await this.collection(asset);
@@ -829,7 +907,8 @@ export class OpenSeaMarketplaceProvider {
     )
       throw new MarketValidationError(
         'PROVIDER_UNAVAILABLE',
-        'Publication could not be confirmed. Reconcile this order hash before retrying.'
+        'Publication could not be confirmed. Reconcile this order hash before retrying.',
+        true
       );
     return { orderHash: checked.orderHash };
   }
