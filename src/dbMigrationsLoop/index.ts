@@ -61,6 +61,11 @@ import {
   applyMarketDepthKindFirstActivityIndex,
   MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
 } from './market-depth-kind-first-activity-index';
+import {
+  applyTransactionsTypeFilterIndexes,
+  TRANSACTIONS_TYPE_FILTER_INDEXES_SCOPE
+} from './transactions-type-filter-indexes';
+import { Transaction } from '@/entities/ITransaction';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -155,6 +160,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
+      scope !== TRANSACTIONS_TYPE_FILTER_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
       scope !== 'nft-history-events' &&
@@ -420,6 +426,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === TRANSACTIONS_TYPE_FILTER_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyTransactionsTypeFilterIndexes,
+      {
+        logger,
+        entities: [Transaction],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED TRANSACTIONS TYPE FILTER INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -480,6 +501,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+        await applyTransactionsTypeFilterIndexes();
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up

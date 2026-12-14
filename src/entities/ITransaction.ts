@@ -64,7 +64,48 @@ export class BaseTransaction {
   gas_usd!: number;
 }
 
+// Type filters test `value`, which no other index of this table holds, so a
+// filtered page had to read the row behind every index entry it skipped.
+// These two repeat the page order (block, then the primary key; or contract
+// first) and end with `value`, so a filtered page is read in order from index
+// entries alone. Created online by `dbMigrationsLoop` (see
+// src/dbMigrationsLoop/transactions-type-filter-indexes.ts), not by TypeORM.
+export const TRANSACTIONS_BLOCK_VALUE_INDEX = {
+  name: 'idx_transactions_block_value',
+  columns: [
+    'block',
+    'transaction',
+    'from_address',
+    'to_address',
+    'contract',
+    'token_id',
+    'value'
+  ]
+};
+export const TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX = {
+  name: 'idx_transactions_contract_block_value',
+  columns: [
+    'contract',
+    'block',
+    'transaction',
+    'from_address',
+    'to_address',
+    'token_id',
+    'value'
+  ]
+};
+
 @Entity('transactions')
+@Index(
+  TRANSACTIONS_BLOCK_VALUE_INDEX.name,
+  TRANSACTIONS_BLOCK_VALUE_INDEX.columns,
+  { synchronize: false }
+)
+@Index(
+  TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX.name,
+  TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX.columns,
+  { synchronize: false }
+)
 @Index('idx_transactions_contract_block', ['contract', 'block'])
 @Index('idx_transaction_date', ['transaction_date'])
 @Index('idx_transaction_block', ['block'])

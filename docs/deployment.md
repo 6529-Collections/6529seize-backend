@@ -224,6 +224,30 @@ Full manual schema synchronization ensures all four migration-managed
 minutes. On an environment missing more than one, run their dedicated scopes
 first; otherwise a `full` run can reach the 900-second limit and need reruns.
 
+### Type-filtered transaction pages
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=transactions-type-filter-indexes` before `api`. This scope
+creates `idx_transactions_block_value` (`block`, the primary key columns,
+`value`) and `idx_transactions_contract_block_value` (`contract`, `block`, the
+rest of the primary key, `value`) on `transactions` through the same online
+helper as the market depth indexes: `ALGORITHM=INPLACE, LOCK=NONE`, a
+two-second metadata-lock wait, a full definition check, and in-place adoption
+of matching invisible indexes. Full manual schema synchronization also ensures
+both indexes; the entity marks them `synchronize: false`, so keep
+`dbMigrationsLoop` at a revision that declares them, or a `full` run drops
+them.
+
+`GET /api/transactions` with a `filter` other than `burns` names these indexes
+in an optimizer hint. MySQL ignores the hint while an index is missing, so the
+old `api` works with the indexes and the new `api` still works without them,
+as slowly as before. Verify both indexes are visible on the database serving
+API reads before deploying `api`: staging reads from its single database; in
+production, wait for the schema change to reach the read replica. After the
+`api` deploy, a deep `filter=transfers` page and a deep MEMES `filter=sales`
+page should answer in a few hundred milliseconds. Retain the additive indexes
+during an API rollback.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.

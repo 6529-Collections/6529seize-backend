@@ -53,6 +53,12 @@ jest.mock('./market-depth-kind-first-activity-index', () => ({
   ...jest.requireActual('./market-depth-kind-first-activity-index'),
   applyMarketDepthKindFirstActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyTransactionsTypeFilterIndexes } from './transactions-type-filter-indexes';
+jest.mock('./transactions-type-filter-indexes', () => ({
+  ...jest.requireActual('./transactions-type-filter-indexes'),
+  applyTransactionsTypeFilterIndexes: jest.fn().mockResolvedValue(2)
+}));
+import { Transaction } from '@/entities/ITransaction';
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -328,6 +334,30 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('applies only the transactions type filter indexes and reports the changes', async () => {
+    await expect(
+      invoke({ schema_scope: 'transactions-type-filter-indexes' })
+    ).resolves.toEqual({
+      schema_scope: 'transactions-type-filter-indexes',
+      changed_indexes: 2
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [Transaction],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyTransactionsTypeFilterIndexes).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthKindFirstActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthTokenKindActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
   it('executes only the inspected NFT retry schema and skips all unrelated work', async () => {
     await expect(
       invoke({ schema_scope: 'nft-link-page-retry' })
@@ -486,6 +516,13 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyTransactionsTypeFilterIndexes).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(applyTransactionsTypeFilterIndexes).mock
+          .invocationCallOrder[0]
+      ).toBeGreaterThan(
+        jest.mocked(getDataSource().synchronize).mock.invocationCallOrder[0]
+      );
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -664,6 +701,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-collection-activity-index',
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
+    'transactions-type-filter-indexes',
     'voting-credit-returns',
     'validator-wallets',
     'wave-hub-configuration-preparation',

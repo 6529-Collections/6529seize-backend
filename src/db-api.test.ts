@@ -1,4 +1,5 @@
 import fc from 'fast-check';
+import { DataSource } from 'typeorm';
 import { addRememe, fetchTransactions } from '@/db-api';
 import {
   ENS_TABLE,
@@ -11,6 +12,13 @@ import {
   TRANSACTIONS_TABLE
 } from '@/constants';
 import { ApiTransaction } from '@/api/generated/models/ApiTransaction';
+import { applyTransactionsTypeFilterIndexes } from '@/dbMigrationsLoop/transactions-type-filter-indexes';
+import {
+  Transaction,
+  TRANSACTIONS_BLOCK_VALUE_INDEX,
+  TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX
+} from '@/entities/ITransaction';
+import { env } from '@/env';
 import { redisCompareAndSetJson, redisGet } from '@/redis';
 import { setSqlExecutor, sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -431,6 +439,76 @@ describe('fetchTransactions', () => {
     );
   });
 
+  const noOrderHint =
+    '/*+ no_order_index(transactions idx_transaction_block, idx_transactions_contract_block) */';
+  it.each<{ name: string; query: TransactionQuery; hint: string | null }>([
+    {
+      name: 'a type filter alone',
+      query: { filter: 'sales' },
+      hint: '/*+ index(transactions idx_transactions_block_value) */'
+    },
+    {
+      name: 'a type filter with one contract',
+      query: { contracts: MEMES_CONTRACT, filter: 'Transfers' },
+      hint: '/*+ index(transactions idx_transactions_contract_block_value) */'
+    },
+    {
+      name: 'a type filter with several contracts',
+      query: {
+        contracts: `${MEMES_CONTRACT},${GRADIENT_CONTRACT}`,
+        filter: 'airdrops'
+      },
+      hint: '/*+ index(transactions idx_transactions_block_value) */'
+    },
+    {
+      name: 'a type filter with a wallet',
+      query: {
+        wallets: '0xwallet',
+        contracts: MEMES_CONTRACT,
+        filter: 'airdrops'
+      },
+      hint: noOrderHint
+    },
+    {
+      name: 'a type filter with a token',
+      query: { nfts: '8', filter: 'mints' },
+      hint: noOrderHint
+    },
+    { name: 'burns', query: { filter: 'burns' }, hint: null },
+    {
+      name: 'no type filter',
+      query: { contracts: MEMES_CONTRACT, nfts: '8' },
+      hint: null
+    }
+  ])('hints the key query for $name', async ({ query, hint }) => {
+    const pageSqls: string[] = [];
+    jest
+      .spyOn(sqlExecutor, 'execute')
+      .mockImplementation(async (sql: string) => {
+        const normalizedSql = normalizeSql(sql);
+        if (normalizedSql.startsWith('select wallet,display from ens')) {
+          return [];
+        }
+        if (normalizedSql.includes('count(1)')) {
+          return [{ count: 0, latest_block: 0, latest_block_count: 0 }];
+        }
+        if (normalizedSql.startsWith('select transactions.*')) {
+          pageSqls.push(normalizedSql);
+          return [];
+        }
+        throw new Error(`Unexpected SQL: ${normalizedSql}`);
+      });
+
+    await fetchTransactionsFor(query, 100, 3);
+
+    expect(pageSqls).toHaveLength(1);
+    const keyQuery = pageSqls[0].slice(pageSqls[0].indexOf('from ( select'));
+    const expectedStart = `from ( select ${hint ? `${hint} ` : ''}transactions.block,`;
+    expect(keyQuery.slice(0, expectedStart.length)).toBe(expectedStart);
+    // Only the key query carries a hint.
+    expect(pageSqls[0].split('/*+')).toHaveLength(hint ? 2 : 1);
+  });
+
   it('caps oversized pagination before binding limit and offset', async () => {
     const executeSpy = jest
       .spyOn(sqlExecutor, 'execute')
@@ -620,6 +698,13 @@ const TRANSACTION_QUERIES: TransactionQuery[] = [
   { nfts: '1' },
   { nfts: '1,3' },
   { contracts: MEMES_CONTRACT, nfts: '2', filter: 'transfers' },
+  { contracts: MEMES_CONTRACT, filter: 'sales' },
+  { contracts: GRADIENT_CONTRACT, filter: 'mints' },
+  { contracts: `${MEMES_CONTRACT},${GRADIENT_CONTRACT}`, filter: 'airdrops' },
+  { contracts: MEMELAB_CONTRACT, filter: 'burns' },
+  { nfts: '2', filter: 'airdrops' },
+  { wallets: WALLET_C, filter: 'airdrops' },
+  { wallets: WALLET_B, contracts: GRADIENT_CONTRACT, filter: 'purchases' },
   {
     wallets: WALLET_C,
     contracts: `${MEMES_CONTRACT},${MEMELAB_CONTRACT}`,
@@ -767,6 +852,35 @@ describeWithSeed(
     }
   ],
   () => {
+    const source = new DataSource({
+      type: 'mysql',
+      host: env.getStringOrThrow('DB_HOST'),
+      port: env.getIntOrThrow('DB_PORT'),
+      username: env.getStringOrThrow('DB_USER'),
+      password: env.getStringOrThrow('DB_PASS'),
+      database: env.getStringOrThrow('DB_NAME'),
+      entities: [Transaction],
+      synchronize: false
+    });
+    const setTypeFilterIndexesVisible = (visible: boolean) =>
+      source.query(
+        `ALTER TABLE \`${TRANSACTIONS_TABLE}\`
+         ALTER INDEX \`${TRANSACTIONS_BLOCK_VALUE_INDEX.name}\` ${visible ? 'VISIBLE' : 'INVISIBLE'},
+         ALTER INDEX \`${TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX.name}\` ${visible ? 'VISIBLE' : 'INVISIBLE'}`
+      );
+
+    beforeAll(async () => {
+      await source.initialize();
+      // Each Jest worker reuses one database across test files, and
+      // bounded-schema-sync.db.test.ts can leave it without these
+      // migration-managed indexes.
+      await applyTransactionsTypeFilterIndexes(source);
+    });
+
+    afterAll(async () => {
+      await source.destroy();
+    });
+
     beforeEach(() => {
       redisGetMock.mockReset().mockResolvedValue(null);
       redisCompareAndSetJsonMock.mockReset().mockResolvedValue(true);
@@ -870,6 +984,86 @@ describeWithSeed(
         ),
         { numRuns: 60 }
       );
+    });
+
+    it.each([
+      {
+        name: 'a sales page',
+        query: { filter: 'sales' },
+        plan: `Covering index scan on transactions using ${TRANSACTIONS_BLOCK_VALUE_INDEX.name} (reverse)`
+      },
+      {
+        name: 'a transfers page of one contract',
+        query: { contracts: MEMES_CONTRACT, filter: 'transfers' },
+        plan: `Covering index lookup on transactions using ${TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX.name} (contract=`
+      },
+      {
+        name: 'an airdrops page of two contracts',
+        query: {
+          contracts: `${MEMES_CONTRACT},${GRADIENT_CONTRACT}`,
+          filter: 'airdrops'
+        },
+        plan: `Covering index scan on transactions using ${TRANSACTIONS_BLOCK_VALUE_INDEX.name} (reverse)`
+      }
+    ])(
+      'reads $name in order from index entries alone',
+      async ({ query, plan }) => {
+        const pageQueries: { sql: string; params: Record<string, any> }[] = [];
+        const execute = sqlExecutor.execute.bind(sqlExecutor);
+        jest
+          .spyOn(sqlExecutor, 'execute')
+          .mockImplementation(async (sql: string, params?: any) => {
+            if (normalizeSql(sql).startsWith('select transactions.*')) {
+              pageQueries.push({ sql, params: params ?? {} });
+            }
+            return execute(sql, params);
+          });
+        const result = await fetchTransactionsFor(query, 3, 2);
+        jest.restoreAllMocks();
+        expect(result.data).toHaveLength(
+          Math.min(3, expectedTransactions(query).length - 3)
+        );
+        expect(pageQueries).toHaveLength(1);
+
+        const [{ EXPLAIN: explained }] = await sqlExecutor.execute<{
+          EXPLAIN: string;
+        }>(`EXPLAIN FORMAT=TREE ${pageQueries[0].sql}`, pageQueries[0].params);
+        expect(explained).toContain(plan);
+        // No sort of whole rows and no row read per skipped entry: only the
+        // page's keys are joined back to rows.
+        expect(explained).not.toMatch(/Sort: transactions\./);
+        expect(explained).not.toMatch(/Table scan on transactions/);
+      }
+    );
+
+    it('serves the same pages while the indexes are missing or invisible', async () => {
+      // `dbMigrationsLoop` creates the indexes before `api` is deployed, but
+      // a hint naming an index MySQL cannot use must not change any answer.
+      const allRows = await readAllTransactionRows();
+      await setTypeFilterIndexesVisible(false);
+      try {
+        for (const query of TRANSACTION_QUERIES.filter((it) => it.filter)) {
+          const expected = expectedTransactions(query);
+          for (const [pageSize, page] of [
+            [4, 1],
+            [4, 2],
+            [100, 1]
+          ]) {
+            await expect(
+              fetchTransactionsFor(query, pageSize, page)
+            ).resolves.toEqual({
+              count: expected.length,
+              page,
+              next: expected.length > pageSize * page ? 'true' : null,
+              data: expected
+                .slice(pageSize * (page - 1), pageSize * page)
+                .map((row) => allRows.get(transactionKey(row)))
+            });
+          }
+        }
+      } finally {
+        await setTypeFilterIndexesVisible(true);
+      }
     });
   }
 );

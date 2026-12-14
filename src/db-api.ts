@@ -73,6 +73,10 @@ import { NFT } from './entities/INFT';
 import { TDHBlock } from './entities/ITDH';
 import type { GlobalTDHHistory } from './entities/ITDHHistory';
 import { Upload } from './entities/IUpload';
+import {
+  TRANSACTIONS_BLOCK_VALUE_INDEX,
+  TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX
+} from './entities/ITransaction';
 import { Logger } from './logging';
 import { NEXTGEN_TOKENS_TABLE } from './nextgen/nextgen_constants';
 import { equalIgnoreCase } from './strings';
@@ -106,6 +110,22 @@ const TRANSACTION_PRIMARY_KEY_COLUMNS = [
 const TRANSACTION_PAGE_ORDER_COLUMNS = [
   'block',
   ...TRANSACTION_PRIMARY_KEY_COLUMNS
+] as const;
+/**
+ * Type filters that test `value`. Burns test addresses only, which every
+ * index of the table holds, so they keep MySQL's own plan.
+ */
+const VALUE_TYPE_FILTERS: ReadonlySet<string> = new Set([
+  'sales',
+  'purchases',
+  'airdrops',
+  'mints',
+  'transfers'
+]);
+/** Block-ordered indexes that hold no `value`. */
+const TRANSACTION_BLOCK_ORDER_INDEXES_WITHOUT_VALUE = [
+  'idx_transaction_block',
+  'idx_transactions_contract_block'
 ] as const;
 
 interface TransactionCountCacheEntry {
@@ -877,22 +897,75 @@ export async function fetchTransactions(
     typeFilter: normalizedTypeFilter
   });
   const pagination = normalizeTransactionPagination(pageSize, page);
+  const pageHint = transactionPageHint({
+    typeFilter: normalizedTypeFilter,
+    singleContract:
+      (filters.params.contracts as string[] | undefined)?.length === 1,
+    hasWalletsOrNfts: !!(wallets || nfts)
+  });
 
   return fetchPaginatedTransactions(
     pagination.pageSize,
     pagination.page,
     filters,
-    countCacheKey
+    countCacheKey,
+    pageHint
   );
+}
+
+/**
+ * The optimizer hint for the key query of a type-filtered page, or ''.
+ *
+ * Type filters test `value`, which `idx_transaction_block` and
+ * `idx_transactions_contract_block` do not hold, so MySQL read the row behind
+ * every index entry it skipped, or scanned and sorted the whole table.
+ *
+ * Without a wallet or token, the page is read from
+ * `idx_transactions_block_value` (or, for one contract, its contract-first
+ * twin): it is in page order and holds `value`, so a page at any depth is a
+ * walk over index entries, with no row reads and no sort. Several contracts
+ * walk the block order too: the contract-first index would have to merge and
+ * sort them, which made even the first page slow.
+ *
+ * A wallet or token usually matches few rows, which MySQL reads through
+ * their own indexes and sorts. It is only kept from walking the block order
+ * through the two indexes without `value`: for rare matches that read the
+ * whole table for one page. It may still walk the new indexes.
+ *
+ * MySQL ignores a hint naming an index that does not exist yet, so before
+ * `dbMigrationsLoop` creates the indexes the query runs as it did before.
+ */
+function transactionPageHint({
+  typeFilter,
+  singleContract,
+  hasWalletsOrNfts
+}: {
+  readonly typeFilter: string | null | undefined;
+  readonly singleContract: boolean;
+  readonly hasWalletsOrNfts: boolean;
+}): string {
+  if (!typeFilter || !VALUE_TYPE_FILTERS.has(typeFilter)) {
+    return '';
+  }
+  if (hasWalletsOrNfts) {
+    return `/*+ NO_ORDER_INDEX(${TRANSACTIONS_TABLE} ${TRANSACTION_BLOCK_ORDER_INDEXES_WITHOUT_VALUE.join(
+      ', '
+    )}) */ `;
+  }
+  const index = singleContract
+    ? TRANSACTIONS_CONTRACT_BLOCK_VALUE_INDEX
+    : TRANSACTIONS_BLOCK_VALUE_INDEX;
+  return `/*+ INDEX(${TRANSACTIONS_TABLE} ${index.name}) */ `;
 }
 
 async function fetchPaginatedTransactions(
   pageSize: number,
   page: number,
   filters: { filters: string; params: Record<string, unknown> },
-  countCacheKey: string | null
+  countCacheKey: string | null,
+  pageHint: string
 ): Promise<ApiTransactionPage> {
-  const dataSql = transactionPageSql(filters.filters);
+  const dataSql = transactionPageSql(filters.filters, pageHint);
   const dataParams = {
     ...filters.params,
     transactionLimit: pageSize + 1,
@@ -934,8 +1007,9 @@ async function fetchPaginatedTransactions(
  * rows. The outer query then reads the full rows and the ENS names for the
  * page's keys only. The order is unique (block, then the primary key), so it
  * returns the same rows in the same order as a plain `ORDER BY ... LIMIT`.
+ * `pageHint` goes into the key query (see `transactionPageHint`).
  */
-function transactionPageSql(filters: string): string {
+function transactionPageSql(filters: string, pageHint: string): string {
   const pageKeyColumns = TRANSACTION_PAGE_ORDER_COLUMNS.map(
     (column) => `${TRANSACTIONS_TABLE}.${column}`
   ).join(', ');
@@ -945,7 +1019,7 @@ function transactionPageSql(filters: string): string {
   return `
     SELECT ${TRANSACTIONS_TABLE}.*, ens1.display as from_display, ens2.display as to_display
     FROM (
-      SELECT ${pageKeyColumns}
+      SELECT ${pageHint}${pageKeyColumns}
       FROM ${TRANSACTIONS_TABLE}
       ${filters}
       ORDER BY ${transactionPageOrder(TRANSACTIONS_TABLE)}
