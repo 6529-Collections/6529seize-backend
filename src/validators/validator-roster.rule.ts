@@ -117,6 +117,19 @@ export function listedAtFix(
   return candidate.authorizedMs <= at.leaseAtMs;
 }
 
+/**
+ * The first day recorded for a wallet new on `rosterDay`'s roster: the UTC
+ * day of its authorization, or the roster day when the chain gives none.
+ */
+export function firstDayOf(
+  candidate: RosterCandidate,
+  rosterDay: number
+): number {
+  return candidate.authorizedMs > 0
+    ? utcDayOf(candidate.authorizedMs)
+    : rosterDay;
+}
+
 const ADDRESS_ACCOUNT = /^0x0{24}([0-9a-f]{40})$/;
 
 /**
@@ -129,15 +142,4 @@ export function walletOfAccount(account: string, flags: number): string | null {
   }
   const match = ADDRESS_ACCOUNT.exec(account.toLowerCase());
   return match ? `0x${match[1]}` : null;
-}
-
-const WALLET = /^0x[0-9a-f]{40}$/;
-
-/** A wallet's address account: 12 zero bytes, then the address, lowercase. */
-export function accountOfWallet(wallet: string): string {
-  const lower = wallet.toLowerCase();
-  if (!WALLET.test(lower)) {
-    throw new Error(`Not a wallet address: ${wallet}`);
-  }
-  return `0x${'0'.repeat(24)}${lower.slice(2)}`;
 }
