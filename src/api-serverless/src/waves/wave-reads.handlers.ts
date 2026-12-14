@@ -1,6 +1,10 @@
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { dropsService } from '@/api/drops/drops.api.service';
 import type {
+  GetWavesRequest,
+  GetWavesResponse,
+  GetWaveVotersInfoRequest,
+  GetWaveVotersInfoResponse,
   GetWaveDecisionsRequest,
   GetWaveDecisionsResponse,
   GetWaveLeaderboardRequest,
@@ -23,7 +27,15 @@ import {
   WaveOutcomeDistributionQuery,
   WaveOutcomesQuery
 } from '@/api/waves/wave-decisions-api.service';
-import { LeaderboardParams, LeaderboardSort } from '@/drops/drops.db';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { waveApiService } from '@/api/waves/wave.api.service';
+import { SearchWavesParams } from '@/api/waves/waves.api.db';
+import {
+  DropVotersStatsParams,
+  DropVotersStatsSort,
+  LeaderboardParams,
+  LeaderboardSort
+} from '@/drops/drops.db';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
 
@@ -45,6 +57,29 @@ const LeaderboardQuerySchema = Joi.object<Omit<LeaderboardParams, 'wave_id'>>({
   sort: Joi.string()
     .valid(...Object.values(LeaderboardSort))
     .default(LeaderboardSort.RANK)
+});
+
+const WavesSearchQuerySchema = Joi.object<SearchWavesParams>({
+  name: Joi.string().optional(),
+  author: Joi.string().optional(),
+  limit: Joi.number().integer().min(1).max(50).default(20),
+  serial_no_less_than: Joi.number().integer().min(1).optional(),
+  group_id: Joi.string().optional().min(1),
+  direct_message: Joi.boolean().truthy('true').falsy('false').optional()
+});
+
+const WaveVotersQuerySchema = Joi.object<
+  Omit<DropVotersStatsParams, 'wave_id'>
+>({
+  page_size: Joi.number().integer().min(1).max(100).default(50),
+  page: Joi.number().integer().min(1).default(1),
+  sort_direction: Joi.string()
+    .valid(...Object.values(PageSortDirection))
+    .default(PageSortDirection.DESC),
+  sort: Joi.string()
+    .valid(...Object.values(DropVotersStatsSort))
+    .default(DropVotersStatsSort.ABSOLUTE),
+  drop_id: Joi.string().optional().default(null)
 });
 
 const CurationDropsQuerySchema = Joi.object<{
@@ -207,6 +242,54 @@ export async function handleGetWaveOutcomeDistribution(
     )
   };
   return waveDecisionsApiService.getOutcomeDistribution(params, {
+    authenticationContext,
+    timer
+  });
+}
+
+async function validateWavesSearchParams(
+  req: GetWavesRequest
+): Promise<SearchWavesParams> {
+  const validatedRequest = getValidatedByJoiOrThrow(
+    req.query,
+    WavesSearchQuerySchema
+  );
+  if (validatedRequest.author) {
+    const authorId = await identityFetcher.getProfileIdByIdentityKeyOrThrow(
+      { identityKey: validatedRequest.author },
+      { timer: Timer.getFromRequest(req) }
+    );
+    return {
+      ...validatedRequest,
+      author: authorId
+    };
+  }
+  return validatedRequest;
+}
+
+export async function handleGetWaves(
+  req: GetWavesRequest
+): Promise<GetWavesResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const params = await validateWavesSearchParams(req);
+  return waveApiService.searchWaves(params, {
+    authenticationContext,
+    timer
+  });
+}
+
+export async function handleGetWaveVotersInfo(
+  req: GetWaveVotersInfoRequest
+): Promise<GetWaveVotersInfoResponse> {
+  const { id } = req.params;
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req);
+  const params: DropVotersStatsParams = {
+    wave_id: id,
+    ...getValidatedByJoiOrThrow(req.query, WaveVotersQuerySchema)
+  };
+  return dropsService.findVotersInfo(params, {
     authenticationContext,
     timer
   });

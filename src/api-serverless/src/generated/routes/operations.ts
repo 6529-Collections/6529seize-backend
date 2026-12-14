@@ -329,6 +329,7 @@ import { ApiWalletDelegationPage } from '@/api/generated/models/ApiWalletDelegat
 import { ApiWalletDistributionAllocations } from '@/api/generated/models/ApiWalletDistributionAllocations';
 import { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
 import { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
+import { ApiWave } from '@/api/generated/models/ApiWave';
 import { ApiWaveAllMentionCount } from '@/api/generated/models/ApiWaveAllMentionCount';
 import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatHistoryPurgePlan';
 import { ApiWaveDecisionsPage } from '@/api/generated/models/ApiWaveDecisionsPage';
@@ -349,6 +350,7 @@ import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
 import { ApiWaveRepRating } from '@/api/generated/models/ApiWaveRepRating';
 import { ApiWaveSearchAuthor } from '@/api/generated/models/ApiWaveSearchAuthor';
 import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
+import { ApiWaveVotersPage } from '@/api/generated/models/ApiWaveVotersPage';
 
 export interface ArtworkDocumentationGetDocumentationContextPathParams {
   "id": string;
@@ -6152,6 +6154,27 @@ export type ValidateWaveGroupsRequest = Request<
   Record<string, never>
 >;
 
+export type GetWavesPathParams = Record<string, never>;
+
+export interface GetWavesQuery {
+  "name"?: string;
+  "author"?: string;
+  "limit"?: number;
+  "serial_no_less_than"?: number;
+  "group_id"?: string;
+  "direct_message"?: boolean;
+}
+
+export type GetWavesResponse = ApiWave[];
+
+export type GetWavesRequest = Request<
+  GetWavesPathParams,
+  ApiResponse<GetWavesResponse>,
+  never,
+  GetWavesQuery,
+  Record<string, never>
+>;
+
 export interface ListWaveCurationDropsPathParams {
   "id": string;
   "curation_id": string;
@@ -6391,6 +6414,28 @@ export type GetWaveUndiscoveredDropsRequest = Request<
   ApiResponse<GetWaveUndiscoveredDropsResponse>,
   never,
   GetWaveUndiscoveredDropsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveVotersInfoPathParams {
+  "id": string;
+}
+
+export interface GetWaveVotersInfoQuery {
+  "drop_id"?: string;
+  "page"?: number;
+  "page_size"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "ABSOLUTE" | "POSITIVE" | "NEGATIVE";
+}
+
+export type GetWaveVotersInfoResponse = ApiWaveVotersPage;
+
+export type GetWaveVotersInfoRequest = Request<
+  GetWaveVotersInfoPathParams,
+  ApiResponse<GetWaveVotersInfoResponse>,
+  never,
+  GetWaveVotersInfoQuery,
   Record<string, never>
 >;
 
