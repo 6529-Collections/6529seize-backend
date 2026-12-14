@@ -8,6 +8,7 @@ import { withoutLegacyCompetitionGetFacade } from '@/competitions/legacy-competi
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
+import { Timer } from '@/time';
 import {
   ConnectionWrapper,
   dbSupplier,
@@ -210,7 +211,7 @@ export interface DecisionRef {
 export class WavesScopeService extends LazyDbAccessCompatibleService {
   private readonly mapperCache = new Map<
     string,
-    { scope: WaveScope; until: number }
+    { stays: boolean; until: number }
   >();
 
   private readiness: {
@@ -498,10 +499,11 @@ export class WavesScopeService extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * For the API's stays_on_site: like waveScopes, read from the replica
-   * through a short-lived cache (a minute). Guards never use it. A wave id
-   * with no row moves. Inside a transaction it reads the transaction's
-   * connection and caches nothing, since the transaction may roll back.
+   * For the API's stays_on_site: whether each wave stays, as waveScopes
+   * gives it, read from the replica through a short-lived cache (a minute).
+   * Guards never use it. A wave id with no row moves. Inside a transaction
+   * it reads the transaction's connection and caches nothing, since the
+   * transaction may roll back.
    */
   async staysForDisplay(
     waveIds: string[],
@@ -512,25 +514,63 @@ export class WavesScopeService extends LazyDbAccessCompatibleService {
     const missing: string[] = [];
     for (const id of Array.from(new Set(waveIds.filter(Boolean)))) {
       const cached = this.mapperCache.get(id);
-      if (cached && cached.until > now) result.set(id, cached.scope.stays);
+      if (cached && cached.until > now) result.set(id, cached.stays);
       else missing.push(id);
     }
     if (missing.length) {
-      const scopes = await this.waveScopes(
-        missing,
-        { timer: ctx.timer, connection: ctx.connection },
-        { replica: true }
+      const stays = await Timer.timed(
+        ctx.timer,
+        `${this.constructor.name}->staysForDisplay`,
+        () =>
+          this.staysByWaveId(
+            missing,
+            { timer: ctx.timer, connection: ctx.connection },
+            { replica: true }
+          )
       );
       if (this.mapperCache.size > MAPPER_CACHE_MAX_WAVES)
         this.mapperCache.clear();
       for (const id of missing) {
-        const scope = scopes.get(id);
-        result.set(id, scope?.stays ?? false);
-        if (scope && !ctx.connection)
-          this.mapperCache.set(id, { scope, until: now + MAPPER_CACHE_MS });
+        const waveStays = stays.get(id);
+        result.set(id, waveStays ?? false);
+        if (waveStays !== undefined && !ctx.connection)
+          this.mapperCache.set(id, {
+            stays: waveStays,
+            until: now + MAPPER_CACHE_MS
+          });
       }
     }
     return result;
+  }
+
+  /**
+   * Whether each existing wave stays, as waveScopes' stays: the SQL form's
+   * `stays` condition alone, not every reason's column. Once the chain
+   * index is ready that condition reads only whether the chain holds the
+   * wave, while the reason columns look up each group the wave uses. A
+   * wave id with no row is absent.
+   */
+  private async staysByWaveId(
+    waveIds: string[],
+    ctx: RequestContext,
+    { replica }: { readonly replica: boolean }
+  ): Promise<Map<string, boolean>> {
+    const ids = Array.from(new Set(waveIds.filter(Boolean)));
+    const stays = new Map<string, boolean>();
+    if (!ids.length) return stays;
+    const params = scopeSqlParamValues();
+    const options = this.options(ctx, replica);
+    const chain = await this.chainStateSql(options);
+    const sql = `select w.id as id, ${wavesScopeSql('w', chain).stays} as stays from ${WAVES_TABLE} w where w.id in (:waveIds)`;
+    for (const chunk of chunked(ids, SCOPE_WAVE_IDS_PER_STATEMENT)) {
+      const rows = await this.db.execute<{ id: string; stays: unknown }>(
+        sql,
+        { ...params, waveIds: chunk },
+        options
+      );
+      for (const row of rows) stays.set(row.id, Number(row.stays) === 1);
+    }
+    return stays;
   }
 }
 
