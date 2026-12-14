@@ -148,8 +148,10 @@ describe('wave curations read', () => {
   });
 
   // Eligibility is read only for a signed-in caller; the spec declares the 503.
-  it('answers 503 when membership eligibility is temporarily unavailable', async () => {
-    jest
+  it('answers 503 to a signed-in caller when membership eligibility is temporarily unavailable', async () => {
+    const signedIn = AuthenticationContext.fromProfileId('profile-1');
+    jest.mocked(getAuthenticationContext).mockResolvedValue(signedIn);
+    const read = jest
       .spyOn(curationsApiService, 'findWaveCurations')
       .mockRejectedValue(membershipEligibilityUnavailable('timeout'));
 
@@ -158,5 +160,9 @@ describe('wave curations read', () => {
     expect(response.body).toMatchObject({
       error: 'Membership eligibility is temporarily unavailable'
     });
+    expect(read).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ authenticationContext: signedIn })
+    );
   });
 });
