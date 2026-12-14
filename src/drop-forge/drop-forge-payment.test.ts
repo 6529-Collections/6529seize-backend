@@ -1,3 +1,5 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import { sqlExecutor } from '@/sql-executor';
 import {
   artistPaymentQuote,
@@ -132,3 +134,34 @@ it('groups payment with Research one hour after mint close and refuses earlier e
 });
 
 afterEach(() => jest.restoreAllMocks());
+
+it('reconciles the Museum edition in total supply without adding artist proceeds', async () => {
+  const { data, read } = fixture();
+  data.actions.push({
+    id: 'museum',
+    kind: 'AIRDROP',
+    label: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+    phase: 0,
+    due: 0,
+    deadline: 100,
+    state: 'CONFIRMED',
+    recipients: [{ address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }]
+  });
+  read
+    .mockReset()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ total: '11', paid: '3' })
+    .mockResolvedValueOnce({ count: '1' })
+    .mockResolvedValueOnce({
+      payment_details: JSON.stringify({
+        payment_address: recipient,
+        has_designated_payee: true
+      })
+    });
+
+  await expect(artistPaymentQuote(data, 11, 100)).resolves.toMatchObject({
+    amount_wei: '200',
+    paid_count: 3,
+    subscriptions_count: 1
+  });
+});

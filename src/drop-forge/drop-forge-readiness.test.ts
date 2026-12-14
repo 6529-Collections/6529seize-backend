@@ -1,3 +1,5 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import {
   ZeroAddress,
   ZeroHash,
@@ -222,4 +224,33 @@ it('checks Phase 2 and Public allocations separately on a manual launch', async 
   );
   expect(content).toContain('Public subscription airdrops are incomplete');
   expect(content).not.toContain('Phase 2 subscription airdrops');
+});
+
+it('checks the Museum allocation before Phase 0 on a manual claim without a launch plan', async () => {
+  const delivery = 'readiness:0:2027-01-01T15:20:00Z';
+  stubConfiguration(delivery, root);
+  jest.mocked(storage.hasPublishedMemePage).mockResolvedValue(true);
+  jest
+    .spyOn(storage, 'readinessMerkleRoots')
+    .mockResolvedValue([{ phase: 'Phase 0', merkle_root: root }]);
+  jest.spyOn(storage, 'readinessAllocations').mockResolvedValue([
+    [
+      {
+        phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+        wallet: NETWORK_MUSEUM_ALLOCATION.address,
+        total: 1
+      }
+    ],
+    []
+  ]);
+  jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue([]);
+  jest
+    .spyOn(mintingClaimActionsDb, 'findByContractAndClaimId')
+    .mockResolvedValue([]);
+
+  await runReadinessDelivery(delivery);
+
+  const content = jest.mocked(notifier.postForgeReport).mock.calls[0][1];
+  expect(content).toContain('Network Museum airdrops are incomplete');
+  expect(content).not.toContain('Team airdrops');
 });

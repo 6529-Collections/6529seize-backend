@@ -9,7 +9,7 @@ import { replaceMemesTeamAirdrops } from './api.distributions.service';
 
 jest.mock('@/sql-executor', () => ({
   ...jest.requireActual('@/sql-executor'),
-  sqlExecutor: { execute: jest.fn() }
+  sqlExecutor: { execute: jest.fn(), oneOrNull: jest.fn() }
 }));
 jest.mock('./api.distributions.db', () => ({
   deleteAirdropDistributions: jest.fn(),
@@ -48,4 +48,21 @@ it('keeps the Craft reserve when a replacement team CSV is uploaded', async () =
     [expect.objectContaining({ wallet: team, count: 1 })],
     connection
   );
+});
+
+it('rejects a Team CSV for a claim with a Network Museum allocation', async () => {
+  jest.clearAllMocks();
+  jest.mocked(sqlExecutor.oneOrNull).mockResolvedValue({
+    wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c'
+  });
+  await expect(
+    replaceMemesTeamAirdrops(
+      '0xContract',
+      595,
+      [{ address: '0x0000000000000000000000000000000000000011', count: 1 }],
+      { connection: { connection: {} } }
+    )
+  ).rejects.toThrow('Team airdrops are unavailable');
+  expect(deleteAirdropDistributions).not.toHaveBeenCalled();
+  expect(insertDistributions).not.toHaveBeenCalled();
 });

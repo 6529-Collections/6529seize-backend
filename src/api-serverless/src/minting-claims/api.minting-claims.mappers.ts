@@ -1,5 +1,8 @@
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { isMemesContract } from '@/minting-claims/external-url';
 import { Logger } from '@/logging';
 
 function safeParseJson<T>(raw: string | null, fallback: T, label: string): T {
@@ -29,6 +32,17 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
       : undefined,
     drop_id: row.drop_id,
     contract: row.contract,
+    airdrop_policy: isMemesContract(row.contract)
+      ? row.network_museum_wallet
+        ? ApiMemesAirdropPolicy.NetworkMuseum
+        : ApiMemesAirdropPolicy.Epoch1
+      : undefined,
+    network_museum_airdrop: row.network_museum_wallet
+      ? {
+          wallet: row.network_museum_wallet,
+          amount: NETWORK_MUSEUM_ALLOCATION.count
+        }
+      : undefined,
     claim_id: row.claim_id,
     image_location: row.image_location ?? undefined,
     animation_location: row.animation_location ?? undefined,

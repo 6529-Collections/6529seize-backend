@@ -1,3 +1,4 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { TransactionDescription } from 'ethers';
 import {
   claimAbi,
@@ -31,6 +32,8 @@ export function matchesManualAction(
   if (!hint) return true;
   if (hint === 'ARTIST_AIRDROP') return label === 'Airdrop - Artist';
   if (hint === 'TEAM_AIRDROP') return label === 'Airdrop - Team';
+  if (hint === 'NETWORK_MUSEUM_AIRDROP')
+    return label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
   const isPublic = label?.toLowerCase().includes('public') === true;
   if (hint === 'PUBLIC_PHASE_AIRDROP')
     return isPublic || (!separatePublic && phase === 2);
@@ -292,15 +295,19 @@ function recordManualProof(
   proof.state = 'CONFIRMED';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const museum =
+    decoded.name === 'airdrop' && proof.action === 'NETWORK_MUSEUM_AIRDROP';
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual ${decoded.name} confirmed: ${proof.hash}`,
+    `Claim #${record.data.claim_id}: ${museum ? 'Network Museum airdrop' : `Manual ${decoded.name}`} confirmed: ${proof.hash}`,
     false,
     {
       audit_only:
         decoded.name === 'initializeClaim' ||
         (decoded.name === 'updateClaim' && proof.phase !== undefined) ||
-        (decoded.name === 'airdrop' && proof.action !== 'RESEARCH_AIRDROP'),
+        (decoded.name === 'airdrop' &&
+          !museum &&
+          proof.action !== 'RESEARCH_AIRDROP'),
       fee_wei: receipt.fee_wei,
       airdrop_counts:
         decoded.name === 'airdrop'

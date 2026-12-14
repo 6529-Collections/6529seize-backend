@@ -4,7 +4,8 @@ import * as Entities from '@/entities/entities';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP,
-  DISTRIBUTION_PHASE_AIRDROP_ARTIST
+  DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
 } from '@/airdrop-phases';
 import {
   ADDRESS_CONSOLIDATION_KEY,
@@ -43,6 +44,7 @@ const CARD = 600;
 const FIRST = '0x' + '1'.repeat(64);
 const SECOND = '0x' + '2'.repeat(64);
 const THIRD = '0x' + '3'.repeat(64);
+const FOURTH = '0x' + '4'.repeat(64);
 const MEMES_SALE = '0x' + '5'.repeat(64);
 const GRADIENTS_SALE = '0x' + '6'.repeat(64);
 
@@ -431,19 +433,21 @@ describeWithSeed(
       rows: [{ consolidation_key: WALLET, balance: 1 }]
     },
     {
-      // The wallet is on two airdrop phases of the card: two free tokens.
+      // The wallet is on three airdrop phases of the card, including the Network Museum.
       table: DISTRIBUTION_TABLE,
-      rows: [DISTRIBUTION_PHASE_AIRDROP, DISTRIBUTION_PHASE_AIRDROP_ARTIST].map(
-        (phase) => ({
-          created_at: new Date(),
-          updated_at: new Date(),
-          card_id: CARD,
-          contract: MEMES_CONTRACT,
-          phase,
-          wallet: WALLET,
-          count: 1
-        })
-      )
+      rows: [
+        DISTRIBUTION_PHASE_AIRDROP,
+        DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+        DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      ].map((phase) => ({
+        created_at: new Date(),
+        updated_at: new Date(),
+        card_id: CARD,
+        contract: MEMES_CONTRACT,
+        phase,
+        wallet: WALLET,
+        count: 1
+      }))
     },
     {
       // It also subscribed to one edition.
@@ -466,16 +470,16 @@ describeWithSeed(
     }
   ],
   () => {
-    it('charges neither distribution airdrop when they come in two transactions', async () => {
+    it('charges only the subscription when a wallet also receives three distribution airdrops', async () => {
       await airdrop(FIRST, 101);
       await airdrop(SECOND, 102);
       await airdrop(THIRD, 103);
+      await airdrop(FOURTH, 104);
       await redeemSubscriptions();
 
-      // Only the third, the subscription airdrop, is charged. Before the fix
-      // the second was charged and took the edition the third needed.
+      // The Museum copy and the other free copies leave the credit for the fourth transfer.
       const after = await charges();
-      expect(after.perTransaction).toEqual([[THIRD, 1]]);
+      expect(after.perTransaction).toEqual([[FOURTH, 1]]);
       expect(after.balance).toBeCloseTo(1 - MEMES_MINT_PRICE, 10);
       expect(await wrongCharges()).toEqual([]);
     });

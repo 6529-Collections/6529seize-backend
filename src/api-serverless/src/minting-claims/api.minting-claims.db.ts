@@ -8,6 +8,7 @@ import {
   MINTING_MERKLE_ROOTS_TABLE,
   MEME_COLLABORATIONS_TABLE
 } from '@/constants';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import type { DbQueryOptions } from '@/db-query.options';
 import { sqlExecutor } from '@/sql-executor';
 import { subscriptionTables } from '@/subscriptions-identity/identity/subscription-tables';
@@ -287,6 +288,7 @@ export async function fetchMintingAllowlists(
 
 export interface MintingClaimRow {
   collaboration_credit?: string | null;
+  network_museum_wallet?: string | null;
   drop_id: string;
   contract: string;
   claim_id: number;
@@ -305,13 +307,21 @@ export interface MintingClaimRow {
   animation_details: string | null;
 }
 
+// The fixed allocation is written with the claim and survives subscription resets.
+function networkMuseumWallet(claimTable: string): string {
+  return `(SELECT MIN(allocation.wallet) FROM ${DISTRIBUTION_TABLE} allocation
+    WHERE allocation.contract = ${claimTable}.contract
+      AND allocation.card_id = ${claimTable}.claim_id
+      AND allocation.phase = '${DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM}') AS network_museum_wallet`;
+}
+
 export async function fetchMintingClaimByDropId(
   contract: string,
   dropId: string,
   options?: DbQueryOptions
 ): Promise<MintingClaimRow | null> {
   const rows = await sqlExecutor.execute<MintingClaimRow>(
-    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit
+    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit, ${networkMuseumWallet(MINTING_CLAIMS_TABLE)}
      FROM ${MINTING_CLAIMS_TABLE}
      WHERE contract = :contract
        AND drop_id = :dropId
@@ -328,7 +338,7 @@ export async function fetchMintingClaimByClaimId(
   options?: DbQueryOptions
 ): Promise<MintingClaimRow | null> {
   const rows = await sqlExecutor.execute<MintingClaimRow>(
-    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit
+    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit, ${networkMuseumWallet(MINTING_CLAIMS_TABLE)}
      FROM ${MINTING_CLAIMS_TABLE}
      WHERE contract = :contract
        AND claim_id = :claimId
@@ -358,6 +368,7 @@ export async function fetchMintingClaimsPage(
   return sqlExecutor.execute<MintingClaimsPageRow>(
     `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details,
       (SELECT credit FROM ${MEME_COLLABORATIONS_TABLE} collaboration WHERE collaboration.drop_id = claim.drop_id) AS collaboration_credit,
+      ${networkMuseumWallet('claim')},
       (:launchChainId IS NOT NULL AND EXISTS (SELECT 1 FROM ${DROP_FORGE_LAUNCHES_TABLE} launch
         WHERE launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id))) AS has_auto_launch_plan
      FROM ${MINTING_CLAIMS_TABLE} claim

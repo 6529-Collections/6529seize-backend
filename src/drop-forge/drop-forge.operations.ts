@@ -1,3 +1,4 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import {
   fetchDistributionReserveWallets,
@@ -288,6 +289,7 @@ export async function coordinateManual(
         id,
         async (record) => {
           if (operation === 'BEGIN') {
+            assertMuseumAirdropCanStart(record, actionHint);
             if (pending.launch_id === id || record.data.manual_lease)
               throw new LaunchSafetyError(
                 'A transaction is already in flight; wait for reconciliation before manual work'
@@ -331,6 +333,28 @@ export async function coordinateManual(
     ctx
   );
   return leaseId;
+}
+
+export function assertMuseumAirdropCanStart(
+  record: LaunchRecord,
+  actionHint: string | undefined
+): void {
+  if (actionHint !== 'NETWORK_MUSEUM_AIRDROP' || record.state === 'DRAFT')
+    return;
+  const museum = record.data.actions.find(
+    (action) =>
+      action.kind === 'AIRDROP' &&
+      action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  if (
+    museum?.state === 'CONFIRMED' ||
+    record.data.manual_transactions?.some(
+      (proof) => proof.action === actionHint && proof.state === 'PENDING'
+    )
+  )
+    throw new LaunchSafetyError(
+      'The Network Museum airdrop is already submitted or completed'
+    );
 }
 
 function ownsManualLease(

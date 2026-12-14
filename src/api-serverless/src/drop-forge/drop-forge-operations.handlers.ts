@@ -100,6 +100,7 @@ export async function coordinateDropForgeManualAction(
         action: Joi.string().valid(
           'ARTIST_AIRDROP',
           'TEAM_AIRDROP',
+          'NETWORK_MUSEUM_AIRDROP',
           'PHASE0_AIRDROP',
           'PHASE1_AIRDROP',
           'PHASE2_AIRDROP',

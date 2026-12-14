@@ -1,3 +1,6 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { assertMuseumAirdropCanStart } from '@/drop-forge/drop-forge.operations';
 import { claimAbi, LaunchChain } from '@/drop-forge/drop-forge.chain';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { reportPhaseCompletion } from '@/drop-forge/drop-forge.groups';
@@ -403,4 +406,44 @@ it('defers unconfirmed artist payment evidence and does not release a signed int
   );
   expect(payment.state).toBe('SIGNED');
   expect(inspect).toHaveBeenCalledTimes(1);
+});
+
+it('reconciles one Network Museum copy and protects the managed send against a retry', async () => {
+  const { record, receipt, chain, inspectTransaction } = setup(1);
+  const proof = record.data.manual_transactions![0];
+  const action = record.data.actions[1];
+  action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
+  action.recipients = [
+    {
+      address: NETWORK_MUSEUM_ALLOCATION.address,
+      amount: NETWORK_MUSEUM_ALLOCATION.count
+    }
+  ];
+  proof.action = 'NETWORK_MUSEUM_AIRDROP';
+  inspectTransaction.mockResolvedValue({
+    receipt,
+    calldata: claimAbi.encodeFunctionData('airdrop', [
+      record.data.contract,
+      record.data.claim_id,
+      [NETWORK_MUSEUM_ALLOCATION.address],
+      [1]
+    ])
+  });
+  expect(() => assertMuseumAirdropCanStart(record, proof.action)).toThrow(
+    'already submitted'
+  );
+  await reconcileManual(record, chain, testConfig);
+  await reconcileManual(record, chain, testConfig);
+  expect(action).toMatchObject({
+    state: 'CONFIRMED',
+    hash: proof.hash,
+    credited_tokens: 1
+  });
+  expect(inspectTransaction).toHaveBeenCalledTimes(1);
+  expect(() => assertMuseumAirdropCanStart(record, proof.action)).toThrow(
+    'already submitted or completed'
+  );
+  expect(() =>
+    assertMuseumAirdropCanStart(record, 'PHASE0_AIRDROP')
+  ).not.toThrow();
 });

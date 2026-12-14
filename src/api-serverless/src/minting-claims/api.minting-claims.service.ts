@@ -524,7 +524,11 @@ export async function patchMintingClaim(
     return null;
   }
 
-  if (isMemesContract && body.edition_size !== undefined) {
+  if (
+    isMemesContract &&
+    body.edition_size !== undefined &&
+    !updated.network_museum_wallet
+  ) {
     logger.info(
       `[MINTING_CLAIM_EDITION_SIZE_CHANGED] [CONTRACT ${contract}] [CLAIM_ID ${claimId}] [PREVIOUS ${existing.edition_size}] [UPDATED ${updated.edition_size}]`
     );

@@ -692,6 +692,7 @@ export * from '../models/ApiMemeLabMarketData';
 export * from '../models/ApiMemeLabMedia';
 export * from '../models/ApiMemeLabPage';
 export * from '../models/ApiMemeLabStats';
+export * from '../models/ApiMemesAirdropPolicy';
 export * from '../models/ApiMemesExtendedData';
 export * from '../models/ApiMemesExtendedDataNft';
 export * from '../models/ApiMemesExtendedDataPage';
@@ -1862,6 +1863,7 @@ import { ApiMemeLabMarketData } from '../models/ApiMemeLabMarketData';
 import { ApiMemeLabMedia } from '../models/ApiMemeLabMedia';
 import { ApiMemeLabPage } from '../models/ApiMemeLabPage';
 import { ApiMemeLabStats } from '../models/ApiMemeLabStats';
+import { ApiMemesAirdropPolicy } from '../models/ApiMemesAirdropPolicy';
 import { ApiMemesExtendedData                                    , ApiMemesExtendedDataTokenTypeEnum                              } from '../models/ApiMemesExtendedData';
 import { ApiMemesExtendedDataNft       , ApiMemesExtendedDataNftTokenTypeEnum                              } from '../models/ApiMemesExtendedDataNft';
 import { ApiMemesExtendedDataPage } from '../models/ApiMemesExtendedDataPage';
@@ -2291,7 +2293,7 @@ import { CreateDirectMessageWaveRequest } from '../models/CreateDirectMessageWav
 import { CreateWalletAuthSession201ResponseClass } from '../models/CreateWalletAuthSession201Response';
 import { DistributionNormalized } from '../models/DistributionNormalized';
 import { DistributionNormalizedPage } from '../models/DistributionNormalizedPage';
-import { DistributionOverview } from '../models/DistributionOverview';
+import { DistributionOverview          } from '../models/DistributionOverview';
 import { DistributionPhasesPage } from '../models/DistributionPhasesPage';
 import { DistributionPhoto } from '../models/DistributionPhoto';
 import { DistributionPhotoCompleteRequest } from '../models/DistributionPhotoCompleteRequest';
@@ -2299,7 +2301,7 @@ import { DistributionPhotoCompleteRequestPhoto } from '../models/DistributionPho
 import { DistributionPhotoCompleteResponse } from '../models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '../models/DistributionPhotosPage';
 import { LogoutWalletAuthSessionRequestClass } from '../models/LogoutWalletAuthSessionRequest';
-import { MintingClaim } from '../models/MintingClaim';
+import { MintingClaim                     } from '../models/MintingClaim';
 import { MintingClaimAnimationDetailsClass } from '../models/MintingClaimAnimationDetails';
 import { MintingClaimAnimationDetailsGlb , MintingClaimAnimationDetailsGlbFormatEnum    } from '../models/MintingClaimAnimationDetailsGlb';
 import { MintingClaimAnimationDetailsHtml, MintingClaimAnimationDetailsHtmlFormatEnum   } from '../models/MintingClaimAnimationDetailsHtml';
@@ -2578,6 +2580,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiMemeCollaborationInvitationStatusEnum",
     "ApiMemeCollaborationResponseRequestActionEnum",
     "ApiMemeLabTokenTypeEnum",
+    "ApiMemesAirdropPolicy",
     "ApiMemesExtendedDataTokenTypeEnum",
     "ApiMemesExtendedDataNftTokenTypeEnum",
     "ApiModeratedProfileStatus",

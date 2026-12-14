@@ -1,9 +1,11 @@
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import {
@@ -241,6 +243,22 @@ export async function replaceMemesTeamAirdrops(
   airdrops: Array<{ address: string; count: number }>,
   ctx: RequestContext
 ): Promise<void> {
+  const museum = await sqlExecutor.oneOrNull<{ wallet: string }>(
+    `SELECT wallet FROM ${DISTRIBUTION_TABLE}
+     WHERE contract = :contract AND card_id = :cardId AND phase = :phase
+     LIMIT 1`,
+    {
+      contract: contract.toLowerCase(),
+      cardId,
+      phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    },
+    { wrappedConnection: ctx.connection }
+  );
+  if (museum)
+    throw new LaunchSafetyError(
+      'Team airdrops are unavailable under the Network Museum policy'
+    );
+
   const wallets = await fetchDistributionReserveWallets(ctx);
   const reserved = wallets.length
     ? await sqlExecutor.execute<{ wallet: string }>(

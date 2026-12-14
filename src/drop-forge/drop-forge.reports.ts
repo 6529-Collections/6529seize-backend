@@ -49,7 +49,8 @@ function airdropGroup(data: LaunchData, action: LaunchAction): LaunchAction[] {
 function actionLabel(action: LaunchAction): string {
   return (action.label ?? 'Airdrops')
     .replace('Airdrop - Artist', 'Artist airdrops')
-    .replace('Airdrop - Team', 'Team airdrops');
+    .replace('Airdrop - Team', 'Team airdrops')
+    .replace('Airdrop - Network Museum', 'Network Museum airdrop');
 }
 
 function operationName(data: LaunchData, action: LaunchAction): string {

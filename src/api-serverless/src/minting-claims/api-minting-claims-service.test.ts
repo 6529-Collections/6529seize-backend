@@ -488,6 +488,31 @@ describe('patchMintingClaim', () => {
     }
   );
 
+  it('does not recreate the old Museum allocation when an edition size changes', async () => {
+    const existing = baseClaim({
+      claim_id: 595,
+      edition_size: null,
+      network_museum_wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c'
+    });
+    const updated = { ...existing, edition_size: 328 };
+    fetchMintingClaimByClaimIdMock
+      .mockReset()
+      .mockResolvedValueOnce(existing)
+      .mockResolvedValueOnce(updated);
+    updateMintingClaimIfEditableMock.mockResolvedValue(true);
+
+    await expect(
+      patchMintingClaim(
+        existing.contract,
+        existing.claim_id,
+        { edition_size: 328 },
+        true
+      )
+    ).resolves.toEqual(updated);
+    expect(upsertAutomaticAirdropsForPhaseMock).not.toHaveBeenCalled();
+    expect(refreshNormalizedAirdrops).not.toHaveBeenCalled();
+  });
+
   it('uses the write pool when patching edition_size so reserve sync sees the latest claim row', async () => {
     const existing = baseClaim({ edition_size: null });
     const updated = baseClaim({ edition_size: 500 });

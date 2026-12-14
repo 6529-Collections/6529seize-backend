@@ -8,6 +8,7 @@ import {
 } from '@/competitions/competition-event.repository';
 import {
   DISTRIBUTION_PHASE_AIRDROP_TEAM,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST
 } from '@/airdrop-phases';
 import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
@@ -46,6 +47,12 @@ import {
   memeCardDropMappingsDb,
   MemeCardDropMappingsDb
 } from '@/minting-claims/meme-card-drop-mappings.db';
+
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY,
+  NETWORK_MUSEUM_ALLOCATION
+} from './memes-airdrop-policy';
 
 async function resolveAnimationDetails(
   animationUrl: string,
@@ -223,9 +230,9 @@ export class MintingClaimsService {
     await this.mintingClaimsDb.createMintingClaim([enriched], ctx);
     await this.saveMemeCardMappingIfMainStageWinner(dropId, nextClaimId, ctx);
 
-    const teamWalletRows = await fetchTeamWalletRows();
+    const networkMuseum =
+      airdropPolicyForMint(nextClaimId) === NETWORK_MUSEUM_AIRDROP_POLICY;
     const airdropConfigEntries = parseAirdropConfigFromMetadatas(metadatas);
-    const teamAirdrops = buildTeamAirdrops(teamWalletRows);
 
     const artistWalletCountMap = new Map<string, number>();
     for (const { address, count } of airdropConfigEntries) {
@@ -253,8 +260,12 @@ export class MintingClaimsService {
     await upsertAutomaticAirdropsForPhase(
       MEMES_CONTRACT,
       nextClaimId,
-      DISTRIBUTION_PHASE_AIRDROP_TEAM,
-      teamAirdrops,
+      networkMuseum
+        ? DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+        : DISTRIBUTION_PHASE_AIRDROP_TEAM,
+      networkMuseum
+        ? [NETWORK_MUSEUM_ALLOCATION]
+        : buildTeamAirdrops(await fetchTeamWalletRows()),
       ctx.connection,
       true
     );

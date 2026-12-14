@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { getAddress, ZeroHash } from 'ethers';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
-import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
+import {
+  DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+  DISTRIBUTION_PHASE_AIRDROP_TEAM
+} from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import {
   DistributionRow,
@@ -233,6 +238,26 @@ function buildPhaseActions(
   return actions;
 }
 
+function validateNetworkMuseumAllocation(rows: DistributionRow[]): boolean {
+  const museum = deriveAirdropRecipients(rows, [
+    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  ]);
+  if (museum.length > 0) {
+    const [recipient] = museum;
+    if (
+      museum.length !== 1 ||
+      recipient.address.toLowerCase() !==
+        NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() ||
+      recipient.amount !== NETWORK_MUSEUM_ALLOCATION.count ||
+      rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
+    )
+      throw new LaunchSafetyError(
+        'Network Museum allocations do not match the airdrop policy'
+      );
+  }
+  return museum.length > 0;
+}
+
 export function buildLaunchPlan(
   config: DropForgeConfig,
   claim: number,
@@ -243,9 +268,11 @@ export function buildLaunchPlan(
 ): LaunchData {
   validateLaunchInput(claim, input, source, now, immediate);
   const phases = buildPhases(input, source);
+  const networkMuseum = validateNetworkMuseumAllocation(source.rows);
   const categories = DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.filter(
     (name) =>
       name === 'Airdrop' ||
+      (name === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM && networkMuseum) ||
       (name === 'Airdrop - Artist' && input.include_artist_airdrops) ||
       (name === 'Airdrop - Team' && input.include_team_airdrops)
   );
