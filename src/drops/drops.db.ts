@@ -2548,7 +2548,9 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     const dbResult = await this.db.execute<{
       drop_id: string;
       created_at: number;
-      is_deleted: boolean;
+      // `dd.id is not null` is a BIGINT expression in MySQL, so the driver
+      // returns 0 or 1 here, not a boolean.
+      is_deleted: number | boolean;
     }>(
       `
       select
@@ -2567,7 +2569,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     const trace: { drop_id: string; is_deleted: boolean }[] = dbResult.map(
       (entity) => ({
         drop_id: entity.drop_id,
-        is_deleted: entity.is_deleted
+        is_deleted: Number(entity.is_deleted) === 1
       })
     );
     trace.push({ drop_id: dropId, is_deleted: false });
