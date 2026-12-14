@@ -4,7 +4,11 @@ import {
   legacyGetView,
   withLegacyCompetitionGetFacade
 } from '@/competitions/legacy-competition-get-facade';
-import { DROPS_TABLE, WAVES_TABLE } from '@/constants';
+import {
+  DROPS_TABLE,
+  WAVE_READER_METRICS_TABLE,
+  WAVES_TABLE
+} from '@/constants';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import { IdentitiesDb } from '@/identities/identities.db';
 import { SqlExecutor } from '@/sql-executor';
@@ -62,7 +66,16 @@ describe('hot GET query sources', () => {
         if (sql.includes('information_schema.columns')) return [];
         queries.push(legacyCompetitionGetSql(sql));
         options.push(opts);
-        return [];
+        // The unread summary's read positions: one row, so it counts too.
+        return sql.includes('AS chat_replies_collapsed')
+          ? [
+              {
+                wave_id: 'scope-wave',
+                latest_read_timestamp: 1,
+                chat_replies_collapsed: false
+              }
+            ]
+          : [];
       }
     );
     const repo = new WavesApiDb(() => ({ execute }) as unknown as SqlExecutor);
@@ -87,22 +100,27 @@ describe('hot GET query sources', () => {
       );
       expect(isLegacyCompetitionGetFacadeScope()).toBe(true);
     });
-    expect(queries).toHaveLength(4);
-    for (const sql of queries) {
+    expect(queries).toHaveLength(5);
+    // The unread summary's count (queries[2]) reads drops only; its wave
+    // settings come from the read positions (queries[1]).
+    queries.forEach((sql, index) => {
       expect(new Set(sql.match(/\blegacy_get_\w+/g))).toEqual(
-        new Set([legacyGetView(WAVES_TABLE)])
+        new Set(index === 2 ? [] : [legacyGetView(WAVES_TABLE)])
       );
       expect(sql).not.toContain(legacyGetView(DROPS_TABLE));
       expect(sql).not.toContain('USE INDEX');
-    }
+    });
     const normalizedQueries = queries.map((sql) =>
       sql.replace(/\s+/g, ' ').toLowerCase()
     );
     expect(normalizedQueries[0]).toContain(`from ${DROPS_TABLE} legacy_drop`);
     expect(normalizedQueries[0]).toContain(`from ${DROPS_TABLE} latest_drop`);
     expect(normalizedQueries[0]).toContain(`left join ${DROPS_TABLE} d`);
-    expect(normalizedQueries[1]).toContain(`from ${DROPS_TABLE} d`);
-    expect(normalizedQueries[3]).toContain(`join ${DROPS_TABLE} d`);
+    expect(normalizedQueries[1]).toContain(
+      `from ${WAVE_READER_METRICS_TABLE} r`
+    );
+    expect(normalizedQueries[2]).toContain(`from ${DROPS_TABLE} d`);
+    expect(normalizedQueries[4]).toContain(`join ${DROPS_TABLE} d`);
     expect(options[0]).toEqual({
       wrappedConnection: connection,
       forcePool: DbPoolName.WRITE
