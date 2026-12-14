@@ -1,14 +1,11 @@
 import { inSequence } from '@/db/in-sequence';
 import { IdentityNotificationCause } from '../entities/IIdentityNotification';
-import { Logger } from '../logging';
 import { RequestContext } from '../request.context';
 import { ConnectionWrapper } from '../sql-executor';
 import { Timer } from '../time';
 import {
   identityNotificationsDb,
-  IdentityNotificationsDb,
-  notificationDropIdsFit,
-  notificationLeftOutMessage
+  IdentityNotificationsDb
 } from './identity-notifications.db';
 import type { NewIdentityNotification } from './identity-notifications.db';
 import {
@@ -30,8 +27,6 @@ import {
 } from './user-notification.types';
 
 export class UserNotifier {
-  private readonly logger = Logger.get(UserNotifier.name);
-
   constructor(
     private readonly identityNotificationsDb: IdentityNotificationsDb
   ) {}
@@ -549,12 +544,6 @@ export class UserNotifier {
         alreadyNotifiedIdentityIds.has(recipientId) ||
         notificationsByRecipient.has(recipientId)
       ) {
-        return;
-      }
-      // A notice naming a drop made on the 6529 Network can't be stored yet.
-      // It leaves the recipient's slot free for the next notice down.
-      if (!notificationDropIdsFit(notification)) {
-        this.logger.warn(notificationLeftOutMessage(notification));
         return;
       }
       notificationsByRecipient.set(recipientId, notification);

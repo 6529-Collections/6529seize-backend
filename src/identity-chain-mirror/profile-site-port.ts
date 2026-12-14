@@ -123,7 +123,7 @@ function markedSource(record: ChainFeedRecord): ProfileSiteChange['source'] {
  * away) or a write without a version is not a change of the person's
  * document and is left out.
  */
-export function toChange(
+function toChange(
   block: ChainFeedBlock,
   record: ChainFeedRecord
 ): ProfileSiteChange | null {

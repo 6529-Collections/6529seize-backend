@@ -16,18 +16,6 @@ import {
   PrimaryGeneratedColumn
 } from 'typeorm';
 
-/**
- * Characters a drop id takes in the moderation tables (hidden drops,
- * reports, drop states, pre-publication checks and the audit log's
- * `target_drop_id`). A drop made on the 6529 Network has its 66-character
- * chain id as its 6529.io id, so hiding or reporting one is refused until
- * the columns are widened. Raise it only with a migration that widens the
- * live columns before the schema sync, in the same run
- * (`runMigrationBeforeSchemaSync`): the sync changes a varchar length, in
- * either direction, by dropping the column and adding it back empty.
- */
-export const CONTENT_MODERATION_DROP_ID_MAX_LENGTH = 50;
-
 export enum ContentReportReason {
   SCAM_OR_PHISHING = 'SCAM_OR_PHISHING',
   PRIVATE_INFORMATION_OR_DOXXING = 'PRIVATE_INFORMATION_OR_DOXXING',
@@ -97,11 +85,7 @@ export class ContentModerationHiddenDropEntity {
   readonly profile_id!: string;
 
   @Index(`${CONTENT_MODERATION_HIDDEN_DROPS_TABLE}_drop_idx`)
-  @Column({
-    type: 'varchar',
-    length: CONTENT_MODERATION_DROP_ID_MAX_LENGTH,
-    nullable: false
-  })
+  @Column({ type: 'varchar', length: 50, nullable: false })
   readonly drop_id!: string;
 
   @Column({ type: 'bigint', nullable: false })
@@ -122,11 +106,7 @@ export class ContentModerationReportEntity {
   @PrimaryColumn({ type: 'varchar', length: 36 })
   readonly id!: string;
 
-  @Column({
-    type: 'varchar',
-    length: CONTENT_MODERATION_DROP_ID_MAX_LENGTH,
-    nullable: false
-  })
+  @Column({ type: 'varchar', length: 50, nullable: false })
   readonly drop_id!: string;
 
   @Column({ type: 'varchar', length: 50, nullable: false })
@@ -183,10 +163,7 @@ export class ContentModerationReportEntity {
 
 @Entity(CONTENT_MODERATION_DROP_STATES_TABLE)
 export class ContentModerationDropStateEntity {
-  @PrimaryColumn({
-    type: 'varchar',
-    length: CONTENT_MODERATION_DROP_ID_MAX_LENGTH
-  })
+  @PrimaryColumn({ type: 'varchar', length: 50 })
   readonly drop_id!: string;
 
   @Index(`${CONTENT_MODERATION_DROP_STATES_TABLE}_status_idx`)
@@ -264,11 +241,7 @@ export class ContentModerationAuditLogEntity {
   @Column({ type: 'varchar', length: 64, nullable: false })
   readonly action!: string;
 
-  @Column({
-    type: 'varchar',
-    length: CONTENT_MODERATION_DROP_ID_MAX_LENGTH,
-    nullable: true
-  })
+  @Column({ type: 'varchar', length: 50, nullable: true })
   readonly target_drop_id!: string | null;
 
   @Column({ type: 'varchar', length: 50, nullable: true })
@@ -302,11 +275,7 @@ export class ContentModerationPrePublicationCheckEntity {
   readonly id!: string;
 
   @Index(`${CONTENT_MODERATION_PRE_PUBLICATION_CHECKS_TABLE}_drop_idx`)
-  @Column({
-    type: 'varchar',
-    length: CONTENT_MODERATION_DROP_ID_MAX_LENGTH,
-    nullable: false
-  })
+  @Column({ type: 'varchar', length: 50, nullable: false })
   readonly drop_id!: string;
 
   @Column({ type: 'varchar', length: 50, nullable: false })
