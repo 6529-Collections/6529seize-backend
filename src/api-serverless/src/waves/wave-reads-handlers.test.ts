@@ -1,13 +1,17 @@
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { dropsService } from '@/api/drops/drops.api.service';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { waveApiService } from '@/api/waves/wave.api.service';
 import { waveDecisionsApiService } from '@/api/waves/wave-decisions-api.service';
 import { AuthenticationContext } from '@/auth-context';
-import { BadRequestException } from '@/exceptions';
+import { BadRequestException, NotFoundException } from '@/exceptions';
 import {
   handleGetWaveDecisions,
   handleGetWaveLeaderboard,
   handleGetWaveOutcomeDistribution,
   handleGetWaveOutcomes,
+  handleGetWaves,
+  handleGetWaveVotersInfo,
   handleListWaveCurationDrops,
   handleSearchDropsInWave
 } from './wave-reads.handlers';
@@ -169,5 +173,100 @@ describe('wave read handlers', () => {
       { wave_id: 'wave-1', curation_id: 'curation-1', page: 1, page_size: 10 },
       ctx
     );
+  });
+
+  it('searches waves with the old default limit', async () => {
+    const search = jest
+      .spyOn(waveApiService, 'searchWaves')
+      .mockResolvedValue([]);
+
+    await handleGetWaves(request({}));
+    expect(search).toHaveBeenCalledWith({ limit: 20 }, ctx);
+  });
+
+  it('passes the author as a profile id and reads the DM flag', async () => {
+    const search = jest
+      .spyOn(waveApiService, 'searchWaves')
+      .mockResolvedValue([]);
+    const author = jest
+      .spyOn(identityFetcher, 'getProfileIdByIdentityKeyOrThrow')
+      .mockResolvedValue('profile-1');
+
+    await handleGetWaves(
+      request(
+        {},
+        {
+          author: 'punk6529',
+          direct_message: 'false',
+          limit: '50',
+          serial_no_less_than: '7'
+        }
+      )
+    );
+    expect(author).toHaveBeenCalledWith(
+      { identityKey: 'punk6529' },
+      { timer: undefined }
+    );
+    expect(search).toHaveBeenCalledWith(
+      {
+        author: 'profile-1',
+        direct_message: false,
+        limit: 50,
+        serial_no_less_than: 7
+      },
+      ctx
+    );
+  });
+
+  it('answers 404 for an unknown author without searching', async () => {
+    const search = jest.spyOn(waveApiService, 'searchWaves');
+    jest
+      .spyOn(identityFetcher, 'getProfileIdByIdentityKeyOrThrow')
+      .mockRejectedValue(new NotFoundException('Profile not found'));
+
+    await expect(
+      handleGetWaves(request({}, { author: 'nobody' }))
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it.each([{ limit: '51' }, { limit: '0' }, { group_id: '' }])(
+    'refuses the wave search %o',
+    async (query) => {
+      const search = jest.spyOn(waveApiService, 'searchWaves');
+
+      await expect(handleGetWaves(request({}, query))).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      expect(search).not.toHaveBeenCalled();
+    }
+  );
+
+  it('reads voters with the old defaults', async () => {
+    const voters = jest
+      .spyOn(dropsService, 'findVotersInfo')
+      .mockResolvedValue({ page: 1, next: false, count: 0, data: [] });
+
+    await handleGetWaveVotersInfo(request({ id: 'wave-1' }));
+    expect(voters).toHaveBeenCalledWith(
+      {
+        wave_id: 'wave-1',
+        page_size: 50,
+        page: 1,
+        sort_direction: 'DESC',
+        sort: 'ABSOLUTE',
+        drop_id: null
+      },
+      ctx
+    );
+  });
+
+  it('refuses an unknown voters sort', async () => {
+    const voters = jest.spyOn(dropsService, 'findVotersInfo');
+
+    await expect(
+      handleGetWaveVotersInfo(request({ id: 'wave-1' }, { sort: 'LOUDEST' }))
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(voters).not.toHaveBeenCalled();
   });
 });
