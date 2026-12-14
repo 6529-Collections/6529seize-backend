@@ -231,6 +231,25 @@ describe('CommunityMembersDb every-identity list', () => {
     expect(execute.mock.calls[0][1]).toEqual({ member_search: 'alice' });
   });
 
+  it.each(['level_raw; drop table identities', null])(
+    'orders by level when the sort is not one of the options (%s)',
+    async (sort) => {
+      const { db, execute } = dbOver(new UserGroupsService(mock(), mock()));
+
+      await db.getCommunityMembers(
+        { ...everyIdentityQuery, sort: sort as never },
+        {}
+      );
+
+      const sql = (execute.mock.calls[0][0] as string).replace(/\s+/g, ' ');
+      expect(sql).toContain(
+        'order by cm.level_raw DESC, cm.consolidation_key DESC limit 20 offset 40'
+      );
+      expect(sql).not.toContain('drop table');
+      expect(sql).not.toContain('cm.null');
+    }
+  );
+
   it('keeps reading a group through its generated view', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const db = new CommunityMembersDb(

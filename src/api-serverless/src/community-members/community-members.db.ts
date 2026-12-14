@@ -42,22 +42,26 @@ const MEMBER_COLUMNS = `
         cm.consolidation_key as consolidation_key`;
 
 /**
- * What each sort option orders by, for the options that are not an identities
- * column of the same name.
+ * What each sort option orders by. Only these fixed expressions reach the
+ * SQL, never the requested value itself.
  */
-const SORT_EXPRESSIONS: Partial<Record<ApiCommunityMembersSortOption, string>> =
-  {
-    [ApiCommunityMembersSortOption.Display]:
-      'ifnull(cm.handle, cm.primary_address)',
-    [ApiCommunityMembersSortOption.Level]: 'cm.level_raw',
-    [ApiCommunityMembersSortOption.CombinedTdh]: '(cm.tdh + cm.xtdh)',
-    [ApiCommunityMembersSortOption.TdhRate]: 'cm.basetdh_rate',
-    [ApiCommunityMembersSortOption.CombinedTdhRate]:
-      '(cm.basetdh_rate + cm.xtdh_rate)',
-    [ApiCommunityMembersSortOption.XtdhOutgoing]: 'cm.granted_xtdh',
-    [ApiCommunityMembersSortOption.XtdhIncoming]:
-      '(cm.xtdh - (cm.produced_xtdh - cm.granted_xtdh))'
-  };
+const SORT_EXPRESSIONS: Record<ApiCommunityMembersSortOption, string> = {
+  [ApiCommunityMembersSortOption.Display]:
+    'ifnull(cm.handle, cm.primary_address)',
+  [ApiCommunityMembersSortOption.Level]: 'cm.level_raw',
+  [ApiCommunityMembersSortOption.Tdh]: 'cm.tdh',
+  [ApiCommunityMembersSortOption.TdhRate]: 'cm.basetdh_rate',
+  [ApiCommunityMembersSortOption.Rep]: 'cm.rep',
+  [ApiCommunityMembersSortOption.Cic]: 'cm.cic',
+  [ApiCommunityMembersSortOption.Xtdh]: 'cm.xtdh',
+  [ApiCommunityMembersSortOption.XtdhRate]: 'cm.xtdh_rate',
+  [ApiCommunityMembersSortOption.XtdhOutgoing]: 'cm.granted_xtdh',
+  [ApiCommunityMembersSortOption.XtdhIncoming]:
+    '(cm.xtdh - (cm.produced_xtdh - cm.granted_xtdh))',
+  [ApiCommunityMembersSortOption.CombinedTdh]: '(cm.tdh + cm.xtdh)',
+  [ApiCommunityMembersSortOption.CombinedTdhRate]:
+    '(cm.basetdh_rate + cm.xtdh_rate)'
+};
 
 /**
  * The view the group SQL builder writes for a group without any criteria:
@@ -104,7 +108,12 @@ export class CommunityMembersDb extends LazyDbAccessCompatibleService {
   }
 
   private getSortExpression(query: CommunityMembersQuery): string {
-    return SORT_EXPRESSIONS[query.sort] ?? `cm.${query.sort}`;
+    // A sort outside the options (the query schema lets null through) gets
+    // the default order instead of a place in the SQL.
+    return (
+      SORT_EXPRESSIONS[query.sort] ??
+      SORT_EXPRESSIONS[ApiCommunityMembersSortOption.Level]
+    );
   }
 
   /** A page of the members of a generated group view. */
