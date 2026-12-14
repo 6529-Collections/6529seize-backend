@@ -22,7 +22,9 @@ import express from 'express';
 import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import { getAuthenticatedProfileIdOrNull } from '@/api/auth/auth';
 import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
+import type { GetDropMediaUploadStatusRequest } from '@/api/generated/routes/operations';
 import { mediaUploadReadyWait } from '@/api/media/media-upload-ready-wait';
 import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import {
@@ -31,6 +33,7 @@ import {
 } from '@/entities/IDropMediaUpload';
 import { Timer } from '@/time';
 import { uploadMediaService } from '../media/upload-media.service';
+import { handleGetDropMediaUploadStatus } from './drops-media.handlers';
 import dropsMediaRoutes from './drops-media.routes';
 
 function upload(
@@ -63,6 +66,13 @@ describe('drop media routes hold a processing image', () => {
     app.use((req, _res, next) => {
       (req as any).timer = new Timer(`${req.method} ${req.url}`);
       next();
+    });
+    // The status GET is generated from the spec; this mounts its handler
+    // the way the generated router does, after auth.
+    app.get('/drop-media/uploads/:media_upload_id', (req, res, next) => {
+      handleGetDropMediaUploadStatus(
+        req as unknown as GetDropMediaUploadStatusRequest
+      ).then((body) => res.send(body), next);
     });
     app.use('/drop-media', dropsMediaRoutes);
     app.use(customErrorMiddleware());
@@ -167,6 +177,23 @@ describe('drop media routes hold a processing image', () => {
 
     expect((await status()).status).toBe(403);
     expect(untilSettled).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 before any read for a caller without a profile', async () => {
+    jest.mocked(getAuthenticatedProfileIdOrNull).mockResolvedValueOnce(null);
+
+    const response = await status();
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: 'Please create a profile first'
+    });
+    expect(findOnReplica).not.toHaveBeenCalled();
+  });
+
+  it('answers 400 for an id that is not a UUID', async () => {
+    expect((await fetch(`${url}/uploads/not-a-uuid`)).status).toBe(400);
+    expect(findOnReplica).not.toHaveBeenCalled();
   });
 
   it('answers completion with the outcome the hold saw', async () => {

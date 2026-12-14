@@ -101,6 +101,7 @@ const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
 // The generated router names a path parameter as the spec does. The
 // parameters are positional, so the route still matches the same URLs.
 const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
+  ['/api/proxies/:proxy_id', '/api/proxies/:proxyId'],
   ['/api/waves/:wave_id/outcomes', '/api/waves/:waveId/outcomes'],
   [
     '/api/waves/:wave_id/outcomes/:index/distribution',
@@ -130,6 +131,11 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/rep/categories', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/availability', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/top', GENERATED_ROUTE_SOURCE],
+  ['/api/ratings/credit', GENERATED_ROUTE_SOURCE],
+  ['/api/proxies/:proxy_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/uploads/:media_upload_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups/:group_id', GENERATED_ROUTE_SOURCE],
   ['/api/blocks', GENERATED_ROUTE_SOURCE],
   ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
   ['/api/consolidations', GENERATED_ROUTE_SOURCE],
