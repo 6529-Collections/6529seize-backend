@@ -1630,35 +1630,48 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     },
     ctx: RequestContext
   ): Promise<DropEntity[]> {
+    // The GET facade rewrites only tables after FROM or JOIN, so the drops
+    // table after STRAIGHT_JOIN is chosen here, as the facade would.
+    const projectedDrops = isLegacyCompetitionGetFacadeScope()
+      ? legacyGetView(DROPS_TABLE)
+      : DROPS_TABLE;
     try {
       ctx.timer?.start(`${this.constructor.name}->findCuratedProfileWaveDrops`);
+      // Resolve each profile wave's curation once, then read only that
+      // curation's drops. STRAIGHT_JOIN keeps that order: started from the
+      // drops by wave instead, it reads every drop in every profile wave.
       return await this.db.execute<DropEntity>(
         `
         select d.*
-        from ${PROFILE_WAVES_TABLE} pw
-        join ${legacyGetView(WAVES_TABLE)} w on w.id = pw.wave_id
-        left join ${WAVE_CURATIONS_TABLE} selected_curation
-          on selected_curation.id = pw.profile_curation_id
-          and selected_curation.wave_id = pw.wave_id
-        left join ${WAVE_CURATIONS_TABLE} fallback_curation
-          on fallback_curation.id = (
-            select wcg.id
-            from ${WAVE_CURATIONS_TABLE} wcg
-            where wcg.wave_id = pw.wave_id
-            order by wcg.created_at asc, wcg.id asc
-            limit 1
-          )
-        join ${DROP_CURATIONS_TABLE} dc
-          on dc.wave_id = pw.wave_id
-          and dc.curation_id = coalesce(
-            selected_curation.id,
-            fallback_curation.id
-          )
-        join ${DROPS_TABLE} d
+        from (
+          select
+            pw.wave_id,
+            coalesce(
+              (
+                select selected_curation.id
+                from ${WAVE_CURATIONS_TABLE} selected_curation
+                where selected_curation.id = pw.profile_curation_id
+                  and selected_curation.wave_id = pw.wave_id
+              ),
+              (
+                select fallback_curation.id
+                from ${WAVE_CURATIONS_TABLE} fallback_curation
+                where fallback_curation.wave_id = pw.wave_id
+                order by fallback_curation.created_at asc, fallback_curation.id asc
+                limit 1
+              )
+            ) as curation_id
+          from ${PROFILE_WAVES_TABLE} pw
+          join ${legacyGetView(WAVES_TABLE)} w on w.id = pw.wave_id
+          where ${waveReadAccessSql('w', false)}
+            and coalesce(w.is_direct_message, false) = false
+        ) profile_curation
+        straight_join ${DROP_CURATIONS_TABLE} dc
+          on dc.wave_id = profile_curation.wave_id
+          and dc.curation_id = profile_curation.curation_id
+        straight_join ${projectedDrops} d
           on d.id = dc.drop_id
-          and d.wave_id = pw.wave_id
-        where ${waveReadAccessSql('w', false)}
-          and coalesce(w.is_direct_message, false) = false
+          and d.wave_id = profile_curation.wave_id
         order by d.serial_no desc
         limit :limit offset :offset
       `,
