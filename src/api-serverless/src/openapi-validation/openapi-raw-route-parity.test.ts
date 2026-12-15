@@ -164,7 +164,10 @@ const handlers = {
       })
     );
     if (request.client === 'native') {
-      res.status(201).send({ token: 'native-token' });
+      // A token that is not a string is not an ApiSession.
+      res
+        .status(201)
+        .send({ token: request.address === 'bad' ? 7 : 'native-token' });
       return;
     }
     res.setHeader('Set-Cookie', [
@@ -689,10 +692,21 @@ describe('raw generated routes answer as hand-written ones', () => {
     await answers(generatedRouter('log', recorded), [
       { method: 'GET', path: '/proofs/root', token: true },
       { method: 'GET', path: '/proofs/none', token: true },
-      { method: 'GET', path: '/reports/memes?download=true', token: true }
+      { method: 'GET', path: '/reports/memes?download=true', token: true },
+      {
+        method: 'POST',
+        path: '/sessions',
+        body: '{"address":"0xabc","client":"web"}'
+      },
+      {
+        method: 'POST',
+        path: '/sessions',
+        body: '{"address":"bad","client":"native"}'
+      }
     ]);
 
-    // `null` is not an ApiProof: the one mismatch, from the second answer.
+    // `null` is not an ApiProof, and a numeric token is not an ApiSession:
+    // the only mismatches, from the second answer and the last (a 201).
     expect(recorded).toEqual([
       {
         event: 'openapi_contract_mismatch',
@@ -701,6 +715,15 @@ describe('raw generated routes answer as hand-written ones', () => {
           direction: 'response',
           outcome: 'response_mismatch',
           status: 200
+        })
+      },
+      {
+        event: 'openapi_contract_mismatch',
+        fields: expect.objectContaining({
+          operationId: 'createSession',
+          direction: 'response',
+          outcome: 'response_mismatch',
+          status: 201
         })
       }
     ]);

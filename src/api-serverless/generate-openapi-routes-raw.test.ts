@@ -178,6 +178,18 @@ describe('x-6529-router.responseMode: raw', () => {
       )
     ).toEqual(['r']);
     expect(
+      responseValidators(
+        documentWith(
+          { '201': { content: JSON_THING }, '400': {} },
+          undefined,
+          'post'
+        )
+      )
+    ).toEqual(['r']);
+    expect(
+      responseValidators(documentWith({ '204': {} }, undefined, 'post'))
+    ).toEqual([]);
+    expect(
       responseValidators(documentWith({ '200': { content: CSV } }))
     ).toEqual([]);
     expect(

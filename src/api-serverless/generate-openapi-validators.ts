@@ -26,7 +26,7 @@ export type ValidatedOperationSource = {
   readonly method: string;
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
-  /** A raw route declared with `x-6529-router.responseMode`; its JSON 200 is validated. */
+  /** A raw route declared with `x-6529-router.responseMode`; the JSON of its one documented 2xx is validated. */
   readonly declaredRawResponse?: boolean;
   readonly operation: {
     readonly parameters?: ReadonlyArray<unknown>;
@@ -683,12 +683,12 @@ function addOperation(
   }
 
   const responses = operation.responses ?? {};
-  const responseSchema =
-    source.responseMode === 'json' || source.declaredRawResponse === true
-      ? jsonContentSchema(
-          isObject(responses['200']) ? responses['200'].content : undefined
-        )
-      : undefined;
+  const responseStatus = validatedResponseStatus(source, responses);
+  const response =
+    responseStatus === undefined ? undefined : responses[responseStatus];
+  const responseSchema = jsonContentSchema(
+    isObject(response) ? response.content : undefined
+  );
   if (responseSchema !== undefined) {
     addValidator(
       builder,
@@ -696,7 +696,7 @@ function addOperation(
       'r',
       convertOpenApiSchema(
         responseSchema,
-        `${pointer}/responses/200`,
+        `${pointer}/responses/${responseStatus}`,
         builder.propertyNames
       ) as JsonObject
     );
@@ -719,6 +719,21 @@ function addOperation(
       : {}),
     validatesResponse: responseSchema !== undefined
   };
+}
+
+/**
+ * The response whose JSON body is validated: the `200` of a JSON route, and
+ * the one documented 2xx of a route declared raw with
+ * `x-6529-router.responseMode` (the route generator refuses any other count).
+ */
+function validatedResponseStatus(
+  source: ValidatedOperationSource,
+  responses: Record<string, unknown>
+): string | undefined {
+  if (source.declaredRawResponse === true) {
+    return Object.keys(responses).find((status) => /^2\d\d$/.test(status));
+  }
+  return source.responseMode === 'json' ? '200' : undefined;
 }
 
 function convertComponentSchemas(
