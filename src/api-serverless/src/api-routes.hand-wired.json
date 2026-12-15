@@ -1126,11 +1126,6 @@
   },
   {
     "method": "GET",
-    "path": "/waves/:id/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/waves/:id/logs",
     "reason": "legacy, migrate"
   },
