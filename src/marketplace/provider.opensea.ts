@@ -341,7 +341,6 @@ export function describeIndexedMarketOrder(
   return describeMarketOrder(provider, asset, side, quantity);
 }
 
-/** Recheck indexed discovery with the same signed-order boundary as live orders. */
 function plainRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -369,6 +368,7 @@ export function indexedListingCheckInputs(value: unknown): unknown {
   };
 }
 
+/** Recheck indexed discovery with the same signed-order boundary as live orders. */
 export function describeIndexedMarketListing(
   value: unknown,
   asset: MarketAsset,
