@@ -16,7 +16,6 @@ import { describeWithSeed } from '@/tests/_setup/seed';
 import {
   CommunityMintMetricsQueryParams,
   MetricsDb,
-  MINT_METRICS_PAGE_FIRST_MAX_CARDS,
   readsMintMetricsPageFirst
 } from './MetricsDb';
 
@@ -298,13 +297,31 @@ const queryArbitrary: fc.Arbitrary<CommunityMintMetricsQueryParams> = fc.record(
 );
 
 describe('readsMintMetricsPageFirst', () => {
-  it('sums card by card only for descending pages within the newest cards', () => {
+  it.each([
+    [1, 5, true],
+    [1, 50, true],
+    [1, 100, true],
+    [4, 25, true],
+    [2, 50, true],
+    [1, 101, false],
+    [5, 25, false],
+    [3, 50, false],
+    [1, 2000, false]
+  ])(
+    'page %i of %i descending: page first is %s',
+    (page, page_size, expected) => {
+      expect(
+        readsMintMetricsPageFirst({ page, page_size, sort_direction: 'DESC' })
+      ).toBe(expected);
+    }
+  );
+
+  it('never reads ascending pages page first', () => {
     fc.assert(
       fc.property(queryArbitrary, (query) => {
-        expect(readsMintMetricsPageFirst(query)).toBe(
-          query.sort_direction === 'DESC' &&
-            query.page * query.page_size <= MINT_METRICS_PAGE_FIRST_MAX_CARDS
-        );
+        expect(
+          readsMintMetricsPageFirst({ ...query, sort_direction: 'ASC' })
+        ).toBe(false);
       })
     );
   });
