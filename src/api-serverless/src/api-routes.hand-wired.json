@@ -380,11 +380,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/drops/:drop_id/curations",
     "reason": "legacy, migrate"
@@ -1075,11 +1070,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/waves",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/waves",
     "reason": "legacy, migrate"
@@ -1192,11 +1182,6 @@
   {
     "method": "GET",
     "path": "/waves/:id/undiscovered-drop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/voters",
     "reason": "legacy, migrate"
   },
   {
