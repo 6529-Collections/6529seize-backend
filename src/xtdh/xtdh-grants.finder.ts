@@ -13,6 +13,7 @@ import {
 import { Time } from '../time';
 import { randomUUID } from 'node:crypto';
 import { xTdhRepository, XTdhRepository } from './xtdh.repository';
+import { assertXTdhGrantWritesAllowed } from './xtdh-disabled';
 
 export class XTdhGrantsFinder {
   constructor(private readonly xTdhRepository: XTdhRepository) {}
@@ -222,6 +223,9 @@ export class XTdhGrantsFinder {
   ): Promise<XTdhGrantModel> {
     try {
       ctx.timer?.start(`${this.constructor.name}->updateTdhGrant`);
+      // xTDH is retired: this always throws. The code below stays until the
+      // xTDH code goes with its Lambda stacks (see src/xtdh/xtdh-disabled.ts).
+      assertXTdhGrantWritesAllowed();
       return await this.xTdhRepository.executeNativeQueriesInTransaction(
         async (connection) => {
           const ctxWithConnection = { ...ctx, connection };
