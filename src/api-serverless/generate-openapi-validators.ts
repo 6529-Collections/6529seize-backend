@@ -26,6 +26,8 @@ export type ValidatedOperationSource = {
   readonly method: string;
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
+  /** A raw route declared with `x-6529-router.responseMode`; its JSON 200 is validated. */
+  readonly declaredRawResponse?: boolean;
   readonly operation: {
     readonly parameters?: ReadonlyArray<unknown>;
     readonly requestBody?: unknown;
@@ -682,7 +684,7 @@ function addOperation(
 
   const responses = operation.responses ?? {};
   const responseSchema =
-    source.responseMode === 'json'
+    source.responseMode === 'json' || source.declaredRawResponse === true
       ? jsonContentSchema(
           isObject(responses['200']) ? responses['200'].content : undefined
         )

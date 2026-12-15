@@ -34,7 +34,10 @@ import type {
 // operation and a synchronous `finish` listener. The wrapper validates a copy
 // of the request, calls the handler, and for a sampled 200 JSON response
 // serializes it once, validates the parsed copy and sends that same string
-// with the headers `res.json` would set. The `finish` listener classifies and
+// with the headers `res.json` would set. A raw route (the handler sends the
+// response) is checked the same way when its operation documents a JSON body:
+// the wrapper reads the body the handler's `res.end` is given, without
+// changing it. The `finish` listener classifies and
 // reports. Validation never throws into the request path, never changes
 // `req`, and never changes a status code, a header or a body byte.
 //
@@ -48,6 +51,9 @@ export const MAX_VALIDATED_RESPONSE_LENGTH = 1_000_000;
 const MAX_RESPONSE_MISMATCHES = 10;
 const STATE = Symbol('openapiValidation');
 const NOT_MODIFIED = 304;
+const JSON_CONTENT_TYPE = /^application\/json\s*(;|$)/i;
+const UTF8 = /^utf-?8$/i;
+const SUCCESS_STATUS = /^2\d\d$/;
 
 interface OperationState {
   readonly operationId: string;
@@ -101,6 +107,21 @@ function stringifyLikeExpress(res: Response, value: unknown): string {
     });
   }
   return json;
+}
+
+/** The text of a body given to `res.end`, or undefined when there is none. */
+function endBodyText(chunk: unknown, encoding: unknown): string | undefined {
+  if (typeof chunk === 'string') {
+    // `res.end(chunk, callback)` writes the default encoding, UTF-8.
+    return typeof encoding !== 'string' || UTF8.test(encoding)
+      ? chunk
+      : undefined;
+  }
+  return chunk instanceof Uint8Array
+    ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString(
+        'utf8'
+      )
+    : undefined;
 }
 
 function hasRequestBody(req: Request): boolean {
@@ -410,6 +431,68 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     sendResult(state, res, result);
   }
 
+  /**
+   * Like selectResponse, for the status a raw handler sends itself: the
+   * operation's one documented 2xx, whose JSON body the validator checks.
+   */
+  function selectRawResponse(state: OperationState, res: Response): boolean {
+    const status = String(res.statusCode);
+    if (
+      !SUCCESS_STATUS.test(status) ||
+      !state.contract.statusCodes.includes(status)
+    ) {
+      return false;
+    }
+    if (!validatedOperations.has(state.operationId)) return true;
+    const rate = settings().responseSampleRate;
+    return rate > 0 && random() < rate;
+  }
+
+  /**
+   * The JSON body a raw handler ends a success response with, selected like
+   * a JSON route's. Bodies that are not JSON, or not written in one piece,
+   * are not checked.
+   */
+  function checkRawBody(
+    state: OperationState,
+    res: Response,
+    chunk: unknown,
+    encoding: unknown
+  ): void {
+    try {
+      const contentType = res.get('Content-Type');
+      if (
+        res.headersSent ||
+        typeof contentType !== 'string' ||
+        !JSON_CONTENT_TYPE.test(contentType)
+      ) {
+        return;
+      }
+      if (!selectRawResponse(state, res)) return;
+      const body = endBodyText(chunk, encoding);
+      if (body !== undefined) {
+        validateResponse(state, body);
+      }
+    } catch (error) {
+      reporter.reportInternalError('raw_response', error);
+    }
+  }
+
+  /**
+   * For a raw route whose operation documents a JSON success body: reads what the
+   * handler's first `res.end` is given and passes every argument on, as the
+   * request cache does. Nothing sent changes.
+   */
+  function observeRawResponse(state: OperationState, res: Response): void {
+    if (!state.contract.validatesResponse) return;
+    const end = res.end;
+    res.end = function (this: Response, ...args: unknown[]) {
+      res.end = end;
+      checkRawBody(state, res, args[0], args[1]);
+      return (end as (...endArgs: unknown[]) => Response).apply(this, args);
+    } as Response['end'];
+  }
+
   /** Wrapper for a generated raw route (the handler writes the response). */
   async function runOpenApiRawOperation(
     req: Request<any, any, any, any, any>,
@@ -422,6 +505,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       return;
     }
     validateRequest(state, req as Request);
+    observeRawResponse(state, res);
     try {
       await handler();
     } catch (error) {
