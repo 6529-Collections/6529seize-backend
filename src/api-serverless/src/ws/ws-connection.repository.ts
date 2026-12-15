@@ -886,7 +886,9 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
         ? `wave_id = :waveId and drop_id = :dropId`
         : `wave_id = :waveId`;
     switch (waveProps.credit_type) {
-      // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone.
+      // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone. Votes
+      // cast against a larger credit leave none, never a negative amount, as
+      // in the API's vote range.
       case WaveCreditType.TDH:
       case WaveCreditType.XTDH:
       case WaveCreditType.TDH_PLUS_XTDH: {
@@ -908,7 +910,7 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
               group by i.profile_id
             )
             select pc.profile_id as profile_id,
-                   pc.total_credit - ifnull(v.credit_spent, 0) as credit_left
+                   greatest(pc.total_credit - ifnull(v.credit_spent, 0), 0) as credit_left
             from profile_credit pc
             left join given_votes v on v.profile_id = pc.profile_id
           `,

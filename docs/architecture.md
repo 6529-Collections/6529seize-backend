@@ -2448,9 +2448,9 @@ when it already committed for that generation and continuing after the last
 committed chunk. B to E run under a renewed lease row, one run at a time; a
 failure is logged and sent to Sentry, without stopping delegations, and stays
 pending. A lease taken over by another invocation is logged as a warning only.
-TDH consumers run after the identities are synced, as before; xTDH's
-`level_raw` update and C's chunks both compute from the row's current values,
-so an xTDH run that lands between invocations stays consistent. Any
+TDH consumers run after the identities are synced, as before. Nothing else
+writes the TDH columns C reads since xTDH was retired (see `### xTDH
+retirement`), so a pause between invocations stays consistent. Any
 transaction writing both `ratings` and `identities` takes the `ratings` locks
 first. A rating write that checks its rater's credit (single and bulk REP,
 CIC and wave REP ratings) and the over-rate revocation first take that
@@ -3288,12 +3288,25 @@ and its other consumers stay). `xTdhGrantsReviewerLoop` has no schedule. The
 xTDH columns, grants and stats stay at the last run, and the read endpoints
 (`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
 `/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
-waves is the voter's TDH alone, the same as a `TDH` wave, in the API's vote
-range and budgets, the WebSocket credit-left lookup, competition credit
-reconciliation and TDH overvote revocation; votes above it are reduced the
-usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
-since the identity switch-on. The Lambda stacks, the queue and the xTDH tables
-remain; the paragraphs below describe how the loop worked while it ran.
+waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
+API's vote range and budgets, the WebSocket credit-left lookup, competition
+credit reconciliation and TDH overvote revocation; votes above it are reduced
+the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
+since the identity switch-on. Grants created through `POST /xtdh/grants`, where
+`FEATURE_XTDH` allows it, stay pending: nothing reviews them. The Lambda stacks,
+the queue and the xTDH tables remain; the paragraphs below describe how the loop
+worked while it ran.
+
+Deploy `api` first, so it stops accepting votes above TDH before revocation
+reduces them, then `delegationsLoop` (the sync and its revocation),
+`overRatesRevocationLoop` (its TDH overvote revocation),
+`waveDecisionExecutionLoop`, `waveLeaderboardSnapshotterLoop`, `xTdhLoop` and
+`xTdhGrantsReviewerLoop`. Code changes alone stop nothing: until `xTdhLoop` is
+redeployed its subscription stays, and until `xTdhGrantsReviewerLoop` is, its
+schedule keeps firing. After those two deploys, check that
+`tdh-calculation-done.fifo` has no `xtdh-start.fifo` subscription and that the
+reviewer has no schedule rule. `tdhLoop` needs no deploy: its full runs leave
+the sync to `delegationsLoop`.
 
 `xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
 on the TDH completion SNS topic, published after the remaining TDH work

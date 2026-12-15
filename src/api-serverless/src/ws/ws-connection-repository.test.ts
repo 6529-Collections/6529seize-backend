@@ -775,6 +775,9 @@ describe('WsConnectionRepository', () => {
       expect(result).toEqual({ 'profile-1': 3 });
       const [sql] = execute.mock.calls[0];
       expect(sql).toContain('MAX(i.tdh) as total_credit');
+      expect(sql).toContain(
+        'greatest(pc.total_credit - ifnull(v.credit_spent, 0), 0) as credit_left'
+      );
       expect(sql).not.toContain('xtdh');
     }
   );
