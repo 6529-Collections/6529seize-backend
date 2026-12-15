@@ -13,7 +13,10 @@ import {
   MAX_MARKET_DEPTH_COLLECTION_ASKS
 } from '@/market-depth/market-depth.types';
 import { describeIndexedMarketListing } from '@/marketplace/provider.opensea';
-import { MarketValidationError } from '@/marketplace/provider.types';
+import {
+  MarketDiscoveredOrder,
+  MarketValidationError
+} from '@/marketplace/provider.types';
 import {
   MARKET_ASSET_STANDARDS,
   MARKET_ZERO_ADDRESS
@@ -34,8 +37,16 @@ import {
   CustomApiCompliantException,
   TemporarilyUnavailableException
 } from '@/exceptions';
-import { getRedisCacheKeyForPath, redisCachedWithRefreshLease } from '@/redis';
+import {
+  getRedisCacheKeyForPath,
+  redisCachedWithRefreshLease,
+  redisGet,
+  redisSetJson
+} from '@/redis';
+import { Logger } from '@/logging';
 import { Time } from '@/time';
+
+const logger = Logger.get('COLLECT_TDH_LISTINGS');
 
 /** A designed retry: the indexed listing snapshot is being rebuilt. */
 export function listingsRefreshing(): TemporarilyUnavailableException {
@@ -47,8 +58,128 @@ export function listingsRefreshing(): TemporarilyUnavailableException {
 
 const MAX_INDEXED_ASKS = MAX_MARKET_DEPTH_COLLECTION_ASKS;
 const FRESH_MILLIS = 3600000;
+const LISTING_CHECKS_TTL = Time.hours(24);
 type RankedSnapshot = Omit<ApiCollectTdhListings, 'next'>;
 const pendingSnapshots = new Map<CollectingFamily, Promise<RankedSnapshot>>();
+
+/** A signed order's terms, or null when the order cannot be offered. */
+type ListingCheck = MarketDiscoveredOrder | null;
+
+const listingCheckFields = new WeakMap<CurrentMarketDepthOrder, string>();
+
+/** Every input of a signed-order check: a changed row is checked afresh. */
+function listingCheckField(indexed: CurrentMarketDepthOrder): string {
+  const known = listingCheckFields.get(indexed);
+  if (known !== undefined) return known;
+  const field = [
+    indexed.order_id.toLowerCase(),
+    indexed.contract.toLowerCase(),
+    indexed.token_id ?? '',
+    indexed.remaining_quantity,
+    createHash('sha256')
+      .update(JSON.stringify(indexed.source_data))
+      .digest('hex')
+  ].join(':');
+  listingCheckFields.set(indexed, field);
+  return field;
+}
+
+const REMEMBERED_TERMS = [
+  'maker',
+  'recipient',
+  'side',
+  'quantity',
+  'currency',
+  'totalWei',
+  'netWei',
+  'startTime',
+  'endTime'
+];
+const REMEMBERED_OPTIONAL_TERMS = ['unitTotalWei', 'availableQuantity'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasRememberedFees(order: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(order.fees) &&
+    order.fees.every(
+      (fee) =>
+        isRecord(fee) &&
+        typeof fee.recipient === 'string' &&
+        typeof fee.amountWei === 'string'
+    )
+  );
+}
+
+/** A remembered check, or undefined when the entry is not a usable one. */
+function rememberedCheck(value: unknown): ListingCheck | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !isRecord(value.identity) || !isRecord(value.asset))
+    return undefined;
+  const order = value;
+  const usable =
+    typeof value.identity.orderHash === 'string' &&
+    typeof value.identity.protocolAddress === 'string' &&
+    REMEMBERED_TERMS.every((term) => typeof order[term] === 'string') &&
+    REMEMBERED_OPTIONAL_TERMS.every(
+      (term) => order[term] === undefined || typeof order[term] === 'string'
+    ) &&
+    hasRememberedFees(order);
+  return usable ? (value as unknown as MarketDiscoveredOrder) : undefined;
+}
+
+/**
+ * Signed-order checks keyed by the book row's order hash, token, remaining
+ * quantity and stored order data, so a rebuild only checks rows that are new
+ * to the books. Status, validity window and catalog rate are still applied on
+ * every build.
+ */
+export class IndexedListingChecks {
+  private readonly known = new Map<string, ListingCheck>();
+  private readonly computed = new Map<string, ListingCheck>();
+
+  /** Entries that are not usable checks are left out and checked afresh. */
+  constructor(known: Record<string, unknown> = {}) {
+    Object.entries(known).forEach(([field, value]) => {
+      const check = rememberedCheck(value);
+      if (check !== undefined) this.known.set(field, check);
+    });
+  }
+
+  resolve(
+    indexed: CurrentMarketDepthOrder,
+    check: () => ListingCheck
+  ): ListingCheck {
+    const field = listingCheckField(indexed);
+    // A null check is a remembered rejection, not a missing entry.
+    if (this.known.has(field)) return this.known.get(field) ?? null;
+    if (this.computed.has(field)) return this.computed.get(field) ?? null;
+    const value = check();
+    this.computed.set(field, value);
+    return value;
+  }
+
+  /** The checks of rows still in the books, or null when nothing changed. */
+  retained(
+    books: CurrentMarketDepthSnapshot[]
+  ): Record<string, ListingCheck> | null {
+    const live = new Set(
+      books.flatMap((book) => book.orders.map(listingCheckField))
+    );
+    const retained: Record<string, ListingCheck> = {};
+    let dropped = false;
+    this.known.forEach((value, field) => {
+      if (live.has(field)) retained[field] = value;
+      else dropped = true;
+    });
+    this.computed.forEach((value, field) => {
+      if (live.has(field)) retained[field] = value;
+    });
+    return dropped || this.computed.size > 0 ? retained : null;
+  }
+}
 
 function snapshotStatus(observedAt: string | null, now: number) {
   if (observedAt === null) return ApiCollectTdhListingsStatusEnum.Unavailable;
@@ -95,26 +226,10 @@ export function compareTdhListings(
   );
 }
 
-function listingForAsset(
+function signedListing(
   indexed: CurrentMarketDepthOrder,
-  asset: CollectingAsset,
-  now: number
-): ApiCollectTdhListing | null {
-  const rate = baseTdhRateHundredths(asset.hodl_rate);
-  if (
-    !asset.tdh_eligible ||
-    rate === null ||
-    indexed.side !== 'ask' ||
-    indexed.status !== 'ACTIVE' ||
-    indexed.is_private ||
-    indexed.scope !== 'token' ||
-    indexed.is_executable !== true ||
-    indexed.currency_contract !== MARKET_ZERO_ADDRESS ||
-    indexed.currency_decimals !== 18 ||
-    indexed.source !== 'opensea' ||
-    indexed.contract.toLowerCase() !== asset.contract.toLowerCase()
-  )
-    return null;
+  asset: CollectingAsset
+): ListingCheck {
   const standard = MARKET_ASSET_STANDARDS[asset.contract.toLowerCase()];
   if (!standard) return null;
   try {
@@ -131,25 +246,54 @@ function listingForAsset(
       order.identity.orderHash.toLowerCase() !==
         indexed.order_id.toLowerCase() ||
       order.currency !== MARKET_ZERO_ADDRESS ||
-      Number(order.startTime) * 1000 > now ||
-      Number(order.endTime) * 1000 <= now ||
       BigInt(order.totalWei) <= BigInt(0)
     )
       return null;
-    const quantity = BigInt(order.quantity);
-    return {
-      asset: { ...asset, family: asset.family as ApiCollectFamily },
-      order: discoveredOrderDto(order, asset.asset_key),
-      available_quantity: indexed.remaining_quantity,
-      purchase_quantity: order.quantity,
-      purchase_cost_wei: order.totalWei,
-      rate_hundredths: rate.toString(),
-      base_tdh_per_day_hundredths: (rate * quantity).toString()
-    };
+    return order;
   } catch (error) {
     if (!(error instanceof MarketValidationError)) throw error;
     return null;
   }
+}
+
+function listingForAsset(
+  indexed: CurrentMarketDepthOrder,
+  asset: CollectingAsset,
+  now: number,
+  checks: IndexedListingChecks
+): ApiCollectTdhListing | null {
+  const rate = baseTdhRateHundredths(asset.hodl_rate);
+  if (
+    !asset.tdh_eligible ||
+    rate === null ||
+    indexed.side !== 'ask' ||
+    indexed.status !== 'ACTIVE' ||
+    indexed.is_private ||
+    indexed.scope !== 'token' ||
+    indexed.is_executable !== true ||
+    indexed.currency_contract !== MARKET_ZERO_ADDRESS ||
+    indexed.currency_decimals !== 18 ||
+    indexed.source !== 'opensea' ||
+    indexed.contract.toLowerCase() !== asset.contract.toLowerCase()
+  )
+    return null;
+  const order = checks.resolve(indexed, () => signedListing(indexed, asset));
+  if (
+    order === null ||
+    Number(order.startTime) * 1000 > now ||
+    Number(order.endTime) * 1000 <= now
+  )
+    return null;
+  const quantity = BigInt(order.quantity);
+  return {
+    asset: { ...asset, family: asset.family as ApiCollectFamily },
+    order: discoveredOrderDto(order, asset.asset_key),
+    available_quantity: indexed.remaining_quantity,
+    purchase_quantity: order.quantity,
+    purchase_cost_wei: order.totalWei,
+    rate_hundredths: rate.toString(),
+    base_tdh_per_day_hundredths: (rate * quantity).toString()
+  };
 }
 
 export function rankIndexedTdhListings(
@@ -158,7 +302,8 @@ export function rankIndexedTdhListings(
   assets: CollectingAsset[],
   books: CurrentMarketDepthSnapshot[],
   now = Date.now(),
-  budget = new CollectingWorkBudget(8000)
+  budget = new CollectingWorkBudget(8000),
+  checks = new IndexedListingChecks()
 ): RankedSnapshot {
   const byId = new Map(assets.map((asset) => [asset.token_id, asset]));
   const bestByAsset = new Map<string, ApiCollectTdhListing>();
@@ -173,7 +318,9 @@ export function rankIndexedTdhListings(
       evaluated++;
       const asset =
         indexed.token_id === null ? undefined : byId.get(indexed.token_id);
-      const listing = asset ? listingForAsset(indexed, asset, now) : null;
+      const listing = asset
+        ? listingForAsset(indexed, asset, now, checks)
+        : null;
       considerBestListing(bestByAsset, listing);
     }
     if (interrupted) break;
@@ -245,19 +392,72 @@ async function buildSnapshot(
     token_id: assets[0].token_id,
     collection_id: family === 'pebbles' ? 1 : null
   };
-  const books = await budget.waitFor(() =>
-    marketDepthApiDb.getBooks(context, true)
+  const [books, checks] = await budget.waitFor(() =>
+    Promise.all([
+      marketDepthApiDb.getBooks(context, true),
+      loadListingChecks(family)
+    ])
   );
-  const result = rankIndexedTdhListings(
-    family,
-    catalog.version,
-    assets,
-    books,
-    Date.now(),
-    budget.child(8000, 2000)
+  try {
+    const result = rankIndexedTdhListings(
+      family,
+      catalog.version,
+      assets,
+      books,
+      Date.now(),
+      budget.child(8000, 2000),
+      checks
+    );
+    budget.assertAvailable();
+    return result;
+  } finally {
+    // Keep the checks even from an interrupted build: the next one resumes.
+    // Awaited because Lambda freezes work left running after the response;
+    // the API's fail-fast Redis client bounds the write (500 ms) and it
+    // runs only when the books changed since the remembered checks.
+    await saveListingChecks(family, checks, books);
+  }
+}
+
+/**
+ * A deploy can change what a check accepts, so remembered checks belong to
+ * one build. Without a build commit nothing is remembered.
+ */
+function listingChecksKey(family: CollectingFamily): string | null {
+  const build = process.env.GIT_COMMIT;
+  if (!build) return null;
+  return getRedisCacheKeyForPath(
+    `collect/tdh-listings/checks/v1/${build}/${family}`
   );
-  budget.assertAvailable();
-  return result;
+}
+
+async function loadListingChecks(
+  family: CollectingFamily
+): Promise<IndexedListingChecks> {
+  const key = listingChecksKey(family);
+  if (key === null) return new IndexedListingChecks();
+  try {
+    const known = await redisGet<unknown>(key);
+    return new IndexedListingChecks(isRecord(known) ? known : {});
+  } catch (error) {
+    logger.warn(`[TDH LISTING CHECKS UNREADABLE] ${family}`, error);
+    return new IndexedListingChecks();
+  }
+}
+
+async function saveListingChecks(
+  family: CollectingFamily,
+  checks: IndexedListingChecks,
+  books: CurrentMarketDepthSnapshot[]
+): Promise<void> {
+  const key = listingChecksKey(family);
+  const retained = key === null ? null : checks.retained(books);
+  if (key === null || retained === null) return;
+  try {
+    await redisSetJson(key, retained, LISTING_CHECKS_TTL);
+  } catch (error) {
+    logger.warn(`[TDH LISTING CHECKS NOT SAVED] ${family}`, error);
+  }
 }
 
 function sharedSnapshot(

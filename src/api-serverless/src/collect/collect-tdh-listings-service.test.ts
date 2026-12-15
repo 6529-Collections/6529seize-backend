@@ -1,3 +1,5 @@
+import fc from 'fast-check';
+import * as openSeaProvider from '@/marketplace/provider.opensea';
 import { buildMarketOrder } from '@/marketplace/seaport.builder';
 import { SEAPORT_ORDER_TYPES } from '@/marketplace/seaport.schema';
 import { TypedDataEncoder } from 'ethers';
@@ -16,11 +18,12 @@ import {
   baseTdhRateHundredths,
   compareTdhListings,
   getCollectTdhListings,
+  IndexedListingChecks,
   rankIndexedTdhListings
 } from './collect-tdh-listings.service';
 import { collectingService } from '@/collecting/collecting.service';
 import { marketDepthApiDb } from '@/api/market-depth/market-depth-api.db';
-import { redisCachedWithRefreshLease } from '@/redis';
+import { redisCachedWithRefreshLease, redisGet, redisSetJson } from '@/redis';
 import { CollectingWorkBudget } from '@/collecting/collecting-work-budget';
 
 jest.mock('@/collecting/collecting.service', () => ({
@@ -31,7 +34,9 @@ jest.mock('@/api/market-depth/market-depth-api.db', () => ({
 }));
 jest.mock('@/redis', () => ({
   getRedisCacheKeyForPath: (key: string) => key,
-  redisCachedWithRefreshLease: jest.fn((_key, _ttl, work) => work())
+  redisCachedWithRefreshLease: jest.fn((_key, _ttl, work) => work()),
+  redisGet: jest.fn(async () => null),
+  redisSetJson: jest.fn(async () => undefined)
 }));
 
 const now = new Date('2026-09-11T22:00:00Z');
@@ -446,5 +451,205 @@ describe('indexed base TDH listing discovery', () => {
       code: 'LISTINGS_REFRESHING'
     });
     expect(marketDepthApiDb.getBooks).not.toHaveBeenCalled();
+  });
+});
+
+describe('remembered signed-order checks', () => {
+  const catalog = (assets: CollectingAsset[]) => ({
+    version: 'v',
+    chain_id: 1,
+    assets,
+    seasons: [],
+    artists: [],
+    pebbles_traits: [],
+    tdh_snapshot: null
+  });
+  const rankWith = (
+    assets: CollectingAsset[],
+    orders: CurrentMarketDepthOrder[],
+    checks: IndexedListingChecks,
+    at = now.getTime()
+  ) =>
+    rankIndexedTdhListings(
+      'memes',
+      'catalog',
+      assets,
+      [book(orders)],
+      at,
+      new CollectingWorkBudget(60000),
+      checks
+    );
+  // A check remembered in Redis comes back as parsed JSON.
+  const fromRedis = (record: unknown) =>
+    new IndexedListingChecks(JSON.parse(JSON.stringify(record)));
+  let describeListing: jest.SpyInstance;
+  const originalCommit = process.env.GIT_COMMIT;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers().setSystemTime(now);
+    describeListing = jest.spyOn(
+      openSeaProvider,
+      'describeIndexedMarketListing'
+    );
+  });
+  afterEach(() => {
+    describeListing.mockRestore();
+    jest.useRealTimers();
+    if (originalCommit === undefined) delete process.env.GIT_COMMIT;
+    else process.env.GIT_COMMIT = originalCommit;
+  });
+
+  it('checks only rows new to the books and ranks exactly as a fresh build', () => {
+    const assets = [asset('1'), asset('2'), asset('3')];
+    const first = [order('1', '100'), order('2', '200')];
+    const previous = new IndexedListingChecks();
+    rankWith(assets, first, previous);
+    describeListing.mockClear();
+    const next = [...first, order('3', '50')];
+    const remembered = rankWith(
+      assets,
+      next,
+      fromRedis(previous.retained([book(first)]))
+    );
+    expect(describeListing).toHaveBeenCalledTimes(1);
+    expect(remembered).toEqual(
+      rankWith(assets, next, new IndexedListingChecks())
+    );
+    expect(remembered.entries.map((entry) => entry.asset.token_id)).toEqual([
+      '3',
+      '1',
+      '2'
+    ]);
+  });
+
+  it('still applies status and the signed validity window on every build', () => {
+    const indexed = order('1');
+    const checks = new IndexedListingChecks();
+    expect(rankWith([asset()], [indexed], checks).entries).toHaveLength(1);
+    const remembered = fromRedis(checks.retained([book([indexed])]));
+    describeListing.mockClear();
+    expect(
+      rankWith([asset()], [{ ...indexed, status: 'CANCELLED' }], remembered)
+        .entries
+    ).toEqual([]);
+    expect(
+      rankWith([asset()], [indexed], remembered, now.getTime() + 3600001)
+        .entries
+    ).toEqual([]);
+    expect(rankWith([asset()], [indexed], remembered).entries).toHaveLength(1);
+    expect(describeListing).not.toHaveBeenCalled();
+  });
+
+  it('remembers a rejected row and rechecks a row whose stored order changed', () => {
+    const indexed = order();
+    const raw = structuredClone(indexed.source_data) as {
+      protocol_data: { parameters: { offerer: string } };
+    };
+    raw.protocol_data.parameters.offerer = feeRecipient;
+    const tampered = { ...indexed, source_data: raw };
+    const checks = new IndexedListingChecks();
+    expect(rankWith([asset()], [tampered], checks).entries).toEqual([]);
+    const remembered = fromRedis(checks.retained([book([tampered])]));
+    describeListing.mockClear();
+    expect(rankWith([asset()], [tampered], remembered).entries).toEqual([]);
+    expect(describeListing).not.toHaveBeenCalled();
+    expect(rankWith([asset()], [indexed], remembered).entries).toHaveLength(1);
+    expect(describeListing).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps only rows still in the books and reports when nothing changed', () => {
+    const [kept, dropped] = [order('1'), order('2')];
+    const checks = new IndexedListingChecks();
+    rankWith([asset('1'), asset('2')], [kept, dropped], checks);
+    const both = checks.retained([book([kept, dropped])]);
+    expect(Object.keys(both ?? {})).toHaveLength(2);
+    expect(fromRedis(both).retained([book([kept, dropped])])).toBeNull();
+    const pruned = fromRedis(both).retained([book([kept])]);
+    expect(Object.keys(pruned ?? {})).toHaveLength(1);
+    expect(Object.keys(pruned ?? {})[0]).toContain(kept.order_id);
+  });
+
+  it('ranks remembered checks from any earlier book exactly as fresh checks', () => {
+    const assets = [asset('1', 1), asset('2', 3), asset('3', 2)];
+    const pool = [
+      order('1', '100'),
+      order('1', '90'),
+      order('2', '300'),
+      order('2', '250', '2', '2', true),
+      order('3', '120'),
+      { ...order('3', '80'), status: 'CANCELLED' as const }
+    ];
+    fc.assert(
+      fc.property(fc.subarray(pool), fc.subarray(pool), (earlier, current) => {
+        const previous = new IndexedListingChecks();
+        rankWith(assets, earlier, previous);
+        expect(
+          rankWith(
+            assets,
+            current,
+            fromRedis(previous.retained([book(earlier)]) ?? {})
+          )
+        ).toEqual(rankWith(assets, current, new IndexedListingChecks()));
+      }),
+      { numRuns: 25 }
+    );
+  });
+
+  it('rechecks remembered entries that are not usable checks', () => {
+    const assets = [asset('1'), asset('2'), asset('3')];
+    const orders = [order('1', '100'), order('2', '200'), order('3', '300')];
+    const checks = new IndexedListingChecks();
+    const fresh = rankWith(assets, orders, checks);
+    const saved = JSON.parse(
+      JSON.stringify(checks.retained([book(orders)]))
+    ) as Record<string, Record<string, unknown>>;
+    const [first, second, third] = Object.keys(saved);
+    delete saved[first].endTime;
+    saved[second].quantity = 5;
+    (saved as Record<string, unknown>)[third] = 'not a check';
+    describeListing.mockClear();
+    expect(rankWith(assets, orders, new IndexedListingChecks(saved))).toEqual(
+      fresh
+    );
+    expect(describeListing).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers nothing without a build commit', async () => {
+    delete process.env.GIT_COMMIT;
+    jest
+      .mocked(collectingService.getCatalog)
+      .mockResolvedValue(catalog([asset('1')]));
+    jest.mocked(marketDepthApiDb.getBooks).mockResolvedValue([book([order()])]);
+    const page = await getCollectTdhListings('memes', 24);
+    expect(page.entries).toHaveLength(1);
+    expect(redisGet).not.toHaveBeenCalled();
+    expect(redisSetJson).not.toHaveBeenCalled();
+  });
+
+  it('reads and saves the checks per family and deploy, and answers when Redis fails', async () => {
+    process.env.GIT_COMMIT = 'build-a';
+    const assets = [asset('1'), asset('2')];
+    const orders = [order('1'), order('2')];
+    jest
+      .mocked(collectingService.getCatalog)
+      .mockResolvedValue(catalog(assets));
+    jest.mocked(marketDepthApiDb.getBooks).mockResolvedValue([book(orders)]);
+    const fresh = await getCollectTdhListings('memes', 24);
+    expect(redisSetJson).toHaveBeenCalledTimes(1);
+    const [key, saved] = jest.mocked(redisSetJson).mock.calls[0];
+    expect(key).toContain('collect/tdh-listings/checks/v1/build-a/memes');
+    expect(Object.keys(saved as object)).toHaveLength(2);
+
+    describeListing.mockClear();
+    jest.mocked(redisSetJson).mockClear();
+    jest.mocked(redisGet).mockResolvedValueOnce(saved);
+    await expect(getCollectTdhListings('memes', 24)).resolves.toEqual(fresh);
+    expect(describeListing).not.toHaveBeenCalled();
+    expect(redisSetJson).not.toHaveBeenCalled();
+
+    jest.mocked(redisGet).mockRejectedValueOnce(new Error('unavailable'));
+    jest.mocked(redisSetJson).mockRejectedValueOnce(new Error('unavailable'));
+    await expect(getCollectTdhListings('memes', 24)).resolves.toEqual(fresh);
   });
 });
