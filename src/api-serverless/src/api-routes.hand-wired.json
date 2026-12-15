@@ -430,11 +430,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/groups/:group_id/identity_groups/:identity_group_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/groups/:group_id/visible",
     "reason": "legacy, migrate"
@@ -1097,11 +1092,6 @@
   {
     "method": "POST",
     "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/curations",
     "reason": "legacy, migrate"
   },
   {
