@@ -587,26 +587,29 @@ function getResponseType(
 const SUCCESS_STATUS_PATTERN = /^2\d\d$/;
 const DEFAULT_SUCCESS_STATUS = '200';
 const NO_CONTENT_STATUS = '204';
-const SUPPORTED_SUCCESS_STATUSES = new Set([
-  DEFAULT_SUCCESS_STATUS,
-  '201',
-  '202',
-  NO_CONTENT_STATUS
-]);
+const OTHER_SUCCESS_STATUSES = new Set(['201', '202', NO_CONTENT_STATUS]);
 
-/** The operation's one documented 2xx response: the status the route sends. */
+/**
+ * The status the route sends: the documented 200, as before, or else the
+ * operation's one documented 2xx (201, 202 or 204). Next to a 200, another
+ * documented 2xx stays the handler's to set itself, as before.
+ */
 function getSuccessStatus(operation: OpenApiOperation): string {
-  const statuses = Object.keys(operation.responses ?? {})
+  const documented = Object.keys(operation.responses ?? {});
+  if (documented.includes(DEFAULT_SUCCESS_STATUS)) {
+    return DEFAULT_SUCCESS_STATUS;
+  }
+  const statuses = documented
     .filter((status) => SUCCESS_STATUS_PATTERN.test(status))
     .sort(compareStrings);
   if (statuses.length !== 1) {
     throw new Error(
-      `Cannot generate route for ${operation.operationId}: expected exactly one documented 2xx response, found ${
+      `Cannot generate route for ${operation.operationId}: expected a documented 200, or else exactly one documented 2xx response, found ${
         statuses.length ? statuses.join(', ') : 'none'
       }`
     );
   }
-  if (!SUPPORTED_SUCCESS_STATUSES.has(statuses[0])) {
+  if (!OTHER_SUCCESS_STATUSES.has(statuses[0])) {
     throw new Error(
       `Cannot generate route for ${operation.operationId}: a ${statuses[0]} success response is not supported; use 200, 201, 202 or 204`
     );

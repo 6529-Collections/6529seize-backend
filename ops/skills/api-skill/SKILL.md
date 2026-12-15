@@ -76,10 +76,10 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 
 ## Success status
 
-The route reads the operation's one documented 2xx response, which must be `200`, `201`, `202` or `204`. More than one, none, or any other 2xx fails generation.
+The route sends the documented `200`, as before. Without a `200`, it sends the operation's one documented 2xx, which must be `201`, `202` or `204`; several, none, or any other 2xx fails generation.
 
-- `200`: as above; the route sends `200`.
-- `201` or `202`: the same content as a `200`, including inline primitives and named primitives. The handler returns the body and the route sends it with that status once the handler returns, so a thrown error keeps its own status. `text/csv` must be a `200`: a raw handler writes its own response, so generation fails.
+- `200`: as above; the route sends `200`. Another 2xx documented next to it stays the handler's to set itself (`req.res.status(202)`), as before.
+- `201` or `202`: the same content as a `200`, including inline primitives and named primitives. The handler returns the body and the route sends it with that status once the handler returns, so a thrown error keeps its own status. The handler does not set a status itself. `text/csv` must be a `200`: a raw handler writes its own response, so generation fails.
 - `204`: no `content` at all. The handler returns nothing (`void`) and the route sends `204` with no body. A `204` with any content (JSON, inline primitive, `text/csv`) fails generation.
 - The response validator checks the body of that status. A `200` route generates exactly as before.
 
