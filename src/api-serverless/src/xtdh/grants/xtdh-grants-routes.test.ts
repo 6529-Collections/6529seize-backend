@@ -1,16 +1,26 @@
-// The read routes' authentication is not under test: the writes never reach it.
+// The writes must be refused before any authentication: the auth helpers are
+// mocks, so the test can check they are never reached.
+const mockAuthentication = jest.fn();
+const mockGetAuthenticationContext = jest.fn();
 jest.mock('@/api/auth/auth', () => ({
   maybeAuthenticatedUser:
-    () => (_req: unknown, _res: unknown, next: () => void) =>
-      next(),
-  getAuthenticationContext: jest.fn()
+    () => (req: unknown, res: unknown, next: () => void) => {
+      mockAuthentication(req, res);
+      next();
+    },
+  getAuthenticationContext: mockGetAuthenticationContext
 }));
 
 import express from 'express';
 import * as http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
+import {
+  ApiXTdhDisabledError,
+  ApiXTdhDisabledErrorCodeEnum
+} from '@/api/generated/models/ApiXTdhDisabledError';
 import xTdhGrantsRoutes from '@/api/xtdh/grants/xtdh-grants.routes';
+import { createXTdhGrantUseCase } from '@/xtdh/create-xtdh-grant.use-case';
 import { xTdhGrantsFinder } from '@/xtdh/xtdh-grants.finder';
 import {
   XTDH_DISABLED_CODE,
@@ -37,6 +47,8 @@ describe('xTDH grant write routes', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+    mockAuthentication.mockClear();
+    mockGetAuthenticationContext.mockClear();
   });
 
   function post(
@@ -52,6 +64,7 @@ describe('xTDH grant write routes', () => {
           method: 'POST',
           path,
           headers: {
+            authorization: 'Bearer not-a-valid-token',
             'content-type': 'application/json',
             'content-length': Buffer.byteLength(payload)
           }
@@ -88,17 +101,23 @@ describe('xTDH grant write routes', () => {
     ['update', '/api/xtdh/grants/grant-1', { valid_to: null }],
     ['update, invalid body', '/api/xtdh/grants/grant-1', { valid_to: 'x' }]
   ])(
-    'refuses %s with 423 XTDH_DISABLED, without authentication',
+    'refuses %s with 423 XTDH_DISABLED, before authentication',
     async (_name, path, body) => {
+      const create = jest.spyOn(createXTdhGrantUseCase, 'handle');
       const update = jest.spyOn(xTdhGrantsFinder, 'updateXTdhGrant');
 
       const response = await post(path, body);
 
       expect(response.status).toBe(423);
-      expect(response.body).toEqual({
+      const expected: ApiXTdhDisabledError = {
         error: XTDH_DISABLED_MESSAGE,
-        code: XTDH_DISABLED_CODE
-      });
+        code: ApiXTdhDisabledErrorCodeEnum.XtdhDisabled
+      };
+      expect(response.body).toEqual(expected);
+      expect(response.body.code).toBe(XTDH_DISABLED_CODE);
+      expect(mockAuthentication).not.toHaveBeenCalled();
+      expect(mockGetAuthenticationContext).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
     }
   );

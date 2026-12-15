@@ -8516,9 +8516,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiDropHiddenState"
         "409":
-          description: >-
-            The drop was made on the 6529 Network, and hiding or reporting such
-            drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
     delete:
       tags:
         - Content Moderation
@@ -8534,9 +8532,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiDropHiddenState"
         "409":
-          description: >-
-            The drop was made on the 6529 Network, and hiding or reporting such
-            drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
   /content-moderation/drops/{drop_id}/reports:
     post:
       tags:
@@ -8568,9 +8564,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiContentModerationReportResponse"
         "409":
-          description: >-
-            The drop was made on the 6529 Network, and hiding or reporting such
-            drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
   /content-moderation/moderator-access:
     get:
       tags:
@@ -10863,9 +10857,7 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: >-
-            The caller has no profile, or a proxy without the right to read
-            waves
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
         "503":
@@ -10901,9 +10893,7 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: >-
-            The caller has no profile, or a proxy without the right to read
-            waves
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
         "503":
@@ -11168,9 +11158,7 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: >-
-            The caller has no profile, or a proxy without the right to rate
-            drops
+          description: The caller has no profile, or a proxy without the right to rate drops
         "404":
           description: Drop not found
         "503":
@@ -11584,15 +11572,11 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: >-
-            The caller has no profile, or a proxy without the right to read
-            waves
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
         "409":
-          description: >-
-            The drop was made on the 6529 Network, and following such drops
-            isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
+          description: The drop was made on the 6529 Network, and following such drops isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
@@ -11633,9 +11617,7 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: >-
-            The caller has no profile, or a proxy without the right to read
-            waves
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
         "503":
@@ -15515,8 +15497,8 @@ paths:
                   $ref: "#/components/schemas/ApiGroupFull"
         "400":
           description: >-
-            The route refuses the request: `created_at_less_than` is not a whole
-            number, or `include_profile_groups` is not a boolean.
+            The route refuses the request: `created_at_less_than` is not a
+            whole number, or `include_profile_groups` is not a boolean.
           content:
             application/json:
               schema:
@@ -16442,11 +16424,11 @@ paths:
         - Identity Content
       summary: uploadIdentityContentDocument
       description: >-
-        Takes the uploader's own profile document (CE ProfileDoc.v1, at most 512
-        KiB) for the 6529 chain. Every picture it names must have passed
-        screening. The document is stored and its CID answered only if screening
-        passes it; until screening is set up every upload is answered 503 and
-        nothing is stored.
+        Takes the uploader's own profile document (CE ProfileDoc.v1, at most
+        512 KiB) for the 6529 chain. Every picture it names must have passed
+        screening. The document is stored and its CID answered only if
+        screening passes it; until screening is set up every upload is
+        answered 503 and nothing is stored.
       operationId: uploadIdentityContentDocument
       security:
         - bearerAuth: []
@@ -16487,9 +16469,9 @@ paths:
           description: Over 512 KiB.
         "422":
           description: >-
-            For another identity (NOT_YOUR_IDENTITY), naming pictures that have
-            not passed screening (UNSCREENED_IMAGE), or refused by screening
-            (REFUSED).
+            For another identity (NOT_YOUR_IDENTITY), naming pictures that
+            have not passed screening (UNSCREENED_IMAGE), or refused by
+            screening (REFUSED).
         "429":
           description: Too many uploads in the last hour.
         "451":
@@ -16505,9 +16487,9 @@ paths:
       summary: uploadIdentityContentImage
       description: >-
         Takes a picture for a profile document: PNG, JPEG, WebP or GIF of at
-        most 1 MiB, with no metadata left in it. The picture is stored and its
-        CID answered only if screening passes it; until screening is set up
-        every upload is answered 503 and nothing is stored.
+        most 1 MiB, with no metadata left in it. The picture is stored and
+        its CID answered only if screening passes it; until screening is set
+        up every upload is answered 503 and nothing is stored.
       operationId: uploadIdentityContentImage
       security:
         - bearerAuth: []
@@ -19600,9 +19582,9 @@ paths:
                 $ref: "#/components/schemas/ApiNotificationsResponse"
         "400":
           description: >-
-            The route refuses the query: `limit` outside 1 to 100, a non-integer
-            `limit` or `id_less_than`, an unknown cause in `cause` or
-            `cause_exclude`, or an unknown query parameter.
+            The route refuses the query: `limit` outside 1 to 100, a
+            non-integer `limit` or `id_less_than`, an unknown cause in `cause`
+            or `cause_exclude`, or an unknown query parameter.
           content:
             application/json:
               schema:
@@ -19610,7 +19592,8 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: The caller has no profile yet, or signed in as a proxy.
+          description: >-
+            The caller has no profile yet, or signed in as a proxy.
           content:
             application/json:
               schema:
@@ -19697,7 +19680,8 @@ paths:
         "401":
           description: Authentication required
         "403":
-          description: The caller has no profile yet, or signed in as a proxy.
+          description: >-
+            The caller has no profile yet, or signed in as a proxy.
           content:
             application/json:
               schema:
@@ -27438,7 +27422,8 @@ paths:
         "404":
           description: >-
             The wave is not found or not visible to the caller, `drop_id` names
-            no drop in the wave, or `curation_id` names no curation of the wave.
+            no drop in the wave, or `curation_id` names no curation of the
+            wave.
           content:
             application/json:
               schema:
@@ -28449,9 +28434,7 @@ paths:
         "404":
           description: Wave not found
         "409":
-          description: >-
-            The wave was made on the 6529 Network, and joining such waves isn't
-            open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
+          description: The wave was made on the 6529 Network, and joining such waves isn't open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
@@ -29961,8 +29944,8 @@ paths:
         "400":
           description: >-
             Invalid query parameters, such as `handle` over 15 characters or
-            with a character other than a letter, digit or underscore, or
-            `limit` not an integer from 1 to 20; or an unknown query parameter.
+            with a character other than a letter, digit or underscore, or `limit`
+            not an integer from 1 to 20; or an unknown query parameter.
           content:
             application/json:
               schema:
@@ -30115,17 +30098,21 @@ paths:
       deprecated: true
       description: >-
         xTDH is disabled, so grants can no longer be created. Every request is
-        refused with 423 and code XTDH_DISABLED, before authentication. xTDH
-        reads keep serving the last figures and grants.
+        refused with 423 and code XTDH_DISABLED, before authentication or body
+        validation. xTDH reads keep serving the last figures and grants.
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ApiXTdhCreateGrant"
       responses:
         "423":
-          description: xTDH is disabled (code XTDH_DISABLED). The body is { error, code }.
+          description: xTDH is disabled (code XTDH_DISABLED).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiXTdhDisabledError"
   /xtdh/grants/{id}:
     get:
       tags:
@@ -30156,7 +30143,8 @@ paths:
       description: >-
         xTDH is disabled, so grants can no longer be changed or stopped. Every
         request is refused with 423 and code XTDH_DISABLED, before
-        authentication. xTDH reads keep serving the last figures and grants.
+        authentication or body validation. xTDH reads keep serving the last
+        figures and grants.
       parameters:
         - name: id
           in: path
@@ -30164,14 +30152,18 @@ paths:
           schema:
             type: string
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ApiXTdhGrantUpdateRequest"
       responses:
         "423":
-          description: xTDH is disabled (code XTDH_DISABLED). The body is { error, code }.
+          description: xTDH is disabled (code XTDH_DISABLED).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiXTdhDisabledError"
   /xtdh/grants/{id}/tokens:
     get:
       tags:
@@ -30525,14 +30517,19 @@ components:
             - RESTORE
     AddActionToProxyRequest:
       anyOf:
-        - $ref: "#/components/schemas/ApiCreateNewProfileProxyAllocateRepAction"
-        - $ref: "#/components/schemas/ApiCreateNewProfileProxyAllocateCicAction"
-        - $ref: "#/components/schemas/ApiCreateNewProfileProxyCreateWaveAction"
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyAllocateRepAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyAllocateCicAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyCreateWaveAction
         - $ref: "#/components/schemas/ApiCreateNewProfileProxyReadWaveAction"
         - $ref: >-
             #/components/schemas/ApiCreateNewProfileProxyCreateWaveParticipationDropAction
-        - $ref: "#/components/schemas/ApiCreateNewProfileProxyRateWaveDropAction"
-        - $ref: "#/components/schemas/ApiCreateNewProfileProxyPublishCmsAction"
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyRateWaveDropAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyPublishCmsAction
     AirdropAddressResponse:
       type: object
       required:
@@ -41975,14 +41972,14 @@ components:
           type: boolean
           description: >-
             A wallet operation is open and its transaction has not been
-            registered. The current backend always returns this field. Older
-            backends may omit it.
+            registered. The current backend always returns this field.
+            Older backends may omit it.
         recoverable_manual_transaction_hashes:
           type: array
           description: >-
             Pending manual transaction hashes that can be recorded again after a
-            verification error. The current backend returns an empty array when
-            no hashes qualify. Older backends may omit this field.
+            verification error. The current backend returns an empty array
+            when no hashes qualify. Older backends may omit this field.
           items:
             type: string
         id:
@@ -45307,10 +45304,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain, and always null for a hidden group (is_hidden), whose id is
-            withheld too.
+          description: The object's id on the 6529 chain; null while it is not on the chain, and always null for a hidden group (is_hidden), whose id is withheld too.
         name:
           type: string
         author:
@@ -45433,9 +45427,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -45488,9 +45480,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         group:
@@ -45742,10 +45732,10 @@ components:
           type: integer
           format: int64
           description: >-
-            Start of the UTC day the identity's validator keys were named on the
-            6529 Network, in milliseconds since the epoch: the earliest such day
-            among its own account and the wallets the chain binds to it. Present
-            only while the identity is a validator.
+            Start of the UTC day the identity's validator keys were named on
+            the 6529 Network, in milliseconds since the epoch: the earliest
+            such day among its own account and the wallets the chain binds to
+            it. Present only while the identity is a validator.
     ApiIdentityActivity:
       type: object
       required:
@@ -45962,10 +45952,10 @@ components:
           type: integer
           format: int64
           description: >-
-            Start of the UTC day the identity's validator keys were named on the
-            6529 Network, in milliseconds since the epoch: the earliest such day
-            among its own account and the wallets the chain binds to it. Present
-            only while the identity is a validator.
+            Start of the UTC day the identity's validator keys were named on
+            the 6529 Network, in milliseconds since the epoch: the earliest
+            such day among its own account and the wallets the chain binds to
+            it. Present only while the identity is a validator.
     ApiIdentityOverviewContextProfileContext:
       type: object
       required:
@@ -51763,9 +51753,10 @@ components:
             For ARTIST_ARTWORK_SUBMITTED, follows
             ApiArtistArtworkNotificationContext. For IDENTITY_REP and
             IDENTITY_NIC, `proxy` (an ApiProfileMin) is the identity that set
-            the rating as the rater's proxy, when it can be named. It's left out
-            when you muted or blocked that identity. Naming it is best effort,
-            so a rating without `proxy` isn't proof that no proxy set it.
+            the rating as the rater's proxy, when it can be named. It's left
+            out when you muted or blocked that identity. Naming it is best
+            effort, so a rating without `proxy` isn't proof that no proxy set
+            it.
     ApiNotificationAdditionalContextV2:
       type: object
       properties:
@@ -51837,11 +51828,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/ApiIdentityOverview"
           description: >-
-            For IDENTITY_REP and IDENTITY_NIC: the identity that set the rating
-            as the rater's proxy, when it can be named. The rater is the
-            identity that granted it proxy TDH. It's left out when you muted or
-            blocked that identity. Naming it is best effort, so a rating without
-            `proxy` isn't proof that no proxy set it.
+            For IDENTITY_REP and IDENTITY_NIC: the identity that set the
+            rating as the rater's proxy, when it can be named. The rater is
+            the identity that granted it proxy TDH. It's left out when you
+            muted or blocked that identity. Naming it is best effort, so a
+            rating without `proxy` isn't proof that no proxy set it.
         vote:
           type: number
           format: double
@@ -53889,10 +53880,10 @@ components:
           type: integer
           format: int64
           description: >-
-            Start of the UTC day the identity's validator keys were named on the
-            6529 Network, in milliseconds since the epoch: the earliest such day
-            among its own account and the wallets the chain binds to it. Present
-            only while the identity is a validator.
+            Start of the UTC day the identity's validator keys were named on
+            the 6529 Network, in milliseconds since the epoch: the earliest
+            such day among its own account and the wallets the chain binds to
+            it. Present only while the identity is a validator.
     ApiProfileMinsPage:
       type: object
       required:
@@ -58469,9 +58460,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
@@ -58658,9 +58647,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         pfp:
@@ -59460,9 +59447,7 @@ components:
           type: string
           nullable: true
           pattern: ^0x[0-9a-f]{64}$
-          description: >-
-            The object's id on the 6529 chain; null while it is not on the
-            chain.
+          description: The object's id on the 6529 chain; null while it is not on the chain.
         name:
           type: string
         picture:
@@ -59755,6 +59740,20 @@ components:
         outgoing_tokens_count:
           type: number
           format: int64
+    ApiXTdhDisabledError:
+      type: object
+      additionalProperties: false
+      description: The body of a refused xTDH grant write.
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          enum:
+            - XTDH_DISABLED
     ApiXTdhGrant:
       type: object
       required:
