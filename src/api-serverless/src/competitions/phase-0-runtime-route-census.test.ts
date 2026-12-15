@@ -66,8 +66,6 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-const NOTIFICATIONS_ROUTE_SOURCE =
-  'src/api-serverless/src/notifications/notifications.routes.ts';
 const RATINGS_ROUTE_SOURCE = 'src/api-serverless/src/ratings/ratings.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
@@ -80,7 +78,6 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   ],
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
   [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
 ]);
 

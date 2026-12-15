@@ -240,6 +240,8 @@ import { ApiMarketSendAttemptRequest } from '@/api/generated/models/ApiMarketSen
 import { ApiMarketSignature } from '@/api/generated/models/ApiMarketSignature';
 import { ApiMarketSubmission } from '@/api/generated/models/ApiMarketSubmission';
 import { ApiMarketTradeOrder } from '@/api/generated/models/ApiMarketTradeOrder';
+import { ApiMarkWaveReadRequest } from '@/api/generated/models/ApiMarkWaveReadRequest';
+import { ApiMarkWaveReadResponse } from '@/api/generated/models/ApiMarkWaveReadResponse';
 import { ApiMediaResolveRequest } from '@/api/generated/models/ApiMediaResolveRequest';
 import { ApiMediaResolveResponse } from '@/api/generated/models/ApiMediaResolveResponse';
 import { ApiMemeCardDropMapping } from '@/api/generated/models/ApiMemeCardDropMapping';
@@ -330,6 +332,7 @@ import { ApiUpdateCompetitionRequest } from '@/api/generated/models/ApiUpdateCom
 import { ApiUpdatePinnedWaveOrder } from '@/api/generated/models/ApiUpdatePinnedWaveOrder';
 import { ApiUpdateProfilePreferences } from '@/api/generated/models/ApiUpdateProfilePreferences';
 import { ApiUpdateWaveHubRequest } from '@/api/generated/models/ApiUpdateWaveHubRequest';
+import { ApiUpdateWaveNotificationPreferencesRequest } from '@/api/generated/models/ApiUpdateWaveNotificationPreferencesRequest';
 import { ApiUploadPartOfMultipartUploadRequest } from '@/api/generated/models/ApiUploadPartOfMultipartUploadRequest';
 import { ApiUploadPartOfMultipartUploadResponse } from '@/api/generated/models/ApiUploadPartOfMultipartUploadResponse';
 import { ApiUploadsPage } from '@/api/generated/models/ApiUploadsPage';
@@ -3091,6 +3094,22 @@ export type EnableArtistArtworkAlertRequest = Request<
   Record<string, never>
 >;
 
+export interface UnmuteIdentityPathParams {
+  "id": string;
+}
+
+export type UnmuteIdentityQuery = Record<string, never>;
+
+export type UnmuteIdentityResponse = ApiIdentityMuteState;
+
+export type UnmuteIdentityRequest = Request<
+  UnmuteIdentityPathParams,
+  ApiResponse<UnmuteIdentityResponse>,
+  never,
+  UnmuteIdentityQuery,
+  Record<string, never>
+>;
+
 export interface GetIdentityMuteStatePathParams {
   "id": string;
 }
@@ -3107,6 +3126,38 @@ export type GetIdentityMuteStateRequest = Request<
   Record<string, never>
 >;
 
+export interface MuteIdentityPathParams {
+  "id": string;
+}
+
+export type MuteIdentityQuery = Record<string, never>;
+
+export type MuteIdentityResponse = ApiIdentityMuteState;
+
+export type MuteIdentityRequest = Request<
+  MuteIdentityPathParams,
+  ApiResponse<MuteIdentityResponse>,
+  never,
+  MuteIdentityQuery,
+  Record<string, never>
+>;
+
+export interface UnsubscribeFromIdentityActionsPathParams {
+  "id": string;
+}
+
+export type UnsubscribeFromIdentityActionsQuery = Record<string, never>;
+
+export type UnsubscribeFromIdentityActionsResponse = ApiIdentitySubscriptionActions;
+
+export type UnsubscribeFromIdentityActionsRequest = Request<
+  UnsubscribeFromIdentityActionsPathParams,
+  ApiResponse<UnsubscribeFromIdentityActionsResponse>,
+  ApiIdentitySubscriptionActions,
+  UnsubscribeFromIdentityActionsQuery,
+  Record<string, never>
+>;
+
 export interface GetIdentitySubscriptionsPathParams {
   "id": string;
 }
@@ -3120,6 +3171,22 @@ export type GetIdentitySubscriptionsRequest = Request<
   ApiResponse<GetIdentitySubscriptionsResponse>,
   never,
   GetIdentitySubscriptionsQuery,
+  Record<string, never>
+>;
+
+export interface SubscribeToIdentityActionsPathParams {
+  "id": string;
+}
+
+export type SubscribeToIdentityActionsQuery = Record<string, never>;
+
+export type SubscribeToIdentityActionsResponse = ApiIdentitySubscriptionActions;
+
+export type SubscribeToIdentityActionsRequest = Request<
+  SubscribeToIdentityActionsPathParams,
+  ApiResponse<SubscribeToIdentityActionsResponse>,
+  ApiIdentitySubscriptionActions,
+  SubscribeToIdentityActionsQuery,
   Record<string, never>
 >;
 
@@ -3828,6 +3895,52 @@ export type GetNotificationsRequest = Request<
   Record<string, never>
 >;
 
+export interface MarkNotificationAsReadPathParams {
+  "id": string;
+}
+
+export type MarkNotificationAsReadQuery = Record<string, never>;
+
+export type MarkNotificationAsReadResponse = Record<string, never>;
+
+export type MarkNotificationAsReadRequest = Request<
+  MarkNotificationAsReadPathParams,
+  ApiResponse<MarkNotificationAsReadResponse>,
+  never,
+  MarkNotificationAsReadQuery,
+  Record<string, never>
+>;
+
+export type MarkAllNotificationsAsReadPathParams = Record<string, never>;
+
+export type MarkAllNotificationsAsReadQuery = Record<string, never>;
+
+export type MarkAllNotificationsAsReadResponse = Record<string, never>;
+
+export type MarkAllNotificationsAsReadRequest = Request<
+  MarkAllNotificationsAsReadPathParams,
+  ApiResponse<MarkAllNotificationsAsReadResponse>,
+  never,
+  MarkAllNotificationsAsReadQuery,
+  Record<string, never>
+>;
+
+export interface UnsubscribeFromWaveNotificationsPathParams {
+  "wave_id": string;
+}
+
+export type UnsubscribeFromWaveNotificationsQuery = Record<string, never>;
+
+export type UnsubscribeFromWaveNotificationsResponse = ApiWaveNotificationPreferences;
+
+export type UnsubscribeFromWaveNotificationsRequest = Request<
+  UnsubscribeFromWaveNotificationsPathParams,
+  ApiResponse<UnsubscribeFromWaveNotificationsResponse>,
+  never,
+  UnsubscribeFromWaveNotificationsQuery,
+  Record<string, never>
+>;
+
 export interface GetWaveSubscriptionPathParams {
   "wave_id": string;
 }
@@ -3841,6 +3954,38 @@ export type GetWaveSubscriptionRequest = Request<
   ApiResponse<GetWaveSubscriptionResponse>,
   never,
   GetWaveSubscriptionQuery,
+  Record<string, never>
+>;
+
+export interface SubscribeToWaveNotificationsPathParams {
+  "wave_id": string;
+}
+
+export type SubscribeToWaveNotificationsQuery = Record<string, never>;
+
+export type SubscribeToWaveNotificationsResponse = ApiWaveNotificationPreferences;
+
+export type SubscribeToWaveNotificationsRequest = Request<
+  SubscribeToWaveNotificationsPathParams,
+  ApiResponse<SubscribeToWaveNotificationsResponse>,
+  ApiUpdateWaveNotificationPreferencesRequest,
+  SubscribeToWaveNotificationsQuery,
+  Record<string, never>
+>;
+
+export interface MarkWaveNotificationsAsReadPathParams {
+  "wave_id": string;
+}
+
+export type MarkWaveNotificationsAsReadQuery = Record<string, never>;
+
+export type MarkWaveNotificationsAsReadResponse = ApiMarkWaveReadResponse;
+
+export type MarkWaveNotificationsAsReadRequest = Request<
+  MarkWaveNotificationsAsReadPathParams,
+  ApiResponse<MarkWaveNotificationsAsReadResponse>,
+  ApiMarkWaveReadRequest,
+  MarkWaveNotificationsAsReadQuery,
   Record<string, never>
 >;
 

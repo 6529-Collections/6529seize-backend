@@ -3,13 +3,16 @@ import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { notificationsApiService } from '@/api/notifications/notifications.api.service';
-import router from '@/api/notifications/notifications.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { AuthenticationContext } from '@/auth-context';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser:
+    () => (_req: Request, _res: Response, next: NextFunction) =>
+      next(),
+  maybeAuthenticatedUser:
     () => (_req: Request, _res: Response, next: NextFunction) =>
       next()
 }));
@@ -31,7 +34,9 @@ describe('notification read routes', () => {
 
   beforeAll(async () => {
     const app = express();
-    app.use('/api/notifications', router);
+    app.use(express.json());
+    // The read routes are generated since wave 3 batch C.
+    app.use('/api', generatedOpenApiRoutes);
     app.use(
       (error: Error, _req: Request, res: Response, next: NextFunction) => {
         if (error instanceof ApiCompliantException) {
