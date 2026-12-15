@@ -94,11 +94,6 @@ type ResolveValueContext = {
   txRpcCache: Map<string, Promise<TxRpcContext>>;
   /** Keyed by transaction hash (getHashKey). */
   internalTransfersCache: Map<string, Promise<RpcInternalTransfersResponse>>;
-  /**
-   * Trace providers found unreachable in this invocation, by position (0 the
-   * trace provider, 1 the fallback), with the failure category that showed it.
-   */
-  traceProvidersDown: Map<number, string>;
 };
 
 type Erc20Transfer = {
@@ -338,22 +333,6 @@ async function getTxRpcContext(
 }
 
 /**
- * Trace failures that mean the provider itself is unreachable, not that one
- * transaction's traces failed. Each attempt can cost a provider timeout.
- */
-const TRACE_PROVIDER_OUTAGES = new Set([
-  'PROVIDER_SETUP',
-  'TIMEOUT',
-  'NETWORK_ERROR',
-  'CANCELLED',
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ETIMEDOUT',
-  'ENOTFOUND',
-  'EAI_AGAIN'
-]);
-
-/**
  * The internal ETH transfers of one transaction, from its own traces.
  *
  * Traces are asked per transaction, not per block: a whole block's traces
@@ -364,10 +343,7 @@ async function getInternalTransfersForTransaction(
   t: Pick<Transaction, 'block' | 'transaction'>,
   context: Pick<
     ResolveValueContext,
-    | 'traceProvider'
-    | 'fallbackTraceProvider'
-    | 'internalTransfersCache'
-    | 'traceProvidersDown'
+    'traceProvider' | 'fallbackTraceProvider' | 'internalTransfersCache'
   >
 ): Promise<RpcInternalTransfersResponse> {
   const key = getHashKey(t.transaction);
@@ -379,31 +355,27 @@ async function getInternalTransfersForTransaction(
   // Defer the work to a microtask so the cache.set below runs first and the
   // transaction's other rows share this one request.
   const request = Promise.resolve().then(async () => {
-    const providers = [context.traceProvider, context.fallbackTraceProvider];
     const categories: string[] = [];
-    for (let position = 0; position < providers.length; position++) {
-      const provider = providers[position];
+    for (const provider of [
+      context.traceProvider,
+      context.fallbackTraceProvider
+    ]) {
       if (!provider) continue;
-      // A provider found unreachable earlier in this findTransactionValues()
-      // invocation is not asked again (each attempt can cost a timeout); the
-      // next run asks afresh. Any other failure is this transaction's only.
-      const down = context.traceProvidersDown.get(position);
-      if (down) {
-        categories.push(down);
-        continue;
-      }
       const traced = await traceTransaction(provider, t.transaction);
       if ('transfers' in traced) {
         return traced;
       }
       categories.push(traced.category);
-      if (TRACE_PROVIDER_OUTAGES.has(traced.category)) {
-        context.traceProvidersDown.set(position, traced.category);
-      }
       logger.warn(
-        `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [TRACE_TRANSACTION_FAILED] [PROVIDER=${position + 1}] [CATEGORY=${traced.category}]`
+        `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [TRACE_TRANSACTION_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
     }
+    // The failure stays cached for this transaction for the rest of this
+    // findTransactionValues() invocation: its other rows reuse it rather
+    // than asking every provider again (each can take a provider timeout).
+    // Other transactions ask for themselves, as one transaction's failure,
+    // even a timeout, says nothing certain about another's. The next run
+    // asks afresh.
     throw new TraceUnavailableError(t.block, categories);
   });
 
@@ -617,8 +589,7 @@ export const findTransactionValues = async (
     internalTransfersCache: new Map<
       string,
       Promise<RpcInternalTransfersResponse>
-    >(),
-    traceProvidersDown: new Map<number, string>()
+    >()
   };
 
   const limiter = pLimit(concurrency);
@@ -1448,8 +1419,7 @@ export const debugValues = async () => {
         internalTransfersCache: new Map<
           string,
           Promise<RpcInternalTransfersResponse>
-        >(),
-        traceProvidersDown: new Map<number, string>()
+        >()
       };
 
       let totalValue = 0;
