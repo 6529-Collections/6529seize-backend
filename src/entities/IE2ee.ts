@@ -17,6 +17,8 @@ import {
   E2EE_GROUPS_TABLE,
   E2EE_KEY_PACKAGES_TABLE,
   E2EE_LOG_TABLE,
+  E2EE_PQ_ENROLMENTS_TABLE,
+  E2EE_PQ_GRANTS_TABLE,
   E2EE_PUSH_THROTTLE_TABLE,
   E2EE_RATE_COUNTERS_TABLE,
   E2EE_REPORT_ACCESS_LOG_TABLE,
@@ -129,6 +131,18 @@ export class E2eeDeviceEntity {
 
   @Column({ type: 'varchar', length: 36, nullable: true, default: null })
   readonly registered_session_id?: string | null;
+
+  // Post-quantum device approval (D258(b) 2.3): the device's SLH-DSA approval
+  // public key (0x + 64 hex) and its Ed25519 announcement signature over
+  // H("6529.PqApprovalKey.v1", device_key, keyHash(key)). Write-once.
+  @Column({ type: 'varchar', length: 66, nullable: true, default: null })
+  readonly pq_approval_public_key?: string | null;
+
+  @Column({ type: 'varchar', length: 130, nullable: true, default: null })
+  readonly pq_approval_key_signature?: string | null;
+
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly pq_approval_announced_at?: number | null;
 }
 
 /** Uploaded MLS KeyPackages. One-time rows are deleted when claimed. */
@@ -617,6 +631,122 @@ export class E2eeCiphertextObjectEntity {
 
   @Column({ type: 'mediumblob' })
   readonly data!: Buffer;
+
+  @Column({ type: 'bigint' })
+  readonly created_at!: number;
+}
+
+/**
+ * A wallet-signed post-quantum enrolment (D258(b) 2.1): the profile's root
+ * key (derived from its backup recovery code) and the enrolling device's
+ * approval key, over the device set the person confirmed. One current row
+ * per profile (`superseded_at` null); a reset supersedes it.
+ */
+@Entity(E2EE_PQ_ENROLMENTS_TABLE)
+@Index('e2ee_pq_enrolments_profile_idx', ['profile_id', 'superseded_at'])
+@Index('e2ee_pq_enrolments_nonce_uq', ['nonce'], { unique: true })
+export class E2eePqEnrolmentEntity {
+  /** The EIP-712 digest of the PqEnrolment. */
+  @PrimaryColumn({ type: 'varchar', length: 66 })
+  readonly id!: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  readonly profile_id!: string;
+
+  @Column({ type: 'varchar', length: 42 })
+  readonly wallet!: string;
+
+  @Column({ type: 'int' })
+  readonly key_type!: number;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly root_key_hash!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly control_key_hash!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly previous_root_key_hash!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly device_set!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly nonce!: string;
+
+  /** The confirmed device keys, sorted, joined by ",". */
+  @Column({ type: 'text' })
+  readonly device_keys!: string;
+
+  @Column({ type: 'bigint' })
+  readonly issued_at_seconds!: number;
+
+  @Column({ type: 'text' })
+  readonly wallet_signature!: string;
+
+  @Column({ type: 'varchar', length: 16 })
+  readonly verified_via!: string;
+
+  @Column({ type: 'bigint' })
+  readonly created_at!: number;
+
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly superseded_at!: number | null;
+
+  /** The enrolment this one reset, or null. */
+  @Column({ type: 'varchar', length: 66, nullable: true, default: null })
+  readonly reset_of!: string | null;
+}
+
+/**
+ * A KeyGrant v3 (D258(b) 2.2): an SLH-DSA-SHAKE-128s signature by an
+ * approval key or the root key that approves one device under an
+ * enrolment. Only grants valid when posted are stored; `seq` is the server
+ * order the validity algorithm runs in.
+ */
+@Entity(E2EE_PQ_GRANTS_TABLE)
+@Index('e2ee_pq_grants_id_uq', ['id'], { unique: true })
+@Index('e2ee_pq_grants_enrolment_idx', ['profile_id', 'enrolment_id'])
+@Index('e2ee_pq_grants_device_idx', ['device_key'])
+export class E2eePqGrantEntity {
+  @PrimaryGeneratedColumn('increment', { type: 'bigint' })
+  readonly seq!: number;
+
+  /** The EIP-712 digest of the KeyGrant. */
+  @Column({ type: 'varchar', length: 66 })
+  readonly id!: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  readonly profile_id!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly enrolment_id!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly device_key!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly approval_key_hash!: string;
+
+  /** The signed suite set, canonical, joined by "." (as e2ee_devices). */
+  @Column({ type: 'varchar', length: 32 })
+  readonly ciphersuites!: string;
+
+  @Column({ type: 'bigint' })
+  readonly issued_at_seconds!: number;
+
+  @Column({ type: 'bigint' })
+  readonly expires_at_seconds!: number;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly signer_key_hash!: string;
+
+  @Column({ type: 'varchar', length: 66 })
+  readonly signer_public_key!: string;
+
+  /** Standard base64 of the 7,856-byte signature (10,476 characters). */
+  @Column({ type: 'text' })
+  readonly signature!: string;
 
   @Column({ type: 'bigint' })
   readonly created_at!: number;

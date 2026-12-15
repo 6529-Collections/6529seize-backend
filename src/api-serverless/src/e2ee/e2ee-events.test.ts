@@ -48,6 +48,31 @@ describe('E2EE websocket events', () => {
     ).toBeLessThan(28 * 1024);
   });
 
+  it('sends E2EE_PQ_CHANGED with the changed profile (D258(b))', async () => {
+    const sent: { connectionId: string; message: string }[] = [];
+    const publisher = new WsE2eeEventPublisher(
+      {} as unknown as E2eeDb,
+      async (profileIds) =>
+        profileIds.map((identityId) => ({
+          connectionId: `c-${identityId}`,
+          identityId
+        })),
+      async (connectionId, message) => {
+        sent.push({ connectionId, message });
+      },
+      jest.fn(async () => undefined)
+    );
+    await publisher.pqChanged(['p1', 'p2', 'p1'], { profile_id: 'p1' });
+    const message = JSON.stringify({
+      type: 'E2EE_PQ_CHANGED',
+      data: { profile_id: 'p1' }
+    });
+    expect(sent).toEqual([
+      { connectionId: 'c-p1', message },
+      { connectionId: 'c-p2', message }
+    ]);
+  });
+
   it('sends hints to every primary connection and never throws', async () => {
     const sent: { connectionId: string; message: string }[] = [];
     const publisher = new WsE2eeEventPublisher(

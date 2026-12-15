@@ -8,6 +8,14 @@ import { ApiE2eeDevicePlatform } from '@/api/generated/models/ApiE2eeDevicePlatf
 import { ApiE2eeEligibilityReasonEnum } from '@/api/generated/models/ApiE2eeEligibility';
 import { ApiE2eeEligibilityStatus } from '@/api/generated/models/ApiE2eeEligibilityStatus';
 import { ApiE2eeGroup } from '@/api/generated/models/ApiE2eeGroup';
+import { ApiE2eePqDeviceSummary } from '@/api/generated/models/ApiE2eePqDeviceSummary';
+import {
+  ApiE2eePqEnrolment,
+  ApiE2eePqEnrolmentVerifiedViaEnum
+} from '@/api/generated/models/ApiE2eePqEnrolment';
+import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
+import { ApiE2eePqPreviousEnrolment } from '@/api/generated/models/ApiE2eePqPreviousEnrolment';
+import { ApiE2eePqProfileDevice } from '@/api/generated/models/ApiE2eePqProfileDevice';
 import {
   ApiE2eeLogItem,
   ApiE2eeLogItemKindEnum,
@@ -18,6 +26,8 @@ import {
   E2eeDeviceRow,
   E2eeGroupRow,
   E2eeLogMetaRow,
+  E2eePqEnrolmentRow,
+  E2eePqGrantRow,
   E2eeRosterRow
 } from '@/e2ee/e2ee.db';
 import { E2eeEntryKind } from '@/e2ee/e2ee-digests';
@@ -79,7 +89,15 @@ function toApiGrantSuites(row: E2eeDeviceRow): {
     : { version: 1, ciphersuites: [Number(row.ciphersuite)] };
 }
 
-export function toApiE2eeDevice(row: E2eeDeviceRow): ApiE2eeDevice {
+/**
+ * A device record. `pq` is the server's post-quantum verdict (D258(b)): the
+ * caller loads it in bulk (e2ee-pq-state.ts), so every listing costs one
+ * grant query and no signature verification.
+ */
+export function toApiE2eeDevice(
+  row: E2eeDeviceRow,
+  pq: ApiE2eePqDeviceSummary | null
+): ApiE2eeDevice {
   return {
     device_key: row.device_key,
     profile_id: row.profile_id,
@@ -114,7 +132,80 @@ export function toApiE2eeDevice(row: E2eeDeviceRow): ApiE2eeDevice {
             signature: row.revocation_signature
           }
         : null,
-    grant_message: row.grant_message ?? null
+    grant_message: row.grant_message ?? null,
+    approval_public_key: row.pq_approval_public_key ?? null,
+    pq
+  };
+}
+
+/** Stored device keys ("a,b") back as a list. */
+function parseDeviceKeyList(value: string): string[] {
+  return value ? value.split(',') : [];
+}
+
+export function toApiE2eePqEnrolment(
+  row: E2eePqEnrolmentRow
+): ApiE2eePqEnrolment {
+  return {
+    id: row.id,
+    profile_id: row.profile_id,
+    wallet: row.wallet,
+    key_type: Number(row.key_type),
+    root_key_hash: row.root_key_hash,
+    control_key_hash: row.control_key_hash,
+    previous_root_key_hash: row.previous_root_key_hash,
+    device_set: row.device_set,
+    nonce: row.nonce,
+    device_keys: parseDeviceKeyList(row.device_keys),
+    issued_at: Number(row.issued_at_seconds),
+    wallet_signature: row.wallet_signature,
+    verified_via:
+      row.verified_via === 'eip1271'
+        ? ApiE2eePqEnrolmentVerifiedViaEnum.Eip1271
+        : ApiE2eePqEnrolmentVerifiedViaEnum.Eoa,
+    created_at: Number(row.created_at),
+    reset_of: row.reset_of ?? null
+  };
+}
+
+export function toApiE2eePqPreviousEnrolment(
+  row: E2eePqEnrolmentRow
+): ApiE2eePqPreviousEnrolment {
+  return {
+    id: row.id,
+    root_key_hash: row.root_key_hash,
+    created_at: Number(row.created_at),
+    superseded_at: Number(row.superseded_at)
+  };
+}
+
+export function toApiE2eePqGrant(row: E2eePqGrantRow): ApiE2eePqGrant {
+  return {
+    id: row.id,
+    seq: Number(row.seq),
+    profile_id: row.profile_id,
+    enrolment_id: row.enrolment_id,
+    device_key: row.device_key,
+    approval_key_hash: row.approval_key_hash,
+    ciphersuites: decodeE2eeSuiteSet(row.ciphersuites) ?? [],
+    issued_at: Number(row.issued_at_seconds),
+    expires_at: Number(row.expires_at_seconds),
+    signer_key_hash: row.signer_key_hash,
+    signer_public_key: row.signer_public_key,
+    signature: row.signature,
+    created_at: Number(row.created_at)
+  };
+}
+
+export function toApiE2eePqProfileDevice(
+  row: E2eeDeviceRow
+): ApiE2eePqProfileDevice {
+  return {
+    device_key: row.device_key,
+    created_at: Number(row.created_at),
+    revoked_at: row.revoked_at === null ? null : Number(row.revoked_at),
+    approval_public_key: row.pq_approval_public_key ?? null,
+    approval_key_signature: row.pq_approval_key_signature ?? null
   };
 }
 

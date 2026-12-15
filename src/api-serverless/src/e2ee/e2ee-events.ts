@@ -47,6 +47,8 @@ export interface E2eeEventPublisher {
     profileIds: string[],
     data: { group: string; epoch: number }
   ): Promise<void>;
+  /** D258(b): a profile's enrolment, key grants or approval keys changed. */
+  pqChanged(profileIds: string[], data: { profile_id: string }): Promise<void>;
   notifyMessage(
     group: string,
     profileIds: string[],
@@ -198,6 +200,10 @@ export class WsE2eeEventPublisher implements E2eeEventPublisher {
 
   rosterChanged(profileIds: string[], data: { group: string; epoch: number }) {
     return this.broadcast(profileIds, WsMessageType.E2EE_ROSTER_CHANGED, data);
+  }
+
+  pqChanged(profileIds: string[], data: { profile_id: string }) {
+    return this.broadcast(profileIds, WsMessageType.E2EE_PQ_CHANGED, data);
   }
 
   async wake(group: string, profileIds: string[], reason: E2eeWakeReason) {

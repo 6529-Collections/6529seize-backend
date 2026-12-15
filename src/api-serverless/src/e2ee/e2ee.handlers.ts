@@ -14,6 +14,7 @@ import {
 } from '@/api/e2ee/e2ee-context';
 import { E2eeDevicesService } from '@/api/e2ee/e2ee-devices.service';
 import { E2eeGroupsService } from '@/api/e2ee/e2ee-groups.service';
+import { E2eePqService } from '@/api/e2ee/e2ee-pq.service';
 import {
   e2eeBackupChunkListQuerySchema,
   e2eeBackupChunkUploadSchema,
@@ -35,6 +36,9 @@ import {
   e2eeGroupParamSchema,
   e2eeLogQuerySchema,
   e2eeProfileDevicesQuerySchema,
+  e2eePqApprovalKeySchema,
+  e2eePqEnrolmentSchema,
+  e2eePqGrantSchema,
   e2eeProfileIdParamSchema,
   e2eeRegisterDeviceSchema,
   e2eeRegisterLoginGrantDeviceSchema,
@@ -73,6 +77,12 @@ import { ApiE2eeKeyPackageStatus } from '@/api/generated/models/ApiE2eeKeyPackag
 import { ApiE2eeLogItem } from '@/api/generated/models/ApiE2eeLogItem';
 import { ApiE2eeLogPage } from '@/api/generated/models/ApiE2eeLogPage';
 import { ApiE2eeMe } from '@/api/generated/models/ApiE2eeMe';
+import { ApiE2eePqApprovalKeyRequest } from '@/api/generated/models/ApiE2eePqApprovalKeyRequest';
+import { ApiE2eePqEnrolment } from '@/api/generated/models/ApiE2eePqEnrolment';
+import { ApiE2eePqEnrolmentRequest } from '@/api/generated/models/ApiE2eePqEnrolmentRequest';
+import { ApiE2eePqGrant } from '@/api/generated/models/ApiE2eePqGrant';
+import { ApiE2eePqGrantRequest } from '@/api/generated/models/ApiE2eePqGrantRequest';
+import { ApiE2eePqProfile } from '@/api/generated/models/ApiE2eePqProfile';
 import { ApiE2eeRegisterDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterDeviceRequest';
 import { ApiE2eeRegisterLoginGrantDeviceRequest } from '@/api/generated/models/ApiE2eeRegisterLoginGrantDeviceRequest';
 import { ApiE2eeReport } from '@/api/generated/models/ApiE2eeReport';
@@ -87,6 +97,7 @@ import { ApiE2eeWelcome } from '@/api/generated/models/ApiE2eeWelcome';
 import {
   E2eeAckWelcomeRequest,
   E2eeActivateBackupRequest,
+  E2eeAnnouncePqApprovalKeyRequest,
   E2eeAppendBackupChunkRequest,
   E2eeCheckEligibilityRequest,
   E2eeClaimKeyPackagesRequest,
@@ -94,6 +105,8 @@ import {
   E2eeCompleteBlobRequest,
   E2eeCreateBackupRequest,
   E2eeCreateBlobRequest,
+  E2eeCreatePqEnrolmentRequest,
+  E2eeCreatePqGrantRequest,
   E2eeDeleteBackupsRequest,
   E2eeGetBackupChunkRequest,
   E2eeGetBackupRequest,
@@ -109,6 +122,7 @@ import {
   E2eeGetGroupRequest,
   E2eeGetMeRequest,
   E2eeGetProfileDevicesRequest,
+  E2eeGetProfilePqRequest,
   E2eeGetWelcomesRequest,
   E2eeListBackupChunksRequest,
   E2eeLookupDevicesRequest,
@@ -148,6 +162,7 @@ export function createE2eeServices(
     devices: new E2eeDevicesService(deps),
     groups: new E2eeGroupsService(deps),
     blobs: new E2eeBlobsService(deps),
+    pq: new E2eePqService(deps),
     backups: new E2eeBackupsService({ ...backupDeps, e2ee: deps })
   };
 }
@@ -465,6 +480,48 @@ export async function handleE2eeReportMessage(
   return services.blobs.report(
     caller,
     body<ApiE2eeReportRequest>(req.body, e2eeReportSchema)
+  );
+}
+
+// --------------------------------------------- post-quantum device approval
+
+export async function handleE2eeAnnouncePqApprovalKey(
+  req: E2eeAnnouncePqApprovalKeyRequest
+): Promise<ApiE2eeDevice> {
+  const caller = await e2eeCaller(req);
+  return services.pq.announceApprovalKey(
+    caller,
+    deviceKeyOf(req),
+    body<ApiE2eePqApprovalKeyRequest>(req.body, e2eePqApprovalKeySchema)
+  );
+}
+
+export async function handleE2eeCreatePqEnrolment(
+  req: E2eeCreatePqEnrolmentRequest
+): Promise<ApiE2eePqEnrolment> {
+  const caller = await e2eeCaller(req);
+  return services.pq.createEnrolment(
+    caller,
+    body<ApiE2eePqEnrolmentRequest>(req.body, e2eePqEnrolmentSchema)
+  );
+}
+
+export async function handleE2eeCreatePqGrant(
+  req: E2eeCreatePqGrantRequest
+): Promise<ApiE2eePqGrant> {
+  const caller = await e2eeCaller(req);
+  return services.pq.createGrant(
+    caller,
+    body<ApiE2eePqGrantRequest>(req.body, e2eePqGrantSchema)
+  );
+}
+
+export async function handleE2eeGetProfilePq(
+  req: E2eeGetProfilePqRequest
+): Promise<ApiE2eePqProfile> {
+  await e2eeCaller(req);
+  return services.pq.getProfilePq(
+    validateE2ee(req.params.profile_id, e2eeProfileIdParamSchema)
   );
 }
 
