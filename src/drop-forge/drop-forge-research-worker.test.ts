@@ -94,6 +94,7 @@ it.each([
     expect(action.state).toBe('CONFIRMED');
     expect(action.confirmations).toBeUndefined();
     expect(pending.action_id).toBeNull();
+    expect(save).toHaveBeenCalled();
 
     acknowledge();
     chain.now.mockResolvedValue(next.due);
@@ -110,8 +111,20 @@ it.each([
   }
 );
 
-it('records newer airdrop confirmations while settlement verification is deferred', async () => {
-  const { worker, data, record, pending, chain, acknowledge, save } = setup();
+it('records newer airdrop confirmations without advancing the launch revision while settlement verification is deferred', async () => {
+  const {
+    worker,
+    data,
+    record,
+    pending,
+    chain,
+    acknowledge,
+    save,
+    workerProgressSave
+  } = setup();
+  save.mockImplementation(async (launch: LaunchRecord) => {
+    launch.revision++;
+  });
   const action = data.actions.find(
     (item) => item.kind === 'AIRDROP' && item.phase === 0
   )!;
@@ -138,9 +151,11 @@ it('records newer airdrop confirmations while settlement verification is deferre
   );
 
   await worker.tick(record.id);
-  expect(save).toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(workerProgressSave).not.toHaveBeenCalled();
   expect(action).toMatchObject({ state: 'SIGNED', confirmations: 6 });
   expect(pending.action_id).toBe(action.id);
+  const revision = record.revision;
 
   acknowledge();
   chain.receipt.mockResolvedValue({ ...receipt, confirmations: 7 });
@@ -148,6 +163,12 @@ it('records newer airdrop confirmations while settlement verification is deferre
   expect(chain.verifySettlement).toHaveBeenCalledTimes(1);
   expect(action).toMatchObject({ state: 'SIGNED', confirmations: 7 });
   expect(pending.action_id).toBe(action.id);
+  expect(record.revision).toBe(revision);
+  expect(workerProgressSave).toHaveBeenCalledTimes(1);
+
+  await worker.tick(record.id);
+  expect(record.revision).toBe(revision);
+  expect(workerProgressSave).toHaveBeenCalledTimes(1);
 });
 
 it.each(['UPDATE', 'METADATA', 'PAY_ARTIST'] as const)(

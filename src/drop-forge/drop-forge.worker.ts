@@ -1227,16 +1227,21 @@ export class DropForgeWorker {
         await this.repository.saveConfirmationProgress(record, ctx);
       return false;
     }
-    await this.applyVerifiedReceipt(
+    const settlementChanged = await this.applyVerifiedReceipt(
       record,
       action,
       receipt,
       pending,
       await this.chain.now()
     );
-    if (action.state === 'SIGNED') this.updateReceiptProgress(action, receipt);
-    await mirrorCompletion(record, ctx);
-    await this.repository.save(record, ctx);
+    const progressChanged =
+      action.state === 'SIGNED' && this.updateReceiptProgress(action, receipt);
+    if (settlementChanged) {
+      await mirrorCompletion(record, ctx);
+      await this.repository.save(record, ctx);
+    } else if (progressChanged) {
+      await this.repository.saveConfirmationProgress(record, ctx);
+    }
     return true;
   }
 
@@ -1388,10 +1393,10 @@ export class DropForgeWorker {
     receipt: ChainReceipt,
     pending: PendingSigner,
     now: number
-  ): Promise<void> {
-    if (action.settlement_error) return;
+  ): Promise<boolean> {
+    if (action.settlement_error) return false;
     if (receipt.status === 1 && this.chain.verifySettlement) {
-      if ((action.settlement_retry_at ?? 0) > now) return;
+      if ((action.settlement_retry_at ?? 0) > now) return false;
       const attempt = new LaunchAttempt('verify_settlement', 'read_receipt');
       try {
         await this.chain.verifySettlement(
@@ -1421,11 +1426,12 @@ export class DropForgeWorker {
             'Confirmed transaction evidence differs from the intended delivery; retain its hash and wallet reservation for operator reconciliation'
           );
         }
-        return;
+        return true;
       }
     }
     delete action.settlement_retry_at;
     this.applyReceipt(record, action, receipt, pending, now);
+    return true;
   }
 
   private applyReceipt(
