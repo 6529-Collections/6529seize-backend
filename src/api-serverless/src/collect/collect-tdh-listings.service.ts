@@ -12,7 +12,10 @@ import {
   CurrentMarketDepthSnapshot,
   MAX_MARKET_DEPTH_COLLECTION_ASKS
 } from '@/market-depth/market-depth.types';
-import { describeIndexedMarketListing } from '@/marketplace/provider.opensea';
+import {
+  describeIndexedMarketListing,
+  indexedListingCheckInputs
+} from '@/marketplace/provider.opensea';
 import {
   MarketDiscoveredOrder,
   MarketValidationError
@@ -67,7 +70,11 @@ type ListingCheck = MarketDiscoveredOrder | null;
 
 const listingCheckFields = new WeakMap<CurrentMarketDepthOrder, string>();
 
-/** Every input of a signed-order check: a changed row is checked afresh. */
+/**
+ * Every input of a signed-order check: a changed row is checked afresh. Only
+ * the signed order is taken from the stored provider response, whose other
+ * fields can differ on every refresh of the books.
+ */
 function listingCheckField(indexed: CurrentMarketDepthOrder): string {
   const known = listingCheckFields.get(indexed);
   if (known !== undefined) return known;
@@ -77,7 +84,7 @@ function listingCheckField(indexed: CurrentMarketDepthOrder): string {
     indexed.token_id ?? '',
     indexed.remaining_quantity,
     createHash('sha256')
-      .update(JSON.stringify(indexed.source_data))
+      .update(JSON.stringify(indexedListingCheckInputs(indexed.source_data)))
       .digest('hex')
   ].join(':');
   listingCheckFields.set(indexed, field);
@@ -139,6 +146,7 @@ function rememberedCheck(value: unknown): ListingCheck | undefined {
 export class IndexedListingChecks {
   private readonly known = new Map<string, ListingCheck>();
   private readonly computed = new Map<string, ListingCheck>();
+  private rememberedCount = 0;
 
   /** Entries that are not usable checks are left out and checked afresh. */
   constructor(known: Record<string, unknown> = {}) {
@@ -154,11 +162,19 @@ export class IndexedListingChecks {
   ): ListingCheck {
     const field = listingCheckField(indexed);
     // A null check is a remembered rejection, not a missing entry.
-    if (this.known.has(field)) return this.known.get(field) ?? null;
+    if (this.known.has(field)) {
+      this.rememberedCount++;
+      return this.known.get(field) ?? null;
+    }
     if (this.computed.has(field)) return this.computed.get(field) ?? null;
     const value = check();
     this.computed.set(field, value);
     return value;
+  }
+
+  /** How many rows this build took from memory and how many it checked. */
+  counts(): { remembered: number; checked: number } {
+    return { remembered: this.rememberedCount, checked: this.computed.size };
   }
 
   /** The checks of rows still in the books, or null when nothing changed. */
@@ -407,6 +423,10 @@ async function buildSnapshot(
       Date.now(),
       budget.child(8000, 2000),
       checks
+    );
+    const { remembered, checked } = checks.counts();
+    logger.info(
+      `[TDH LISTING CHECKS] [${family}] [REMEMBERED ${remembered}] [CHECKED ${checked}]`
     );
     budget.assertAvailable();
     return result;
