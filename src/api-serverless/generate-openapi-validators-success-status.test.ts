@@ -51,7 +51,8 @@ describe('buildOpenApiValidation: documented success status', () => {
     source('createThing', '201', { '201': thing, '400': {} }),
     source('acceptThing', '202', { '202': thing }),
     source('deleteThing', '204', { '204': {}, '404': {} }),
-    source('getThing', undefined, { '200': thing, '201': thing })
+    source('getThing', undefined, { '200': thing, '201': thing }),
+    source('createOtherThing', undefined, { '201': thing, '400': {} })
   ]);
   const runtime = evaluateModule(build.runtimeCode);
   const responseValidator = (operationId: string) =>
@@ -72,7 +73,12 @@ describe('buildOpenApiValidation: documented success status', () => {
     });
   });
 
-  it('uses the 200 when no success status is given', () => {
+  it('finds the one documented 2xx when no success status is given', () => {
+    expect(responseValidator('createOtherThing')({ id: 1 })).toBe(true);
+    expect(responseValidator('createOtherThing')({ id: 'x' })).toBe(false);
+  });
+
+  it('uses the 200 when no success status is given and one is documented', () => {
     expect(build.manifest.operations.getThing).toEqual({
       request: [],
       response: ['r']

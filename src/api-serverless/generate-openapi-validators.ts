@@ -28,8 +28,9 @@ export type ValidatedOperationSource = {
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
   /**
-   * The documented 2xx the route sends. The route generator always sets it;
-   * a source built by hand for a 200 operation may leave it out.
+   * The documented 2xx the route sends. The route generator always sets it.
+   * Left out (a source built by hand), it is the documented 200, or else the
+   * one documented 2xx, as the route generator picks it.
    */
   readonly successStatus?: string;
   readonly operation: {
@@ -647,6 +648,15 @@ function addValidator(
   builder.exports[operationId][kind][name] = key;
 }
 
+/** The documented 200, or else the one documented 2xx (else 200). */
+function documentedSuccessStatus(responses: Record<string, unknown>): string {
+  if ('200' in responses) return '200';
+  const statuses = Object.keys(responses).filter((status) =>
+    /^2\d\d$/.test(status)
+  );
+  return statuses.length === 1 ? statuses[0] : '200';
+}
+
 function addOperation(
   builder: ValidationBuilder,
   source: ValidatedOperationSource
@@ -687,7 +697,8 @@ function addOperation(
   }
 
   const responses = operation.responses ?? {};
-  const successStatus = source.successStatus ?? '200';
+  const successStatus =
+    source.successStatus ?? documentedSuccessStatus(responses);
   const successResponse = responses[successStatus];
   const responseSchema =
     source.responseMode === 'json'
