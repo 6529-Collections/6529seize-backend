@@ -127,6 +127,7 @@ import { ApiDropAndWave } from '@/api/generated/models/ApiDropAndWave';
 import { ApiDropBookmarksStatus } from '@/api/generated/models/ApiDropBookmarksStatus';
 import { ApiDropBoostV2 } from '@/api/generated/models/ApiDropBoostV2';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
+import { ApiDropCuration } from '@/api/generated/models/ApiDropCuration';
 import { ApiDropForgeControlRequest } from '@/api/generated/models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '@/api/generated/models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '@/api/generated/models/ApiDropForgeFundingResponse';
@@ -329,8 +330,10 @@ import { ApiWalletDelegationPage } from '@/api/generated/models/ApiWalletDelegat
 import { ApiWalletDistributionAllocations } from '@/api/generated/models/ApiWalletDistributionAllocations';
 import { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
 import { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
+import { ApiWave } from '@/api/generated/models/ApiWave';
 import { ApiWaveAllMentionCount } from '@/api/generated/models/ApiWaveAllMentionCount';
 import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatHistoryPurgePlan';
+import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveDecisionsPage } from '@/api/generated/models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '@/api/generated/models/ApiWaveDecisionsPageV2';
 import { ApiWaveDropsFeedV2 } from '@/api/generated/models/ApiWaveDropsFeedV2';
@@ -349,6 +352,7 @@ import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
 import { ApiWaveRepRating } from '@/api/generated/models/ApiWaveRepRating';
 import { ApiWaveSearchAuthor } from '@/api/generated/models/ApiWaveSearchAuthor';
 import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
+import { ApiWaveVotersPage } from '@/api/generated/models/ApiWaveVotersPage';
 
 export interface ArtworkDocumentationGetDocumentationContextPathParams {
   "id": string;
@@ -2205,6 +2209,22 @@ export type RespondToMemeCollaborationRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropCurationsPathParams {
+  "dropId": string;
+}
+
+export type GetDropCurationsQuery = Record<string, never>;
+
+export type GetDropCurationsResponse = ApiDropCuration[];
+
+export type GetDropCurationsRequest = Request<
+  GetDropCurationsPathParams,
+  ApiResponse<GetDropCurationsResponse>,
+  never,
+  GetDropCurationsQuery,
+  Record<string, never>
+>;
+
 export interface GetDropSignedEventsPathParams {
   "dropId": string;
 }
@@ -2904,6 +2924,23 @@ export type GetGroupByIdRequest = Request<
   ApiResponse<GetGroupByIdResponse>,
   never,
   GetGroupByIdQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentityGroupIdentitiesPathParams {
+  "id": string;
+  "identity_group_id": string;
+}
+
+export type GetIdentityGroupIdentitiesQuery = Record<string, never>;
+
+export type GetIdentityGroupIdentitiesResponse = string[];
+
+export type GetIdentityGroupIdentitiesRequest = Request<
+  GetIdentityGroupIdentitiesPathParams,
+  ApiResponse<GetIdentityGroupIdentitiesResponse>,
+  never,
+  GetIdentityGroupIdentitiesQuery,
   Record<string, never>
 >;
 
@@ -6152,6 +6189,43 @@ export type ValidateWaveGroupsRequest = Request<
   Record<string, never>
 >;
 
+export type GetWavesPathParams = Record<string, never>;
+
+export interface GetWavesQuery {
+  "name"?: string;
+  "author"?: string;
+  "limit"?: number;
+  "serial_no_less_than"?: number;
+  "group_id"?: string;
+  "direct_message"?: boolean;
+}
+
+export type GetWavesResponse = ApiWave[];
+
+export type GetWavesRequest = Request<
+  GetWavesPathParams,
+  ApiResponse<GetWavesResponse>,
+  never,
+  GetWavesQuery,
+  Record<string, never>
+>;
+
+export interface ListWaveCurationsPathParams {
+  "id": string;
+}
+
+export type ListWaveCurationsQuery = Record<string, never>;
+
+export type ListWaveCurationsResponse = ApiWaveCuration[];
+
+export type ListWaveCurationsRequest = Request<
+  ListWaveCurationsPathParams,
+  ApiResponse<ListWaveCurationsResponse>,
+  never,
+  ListWaveCurationsQuery,
+  Record<string, never>
+>;
+
 export interface ListWaveCurationDropsPathParams {
   "id": string;
   "curation_id": string;
@@ -6391,6 +6465,28 @@ export type GetWaveUndiscoveredDropsRequest = Request<
   ApiResponse<GetWaveUndiscoveredDropsResponse>,
   never,
   GetWaveUndiscoveredDropsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveVotersInfoPathParams {
+  "id": string;
+}
+
+export interface GetWaveVotersInfoQuery {
+  "drop_id"?: string;
+  "page"?: number;
+  "page_size"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "ABSOLUTE" | "POSITIVE" | "NEGATIVE";
+}
+
+export type GetWaveVotersInfoResponse = ApiWaveVotersPage;
+
+export type GetWaveVotersInfoRequest = Request<
+  GetWaveVotersInfoPathParams,
+  ApiResponse<GetWaveVotersInfoResponse>,
+  never,
+  GetWaveVotersInfoQuery,
   Record<string, never>
 >;
 
