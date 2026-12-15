@@ -171,6 +171,10 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/wave-media/multipart-upload', GENERATED_ROUTE_SOURCE],
   ['/api/wave-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
   ['/api/wave-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
   [
     '/api/tdh-editions/consolidation/:consolidation_key',
     GENERATED_ROUTE_SOURCE
