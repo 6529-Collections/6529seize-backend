@@ -1657,7 +1657,7 @@ transport with an explicit mainnet chain check.
 
 `src/alchemy-sdk.ts` now owns only NFT REST and `alchemy_getAssetTransfers`.
 Mixed indexing jobs use both clients without changing pagination or checkpoints.
-Non-standard `trace_block` has a separate provider policy: Alchemy normally,
+Non-standard `trace_transaction` has a separate provider policy: Alchemy normally,
 or the existing mainnet 6529 trace endpoint with Alchemy fallback where selected.
 Selecting traces does not select the transaction/receipt provider. ENS no longer
 has a hidden 6529 endpoint fallback; its Universal Resolver fallback uses the
@@ -2808,6 +2808,17 @@ Long inlined `IN` lists that can be split per value use
 values into different statements (for lists sorted by lookup cost, such as the
 member list's last-activity lookup). Loop mode is unchanged; loops disconnect
 after each invocation.
+
+The member list's last-activity lookup reads a wallet's latest transfer out and
+in as the last entry of `transactions(from_address, transaction_date)` and
+`transactions(to_address, transaction_date)`, so its cost does not grow with the
+wallet's history. Both indexes are declared on `Transaction` with
+`synchronize: false` and installed only through the online index helper in
+`dbMigrationsLoop`: its `transactions-address-date-indexes` scope adds them
+without general schema synchronization or unrelated maintenance, and a full
+manual synchronization ensures them too. The lookup names them in optimizer
+hints, which MySQL ignores while an index is missing; it then sorts each
+wallet's transfers instead and returns the same answers.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 
