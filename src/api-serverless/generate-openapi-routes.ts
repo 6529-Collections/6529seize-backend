@@ -809,7 +809,18 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
 function renderHandlerImports(operations: GeneratedOperation[]): string[] {
   const handlerNamesByImport = new Map<string, Set<string>>();
   const importPathByName = new Map<string, string>();
+  const operationTypeNames = new Set(
+    operations.flatMap((operation) => [
+      operation.requestTypeName,
+      operation.responseTypeName
+    ])
+  );
   for (const { importPath, name } of operations.flatMap(importedNamesOf)) {
+    if (operationTypeNames.has(name)) {
+      throw new Error(
+        `Cannot generate routes: ${name} from ${importPath} has the name of an operation type the routes file imports`
+      );
+    }
     const importedFrom = importPathByName.get(name) ?? importPath;
     if (importedFrom !== importPath) {
       throw new Error(

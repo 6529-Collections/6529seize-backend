@@ -567,5 +567,22 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         'Cannot generate routes: handleGetThing is imported from both @/api/things/things.handlers and @/api/other/handlers'
       );
     });
+
+    it('a name that an operation type already has', () => {
+      expect(() =>
+        routeOf({
+          middleware: {
+            afterAuth: [
+              {
+                import: '@/api/things/things.middleware',
+                name: 'GetThingRequest'
+              }
+            ]
+          }
+        })
+      ).toThrow(
+        'Cannot generate routes: GetThingRequest from @/api/things/things.middleware has the name of an operation type the routes file imports'
+      );
+    });
   });
 });
