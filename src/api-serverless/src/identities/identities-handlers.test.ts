@@ -22,6 +22,7 @@ import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { identityMutesApiService } from '@/api/identity-mutes/identity-mutes.api.service';
 import { AuthenticationContext } from '@/auth-context';
 import { ProfileClassification } from '@/entities/IProfile';
+import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import {
   ApiCompliantException,
   apiCompliantErrorBody,
@@ -340,6 +341,31 @@ describe('identity reads on the generated router', () => {
       await expect(get('/identities/target/subscriptions')).resolves.toEqual({
         status: 403,
         body: { error: 'Please create a profile first' }
+      });
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('refuses a proxy session with 403 before any lookup', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(
+        new AuthenticationContext({
+          authenticatedWallet: '0xproxy',
+          authenticatedProfileId: 'proxy-profile',
+          roleProfileId: 'grantor-profile',
+          activeProxyActions: [
+            {
+              id: 'action-1',
+              type: ProfileProxyActionType.READ_WAVE,
+              credit_amount: null,
+              credit_spent: null
+            }
+          ]
+        })
+      );
+      const lookup = jest.spyOn(identityFetcher, 'getProfileIdByIdentityKey');
+
+      await expect(get('/identities/target/subscriptions')).resolves.toEqual({
+        status: 403,
+        body: { error: 'Proxies cannot manage identity subscriptions' }
       });
       expect(lookup).not.toHaveBeenCalled();
     });

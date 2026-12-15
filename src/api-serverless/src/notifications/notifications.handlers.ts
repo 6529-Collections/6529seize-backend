@@ -32,23 +32,21 @@ const causesValidator = (value: unknown, helpers: Joi.CustomHelpers) => {
   return value;
 };
 
+/** `cause` and `cause_exclude`: comma-separated causes, kept as sent. */
+const causesFilter = () =>
+  Joi.string()
+    .optional()
+    .custom(
+      causesValidator,
+      'Comma-separated IdentityNotificationCause validation'
+    )
+    .default(null);
+
 const NotificationsQuerySchema = Joi.object<NotificationsQuery>({
   id_less_than: Joi.number().optional().integer().default(null),
   limit: Joi.number().optional().integer().default(10).min(1).max(100),
-  cause: Joi.string()
-    .optional()
-    .custom(
-      causesValidator,
-      'Comma-separated IdentityNotificationCause validation'
-    )
-    .default(null),
-  cause_exclude: Joi.string()
-    .optional()
-    .custom(
-      causesValidator,
-      'Comma-separated IdentityNotificationCause validation'
-    )
-    .default(null),
+  cause: causesFilter(),
+  cause_exclude: causesFilter(),
   unread_only: Joi.boolean().optional().default(false)
 });
 
