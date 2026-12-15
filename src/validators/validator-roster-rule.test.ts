@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import {
+  accountOfWallet,
   admitsAt,
   DAY_MS,
   dayStartMs,
@@ -193,6 +194,31 @@ describe('walletOfAccount', () => {
   it('names no wallet for a word whose first 12 bytes are not zero', () => {
     expect(walletOfAccount(`0x01${ACCOUNT.slice(4)}`, 1)).toBeNull();
     expect(walletOfAccount('0x1234', 1)).toBeNull();
+  });
+});
+
+describe('accountOfWallet', () => {
+  it('gives a wallet its address account, lowercase', () => {
+    expect(accountOfWallet(WALLET)).toBe(ACCOUNT);
+    expect(accountOfWallet(WALLET.toUpperCase().replace('0X', '0x'))).toBe(
+      ACCOUNT
+    );
+  });
+
+  it('gives back the account word every wallet is read from', () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ minLength: 20, maxLength: 20 }), (bytes) => {
+        const wallet = `0x${Buffer.from(bytes).toString('hex')}`;
+        expect(walletOfAccount(accountOfWallet(wallet), 1)).toBe(wallet);
+      })
+    );
+  });
+
+  it('refuses a value that is not a wallet address', () => {
+    expect(() => accountOfWallet('0x1234')).toThrow(
+      'Not a wallet address: 0x1234'
+    );
+    expect(() => accountOfWallet(ACCOUNT)).toThrow(/Not a wallet address/);
   });
 });
 
