@@ -4,6 +4,11 @@ import {
   PROFILE_LATEST_LOG_TABLE,
   TRANSACTIONS_TABLE
 } from '@/constants';
+import { dealSqlInListValues } from '@/db/sql-in-list-chunks';
+import {
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX,
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX
+} from '@/entities/ITransaction';
 import { RequestContext } from '../../../request.context';
 import {
   dbSupplier,
@@ -22,6 +27,65 @@ export interface CommunityMemberFromDb extends Omit<
 > {
   readonly consolidation_key: string;
 }
+
+/**
+ * A page's last-activity lookups are spread over this many statements, which
+ * run side by side. The API's read pool holds 10 connections and the member
+ * count can still hold one, so this many get a connection at once with one
+ * to spare. It is not a ceiling: keys that do not fit the statement byte
+ * budget take a whole multiple of it (24 for 2,000 members with three wallets
+ * each). The pool starts the extra ones as connections free up, and a
+ * multiple keeps the page as fast as this many statements side by side.
+ */
+const LAST_ACTIVITY_PARALLEL_STATEMENTS = 8;
+
+/** Short pages use fewer statements: one for every this many members. */
+const LAST_ACTIVITY_MIN_KEYS_PER_STATEMENT = 5;
+
+/**
+ * The key list is written once (the members CTE), so a statement carries
+ * about 260 single-address keys within the RDS Proxy statement budget.
+ *
+ * A wallet's latest transfer out and in are each the last entry of one index
+ * range, so the cost does not grow with the wallet's history. Ordering by the
+ * address as well as the date is what lets MySQL read that entry and stop:
+ * ordered by the date alone, a subquery correlated on the address reads and
+ * sorts the wallet's whole range. The two indexes are installed by
+ * dbMigrationsLoop; until they exist MySQL ignores the hints and sorts each
+ * wallet's transfers, which costs about what the join it replaces did.
+ */
+const LAST_ACTIVITY_SQL = `
+  with members as (select i.consolidation_key as consolidation_key, i.profile_id as profile_id
+                   from ${IDENTITIES_TABLE} i
+                   where i.consolidation_key in (:consolidationKeys)),
+       address_dates as (select a.consolidation_key as consolidation_key,
+                                (select /*+ INDEX(t ${TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.name}) */ t.transaction_date
+                                 from ${TRANSACTIONS_TABLE} t
+                                 where t.from_address = a.address
+                                 order by t.from_address desc, t.transaction_date desc
+                                 limit 1) as sent,
+                                (select /*+ INDEX(t ${TRANSACTIONS_TO_ADDRESS_DATE_INDEX.name}) */ t.transaction_date
+                                 from ${TRANSACTIONS_TABLE} t
+                                 where t.to_address = a.address
+                                 order by t.to_address desc, t.transaction_date desc
+                                 limit 1) as received
+                         from members m
+                                  join ${ADDRESS_CONSOLIDATION_KEY} a on a.consolidation_key = m.consolidation_key),
+       last_activities_by_consolidation_key as (select d.consolidation_key, d.sent as last_activity
+                                                from address_dates d
+                                                where d.sent is not null
+                                                union all
+                                                select d.consolidation_key, d.received
+                                                from address_dates d
+                                                where d.received is not null
+                                                union all
+                                                select m.consolidation_key, l.latest_activity
+                                                from members m
+                                                         join ${PROFILE_LATEST_LOG_TABLE} l on l.profile_id = m.profile_id)
+  select l.consolidation_key, max(l.last_activity) as last_activity
+  from last_activities_by_consolidation_key l
+  group by 1
+`;
 
 const MEMBER_COLUMNS = `
         ifnull(cm.handle, cm.primary_address) as display,
@@ -229,58 +293,40 @@ export class CommunityMembersDb extends LazyDbAccessCompatibleService {
       .then((rows) => (rows[0]?.cnt as number | undefined) ?? 0);
   }
 
+  /**
+   * The latest transaction or profile activity of each listed member, in epoch
+   * milliseconds; members with neither are left out. Only identities' keys
+   * are looked up.
+   */
   async getCommunityMembersLastActivitiesByConsolidationKeys(
     consolidationKeys: string[],
     ctx: RequestContext
   ): Promise<Record<string, number>> {
-    const chunkSize = 20;
-    const promises: Promise<
-      { consolidation_key: string; last_activity: string }[]
-    >[] = [];
-    ctx.timer?.start(
-      `${this.constructor.name}->getCommunityMembersLastActivitiesByConsolidationKeys`
-    );
-    for (let i = 0; i < consolidationKeys.length; i += chunkSize) {
-      const chunk = consolidationKeys.slice(i, i + chunkSize);
-      if (chunk.length) {
-        const params = { consolidationKeys: chunk };
-        const sql = `
-            with trx_max_dates as (select a.consolidation_key as consolidation_key, max(t.transaction_date) as last_activity
-                                   from ${ADDRESS_CONSOLIDATION_KEY} a
-                                            join ${TRANSACTIONS_TABLE} t
-                                                 on a.address is not null and t.from_address = a.address or t.to_address = a.address
-                                   where a.consolidation_key in (:consolidationKeys)
-                                   group by 1),
-                 prof_max_dates as (select i.consolidation_key as consolidation_key, l.latest_activity as last_activity
-                                    from ${IDENTITIES_TABLE} i
-                                             join ${PROFILE_LATEST_LOG_TABLE} l
-                                                  on l.profile_id = i.profile_id
-                                    where i.consolidation_key in (:consolidationKeys)),
-                 last_activities_by_consolidation_key as (select t.consolidation_key,
-                                                                 t.last_activity
-                                                          from trx_max_dates t
-                                                          union all
-                                                          select p.consolidation_key,
-                                                                 p.last_activity
-                                                          from prof_max_dates p)
-            select l.consolidation_key, max(l.last_activity) as last_activity
-            from last_activities_by_consolidation_key l
-            group by 1
-        `;
-        promises.push(this.db.execute(sql, params));
-      }
+    const timerKey = `${this.constructor.name}->getCommunityMembersLastActivitiesByConsolidationKeys`;
+    ctx.timer?.start(timerKey);
+    try {
+      const keyGroups = dealSqlInListValues(consolidationKeys, {
+        groups: LAST_ACTIVITY_PARALLEL_STATEMENTS,
+        minValuesPerGroup: LAST_ACTIVITY_MIN_KEYS_PER_STATEMENT
+      });
+      const dbResults = await Promise.all(
+        keyGroups.map((keys) =>
+          this.db.execute<{ consolidation_key: string; last_activity: string }>(
+            LAST_ACTIVITY_SQL,
+            { consolidationKeys: keys }
+          )
+        )
+      );
+      return dbResults.flat().reduce(
+        (acc, row) => {
+          acc[row.consolidation_key] = new Date(row.last_activity).getTime();
+          return acc;
+        },
+        {} as Record<string, number>
+      );
+    } finally {
+      ctx.timer?.stop(timerKey);
     }
-    const dbResults = (await Promise.all(promises)).flat();
-    ctx.timer?.stop(
-      `${this.constructor.name}->getCommunityMembersLastActivitiesByConsolidationKeys`
-    );
-    return dbResults.reduce(
-      (acc, row) => {
-        acc[row.consolidation_key] = new Date(row.last_activity).getTime();
-        return acc;
-      },
-      {} as Record<string, number>
-    );
   }
 }
 

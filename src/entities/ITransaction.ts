@@ -64,7 +64,28 @@ export class BaseTransaction {
   gas_usd!: number;
 }
 
+// A wallet's latest transfer out and in, each one index entry away.
+export const TRANSACTIONS_FROM_ADDRESS_DATE_INDEX = {
+  name: 'idx_transactions_from_address_date',
+  columns: ['from_address', 'transaction_date']
+};
+export const TRANSACTIONS_TO_ADDRESS_DATE_INDEX = {
+  name: 'idx_transactions_to_address_date',
+  columns: ['to_address', 'transaction_date']
+};
+
 @Entity('transactions')
+// Installed explicitly with online DDL by dbMigrationsLoop.
+@Index(
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.name,
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.columns,
+  { synchronize: false }
+)
+@Index(
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX.name,
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX.columns,
+  { synchronize: false }
+)
 @Index('idx_transactions_contract_block', ['contract', 'block'])
 @Index('idx_transaction_date', ['transaction_date'])
 @Index('idx_transaction_block', ['block'])
