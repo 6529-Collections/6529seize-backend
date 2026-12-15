@@ -1,0 +1,212 @@
+{
+  "description": "Wave 3 batch C (identity and notification writes): success paths on staging only, as the test identity nativeqa0929 (RECORD_DIFF_BEARER_TOKEN), approved by the PO on 15 Dec. It mutes punk6529 (no notification, push or counter reaches them) and unmutes in the cleanup; follows itself (one 'followed you' notification to itself) and unfollows in the cleanup; marks that notification read by id; on the fixture wave (W3_FIXTURE_WAVE_ID, replaced by the recording script with wave_id from w3-fixture.json, a wave nativeqa0929 created and follows) marks it read, sets and clears its notification preferences and puts back in the cleanup the preferences read first; and last marks all its notifications read. Nothing is sent to any other wave or identity. Run with --allow-writes.",
+  "ignore": [
+    "/notifications/*/id",
+    "/notifications/*/created_at",
+    "/notifications/*/read_at"
+  ],
+  "ignoreHeaders": [],
+  "requests": [
+    {
+      "name": "mute state before",
+      "method": "GET",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute punk6529",
+      "method": "POST",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute state muted",
+      "method": "GET",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "own follow state before",
+      "method": "GET",
+      "path": "/api/identities/nativeqa0929/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "follow self",
+      "method": "POST",
+      "path": "/api/identities/nativeqa0929/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "own follow state following",
+      "method": "GET",
+      "path": "/api/identities/nativeqa0929/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "newest notification",
+      "method": "GET",
+      "path": "/api/notifications?limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "capture": {
+        "nid": "/notifications/0/id"
+      }
+    },
+    {
+      "name": "mark the new notification read",
+      "method": "POST",
+      "path": "/api/notifications/{nid}/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave preferences before",
+      "method": "GET",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "capture": {
+        "subscribed": "/subscribed",
+        "groups": "/enabled_group_notifications"
+      }
+    },
+    {
+      "name": "mark fixture wave read",
+      "method": "POST",
+      "path": "/api/notifications/wave/W3_FIXTURE_WAVE_ID/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "wave subscribe all",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "body": {
+        "subscribed": true,
+        "enabled_group_notifications": [
+          "ALL"
+        ]
+      }
+    },
+    {
+      "name": "wave preferences subscribed",
+      "method": "GET",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave unsubscribe",
+      "method": "DELETE",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave preferences cleared",
+      "method": "GET",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mark all read",
+      "method": "POST",
+      "path": "/api/notifications/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "newest notification read",
+      "method": "GET",
+      "path": "/api/notifications?limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    }
+  ],
+  "cleanup": [
+    {
+      "name": "unmute punk6529",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "unfollow self",
+      "method": "DELETE",
+      "path": "/api/identities/nativeqa0929/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "wave preferences restore",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/W3_FIXTURE_WAVE_ID",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true,
+      "body": {
+        "subscribed": "{subscribed}",
+        "enabled_group_notifications": "{groups}"
+      }
+    }
+  ]
+}
