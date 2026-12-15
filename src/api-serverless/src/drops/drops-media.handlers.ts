@@ -1,19 +1,133 @@
 import { getAuthenticatedProfileIdOrNull } from '@/api/auth/auth';
 import type {
+  CompleteDropMultipartUploadRequest,
+  CompleteDropMultipartUploadResponse,
+  CreateDropMediaUrlRequest,
+  CreateDropMediaUrlResponse,
+  CreateMultipartDropMediaUrlRequest,
+  CreateMultipartDropMediaUrlResponse,
   GetDropMediaUploadStatusRequest,
-  GetDropMediaUploadStatusResponse
+  GetDropMediaUploadStatusResponse,
+  UploadPartOfDropMultipartUploadRequest,
+  UploadPartOfDropMultipartUploadResponse
 } from '@/api/generated/routes/operations';
+import {
+  DROP_MEDIA_ALLOWED_EXTENSIONS_BY_MIME_TYPE,
+  DROP_MEDIA_ALLOWED_MIME_TYPES
+} from '@/api/media/media-mime-types';
+import {
+  ApiCompleteMultipartUploadRequestSchema,
+  ApiUploadPartOfMultipartUploadRequestSchema,
+  createMediaPrepRequestSchema
+} from '@/api/media/media-uplodad.validators';
 import {
   isMediaUploadFinished,
   mediaUploadReadyWait,
   toMediaUploadStatusResponse
 } from '@/api/media/media-upload-ready-wait';
+import { multipartCompletionClientError } from '@/api/media/multipart-completion-errors';
+import { uploadMediaService } from '@/api/media/upload-media.service';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import { DropMediaUploadEntity } from '@/entities/IDropMediaUpload';
 import { ForbiddenException, NotFoundException } from '@/exceptions';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
+
+const MediaPrepRequestSchema = createMediaPrepRequestSchema({
+  allowedMimeTypes: [...DROP_MEDIA_ALLOWED_MIME_TYPES],
+  allowedExtensionsByMimeType: DROP_MEDIA_ALLOWED_EXTENSIONS_BY_MIME_TYPE
+});
+
+async function getProfileIdOrThrow(
+  req: Parameters<typeof getAuthenticatedProfileIdOrNull>[0]
+): Promise<string> {
+  const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
+  if (!authenticatedProfileId) {
+    throw new ForbiddenException(`Please create a profile first`);
+  }
+  return authenticatedProfileId;
+}
+
+export async function handleCreateDropMediaUrl(
+  req: CreateDropMediaUrlRequest
+): Promise<CreateDropMediaUrlResponse> {
+  const authenticatedProfileId = await getProfileIdOrThrow(req);
+  const validatedRequest = getValidatedByJoiOrThrow(
+    {
+      content_type: req.body.content_type,
+      file_name: req.body.file_name,
+      purpose: req.body.purpose,
+      author: authenticatedProfileId
+    },
+    MediaPrepRequestSchema
+  );
+  return uploadMediaService.createSingedDropMediaUploadUrl({
+    content_type: validatedRequest.content_type,
+    author_id: validatedRequest.author,
+    file_name: validatedRequest.file_name,
+    purpose: validatedRequest.purpose
+  });
+}
+
+export async function handleCreateMultipartDropMediaUrl(
+  req: CreateMultipartDropMediaUrlRequest
+): Promise<CreateMultipartDropMediaUrlResponse> {
+  const authenticatedProfileId = await getProfileIdOrThrow(req);
+  const validatedRequest = getValidatedByJoiOrThrow(
+    {
+      ...req.body,
+      author: authenticatedProfileId
+    },
+    MediaPrepRequestSchema
+  );
+  return uploadMediaService.getDropMediaMultipartUploadKeyAndUploadId({
+    content_type: validatedRequest.content_type,
+    author_id: validatedRequest.author,
+    file_name: validatedRequest.file_name,
+    purpose: validatedRequest.purpose
+  });
+}
+
+export async function handleUploadPartOfDropMultipartUpload(
+  req: UploadPartOfDropMultipartUploadRequest
+): Promise<UploadPartOfDropMultipartUploadResponse> {
+  const authenticatedProfileId = await getProfileIdOrThrow(req);
+  const validatedRequest = getValidatedByJoiOrThrow(
+    req.body,
+    ApiUploadPartOfMultipartUploadRequestSchema
+  );
+  const url = await uploadMediaService.getSignedUrlForPartOfMultipartUpload({
+    ...validatedRequest,
+    authenticatedProfileId
+  });
+  return { upload_url: url };
+}
+
+export async function handleCompleteDropMultipartUpload(
+  req: CompleteDropMultipartUploadRequest
+): Promise<CompleteDropMultipartUploadResponse> {
+  const authenticatedProfileId = await getProfileIdOrThrow(req);
+  const validatedRequest = getValidatedByJoiOrThrow(
+    req.body,
+    ApiCompleteMultipartUploadRequestSchema
+  );
+  let response: CompleteDropMultipartUploadResponse;
+  try {
+    response = await uploadMediaService.completeMultipartUpload({
+      ...validatedRequest,
+      authenticatedProfileId
+    });
+  } catch (error) {
+    // An upload that no longer exists or parts that do not match it are
+    // the client's error (400), as on the attachments route.
+    throw multipartCompletionClientError(error) ?? error;
+  }
+  return mediaUploadReadyWait.settleCompletion(
+    response,
+    Timer.getFromRequest(req)
+  );
+}
 
 const GetDropMediaUploadStatusParamsSchema = Joi.object<{
   media_upload_id: string;

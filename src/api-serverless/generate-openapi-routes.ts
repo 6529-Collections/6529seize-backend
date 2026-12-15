@@ -5,6 +5,15 @@ import {
   generateOpenApiValidationFiles,
   VALIDATORS_DIRECTORY
 } from './generate-openapi-validators';
+import {
+  getRouteMiddleware,
+  hasCustomCache,
+  renderRouteMiddlewareType,
+  RouteHeadersConfig,
+  RouteMiddleware,
+  RouteMiddlewareConfig,
+  RouteMiddlewareStagesConfig
+} from './generate-openapi-route-middleware';
 
 type HttpMethod =
   | 'get'
@@ -26,6 +35,8 @@ type OpenApiSchema = {
   anyOf?: unknown[];
   oneOf?: unknown[];
   const?: unknown;
+  properties?: Record<string, unknown>;
+  additionalProperties?: unknown;
 };
 
 type OpenApiParameter = {
@@ -59,12 +70,15 @@ type RouteCacheConfig =
       ttlSeconds?: number;
       authDependent?: boolean;
       methods?: string[];
+      middleware?: RouteMiddlewareConfig;
     };
 
 type RouteGenerationConfig = {
   enabled?: boolean;
   auth?: 'optional' | 'required' | 'none';
   cache?: RouteCacheConfig;
+  headers?: RouteHeadersConfig;
+  middleware?: RouteMiddlewareStagesConfig;
   handler?: RouteHandlerConfig;
   typeImportGroup?: string;
 };
@@ -99,6 +113,7 @@ export type GeneratedOpenApiRouteFile = {
 type GeneratedOperation = {
   auth: 'optional' | 'required' | 'none';
   cache?: NormalizedRouteCacheConfig;
+  routeMiddleware: RouteMiddleware;
   expressPath: string;
   handlerImport: string;
   handlerName: string;
@@ -366,6 +381,7 @@ function toGeneratedOperation({
   return {
     auth,
     cache: normalizeCacheConfig(config.cache, operation.operationId),
+    routeMiddleware: getRouteMiddleware(config, operation.operationId),
     expressPath,
     handlerImport: config.handler.import,
     handlerName: config.handler.name,
@@ -397,6 +413,10 @@ function normalizeCacheConfig(
   }
   if (cache === true) {
     return {};
+  }
+  // A custom cache middleware takes the ttl cache's place (getRouteMiddleware).
+  if (hasCustomCache(cache)) {
+    return undefined;
   }
   if (typeof cache !== 'object') {
     throw new TypeError(
@@ -491,6 +511,40 @@ function getPrimitiveTypeExpression(
 }
 
 /**
+ * The keys an empty object may carry. Any other keyword (patternProperties,
+ * not, if/then, a composition) may let it hold something, so such a schema
+ * stays on the model path.
+ */
+const EMPTY_OBJECT_KEYS = new Set([
+  'type',
+  'additionalProperties',
+  'properties',
+  'nullable',
+  'description',
+  'title',
+  'example'
+]);
+
+/**
+ * An inline object that may hold nothing: no properties and
+ * `additionalProperties: false`, the `{}` some writes send. openapi-generator
+ * makes no model for it, so it is typed here. Null for every other schema.
+ */
+function getEmptyObjectTypeExpression(
+  schema: OpenApiSchema | undefined
+): string | null {
+  if (
+    schema?.type !== 'object' ||
+    schema.additionalProperties !== false ||
+    Object.keys(schema.properties ?? {}).length > 0 ||
+    Object.keys(schema).some((key) => !EMPTY_OBJECT_KEYS.has(key))
+  ) {
+    return null;
+  }
+  return withNull('Record<string, never>', schema);
+}
+
+/**
  * The TypeScript type of a schema that has no generated model: a plain
  * primitive (`string`, `boolean`, `number`, `integer`) or an array whose
  * items are one, either `nullable`. Used for an inline 200 schema and for a
@@ -562,7 +616,9 @@ function getResponseType(
 
   // An inline primitive or array of primitives has no model to import.
   // Checked after text/csv, so a route that also documents CSV stays raw.
-  const inlineType = getAliasTypeExpression(jsonSchema);
+  const inlineType =
+    getAliasTypeExpression(jsonSchema) ??
+    getEmptyObjectTypeExpression(jsonSchema);
   if (inlineType) {
     return {
       modelImports: [],
@@ -572,7 +628,7 @@ function getResponseType(
   }
 
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, inline empty object, or text/csv string response`
   );
 }
 
@@ -656,6 +712,60 @@ function renderParameterInterface(
   return `export interface ${typeName} {\n${fields}\n}\n`;
 }
 
+/**
+ * Local names for the models operations.ts imports. A model named like one
+ * of the file's own types (an inline request body named `<OperationId>Request`
+ * by openapi-generator, say) is imported as `<Model>Model`.
+ */
+function getModelImportNames(
+  operations: GeneratedOperation[],
+  modelImports: string[]
+): Map<string, string> {
+  const typeNames = new Set(
+    operations.flatMap((operation) => [
+      operation.pathParamsTypeName,
+      operation.queryTypeName,
+      operation.responseTypeName,
+      operation.requestTypeName
+    ])
+  );
+  const takenNames = new Set(modelImports);
+  typeNames.forEach((typeName) => takenNames.add(typeName));
+  const names = new Map<string, string>();
+  for (const modelName of modelImports) {
+    if (!typeNames.has(modelName)) {
+      names.set(modelName, modelName);
+      continue;
+    }
+    const alias = `${modelName}Model`;
+    if (takenNames.has(alias)) {
+      throw new Error(
+        `Cannot generate operation types: model ${modelName} is named like a generated type, and its alias ${alias} is taken too`
+      );
+    }
+    takenNames.add(alias);
+    names.set(modelName, alias);
+  }
+  return names;
+}
+
+function withModelImportNames(
+  typeExpression: string,
+  names: Map<string, string>
+): string {
+  // One callback replacement: the tests compile without String#replaceAll.
+  return typeExpression.replace(
+    /\b[A-Za-z_]\w*\b/g,
+    (identifier: string) => names.get(identifier) ?? identifier
+  );
+}
+
+function renderModelImport(modelName: string, localName: string): string {
+  const imported =
+    localName === modelName ? modelName : `${modelName} as ${localName}`;
+  return `import { ${imported} } from '@/api/generated/models/${modelName}';`;
+}
+
 function renderOperationsFile(operations: GeneratedOperation[]): string {
   const modelImports = Array.from(
     new Set(
@@ -665,6 +775,7 @@ function renderOperationsFile(operations: GeneratedOperation[]): string {
       ])
     )
   ).sort(compareStrings);
+  const modelImportNames = getModelImportNames(operations, modelImports);
   const importsApiResponse = operations.some(
     (operation) => operation.responseMode === 'json'
   );
@@ -683,8 +794,14 @@ function renderOperationsFile(operations: GeneratedOperation[]): string {
           operation.queryTypeName,
           operation.queryParams
         ).trimEnd(),
-        `export type ${operation.responseTypeName} = ${operation.responseTypeExpression};`,
-        `export type ${operation.requestTypeName} = Request<\n  ${operation.pathParamsTypeName},\n  ${responseBodyType},\n  ${operation.requestBodyTypeExpression},\n  ${operation.queryTypeName},\n  Record<string, never>\n>;`
+        `export type ${operation.responseTypeName} = ${withModelImportNames(
+          operation.responseTypeExpression,
+          modelImportNames
+        )};`,
+        `export type ${operation.requestTypeName} = Request<\n  ${operation.pathParamsTypeName},\n  ${responseBodyType},\n  ${withModelImportNames(
+          operation.requestBodyTypeExpression,
+          modelImportNames
+        )},\n  ${operation.queryTypeName},\n  Record<string, never>\n>;`
       ].join('\n\n');
     })
     .join('\n\n');
@@ -695,9 +812,8 @@ function renderOperationsFile(operations: GeneratedOperation[]): string {
     importsApiResponse
       ? "import { ApiResponse } from '@/api/api-response';"
       : '',
-    ...modelImports.map(
-      (modelName) =>
-        `import { ${modelName} } from '@/api/generated/models/${modelName}';`
+    ...modelImports.map((modelName) =>
+      renderModelImport(modelName, modelImportNames.get(modelName) ?? modelName)
     ),
     '',
     blocks,
@@ -775,6 +891,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
     ...groupedTypeImportLines,
     ...handlerImports,
     ...defaultTypeImportLines,
+    renderRouteMiddlewareType(operations.map((op) => op.routeMiddleware)),
     '',
     'const router = asyncRouter();',
     '',
@@ -789,11 +906,30 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
 
 function renderHandlerImports(operations: GeneratedOperation[]): string[] {
   const handlerNamesByImport = new Map<string, Set<string>>();
-  for (const operation of operations) {
+  const importPathByName = new Map<string, string>();
+  const operationTypeNames = new Set(
+    operations.flatMap((operation) => [
+      operation.requestTypeName,
+      operation.responseTypeName
+    ])
+  );
+  for (const { importPath, name } of operations.flatMap(importedNamesOf)) {
+    if (operationTypeNames.has(name)) {
+      throw new Error(
+        `Cannot generate routes: ${name} from ${importPath} has the name of an operation type the routes file imports`
+      );
+    }
+    const importedFrom = importPathByName.get(name) ?? importPath;
+    if (importedFrom !== importPath) {
+      throw new Error(
+        `Cannot generate routes: ${name} is imported from both ${importedFrom} and ${importPath}`
+      );
+    }
+    importPathByName.set(name, importPath);
     const handlerNames =
-      handlerNamesByImport.get(operation.handlerImport) ?? new Set<string>();
-    handlerNames.add(operation.handlerName);
-    handlerNamesByImport.set(operation.handlerImport, handlerNames);
+      handlerNamesByImport.get(importPath) ?? new Set<string>();
+    handlerNames.add(name);
+    handlerNamesByImport.set(importPath, handlerNames);
   }
   return Array.from(handlerNamesByImport.entries())
     .sort(([a], [b]) => compareStrings(a, b))
@@ -803,6 +939,16 @@ function renderHandlerImports(operations: GeneratedOperation[]): string[] {
         ', '
       )} } from '${importPath}';`;
     });
+}
+
+/** The handler and the route middleware an operation's route imports. */
+function importedNamesOf(
+  operation: GeneratedOperation
+): { importPath: string; name: string }[] {
+  return [
+    { importPath: operation.handlerImport, name: operation.handlerName },
+    ...operation.routeMiddleware.imports
+  ];
 }
 
 function renderValidationImport(operations: GeneratedOperation[]): string {
@@ -826,8 +972,10 @@ function renderRouteBlock(operation: GeneratedOperation): string {
   // 401 from auth is still checked against the documented status codes.
   const middleware = [
     `openApiOperation('${operation.operationId}')`,
+    ...operation.routeMiddleware.beforeAuth,
     renderAuthMiddleware(operation),
-    renderCacheMiddleware(operation.cache)
+    ...operation.routeMiddleware.afterAuth,
+    operation.routeMiddleware.cache ?? renderCacheMiddleware(operation.cache)
   ].filter((value): value is string => !!value);
   const middlewareLines = `\n  ${middleware.join(',\n  ')},`;
   if (operation.responseMode === 'raw') {

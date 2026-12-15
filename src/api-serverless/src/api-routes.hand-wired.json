@@ -311,26 +311,6 @@
   },
   {
     "method": "POST",
-    "path": "/drop-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/drops",
     "reason": "legacy, migrate"
   },
