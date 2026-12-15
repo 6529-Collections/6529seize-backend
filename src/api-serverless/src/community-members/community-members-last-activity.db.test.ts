@@ -1,8 +1,17 @@
+import 'reflect-metadata';
 import fc from 'fast-check';
 import { mock } from 'ts-jest-mocker';
+import { DataSource } from 'typeorm';
 import { PROFILE_LATEST_LOG_TABLE, TRANSACTIONS_TABLE } from '@/constants';
 import { consolidationTools } from '@/consolidation-tools';
-import { sqlExecutor } from '@/sql-executor';
+import { applyTransactionsAddressDateIndexes } from '@/dbMigrationsLoop/transactions-address-date-indexes';
+import {
+  Transaction,
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX,
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX
+} from '@/entities/ITransaction';
+import { env } from '@/env';
+import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { withAddressConsolidationKeys } from '@/tests/fixtures/address-consolidation-key.fixture';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
@@ -106,6 +115,31 @@ function expectedFor(keys: string[]): Record<string, number> {
 
 const allKeys = members.map((member) => member.consolidation_key);
 
+const ADDRESS_DATE_INDEXES = [
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.name,
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX.name
+];
+
+interface RecordedQuery {
+  sql: string;
+  params: Record<string, any>;
+}
+
+/** Delegates to the test database and records what the lookup sent. */
+function recordingExecutor(recorded: RecordedQuery[]): SqlExecutor {
+  return new Proxy(sqlExecutor, {
+    get(target, property, receiver) {
+      if (property !== 'execute')
+        return Reflect.get(target, property, receiver);
+      return (...args: Parameters<SqlExecutor['execute']>) => {
+        const [sql, params] = args;
+        recorded.push({ sql, params: params ?? {} });
+        return target.execute(...args);
+      };
+    }
+  });
+}
+
 describeWithSeed(
   'Community members last activity',
   [
@@ -148,6 +182,40 @@ describeWithSeed(
       () => sqlExecutor,
       mock<UserGroupsService>()
     );
+    const source = new DataSource({
+      type: 'mysql',
+      host: env.getStringOrThrow('DB_HOST'),
+      port: env.getIntOrThrow('DB_PORT'),
+      username: env.getStringOrThrow('DB_USER'),
+      password: env.getStringOrThrow('DB_PASS'),
+      database: env.getStringOrThrow('DB_NAME'),
+      entities: [Transaction],
+      synchronize: false
+    });
+
+    async function dropAddressDateIndexes(): Promise<void> {
+      const existing: { name: string }[] = await source.query(
+        `SELECT DISTINCT index_name AS name FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = ? AND index_name IN (?, ?)`,
+        [TRANSACTIONS_TABLE, ...ADDRESS_DATE_INDEXES]
+      );
+      if (existing.length)
+        await source.query(
+          `ALTER TABLE \`${TRANSACTIONS_TABLE}\` ${existing
+            .map(({ name }) => `DROP INDEX \`${name}\``)
+            .join(', ')}`
+        );
+    }
+
+    beforeAll(async () => {
+      await source.initialize();
+    });
+    afterAll(async () => {
+      // The indexes are migration-managed: leave the shared test database
+      // with them, as an environment has them.
+      await applyTransactionsAddressDateIndexes(source);
+      await source.destroy();
+    });
 
     it('seeds members with and without each kind of activity', () => {
       const expected = expectedFor(allKeys);
@@ -158,30 +226,67 @@ describeWithSeed(
       expect(members.some((m) => m.wallets.length > 1 && m.sent)).toBe(true);
     });
 
-    it('gives each member its latest transfer or profile activity', async () => {
-      await expect(
-        db.getCommunityMembersLastActivitiesByConsolidationKeys(allKeys, {})
-      ).resolves.toEqual(expectedFor(allKeys));
+    // An API can run before dbMigrationsLoop has installed the indexes, or
+    // after a restore that lacks them: the answers must not depend on them.
+    describe.each([
+      ['with the address date indexes', true],
+      ['without the address date indexes', false]
+    ])('%s', (_, indexed) => {
+      beforeAll(async () => {
+        if (indexed) await applyTransactionsAddressDateIndexes(source);
+        else await dropAddressDateIndexes();
+      });
+
+      it('gives each member its latest transfer or profile activity', async () => {
+        await expect(
+          db.getCommunityMembersLastActivitiesByConsolidationKeys(allKeys, {})
+        ).resolves.toEqual(expectedFor(allKeys));
+      });
+
+      it('answers any set of members the same, whatever their order', async () => {
+        await fc.assert(
+          fc.asyncProperty(fc.shuffledSubarray(allKeys), async (keys) => {
+            await expect(
+              db.getCommunityMembersLastActivitiesByConsolidationKeys(keys, {})
+            ).resolves.toEqual(expectedFor(keys));
+          }),
+          { numRuns: 20 }
+        );
+      });
+
+      it('leaves out keys that are no identity', async () => {
+        await expect(
+          db.getCommunityMembersLastActivitiesByConsolidationKeys(
+            [OUTSIDER, '0xunknown'],
+            {}
+          )
+        ).resolves.toEqual({});
+      });
     });
 
-    it('answers any set of members the same, whatever their order', async () => {
-      await fc.assert(
-        fc.asyncProperty(fc.shuffledSubarray(allKeys), async (keys) => {
-          await expect(
-            db.getCommunityMembersLastActivitiesByConsolidationKeys(keys, {})
-          ).resolves.toEqual(expectedFor(keys));
-        }),
-        { numRuns: 20 }
-      );
-    });
+    it('reads one entry of each address date index per wallet, without sorting', async () => {
+      await applyTransactionsAddressDateIndexes(source);
+      const recorded: RecordedQuery[] = [];
+      await new CommunityMembersDb(
+        () => recordingExecutor(recorded),
+        mock<UserGroupsService>()
+      ).getCommunityMembersLastActivitiesByConsolidationKeys(allKeys, {});
 
-    it('leaves out keys that are no identity', async () => {
-      await expect(
-        db.getCommunityMembersLastActivitiesByConsolidationKeys(
-          [OUTSIDER, '0xunknown'],
-          {}
-        )
-      ).resolves.toEqual({});
+      expect(recorded.length).toBeGreaterThan(0);
+      for (const { sql, params } of recorded) {
+        const [{ EXPLAIN: plan }] = await sqlExecutor.execute<{
+          EXPLAIN: string;
+        }>(`EXPLAIN FORMAT=TREE ${sql}`, params);
+        // A reverse lookup under LIMIT 1 stops at the wallet's newest
+        // transfer. A "Sort" here would mean its whole history was read.
+        expect(plan).toContain(
+          `using ${TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.name} (from_address=a.address) (reverse)`
+        );
+        expect(plan).toContain(
+          `using ${TRANSACTIONS_TO_ADDRESS_DATE_INDEX.name} (to_address=a.address) (reverse)`
+        );
+        expect(plan).not.toContain('Sort:');
+      }
     });
   }
 );
