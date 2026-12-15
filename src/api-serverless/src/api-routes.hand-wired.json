@@ -456,11 +456,6 @@
   },
   {
     "method": "GET",
-    "path": "/identities/:identity_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/light-drops",
     "reason": "legacy, migrate"
   },

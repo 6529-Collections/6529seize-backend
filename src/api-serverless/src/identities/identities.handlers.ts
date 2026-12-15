@@ -2,6 +2,8 @@ import { getAuthenticationContext } from '@/api/auth/auth';
 import type {
   GetIdentityActivityRequest,
   GetIdentityActivityResponse,
+  GetIdentityByKeyRequest,
+  GetIdentityByKeyResponse,
   GetIdentityByWalletRequest,
   GetIdentityByWalletResponse,
   GetIdentityMuteStateRequest,
@@ -93,6 +95,22 @@ export async function handleSearchIdentities(
   return profiles.filter(
     (it) => it.id !== authenticationContext.authenticatedProfileId
   );
+}
+
+export async function handleGetIdentityByKey(
+  req: GetIdentityByKeyRequest
+): Promise<GetIdentityByKeyResponse> {
+  const identityKey = req.params.identity_key.toLowerCase();
+  const timer = Timer.getFromRequest(req);
+  const identity =
+    await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
+      { identityKey },
+      { timer }
+    );
+  if (!identity) {
+    throw new NotFoundException(`Identity ${identityKey} not found`);
+  }
+  return identity;
 }
 
 export async function handleGetIdentityByWallet(

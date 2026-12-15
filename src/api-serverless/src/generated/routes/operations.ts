@@ -3123,6 +3123,22 @@ export type GetIdentitySubscriptionsRequest = Request<
   Record<string, never>
 >;
 
+export interface GetIdentityByKeyPathParams {
+  "identity_key": string;
+}
+
+export type GetIdentityByKeyQuery = Record<string, never>;
+
+export type GetIdentityByKeyResponse = ApiIdentity;
+
+export type GetIdentityByKeyRequest = Request<
+  GetIdentityByKeyPathParams,
+  ApiResponse<GetIdentityByKeyResponse>,
+  never,
+  GetIdentityByKeyQuery,
+  Record<string, never>
+>;
+
 export interface GetIdentityByWalletPathParams {
   "wallet": string;
 }
