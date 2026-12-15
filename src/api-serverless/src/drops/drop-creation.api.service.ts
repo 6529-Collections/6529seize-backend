@@ -432,7 +432,9 @@ export class DropCreationApiService {
       ),
       drop
         ? hops.time('post_commit_fanout_ms', () =>
-            this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx)
+            this.wsListenersNotifier.notifyAboutDropUpdate(drop, ctx, {
+              newDrop: true
+            })
           )
         : undefined
     ]);

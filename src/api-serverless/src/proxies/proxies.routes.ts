@@ -56,21 +56,6 @@ router.post(
   }
 );
 
-router.get(
-  '/:proxy_id',
-  async (
-    req: Request<{ proxy_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiProfileProxy>>
-  ) => {
-    const { proxy_id } = req.params;
-    const profileProxy =
-      await profileProxyApiService.getProfileProxyByIdOrThrow({
-        proxy_id
-      });
-    res.send(profileProxy);
-  }
-);
-
 router.post(
   '/:proxy_id/actions',
   needsAuthenticatedUser(),

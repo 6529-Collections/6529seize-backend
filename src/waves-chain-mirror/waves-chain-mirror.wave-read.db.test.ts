@@ -1,6 +1,7 @@
 // A wave made on the chain whose read group admits everyone, read through
-// 6529.io's own GET /waves/:id and GET /waves handlers (waves.routes.ts,
-// with the real services over the database).
+// 6529.io's own GET /waves/:id (waves.routes.ts) and GET /waves
+// (wave-reads.handlers.ts) handlers, with the real services over the
+// database.
 const mockRoutes: { method: string; path: string; handler: any }[] = [];
 
 jest.mock('@/api/async.router', () => ({
@@ -64,6 +65,7 @@ import { WavesChainObjectsDb } from './waves-chain-mirror.objects.db';
 import { defaultObjectEffects } from './waves-chain-mirror.objects.effects';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
 import '@/api/waves/waves.routes';
+import { handleGetWaves } from '@/api/waves/wave-reads.handlers';
 
 const NOW = 1_765_000_000_000;
 const CREATED_AT = 1_764_500_000_000;
@@ -89,11 +91,11 @@ async function seesById(auth: AuthenticationContext): Promise<boolean> {
 
 async function seesInList(auth: AuthenticationContext): Promise<boolean> {
   jest.mocked(getAuthenticationContext).mockResolvedValue(auth);
-  const res = { locals: {}, send: jest.fn() };
-  await route('get', '/')({ params: {}, query: { limit: '50' } }, res);
-  return (res.send.mock.calls[0]?.[0] ?? []).some(
-    (wave: { id: string }) => wave.id === W
-  );
+  const waves = await handleGetWaves({
+    params: {},
+    query: { limit: '50' }
+  } as never);
+  return waves.some((wave) => wave.id === W);
 }
 
 async function aProfile(id: string, handle: string, wallet: string) {

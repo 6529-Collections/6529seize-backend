@@ -1,14 +1,13 @@
-import * as Sentry from '@sentry/serverless';
 import { Logger } from '@/logging';
-import { isConfigured as isSentryConfigured } from '@/sentry.context';
+import { sendDriftToSentry } from '@/api/openapi-validation/openapi-drift-sentry';
 import { isLogOnlyJoiRejection } from '@/api/openapi-validation/openapi-joi-rules';
 import type { OpenApiValidationError } from '@/api/openapi-validation/openapi-validation.types';
 
 // Reports what the contract checks found. Everything here is synchronous
-// (it runs in the response's `finish` listener, and Sentry flushes when the
-// Lambda handler returns) and never throws. Nothing reported contains a
-// request or response value: only operation ids, route templates, spec
-// keywords, normalized paths and Joi error types.
+// (it runs in the response's `finish` listener) and never throws; whether and
+// how often drift reaches Sentry is decided in openapi-drift-sentry.ts.
+// Nothing reported contains a request or response value: only operation ids,
+// route templates, spec keywords, normalized paths and Joi error types.
 
 const logger = Logger.get('OPENAPI_VALIDATION');
 
@@ -224,29 +223,24 @@ function errorName(error: unknown): string {
   return typeof name === 'string' && /^\w{1,64}$/.test(name) ? name : 'unknown';
 }
 
+/**
+ * `event {json}` as one string. Passing the fields as a separate argument lets
+ * winston merge them into the log entry, where a `message` field replaces the
+ * event name.
+ */
+function logLine(event: string, fields: Record<string, unknown>): string {
+  return `${event} ${JSON.stringify(fields)}`;
+}
+
 export function defaultReportSink(): OpenApiReportSink {
   return {
-    log: (event, fields) => logger.warn(event, fields),
-    info: (event, fields) => logger.info(event, fields),
+    log: (event, fields) => logger.warn(logLine(event, fields)),
+    info: (event, fields) => logger.info(logLine(event, fields)),
     emf: (line) => {
       process.stdout.write(`${line}\n`);
     },
-    sentry: (message, fingerprint, tags, context) => {
-      if (!isSentryConfigured()) return;
-      Sentry.withScope((scope) => {
-        scope.setLevel('warning');
-        scope.setFingerprint(fingerprint);
-        scope.setTags(tags);
-        scope.setContext('openapi_contract', context);
-        // The request URL and query can hold values; the route template
-        // (a tag) identifies the endpoint instead.
-        scope.addEventProcessor((event) => {
-          const { request: _request, ...rest } = event;
-          return { ...rest, transaction: String(tags.route ?? '') };
-        });
-        Sentry.captureMessage(message);
-      });
-    },
+    sentry: (message, fingerprint, tags, context) =>
+      sendDriftToSentry({ message, fingerprint, tags, context }),
     now: () => Date.now()
   };
 }

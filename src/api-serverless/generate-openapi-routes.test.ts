@@ -93,6 +93,92 @@ describe('generateOpenApiRouteFiles', () => {
     );
     expect(getFile(document, 'operations.ts')).not.toContain('"If-Match"');
   });
+
+  it('resolves component parameter refs', () => {
+    const document: OpenApiDocument = {
+      components: {
+        parameters: {
+          PasswordHeader: {
+            name: 'x-6529-auth',
+            in: 'header',
+            schema: { type: 'string' }
+          },
+          PageParam: {
+            name: 'page',
+            in: 'query',
+            schema: { type: 'integer' }
+          }
+        }
+      },
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [
+              { $ref: '#/components/parameters/PasswordHeader' },
+              { $ref: '#/components/parameters/PageParam' }
+            ],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(getFile(document, 'openapi-generated.routes.ts')).toContain(
+      'handleGetMemesLite(req)'
+    );
+    const operations = getFile(document, 'operations.ts');
+    expect(operations).toContain('"page"?: number;');
+    expect(operations).not.toContain('"x-6529-auth"');
+  });
+
+  it('fails when a parameter ref does not resolve to a parameter', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/memes_lite': {
+          get: {
+            operationId: 'getMemesLite',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none',
+              handler: {
+                import: '@/api/memes/memes-lists.handlers',
+                name: 'handleGetMemesLite'
+              }
+            },
+            parameters: [{ $ref: '#/components/parameters/Missing' }],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiMemesLitePage' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for getMemesLite: parameter $ref #/components/parameters/Missing does not resolve to a parameter'
+    );
+  });
   it('generates typed route wiring only for opted-in operations', () => {
     const document: OpenApiDocument = {
       paths: {
@@ -361,6 +447,246 @@ describe('generateOpenApiRouteFiles', () => {
     );
     expect(operations).toContain(
       'export type GetDropV2MetadataByIdResponse = ApiDropMetadataV2[];'
+    );
+  });
+
+  it('types an inline primitive or primitive array response', () => {
+    const operation = (
+      operationId: string,
+      schema: Record<string, unknown>
+    ) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': { content: { 'application/json': { schema } } }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string' }
+          })
+        },
+        '/rep/categories/availability': {
+          get: operation('checkRepCategoryAvailability', {
+            type: 'boolean',
+            example: true
+          })
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', {
+            type: 'integer',
+            nullable: true
+          })
+        },
+        '/rep/categories/scores': {
+          get: operation('getRepCategoryScores', {
+            type: 'array',
+            items: { type: 'number', nullable: true }
+          })
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryScoresResponse = (number | null)[];'
+    );
+    expect(operations).not.toContain('@/api/generated/models/');
+  });
+
+  it('keeps a route raw when its 200 documents CSV next to an inline JSON primitive', () => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories/export': {
+          get: {
+            operationId: 'exportRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleExportRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': {
+                content: {
+                  'application/json': { schema: { type: 'string' } },
+                  'text/csv': { schema: { type: 'string' } }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const routes = getFile(document, 'openapi-generated.routes.ts');
+
+    expect(routes).toContain(
+      [
+        '    await runOpenApiRawOperation(req, res, () =>',
+        '      handleExportRepCategories(req, res)',
+        '    );'
+      ].join('\n')
+    );
+  });
+
+  it.each([
+    ['an inline enum', { type: 'string', enum: ['REP', 'NIC'] }],
+    ['an inline object', { type: 'object', properties: {} }],
+    [
+      'an inline array of objects',
+      { type: 'array', items: { type: 'object' } }
+    ],
+    ['an inline composed schema', { oneOf: [{ type: 'string' }] }]
+  ])('refuses %s 200 response, which needs a model', (_, schema) => {
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: {
+            operationId: 'searchRepCategories',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'none' as const,
+              handler: {
+                import: '@/api/rep-categories/rep-categories.handlers',
+                name: 'handleSearchRepCategories'
+              }
+            },
+            security: [],
+            responses: {
+              '200': { content: { 'application/json': { schema } } }
+            }
+          }
+        }
+      }
+    };
+
+    expect(() => getFile(document, 'operations.ts')).toThrow(
+      'Cannot generate route for searchRepCategories'
+    );
+  });
+
+  it('types a named primitive or primitive array response without a model import', () => {
+    const operation = (operationId: string, schemaName: string) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'none' as const,
+        handler: {
+          import: '@/api/rep-categories/rep-categories.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      security: [],
+      responses: {
+        '200': {
+          content: {
+            'application/json': {
+              schema: { $ref: `#/components/schemas/${schemaName}` }
+            }
+          }
+        }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/rep/categories': {
+          get: operation('searchRepCategories', 'ApiRepCategoryNames')
+        },
+        '/rep/categories/availability': {
+          get: operation(
+            'checkRepCategoryAvailability',
+            'ApiRepCategoryAvailability'
+          )
+        },
+        '/rep/categories/count': {
+          get: operation('countRepCategories', 'ApiRepCategoryCount')
+        },
+        '/rep/categories/top': {
+          get: operation('getTopRepCategories', 'ApiRepCategoryKind')
+        },
+        '/rep/categories/note': {
+          get: operation('getRepCategoryNote', 'ApiRepCategoryNote')
+        },
+        '/rep/categories/notes': {
+          get: operation('getRepCategoryNotes', 'ApiRepCategoryNotes')
+        },
+        '/rep/categories/either': {
+          get: operation('getRepCategoryEither', 'ApiRepCategoryEither')
+        }
+      },
+      components: {
+        schemas: {
+          ApiRepCategoryNames: { type: 'array', items: { type: 'string' } },
+          ApiRepCategoryAvailability: { type: 'boolean' },
+          ApiRepCategoryCount: { type: 'integer' },
+          ApiRepCategoryKind: { type: 'string', enum: ['REP', 'NIC'] },
+          ApiRepCategoryNote: { type: 'string', nullable: true },
+          ApiRepCategoryNotes: {
+            type: 'array',
+            nullable: true,
+            items: { type: 'string', nullable: true }
+          },
+          ApiRepCategoryEither: {
+            type: 'string',
+            oneOf: [{ format: 'date' }, { format: 'uuid' }]
+          }
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type SearchRepCategoriesResponse = string[];'
+    );
+    expect(operations).toContain(
+      'export type CheckRepCategoryAvailabilityResponse = boolean;'
+    );
+    expect(operations).toContain(
+      'export type CountRepCategoriesResponse = number;'
+    );
+    expect(operations).not.toContain('models/ApiRepCategoryNames');
+    expect(operations).not.toContain('models/ApiRepCategoryAvailability');
+    expect(operations).not.toContain('models/ApiRepCategoryCount');
+    expect(operations).toContain(
+      'export type GetRepCategoryNoteResponse = string | null;'
+    );
+    expect(operations).toContain(
+      'export type GetRepCategoryNotesResponse = (string | null)[] | null;'
+    );
+    // A string enum or a composed schema has a generated model, so it is
+    // still imported.
+    expect(operations).toContain(
+      "import { ApiRepCategoryKind } from '@/api/generated/models/ApiRepCategoryKind';"
+    );
+    expect(operations).toContain(
+      "import { ApiRepCategoryEither } from '@/api/generated/models/ApiRepCategoryEither';"
     );
   });
 

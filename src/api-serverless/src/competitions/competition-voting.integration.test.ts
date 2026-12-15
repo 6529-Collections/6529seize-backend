@@ -11,10 +11,22 @@ import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
+import {
+  aUserGroup,
+  withUserGroups
+} from '@/tests/fixtures/user-group.fixture';
+import {
+  HELD_CASES,
+  holdOnChain,
+  wavesFrozenBeforeSwitchOn,
+  writeMirroredPolicy
+} from '@/tests/fixtures/waves-scope-held.fixture';
 import { competitionVotingService as service } from './competition-voting.service';
 import { nativeCompetitionRuntimeService } from '@/competitions/native-competition-runtime.service';
 import { Time } from '@/time';
 import { WavesFrozenException } from '@/waves-freeze/waves-freeze';
+import { competitionExecutionRouter } from '@/competitions/competition-execution.router';
+import { CompetitionExecutionMode } from '@/entities/ICompetition';
 
 const author = 'competition-author';
 const voter = 'competition-voter';
@@ -23,6 +35,17 @@ const entryId = '20000000-0000-4000-8000-000000000002';
 const dropId = 'competition-submission';
 const visibilityGroup = 'competition-members';
 const wave = aWave({}, { id: 'competition-hub', name: 'Competition hub' });
+const FREEZE = Date.UTC(2026, 10, 25);
+/** A group made after the freeze, as the chain mirror writes one. */
+const chainMembers = aUserGroup(
+  {
+    visible: true,
+    is_private: false,
+    is_direct_message: false,
+    created_at: new Date(FREEZE + 60_000)
+  },
+  { id: 'chain-members', name: 'Chain members' }
+);
 const context = (profileId = voter) => ({
   authenticationContext: new AuthenticationContext({
     authenticatedWallet: '0x0000000000000000000000000000000000000001',
@@ -52,6 +75,7 @@ describeWithSeed(
   'Native competition vote notifications',
   [
     withWaves([wave]),
+    withUserGroups([chainMembers]),
     withIdentities(
       [author, voter].map((profileId, index) =>
         anIdentity(
@@ -414,6 +438,43 @@ describeWithSeed(
           { voter }
         )
       ).toEqual([{ spent: 70 }]);
+    });
+
+    describe('in an imported wave the chain holds, before the switch-on', () => {
+      wavesFrozenBeforeSwitchOn(FREEZE);
+      const decision = {
+        execution_mode: CompetitionExecutionMode.ACTIVE,
+        capabilities: [],
+        wave_id: wave.id
+      };
+      const runsHere = () =>
+        competitionExecutionRouter.isNativeExecutionAllowed(decision, {});
+
+      it.each(HELD_CASES)(
+        'refuses votes with 423 WAVES_FROZEN and runs no decision here (%s, read from %s)',
+        async (policy, way) => {
+          jest
+            .spyOn(userGroupsService, 'getGroupsUserIsEligibleFor')
+            .mockResolvedValue([chainMembers.id]);
+          await writeMirroredPolicy(wave.id, policy, chainMembers.id);
+          // By the rule alone the wave stays on 6529.io: it takes votes,
+          // and the decision loop runs its decision.
+          await expect(vote(10)).resolves.toMatchObject({ current_vote: 10 });
+          expect(await runsHere()).toBe(true);
+
+          await holdOnChain(wave.id, way);
+          // The chain holds it: the freeze's refusal, and the decision
+          // loop leaves the decision to the chain.
+          await expect(vote(11)).rejects.toBeInstanceOf(WavesFrozenException);
+          expect(await runsHere()).toBe(false);
+          expect(
+            await sqlExecutor.execute(
+              `select value from ${tables.COMPETITION_VOTES_TABLE} where voter_profile_id=:voter`,
+              { voter }
+            )
+          ).toEqual([{ value: 10 }]);
+        }
+      );
     });
   }
 );

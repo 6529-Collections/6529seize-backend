@@ -107,6 +107,23 @@ it('uses a recent covered finalized block without requiring the indexer to catch
 it('defers until the finalized block includes a confirmed transaction being reconciled', async () => {
   await expect(fixture().run(101)).rejects.toThrow('finalized post-mint');
 });
+it.each([
+  { reader: readScanCheckpoint, code: 'ER_LOCK_DEADLOCK' },
+  { reader: sqlExecutor.oneOrNull, code: 'ECONNRESET' }
+])(
+  'allows supply verification to retry after $code',
+  async ({ reader, code }) => {
+    jest
+      .mocked(reader)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Database read failed'), { code })
+      );
+    const f = fixture();
+
+    await expect(f.run()).rejects.toThrow(SupplyEvidenceError);
+    await expect(f.run()).resolves.toMatchObject({ status: 'VERIFIED' });
+  }
+);
 it('rejects stale RPC heads, a pre-close block and a reorged indexing checkpoint', async () => {
   const f = fixture();
   f.provider.getBlock.mockResolvedValueOnce({ ...f.block, timestamp: 100 });

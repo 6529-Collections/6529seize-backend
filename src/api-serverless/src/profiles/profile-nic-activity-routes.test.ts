@@ -24,7 +24,7 @@ import { identitiesDb } from '@/identities/identities.db';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
 import { Timer } from '@/time';
 import { ApiCompliantException } from '@/exceptions';
-import router from './profile-activity-logs.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { ApiProfileActivityLog } from './profile-activity-logs-api.service';
 import { CountlessPage } from '@/api/page-request';
@@ -82,7 +82,7 @@ describeWithSeed(
       passport.use(new AnonymousStrategy());
       const app = express();
       app.use(passport.initialize());
-      app.use('/profile-logs', router);
+      app.use(generatedOpenApiRoutes);
       const errors: ErrorRequestHandler = (error, _req, res, _next) =>
         res
           .status(

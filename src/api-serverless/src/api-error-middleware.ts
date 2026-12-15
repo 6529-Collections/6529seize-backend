@@ -4,10 +4,14 @@ import {
   apiCompliantErrorBody,
   BadRequestException,
   CustomApiCompliantException,
-  ExactErrorResponseException
+  ExactErrorResponseException,
+  isDesignedRetryResponse
 } from '@/exceptions';
 import { SqlParameterValueError } from '@/db/sql-named-parameters';
 import { redactErrorInPlace } from '@/provider-secret-redaction';
+import { Logger } from '@/logging';
+
+const logger = Logger.get('API_ERROR');
 
 /** Errors passed on by a body parser wrapped with markBodyParserErrors. */
 const bodyParserErrors = new WeakSet<object>();
@@ -115,10 +119,26 @@ export function toApiCompliantError(
   return bodyParserClientError(err);
 }
 
+/**
+ * One warning per designed retry response, which Sentry no longer captures:
+ * `[DESIGNED_RETRY] {"label":"PROVIDER_UNAVAILABLE","status":503}`. Count
+ * them by label in Logs Insights; the request record has the route.
+ */
+export function logDesignedRetryResponse(err: unknown): void {
+  if (!isDesignedRetryResponse(err)) return;
+  logger.warn(
+    `[DESIGNED_RETRY] ${JSON.stringify({
+      label: err.designedRetryLabel,
+      status: err.getStatusCode()
+    })}`
+  );
+}
+
 export function customErrorMiddleware() {
   return (err: Error, _: Request, res: Response, next: NextFunction) => {
     const apiError = toApiCompliantError(err);
     if (apiError) {
+      logDesignedRetryResponse(apiError);
       sendApiError(apiError, res);
       next();
     } else {

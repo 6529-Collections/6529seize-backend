@@ -13,7 +13,8 @@ import {
 import { identityFetcher } from '../api-serverless/src/identities/identity.fetcher';
 import {
   normalizePage,
-  normalizePageSize
+  normalizePageSize,
+  Page
 } from '../api-serverless/src/page-request';
 import {
   repService,
@@ -84,6 +85,7 @@ import {
   RatingsDb,
   RatingSnapshotRow,
   RatingStats,
+  RatingWithProfileInfo,
   UpdateRatingRequest
 } from './ratings.db';
 
@@ -1106,20 +1108,25 @@ export class RatingsService {
     }
     return this.ratingsDb
       .getRatingsByRatersForMatter({ ...params, profileId: params.profileId })
-      .then(async (page) => {
-        const profileIds = page.data.map((it) => it.profile_id);
-        const profileReps = await this.repService.getRepForProfiles(profileIds);
-        return {
-          ...page,
-          data: page.data.map<ApiRatingWithProfileInfoAndLevel>((result) => ({
-            ...result,
-            level: calculateLevel({
-              tdh: creditTdh(result.tdh, result.xtdh),
-              rep: profileReps[result.profile_id] ?? 0
-            })
-          }))
-        };
-      });
+      .then((page) => this.withLevels(page));
+  }
+
+  /** Adds each rater's `level` to a page of ratings by raters. */
+  async withLevels(
+    page: Page<RatingWithProfileInfo>
+  ): Promise<ApiRatingWithProfileInfoAndLevelPage> {
+    const profileIds = page.data.map((it) => it.profile_id);
+    const profileReps = await this.repService.getRepForProfiles(profileIds);
+    return {
+      ...page,
+      data: page.data.map<ApiRatingWithProfileInfoAndLevel>((result) => ({
+        ...result,
+        level: calculateLevel({
+          tdh: creditTdh(result.tdh, result.xtdh),
+          rep: profileReps[result.profile_id] ?? 0
+        })
+      }))
+    };
   }
 
   private async getRatingsSearchParamsFromRequest({

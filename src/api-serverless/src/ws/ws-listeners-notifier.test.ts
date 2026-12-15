@@ -1,3 +1,4 @@
+import { DbPoolName } from '@/db-query.options';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
 import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
@@ -23,6 +24,8 @@ import {
   competitionAnonymityService
 } from '@/competitions/competition-anonymity';
 import { dropsDb } from '@/drops/drops.db';
+import { reactionsDb } from '@/api/drops/reactions.db';
+import { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import {
   WS_FANOUT_CONCURRENCY_DEFAULT,
   WS_FANOUT_CONCURRENCY_MAX
@@ -80,6 +83,7 @@ function findMaximumSafeAsciiContentLength(
 
 describe('WsListenersNotifier', () => {
   beforeEach(() => {
+    jest.spyOn(reactionsDb, 'getByDropIds').mockResolvedValue(new Map());
     jest
       .spyOn(competitionAnonymityService, 'hiddenDropIds')
       .mockResolvedValue(new Set());
@@ -116,6 +120,183 @@ describe('WsListenersNotifier', () => {
       expect(appWebSockets.send).not.toHaveBeenCalled();
     }
   );
+
+  it('does not reload reaction data for a new plain drop', async () => {
+    const getByDropIds = jest.fn();
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'connection', profileId: 'viewer' }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never,
+      undefined,
+      { getByDropIds }
+    );
+
+    await notifier.notifyAboutDropUpdate(
+      createDrop('new message'),
+      {},
+      { newDrop: true }
+    );
+
+    expect(getByDropIds).not.toHaveBeenCalled();
+    expect(JSON.parse(appWebSockets.send.mock.calls[0][0].message).type).toBe(
+      WsMessageType.DROP_UPDATE
+    );
+  });
+
+  it.each(['edit', 'rating'] as const)(
+    'reads current reactions from the writer for a full %s update',
+    async (kind) => {
+      const currentReaction = {
+        reaction: ':+1:',
+        profiles: [{ id: 'reactor' } as ApiProfileMin]
+      };
+      const getByDropIds = jest.fn<
+        ReturnType<typeof reactionsDb.getByDropIds>,
+        Parameters<typeof reactionsDb.getByDropIds>
+      >(async (_ids, _viewer, _ctx, pool) =>
+        pool === DbPoolName.WRITE
+          ? new Map([
+              [
+                'drop-1',
+                {
+                  reactions: [currentReaction],
+                  context_profile_reaction: null
+                }
+              ]
+            ])
+          : new Map()
+      );
+      const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+      const connections = {
+        getCurrentlyOnlineCommunityMemberConnectionIds: jest
+          .fn()
+          .mockResolvedValue([
+            { connectionId: 'connection', profileId: 'viewer' }
+          ])
+      };
+      const moderationDb = {
+        getViewerContextsForDrop: jest.fn().mockResolvedValue({}),
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([])
+      };
+      const notifier = new WsListenersNotifier(
+        appWebSockets as never,
+        connections as never,
+        moderationDb,
+        { getByDropIds }
+      );
+      const drop = createDrop('existing message');
+      drop.reactions = [currentReaction];
+
+      if (kind === 'edit') await notifier.notifyAboutDropUpdate(drop, {});
+      else await notifier.notifyAboutDropRatingUpdate(drop, {});
+
+      const frame = JSON.parse(appWebSockets.send.mock.calls[0][0].message);
+      expect(frame.data.reactions).toEqual([currentReaction]);
+      expect(getByDropIds).toHaveBeenCalledWith(
+        ['drop-1'],
+        null,
+        expect.anything(),
+        DbPoolName.WRITE
+      );
+    }
+  );
+
+  it('delivers an existing drop reference when the reaction read fails', async () => {
+    const getByDropIds = jest
+      .fn()
+      .mockRejectedValue(new Error('read timed out'));
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'connection', profileId: 'viewer' }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never,
+      undefined,
+      { getByDropIds }
+    );
+
+    await notifier.notifyAboutDropReactionUpdate(createDrop('reactions'), {});
+
+    const frame = JSON.parse(appWebSockets.send.mock.calls[0][0].message);
+    expect(frame).toMatchObject({
+      type: WsMessageType.DROP_UPDATE_REF,
+      data: {
+        drop_id: 'drop-1',
+        update_type: WsMessageType.DROP_REACTION_UPDATE
+      }
+    });
+    expect(frame.data).not.toHaveProperty('reactions');
+  });
+
+  it('filters live reactions per recipient from the complete snapshot', async () => {
+    const blocked = { id: 'blocked-reactor' } as ApiProfileMin;
+    const visible = { id: 'visible-reactor' } as ApiProfileMin;
+    const blockedOnly = { id: 'blocked-only' } as ApiProfileMin;
+    const thumb = { reaction: ':+1:', profiles: [visible, blocked] };
+    const fire = { reaction: ':fire:', profiles: [blockedOnly] };
+    jest
+      .mocked(reactionsDb.getByDropIds)
+      .mockResolvedValue(
+        new Map([
+          [
+            'drop-1',
+            { reactions: [thumb, fire], context_profile_reaction: null }
+          ]
+        ])
+      );
+    jest
+      .spyOn(contentModerationDb, 'findBlockedProfilePairs')
+      .mockResolvedValue([
+        { blocker_profile_id: 'viewer', blocked_profile_id: blocked.id },
+        { blocker_profile_id: 'viewer', blocked_profile_id: blockedOnly.id }
+      ]);
+    const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
+    const connections = {
+      getCurrentlyOnlineCommunityMemberConnectionIds: jest
+        .fn()
+        .mockResolvedValue([
+          { connectionId: 'blocker', profileId: 'viewer' },
+          { connectionId: 'other', profileId: 'other-viewer' },
+          { connectionId: 'anonymous', profileId: null }
+        ])
+    };
+    const notifier = new WsListenersNotifier(
+      appWebSockets as never,
+      connections as never
+    );
+    const drop = createDrop('a Wave comment');
+    drop.reactions = [{ reaction: ':+1:', profiles: [visible] }];
+
+    await notifier.notifyAboutDropReactionUpdate(drop, {});
+
+    const reactionsByConnection = Object.fromEntries(
+      appWebSockets.send.mock.calls.map(([{ connectionId, message }]) => [
+        connectionId,
+        JSON.parse(message).data.reactions
+      ])
+    );
+    expect(reactionsByConnection).toEqual({
+      blocker: [{ reaction: ':+1:', profiles: [visible] }],
+      other: [thumb, fire],
+      anonymous: [thumb, fire]
+    });
+    expect(reactionsDb.getByDropIds).toHaveBeenCalledTimes(1);
+    expect(contentModerationDb.findBlockedProfilePairs).toHaveBeenCalledTimes(
+      1
+    );
+  });
 
   it.each(['update', 'rating', 'reaction'] as const)(
     'preserves real-owner moderation while sending anonymous %s authors',
@@ -1082,6 +1263,7 @@ describe('WsListenersNotifier', () => {
         ])
     };
     const moderationDb = {
+      findBlockedProfilePairs: jest.fn().mockResolvedValue([]),
       getViewerContextsForDrop: jest.fn().mockResolvedValue({
         'viewer-1': { author_blocked: true, drop_hidden: false },
         'viewer-2': { author_blocked: false, drop_hidden: true }
@@ -1138,6 +1320,7 @@ describe('WsListenersNotifier', () => {
           ])
       };
       const moderationDb = {
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([]),
         getViewerContextsForDrop: jest.fn().mockResolvedValue({})
       };
       const notifier = new WsListenersNotifier(

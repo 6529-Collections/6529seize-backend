@@ -1,9 +1,14 @@
 import { DbPoolName } from '@/db-query.options';
 import { waveOnChainSql } from '@/waves-chain-index/waves-chain-mapping';
 import { SCOPE_SQL_PARAMS, wavesScopeSql } from '@/waves-scope/waves-scope';
+import {
+  heldBeforeReadySql,
+  SCOPE_CHAIN_TABLE_NAMES
+} from '@/waves-scope/waves-scope-held';
 import { WaveRelayPublishDb } from './wave-relay-publish.db';
 import { START_CURSOR } from './wave-relay-publisher';
 import {
+  CHAIN_TABLES_RECHECK_MS,
   parseSwitchOnAt,
   recordsWaveSetting,
   relayRunScope,
@@ -332,11 +337,27 @@ describe('stayingWaveSql', () => {
   });
 
   it("is the rule with a chain-made wave moved after the switch-on, before the index's full read", () => {
-    expect(stayingWaveSql('w', 'not_ready')).toBe(
+    expect(stayingWaveSql('w', 'not_ready', null)).toBe(
       wavesScopeSql('w', { switchedOn: true, heldSql: null }).stays
     );
-    expect(stayingWaveSql('w', 'not_ready')).toContain('w_anc');
-    expect(stayingWaveSql('w', 'not_ready')).toContain("regexp '^0x");
+    expect(stayingWaveSql('w', 'not_ready', null)).toContain('w_anc');
+    expect(stayingWaveSql('w', 'not_ready', null)).toContain("regexp '^0x");
+  });
+
+  it("keeps of a wave the chain already holds only direct_message and records_wave, until the index's full read", () => {
+    const held = heldBeforeReadySql({ chainWaves: true, mirrorWaves: true });
+    const sql = stayingWaveSql('w', 'not_ready', held);
+    expect(sql).toBe(
+      wavesScopeSql('w', {
+        switchedOn: true,
+        heldSql: null,
+        heldBeforeReadySql: held
+      }).stays
+    );
+    // In the wave's own reasons and in the walk up its parents.
+    expect(sql).toContain(held('w.id'));
+    expect(sql).toContain(held('w_aw.id'));
+    expect(sql).not.toBe(stayingWaveSql('w', 'not_ready', null));
   });
 
   it("is the chain's mapping after: a wave stays unless the chain holds it", () => {
@@ -366,8 +387,19 @@ describe('WaveRelayScope.staysOnSite (the API)', () => {
     }
   });
 
+  /** A database with these chain tables (SCOPE_CHAIN_TABLE_NAMES). */
+  const withTables =
+    (tables: readonly string[] = SCOPE_CHAIN_TABLE_NAMES) =>
+    (sql: string) =>
+      sql.includes('information_schema')
+        ? tables.map((name) => ({ name }))
+        : [{ stays: 1 }];
+  const ALL_HELD = heldBeforeReadySql({ chainWaves: true, mirrorWaves: true });
+  const tableReads = (fake: ReturnType<typeof anExecutor>) =>
+    fake.calls.filter((c) => c.sql.includes('information_schema')).length;
+
   const read = async (state: Record<string, unknown> | null) => {
-    const fake = anExecutor(state, () => [{ stays: 1 }]);
+    const fake = anExecutor(state, withTables());
     const stays = await new WaveRelayScope(fake.executor).staysOnSite('wave-1');
     return {
       stays,
@@ -393,20 +425,70 @@ describe('WaveRelayScope.staysOnSite (the API)', () => {
     expect(fake.calls.map((c) => c.options)).toEqual(
       fake.calls.map(() => ({ forcePool: DbPoolName.WRITE }))
     );
+    // The rule as before: no read of the chain tables.
+    expect(tableReads(fake)).toBe(0);
   });
 
-  it("reads the rule with a chain-made wave moved after the switch-on until the index's full read, so a moving wave still needs signatures; then the mapping", async () => {
+  it("reads the rule with a chain-made wave moved and a wave the chain holds moving after the switch-on until the index's full read, so either still needs signatures; then the mapping", async () => {
     process.env.FEATURE_WAVES_ON_CHAIN = 'true';
     process.env.WAVES_SETTLEMENT_NETWORK_ID = NET;
-    expect(
-      (await read(fullRead(NET, { last_full_at: null }))).call.sql
-    ).toContain(stayingWaveSql('w', 'not_ready'));
-    expect((await read(fullRead(`0x${'cd'.repeat(32)}`))).call.sql).toContain(
-      stayingWaveSql('w', 'not_ready')
-    );
-    expect((await read(fullRead())).call.sql).toContain(
-      stayingWaveSql('w', 'chain')
-    );
+    for (const state of [
+      fullRead(NET, { last_full_at: null }),
+      fullRead(`0x${'cd'.repeat(32)}`)
+    ]) {
+      const { fake, call } = await read(state);
+      expect(call.sql).toContain(stayingWaveSql('w', 'not_ready', ALL_HELD));
+      expect(call.sql).toContain(ALL_HELD('w.id'));
+      expect(tableReads(fake)).toBe(1);
+      expect(fake.calls.map((c) => c.options)).toEqual(
+        fake.calls.map(() => ({ forcePool: DbPoolName.WRITE }))
+      );
+    }
+    const { fake, call } = await read(fullRead());
+    expect(call.sql).toContain(stayingWaveSql('w', 'chain'));
+    // The mapping as before: no read of the chain tables.
+    expect(tableReads(fake)).toBe(0);
+  });
+
+  it('reads which chain tables exist once for good when all are there, and again after CHAIN_TABLES_RECHECK_MS when one is missing, leaving out its term', async () => {
+    process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+    process.env.WAVES_SETTLEMENT_NETWORK_ID = NET;
+    const notReady = fullRead(NET, { last_full_at: null });
+    const start = SWITCH_ON + 60_000;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      const all = anExecutor(notReady, withTables());
+      const allScope = new WaveRelayScope(all.executor);
+      await allScope.staysOnSite('wave-1');
+      now.mockReturnValue(start + 365 * 24 * 60 * 60 * 1000);
+      await allScope.staysOnSite('wave-1');
+      expect(tableReads(all)).toBe(1);
+
+      now.mockReturnValue(start);
+      const missing = anExecutor(
+        notReady,
+        withTables(['waves_chain_index_state', 'chain_waves'])
+      );
+      const missingScope = new WaveRelayScope(missing.executor);
+      await missingScope.staysOnSite('wave-1');
+      now.mockReturnValue(start + CHAIN_TABLES_RECHECK_MS - 1);
+      await missingScope.staysOnSite('wave-1');
+      expect(tableReads(missing)).toBe(1);
+      now.mockReturnValue(start + CHAIN_TABLES_RECHECK_MS);
+      await missingScope.staysOnSite('wave-1');
+      expect(tableReads(missing)).toBe(2);
+      const stays = missing.calls.filter((c) => c.sql.includes('as stays'));
+      expect(stays.at(-1)!.sql).toContain(
+        stayingWaveSql(
+          'w',
+          'not_ready',
+          heldBeforeReadySql({ chainWaves: true, mirrorWaves: false })
+        )
+      );
+      expect(stays.at(-1)!.sql).not.toContain('waves_chain_mirror_waves');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('is false for a wave with no row; none is no records wave', async () => {

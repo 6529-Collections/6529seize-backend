@@ -23,7 +23,9 @@ import {
  * - ENTRY_CREATED: an Entry whose `createdMs` is the block's time, native.
  * - ENTRY_RELEASED: an Entry not ACTIVE. An entry leaves ACTIVE once, and
  *   nothing writes its record after that, so the record says the entry
- *   left in this block: WIN, WITHDRAWN or DISQUALIFIED.
+ *   left in this block: WIN, WITHDRAWN, DISQUALIFIED or (rule version 16)
+ *   EDITED, with the entry that replaced it (`next`, from the block's
+ *   EntryEditedTo; null when the block's records lack it).
  * - RESULT_FINAL: a decision's Result at stage final whose `settledHeight`
  *   is the block's (a poll's close writes one too: not an event).
  * - VOTE: a Vote whose value moved; the old value is the index's before the
@@ -335,16 +337,20 @@ const STAGE_FINAL = 3;
 const CLOSED_CODES = new Set([3, 4]);
 const CLOSED_NAMES = new Set(['ended', 'archived']);
 
+/** Entry status codes; 5 EDITED from rule version 16 (SUBMISSION_EDIT). */
 const ENTRY_STATUS: Record<number, string> = {
   1: 'active',
   2: 'winner',
   3: 'withdrawn',
-  4: 'disqualified'
+  4: 'disqualified',
+  5: 'edited'
 };
+const EDITED = 5;
 const RELEASE_REASON: Record<number, string> = {
   2: 'WIN',
   3: 'WITHDRAWN',
-  4: 'DISQUALIFIED'
+  4: 'DISQUALIFIED',
+  5: 'EDITED'
 };
 const RESULT_STATUS: Record<number, string> = {
   0: 'counting',
@@ -450,6 +456,8 @@ interface BlockRecords {
   readonly voteReduce: Decoded | null;
   /** The block's VoteScan record, if it has one. */
   readonly voteScan: Decoded | null;
+  /** EntryEditedTo records: an edited entry to the one that replaced it. */
+  readonly edits: Map<string, string>;
 }
 
 function blockRecords(block: ChainFeedBlock): BlockRecords {
@@ -462,7 +470,8 @@ function blockRecords(block: ChainFeedBlock): BlockRecords {
     polls: new Map<string, Fields>(),
     roleGrants: [] as Decoded[],
     voteReduce: null as Decoded | null,
-    voteScan: null as Decoded | null
+    voteScan: null as Decoded | null,
+    edits: new Map<string, string>()
   };
   for (const r of out.ordered) {
     const put = (map: Map<string, Fields>, field: string) => {
@@ -496,6 +505,12 @@ function blockRecords(block: ChainFeedBlock): BlockRecords {
       case '0x0612':
         out.voteScan = r;
         break;
+      case '0x0617': {
+        const key = hexId(r.key.entryId);
+        const next = hexId(r.value?.next);
+        if (key && next) out.edits.set(key, next);
+        break;
+      }
       default:
         break;
     }
@@ -1010,6 +1025,9 @@ class BlockEvents {
         total: decimal(value.total),
         resultTime: int(value.resultTime) || null,
         rank: int(value.rank) || null,
+        ...(status === EDITED
+          ? { next: this.records.edits.get(entryId) ?? null }
+          : {}),
         creditScope:
           creditScope === null || creditScope === undefined
             ? null

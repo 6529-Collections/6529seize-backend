@@ -16,6 +16,11 @@ import {
 } from '@/constants';
 import { resolveEns } from '@/db-api';
 import { DbPoolName } from '@/db-query.options';
+import {
+  MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX,
+  MARKET_DEPTH_TOKEN_ACTIVITY_INDEX,
+  MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX
+} from '@/entities/IMarketDepth';
 import { BadRequestException } from '@/exceptions';
 import { marketDepthEventRetentionCutoff } from '@/market-depth/market-depth-retention';
 import { MarketDepthEventInput } from '@/market-depth/market-depth.types';
@@ -88,6 +93,23 @@ interface TransactionRow extends ApiTransaction {
 
 interface MarketEventRow extends MarketDepthEventInput {
   occurred_at: Date;
+}
+
+interface IndexChoice {
+  /** Goes after `SELECT`: an optimizer hint, ignored if the index is missing. */
+  select: string;
+  /** Goes after the table alias: `FORCE INDEX`, an error if it is missing. */
+  table: string;
+}
+
+const NO_INDEX_CHOICE: IndexChoice = { select: '', table: '' };
+
+function forceIndex(name: string): IndexChoice {
+  return { select: '', table: ` FORCE INDEX (\`${name}\`)` };
+}
+
+function indexHint(name: string): IndexChoice {
+  return { select: `/*+ INDEX(e \`${name}\`) */ `, table: '' };
 }
 
 interface ActivitySelection {
@@ -224,6 +246,83 @@ function transactionTypePredicate(filter: string): string | null {
   }
 }
 
+type MarketEventScope = [name: string, predicate: string, index?: IndexChoice];
+
+/** The query parameter holding the action filter's `index`-th kind. */
+function kindParam(index: number): string {
+  return `kind${index}`;
+}
+
+function kindParams(kinds: string[] | null): Record<string, string> {
+  return Object.fromEntries(
+    (kinds ?? []).map((kind, index) => [kindParam(index), kind])
+  );
+}
+
+/**
+ * A token page's collection-level branch: events with `token_id IS NULL`.
+ * Many collection offers share it, while some actions (listings, for one)
+ * never happen at collection level. A time-ordered index would then read
+ * every collection-level event of the 30-day window to find none. With an
+ * action filter, each of its kinds gets a branch on the kind-first index,
+ * which reads that kind's newest events and stops at the row limit; a kind
+ * with no events is one index lookup. The column's case-insensitive
+ * collation makes `kind=` match what `LOWER(kind) IN` matches.
+ */
+function collectionLevelScopes(
+  selection: ActivitySelection,
+  kinds: string[] | null,
+  tokenIndex: IndexChoice
+): MarketEventScope[] {
+  const predicate = 'e.token_id IS NULL AND e.collection_slug IN (:slugs)';
+  // No token index has the maker or taker, so MySQL chooses with a wallet.
+  if (selection.walletRequested)
+    return [['collection_events', predicate, NO_INDEX_CHOICE]];
+  if (!kinds) return [['collection_events', predicate, tokenIndex]];
+  return kinds.map(
+    (_, index): MarketEventScope => [
+      `collection_events_${index}`,
+      `${predicate} AND e.kind=:${kindParam(index)}`,
+      indexHint(MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX.name)
+    ]
+  );
+}
+
+/** The branches selected separately before their IDs are merged. */
+function marketEventScopes(
+  selection: ActivitySelection,
+  kinds: string[] | null,
+  splitByWalletRole: boolean
+): MarketEventScope[] {
+  if (selection.tokenId) {
+    // The token indexes read one token's events newest first. Left to
+    // choose, MySQL can take the contract/time/kind index instead and read
+    // every recent event of the collection to find a few of the token's.
+    // Without an action filter nearly every event matches, so the token
+    // index stops at the row limit. With one, matches can be rare: the
+    // token index would read each event of the 30-day window from the
+    // table to test its kind, while the token/time/kind index tests it on
+    // index entries. One token has few enough events for that. Both
+    // filtered-query indexes are migration-managed, so optimizer hints name
+    // them; MySQL ignores a hint while its index is missing.
+    const tokenIndex = kinds
+      ? indexHint(MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX.name)
+      : forceIndex(MARKET_DEPTH_TOKEN_ACTIVITY_INDEX.name);
+    const scopes: MarketEventScope[] = [
+      ['token_events', 'e.token_id=:tokenId', tokenIndex]
+    ];
+    if (selection.slugs?.length)
+      scopes.push(...collectionLevelScopes(selection, kinds, tokenIndex));
+    return scopes;
+  }
+  if (splitByWalletRole)
+    return [
+      ['maker_events', 'e.maker IN (:wallets)'],
+      ['taker_events', 'e.taker IN (:wallets)']
+    ];
+  return [];
+}
+
 export class NftMarketActivityService extends LazyDbAccessCompatibleService {
   constructor(
     supplyDb: () => SqlExecutor,
@@ -305,28 +404,18 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
           e.token_id, e.collection_slug, e.quantity, e.maker, e.taker,
           e.price_decimal, e.currency_contract, e.currency_symbol, e.currency_decimals,
           e.order_id, e.transaction_hash, e.provider_at, e.observed_at, e.occurred_at`;
-    const candidateQuery = (scope: string) =>
-      `SELECT e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e
+    const candidateQuery = (scope: string, index = NO_INDEX_CHOICE) =>
+      `SELECT ${index.select}e.event_id, e.occurred_at FROM ${MARKET_DEPTH_EVENTS_TABLE} e${index.table}
        WHERE ${conditions.join(' AND ')} AND ${scope}
        ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT :rowLimit`;
-    const scopes: [name: string, predicate: string][] = [];
-    if (selection.tokenId) {
-      scopes.push(['token_events', 'e.token_id=:tokenId']);
-      if (selection.slugs?.length)
-        scopes.push([
-          'collection_events',
-          'e.token_id IS NULL AND e.collection_slug IN (:slugs)'
-        ]);
-    } else if (splitByWalletRole) {
-      scopes.push(
-        ['maker_events', 'e.maker IN (:wallets)'],
-        ['taker_events', 'e.taker IN (:wallets)']
-      );
-    }
+    const scopes = marketEventScopes(selection, kinds, splitByWalletRole);
     // Apply all filters before each branch limit. The same event can match
     // both wallet roles, so deduplicate their IDs before the final limit.
     const branches = scopes
-      .map(([name, predicate]) => `${name} AS (${candidateQuery(predicate)})`)
+      .map(
+        ([name, predicate, index]) =>
+          `${name} AS (${candidateQuery(predicate, index)})`
+      )
       .join(', ');
     const union = splitByWalletRole ? ' UNION DISTINCT ' : ' UNION ALL ';
     const candidateIds = scopes
@@ -351,6 +440,7 @@ export class NftMarketActivityService extends LazyDbAccessCompatibleService {
         sql,
         {
           ...this.queryParams(selection),
+          ...kindParams(kinds),
           kinds,
           chainKinds: CHAIN_MARKET_KINDS
         },

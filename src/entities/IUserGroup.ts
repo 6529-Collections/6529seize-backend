@@ -169,6 +169,15 @@ export class UserGroupEntity {
     default: GroupBeneficiaryGrantMatchMode.ANY_TOKEN
   })
   readonly is_beneficiary_of_grant_match_mode!: GroupBeneficiaryGrantMatchMode;
+  /**
+   * The UUID the 6529 chain's import names this group by
+   * (legacyUuidOfGroupId of its id): chain_groups.legacy_id of its chain
+   * copy. Null for a group made on the chain, whose id is its chain id.
+   * Written on insert; older rows are filled by dbMigrationsLoop.
+   */
+  @Index('idx_community_groups_chain_legacy_uuid')
+  @Column({ type: 'varchar', length: 36, nullable: true, default: null })
+  readonly chain_legacy_uuid?: string | null;
 }
 
 export enum FilterDirection {

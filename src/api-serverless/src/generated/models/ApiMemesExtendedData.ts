@@ -118,6 +118,10 @@ export class ApiMemesExtendedData {
     'contract': string;
     'mint_price': number;
     'supply': number;
+    /**
+    * The smallest edition size that TDH calculations use for this card: they take the larger of `supply` and this value. For The Memes it is the Manifold claim\'s maximum edition size, capped at 310, read for the latest card and for cards minted in the last 30 days; other cards keep their stored value, which starts as the supply. For other collections it equals `supply`.
+    */
+    'edition_size_floor': number;
     'name': string;
     'collection': string;
     'token_type': ApiMemesExtendedDataTokenTypeEnum;
@@ -128,7 +132,10 @@ export class ApiMemesExtendedData {
     'thumbnail': string;
     'image': string | null;
     'animation': string | null;
-    'metadata': any;
+    /**
+    * The token metadata as JSON text.
+    */
+    'metadata': string;
     'tdh': number;
     'tdh__raw': number;
     'tdh_rank': number;
@@ -155,7 +162,6 @@ export class ApiMemesExtendedData {
     'mint_date': Date | null;
     'boosted_tdh': number;
     'artist_seize_handle': string | null;
-    'has_distribution': boolean;
     'highest_offer': number;
     'highest_offer_from': string | null;
 
@@ -363,6 +369,12 @@ export class ApiMemesExtendedData {
             "format": "int64"
         },
         {
+            "name": "edition_size_floor",
+            "baseName": "edition_size_floor",
+            "type": "number",
+            "format": "int64"
+        },
+        {
             "name": "name",
             "baseName": "name",
             "type": "string",
@@ -425,7 +437,7 @@ export class ApiMemesExtendedData {
         {
             "name": "metadata",
             "baseName": "metadata",
-            "type": "any",
+            "type": "string",
             "format": ""
         },
         {
@@ -528,12 +540,6 @@ export class ApiMemesExtendedData {
             "name": "artist_seize_handle",
             "baseName": "artist_seize_handle",
             "type": "string",
-            "format": ""
-        },
-        {
-            "name": "has_distribution",
-            "baseName": "has_distribution",
-            "type": "boolean",
             "format": ""
         },
         {

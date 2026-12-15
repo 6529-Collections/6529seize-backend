@@ -113,7 +113,8 @@ describeWithSeed(
         }
         const reads = jest.spyOn(repo, 'getByConnectionId');
         const notifier = new WsListenersNotifier(sockets, repo, {
-          getViewerContextsForDrop: async () => ({})
+          getViewerContextsForDrop: async () => ({}),
+          findBlockedProfilePairs: async () => []
         });
 
         await notifier.notifyAboutDropUpdate(

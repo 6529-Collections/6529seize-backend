@@ -65,7 +65,7 @@ describe('Lambda invocation errors', () => {
     const sync = wrapLambdaHandler(() => {
       throw error;
     });
-    expect(() => sync({}, context, jest.fn())).toThrow(error);
+    await expect(sync({}, context, jest.fn())).rejects.toBe(error);
     expect(runtimeLog(error)).not.toContain(SECRET);
 
     const text = wrapLambdaHandler(async () => {
@@ -77,15 +77,6 @@ describe('Lambda invocation errors', () => {
     expect(thrown).toBe(
       'request to https://eth-mainnet.g.alchemy.com/v2/[redacted] failed'
     );
-  });
-
-  it('passes callback errors on without credentials', () => {
-    const error = providerError();
-    const callback = jest.fn();
-    const wrapped = wrapLambdaHandler((_event, _context, done) => done(error));
-    wrapped({}, context, callback);
-    expect(callback).toHaveBeenCalledWith(error, undefined);
-    expect(runtimeLog(error)).not.toContain(SECRET);
   });
 
   it('rethrows the original error when it cannot be redacted', async () => {
@@ -102,12 +93,9 @@ describe('Lambda invocation errors', () => {
     const sync = wrapLambdaHandler(() => {
       throw proxy;
     });
-    let syncThrown: unknown;
-    try {
-      sync({}, context, jest.fn());
-    } catch (value) {
-      syncThrown = value;
-    }
-    expect(syncThrown).toBe(proxy);
+    const syncThrown = await Promise.resolve(sync({}, context)).catch(
+      (value: unknown) => ({ value })
+    );
+    expect(syncThrown.value).toBe(proxy);
   });
 });

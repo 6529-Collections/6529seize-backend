@@ -7,6 +7,10 @@
 // (including a missing key) means nothing is validated at all, requests or
 // responses. OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE (0 to 1, default 0) only
 // applies in `log` mode.
+//
+// OPENAPI_DRIFT_SENTRY decides whether drift also goes to Sentry: only `on`
+// sends anything; `off`, a missing key or any other value sends nothing, even
+// with a Sentry DSN configured. Logs and EMF lines do not depend on it.
 
 export type OpenApiValidationMode = 'off' | 'log';
 
@@ -47,4 +51,9 @@ export function getOpenApiValidationSettings(): OpenApiValidationSettings {
     cachedKey = key;
   }
   return cachedSettings;
+}
+
+/** Read on every call, so changing the Lambda variable takes effect at once. */
+export function isOpenApiDriftSentryEnabled(): boolean {
+  return process.env.OPENAPI_DRIFT_SENTRY?.trim() === 'on';
 }

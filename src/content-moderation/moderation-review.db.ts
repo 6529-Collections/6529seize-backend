@@ -238,6 +238,8 @@ export class ModerationReviewDb extends LazyDbAccessCompatibleService {
           ([key]) =>
             ![
               'id',
+              // Derived from the id (legacyUuidOfGroupId), as the id is.
+              'chain_legacy_uuid',
               'created_at',
               'profile_group_id',
               'excluded_profile_group_id',

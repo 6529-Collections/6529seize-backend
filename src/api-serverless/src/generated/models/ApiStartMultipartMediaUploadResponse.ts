@@ -18,6 +18,10 @@ export class ApiStartMultipartMediaUploadResponse {
     'key': string;
     'media_upload_id'?: string | null;
     'media_status'?: ApiDropMediaStatus;
+    /**
+    * URL that takes part 1 of the file in a PUT for one hour: the URL the part endpoint returns for part_no 1, so a client can skip that request. Ask the part endpoint for every other part, and for part 1 again if a PUT to this URL fails. Absent where an endpoint does not provide it.
+    */
+    'first_part_upload_url'?: string;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -46,6 +50,12 @@ export class ApiStartMultipartMediaUploadResponse {
             "name": "media_status",
             "baseName": "media_status",
             "type": "ApiDropMediaStatus",
+            "format": ""
+        },
+        {
+            "name": "first_part_upload_url",
+            "baseName": "first_part_upload_url",
+            "type": "string",
             "format": ""
         }    ];
 

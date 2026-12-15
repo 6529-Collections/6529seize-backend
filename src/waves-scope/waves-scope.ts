@@ -56,6 +56,18 @@
  * always. Until the index is ready the rule above still decides, so a
  * wave the freeze holds stays frozen, and only a wave made on the chain
  * has moved.
+ *
+ * While the rule decides, the chain may already hold an imported wave and
+ * write to it: the chain mirror copies the chain's visibility, admin and
+ * chat settings onto the wave's row, and a decision made on the chain
+ * joins it. Those writes can give the wave a reason it didn't have at the
+ * export. So a wave the chain holds, as 6529.io's own tables show it (the
+ * caller's condition: ScopeWave.chain_held, and heldBeforeReadySql in the
+ * SQL form), keeps only direct_message and records_wave: without them it
+ * reads as moving, and the freeze holds it. In a subwave's walk up, such
+ * a wave gives only those two reasons too, and its missing parent counts
+ * for nothing: a subwave moves with its parent, as at the export. Left
+ * out, the rule is as above.
  */
 
 export enum StayReason {
@@ -99,8 +111,11 @@ const OWN_REASONS: readonly OwnReason[] = [
   StayReason.CREATED_AFTER_FREEZE
 ];
 
-/** The reasons that keep a wave on 6529.io after the switch-on too. */
-const ALWAYS_STAYS: readonly StayReason[] = [
+/**
+ * The reasons that keep a wave on 6529.io after the switch-on too, and the
+ * only ones a wave the chain holds keeps while the rule decides.
+ */
+const ALWAYS_STAYS: readonly OwnReason[] = [
   StayReason.DIRECT_MESSAGE,
   StayReason.RECORDS_WAVE
 ];
@@ -179,6 +194,12 @@ export interface ScopeWave {
    * parent_wave_id names a wave with no row.
    */
   readonly parent?: ScopeWave | null;
+  /**
+   * The chain already holds the wave, as 6529.io's own tables show it
+   * (heldBeforeReadySql in the SQL form). Read only while the rule decides;
+   * left out, the wave is not held.
+   */
+  readonly chain_held?: boolean | null;
 }
 
 /**
@@ -292,7 +313,8 @@ function ownReasons(
 /**
  * Whether the wave stays on 6529.io, and why. `groupsById` holds the
  * community_groups rows of scopeGroupIds(wave); a group id with no row
- * there stays.
+ * there stays. While the rule decides, chain_held on the wave or on a wave
+ * above it is read as the file's header says.
  */
 export function staysOnSite(
   wave: ScopeWave,
@@ -302,24 +324,39 @@ export function staysOnSite(
   const recordsWaveConfigured =
     options.recordsWaveConfigured ?? !!options.recordsWaveId;
   const freezeAtMs = options.freezeAtMs ?? null;
+  const chain = options.chain ?? BEFORE_SWITCH_ON;
+  // While the rule decides, a wave the chain holds keeps only the reasons
+  // that stay always, and gives a subwave below it only those.
+  const ruleDecides = !chain.switchedOn || chain.held === null;
+  const held = (scopeWave: ScopeWave) =>
+    ruleDecides && scopeWave.chain_held === true;
   const own = ownReasons(wave, groupsById, options.recordsWaveId, freezeAtMs);
-  const above = [wave, ...ancestorsOf(wave)];
   const holds: Record<StayReason, boolean> = {
     ...own,
     [StayReason.PARENT_STAYS]:
-      above.some(parentMissing) ||
-      above.slice(1).some((ancestor) => {
+      parentMissing(wave) ||
+      ancestorsOf(wave).some((ancestor) => {
         const reasons = ownReasons(
           ancestor,
           groupsById,
           options.recordsWaveId,
           freezeAtMs
         );
-        return OWN_REASONS.some((reason) => reasons[reason]);
+        if (held(ancestor))
+          return ALWAYS_STAYS.some((reason) => reasons[reason]);
+        return (
+          parentMissing(ancestor) ||
+          OWN_REASONS.some((reason) => reasons[reason])
+        );
       }),
     [StayReason.NOT_ON_CHAIN]: false
   };
-  const chain = options.chain ?? BEFORE_SWITCH_ON;
+  if (held(wave)) {
+    for (const reason of STAY_REASONS) {
+      if (!ALWAYS_STAYS.some((always) => always === reason))
+        holds[reason] = false;
+    }
+  }
   if (chain.switchedOn) {
     const alwaysStays = ALWAYS_STAYS.some((reason) => holds[reason]);
     // Before the index is ready only a wave made on the chain has moved;
@@ -398,6 +435,12 @@ export const SCOPE_SQL_PARAMS: ScopeSqlParams = {
 
 /** The select's column that says the wave has moved after the switch-on. */
 export const MOVED_ON_CHAIN_COLUMN = 'moved_on_chain';
+
+/**
+ * The select's column that says the chain already holds the wave while the
+ * rule decides (only when heldBeforeReadySql is given).
+ */
+export const HELD_BEFORE_READY_COLUMN = 'held_before_ready';
 
 /** 6529.io marks the group hidden or private, in SQL (row `alias`). */
 function groupMarkedSql(alias: string): string {
@@ -487,6 +530,31 @@ function ownReasonsSql(
   };
 }
 
+/**
+ * The reasons `rest` of the waves row `alias`, after its direct_message and
+ * records_wave, joined by "or". With `held` (while the rule decides),
+ * `rest` counts only when the chain does not hold the wave. Without it,
+ * the reasons in the rule's order, as they always were.
+ */
+function unlessHeldSql(
+  alias: string,
+  own: Record<OwnReason, string>,
+  rest: readonly string[],
+  held: ((idSql: string) => string) | null
+): string {
+  const always = ALWAYS_STAYS.map((reason) => own[reason]);
+  if (!held) return [...always, ...rest].join(' or ');
+  return `${always.join(' or ')} or (not ${held(`${alias}.id`)} and (${rest.join(' or ')}))`;
+}
+
+/**
+ * The own reasons past direct_message and records_wave, in order: a wave
+ * the chain holds loses these while the rule decides.
+ */
+const RULE_ONLY_REASONS: readonly OwnReason[] = OWN_REASONS.filter(
+  (reason) => !ALWAYS_STAYS.includes(reason)
+);
+
 /** "The waves row `alias` names a parent wave with no row", in SQL. */
 function parentMissingSql(alias: string): string {
   const p = `${alias}_pm`;
@@ -498,17 +566,27 @@ function parentMissingSql(alias: string): string {
  * row, or a wave above it, walked up to the root (at most MAX_WAVE_DEPTH
  * steps), has an own reason or names a parent with no row. A recursive
  * common table expression that reads the outer row (MySQL 8.0.14 and
- * later).
+ * later). With `held` (while the rule decides), a wave above that the
+ * chain holds counts only by direct_message or records_wave.
  */
-function parentStaysSql(alias: string, params: ScopeSqlParams): string {
+function parentStaysSql(
+  alias: string,
+  params: ScopeSqlParams,
+  held: ((idSql: string) => string) | null
+): string {
   const anc = `${alias}_anc`;
   const step = `${alias}_up`;
   const above = `${alias}_aw`;
   const own = ownReasonsSql(above, params);
-  const aboveStays = [
-    ...OWN_REASONS.map((reason) => own[reason]),
-    parentMissingSql(above)
-  ].join(' or ');
+  const aboveStays = unlessHeldSql(
+    above,
+    own,
+    [
+      ...RULE_ONLY_REASONS.map((reason) => own[reason]),
+      parentMissingSql(above)
+    ],
+    held
+  );
   return `(coalesce(${alias}.parent_wave_id, '') <> '' and (${parentMissingSql(alias)} or exists (with recursive ${anc} (id, parent_wave_id, depth) as (select ${step}.id, ${step}.parent_wave_id, 1 from ${SCOPE_TABLES.waves} ${step} where ${step}.id = ${alias}.parent_wave_id and ${step}.id <> ${alias}.id union all select ${step}.id, ${step}.parent_wave_id, ${anc}.depth + 1 from ${SCOPE_TABLES.waves} ${step} join ${anc} on ${step}.id = ${anc}.parent_wave_id where ${anc}.depth < ${MAX_WAVE_DEPTH} and ${step}.id <> ${alias}.id) select 1 from ${anc} join ${SCOPE_TABLES.waves} ${above} on ${above}.id = ${anc}.id where ${aboveStays})))`;
 }
 
@@ -517,13 +595,32 @@ function parentStaysSql(alias: string, params: ScopeSqlParams): string {
  * After it, `heldSql(idSql)` is the condition "the chain index holds the
  * wave whose 6529.io id is idSql", or null until the index is ready; until
  * then the rule still decides, and only a wave made on the chain has moved.
+ *
+ * While the rule decides (before the switch-on, or heldSql null),
+ * `heldBeforeReadySql(idSql)`, when given, is the condition "the chain
+ * already holds that wave, as 6529.io's own tables show it": the wave keeps
+ * only direct_message and records_wave (see the file's header). Left out,
+ * every statement is the rule's alone. Once heldSql is given it is not
+ * read.
  */
 export type ChainStateSql =
-  | { readonly switchedOn: false }
+  | {
+      readonly switchedOn: false;
+      readonly heldBeforeReadySql?: ((idSql: string) => string) | null;
+    }
   | {
       readonly switchedOn: true;
       readonly heldSql: ((idSql: string) => string) | null;
+      readonly heldBeforeReadySql?: ((idSql: string) => string) | null;
     };
+
+/** heldBeforeReadySql while the rule decides, else null. */
+function heldWhileRuleDecides(
+  chain: ChainStateSql
+): ((idSql: string) => string) | null {
+  if (chain.switchedOn && chain.heldSql) return null;
+  return chain.heldBeforeReadySql ?? null;
+}
 
 /** "The 6529.io id in idSql is a chain id", in SQL. */
 export function chainWaveIdSql(idSql: string): string {
@@ -540,7 +637,8 @@ export interface WavesScopeSql {
   /** The wave stays on 6529.io, for `where` clauses. */
   readonly stays: string;
   /**
-   * For each wave: id, every reason the SQL reads and moved_on_chain.
+   * For each wave: id, every reason the SQL reads, held_before_ready (only
+   * with heldBeforeReadySql, while the rule decides) and moved_on_chain.
    * scopeFromRow turns a row into a WaveScope.
    */
   readonly select: string;
@@ -559,14 +657,20 @@ export function wavesScopeSql(
   chain: ChainStateSql = { switchedOn: false },
   params: ScopeSqlParams = SCOPE_SQL_PARAMS
 ): WavesScopeSql {
+  const held = heldWhileRuleDecides(chain);
   const own = ownReasonsSql(alias, params);
   const reasons = {
     ...own,
-    [StayReason.PARENT_STAYS]: parentStaysSql(alias, params)
+    [StayReason.PARENT_STAYS]: parentStaysSql(alias, params, held)
   };
-  const ruleStays = `(${[...OWN_REASONS, StayReason.PARENT_STAYS as const]
-    .map((reason) => reasons[reason])
-    .join(' or ')})`;
+  const ruleStays = `(${unlessHeldSql(
+    alias,
+    own,
+    [...RULE_ONLY_REASONS, StayReason.PARENT_STAYS as const].map(
+      (reason) => reasons[reason]
+    ),
+    held
+  )})`;
   const alwaysStays = `(${own[StayReason.DIRECT_MESSAGE]} or ${own[StayReason.RECORDS_WAVE]})`;
   const moved = chain.switchedOn
     ? `(not ${alwaysStays} and ${chain.heldSql ? chain.heldSql(`${alias}.id`) : chainWaveIdSql(`${alias}.id`)})`
@@ -581,6 +685,8 @@ export function wavesScopeSql(
   const columns = [...OWN_REASONS, StayReason.PARENT_STAYS as const].map(
     (reason) => `${reasons[reason]} as ${reason}`
   );
+  if (held)
+    columns.push(`${held(`${alias}.id`)} as ${HELD_BEFORE_READY_COLUMN}`);
   const select = `select ${alias}.id as id, ${columns.join(', ')}, ${moved} as ${MOVED_ON_CHAIN_COLUMN} from ${SCOPE_TABLES.waves} ${alias}`;
   return { reasons, moved, stays, select };
 }
@@ -608,9 +714,15 @@ export function scopeFromRow(
       movedOnChain: true
     };
   }
-  const reasons = STAY_REASONS.filter((reason) =>
-    reason === StayReason.NOT_ON_CHAIN ? ready : set(row[reason])
-  );
+  // While the rule decides, a wave the chain holds keeps only the reasons
+  // that stay always.
+  const held =
+    heldWhileRuleDecides(chain) !== null && set(row[HELD_BEFORE_READY_COLUMN]);
+  const reasons = STAY_REASONS.filter((reason) => {
+    if (reason === StayReason.NOT_ON_CHAIN) return ready;
+    if (held && !ALWAYS_STAYS.some((always) => always === reason)) return false;
+    return set(row[reason]);
+  });
   return {
     stays: reasons.length > 0,
     reasons,

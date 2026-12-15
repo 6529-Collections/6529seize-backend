@@ -165,7 +165,11 @@ describe('decision writes during the waves freeze', () => {
     );
     mockFindSaved.mockResolvedValue({ id: 'hub' });
     mockGetHub.mockResolvedValue({ id: 'hub' });
-    await expect(service.create(request, ctx)).resolves.toEqual({ id: 'hub' });
+    // The replayed hub is not on the chain, so it has no chain id.
+    await expect(service.create(request, ctx)).resolves.toEqual({
+      id: 'hub',
+      chain_id: null
+    });
   });
 
   it('creates no members-only wave hub while frozen either', async () => {

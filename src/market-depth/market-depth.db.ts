@@ -48,6 +48,12 @@ import {
   MarketDepthArchiveKind,
   MarketDepthArchivedEvent
 } from './market-depth-archive';
+import {
+  logSlowMarketDepthWrite,
+  MarketDepthLockContext,
+  MarketDepthWriteTimer,
+  withMarketDepthLockDiagnostics
+} from './market-depth-lock-diagnostics';
 
 type DbConnection = ConnectionWrapper<unknown>;
 const logger = Logger.get('MARKET_DEPTH_DB');
@@ -337,6 +343,14 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     });
   }
 
+  // Locks live on the writer, so diagnostics read its lock tables on a fresh
+  // pooled connection, outside the failed write's transaction.
+  private readonly lockDiagnosticsQuery = (
+    sql: string,
+    params: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>[]> =>
+    this.query<Record<string, unknown>>(sql, params);
+
   async publishCompletedSnapshot(
     input: PublishMarketDepthSnapshotInput
   ): Promise<MarketDepthSnapshotMetadata> {
@@ -551,39 +565,54 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         event_count: input.event_count
       };
     };
-    try {
-      const result = await this.executeNativeQueriesInTransaction(publish, {
-        isolationLevel: 'READ COMMITTED'
-      });
-      outcome = 'committed';
-      return result;
-    } finally {
-      // Include transaction finalization: logging inside publish would omit
-      // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
-      // does not claim that an unacknowledged COMMIT was rolled back.
-      const finishedAt = performance.now();
-      logger.info('[SNAPSHOT PUBLICATION]', {
+    const timedPublish = async (): Promise<MarketDepthSnapshotMetadata> => {
+      try {
+        const result = await this.executeNativeQueriesInTransaction(publish, {
+          isolationLevel: 'READ COMMITTED'
+        });
+        outcome = 'committed';
+        return result;
+      } finally {
+        // Include transaction finalization: logging inside publish would omit
+        // COMMIT/ROLLBACK while the shared lock is still held. An error outcome
+        // does not claim that an unacknowledged COMMIT was rolled back.
+        const finishedAt = performance.now();
+        logger.info('[SNAPSHOT PUBLICATION]', {
+          source,
+          contract,
+          collection_slug: collectionSlug,
+          snapshot_id: input.id,
+          order_count: input.orders.length,
+          outcome,
+          phase,
+          lock_acquired: lockAcquiredAt !== null,
+          lock_wait_timeout_s: lockWaitTimeoutSeconds,
+          lock_wait_ms:
+            lockRequestedAt === null
+              ? null
+              : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
+          lock_held_ms:
+            lockAcquiredAt === null
+              ? null
+              : Math.round(finishedAt - lockAcquiredAt),
+          insert_ms: insertMs === null ? null : Math.round(insertMs),
+          total_ms: Math.round(finishedAt - startedAt)
+        });
+      }
+    };
+    // Outside the timed attempt, so the timing record above never includes
+    // the lock diagnostics that run after a failed attempt.
+    return withMarketDepthLockDiagnostics(
+      {
+        operation: 'publish_snapshot',
         source,
         contract,
         collection_slug: collectionSlug,
-        snapshot_id: input.id,
-        order_count: input.orders.length,
-        outcome,
-        phase,
-        lock_acquired: lockAcquiredAt !== null,
-        lock_wait_timeout_s: lockWaitTimeoutSeconds,
-        lock_wait_ms:
-          lockRequestedAt === null
-            ? null
-            : Math.round((lockAcquiredAt ?? finishedAt) - lockRequestedAt),
-        lock_held_ms:
-          lockAcquiredAt === null
-            ? null
-            : Math.round(finishedAt - lockAcquiredAt),
-        insert_ms: insertMs === null ? null : Math.round(insertMs),
-        total_ms: Math.round(finishedAt - startedAt)
-      });
-    }
+        rows: input.orders.length
+      },
+      this.lockDiagnosticsQuery,
+      timedPublish
+    );
   }
 
   async getLatestCompletedSnapshot(
@@ -705,14 +734,20 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     const source = normalizePartition(input.source);
     const contract = normalizeContract(input.contract);
     const collectionSlug = normalizePartition(input.collection_slug);
+    const timer = new MarketDepthWriteTimer();
+    // Until the transaction callback runs: pool wait and BEGIN, no row locks.
+    timer.phase('connection');
 
     const append = async (connection: DbConnection) => {
+      timer.phase('session');
       // Budgeted transactions own session setup/restoration and physical disposal.
       const lockWaitTimeout = executionBudget
         ? null
         : await this.prepareEventSession(connection);
       let operationFailed = false;
       try {
+        // The partition's cursor row serializes every writer of this partition.
+        timer.phase('cursor');
         await this.query(
           `INSERT INTO ${MARKET_DEPTH_CURSORS_TABLE}
           (source, chain_id, contract, collection_slug, provider_cursor,
@@ -754,6 +789,7 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
           );
         }
 
+        timer.phase('events');
         const events = input.events.map((event) => ({
           ...event,
           source,
@@ -774,6 +810,7 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
             ignoreDuplicates: true
           }
         );
+        timer.phase('cursor_update');
         await this.query(
           `UPDATE ${MARKET_DEPTH_CURSORS_TABLE}
          SET provider_cursor=:nextCursor, provider_watermark=:watermark,
@@ -792,6 +829,8 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
           },
           connection
         );
+        // Session restore and COMMIT still hold every lock taken above.
+        timer.phase('commit');
       } catch (error) {
         operationFailed = true;
         throw error;
@@ -805,9 +844,32 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
         }
       }
     };
-    await this.executeNativeQueriesInTransaction(
-      append,
-      executionBudget ? { executionBudget } : undefined
+    const context: MarketDepthLockContext = {
+      operation: 'append_events',
+      source,
+      contract,
+      collection_slug: collectionSlug,
+      rows: input.events.length
+    };
+    await withMarketDepthLockDiagnostics(
+      context,
+      this.lockDiagnosticsQuery,
+      async () => {
+        let outcome: 'committed' | 'error' = 'error';
+        try {
+          await this.executeNativeQueriesInTransaction(
+            append,
+            executionBudget ? { executionBudget } : undefined
+          );
+          outcome = 'committed';
+        } finally {
+          logSlowMarketDepthWrite(context, timer, outcome);
+        }
+      },
+      {
+        deadlineMonotonicMillis: executionBudget?.deadlineMonotonicMillis,
+        detail: () => ({ phase: timer.currentPhase, ...timer.timings() })
+      }
     );
   }
 
@@ -1269,11 +1331,36 @@ export class MarketDepthDb extends LazyDbAccessCompatibleService {
     );
     const last = candidates.at(-1);
     if (!last) return { scanned: 0, deleted: 0, last: input.after };
-    const result = await this.query<unknown>(
-      `DELETE FROM ${MARKET_DEPTH_EVENTS_TABLE}
-       WHERE event_id IN (:ids) AND chain_id=:chainId AND contract=:contract
-         AND observed_at<:cutoff`,
-      { ...params, ids: candidates.map((event) => event.event_id) }
+    const context: MarketDepthLockContext = {
+      operation: 'purge_events',
+      contract: params.contract,
+      rows: candidates.length
+    };
+    const timer = new MarketDepthWriteTimer();
+    timer.phase('delete');
+    const result = await withMarketDepthLockDiagnostics(
+      context,
+      this.lockDiagnosticsQuery,
+      async () => {
+        let outcome: 'committed' | 'error' = 'error';
+        try {
+          // Without the hint, a full batch of long event ids exceeds MySQL's
+          // range_optimizer_max_mem_size, and the DELETE falls back to a full
+          // scan that locks every row it reads, blocking event saves.
+          const deleted = await this.query<unknown>(
+            `DELETE /*+ INDEX(${MARKET_DEPTH_EVENTS_TABLE} PRIMARY) */
+             FROM ${MARKET_DEPTH_EVENTS_TABLE}
+             WHERE event_id IN (:ids) AND chain_id=:chainId AND contract=:contract
+               AND observed_at<:cutoff`,
+            { ...params, ids: candidates.map((event) => event.event_id) }
+          );
+          outcome = 'committed';
+          return deleted;
+        } finally {
+          logSlowMarketDepthWrite(context, timer, outcome);
+        }
+      },
+      { detail: () => ({ phase: timer.currentPhase, ...timer.timings() }) }
     );
     return {
       scanned: candidates.length,

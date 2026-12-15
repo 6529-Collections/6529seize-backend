@@ -21,6 +21,11 @@ type OpenApiSchema = {
   enum?: string[];
   $ref?: string;
   items?: OpenApiSchema;
+  nullable?: boolean;
+  allOf?: unknown[];
+  anyOf?: unknown[];
+  oneOf?: unknown[];
+  const?: unknown;
 };
 
 type OpenApiParameter = {
@@ -29,6 +34,10 @@ type OpenApiParameter = {
   required?: boolean;
   schema?: OpenApiSchema;
 };
+
+type OpenApiParameterRef = { $ref: string };
+
+type OpenApiParameterOrRef = OpenApiParameter | OpenApiParameterRef;
 
 type OpenApiResponse = {
   content?: Record<string, { schema?: OpenApiSchema }>;
@@ -66,7 +75,7 @@ type RouterAuth = 'optional' | 'required' | 'none';
 
 type OpenApiOperation = {
   operationId?: string;
-  parameters?: OpenApiParameter[];
+  parameters?: OpenApiParameterOrRef[];
   requestBody?: OpenApiRequestBody;
   responses?: Record<string, OpenApiResponse>;
   security?: SecurityRequirement[];
@@ -76,7 +85,10 @@ type OpenApiOperation = {
 export type OpenApiDocument = {
   paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
   security?: SecurityRequirement[];
-  components?: { schemas?: Record<string, unknown> };
+  components?: {
+    schemas?: Record<string, unknown>;
+    parameters?: Record<string, OpenApiParameterOrRef>;
+  };
 };
 
 export type GeneratedOpenApiRouteFile = {
@@ -179,6 +191,8 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
         continue;
       }
       const generated = toGeneratedOperation({
+        componentParameters: document.components?.parameters ?? {},
+        componentSchemas: document.components?.schemas ?? {},
         config,
         method,
         openApiPath,
@@ -255,13 +269,42 @@ function describeAuthDisagreement(
   }`;
 }
 
+const COMPONENT_PARAMETER_REF_PREFIX = '#/components/parameters/';
+
+/** The operation's parameters, with `#/components/parameters` refs resolved. */
+function resolveParameters(
+  operation: OpenApiOperation,
+  componentParameters: Record<string, OpenApiParameterOrRef>
+): OpenApiParameter[] {
+  return (operation.parameters ?? []).map((param) => {
+    if (!('$ref' in param)) {
+      return param;
+    }
+    const resolved = param.$ref.startsWith(COMPONENT_PARAMETER_REF_PREFIX)
+      ? componentParameters[
+          param.$ref.substring(COMPONENT_PARAMETER_REF_PREFIX.length)
+        ]
+      : undefined;
+    if (!resolved || '$ref' in resolved) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: parameter $ref ${param.$ref} does not resolve to a parameter`
+      );
+    }
+    return resolved;
+  });
+}
+
 function toGeneratedOperation({
+  componentParameters,
+  componentSchemas,
   config,
   method,
   openApiPath,
   operation,
   seenRoutes
 }: {
+  componentParameters: Record<string, OpenApiParameterOrRef>;
+  componentSchemas: Record<string, unknown>;
   config: RouteGenerationConfig;
   method: HttpMethod;
   openApiPath: string;
@@ -300,10 +343,10 @@ function toGeneratedOperation({
   }
   seenRoutes.add(routeKey);
 
-  const responseType = getResponseType(operation);
+  const responseType = getResponseType(operation, componentSchemas);
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
-  const parameters = operation.parameters ?? [];
+  const parameters = resolveParameters(operation, componentParameters);
   const unsupportedParameters = parameters.filter(
     // Header parameters remain on Express Request.headers/get; handlers validate
     // their values (including content-version and idempotency requirements).
@@ -416,12 +459,80 @@ function getRefModelName(ref: string): string {
   return ref.substring(ref.lastIndexOf('/') + 1);
 }
 
-function getResponseType(operation: OpenApiOperation): JsonResponseType {
+const PRIMITIVE_TYPE_EXPRESSIONS: Record<string, string> = {
+  string: 'string',
+  boolean: 'boolean',
+  number: 'number',
+  integer: 'number'
+};
+
+// Keys that make a schema more than a plain primitive.
+const NON_PRIMITIVE_KEYS = [
+  '$ref',
+  'enum',
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'const'
+] as const;
+
+function withNull(typeExpression: string, schema: OpenApiSchema): string {
+  return schema.nullable === true ? `${typeExpression} | null` : typeExpression;
+}
+
+function getPrimitiveTypeExpression(
+  schema: OpenApiSchema | undefined
+): string | null {
+  if (!schema?.type || NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
+    return null;
+  }
+  const typeExpression = PRIMITIVE_TYPE_EXPRESSIONS[schema.type];
+  return typeExpression ? withNull(typeExpression, schema) : null;
+}
+
+/**
+ * The TypeScript type of a schema that has no generated model: a plain
+ * primitive (`string`, `boolean`, `number`, `integer`) or an array whose
+ * items are one, either `nullable`. Used for an inline 200 schema and for a
+ * `$ref` to a named one. Null for every other schema, including enums and
+ * composed schemas.
+ */
+function getAliasTypeExpression(
+  schema: OpenApiSchema | undefined
+): string | null {
+  if (schema?.type !== 'array') {
+    return getPrimitiveTypeExpression(schema);
+  }
+  if (NON_PRIMITIVE_KEYS.some((key) => key in schema)) {
+    return null;
+  }
+  const itemType = getPrimitiveTypeExpression(schema.items);
+  if (!itemType) {
+    return null;
+  }
+  const items = schema.items?.nullable === true ? `(${itemType})` : itemType;
+  return withNull(`${items}[]`, schema);
+}
+
+function getResponseType(
+  operation: OpenApiOperation,
+  componentSchemas: Record<string, unknown>
+): JsonResponseType {
   const successResponse = operation.responses?.['200'];
   const jsonSchema = successResponse?.content?.['application/json']?.schema;
   const ref = jsonSchema?.$ref;
   if (ref) {
     const modelName = getRefModelName(ref);
+    const aliasType = getAliasTypeExpression(
+      componentSchemas[modelName] as OpenApiSchema | undefined
+    );
+    if (aliasType) {
+      return {
+        modelImports: [],
+        responseMode: 'json',
+        typeExpression: aliasType
+      };
+    }
     return {
       modelImports: [modelName],
       responseMode: 'json',
@@ -449,8 +560,19 @@ function getResponseType(operation: OpenApiOperation): JsonResponseType {
     };
   }
 
+  // An inline primitive or array of primitives has no model to import.
+  // Checked after text/csv, so a route that also documents CSV stays raw.
+  const inlineType = getAliasTypeExpression(jsonSchema);
+  if (inlineType) {
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: inlineType
+    };
+  }
+
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, or text/csv string response`
   );
 }
 

@@ -1,3 +1,5 @@
+import { reactionsDb } from '@/api/drops/reactions.db';
+import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import fc from 'fast-check';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
@@ -118,6 +120,8 @@ describe('redactQuotedDropsOutsideAudience', () => {
 });
 
 describe('WsListenersNotifier quoted drop audience', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   function createNotifier(visibleQuotedDropIds: string[]) {
     const appWebSockets = { send: jest.fn().mockResolvedValue(undefined) };
     const wsConnectionRepository = {
@@ -131,10 +135,17 @@ describe('WsListenersNotifier quoted drop audience', () => {
         .fn()
         .mockResolvedValue(new Set(visibleQuotedDropIds))
     };
+    jest.spyOn(reactionsDb, 'getByDropIds').mockResolvedValue(new Map());
+    jest
+      .spyOn(competitionAnonymityService, 'hiddenDropIds')
+      .mockResolvedValue(new Set());
     const notifier = new WsListenersNotifier(
       appWebSockets as any,
       wsConnectionRepository as any,
-      { getViewerContextsForDrop: jest.fn().mockResolvedValue({}) }
+      {
+        getViewerContextsForDrop: jest.fn().mockResolvedValue({}),
+        findBlockedProfilePairs: jest.fn().mockResolvedValue([])
+      }
     );
     return { notifier, appWebSockets, wsConnectionRepository };
   }

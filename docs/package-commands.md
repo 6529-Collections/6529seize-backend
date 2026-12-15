@@ -146,7 +146,7 @@ cd src/transactionsLoop
 
 ### Media packages
 
-Use Node 22 for the backend and media checks (Sharp requires at least Node
+Use Node 24 for the backend and media checks (Sharp requires at least Node
 20.9.0). A normal `6529 ci` selects native optional packages for the host.
 Do not omit optional dependencies. The media compatibility workflow exercises
 Linux x64, macOS Intel/ARM64 and Windows x64 installs using the existing Bash
@@ -157,7 +157,7 @@ glibc. On macOS or Windows, use a Linux x64 container or the GitHub deployment
 workflow. The build checks the host before removing outputs, explicitly selects
 Linux x64/glibc optional packages, ignores global libvips for deployment, and
 extracts the final ZIP to verify codecs and handler loading. PR CI repeats this
-verification in the official Lambda Node 22 image without network access.
+verification in the official Lambda Node 24 image without network access.
 
 Developer installs may use custom libvips; Sharp 0.35.5 requires libvips >=8.18.7
 and such builds are developer-managed. Set `SHARP_IGNORE_GLOBAL_LIBVIPS=1` to

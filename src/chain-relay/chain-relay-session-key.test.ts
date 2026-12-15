@@ -52,6 +52,8 @@ const E3_UNSIGNED = [
 const PROFILE_REPLACE = 0x0102;
 const VOTE_SET = 0x0606;
 const WAVE_CREATE = 0x0501;
+const PTDH_REVOKE = 0x0802;
+const PTDH_RATE = 0x0804;
 
 const NETWORK = '0x' + '5a'.repeat(32);
 const PRINCIPAL = '0x' + 'a1'.repeat(32);
@@ -377,7 +379,7 @@ describe('ChainRelayService with session keys', () => {
   it("relays every operation a session key may sign, for the caller's identity", async () => {
     const { service, gateway } = setup();
     expect(Array.from(SESSION_KEY_OPS)).toEqual([
-      0x0102, 0x0201, 0x0303, 0x0606, 0x0608, 0x0701
+      0x0102, 0x0201, 0x0303, 0x0606, 0x0608, 0x0701, 0x0802, 0x0804
     ]);
     const requests: ChainSubmitRequest[] = [];
     for (const opType of Array.from(SESSION_KEY_OPS)) {
@@ -396,15 +398,16 @@ describe('ChainRelayService with session keys', () => {
       });
       expect(gateway.submit).toHaveBeenLastCalledWith({ ...request, txId: TX });
     }
-    expect(gateway.submit).toHaveBeenCalledTimes(24);
-    expect(gateway.getIdentityByWallet).toHaveBeenCalledTimes(24);
+    expect(gateway.submit).toHaveBeenCalledTimes(32);
+    expect(gateway.getIdentityByWallet).toHaveBeenCalledTimes(32);
     expect(gateway.getIdentityByWallet).toHaveBeenCalledWith(VOTER);
   });
 
   it('refuses every other operation a session key signs', async () => {
     const { service, gateway } = setup();
     // WAVE_CREATE, SUBMISSION_CREATE, SETTLEMENT_REQUEST, VOTE_RELEASE,
-    // DECISION_CREATE, GROUP_CREATE, CAPABILITY_GRANT, BALANCE_TRANSFER
+    // DECISION_CREATE, GROUP_CREATE, CAPABILITY_GRANT, BALANCE_TRANSFER,
+    // PTDH_GRANT, PTDH_END_SET
     for (const opType of [
       WAVE_CREATE,
       0x0604,
@@ -413,7 +416,9 @@ describe('ChainRelayService with session keys', () => {
       0x0610,
       0x0401,
       0x0301,
-      0x0901
+      0x0901,
+      0x0801,
+      0x0803
     ]) {
       for (const request of [
         byEdKey(opType),
@@ -538,7 +543,12 @@ describe('ChainRelayService with session keys', () => {
   it("relays a session key's operation only for the signed-in wallet's identity", async () => {
     const { service, gateway } = setup();
     for (const caller of [OTHER_WALLET, UNBOUND, undefined]) {
-      for (const request of [byEdKey(VOTE_SET), bySecpKey(PROFILE_REPLACE)]) {
+      for (const request of [
+        byEdKey(VOTE_SET),
+        bySecpKey(PROFILE_REPLACE),
+        byEdKey(PTDH_RATE),
+        bySecpKey(PTDH_REVOKE)
+      ]) {
         await expect(service.submit(request, caller)).rejects.toBeInstanceOf(
           ForbiddenException
         );

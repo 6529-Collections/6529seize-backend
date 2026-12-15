@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import * as Sentry from '@sentry/serverless';
+import { Logger } from '@/logging';
 import {
   classifyRequest,
   DEDUPE_WINDOW_MS,
@@ -377,33 +378,56 @@ describe('OpenApiValidationReporter', () => {
 });
 
 describe('defaultReportSink', () => {
-  it('sends a warning without request data, named by the route template', () => {
-    const scope = {
-      setLevel: jest.fn(),
-      setFingerprint: jest.fn(),
-      setTags: jest.fn(),
-      setContext: jest.fn(),
-      addEventProcessor: jest.fn()
-    };
-    jest
-      .mocked(Sentry.withScope)
-      .mockImplementation((callback: any) => callback(scope));
-    defaultReportSink().sentry(
-      'message',
-      ['getThing', 'request'],
-      { route: 'GET /things/{id}' },
-      { path: '/id' }
+  const logger = Logger.get('OPENAPI_VALIDATION');
+  const previousSwitch = process.env.OPENAPI_DRIFT_SENTRY;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.mocked(Sentry.withScope).mockClear();
+    jest.mocked(Sentry.captureMessage).mockClear();
+    if (previousSwitch === undefined) {
+      delete process.env.OPENAPI_DRIFT_SENTRY;
+    } else {
+      process.env.OPENAPI_DRIFT_SENTRY = previousSwitch;
+    }
+  });
+
+  it('keeps the event name first when the fields carry a message', () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const fields = { operationId: 'getThing', message: 'must be integer' };
+    defaultReportSink().log('openapi_contract_mismatch', fields);
+    defaultReportSink().info('openapi_validators_loaded', { operations: 1 });
+    expect(warn).toHaveBeenCalledWith(
+      `openapi_contract_mismatch ${JSON.stringify(fields)}`
     );
-    expect(Sentry.captureMessage).toHaveBeenCalledWith('message');
-    expect(scope.setLevel).toHaveBeenCalledWith('warning');
-    expect(scope.setFingerprint).toHaveBeenCalledWith(['getThing', 'request']);
-    const processor = scope.addEventProcessor.mock.calls[0][0];
-    expect(
-      processor({
-        message: 'message',
-        transaction: 'GET /things/value-not-for-logs?x=value-not-for-logs',
-        request: { url: 'https://api/things/value-not-for-logs' }
-      })
-    ).toEqual({ message: 'message', transaction: 'GET /things/{id}' });
+    expect(info).toHaveBeenCalledWith(
+      'openapi_validators_loaded {"operations":1}'
+    );
+  });
+
+  it.each([undefined, '', 'off', 'ON', 'yes'])(
+    'sends nothing to Sentry with a DSN configured and the switch %j',
+    async (value) => {
+      if (value === undefined) {
+        delete process.env.OPENAPI_DRIFT_SENTRY;
+      } else {
+        process.env.OPENAPI_DRIFT_SENTRY = value;
+      }
+      defaultReportSink().sentry('message', ['getThing'], {}, {});
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(Sentry.withScope).not.toHaveBeenCalled();
+      expect(Sentry.captureMessage).not.toHaveBeenCalled();
+    }
+  );
+
+  it('sends nothing with the switch on and no Redis client', async () => {
+    process.env.OPENAPI_DRIFT_SENTRY = 'on';
+    expect(() =>
+      defaultReportSink().sentry('message', ['getThing'], {}, {})
+    ).not.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(Sentry.withScope).not.toHaveBeenCalled();
+    expect(Sentry.captureMessage).not.toHaveBeenCalled();
   });
 });

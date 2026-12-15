@@ -100,6 +100,18 @@ never carry ids or handles. Everything else falls into one of three buckets:
 `node ops/monitoring/scripts/api-routes.mjs --list` prints every template label
 the code can produce; labels on another branch or an older deploy can differ.
 
+### Routes that wait by design
+
+`POST /api/drop-media/multipart-upload/completion`,
+`POST /api/wave-media/multipart-upload/completion` and
+`GET /api/drop-media/uploads/:media_upload_id` hold the request up to 3 seconds
+while an uploaded image is processed (since the media upload speed-up,
+December 2026). Their `Latency` is mostly that wait (the `Timings` step
+`mediaReadyWait`), so they are often `warn` records and lead the latency
+rankings without a regression. Leave them out of "slowest endpoint" answers or
+label them, and compare them only with their own numbers after that deploy.
+See `ops/monitoring/README.md`, "Routes that wait by design".
+
 ## The metric
 
 - `6529/Api` `Latency`, unit milliseconds, published at 1-second (high)

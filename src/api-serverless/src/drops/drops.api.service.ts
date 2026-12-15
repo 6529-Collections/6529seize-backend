@@ -8,6 +8,7 @@ import {
 } from '@/drops/drops.db';
 import { ConnectionWrapper } from '@/sql-executor';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   BadRequestException,
   ForbiddenException,
@@ -754,10 +755,10 @@ export class DropsApiService {
         },
         ctx.connection
       );
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWave.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWave.id], ctx),
+      toChainIdsForOutput('wave', [visibleWave.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWave,
@@ -770,7 +771,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(wave_id),
       identityWave: identityWaveIds.has(wave_id),
       authenticatedProfileId: context_profile_id,
-      staysOnSite: staysOnSite.get(visibleWave.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWave.id) ?? false,
+      chainId: waveChainIds.get(visibleWave.id) ?? null
     });
     if (drop_id) {
       const dropEntity = await this.dropsDb.findDropByIdWithEligibilityCheck(
@@ -1087,10 +1089,10 @@ export class DropsApiService {
         ctx.connection
       );
     const votingPeriodEnd = visibleWaveEntity.voting_period_end;
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWaveEntity.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWaveEntity.id], ctx),
+      toChainIdsForOutput('wave', [visibleWaveEntity.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWaveEntity,
@@ -1105,7 +1107,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(params.wave_id),
       identityWave: identityWaveIds.has(params.wave_id),
       authenticatedProfileId,
-      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false,
+      chainId: waveChainIds.get(visibleWaveEntity.id) ?? null
     });
     const isTimeLockedWave =
       visibleWaveEntity.time_lock_ms !== null &&

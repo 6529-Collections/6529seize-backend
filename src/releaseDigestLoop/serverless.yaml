@@ -6,7 +6,7 @@ package:
 provider:
   name: aws
   stage: prod
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 1024
   timeout: 600
   architecture: arm64

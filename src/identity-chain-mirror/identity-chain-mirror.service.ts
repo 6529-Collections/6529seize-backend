@@ -205,6 +205,8 @@ type Gateway = Pick<
   | 'getState'
   | 'getStatus'
   | 'getRatingTotals'
+  | 'getIdentityByWallet'
+  | 'getPtdhGrant'
 >;
 
 export interface MirrorRunReport {
