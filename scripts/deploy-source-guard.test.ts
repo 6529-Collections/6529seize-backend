@@ -349,6 +349,8 @@ describe('generated deployment source guard', () => {
         'transactions-address-date-indexes',
         'voting-credit-returns',
         'validator-wallets',
+        'validator-accounts',
+        'identity-content',
         'wave-score-input-index',
         'profile-groups-collation',
         'profile-groups-collation-revert',

@@ -25,6 +25,7 @@ import {
   WAVES_TABLE
 } from '@/constants';
 import {
+  IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH,
   IdentityNotificationCause,
   IdentityNotificationEntity
 } from '../entities/IIdentityNotification';
@@ -78,6 +79,47 @@ const IDENTITY_NOTIFICATION_INSERT_COLUMNS = [
   'visibility_group_id',
   'wave_id'
 ] as const;
+
+type NotificationDropIds = Pick<
+  NewIdentityNotification,
+  'cause' | 'identity_id' | 'related_drop_id' | 'related_drop_2_id'
+>;
+
+const dropIdFits = (dropId: string | null | undefined): boolean =>
+  dropId == null ||
+  dropId.length <= IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH;
+
+/**
+ * Whether `related_drop_id` and `related_drop_2_id` can hold a notification's
+ * drop ids. A drop made on the 6529 Network has its 66-character chain id as
+ * its 6529.io id, which they can't hold yet.
+ */
+export function notificationDropIdsFit(
+  notification: Pick<
+    NewIdentityNotification,
+    'related_drop_id' | 'related_drop_2_id'
+  >
+): boolean {
+  return (
+    dropIdFits(notification.related_drop_id) &&
+    dropIdFits(notification.related_drop_2_id)
+  );
+}
+
+/** The WARN for a notification left out, naming only the ids that don't fit. */
+export function notificationLeftOutMessage(
+  notification: NotificationDropIds
+): string {
+  const tooLong = [
+    notification.related_drop_id,
+    notification.related_drop_2_id
+  ].filter((dropId) => !dropIdFits(dropId));
+  const naming =
+    tooLong.length === 1
+      ? `drop ${tooLong[0]} is`
+      : `drops ${tooLong.join(' and ')} are`;
+  return `Notification ${notification.cause} to ${notification.identity_id} left out: ${naming} longer than ${IDENTITY_NOTIFICATION_RELATED_DROP_ID_MAX_LENGTH} characters`;
+}
 
 export class IdentityNotificationsDb extends LazyDbAccessCompatibleService {
   private readonly logger = Logger.get(IdentityNotificationsDb.name);
@@ -258,11 +300,32 @@ export class IdentityNotificationsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * Leaves out, with a WARN each, the notifications naming a drop whose id
+   * `related_drop_id` or `related_drop_2_id` can't hold: a drop made on the
+   * 6529 Network, whose 6529.io id is its 66-character chain id. The write
+   * they belong to (a reply, a quote, a reaction or a boost) still goes
+   * through.
+   */
+  private withStorableDropIds<T extends NewIdentityNotification>(
+    notifications: T[]
+  ): T[] {
+    return notifications.filter((notification) => {
+      if (notificationDropIdsFit(notification)) {
+        return true;
+      }
+      this.logger.warn(notificationLeftOutMessage(notification));
+      return false;
+    });
+  }
+
   private async filterNotificationRowsForWrite<
     T extends NewIdentityNotification
   >(notifications: T[], connection?: ConnectionWrapper<any>): Promise<T[]> {
+    const storable = this.withStorableDropIds(notifications);
+    if (!storable.length) return [];
     const unmuted = await this.filterMutedNotificationRowsForWrite(
-      notifications,
+      storable,
       connection
     );
     if (!unmuted.length) return [];

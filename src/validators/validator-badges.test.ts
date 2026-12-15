@@ -1,3 +1,4 @@
+import { Logger } from '@/logging';
 import * as sentryContext from '@/sentry.context';
 import {
   VALIDATOR_BADGES_CACHE_MS,
@@ -103,6 +104,36 @@ describe('ValidatorBadges', () => {
     );
     expect(sentryContext.captureException).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      'validator_accounts',
+      'Run dbMigrationsLoop with db_schema_scope=validator-accounts'
+    ],
+    ['identity_chain_wallets', "Badges need the identity chain mirror's tables"]
+  ])(
+    'logs the missing table %s by name, with what it needs',
+    async (table, hint) => {
+      const missing = Object.assign(new Error('query failed'), {
+        driverError: Object.assign(
+          new Error(`Table 'OM6529.${table}' doesn't exist`),
+          { code: 'ER_NO_SUCH_TABLE' }
+        )
+      });
+      const { badges } = setUp(missing);
+      const warn = jest.spyOn(Logger.get('ValidatorBadges'), 'warn');
+
+      try {
+        await badges.getValidatorSinceByProfileIds(['a']);
+
+        expect(warn).toHaveBeenCalledWith(
+          `[TABLE MISSING] [${table}] [ANSWERING NONE] ${hint}`
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
 });
 
 describe('validatorSinceOf', () => {

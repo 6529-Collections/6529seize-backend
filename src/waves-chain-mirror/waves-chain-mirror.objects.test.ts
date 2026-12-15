@@ -13,7 +13,9 @@ import {
   chainWord,
   FakeDocuments,
   fakeObjectEffects,
-  FakeObjectsStore
+  FakeObjectsStore,
+  SITE_WAVE_DOC_FULL,
+  SITE_WAVE_DOC_PLAIN
 } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
 import { DOC_CLASS, docCommitment } from './waves-chain-mirror.docs';
 import { ContentGate, GateVerdict } from './waves-chain-mirror.gate';
@@ -2015,6 +2017,63 @@ describe('WavesChainObjectsMirror: waves', () => {
     const again = await run();
     expect(again.report.waves).toMatchObject({ mirrored: 0, unchanged: 1 });
     expect(store.waveCreates).toHaveLength(1);
+  });
+
+  it("creates a wave from the document 6529.io's create form writes, with no groups and with groups", async () => {
+    // No groups: anyone reads and posts, and only the creator manages it.
+    const bare = nativeWave();
+    bare.store.chainGroups = [];
+    bare.store.chainWaves = [aChainWaveRow(W, { metadataCid: CID })];
+    bare.documents.docs.set(CID, Buffer.from(SITE_WAVE_DOC_PLAIN));
+    const first = await bare.run();
+    expect(first.report.waves).toMatchObject({ mirrored: 1, waiting: 0 });
+    const [create] = bare.store.waveCreates;
+    expect(create.entity).toMatchObject({
+      id: W,
+      name: 'Card talk',
+      picture: null,
+      parent_wave_id: null,
+      visibility_group_id: null,
+      admin_group_id: null,
+      chat_group_id: null,
+      chat_enabled: true,
+      admin_drop_deletion_enabled: false,
+      created_by: 'profile-1'
+    });
+    expect(create.description.parts).toEqual([
+      { content: 'A place to talk about the cards', media: [] }
+    ]);
+    expect(create.metadata).toEqual({});
+    // The only wait is the creator's follow, until the column is widened.
+    expect(first.counter.waiting).toEqual({
+      wave_creator_follow_id_too_long: 1
+    });
+
+    // Groups made before, a picture, media, display settings and a parent
+    // its creator manages on the chain.
+    const PARENT = '6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11';
+    const full = nativeWave();
+    full.documents.docs.set(CID, Buffer.from(SITE_WAVE_DOC_FULL));
+    full.store.waves.set(
+      PARENT,
+      aWaveRow(PARENT, { created_by: 'someone-else', admin_group_id: 'admins' })
+    );
+    full.store.chainWaves.push(
+      aChainWaveRow(chainWord('0e'), { origin: 'legacy', legacyId: PARENT })
+    );
+    full.effects.manages = true;
+    const second = await full.run();
+    expect(second.report.waves).toMatchObject({ mirrored: 1, waiting: 0 });
+    const made = full.store.waveCreates[0];
+    expect(made.entity).toMatchObject({
+      picture: expect.stringMatching(/\/waves\/card-talk\.png$/),
+      parent_wave_id: PARENT,
+      visibility_group_id: G,
+      admin_group_id: G,
+      admin_drop_deletion_enabled: true
+    });
+    expect(made.description.parts).toHaveLength(2);
+    expect(made.metadata).toEqual({ 'wave_display.rules.custom': 'Be kind' });
   });
 
   it.each(['groupsHeld', 'groupsHeldReported'] as const)(

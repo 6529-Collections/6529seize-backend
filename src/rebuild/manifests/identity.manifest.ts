@@ -836,11 +836,35 @@ export const identityManifest: AreaManifest = {
     },
     validator_wallet_days: {
       class: 'EXEMPT',
-      why: 'validatorRosterLoop records the validator roster wallets once a day from the gateway; the chain keeps no past candidate state, so past days cannot be read back; kept by the database backups, not by the rebuild'
+      why: 'the validator roster wallets validatorRosterLoop recorded once a day from the gateway until it recorded accounts (validator_account_days); no longer written, read only for the renewals of the first run after the switch, kept until it is dropped; the chain keeps no past candidate state, so past days cannot be read back; kept by the database backups, not by the rebuild'
     },
     validator_wallets: {
       class: 'EXEMPT',
-      why: "each wallet's first and last validator day, summarised from validator_wallet_days as validatorRosterLoop records them; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
+      why: "each wallet's first and last validator day as validatorRosterLoop recorded them until it recorded accounts (validator_accounts); no longer written, copied into validator_accounts at the switch, kept until it is dropped; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
+    },
+    validator_account_days: {
+      class: 'EXEMPT',
+      why: 'validatorRosterLoop records the validator roster accounts once a day from the gateway; the chain keeps no past candidate state, so past days cannot be read back; kept by the database backups, not by the rebuild'
+    },
+    validator_accounts: {
+      class: 'EXEMPT',
+      why: "each account's first validator day (the day the chain named its keys) and last roster day, as validatorRosterLoop records them; the chain keeps no past candidate state; kept by the database backups, not by the rebuild"
+    },
+    identity_content_pins: {
+      class: 'EPHEMERAL',
+      why: "Work state for keeping chain-named profile content pinned on 6529's IPFS node; from empty the content watcher reads the change feed again and re-adds, which is idempotent."
+    },
+    identity_content_watch_state: {
+      class: 'EPHEMERAL',
+      why: 'Cursor: the next change feed height the content watcher reads.'
+    },
+    identity_content_uploads: {
+      class: 'EXEMPT',
+      why: 'each identity content upload and what screening said of it; no public source holds it; kept by the database backups, not by the rebuild'
+    },
+    identity_content_blocks: {
+      class: 'EXEMPT',
+      why: "the moderators' block list; meant for nodes through the signed release feed, which keeps no reasons or notes, but nothing publishes it there yet; kept by the database backups, not by the rebuild"
     }
   },
   seeds: [SEED, ACTORS_CHECK_SEED, REFERENCES_SEED],

@@ -7,10 +7,12 @@ import { NewActivityEvent } from './new-activity-event';
 import { ACTIVITY_EVENTS_TABLE } from '@/constants';
 import { Time, Timer } from '../time';
 import {
+  ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH,
   ActivityEventAction,
   ActivityEventTargetType
 } from '../entities/IActivityEvent';
 import { RequestContext } from '../request.context';
+import { Logger } from '@/logging';
 
 const mysql = require('mysql2');
 
@@ -28,6 +30,8 @@ const ACTIVITY_EVENT_ACTIONS_BY_TYPE: Record<
 };
 
 export class ActivityRecorder extends LazyDbAccessCompatibleService {
+  private readonly logger = Logger.get(ActivityRecorder.name);
+
   async recordDropCreated(
     {
       drop_id,
@@ -121,14 +125,29 @@ export class ActivityRecorder extends LazyDbAccessCompatibleService {
     timer?.stop('activityRecorder->recordWaveCreated');
   }
 
+  /**
+   * Inserts the events. An event about a target whose id the column can't
+   * hold (the chain id of a wave or drop made on the 6529 Network) is left
+   * out, so the write it belongs to (a new drop) still goes through. Such a
+   * target can't be followed until the columns are widened either, so no
+   * follower misses the event.
+   */
   async recordEvents(
-    events: NewActivityEvent[],
+    allEvents: NewActivityEvent[],
     connection?: ConnectionWrapper<any>
   ) {
+    this.validateEvents(allEvents);
+    const fits = (event: NewActivityEvent) =>
+      event.target_id.length <= ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH;
+    const events = allEvents.filter(fits);
+    for (const event of allEvents.filter((it) => !fits(it))) {
+      this.logger.warn(
+        `Activity event of drop ${event.drop_id} left out: ${event.target_type} target ${event.target_id} is longer than ${ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH} characters`
+      );
+    }
     if (!events.length) {
       return;
     }
-    this.validateEvents(events);
     const now = Time.currentMillis();
     const sql = `
         insert into ${ACTIVITY_EVENTS_TABLE} (
