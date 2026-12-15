@@ -325,8 +325,9 @@ finds none. A competition made on the chain still resolves from its own row.
 #### Transaction ingestion without traces
 
 A mint (from the null address or Manifold) whose transaction carries no ETH
-may have been paid by an internal transfer, which only `trace_block` shows.
-When no trace provider answers for its block, the memes, Meme Lab and
+may have been paid by an internal transfer, which only its own traces show
+(`trace_transaction`; the loops never ask for a whole block's traces). When no
+trace provider answers for a transaction in its block, the memes, Meme Lab and
 gradients transactions loops and `nextgenContractLoop` commit the mint at
 value 0, as before, so ownership and ingestion carry on. Each such row logs:
 
@@ -343,8 +344,7 @@ an alert.
 
 To backfill a row:
 
-1. Read its transaction's traces once a provider answers (`trace_block` or
-   `trace_transaction`).
+1. Read its transaction's traces once a provider answers (`trace_transaction`).
 2. If it was paid through internal transfers, set its `value` and
    `primary_proceeds` from the payment, as the loop would have, and
    `value_usd` as `value` times its `eth_price_usd`.
