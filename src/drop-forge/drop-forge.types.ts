@@ -96,6 +96,7 @@ export interface LaunchAction {
   // An older signed action without this field may already have been submitted.
   broadcast_possible?: boolean;
   hash?: string;
+  confirmations?: number;
   block_number?: number;
   block_hash?: string;
 }
