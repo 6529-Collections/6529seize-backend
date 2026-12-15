@@ -385,8 +385,9 @@ describe('waves chain mirror documents', () => {
       // Not a poll document, or one without its envelope.
       const entry = made({ extra: { kind: 'entry' } });
       expect(reason(entry.bytes, pollOf(entry))).toBe('not_a_poll_document');
-      const noAuthor = made({ author: '0x12' });
-      expect(reason(noAuthor.bytes, pollOf(noAuthor))).toBe('bad_author');
+      // An author id too short to be one.
+      const shortId = made({ author: '0x12' });
+      expect(reason(shortId.bytes, pollOf(shortId))).toBe('bad_author');
       const noNonce = made({ nonce: 'none' });
       expect(reason(noNonce.bytes, pollOf(noNonce))).toBe('bad_nonce');
       const json = canonicalDocBytes(['poll']);
