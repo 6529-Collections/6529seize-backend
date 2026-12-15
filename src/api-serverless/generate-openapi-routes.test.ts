@@ -838,7 +838,13 @@ describe('generateOpenApiRouteFiles', () => {
         type: 'object',
         additionalProperties: false,
         allOf: [{ $ref: '#/components/schemas/ApiWave' }]
-      }
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        patternProperties: { '^x-': { type: 'string' } }
+      },
+      { type: 'object', additionalProperties: false, not: { type: 'null' } }
     ]) {
       expect(() =>
         generateOpenApiRouteFiles(withDocumentedAuth(route(schema)))

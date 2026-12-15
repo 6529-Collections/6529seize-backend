@@ -493,9 +493,24 @@ function getPrimitiveTypeExpression(
 }
 
 /**
- * An object that may hold nothing: no properties and `additionalProperties:
- * false`, the `{}` some writes send. openapi-generator makes no model for it,
- * inline or named, so it is typed here. Null for every other schema.
+ * The keys an empty object may carry. Any other keyword (patternProperties,
+ * not, if/then, a composition) may let it hold something, so such a schema
+ * stays on the model path.
+ */
+const EMPTY_OBJECT_KEYS = new Set([
+  'type',
+  'additionalProperties',
+  'properties',
+  'nullable',
+  'description',
+  'title',
+  'example'
+]);
+
+/**
+ * An inline object that may hold nothing: no properties and
+ * `additionalProperties: false`, the `{}` some writes send. openapi-generator
+ * makes no model for it, so it is typed here. Null for every other schema.
  */
 function getEmptyObjectTypeExpression(
   schema: OpenApiSchema | undefined
@@ -504,7 +519,7 @@ function getEmptyObjectTypeExpression(
     schema?.type !== 'object' ||
     schema.additionalProperties !== false ||
     Object.keys(schema.properties ?? {}).length > 0 ||
-    NON_PRIMITIVE_KEYS.some((key) => key in schema)
+    Object.keys(schema).some((key) => !EMPTY_OBJECT_KEYS.has(key))
   ) {
     return null;
   }
