@@ -399,9 +399,7 @@
       "method": "POST",
       "path": "/api/waves/no-such-wave-qw/subscriptions",
       "body": {
-        "actions": [
-          "DROP_CREATED"
-        ]
+        "actions": ["DROP_CREATED"]
       }
     },
     {
@@ -410,9 +408,7 @@
       "path": "/api/waves/no-such-wave-qw/subscriptions",
       "auth": true,
       "body": {
-        "actions": [
-          "DROP_CREATED"
-        ]
+        "actions": ["DROP_CREATED"]
       }
     },
     {
@@ -427,9 +423,7 @@
       "method": "DELETE",
       "path": "/api/waves/no-such-wave-qw/subscriptions",
       "body": {
-        "actions": [
-          "DROP_CREATED"
-        ]
+        "actions": ["DROP_CREATED"]
       }
     },
     {
@@ -438,9 +432,7 @@
       "path": "/api/waves/no-such-wave-qw/subscriptions",
       "auth": true,
       "body": {
-        "actions": [
-          "DROP_CREATED"
-        ]
+        "actions": ["DROP_CREATED"]
       }
     }
   ]
