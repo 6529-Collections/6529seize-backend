@@ -1,4 +1,5 @@
 import * as Joi from 'joi';
+import { AuthenticationContext } from '@/auth-context';
 import { dropsDb } from '@/drops/drops.db';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import {
@@ -496,17 +497,14 @@ export async function handleUnsubscribeFromDropActions(
   };
 }
 
-export async function handleReactToDrop(
-  req: ReactToDropRequest
-): Promise<ApiDrop> {
-  const { body, envelope: deviceSignature } = stripDeviceSignature(req.body);
-  req.body = body;
-  const { reaction } = getValidatedByJoiOrThrow(
-    body,
-    ApiAddReactionToDropRequestSchema
-  );
-  const timer = Timer.getFromRequest(req);
-  const authenticationContext = await getAuthenticationContext(req, timer);
+/**
+ * The profile a reaction is added or removed as. Both reaction routes refuse
+ * a caller without a profile, and a proxy without the right to rate drops,
+ * with these messages.
+ */
+function reactingProfileIdOrThrow(
+  authenticationContext: AuthenticationContext
+): string {
   const profileId = authenticationContext.getActingAsId();
   if (!profileId) {
     throw new ForbiddenException(
@@ -523,6 +521,21 @@ export async function handleReactToDrop(
       `Proxy doesn't have permission to add reactions`
     );
   }
+  return profileId;
+}
+
+export async function handleReactToDrop(
+  req: ReactToDropRequest
+): Promise<ApiDrop> {
+  const { body, envelope: deviceSignature } = stripDeviceSignature(req.body);
+  req.body = body;
+  const { reaction } = getValidatedByJoiOrThrow(
+    body,
+    ApiAddReactionToDropRequestSchema
+  );
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const profileId = reactingProfileIdOrThrow(authenticationContext);
   const dropId = req.params.dropId;
   return deviceSignedWritesService.mutateDrop(
     {
@@ -547,22 +560,7 @@ export async function handleRemoveReactionFromDrop(
   req.body = body;
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
-  const profileId = authenticationContext.getActingAsId();
-  if (!profileId) {
-    throw new ForbiddenException(
-      `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
-    );
-  }
-  if (
-    authenticationContext.isAuthenticatedAsProxy() &&
-    !authenticationContext.activeProxyActions[
-      ProfileProxyActionType.RATE_WAVE_DROP
-    ]
-  ) {
-    throw new ForbiddenException(
-      `Proxy doesn't have permission to add reactions`
-    );
-  }
+  const profileId = reactingProfileIdOrThrow(authenticationContext);
   const dropId = req.params.dropId;
   return deviceSignedWritesService.mutateDrop(
     {
