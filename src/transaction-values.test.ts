@@ -952,7 +952,7 @@ describe('ordinary RPC and trace isolation', () => {
     ).not.toMatch(/secret-key|https?:/);
   });
 
-  it('asks each trace provider once per block in an invocation, also when they fail', async () => {
+  it('stops asking an unreachable trace provider for the rest of the invocation', async () => {
     const context = mintContext();
     context.row.block = 11;
     const later = `0x${'b'.repeat(64)}`;
@@ -1083,6 +1083,86 @@ describe('ordinary RPC and trace isolation', () => {
       ),
       { numRuns: 50 }
     );
+  });
+
+  it("keeps pricing a mint when another mint's traces in its block fail", async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.row.block = 13;
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    // The first transaction's own trace fails at the provider; the provider
+    // itself is reachable, so the second one is still asked and priced.
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) => {
+        if (hash === HASH) {
+          throw Object.assign(new Error('trace failed'), {
+            error: { code: -32000 }
+          });
+        }
+        return erc4337MintTraces(later, '0.1', '0.09');
+      }
+    );
+    const error = jest.spyOn(Logger.prototype, 'error');
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues([context.row, second]);
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0, 0],
+      [0.1, 0.09]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+    const records = error.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith('[TRACE VALUE MISSING]'));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toContain(`[TRANSACTION=${HASH}]`);
+    expect(records[0]).toContain('[CATEGORIES=RPC_-32000]');
+  });
+
+  it('prices every mint from the fallback once the trace provider is unreachable', async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.getTransaction.mockImplementation(async (hash: string) => {
+      // The second row reaches the trace lookup after the first one's timeout.
+      if (hash === later) await new Promise((r) => setTimeout(r, 20));
+      return { hash, value: BigInt(0), gasPrice: BigInt(0) };
+    });
+    context.primarySend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) =>
+        hash === HASH
+          ? erc4337MintTraces(HASH, '0.06579', '0.06529')
+          : erc4337MintTraces(later, '0.1', '0.09')
+    );
+    const second = { ...context.row, transaction: later, block: 12 };
+
+    const results = await findTransactionValues(
+      [context.row, second],
+      Network.ETH_MAINNET,
+      true
+    );
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0.06579, 0.06529],
+      [0.1, 0.09]
+    ]);
+    expect(context.primarySend).toHaveBeenCalledTimes(1);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(2);
+    expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
   });
 
   it('remembers only the newest 100 blocks it alerted', async () => {
