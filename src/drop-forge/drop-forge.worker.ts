@@ -1247,7 +1247,7 @@ export class DropForgeWorker {
     if (action.kind !== 'INITIALIZE' && action.kind !== 'AIRDROP') return;
     if (action.confirmations === receipt?.confirmations) return;
     action.confirmations = receipt?.confirmations;
-    await this.repository.save(record, ctx);
+    await this.repository.saveConfirmationProgress(record, ctx);
   }
 
   private async deferSignedActionToManualWork(

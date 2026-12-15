@@ -53,8 +53,17 @@ it.each([
 ] as const)(
   'settles %s after six confirmations and stops if its receipt changes',
   async (kind, replacementBlock) => {
-    const { worker, data, record, pending, chain, acknowledge, signer } =
-      setup();
+    const {
+      worker,
+      data,
+      record,
+      pending,
+      chain,
+      acknowledge,
+      signer,
+      save,
+      workerProgressSave
+    } = setup();
     const index = data.actions.findIndex(
       (action) => action.kind === kind && action.phase === 0
     );
@@ -77,6 +86,8 @@ it.each([
     await worker.tick(record.id);
     expect(action).toMatchObject({ state: 'SIGNED', confirmations: 5 });
     expect(pending.action_id).toBe(action.id);
+    expect(workerProgressSave).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
 
     chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
     await worker.tick(record.id);
@@ -185,6 +196,7 @@ function setup(total = 287) {
     broadcast: jest.fn().mockResolvedValue(undefined)
   };
   const save = jest.fn().mockResolvedValue(undefined);
+  const workerProgressSave = jest.fn().mockResolvedValue(undefined);
   const repository = {
     wallet: async (
       _: string,
@@ -194,6 +206,7 @@ function setup(total = 287) {
     find: async () => record,
     lockLaunch: async () => record,
     save,
+    saveConfirmationProgress: workerProgressSave,
     source: async () => source
   } as unknown as DropForgeRepository;
   const signer = {
@@ -221,6 +234,7 @@ function setup(total = 287) {
     chain,
     repository,
     save,
+    workerProgressSave,
     acknowledge,
     advance: (seconds: number) => {
       now += seconds;
