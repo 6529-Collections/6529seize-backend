@@ -55,23 +55,19 @@ import { evictRedisCacheForPathWithTimeout } from '@/redis';
  */
 type CardPathParams = { contract: string; nft_id: string | number };
 
-/** The card a distribution photo multipart part or completion belongs to. */
-function distributionPhotoScope(
-  params: CardPathParams
-): DistributionPhotoScope {
-  const cardId = numbers.parseIntOrNull(params.nft_id);
-  if (cardId === null) {
-    throw new BadRequestException('Invalid nft_id parameter');
-  }
-  return { contract: params.contract, cardId };
-}
-
 function cardIdOrThrow(params: CardPathParams): number {
   const nftId = numbers.parseIntOrNull(params.nft_id);
   if (nftId === null) {
     throw new BadRequestException('Invalid nft_id parameter');
   }
   return nftId;
+}
+
+/** The card a distribution photo multipart part or completion belongs to. */
+function distributionPhotoScope(
+  params: CardPathParams
+): DistributionPhotoScope {
+  return { contract: params.contract, cardId: cardIdOrThrow(params) };
 }
 
 function assertSubscriptionsAdmin(
