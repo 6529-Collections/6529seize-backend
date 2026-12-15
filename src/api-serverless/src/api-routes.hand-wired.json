@@ -311,31 +311,6 @@
   },
   {
     "method": "POST",
-    "path": "/drop-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/drops",
     "reason": "legacy, migrate"
   },
@@ -432,11 +407,6 @@
   {
     "method": "POST",
     "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups/:group_id/identity_groups/:identity_group_id",
     "reason": "legacy, migrate"
   },
   {
@@ -1051,26 +1021,6 @@
   },
   {
     "method": "POST",
-    "path": "/wave-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/waves",
     "reason": "legacy, migrate"
   },
@@ -1105,11 +1055,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/waves/:id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/waves/:id/curations",
     "reason": "legacy, migrate"
@@ -1122,11 +1067,6 @@
   {
     "method": "POST",
     "path": "/waves/:id/curations/:curationId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/drops",
     "reason": "legacy, migrate"
   },
   {

@@ -8,6 +8,7 @@ import {
 } from '@/airdrop-phases';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   DistributionRow,
   RankedSubscription,
@@ -210,7 +211,14 @@ function buildPhaseActions(
         : group.recipients.length;
       return n + Math.ceil(wallets / 100);
     }, 0);
-    const minimumLead = launchPreparationSeconds(config, batches + 1);
+    const confirmations = launchActionConfirmations(
+      phase === 0 ? 'INITIALIZE' : 'UPDATE',
+      config.confirmations
+    );
+    const minimumLead = launchPreparationSeconds(
+      { confirmations },
+      batches + 1
+    );
     const { due, deadline } = phaseActionWindow(
       phases[phase],
       phases[phase - 1],

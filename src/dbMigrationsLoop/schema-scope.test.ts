@@ -7,10 +7,19 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
   ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
+import { getMetadataArgsStorage } from 'typeorm';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -53,6 +62,12 @@ jest.mock('./market-depth-kind-first-activity-index', () => ({
   ...jest.requireActual('./market-depth-kind-first-activity-index'),
   applyMarketDepthKindFirstActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyTransactionsAddressDateIndexes } from './transactions-address-date-indexes';
+jest.mock('./transactions-address-date-indexes', () => ({
+  ...jest.requireActual('./transactions-address-date-indexes'),
+  applyTransactionsAddressDateIndexes: jest.fn().mockResolvedValue(2)
+}));
+import { Transaction } from '@/entities/ITransaction';
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -306,6 +321,27 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('applies only the transactions address date indexes and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'transactions-address-date-indexes' })
+    ).resolves.toEqual({
+      schema_scope: 'transactions-address-date-indexes',
+      changed_indexes: 2
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [Transaction],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
   it('applies only the kind-first activity index and reports the change', async () => {
     await expect(
       invoke({ schema_scope: 'market-depth-kind-first-activity-index' })
@@ -386,6 +422,23 @@ describe('dbMigrationsLoop explicit schema scope', () => {
         ValidatorRosterDayEntity,
         ValidatorWalletDayEntity,
         ValidatorWalletEntity
+      ]
+    },
+    {
+      scope: 'validator-accounts',
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ]
+    },
+    {
+      scope: 'identity-content',
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
       ]
     },
     {
@@ -486,6 +539,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -664,8 +718,11 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-collection-activity-index',
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
+    'transactions-address-date-indexes',
     'voting-credit-returns',
     'validator-wallets',
+    'validator-accounts',
+    'identity-content',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -683,7 +740,9 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'claims-media-upload',
     'market-depth-publication-lock',
     'voting-credit-returns',
-    'validator-wallets'
+    'validator-wallets',
+    'validator-accounts',
+    'identity-content'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {
@@ -721,4 +780,25 @@ it('syncs only the replay job table in the explicit NFT history replay scope', a
     })
   );
   expect(getDataSource().synchronize).not.toHaveBeenCalled();
+});
+
+it('leaves the identity content tables to their own scope, out of the full sync', () => {
+  // The full scope and the test and rebuild schemas sync every entity
+  // entities.ts exports; only the identity-content scope may create these.
+  const fullSync = new Set<unknown>(Object.values(Entities));
+  const fullSyncTables = getMetadataArgsStorage()
+    .tables.filter((table) => fullSync.has(table.target))
+    .map((table) => table.name ?? '');
+  expect(fullSyncTables.length).toBeGreaterThan(0);
+  expect(
+    fullSyncTables.filter((name) => name.startsWith('identity_content_'))
+  ).toEqual([]);
+  for (const entity of [
+    IdentityContentPinEntity,
+    IdentityContentWatchStateEntity,
+    IdentityContentUploadEntity,
+    IdentityContentBlockEntity
+  ]) {
+    expect(fullSync.has(entity)).toBe(false);
+  }
 });

@@ -315,6 +315,82 @@ logged as `[PROFILE_PICTURE_IPFS_FORM]` and still accepted unless
 Wave `picture` URLs are checked against the same host; wave updates already
 checked the exact host before, so resent wave pictures are unaffected.
 
+## Identity content pinning and intake
+
+The 6529 chain names each identity's profile document by a CIDv1 with the raw
+codec and sha2-256 (`bafkrei…`, chain hex `0x01551220…`). Such a CID is one
+IPFS block, so one sha256 checks the bytes. `src/identity-content/` keeps
+those documents pinned on 6529's IPFS node so anyone can fetch them.
+
+- `identity-content:pin-docs` (`pin-profile-docs.cli.ts`) reads the Profile
+  writes (family `0x0104`) from the identity import on, reads each document
+  from the gateway's document store (checked against its CID), and adds it
+  through the public add API with raw leaves and a 1 MiB chunk, so the node
+  stores it as one raw block under the chain's CID. Every hash the node
+  answers must equal the CID, or the run stops. Adds are spaced to the API's
+  6 a minute. It pins only bytes that decode as a CE ProfileDoc.v1
+  (`--allow-undecodable` also pins other bytes the chain names), and needs
+  `--block-list <file>`, a list as `block-list-export.ts` writes it: a CID
+  on it is never read or pinned. A file without its `version: 1` and `---`
+  lines (an empty one included), or with a line the run cannot read, stops
+  it.
+  `--dry-run` reads and checks only; `--verify-only <file>` asks gateways
+  for a sample and checks the bytes.
+- With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
+  same work as a watcher after its identity steps (with the identity mirror
+  on, also after a failed NFTDelegation step). Its budget is at most 2
+  minutes, and never more than the run's time left less 1 minute; under 30
+  seconds it waits for the next run. Reading the feed may use half the
+  budget. Pinning starts only with 40 seconds left; document reads stop 20
+  seconds before the end, and an add is sent or retried only while it can
+  finish by the end. A read still in flight at the deadline is left to end
+  on its own and its answer is dropped.
+- The watcher reads the feed on from `identity_content_watch_state`, which
+  also records the chain it read (the gateway's network). Another chain stops
+  it, unless `IDENTITY_CHAIN_MIRROR_RELAUNCH_ALLOWED` is set; then it starts
+  again at the new import. It records in `identity_content_pins`, one row per
+  CID and identity, which document each identity names and which it replaced,
+  each page in the same transaction as the cursor. A failure leaves the
+  cursor where the failing page starts and is written to the watch state's
+  `last_error`.
+- It pins only bytes that decode as a CE ProfileDoc.v1; any other bytes a
+  Profile write names are recorded `refused` and never pinned. A CID that is
+  not raw sha2-256 is refused without a read. A read that fails is tried
+  again after 5 minutes, doubling each time, up to 5 tries; `failed` rows are
+  tried again after a day. When the add API fails as a whole, the CIDs wait 5
+  minutes and the try is not counted. Without `IPFS_API_ENDPOINT` it records
+  and pins nothing. A replaced document stays pinned 30 days, then is marked
+  `released`. Nothing is unpinned: the node has no unpin route. A watcher
+  failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
+  run.
+- `identity_content_blocks` is the block list. A blocked CID is not pinned,
+  read or taken by the intake. `block-list-export.ts` writes the list as
+  nodes read it: a strict subset of the IPFS compact denylist (IPIP-383,
+  version 1), a header with `name` and `sequence`, then one rule per CID,
+  sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
+  no reasons, notes or moderator ids, and no unblock lines: a lifted block
+  is left out of the next list. Nothing publishes the file yet.
+- The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
+  GIF of at most 1 MiB, refused if any metadata block remains) and profile
+  documents (at most 512 KiB, the uploader's own principal, every picture they
+  name already screened, a raw CID or an `ipfs://` link to one; any other
+  `ipfs://` link is refused). It fails closed: content is pinned, and its CID
+  answered, only when the `ScreeningGate` says pass with a verdict it can
+  record. The default gate passes nothing, so every upload is answered 503
+  and nothing is stored. Each upload that reaches screening is recorded in
+  `identity_content_uploads` with its verdict before anything is pinned, and
+  marked once pinned; the bytes of content that did not pass are not kept.
+
+The four tables are created only by the `identity-content` schema scope of
+`dbMigrationsLoop` (additive). Their entities are not in
+`src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
+the test and rebuild schemas built from it. A schema built from that registry
+lacks the four tables until the `identity-content` scope runs on it; until
+then, with its flag on, the watcher fails and logs
+`[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
+`dbMigrationsLoop` with `db_schema_scope=identity-content`, then
+`delegationsLoop` with the flag on.
+
 ## Profile collecting and marketplace operations
 
 The API owns `/collect/*` and `/market/*`. Collecting derives versioned catalogs
@@ -710,7 +786,7 @@ flowchart TD
 | `dbDumpsDaily`                           | Create daily database dumps.                                                                                                                                        |
 | `nextgenMediaUploader`                   | Upload NextGen media.                                                                                                                                               |
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
-| `validatorRosterLoop`                    | Record the 6529 Network validator roster's wallets once per roster day (hourly runs).                                                                               |
+| `validatorRosterLoop`                    | Record the 6529 Network validator roster's accounts once per roster day (hourly runs).                                                                              |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
 error alarms. The mint write queues alerts for unverified pricing. The
@@ -1657,7 +1733,7 @@ transport with an explicit mainnet chain check.
 
 `src/alchemy-sdk.ts` now owns only NFT REST and `alchemy_getAssetTransfers`.
 Mixed indexing jobs use both clients without changing pagination or checkpoints.
-Non-standard `trace_block` has a separate provider policy: Alchemy normally,
+Non-standard `trace_transaction` has a separate provider policy: Alchemy normally,
 or the existing mainnet 6529 trace endpoint with Alchemy fallback where selected.
 Selecting traces does not select the transaction/receipt provider. ENS no longer
 has a hidden 6529 endpoint fallback; its Universal Resolver fallback uses the
@@ -2808,6 +2884,17 @@ Long inlined `IN` lists that can be split per value use
 values into different statements (for lists sorted by lookup cost, such as the
 member list's last-activity lookup). Loop mode is unchanged; loops disconnect
 after each invocation.
+
+The member list's last-activity lookup reads a wallet's latest transfer out and
+in as the last entry of `transactions(from_address, transaction_date)` and
+`transactions(to_address, transaction_date)`, so its cost does not grow with the
+wallet's history. Both indexes are declared on `Transaction` with
+`synchronize: false` and installed only through the online index helper in
+`dbMigrationsLoop`: its `transactions-address-date-indexes` scope adds them
+without general schema synchronization or unrelated maintenance, and a full
+manual synchronization ensures them too. The lookup names them in optimizer
+hints, which MySQL ignores while an index is missing; it then sorts each
+wallet's transfers instead and returns the same answers.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 
@@ -4876,13 +4963,18 @@ rather than a URL extension. Both paths remain bounded and retain final failures
 
 ## Validator roster
 
-Identities with a wallet on the 6529 Network's validator roster get a
+Identities with an account on the 6529 Network's validator roster get a
 validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
 and `ApiIdentityOverviewBadges`, present only while the identity is a
-validator. The roster list has no public route, so the backend reproduces it
-from the chain's state through the chain gateway (`chainGatewayClient.getState`):
-`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
-No validator or gateway change is involved.
+validator. An account is a wallet's own (an address account) or the
+identity's own account, whose account word is its principal id. The roster
+list has no public route, so the backend reproduces it from the chain's
+state through the chain gateway (`chainGatewayClient.getState`):
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17),
+and for each admitted account its `ValidatorAuth` (0x0C12), `KeyAuthAt`
+(0x0C14) and `KeyAuth` (0x0C13) records. No validator or gateway change is
+involved. The list stays reproduced until the gateway serves a day's own
+list; the job will then read that list and drop its port of the rule.
 
 `validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
 `validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
@@ -4892,46 +4984,140 @@ scan before it, so a run soon after the fix reads the candidates the fix read.
 A day already recorded (or older) ends the run after two or three reads. It
 then reads every candidate, about 8 at a time (a list over 10,000 is refused
 as a bad answer), leaves out those authorized after the fix's lease time,
-which the fix never saw, except a renewal: one whose wallet is on the
-recorded day just before (with that day not recorded, none is kept). A wallet
-whose lease ran out just before the fix and that renewed after it looks the
-same, so it keeps one extra day. Then it applies the validator's
+which the fix never saw, except a renewal: one whose account is on the
+recorded day just before (with that day not recorded, none is kept). An
+account whose lease ran out just before the fix and that renewed after it
+looks the same, so it keeps one extra day. Then it applies the validator's
 `admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
 zero, the 7-day lease running at the fix's lease time (the slot before the
 fix), and no exclusion through day D. The seat cap, one seat per
 consolidation cluster and the slices are not reproduced, so each run logs its
 count beside `Roster[D].accounts` and reports a difference to Sentry as a
 warning when its count is below the chain's or more than 5 above it
-(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
-pinned again and the run starts over. Missed days are not backfilled: the
-chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
-the other gateway users; its own setting, `https://gateway.6529.io`, applies
-only where the shared secret names no gateway. Public state reads need no key.
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. For each admitted
+account it then reads, at the same height and 8 accounts at a time, its
+`ValidatorAuth.listed`, each `KeyAuthAt[(account, i)]` below it and that
+key's `KeyAuth`: about four reads an account. A height the gateway drops
+mid-run is pinned again and the run starts over. Missed days are not
+backfilled: the chain keeps no past candidate state. The job reads
+`CHAIN_GATEWAY_URL` like the other gateway users; its own setting,
+`https://gateway.6529.io`, applies only where the shared secret names no
+gateway. Public state reads need no key.
 
 One transaction per day writes `validator_roster_days` (the day with its
-counts, written even when the roster has no wallets), `validator_wallet_days`
-(wallet, day; never updated or deleted) and `validator_wallets` (wallet,
-`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
-authorization when it is first seen (the roster day when the chain gives
-none) and never moves, so a pause or a re-authorization keeps the date;
-`last_day` is the newest roster day the wallet was on. The tables are created
-by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
-check keeps them (EXEMPT), as no source holds past rosters. A day recorded
-wrongly is corrected by hand: delete its rows from the three tables and
-recompute `validator_wallets` from `validator_wallet_days`.
+counts, written even when the roster has no accounts),
+`validator_account_days` (day, account; never updated or deleted) and
+`validator_accounts` (account, `wallet`, `first_day`, `last_day`). The
+roster day's `wallets` column holds the number of accounts recorded.
+`wallet` is an address account's wallet, and null for an identity's own
+account. `first_day` is the day the
+account's keys were named: the smallest `KeyAuth.changedDay` among its keys
+with status NAMED. A renewal that names the same key keeps that day, and so
+does a key's move from a wallet to its identity. The job reads `KeyAuth`
+through the gateway's state read (`/v1/state/<key>`), which every node
+release since 0.31.1 serves with these fields. The gateway's validators
+read gives the same date as a key's `namedDay` once a release carries it.
+It is not the first
+roster day, which comes a day or two later and which the chain keeps for
+only about a week. A validator that replaced all its keys before the job
+first recorded it is dated by the replacement. `first_day` only ever moves
+earlier (`least` on each write), so a pause keeps the date. An admitted
+account that holds no NAMED key fails the run: nothing is recorded for the
+day, and no date is made up. So does a record the gateway doesn't give
+(absent, or of a family its release can't decode): nothing is written, so
+no stored date is blanked or moved later. `last_day` is the newest roster day the
+account was on (`greatest` on each write). The tables are created by the
+`validator-accounts` schema scope of `dbMigrationsLoop`; the rebuild check
+keeps them (EXEMPT), as no source holds past rosters. A day recorded
+wrongly is corrected by hand: delete its rows from `validator_roster_days`
+and `validator_account_days`, then set each account's `last_day` to its
+newest remaining day, deleting an account with none. A wrong `first_day`
+never heals by itself, as `least` never moves it later: it is set by hand
+to the chain's `KeyAuth` date. An account copied from `validator_wallets`
+(see below) keeps that table's days: a hand fix keeps its row, its
+`first_day` and its old `last_day`, even where its keys are newer.
 
-The API derives identities at read time through active consolidations
-(`address_consolidation_keys` → `identities`) in one query, cached in memory
-for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
-validator when one of its wallets' `last_day` is the newest recorded roster
-day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
-its wallets. A newest roster day more than one day behind today counts as no
-roster, so badges go when the job stops recording. A failed read answers "no
-validators" for 60 seconds and is reported, except a missing table, which is
-only logged, so the badge never breaks the profiles it rides on. Anonymous
-and placeholder authors carry no badge.
+Before the account tables the job recorded wallets only, in
+`validator_wallets` and `validator_wallet_days` (the `validator-wallets`
+schema scope), and left identities' own accounts out. Those tables stay in
+place, no longer written, until they are dropped. A day recorded
+then has no account rows, so it doesn't count as recorded; a day recorded
+with no accounts at all does. The first run after the switch records the
+newest roster day again, into the account tables, and the day keeps the
+counts it was first recorded with. For its renewals that run reads the day
+before from `validator_wallet_days`, each wallet as its address account, so
+a late renewal of an address account is kept. The wallet tables never held
+an identity's own account, so a late renewal of one is left off that day;
+such an identity had no badge before the switch either. No identity's date
+moves later at the switch. Each recording, while `validator_wallets`
+exists, first copies every row of it whose address account has no
+`validator_accounts` row yet, with its own `first_day` and `last_day`. A
+wallet that left the roster before the switch keeps its date in its
+identity's earliest day, and as it keeps its `last_day`, it shows no
+validator the wallet tables didn't already show. A validator that replaced all its keys since the wallet tables
+first recorded it keeps its old day: its new named day only moves the
+copied `first_day` earlier. An account already recorded is never changed by
+the copy. After the switch run the job needs neither wallet table: it reads
+`validator_wallet_days` only for a day the old job recorded and the account
+tables lack, and the copy finds every wallet already copied. So the wallet
+tables can be dropped any time after the switch run; dropping them rules
+out going back to the old job.
+
+The API derives identities at read time through the chain's bindings, as the
+identity chain mirror keeps them. An address account's wallet has an
+`identity_chain_wallets` row (from AddressBinding) naming its principal; an
+identity's own account is its principal id. `identity_chain_principals`
+gives the principal's profile id. A wallet the chain binds to no identity
+gives no badge, whatever 6529.io's consolidations say. So the badge depends
+on the identity chain mirror keeping those two tables: in an environment
+where the mirror has never run, no identity gets a badge. The delegations
+loop runs the mirror from switch-on with `FEATURE_IDENTITY_CHAIN_MIRROR` on;
+both come from the environment's secret, not the deploy config. The API reads the
+mirror's current rows, not the bindings at the roster's height. While the
+mirror is behind, a wallet bound since its cursor gets no badge yet, and a
+wallet unbound or moved since then still shows under its former identity
+until the mirror catches up. A mirror that stopped leaves its last rows,
+and the badges follow them. When the bindings start again from the
+import's start (on a relaunch of the chain), the mirror clears
+`identity_chain_wallets` and reads them again, and badges drop until it
+has caught up. It is one query, cached in
+memory for 60 seconds (`src/validators/validator-badges.ts`): an identity is
+a validator when one of its accounts' `last_day` is the newest recorded
+roster day, and its `validator_since` is 00:00 UTC of the earliest
+`first_day` among its accounts. A newest roster day more than one day
+behind today counts as no roster, so badges go when the job stops
+recording. A failed read answers "no validators" for 60 seconds and is
+reported, except a missing table, which is only logged, so the badge never
+breaks the profiles it rides on. Anonymous and placeholder authors carry no
+badge.
 
 Deploy order in each environment: `dbMigrationsLoop` with
-`db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
+`db_schema_scope=validator-accounts`, then `validatorRosterLoop` (in
 production only after an administrator attaches
-`ValidatorRosterProductionDeployment`), then `api`.
+`ValidatorRosterProductionDeployment`), then `api` once the job has logged
+`[RECORDED DAY`, before the next fix at 22:00 UTC. Until then the
+API in place reads the wallet tables, and their newest day is still the
+newest recorded. An API on the account tables before they hold that day
+shows no badges, and so does an API on the wallet tables once the next day
+is recorded. Roll the job and the API back together, never one alone. With
+only the job back, the new API finds no account on the old job's next day.
+With only the API back, the old API finds no wallet on the new job's next
+day. Either way there are no badges from that day until both match. Once
+the new job has recorded a day the wallet tables lack, a rollback of both
+shows no badges until the old job records the next roster day, after the
+next fix. The old job counts the days the new one recorded, and the old API
+finds no wallet on them. A rollback on the switch day itself, before the
+next fix, keeps the badges, as the wallet tables still hold that day. The
+old job's first day after a rollback keeps no late renewals, as the day
+before has no wallet rows, and identities that validate from their own
+account lose the badge. Going forward again works like the switch: the old
+job's days have no account rows, so the newest is recorded again, with
+renewals from `validator_wallet_days`, and the wallets the old job added
+are copied. The identity chain mirror must already run there
+(`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API finds no validating
+identity. Before deploying, a person checks in that
+environment's database that the mirror is current. Its
+`identity_chain_mirror_state` row `identity` has `bindings_next_height` set,
+close to the gateway's finalized height (`/v1/status`), and an `updated_at`
+(ms) from the last few minutes. `identity_chain_wallets` and
+`identity_chain_principals` have rows.

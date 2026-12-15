@@ -108,7 +108,11 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
     '/api/waves/:waveId/outcomes/:outcomeIndex/distribution'
   ],
   ['/api/waves/:wave_id/search', '/api/waves/:waveId/search'],
-  ['/api/drops/:drop_id/curations', '/api/drops/:dropId/curations']
+  ['/api/drops/:drop_id/curations', '/api/drops/:dropId/curations'],
+  [
+    '/api/groups/:group_id/identity_groups/:identity_group_id',
+    '/api/groups/:id/identity_groups/:identity_group_id'
+  ]
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
@@ -161,6 +165,14 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
   [
     '/api/tdh-editions/consolidation/:consolidation_key',
     GENERATED_ROUTE_SOURCE
@@ -199,6 +211,13 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
   ['/api/drops/:drop_id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/drops', GENERATED_ROUTE_SOURCE],
+  ['/api/drops', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/groups/:group_id/identity_groups/:identity_group_id',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/waves/:id/curations', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
@@ -353,7 +372,12 @@ describe('Phase 0 permanent mounted GET route census', () => {
     const dropGets = getCalls(
       path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
     ).flatMap(({ paths }) => paths);
-    expect(dropGets).toContain('/');
+    const generatedGets = getCalls(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
+    ).flatMap(({ paths }) => paths);
+    // Wave 3 S4 moved the feed (GET /drops) to the generated router.
+    expect(generatedGets).toContain('/drops');
+    expect(dropGets).not.toContain('/');
     expect(dropGets).not.toContain('/:drop_id');
     expect(dropGets).not.toContain('/:drop_id/boosts');
     expect(appSource).not.toMatch(
