@@ -339,6 +339,7 @@ import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatH
 import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveDecisionsPage } from '@/api/generated/models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '@/api/generated/models/ApiWaveDecisionsPageV2';
+import { ApiWaveDropsFeed } from '@/api/generated/models/ApiWaveDropsFeed';
 import { ApiWaveDropsFeedV2 } from '@/api/generated/models/ApiWaveDropsFeedV2';
 import { ApiWaveGroupValidationRequest } from '@/api/generated/models/ApiWaveGroupValidationRequest';
 import { ApiWaveGroupValidationResponse } from '@/api/generated/models/ApiWaveGroupValidationResponse';
@@ -6346,6 +6347,30 @@ export type GetWaveDecisionsRequest = Request<
   ApiResponse<GetWaveDecisionsResponse>,
   never,
   GetWaveDecisionsQuery,
+  Record<string, never>
+>;
+
+export interface GetDropsOfWavePathParams {
+  "id": string;
+}
+
+export interface GetDropsOfWaveQuery {
+  "drop_id"?: string;
+  "limit"?: number;
+  "serial_no_limit"?: number;
+  "search_strategy"?: string;
+  "serial_no_less_than"?: number;
+  "drop_type"?: string;
+  "curation_id"?: string;
+}
+
+export type GetDropsOfWaveResponse = ApiWaveDropsFeed;
+
+export type GetDropsOfWaveRequest = Request<
+  GetDropsOfWavePathParams,
+  ApiResponse<GetDropsOfWaveResponse>,
+  never,
+  GetDropsOfWaveQuery,
   Record<string, never>
 >;
 
