@@ -1,4 +1,5 @@
-import { formatEther, keccak256, toUtf8Bytes, TypedDataEncoder } from 'ethers';
+import { formatEther, keccak256, toUtf8Bytes } from 'ethers';
+import { seaportOrderHash as orderHash } from '@/marketplace/seaport.hash';
 import { Logger } from '@/logging';
 import { z } from 'zod';
 import {
@@ -29,8 +30,7 @@ import {
   marketOrderParametersSchema,
   marketUintSchema,
   parseMarketValue,
-  parseMarketTimestampSeconds,
-  SEAPORT_ORDER_TYPES
+  parseMarketTimestampSeconds
 } from '@/marketplace/seaport.schema';
 import {
   assertMarketIntent,
@@ -204,9 +204,6 @@ function normalizeComponents(value: unknown): SeaportOrderComponents {
     delete raw.totalOriginalConsiderationItems;
   }
   return parseMarketValue(marketOrderComponentsSchema, raw);
-}
-function orderHash(c: SeaportOrderComponents): string {
-  return TypedDataEncoder.hashStruct('OrderComponents', SEAPORT_ORDER_TYPES, c);
 }
 function parseProviderOrder(value: unknown): MarketProviderOrder {
   const raw = record(value),
