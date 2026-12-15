@@ -2803,8 +2803,11 @@ disposal emits the `6529/DbProxy` `ProxyPinnedSessionRetired` metric (`When`
 is `release` or `request_end`) with a value-free statement fingerprint, and
 each invocation that pinned emits `ProxyPinnedSessionsRetiredPerRequest`.
 Long inlined `IN` lists that can be split per value use
-`querySqlInListChunks`, which keeps each statement's list near 12 KB. Loop mode
-is unchanged; loops disconnect after each invocation.
+`querySqlInListChunks`, which keeps each statement's list near 12 KB, or
+`dealSqlInListValues`, which keeps the same budget but deals neighbouring
+values into different statements (for lists sorted by lookup cost, such as the
+member list's last-activity lookup). Loop mode is unchanged; loops disconnect
+after each invocation.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 

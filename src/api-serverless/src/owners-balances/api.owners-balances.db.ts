@@ -17,6 +17,29 @@ import { ApiOwnerBalanceRow } from '../generated/models/ApiOwnerBalanceRow';
 import { ApiOwnerBalanceMemes } from '../generated/models/ApiOwnerBalanceMemes';
 import type { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
 import type { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwnerBalanceMemes';
+import { BASE_TDH_MULTIPLIER } from '@/tdhLoop/tdh-rules';
+
+/**
+ * A holder with balances but no TDH record (a former holder, or one who holds
+ * only Meme Lab cards) gets no row from the TDH LEFT JOIN, so its TDH columns
+ * read as null. It has no TDH: the TDH fields are 0, `boost` is the base
+ * multiplier that a TDH record with nothing to boost holds, and it has no TDH
+ * rank. Holders with a TDH record are served exactly as before.
+ */
+const NO_TDH_FIELDS = {
+  boost: BASE_TDH_MULTIPLIER,
+  boosted_tdh: 0,
+  boosted_memes_tdh: 0,
+  boosted_gradients_tdh: 0,
+  boosted_nextgen_tdh: 0
+} as const;
+
+const NO_TDH_RANKS = {
+  boosted_tdh_rank: null,
+  boosted_memes_tdh_rank: null,
+  boosted_gradients_tdh_rank: null,
+  boosted_nextgen_tdh_rank: null
+} as const;
 
 export const fetchAllOwnerBalances = async (
   page: number,
@@ -100,6 +123,16 @@ export const fetchOwnerBalancesForConsolidationKey = async (
     ownersMemelabBalance: result.memelab_balance,
     ownersUniqueMemelab: result.unique_memelab
   });
+
+  // The TDH columns are NOT NULL, so null means the join found no TDH record.
+  if (result.boosted_tdh === null) {
+    return {
+      ...result,
+      ...NO_TDH_FIELDS,
+      ...balancesRanks[0],
+      ...NO_TDH_RANKS
+    };
+  }
 
   const tdhRanksSql = `
     SELECT 
@@ -205,6 +238,16 @@ export const fetchOwnerBalancesForWallet = async (
     ownersMemelabBalance: result.memelab_balance,
     ownersUniqueMemelab: result.unique_memelab
   });
+
+  // The TDH columns are NOT NULL, so null means the join found no TDH record.
+  if (result.boosted_tdh === null) {
+    return {
+      ...result,
+      ...NO_TDH_FIELDS,
+      ...balancesRanks[0],
+      ...NO_TDH_RANKS
+    };
+  }
 
   const tdhRanksSql = `
     SELECT 

@@ -6,6 +6,7 @@ import {
   ApiCollectTdhRankingOptimalityEnum
 } from '@/api/generated/models/ApiCollectTdhRanking';
 import { executeMarketRequest } from '@/api/marketplace/marketplace.http';
+import { takeMarketProviderRead } from '@/api/marketplace/market-provider-read-budget';
 import { assertMarketActor } from '@/api/marketplace/marketplace.service';
 import { discoveredOrderDto } from '@/api/marketplace/marketplace.dto';
 import { marketAddressSchema } from '@/marketplace/seaport.schema';
@@ -19,6 +20,8 @@ export function handleGetMarketListings(
   req: Operations.GetMarketListingsRequest
 ): Promise<Operations.GetMarketListingsResponse> {
   return executeMarketRequest(req, async () => {
+    // Every listings page reads OpenSea.
+    await takeMarketProviderRead(req);
     const query = z
       .object({
         family: familySchema,

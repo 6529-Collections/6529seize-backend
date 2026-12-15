@@ -278,6 +278,19 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
       pattern: '^[0-9]{8}$',
       description: "The upload's date as YYYYMMDD text, such as 20261209"
     }
+  ],
+  // Available rating credit required `credit`, a property the schema never
+  // defined; the route has always sent the three credits it lists.
+  [
+    'schema ApiAvailableRatingCredit.required',
+    ['cic_credit', 'rep_credit', 'wave_rep_credit']
+  ],
+  // V1 decisions have always served each award as stored, with null in the
+  // fields that do not apply; that shape has its own schema, and the shared
+  // ApiWaveDecisionAward stays as V2 decisions and drops serve it.
+  [
+    'schema ApiWaveDecisionWinner.properties.awards.items',
+    { $ref: '#/components/schemas/ApiWaveDecisionWinnerAward' }
   ]
 ]);
 
