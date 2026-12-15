@@ -5,6 +5,10 @@ import {
   TRANSACTIONS_TABLE
 } from '@/constants';
 import { dealSqlInListValues } from '@/db/sql-in-list-chunks';
+import {
+  TRANSACTIONS_FROM_ADDRESS_DATE_INDEX,
+  TRANSACTIONS_TO_ADDRESS_DATE_INDEX
+} from '@/entities/ITransaction';
 import { RequestContext } from '../../../request.context';
 import {
   dbSupplier,
@@ -41,25 +45,43 @@ const LAST_ACTIVITY_MIN_KEYS_PER_STATEMENT = 5;
 /**
  * The key list is written once (the members CTE), so a statement carries
  * about 260 single-address keys within the RDS Proxy statement budget.
+ *
+ * A wallet's latest transfer out and in are each the last entry of one index
+ * range, so the cost does not grow with the wallet's history. Ordering by the
+ * address as well as the date is what lets MySQL read that entry and stop:
+ * ordered by the date alone, a subquery correlated on the address reads and
+ * sorts the wallet's whole range. The two indexes are installed by
+ * dbMigrationsLoop; until they exist MySQL ignores the hints and sorts each
+ * wallet's transfers, which costs about what the join it replaces did.
  */
 const LAST_ACTIVITY_SQL = `
   with members as (select i.consolidation_key as consolidation_key, i.profile_id as profile_id
                    from ${IDENTITIES_TABLE} i
                    where i.consolidation_key in (:consolidationKeys)),
-       trx_max_dates as (select a.consolidation_key as consolidation_key, max(t.transaction_date) as last_activity
+       address_dates as (select a.consolidation_key as consolidation_key,
+                                (select /*+ INDEX(t ${TRANSACTIONS_FROM_ADDRESS_DATE_INDEX.name}) */ t.transaction_date
+                                 from ${TRANSACTIONS_TABLE} t
+                                 where t.from_address = a.address
+                                 order by t.from_address desc, t.transaction_date desc
+                                 limit 1) as sent,
+                                (select /*+ INDEX(t ${TRANSACTIONS_TO_ADDRESS_DATE_INDEX.name}) */ t.transaction_date
+                                 from ${TRANSACTIONS_TABLE} t
+                                 where t.to_address = a.address
+                                 order by t.to_address desc, t.transaction_date desc
+                                 limit 1) as received
                          from members m
-                                  join ${ADDRESS_CONSOLIDATION_KEY} a on a.consolidation_key = m.consolidation_key
-                                  join ${TRANSACTIONS_TABLE} t
-                                       on a.address is not null and t.from_address = a.address or t.to_address = a.address
-                         group by 1),
-       prof_max_dates as (select m.consolidation_key as consolidation_key, l.latest_activity as last_activity
-                          from members m
-                                   join ${PROFILE_LATEST_LOG_TABLE} l on l.profile_id = m.profile_id),
-       last_activities_by_consolidation_key as (select t.consolidation_key, t.last_activity
-                                                from trx_max_dates t
+                                  join ${ADDRESS_CONSOLIDATION_KEY} a on a.consolidation_key = m.consolidation_key),
+       last_activities_by_consolidation_key as (select d.consolidation_key, d.sent as last_activity
+                                                from address_dates d
+                                                where d.sent is not null
                                                 union all
-                                                select p.consolidation_key, p.last_activity
-                                                from prof_max_dates p)
+                                                select d.consolidation_key, d.received
+                                                from address_dates d
+                                                where d.received is not null
+                                                union all
+                                                select m.consolidation_key, l.latest_activity
+                                                from members m
+                                                         join ${PROFILE_LATEST_LOG_TABLE} l on l.profile_id = m.profile_id)
   select l.consolidation_key, max(l.last_activity) as last_activity
   from last_activities_by_consolidation_key l
   group by 1
