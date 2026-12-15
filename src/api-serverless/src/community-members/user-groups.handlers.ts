@@ -3,11 +3,14 @@ import { userGroupsService } from '@/api/community-members/user-groups.service';
 import type {
   GetGroupByIdRequest,
   GetGroupByIdResponse,
+  GetIdentityGroupIdentitiesRequest,
+  GetIdentityGroupIdentitiesResponse,
   SearchUserGroupsRequest,
   SearchUserGroupsResponse
 } from '@/api/generated/routes/operations';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
+import { NotFoundException } from '@/exceptions';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
 
@@ -78,4 +81,26 @@ export async function handleGetGroupById(
     authenticationContext,
     timer
   });
+}
+
+export async function handleGetIdentityGroupIdentities(
+  req: GetIdentityGroupIdentitiesRequest
+): Promise<GetIdentityGroupIdentitiesResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const group = await userGroupsService.getByIdOrThrow(req.params.id, {
+    timer,
+    authenticationContext
+  });
+  const identityGroupId = group.group.identity_group_id;
+  const exclusionGroupId = group.group.excluded_identity_group_id;
+  const givenIdentityGroupId = req.params.identity_group_id;
+  if (![identityGroupId, exclusionGroupId].includes(givenIdentityGroupId)) {
+    throw new NotFoundException(
+      `Group does not have identity group with id ${givenIdentityGroupId}`
+    );
+  }
+  return userGroupsService.findUserGroupsIdentityGroupIdentities(
+    givenIdentityGroupId
+  );
 }

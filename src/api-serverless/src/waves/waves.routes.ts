@@ -436,23 +436,6 @@ router.delete(
   }
 );
 
-router.get(
-  '/:id/curations',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<{ id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiWaveCuration[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const curations = await curationsApiService.findWaveCurations(
-      req.params.id,
-      { authenticationContext, timer }
-    );
-    res.send(curations);
-  }
-);
-
 router.post(
   '/:id/curations',
   needsAuthenticatedUser(),

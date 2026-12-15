@@ -333,6 +333,7 @@ import { ApiWalletOwnerBalanceMemes } from '@/api/generated/models/ApiWalletOwne
 import { ApiWave } from '@/api/generated/models/ApiWave';
 import { ApiWaveAllMentionCount } from '@/api/generated/models/ApiWaveAllMentionCount';
 import { ApiWaveChatHistoryPurgePlan } from '@/api/generated/models/ApiWaveChatHistoryPurgePlan';
+import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveDecisionsPage } from '@/api/generated/models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '@/api/generated/models/ApiWaveDecisionsPageV2';
 import { ApiWaveDropsFeed } from '@/api/generated/models/ApiWaveDropsFeed';
@@ -2924,6 +2925,23 @@ export type GetGroupByIdRequest = Request<
   ApiResponse<GetGroupByIdResponse>,
   never,
   GetGroupByIdQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentityGroupIdentitiesPathParams {
+  "id": string;
+  "identity_group_id": string;
+}
+
+export type GetIdentityGroupIdentitiesQuery = Record<string, never>;
+
+export type GetIdentityGroupIdentitiesResponse = string[];
+
+export type GetIdentityGroupIdentitiesRequest = Request<
+  GetIdentityGroupIdentitiesPathParams,
+  ApiResponse<GetIdentityGroupIdentitiesResponse>,
+  never,
+  GetIdentityGroupIdentitiesQuery,
   Record<string, never>
 >;
 
@@ -6190,6 +6208,22 @@ export type GetWavesRequest = Request<
   ApiResponse<GetWavesResponse>,
   never,
   GetWavesQuery,
+  Record<string, never>
+>;
+
+export interface ListWaveCurationsPathParams {
+  "id": string;
+}
+
+export type ListWaveCurationsQuery = Record<string, never>;
+
+export type ListWaveCurationsResponse = ApiWaveCuration[];
+
+export type ListWaveCurationsRequest = Request<
+  ListWaveCurationsPathParams,
+  ApiResponse<ListWaveCurationsResponse>,
+  never,
+  ListWaveCurationsQuery,
   Record<string, never>
 >;
 
