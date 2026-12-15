@@ -758,6 +758,251 @@ describe('generateOpenApiRouteFiles', () => {
     );
   });
 
+  it('types an inline empty-object response without a model import', () => {
+    const operation = (
+      operationId: string,
+      schema: Record<string, unknown>
+    ) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'required' as const,
+        handler: {
+          import: '@/api/waves/wave-writes.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      responses: {
+        '200': { content: { 'application/json': { schema } } }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/waves/{id}/mute': {
+          post: operation('muteWave', {
+            type: 'object',
+            additionalProperties: false
+          }),
+          delete: operation('unmuteWave', {
+            type: 'object',
+            properties: {},
+            additionalProperties: false,
+            nullable: true
+          })
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      'export type MuteWaveResponse = Record<string, never>;'
+    );
+    expect(operations).toContain(
+      'export type UnmuteWaveResponse = Record<string, never> | null;'
+    );
+    expect(operations).not.toContain('@/api/generated/models/');
+  });
+
+  it('still needs a model for an inline object that may hold something', () => {
+    const route = (schema: Record<string, unknown>): OpenApiDocument => ({
+      paths: {
+        '/waves/{id}/mute': {
+          post: {
+            operationId: 'muteWave',
+            'x-6529-router': {
+              enabled: true,
+              auth: 'required',
+              handler: {
+                import: '@/api/waves/wave-writes.handlers',
+                name: 'handleMuteWave'
+              }
+            },
+            responses: {
+              '200': { content: { 'application/json': { schema } } }
+            }
+          }
+        }
+      }
+    });
+
+    for (const schema of [
+      { type: 'object' },
+      { type: 'object', additionalProperties: true },
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: { muted: { type: 'boolean' } }
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        allOf: [{ $ref: '#/components/schemas/ApiWave' }]
+      }
+    ]) {
+      expect(() =>
+        generateOpenApiRouteFiles(withDocumentedAuth(route(schema)))
+      ).toThrow('inline empty object');
+    }
+  });
+
+  it('aliases a model named like a generated operation type', () => {
+    const operation = (operationId: string, bodySchema: string) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'required' as const,
+        handler: {
+          import: '@/api/proxies/proxies.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      requestBody: {
+        content: {
+          'application/json': {
+            schema: { $ref: `#/components/schemas/${bodySchema}` }
+          }
+        }
+      },
+      responses: {
+        '200': {
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ApiProfileProxyAction' }
+            }
+          }
+        }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/proxies/{proxyId}/actions/{actionId}/acceptance': {
+          post: operation('acceptAction', 'AcceptActionRequest')
+        },
+        '/proxies/{proxyId}/actions/{actionId}': {
+          put: operation('updateAction', 'ApiUpdateProxyActionRequest')
+        }
+      }
+    };
+
+    const operations = getFile(document, 'operations.ts');
+
+    expect(operations).toContain(
+      "import { AcceptActionRequest as AcceptActionRequestModel } from '@/api/generated/models/AcceptActionRequest';"
+    );
+    expect(operations).toContain(
+      [
+        'export type AcceptActionRequest = Request<',
+        '  AcceptActionPathParams,',
+        '  ApiResponse<AcceptActionResponse>,',
+        '  AcceptActionRequestModel,'
+      ].join('\n')
+    );
+    // Models with names of their own keep them.
+    expect(operations).toContain(
+      "import { ApiUpdateProxyActionRequest } from '@/api/generated/models/ApiUpdateProxyActionRequest';"
+    );
+    expect(operations).toContain(
+      "import { ApiProfileProxyAction } from '@/api/generated/models/ApiProfileProxyAction';"
+    );
+    expect(operations).toContain(
+      'export type AcceptActionResponse = ApiProfileProxyAction;'
+    );
+  });
+
+  it('renames only whole model names inside a type expression', () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z][A-Za-z]{0,10}$/), (operationId) => {
+        const typePrefix =
+          operationId.charAt(0).toUpperCase() + operationId.slice(1);
+        const responseModel = `${typePrefix}Response`;
+        const document: OpenApiDocument = {
+          paths: {
+            '/things': {
+              get: {
+                operationId,
+                'x-6529-router': {
+                  enabled: true,
+                  handler: {
+                    import: '@/api/things/things.handlers',
+                    name: 'handleThings'
+                  }
+                },
+                security: [],
+                responses: {
+                  '200': {
+                    content: {
+                      'application/json': {
+                        schema: {
+                          type: 'array',
+                          items: {
+                            $ref: `#/components/schemas/${responseModel}`
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        };
+        const operations = getFile(document, 'operations.ts');
+        expect(operations).toContain(
+          `import { ${responseModel} as ${responseModel}Model } from '@/api/generated/models/${responseModel}';`
+        );
+        expect(operations).toContain(
+          `export type ${responseModel} = ${responseModel}Model[];`
+        );
+      })
+    );
+  });
+
+  it('fails when a clashing model has no free alias', () => {
+    const body = (schemaName: string) => ({
+      content: {
+        'application/json': {
+          schema: { $ref: `#/components/schemas/${schemaName}` }
+        }
+      }
+    });
+    const operation = (operationId: string, bodySchema: string) => ({
+      operationId,
+      'x-6529-router': {
+        enabled: true,
+        auth: 'required' as const,
+        handler: {
+          import: '@/api/proxies/proxies.handlers',
+          name: `handle${operationId}`
+        }
+      },
+      requestBody: body(bodySchema),
+      responses: {
+        '200': {
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ApiProfileProxyAction' }
+            }
+          }
+        }
+      }
+    });
+    const document: OpenApiDocument = {
+      paths: {
+        '/proxies/{proxyId}/actions/{actionId}/acceptance': {
+          post: operation('acceptAction', 'AcceptActionRequest')
+        },
+        '/proxies/{proxyId}/actions/{actionId}/rejection': {
+          post: operation('rejectAction', 'AcceptActionRequestModel')
+        }
+      }
+    };
+
+    expect(() =>
+      generateOpenApiRouteFiles(withDocumentedAuth(document))
+    ).toThrow('its alias AcceptActionRequestModel is taken too');
+  });
+
   it('generates raw csv response route wiring', () => {
     const document: OpenApiDocument = {
       paths: {
