@@ -442,10 +442,11 @@ describe('CompetitionCreditService', () => {
     expect(() => service.assertVoteFits(actual, 25)).not.toThrow();
   });
 
+  // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone.
   it.each([
     [WaveCreditType.TDH, 100],
-    [WaveCreditType.XTDH, 12],
-    [WaveCreditType.TDH_PLUS_XTDH, 112]
+    [WaveCreditType.XTDH, 100],
+    [WaveCreditType.TDH_PLUS_XTDH, 100]
   ])('derives whole %s credit', async (credit_type, available) => {
     expect((await budget({ credit_type })).available).toBe(available);
   });

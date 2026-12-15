@@ -9028,6 +9028,14 @@ paths:
         - Distributions
       summary: Get distribution photos for a specific contract and NFT
       operationId: getDistributionPhotos
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleGetDistributionPhotos
       parameters:
         - name: contract
           in: path
@@ -9073,6 +9081,12 @@ paths:
       summary: Get presigned S3 URL for distribution photo upload
       description: Requires the user to be authenticated as a Subscription Admin
       operationId: createDistributionPhotoUploadUrl
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleCreateDistributionPhotoUploadUrl
       parameters:
         - name: contract
           in: path
@@ -9094,7 +9108,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -9104,6 +9118,14 @@ paths:
           description: Invalid request
         "401":
           description: Unauthorized
+        "403":
+          description: >-
+            The caller is not a Subscription Admin ("Only Subscription Admins
+            can upload photos").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /distribution_photos/{contract}/{nft_id}/multipart-upload:
     post:
       tags:
@@ -9111,6 +9133,12 @@ paths:
       summary: Start multipart upload for distribution photo
       description: Requires the user to be authenticated as a Subscription Admin
       operationId: createDistributionPhotoMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleCreateDistributionPhotoMultipartUpload
       parameters:
         - name: contract
           in: path
@@ -9132,7 +9160,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -9142,6 +9170,14 @@ paths:
           description: Invalid request
         "401":
           description: Unauthorized
+        "403":
+          description: >-
+            The caller is not a Subscription Admin ("Only Subscription Admins
+            can upload photos").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /distribution_photos/{contract}/{nft_id}/multipart-upload/part:
     post:
       tags:
@@ -9149,6 +9185,12 @@ paths:
       summary: Get presigned URL for multipart upload part
       description: Requires the user to be authenticated as a Subscription Admin
       operationId: uploadPartOfDistributionPhotoMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleUploadPartOfDistributionPhotoMultipartUpload
       parameters:
         - name: contract
           in: path
@@ -9170,7 +9212,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -9180,6 +9222,14 @@ paths:
           description: Invalid request
         "401":
           description: Unauthorized
+        "403":
+          description: >-
+            The caller is not a Subscription Admin ("Only Subscription Admins
+            can upload photos").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /distribution_photos/{contract}/{nft_id}/multipart-upload/completion:
     post:
       tags:
@@ -9187,6 +9237,12 @@ paths:
       summary: Complete multipart upload for distribution photo
       description: Requires the user to be authenticated as a Subscription Admin
       operationId: completeDistributionPhotoMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleCompleteDistributionPhotoMultipartUpload
       parameters:
         - name: contract
           in: path
@@ -9208,7 +9264,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCompleteMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -9218,6 +9274,14 @@ paths:
           description: Invalid request
         "401":
           description: Unauthorized
+        "403":
+          description: >-
+            The caller is not a Subscription Admin ("Only Subscription Admins
+            can upload photos").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /distribution_photos/{contract}/{nft_id}/complete:
     post:
       tags:
@@ -9228,6 +9292,12 @@ paths:
         all existing photos for the card. Send an empty photos array to clear
         them.
       operationId: completeDistributionPhotosUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/distribution-photos/distribution-photos.handlers"
+          name: handleCompleteDistributionPhotosUpload
       parameters:
         - name: contract
           in: path
@@ -9259,6 +9329,14 @@ paths:
           description: Invalid request
         "401":
           description: Unauthorized
+        "403":
+          description: >-
+            The caller is not a Subscription Admin ("Only Subscription Admins
+            can upload photos").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /distributions:
     get:
       tags:
@@ -15141,6 +15219,12 @@ paths:
         - Groups
       summary: Create a group
       operationId: createGroup
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/community-members/user-groups.handlers"
+          name: handleCreateGroup
       requestBody:
         required: true
         content:
@@ -15148,7 +15232,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateGroup"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -15156,6 +15240,26 @@ paths:
                 $ref: "#/components/schemas/ApiGroupFull"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first."), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: >-
+            `group.rep.user_identity` or `group.cic.user_identity` names no
+            profile ("Profile not found for identity …").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /groups/preview-members:
     post:
       tags:
@@ -15283,6 +15387,12 @@ paths:
         - Groups
       summary: Change group visibility
       operationId: changeGroupVisibility
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/community-members/user-groups.handlers"
+          name: handleChangeGroupVisibility
       parameters:
         - name: id
           in: path
@@ -15297,7 +15407,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiChangeGroupVisibility"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -15305,8 +15415,25 @@ paths:
                 $ref: "#/components/schemas/ApiGroupFull"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first."), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Group not found
+        "423":
+          description: >-
+            A wave that moves to the 6529 Network uses the group. The code is
+            WAVES_FROZEN while the waves freeze is on before the move and
+            WAVES_ON_CHAIN after it. The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /groups/{id}/identity_groups/{identity_group_id}:
     get:
       tags:
@@ -15370,6 +15497,12 @@ paths:
       security:
         - {}
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleSearchIdentities
       parameters:
         - name: handle
           description: Text the handle contains, at least 3 characters, in any letter case.
@@ -15439,10 +15572,24 @@ paths:
           description: >-
             A handle shorter than 3 characters, a limit outside 1 to 100, or an
             invalid classification or subclassification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "403":
           description: You don't belong to the group that `group_id` names.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: The wave that `wave_id` names doesn't exist or you can't read it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /identities/{identity_key}:
     get:
       tags:
@@ -15479,6 +15626,13 @@ paths:
         - Identities
       summary: Get identity by wallet
       operationId: getIdentityByWallet
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleGetIdentityByWallet
       parameters:
         - name: wallet
           in: path
@@ -15492,6 +15646,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentity"
+        "400":
+          description: "`wallet` is not a wallet address (0x and 40 hex digits)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: The wallet lookup found no identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /identities/{id}/subscriptions:
     get:
       tags:
@@ -15502,6 +15668,12 @@ paths:
         Returns the authenticated viewer's subscription actions for the
         requested identity and whether that identity follows the viewer. POST
         and DELETE responses return the updated actions only.
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleGetIdentitySubscriptions
       parameters:
         - name: id
           in: path
@@ -15516,6 +15688,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentitySubscriptionActions"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            signed in as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
     post:
@@ -15688,6 +15870,12 @@ paths:
         - Identities
       summary: Get authenticated user's mute state for an identity.
       operationId: getIdentityMuteState
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleGetIdentityMuteState
       parameters:
         - name: id
           in: path
@@ -15702,12 +15890,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentityMuteState"
+        "400":
+          description: The identity is the caller's own.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "401":
           description: Unauthorized
         "403":
           description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     post:
       tags:
         - Identities
@@ -15772,6 +15974,14 @@ paths:
         response can be up to 15 minutes old.
       operationId: getIdentityActivity
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache:
+          ttlSeconds: 900
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleGetIdentityActivity
       parameters:
         - name: id
           in: path
@@ -15790,6 +16000,10 @@ paths:
                 $ref: "#/components/schemas/ApiIdentityActivity"
         "404":
           description: No profile matches the key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /identity-content/blocks:
     get:
       tags:
@@ -19017,6 +19231,12 @@ paths:
       deprecated: true
       description: Deprecated. Use GET /v2/notifications instead.
       operationId: getNotifications
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleGetNotifications
       parameters:
         - name: limit
           in: query
@@ -19059,6 +19279,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiNotificationsResponse"
+        "400":
+          description: >-
+            The route refuses the query: `limit` outside 1 to 100, a
+            non-integer `limit` or `id_less_than`, an unknown cause in `cause`
+            or `cause_exclude`, or an unknown query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet, or signed in as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /notifications/read:
     post:
       tags:
@@ -19116,6 +19356,12 @@ paths:
         - Notifications
       summary: Get wave subscription
       operationId: getWaveSubscription
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleGetWaveSubscription
       parameters:
         - name: wave_id
           in: path
@@ -19130,6 +19376,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet, or signed in as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     post:
       tags:
         - Notifications
@@ -22846,6 +23101,12 @@ paths:
       summary: Create a new proxy
       description: Requires the user to be authenticated
       operationId: createProxy
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/proxies/proxies.handlers"
+          name: handleCreateProxy
       requestBody:
         required: true
         content:
@@ -22853,14 +23114,22 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateNewProfileProxy"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileProxy"
         "400":
-          description: Invalid request
+          description: Invalid request, or the caller has no profile yet.
+        "401":
+          description: Authentication required
+        "404":
+          description: "`target_id` names no profile (\"Profile with id … does not exist\")."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /proxies/{proxyId}:
     get:
       tags:
@@ -22900,6 +23169,12 @@ paths:
       summary: Add action to proxy
       description: Requires the user to be authenticated
       operationId: addActionToProxy
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/proxies/proxies.handlers"
+          name: handleAddActionToProxy
       parameters:
         - name: proxyId
           in: path
@@ -22911,37 +23186,39 @@ paths:
         content:
           application/json:
             schema:
-              anyOf:
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyAllocateRepAction
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyAllocateCicAction
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyCreateWaveAction
-                - $ref: "#/components/schemas/ApiCreateNewProfileProxyReadWaveAction"
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyCreateWaveParticipationDropAction
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyRateWaveDropAction
-                - $ref: >-
-                    #/components/schemas/ApiCreateNewProfileProxyPublishCmsAction
+              $ref: "#/components/schemas/AddActionToProxyRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileProxyAction"
         "400":
-          description: Invalid request
+          description: >-
+            Invalid request, the caller has no profile yet, or the caller did
+            not create the proxy.
+        "401":
+          description: Authentication required
         "404":
           description: Proxy not found
+        "423":
+          description: >-
+            The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
+            is on (code IDENTITY_FROZEN), while profiles move to the 6529
+            Network. The freeze refuses it before authentication.
   /proxies/{proxyId}/actions/{actionId}/acceptance:
     post:
       tags:
         - Proxies
       summary: Accept action
       operationId: acceptAction
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/proxies/proxies.handlers"
+          name: handleAcceptAction
       parameters:
         - name: proxyId
           in: path
@@ -22958,30 +23235,37 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - action
-              properties:
-                action:
-                  type: string
-                  enum:
-                    - ACCEPT
-                    - REJECT
-                    - REVOKE
-                    - RESTORE
+              $ref: "#/components/schemas/AcceptActionRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProfileProxyAction"
         "400":
-          description: Invalid request
+          description: Invalid request, or the caller has no profile yet.
+        "401":
+          description: Authentication required
         "404":
           description: Proxy or action not found
+        "423":
+          description: >-
+            The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
+            is on (code IDENTITY_FROZEN), while profiles move to the 6529
+            Network. The body is `{ error, code }`.
   /proxies/{proxyId}/actions/{actionId}:
     put:
       tags:
         - Proxies
       summary: Update action
       operationId: updateAction
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/proxies/proxies.handlers"
+          name: handleUpdateAction
       parameters:
         - name: proxyId
           in: path
@@ -23000,12 +23284,23 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUpdateProxyActionRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProfileProxyAction"
         "400":
-          description: Invalid request
+          description: Invalid request, or the caller has no profile yet.
+        "401":
+          description: Authentication required
         "404":
           description: Proxy or action not found
+        "423":
+          description: >-
+            The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
+            is on (code IDENTITY_FROZEN), while profiles move to the 6529
+            Network. The body is `{ error, code }`.
   /push-notifications/register:
     post:
       tags:
@@ -23230,6 +23525,12 @@ paths:
         are not supported.
       deprecated: true
       operationId: bulkRate
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/ratings/ratings.handlers"
+          name: handleBulkRate
       requestBody:
         required: true
         content:
@@ -23237,7 +23538,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiBulkRateRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -23245,6 +23546,19 @@ paths:
                 $ref: "#/components/schemas/ApiBulkRateResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Create a profile before you rate").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "423":
+          description: >-
+            The identity freeze is on (code IDENTITY_FROZEN), while profiles
+            move to the 6529 Network. The freeze refuses every rating before
+            authentication.
   /ratings/credit:
     get:
       tags:
@@ -25321,10 +25635,14 @@ paths:
     post:
       tags:
         - WaveREP
-      summary: >-
-        Change wave REP rating. If you are authenticated as proxy, you will be
-        rating on behalf of the profile you are proxying.
+      summary: Change wave REP rating. Proxies are refused.
       operationId: rateWaveRep
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-rep.handlers"
+          name: handleRateWaveRep
       parameters:
         - name: id
           in: path
@@ -25339,12 +25657,34 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiChangeWaveRepRating"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller is acting as a proxy ("Proxy is not allowed to give Wave
+            REP"), or has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The freeze refuses it before authentication.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     get:
       tags:
         - WaveREP
@@ -25921,6 +26261,12 @@ paths:
         Legacy compatibility command; accepted without changing competition
         pauses.
       operationId: updateWaveDecisionPause
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUpdateWaveDecisionPause
       parameters:
         - name: id
           description: wave id. Also takes the chain id (0x + 64 hex digits) of the wave.
@@ -25935,14 +26281,30 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUpdateWaveDecisionPause"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWave"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller is not a wave administrator ("Only wave administrators
+            can edit a wave").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
+        "423":
+          description: >-
+            The wave moved to the 6529 Network; its decisions pause there. The
+            body is `{ error, code }` with code WAVES_ON_CHAIN.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{waveId}/pauses/{id}:
     delete:
       tags:
@@ -25953,6 +26315,15 @@ paths:
         Legacy compatibility command; accepted without changing competition
         pauses.
       operationId: deleteWaveDecisionPause
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleDeleteWaveDecisionPause
       parameters:
         - name: waveId
           description: wave id. Also takes the chain id (0x + 64 hex digits) of the wave.
@@ -25968,14 +26339,28 @@ paths:
             type: integer
             format: int64
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWave"
+        "403":
+          description: >-
+            The caller is not a wave administrator. Without a token the answer
+            is "Only an authenticated wave administrator can edit a wave".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave or pause not found
+        "423":
+          description: >-
+            The wave moved to the 6529 Network; its decisions pause there. The
+            body is `{ error, code }` with code WAVES_ON_CHAIN.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{waveId}/search:
     get:
       tags:
@@ -26317,6 +26702,12 @@ paths:
         Applies shared wave fields only. Legacy competition settings are
         accepted and ignored. Requires permission to create a wave.
       operationId: createWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleCreateWave
       requestBody:
         required: true
         content:
@@ -26324,7 +26715,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateNewWave"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -26332,6 +26723,30 @@ paths:
                 $ref: "#/components/schemas/ApiWave"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy without the CREATE_WAVE action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: >-
+            `parent_wave_id` names no wave the caller can see ("Parent wave …
+            not found").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "423":
+          description: >-
+            Waves are frozen while they move to the 6529 Network, so no new wave
+            is made here (code WAVES_FROZEN). The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /wave-group-validation:
     post:
       tags:
@@ -26379,17 +26794,18 @@ paths:
         - Waves
       summary: Create a direct message wave
       operationId: createDirectMessageWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleCreateDirectMessageWave
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                identity_addresses:
-                  type: array
-                  items:
-                    type: string
+              $ref: "#/components/schemas/CreateDirectMessageWaveRequest"
       responses:
         "200":
           description: successful operation
@@ -26399,17 +26815,35 @@ paths:
                 $ref: "#/components/schemas/ApiWave"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: |
-            A recipient does not admit new direct messages from the caller.
-            Existing conversations with the same members are returned without
-            this check. The body is `{ error, code, handle }` (handle may be
-            null when the recipient has none) where code is
-            DM_RECIPIENT_NOT_ACCEPTING, DM_RECIPIENT_PEOPLE_I_FOLLOW_ONLY,
-            DM_RECIPIENT_GROUP_MEMBERS_ONLY (plus group_id and group_name only
-            when the recipient's group is public) or
-            DM_SENDER_BLOCKED_RECIPIENT. A recipient's block is reported as
-            DM_RECIPIENT_NOT_ACCEPTING and never disclosed.
+            One of these cases:
+
+            - The caller has no profile yet. The body is `{ error }` with
+              "Please create a profile first".
+            - The caller is acting as a proxy without the CREATE_WAVE action.
+              The body is `{ error }`.
+            - New direct messages through this route are closed. The body is
+              `{ error, code }` with code LEGACY_DM_CLOSED.
+            - A recipient does not admit new direct messages from the caller.
+              Existing conversations with the same members are returned
+              without this check. The body is `{ error, code, handle }`
+              (handle may be null when the recipient has none) where code is
+              DM_RECIPIENT_NOT_ACCEPTING, DM_RECIPIENT_PEOPLE_I_FOLLOW_ONLY,
+              DM_RECIPIENT_GROUP_MEMBERS_ONLY (plus group_id and group_name
+              only when the recipient's group is public) or
+              DM_SENDER_BLOCKED_RECIPIENT. A recipient's block is reported as
+              DM_RECIPIENT_NOT_ACCEPTING and never disclosed.
+        "404":
+          description: The caller's profile was not found ("Profile not found").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}:
     get:
       tags:
@@ -26437,6 +26871,12 @@ paths:
         - Waves
       summary: Delete wave by ID
       operationId: deleteWaveById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleDeleteWaveById
       parameters:
         - name: id
           in: path
@@ -26445,10 +26885,32 @@ paths:
             type: string
           description: Also takes the chain id (0x + 64 hex digits) of the wave.
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile, is acting as a proxy ("Proxies can't
+            delete waves"), or neither created the wave nor administers it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Waves
@@ -26457,6 +26919,12 @@ paths:
         Applies shared wave fields only. Legacy competition settings are
         accepted and ignored. Use competition endpoints to edit competitions.
       operationId: updateWaveById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUpdateWaveById
       parameters:
         - name: id
           in: path
@@ -26471,7 +26939,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUpdateWaveRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -26479,8 +26947,25 @@ paths:
                 $ref: "#/components/schemas/ApiWave"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller is not a wave administrator ("Only wave administrators
+            can edit a wave").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
-          description: Drop not found
+          description: Wave not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/subwaves:
     get:
       tags:
@@ -26832,6 +27317,12 @@ paths:
         - Waves
       summary: Change pinned drop in a wave
       operationId: setWavePinnedDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleSetWavePinnedDrop
       parameters:
         - name: id
           in: path
@@ -26854,36 +27345,31 @@ paths:
                 $ref: "#/components/schemas/ApiWave"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Only wave creators or admins can change pinned drop
         "404":
           description: Wave or drop not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/pins:
     post:
       tags:
         - Waves
       summary: Pin a wave
       operationId: pinWave
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: Also takes the chain id (0x + 64 hex digits) of the wave.
-      responses:
-        "201":
-          description: successful operation
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-    delete:
-      tags:
-        - Waves
-      summary: Unpin a wave
-      operationId: unPinWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handlePinWave
       parameters:
         - name: id
           in: path
@@ -26899,12 +27385,72 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy ("Proxy is not allowed to pin waves").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
+    delete:
+      tags:
+        - Waves
+      summary: Unpin a wave
+      operationId: unPinWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUnPinWave
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Also takes the chain id (0x + 64 hex digits) of the wave.
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy ("Proxy is not allowed to unpin waves").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/mute:
     post:
       tags:
         - Waves
       summary: Mute a wave
       operationId: muteWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleMuteWave
       parameters:
         - name: id
           in: path
@@ -26920,11 +27466,31 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy ("Proxy is not allowed to mute waves").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Waves
       summary: Unmute a wave
       operationId: unmuteWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUnmuteWave
       parameters:
         - name: id
           in: path
@@ -26940,6 +27506,20 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy ("Proxy is not allowed to unmute waves").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/leaderboard:
     get:
       tags:
@@ -27122,6 +27702,12 @@ paths:
         - Waves
       summary: Create curation for wave
       operationId: createWaveCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleCreateWaveCuration
       parameters:
         - name: id
           in: path
@@ -27136,12 +27722,34 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiWaveCurationRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveCuration"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller cannot manage the wave's curations: no profile, acting as
+            a proxy ("Proxies can't manage curations"), or not a wave
+            administrator ("You can't manage curations in wave …").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/curations/{curation_id}/drops:
     get:
       tags:
@@ -27219,6 +27827,12 @@ paths:
         - Waves
       summary: Update curation for wave
       operationId: updateWaveCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUpdateWaveCuration
       parameters:
         - name: id
           in: path
@@ -27238,17 +27852,45 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiWaveCurationRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveCuration"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller cannot manage the wave's curations: no profile, acting as
+            a proxy ("Proxies can't manage curations"), or not a wave
+            administrator ("You can't manage curations in wave …").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave or curation not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Waves
       summary: Delete curation from wave
       operationId: deleteWaveCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleDeleteWaveCuration
       parameters:
         - name: id
           in: path
@@ -27264,6 +27906,31 @@ paths:
       responses:
         "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller cannot manage the wave's curations: no profile, acting as
+            a proxy ("Proxies can't manage curations"), or not a wave
+            administrator ("You can't manage curations in wave …").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Wave or curation not found
+        "423":
+          description: >-
+            The wave moves to the 6529 Network. The code is WAVES_FROZEN while
+            the waves freeze is on before the move and WAVES_ON_CHAIN after it.
+            The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/logs:
     get:
       tags:
@@ -27424,6 +28091,12 @@ paths:
         - Waves
       summary: Subscribe authenticated user to wave actions.
       operationId: subscribeToWaveActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleSubscribeToWaveActions
       parameters:
         - name: id
           in: path
@@ -27438,21 +28111,42 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiWaveSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy without the READ_WAVE action ("Proxy is not
+            allowed to read waves or subscribe to them").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
         "409":
           description: The wave was made on the 6529 Network, and joining such waves isn't open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Waves
       summary: Unsubscribe authenticated user from wave actions.
       operationId: unsubscribeFromWaveActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-writes.handlers"
+          name: handleUnsubscribeFromWaveActions
       parameters:
         - name: id
           in: path
@@ -27467,14 +28161,29 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiWaveSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy without the READ_WAVE action ("Proxy is not
+            allowed to read waves or unsubscribe for them").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/official-waves:
     get:
       tags:
@@ -29488,6 +30197,33 @@ components:
       schema:
         type: string
   schemas:
+    AcceptActionRequest:
+      type: object
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - ACCEPT
+            - REJECT
+            - REVOKE
+            - RESTORE
+    AddActionToProxyRequest:
+      anyOf:
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyAllocateRepAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyAllocateCicAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyCreateWaveAction
+        - $ref: "#/components/schemas/ApiCreateNewProfileProxyReadWaveAction"
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyCreateWaveParticipationDropAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyRateWaveDropAction
+        - $ref: >-
+            #/components/schemas/ApiCreateNewProfileProxyPublishCmsAction
     AirdropAddressResponse:
       type: object
       required:
@@ -58951,6 +59687,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApiXTdhToken"
+    CreateDirectMessageWaveRequest:
+      type: object
+      properties:
+        identity_addresses:
+          type: array
+          items:
+            type: string
     DistributionNormalized:
       type: object
       required:

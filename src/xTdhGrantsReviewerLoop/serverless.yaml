@@ -19,8 +19,6 @@ functions:
     handler: index.handler
     name: xTdhGrantsReviewerLoop
     description: ${env:VERSION_DESCRIPTION}
-    events:
-      - schedule: rate(1 minute)
     role: arn:aws:iam::${aws:accountId}:role/lambda-vpc-role
     reservedConcurrency: 1
     vpc:

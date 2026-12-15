@@ -68,7 +68,9 @@ const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
 const NOTIFICATIONS_ROUTE_SOURCE =
   'src/api-serverless/src/notifications/notifications.routes.ts';
-const RATINGS_ROUTE_SOURCE = 'src/api-serverless/src/ratings/ratings.routes.ts';
+// Keeps only GET /waves/:id and its logs, far from their baseline lines since
+// the wave writes moved to generated routes; matched by mounted path instead.
+const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -81,7 +83,7 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
   [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
-  [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
+  [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -218,8 +220,15 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
     GENERATED_ROUTE_SOURCE
   ],
   ['/api/waves/:id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/identities', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/activity', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/mute', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/subscriptions', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/by-wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
+  ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
-  ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
+  ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
 ]);
 
@@ -398,8 +407,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     const mountedPaths = [
       APP_SOURCE,
       API_ROUTES_SOURCE,
-      GENERATED_ROUTE_SOURCE,
-      RATINGS_ROUTE_SOURCE
+      GENERATED_ROUTE_SOURCE
     ].flatMap((source) =>
       getCalls(
         path.join(repositoryRoot, source),

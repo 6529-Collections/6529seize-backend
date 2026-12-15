@@ -60,6 +60,8 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 2. It is OK if the handler file does not exist yet. `6529 run generate` writes the configured handler import/name into generated code; TypeScript fails until the handler is implemented.
 3. Implement the handler at the exact `x-6529-router.handler.import` path and export the exact configured `name`.
 4. Import generated operation request/query/path/body/response types from `@/api/generated/routes/operations` and generated models from `@/api/generated/models/...`.
+   - A model can share its name with a generated operation type: the model `AcceptActionRequest` and `acceptAction`'s request type `AcceptActionRequest`. Then `operations.ts` imports the model as `<Model>Model` (`AcceptActionRequestModel`), and the operation type keeps its name. Generation fails if that alias is taken as well.
+   - The alias is local to `operations.ts`. A handler that imports both gives one of them another name itself: `import { AcceptActionRequest as AcceptActionRequestModel } from '@/api/generated/models/AcceptActionRequest'`.
 5. Do not add duplicate manual `.routes.ts` wiring or app wiring for generated endpoints. The generated router is already mounted in `src/api-serverless/src/api-routes.ts`.
 6. If the generator rejects a needed route shape, extend `src/api-serverless/generate-openapi-routes.ts` when that is in scope; otherwise stop and ask: the route coverage test (`src/api-serverless/src/api-routes.test.ts`) fails on any new hand-wired route.
 
@@ -68,11 +70,21 @@ Use this workflow for API contract, route, handler, and generated-model changes.
 - parameters with `in: path` or `in: query`; all other parameter locations are rejected
 - no `requestBody`, which generates a request body type of `never`
 - `requestBody.content.application/json.schema.$ref` request bodies; other request body shapes are rejected
-- responses from the `200` response only. A plain primitive below is `string`, `boolean`, `number` or `integer`, with no `enum`, `const` or `allOf`/`anyOf`/`oneOf`; it is typed as itself (`boolean`, `string[]`), with `| null` where `nullable`.
+- responses from the operation's one documented 2xx response (a `200` unless [Success status](#success-status) says otherwise). A plain primitive below is `string`, `boolean`, `number` or `integer`, with no `enum`, `const` or `allOf`/`anyOf`/`oneOf`; it is typed as itself (`boolean`, `string[]`), with `| null` where `nullable`.
   - `application/json` with a `$ref` to a model, or an array whose `items` are a `$ref` (the model is imported).
-  - `application/json` with an inline plain primitive or an inline array of them. Keep these inline: don't name a schema only for the generator. An inline `enum`, object or composed schema needs a named model.
+  - `application/json` with an inline plain primitive or an inline array of them. Keep these inline: don't name a schema only for the generator. An inline `enum` or composed schema needs a named model.
+  - `application/json` with an inline empty object: `type: object`, `additionalProperties: false`, no properties, and no other keys but `nullable`, `description`, `title` and `example`. It is typed `Record<string, never>`, with `| null` where `nullable`. Keep it inline too. Any other inline object needs a named model.
   - `application/json` with a `$ref` to a named plain primitive, or a named array of them: typed the same way, since it has no generated model. A `$ref` inside an array's `items` still imports its model.
   - `text/csv` with schema `type: string`, sent raw. It wins over an inline JSON primitive documented next to it.
+
+## Success status
+
+The route sends the documented `200`, as before. Without a `200`, it sends the operation's one documented 2xx, which must be `201`, `202` or `204`; several, none, or any other 2xx fails generation.
+
+- `200`: as above; the route sends `200`. Another 2xx documented next to it stays the handler's to set itself (`req.res.status(202)`), as before.
+- `201` or `202`: the same content as a `200`, including inline primitives and named primitives. The handler returns the body and the route sends it with that status once the handler returns, so a thrown error keeps its own status. The handler does not set a status itself. `text/csv` must be a `200`: a raw handler writes its own response, so generation fails.
+- `204`: no `content` at all. The handler returns nothing (`void`) and the route sends `204` with no body. A `204` with any content (JSON, inline primitive, `text/csv`) fails generation.
+- The response validator checks the body of that status. A `200` route generates exactly as before.
 
 ## Middleware Options
 
@@ -103,6 +115,60 @@ x-6529-router:
   as middleware before `cacheRequest()` (for example
   `requireSubscriptionsAdmin()` after `needsAuthenticatedUser()`), and set
   `authDependent: true` whenever the response varies by viewer.
+
+## Fixed Headers, Route Middleware And Custom Cache
+
+For a route that sets a constant header, runs its own middleware or uses a
+cache other than `cacheRequest()`. Each header and middleware runs at a stage:
+`beforeAuth` (right after the contract check, so auth's 401 carries the
+header too) or `afterAuth` (after auth and before the cache, so a cache hit
+has passed it too). Within a stage, headers come first, then middleware in the
+order listed. Reproduce where the hand-wired route does it today: a
+router-level `router.use` header is `beforeAuth`, one set inside the handler is
+`afterAuth`.
+
+```yaml
+x-6529-router:
+  enabled: true
+  auth: required
+  headers:
+    beforeAuth:
+      Cache-Control: private, no-store
+  middleware:
+    afterAuth:
+      - import: "@/api/subscriptions/require-subscriptions-admin"
+        name: requireSubscriptionsAdmin
+        args: ["Only Subscription Admins can fetch distribution overview"]
+      - import: "@/api/nextgen/nextgen.middleware"
+        name: validateCollectionId
+  cache:
+    middleware:
+      import: "@/api/waves/wave-response-cache"
+      name: anonymousWaveResponseCache
+      args: []
+  handler:
+    import: "@/api/some-feature/get-something.handler"
+    name: handleGetSomething
+```
+
+- `headers.<stage>` maps header names to constant strings (printable ASCII).
+  Headers a constant cannot stand for are refused: `Set-Cookie`,
+  `Content-Length`, `Content-Type`, `Content-Encoding`, `Transfer-Encoding`,
+  `ETag`, `Vary`, `X-Cache`, `X-Request-Id` and `Access-Control-*`. A header
+  set only on some responses (for example only on success) belongs to the
+  handler, not here.
+- `middleware.<stage>` lists `{ import, name, args }`. With `args` (even `[]`)
+  the route runs `name(...args)`, a factory; without `args` it runs `name`
+  itself as the middleware. Export it from a module other than a
+  `*.routes.ts` file: importing a routes module would register its routes,
+  so generation refuses it.
+- `cache.middleware` (same shape) takes the place of `cacheRequest()`, after
+  auth and the `afterAuth` middleware. It cannot be combined with
+  `ttlSeconds`, `authDependent`, `methods` or `enabled: false`.
+- `args` are JSON constants written into the route file as literals. The
+  served spec is public and carries this block: nothing secret, nothing that
+  depends on the environment.
+- An operation without these keys generates exactly as before.
 
 ## Handler Rules
 
@@ -146,7 +212,7 @@ export async function handleGetCollectionGas(
 }
 ```
 
-- The operation documents exactly one 2xx. `<Op>Response` is its body: the JSON model, `string` for any other media type (which must be `type: string`), a union of both when it documents both, and `void` for a `204`. It is not wrapped in `ApiResponse`.
+- The operation documents exactly one 2xx, which can be any 2xx, `text/csv` included. This differs from a route that returns its result: a `200` next to another 2xx fails generation instead of winning. `<Op>Response` is its body: the JSON model, `string` for any other media type (which must be `type: string`), a union of both when it documents both, and `void` for a `204`. It is not wrapped in `ApiResponse`.
 - The route sets no status, header or body. The handler sends the status it means (`res.status(201)`), so a raw route is not limited to `200`.
 - Auth, cache, request validation and errors work as on every generated route. An error thrown before the response is sent reaches `customErrorMiddleware`, with the headers the handler already set (a `Retry-After` on a 503, for example). After the response is sent, an error goes the same way as on a hand-written route: the middleware cannot answer again and Express closes the connection.
 - Response validation (`log` mode) checks the JSON body of the documented 2xx when the handler ends the response with it in one piece (`res.json`, `res.send`, `res.end`), sampled like a JSON route. CSV and other bodies, other statuses and bodies written with `res.write` are not checked.

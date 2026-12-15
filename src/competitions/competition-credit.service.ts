@@ -337,14 +337,8 @@ export class CompetitionCreditService {
         profileId,
         ctx.connection
       );
-      const tdh = Number(identity?.tdh ?? 0);
-      const xtdh = Number(identity?.xtdh ?? 0);
-      amount =
-        voting.credit_type === WaveCreditType.TDH
-          ? tdh
-          : voting.credit_type === WaveCreditType.XTDH
-            ? xtdh
-            : tdh + xtdh;
+      // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone.
+      amount = Number(identity?.tdh ?? 0);
     }
     const available = Math.max(0, Math.floor(Number(amount)));
     if (!Number.isSafeInteger(available))

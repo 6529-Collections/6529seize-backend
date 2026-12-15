@@ -9,11 +9,12 @@ import {
 
 // Generates the runtime contract validators for the x-6529-router operations:
 // Ajv standalone code for request parameters and JSON bodies (first error
-// only, since the input is untrusted) and for 200 JSON responses (all
-// errors), plus a TypeScript file with each operation's documented status
-// codes and parameter coercion plan. OpenAPI 3.0 schemas are converted to
-// JSON Schema draft-07 first. Keywords the converter does not know fail
-// generation, and so do formats Ajv does not know, anywhere in the spec.
+// only, since the input is untrusted) and for the JSON response of the
+// documented success status (all errors), plus a TypeScript file with each
+// operation's documented status codes and parameter coercion plan. OpenAPI
+// 3.0 schemas are converted to JSON Schema draft-07 first. Keywords the
+// converter does not know fail generation, and so do formats Ajv does not
+// know, anywhere in the spec.
 //
 // The validators go to a directory the API bundle does not include, one
 // minified module per operation and kind with only the code that operation
@@ -26,8 +27,17 @@ export type ValidatedOperationSource = {
   readonly method: string;
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
-  /** A raw route declared with `x-6529-router.responseMode`; the JSON of its one documented 2xx is validated. */
+  /**
+   * A raw route declared with `x-6529-router.responseMode`: the JSON body of
+   * its success status is validated too, as a JSON route's is.
+   */
   readonly declaredRawResponse?: boolean;
+  /**
+   * The documented 2xx the route sends. The route generator always sets it.
+   * Left out (a source built by hand), it is the documented 200, or else the
+   * one documented 2xx, as the route generator picks it.
+   */
+  readonly successStatus?: string;
   readonly operation: {
     readonly parameters?: ReadonlyArray<unknown>;
     readonly requestBody?: unknown;
@@ -643,6 +653,15 @@ function addValidator(
   builder.exports[operationId][kind][name] = key;
 }
 
+/** The documented 200, or else the one documented 2xx (else 200). */
+function documentedSuccessStatus(responses: Record<string, unknown>): string {
+  if ('200' in responses) return '200';
+  const statuses = Object.keys(responses).filter((status) =>
+    /^2\d\d$/.test(status)
+  );
+  return statuses.length === 1 ? statuses[0] : '200';
+}
+
 function addOperation(
   builder: ValidationBuilder,
   source: ValidatedOperationSource
@@ -683,12 +702,15 @@ function addOperation(
   }
 
   const responses = operation.responses ?? {};
-  const responseStatus = validatedResponseStatus(source, responses);
-  const response =
-    responseStatus === undefined ? undefined : responses[responseStatus];
-  const responseSchema = jsonContentSchema(
-    isObject(response) ? response.content : undefined
-  );
+  const successStatus =
+    source.successStatus ?? documentedSuccessStatus(responses);
+  const successResponse = responses[successStatus];
+  const responseSchema =
+    source.responseMode === 'json' || source.declaredRawResponse === true
+      ? jsonContentSchema(
+          isObject(successResponse) ? successResponse.content : undefined
+        )
+      : undefined;
   if (responseSchema !== undefined) {
     addValidator(
       builder,
@@ -696,7 +718,7 @@ function addOperation(
       'r',
       convertOpenApiSchema(
         responseSchema,
-        `${pointer}/responses/${responseStatus}`,
+        `${pointer}/responses/${successStatus}`,
         builder.propertyNames
       ) as JsonObject
     );
@@ -719,21 +741,6 @@ function addOperation(
       : {}),
     validatesResponse: responseSchema !== undefined
   };
-}
-
-/**
- * The response whose JSON body is validated: the `200` of a JSON route, and
- * the one documented 2xx of a route declared raw with
- * `x-6529-router.responseMode` (the route generator refuses any other count).
- */
-function validatedResponseStatus(
-  source: ValidatedOperationSource,
-  responses: Record<string, unknown>
-): string | undefined {
-  if (source.declaredRawResponse === true) {
-    return Object.keys(responses).find((status) => /^2\d\d$/.test(status));
-  }
-  return source.responseMode === 'json' ? '200' : undefined;
 }
 
 function convertComponentSchemas(
