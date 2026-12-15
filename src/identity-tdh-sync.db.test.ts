@@ -292,11 +292,8 @@ describeWithSeed(
         rows: keys.length - 6
       });
       expect(revoke).toHaveBeenCalledTimes(1);
-      // xTDH is triggered once, after the identities are synced.
-      expect(sqs.sendToQueueName).toHaveBeenCalledTimes(1);
-      expect(
-        jest.mocked(sqs.sendToQueueName).mock.invocationCallOrder[0]
-      ).toBeGreaterThan(revoke.mock.invocationCallOrder[0]);
+      // xTDH is retired: a partial write queues no xTDH recalculation.
+      expect(sqs.sendToQueueName).not.toHaveBeenCalled();
       const synced = await identityTdhSyncStateDb.readProgress();
       expect(synced.syncedGeneration).toBe(1);
     });
@@ -322,17 +319,16 @@ describeWithSeed(
 
       await expect(syncIdentitiesAfterTdh()).resolves.toBe('SYNCED');
       expect(announce).toHaveBeenCalledTimes(1);
-      // The full event reaches xTDH itself; no separate partial trigger.
       expect(sqs.sendToQueueName).not.toHaveBeenCalled();
       expect(await identityTdhSyncStateDb.hasPendingFullAnnouncement()).toBe(
         false
       );
 
-      // A later partial write triggers xTDH and does not announce again.
+      // A later partial write neither announces again nor queues xTDH.
       await markPending(BLOCK + 1);
       await expect(syncIdentitiesAfterTdh()).resolves.toBe('SYNCED');
       expect(announce).toHaveBeenCalledTimes(1);
-      expect(sqs.sendToQueueName).toHaveBeenCalledTimes(1);
+      expect(sqs.sendToQueueName).not.toHaveBeenCalled();
     });
 
     it('keeps a full TDH announcement armed when publishing it fails', async () => {
