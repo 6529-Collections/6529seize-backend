@@ -2,8 +2,11 @@ import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import type { ChainHead } from '@/chain-gateway/chain-gateway.types';
 import {
   candidateAtKey,
+  keyAuthAtKey,
+  keyAuthKey,
   RosterGateway,
   rosterKey,
+  validatorAuthKey,
   ValidatorRosterReader
 } from './validator-roster.reader';
 import { DAY_MS, rosterFixAt, utcDayOf } from './validator-roster.rule';
@@ -18,6 +21,10 @@ import type { RosterWallet } from './validator-wallets.db';
 const NETWORK = '0x' + 'f'.repeat(64);
 const DAY = 20798;
 const LEASE_AT = rosterFixAt(DAY).leaseAtMs;
+/** The day a candidate's one key was named, unless a test gives its keys. */
+const NAMED_DAY = 20405;
+const NAMED = 1;
+const DROPPED = 2;
 
 function wallet(n: number): string {
   return `0x${n.toString(16).padStart(40, '0')}`;
@@ -90,16 +97,24 @@ function heightGone(key: string): ChainGatewayError {
   );
 }
 
+/**
+ * The chain's state: RosterScan, the candidates and the rosters, and each
+ * candidate's ValidatorAuth, KeyAuthAt list and KeyAuth records, from
+ * `keys` by account ([status, changedDay] in list order), else one key
+ * named on NAMED_DAY.
+ */
 function stateOf({
   finishedDay,
   scanDay = 0,
   candidates,
-  rosters
+  rosters,
+  keys = {}
 }: {
   finishedDay: number;
   scanDay?: number;
   candidates: Fields[];
   rosters: Record<number, number>;
+  keys?: Record<string, [number, number][]>;
 }): Map<string, Fields> {
   const state = new Map<string, Fields>();
   state.set('0x0c16', {
@@ -109,7 +124,26 @@ function stateOf({
     oldestRoster: finishedDay - 6,
     scanDay
   });
-  candidates.forEach((it, i) => state.set(candidateAtKey(i), it));
+  candidates.forEach((it, i) => {
+    state.set(candidateAtKey(i), it);
+    const account = it.account as string;
+    const listed = keys[account] ?? [[NAMED, NAMED_DAY]];
+    state.set(validatorAuthKey(account), {
+      keys: listed.filter(([status]) => status === NAMED).length,
+      listed: listed.length
+    });
+    listed.forEach(([status, changedDay], j) => {
+      const keyId = `0x${(i * 256 + j + 1).toString(16).padStart(64, '0')}`;
+      state.set(keyAuthAtKey(account, j), { keyId });
+      state.set(keyAuthKey(keyId), {
+        account,
+        changedDay,
+        index: j,
+        share: 10000,
+        status
+      });
+    });
+  });
   for (const [day, accounts] of Object.entries(rosters)) {
     state.set(rosterKey(Number(day)), { accounts, keys: accounts });
   }
@@ -152,7 +186,14 @@ describe('ValidatorRosterService', () => {
       stateOf({
         finishedDay: DAY - 1,
         candidates: [candidate(1), candidate(2), lapsed],
-        rosters: { [DAY - 1]: 3, [DAY]: 2 }
+        rosters: { [DAY - 1]: 3, [DAY]: 2 },
+        keys: {
+          [account(2)]: [
+            [NAMED, 20600],
+            [DROPPED, 20100],
+            [NAMED, 20500]
+          ]
+        }
       }),
       DAY - 1
     );
@@ -169,9 +210,13 @@ describe('ValidatorRosterService', () => {
     expect(db.recordDay).toHaveBeenCalledTimes(1);
     expect(db.recordDay.mock.calls[0][0]).toBe(DAY);
     expect(recordedWallets(db)).toEqual([
-      { wallet: wallet(1), firstDay: utcDayOf(LEASE_AT - 3 * DAY_MS + 1) },
-      { wallet: wallet(2), firstDay: utcDayOf(LEASE_AT - 3 * DAY_MS + 2) }
+      { wallet: wallet(1), firstDay: NAMED_DAY },
+      { wallet: wallet(2), firstDay: 20500 }
     ]);
+    // The lapsed candidate's keys are not read.
+    expect(gateway.reads.map((it) => it.key)).not.toContain(
+      validatorAuthKey(account(3))
+    );
     // Every read at the one pinned height, of the one chain.
     expect(new Set(gateway.reads.map((it) => it.height))).toEqual(
       new Set([100])
@@ -293,7 +338,27 @@ describe('ValidatorRosterService', () => {
     expect(db.findWalletsOnDay).not.toHaveBeenCalled();
   });
 
-  it('dates a wallet the chain gives no authorization time by the roster day', async () => {
+  it('dates a renewed wallet by the day its key was named, not by its renewal', async () => {
+    const renewedMs = LEASE_AT - 60_000;
+    expect(utcDayOf(renewedMs)).toBe(20797);
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1, { authorizedMs: String(renewedMs) })],
+        rosters: { [DAY]: 1 },
+        keys: { [account(1)]: [[NAMED, 20405]] }
+      }),
+      DAY - 1
+    );
+
+    await service.run();
+
+    expect(recordedWallets(db)).toEqual([
+      { wallet: wallet(1), firstDay: 20405 }
+    ]);
+  });
+
+  it('dates a wallet the chain gives no authorization time by the day its key was named', async () => {
     const { db, service } = setUp(
       stateOf({
         finishedDay: DAY - 1,
@@ -305,7 +370,26 @@ describe('ValidatorRosterService', () => {
 
     await service.run();
 
-    expect(recordedWallets(db)).toEqual([{ wallet: wallet(1), firstDay: DAY }]);
+    expect(recordedWallets(db)).toEqual([
+      { wallet: wallet(1), firstDay: NAMED_DAY }
+    ]);
+  });
+
+  it('records nothing when an admitted account names no key, making up no date', async () => {
+    const { db, service } = setUp(
+      stateOf({
+        finishedDay: DAY - 1,
+        candidates: [candidate(1), candidate(2)],
+        rosters: { [DAY]: 2 },
+        keys: { [account(2)]: [[DROPPED, 20300]] }
+      }),
+      DAY - 1
+    );
+
+    await expect(service.run()).rejects.toThrow(
+      `Admitted account ${account(2)} has no NAMED key at height 100: roster day ${DAY} not recorded`
+    );
+    expect(db.recordDay).not.toHaveBeenCalled();
   });
 
   it('records a day with no wallets, with its counts', async () => {
