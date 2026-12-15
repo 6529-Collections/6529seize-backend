@@ -365,9 +365,10 @@ export function newWaveRequestOf(input: {
       // has_competition find them by wave id. This type is not stored:
       // legacy_get_waves takes a wave's type only from a legacy-primary
       // competition, and a chain decision's has legacy_wave_id null. So
-      // readers of the legacy type still see a chat wave and leave its
-      // decisions out: findActiveTdhVotingWaves (the active wave votes),
-      // drop-voting.db.ts and the API wave's wave.type (waves.mappers.ts).
+      // readers of the legacy type still see a chat wave:
+      // findActiveTdhVotingWaves (the active wave votes) and
+      // drop-voting.db.ts leave its decisions out, and the API wave's
+      // wave.type (waves.mappers.ts) says CHAT.
       type: ApiWaveType.Chat,
       winning_threshold: null,
       max_winners: null,

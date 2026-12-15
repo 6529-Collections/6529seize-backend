@@ -692,12 +692,15 @@ describe('a decision made on the chain, in the database', () => {
         .permissions
     ).toMatchObject({ administer: false, create_competition: false });
 
-    // Its creator may (the hub gives administer the same value).
+    // Its creator may do both.
     jest
       .mocked(getAuthenticationContext)
       .mockResolvedValue(AuthenticationContext.fromProfileId(CREATOR));
     expect(
       await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any)
-    ).toMatchObject({ id: W, permissions: { create_competition: true } });
+    ).toMatchObject({
+      id: W,
+      permissions: { administer: true, create_competition: true }
+    });
   });
 });
