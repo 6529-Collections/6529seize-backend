@@ -1,6 +1,14 @@
 import { getAuthenticationContext } from '@/api/auth/auth';
+import { GroupDescriptionSchema } from '@/api/community-members/group-description.schema';
+import { toNewUserGroupInput } from '@/api/community-members/new-user-group-input';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
+import { ApiChangeGroupVisibility } from '@/api/generated/models/ApiChangeGroupVisibility';
+import { ApiCreateGroup } from '@/api/generated/models/ApiCreateGroup';
 import type {
+  ChangeGroupVisibilityRequest,
+  ChangeGroupVisibilityResponse,
+  CreateGroupRequest,
+  CreateGroupResponse,
   GetGroupByIdRequest,
   GetGroupByIdResponse,
   GetIdentityGroupIdentitiesRequest,
@@ -9,8 +17,11 @@ import type {
   SearchUserGroupsResponse
 } from '@/api/generated/routes/operations';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { rejectProxySession } from '@/api/proxy-session-guard';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
-import { NotFoundException } from '@/exceptions';
+import { waveApiService } from '@/api/waves/wave.api.service';
+import { ForbiddenException, NotFoundException } from '@/exceptions';
+import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
 
@@ -102,5 +113,83 @@ export async function handleGetIdentityGroupIdentities(
   }
   return userGroupsService.findUserGroupsIdentityGroupIdentities(
     givenIdentityGroupId
+  );
+}
+
+const NewUserGroupSchema = Joi.object<ApiCreateGroup>({
+  name: Joi.string()
+    .max(100)
+    .regex(/^[\x20-\x7E]{1,100}$/)
+    .messages({
+      'string.pattern.base': `Invalid name! Name must be 1-100 characters long and can only include standard letters, numbers, symbols, and spaces.`
+    }),
+  group: GroupDescriptionSchema,
+  is_private: Joi.boolean().optional().default(false)
+});
+
+const ChangeUserGroupVisibilitySchema: Joi.ObjectSchema<
+  ApiChangeGroupVisibility & { group_id: string; profile_id: string }
+> = Joi.object<
+  ApiChangeGroupVisibility & { group_id: string; profile_id: string }
+>({
+  visible: Joi.boolean().required(),
+  group_id: Joi.string().required(),
+  profile_id: Joi.string().required(),
+  old_version_id: Joi.string().allow(null).default(null)
+});
+
+export async function handleCreateGroup(
+  req: CreateGroupRequest
+): Promise<CreateGroupResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const savingProfileId = authenticationContext.authenticatedProfileId;
+  if (!savingProfileId) {
+    throw new ForbiddenException(`Please create a profile first.`);
+  }
+  rejectProxySession(authenticationContext, `Proxies cannot create groups`);
+  const apiUserGroup = getValidatedByJoiOrThrow(req.body, NewUserGroupSchema);
+  const userGroup = await toNewUserGroupInput(apiUserGroup);
+  return userGroupsService.save(userGroup, savingProfileId, {
+    authenticationContext,
+    timer
+  });
+}
+
+export async function handleChangeGroupVisibility(
+  req: ChangeGroupVisibilityRequest
+): Promise<ChangeGroupVisibilityResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const requestContext: RequestContext = {
+    timer,
+    authenticationContext
+  };
+  const savingProfileId = authenticationContext.getActingAsId();
+  if (!savingProfileId) {
+    throw new ForbiddenException(`Please create a profile first.`);
+  }
+  rejectProxySession(
+    authenticationContext,
+    `Proxies cannot change group visibility`
+  );
+  const request = getValidatedByJoiOrThrow(
+    {
+      visible: req.body.visible,
+      // The spec names the path parameter id; the old route called it group_id.
+      group_id: req.params.id,
+      old_version_id: req.body.old_version_id,
+      profile_id: savingProfileId
+    },
+    ChangeUserGroupVisibilitySchema
+  );
+  return userGroupsService.changeVisibility(
+    { ...request, idempotencyKey: req.get('Idempotency-Key') },
+    requestContext,
+    async (replacement, ctx) =>
+      await waveApiService.assertGroupReplacementPreservesWaveViewAccess(
+        replacement,
+        ctx
+      )
   );
 }
