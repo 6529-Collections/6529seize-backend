@@ -63,11 +63,108 @@ export type MetricSampleRow = {
   value_sum: number;
 };
 
-type CommunityMintMetricsQueryParams = {
+export type CommunityMintMetricsQueryParams = {
   page: number;
   page_size: number;
   sort_direction: 'ASC' | 'DESC';
 };
+
+/**
+ * How many of the newest cards a page may reach and still sum only its own
+ * cards' transactions. The newest cards have short transfer histories; an
+ * older card's history is long, and reading it card by card costs more than
+ * one pass over the contract's mint rows. Production, 2026-12-15: the 5
+ * newest cards took 18 ms this way against 1.4 s for the whole pass, the 50
+ * newest 190 ms, but all 587 cards 9.5 s.
+ */
+export const MINT_METRICS_PAGE_FIRST_MAX_CARDS = 100;
+
+/** Whether a page is summed card by card rather than over the contract. */
+export function readsMintMetricsPageFirst(
+  query: CommunityMintMetricsQueryParams
+): boolean {
+  return (
+    query.sort_direction !== 'ASC' &&
+    query.page * query.page_size <= MINT_METRICS_PAGE_FIRST_MAX_CARDS
+  );
+}
+
+/**
+ * The columns and the per-card sums for the cards read from `from` as
+ * `cards`. `tokenFilter` narrows the sums to those cards, or is empty to sum
+ * the whole contract.
+ */
+function mintMetricsSelect(
+  from: string,
+  cards: string,
+  finalTable: string,
+  tokenFilter: string
+): string {
+  return `
+    select
+      ${cards}.id as token_id,
+      unix_timestamp(${cards}.mint_date) * 1000 as mint_date,
+      ifnull(r.minters_count, 0) as minted,
+      ifnull(s.subscriptions, 0) as subscriptions,
+      m.edition_size,
+      ifnull(u.unminted_count, 0) as unminted
+    from ${from}
+    left join ${MEMES_EXTENDED_DATA_TABLE} m on m.id = ${cards}.id
+    left join (
+      select token_id, sum(token_count) as minters_count
+      from ${TRANSACTIONS_TABLE}
+      where contract = :contract${tokenFilter}
+        and value > 0
+        and from_address in (:zero)
+      group by 1
+    ) r on r.token_id = ${cards}.id
+    left join (
+      select token_id, sum(token_count) as unminted_count
+      from ${TRANSACTIONS_TABLE}
+      where contract = :contract${tokenFilter}
+        and value = 0
+        and from_address in (:zero)
+        and to_address = :research_address
+      group by 1
+    ) u on u.token_id = ${cards}.id
+    left join (
+      select token_id, sum(redeemed_count) as subscriptions
+      from ${finalTable}
+      where contract = :contract${tokenFilter}
+      group by 1
+    ) s on s.token_id = ${cards}.id
+  `;
+}
+
+/** The page's cards first, then the sums of those cards only. */
+function pageFirstMintMetricsSql(finalTable: string): string {
+  return `
+    with p as (
+      select id, mint_date
+      from ${NFTS_TABLE}
+      where contract = :contract
+      order by mint_date desc, id desc
+      limit :limit
+      offset :offset
+    )
+    ${mintMetricsSelect('p', 'p', finalTable, ' and token_id in (select id from p)')}
+    order by p.mint_date desc, p.id desc
+  `;
+}
+
+/** The sums of every card in one pass, then the page. */
+function wholeContractMintMetricsSql(
+  finalTable: string,
+  sortDirection: 'asc' | 'desc'
+): string {
+  return `
+    ${mintMetricsSelect(`${NFTS_TABLE} n`, 'n', finalTable, '')}
+    where n.contract = :contract
+    order by n.mint_date ${sortDirection}, n.id ${sortDirection}
+    limit :limit
+    offset :offset
+  `;
+}
 
 export class MetricsDb extends LazyDbAccessCompatibleService {
   private readonly logger = Logger.get(MetricsDb.name);
@@ -363,45 +460,9 @@ export class MetricsDb extends LazyDbAccessCompatibleService {
     try {
       ctx.timer?.start(`${this.constructor.name}->getCommunityMintMetrics`);
       return await this.db.execute<CommunityMintMetricRow>(
-        `
-          select
-            n.id as token_id,
-            unix_timestamp(n.mint_date) * 1000 as mint_date,
-            ifnull(r.minters_count, 0) as minted,
-            ifnull(s.subscriptions, 0) as subscriptions,
-            m.edition_size,
-            ifnull(u.unminted_count, 0) as unminted
-          from ${NFTS_TABLE} n
-          left join ${MEMES_EXTENDED_DATA_TABLE} m on m.id = n.id
-          left join (
-            select token_id, sum(token_count) as minters_count
-            from ${TRANSACTIONS_TABLE}
-            where contract = :contract
-              and value > 0
-              and from_address in (:zero)
-            group by 1
-            order by 1
-          ) r on r.token_id = n.id
-          left join (
-            select token_id, sum(token_count) as unminted_count
-            from ${TRANSACTIONS_TABLE}
-            where contract = :contract
-              and value = 0
-              and from_address in (:zero)
-              and to_address = :research_address
-            group by 1
-          ) u on u.token_id = n.id
-          left join (
-            select token_id, sum(redeemed_count) as subscriptions
-            from ${finalTable}
-            where contract = :contract
-            group by 1
-          ) s on s.token_id = n.id
-          where n.contract = :contract
-          order by n.mint_date ${sortDirection}
-          limit :limit
-          offset :offset
-        `,
+        readsMintMetricsPageFirst(query)
+          ? pageFirstMintMetricsSql(finalTable)
+          : wholeContractMintMetricsSql(finalTable, sortDirection),
         {
           contract: MEMES_CONTRACT,
           research_address: RESEARCH_6529_ADDRESS,
