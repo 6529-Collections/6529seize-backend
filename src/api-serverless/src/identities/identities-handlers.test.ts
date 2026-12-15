@@ -61,7 +61,7 @@ async function send(
 ): Promise<{ status: number; body: unknown }> {
   const app = createTestApp();
   const server = await new Promise<Server>((resolve) => {
-    const listening = app.listen(0, () => resolve(listening));
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });
   try {
     const address = server.address();

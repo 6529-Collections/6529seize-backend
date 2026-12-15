@@ -75,6 +75,20 @@ describe('notification read routes', () => {
     ).toHaveBeenCalledWith('viewer', expect.any(Object));
   });
 
+  it('still answers wave-subscription/read as a notification read', async () => {
+    const response = await fetch(`${baseUrl}/wave-subscription/read`, {
+      method: 'POST'
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: 'Invalid notification id: wave-subscription.'
+    });
+    expect(
+      notificationsApiService.markNotificationAsRead
+    ).not.toHaveBeenCalled();
+  });
+
   it('rejects all as a notification ID without marking anything as read', async () => {
     const response = await fetch(`${baseUrl}/all/read`, { method: 'POST' });
 

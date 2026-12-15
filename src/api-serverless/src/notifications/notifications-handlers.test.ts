@@ -74,7 +74,7 @@ async function send(
 ): Promise<{ status: number; body: unknown }> {
   const app = createTestApp();
   const server = await new Promise<Server>((resolve) => {
-    const listening = app.listen(0, () => resolve(listening));
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });
   try {
     const address = server.address();
@@ -418,6 +418,32 @@ describe('notification routes on the generated router', () => {
       ).resolves.toMatchObject({ status: 400 });
       expect(write).not.toHaveBeenCalled();
     });
+
+    // Before batch C, POST /notifications/:id/read answered this path.
+    it.each([
+      [
+        noProfile,
+        403,
+        'You need to create a profile before you can access notifications'
+      ],
+      [proxyContext(), 403, 'Proxies cannot access notifications'],
+      [member, 400, 'Invalid notification id: wave-subscription.']
+    ])(
+      'answers POST /notifications/wave-subscription/read as the old notification read route (%#)',
+      async (context, status, error) => {
+        jest.mocked(getAuthenticationContext).mockResolvedValue(context);
+        const writes = [
+          jest.spyOn(notificationsApiService, 'markNotificationAsRead'),
+          jest.spyOn(notificationsApiService, 'updateWaveSubscription')
+        ];
+
+        await expect(
+          send('POST', '/notifications/wave-subscription/read', {})
+        ).resolves.toEqual({ status, body: { error } });
+        for (const write of writes) expect(write).not.toHaveBeenCalled();
+        expect(giveReadReplicaTimeToCatchUp).not.toHaveBeenCalled();
+      }
+    );
 
     it('clears the preferences on DELETE and waits for the replica', async () => {
       const write = jest

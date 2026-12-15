@@ -19427,7 +19427,10 @@ paths:
         "400":
           description: >-
             The body has an unknown key, `subscribed` is not a boolean, or
-            `enabled_group_notifications` names an unknown group.
+            `enabled_group_notifications` names an unknown group. The wave id
+            `read` is answered as `POST /notifications/{id}/read` with the id
+            `wave-subscription`: 400 "Invalid notification id", or that
+            route's 403.
           content:
             application/json:
               schema:

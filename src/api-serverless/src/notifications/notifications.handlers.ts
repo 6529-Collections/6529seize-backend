@@ -154,6 +154,14 @@ export async function handleMarkAllNotificationsAsRead(
 export async function handleMarkNotificationAsRead(
   req: MarkNotificationAsReadRequest
 ): Promise<MarkNotificationAsReadResponse> {
+  return markNotificationAsRead(req, req.params.id);
+}
+
+/** `POST /notifications/{id}/read` for the notification id `id`. */
+async function markNotificationAsRead(
+  req: Parameters<typeof getAuthenticationContext>[0],
+  id: string
+): Promise<MarkNotificationAsReadResponse> {
   const authenticationContext = await getAuthenticationContext(req);
   if (!authenticationContext.getActingAsId()) {
     throw new ForbiddenException(
@@ -164,7 +172,6 @@ export async function handleMarkNotificationAsRead(
     authenticationContext,
     `Proxies cannot access notifications`
   );
-  const id = req.params.id;
   if (numbers.parseIntOrNull(id) !== null) {
     await notificationsApiService.markNotificationAsRead({
       id: parseInt(id),
@@ -206,9 +213,26 @@ export async function handleMarkWaveNotificationsAsRead(
   return { dm_unread_state: dmUnreadState };
 }
 
+/**
+ * Until wave 3 batch C, the hand-wired `POST /notifications/:id/read` was
+ * registered before `POST /notifications/wave-subscription/:wave_id`, so it
+ * answered `POST /notifications/wave-subscription/read` as notification id
+ * `wave-subscription`. The generated router tries the literal segment first
+ * and sends that path here, so this wave id gets the old route's answer.
+ */
+const WAVE_ID_ONCE_ANSWERED_AS_NOTIFICATION_READ = 'read';
+const NOTIFICATION_ID_IN_THAT_PATH = 'wave-subscription';
+
 export async function handleSubscribeToWaveNotifications(
   req: SubscribeToWaveNotificationsRequest
 ): Promise<SubscribeToWaveNotificationsResponse> {
+  if (req.params.wave_id === WAVE_ID_ONCE_ANSWERED_AS_NOTIFICATION_READ) {
+    // Not a number, so this refuses (401, 403 or 400) and writes nothing.
+    await markNotificationAsRead(req, NOTIFICATION_ID_IN_THAT_PATH);
+    throw new Error(
+      `Notification id ${NOTIFICATION_ID_IN_THAT_PATH} was read as a number`
+    );
+  }
   const authenticationContext = await getAuthenticationContext(req);
   if (!authenticationContext.getActingAsId()) {
     throw new ForbiddenException(
