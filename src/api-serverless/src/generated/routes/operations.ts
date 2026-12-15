@@ -2,6 +2,7 @@
 import { Request } from 'express';
 import { ApiResponse } from '@/api/api-response';
 import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVotesPage';
+import { ApiAddReactionToDropRequest } from '@/api/generated/models/ApiAddReactionToDropRequest';
 import { ApiAllWavesPage } from '@/api/generated/models/ApiAllWavesPage';
 import { ApiArchiveProfileCmsPackageRequest } from '@/api/generated/models/ApiArchiveProfileCmsPackageRequest';
 import { ApiArtistArtworkAlert } from '@/api/generated/models/ApiArtistArtworkAlert';
@@ -123,6 +124,7 @@ import { ApiDeleteEulaConsentResponse } from '@/api/generated/models/ApiDeleteEu
 import { ApiDeleteMyWaveChatHistoryResponse } from '@/api/generated/models/ApiDeleteMyWaveChatHistoryResponse';
 import { ApiDeviceGrant } from '@/api/generated/models/ApiDeviceGrant';
 import { ApiDeviceSecurityNotice } from '@/api/generated/models/ApiDeviceSecurityNotice';
+import { ApiDeviceSignedWriteRequest } from '@/api/generated/models/ApiDeviceSignedWriteRequest';
 import { ApiDmDropsUnreadCount } from '@/api/generated/models/ApiDmDropsUnreadCount';
 import { ApiDmUnreadSnapshot } from '@/api/generated/models/ApiDmUnreadSnapshot';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
@@ -131,6 +133,7 @@ import { ApiDropBookmarksStatus } from '@/api/generated/models/ApiDropBookmarksS
 import { ApiDropBoostV2 } from '@/api/generated/models/ApiDropBoostV2';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
 import { ApiDropCuration } from '@/api/generated/models/ApiDropCuration';
+import { ApiDropCurationRequest } from '@/api/generated/models/ApiDropCurationRequest';
 import { ApiDropForgeControlRequest } from '@/api/generated/models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '@/api/generated/models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '@/api/generated/models/ApiDropForgeFundingResponse';
@@ -150,12 +153,14 @@ import { ApiDropPartV2 } from '@/api/generated/models/ApiDropPartV2';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
 import { ApiDropPollVoteRequest } from '@/api/generated/models/ApiDropPollVoteRequest';
 import { ApiDropPollVotersPage } from '@/api/generated/models/ApiDropPollVotersPage';
+import { ApiDropRatingRequest } from '@/api/generated/models/ApiDropRatingRequest';
 import { ApiDropReactionV2 } from '@/api/generated/models/ApiDropReactionV2';
 import { ApiDropSearchPage } from '@/api/generated/models/ApiDropSearchPage';
 import { ApiDropSignedEvents } from '@/api/generated/models/ApiDropSignedEvents';
 import { ApiDropSignedEventsBatch } from '@/api/generated/models/ApiDropSignedEventsBatch';
 import { ApiDropsLeaderboardPage } from '@/api/generated/models/ApiDropsLeaderboardPage';
 import { ApiDropsLeaderboardPageV2 } from '@/api/generated/models/ApiDropsLeaderboardPageV2';
+import { ApiDropSubscriptionActions } from '@/api/generated/models/ApiDropSubscriptionActions';
 import { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import { ApiDropV2Page } from '@/api/generated/models/ApiDropV2Page';
 import { ApiDropV2PageWithoutCount } from '@/api/generated/models/ApiDropV2PageWithoutCount';
@@ -222,6 +227,7 @@ import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMe
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
+import { ApiMarkDropUnreadResponse } from '@/api/generated/models/ApiMarkDropUnreadResponse';
 import { ApiMarketBatchCapabilities } from '@/api/generated/models/ApiMarketBatchCapabilities';
 import { ApiMarketBatchPreflight } from '@/api/generated/models/ApiMarketBatchPreflight';
 import { ApiMarketBatchPreflightRequest } from '@/api/generated/models/ApiMarketBatchPreflightRequest';
@@ -318,10 +324,12 @@ import { ApiSubmitProfileCmsAgentProposalRequest } from '@/api/generated/models/
 import { ApiSubscriptionCoverage } from '@/api/generated/models/ApiSubscriptionCoverage';
 import { ApiTdhEditionsPage } from '@/api/generated/models/ApiTdhEditionsPage';
 import { ApiTdhRules } from '@/api/generated/models/ApiTdhRules';
+import { ApiToggleHideLinkPreviewRequest } from '@/api/generated/models/ApiToggleHideLinkPreviewRequest';
 import { ApiTransactionPage } from '@/api/generated/models/ApiTransactionPage';
 import { ApiUndiscoveredDrops } from '@/api/generated/models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '@/api/generated/models/ApiUnpublishProfileCmsPackageRequest';
 import { ApiUpdateCompetitionRequest } from '@/api/generated/models/ApiUpdateCompetitionRequest';
+import { ApiUpdateDropRequest } from '@/api/generated/models/ApiUpdateDropRequest';
 import { ApiUpdatePinnedWaveOrder } from '@/api/generated/models/ApiUpdatePinnedWaveOrder';
 import { ApiUpdateProfilePreferences } from '@/api/generated/models/ApiUpdateProfilePreferences';
 import { ApiUpdateWaveHubRequest } from '@/api/generated/models/ApiUpdateWaveHubRequest';
@@ -2195,6 +2203,20 @@ export type GetLatestDropsRequest = Request<
   Record<string, never>
 >;
 
+export type CreateDropPathParams = Record<string, never>;
+
+export type CreateDropQuery = Record<string, never>;
+
+export type CreateDropResponse = ApiDrop;
+
+export type CreateDropRequest = Request<
+  CreateDropPathParams,
+  ApiResponse<CreateDropResponse>,
+  ApiCreateDropRequest,
+  CreateDropQuery,
+  Record<string, never>
+>;
+
 export interface GetMemeCollaborationStatePathParams {
   "drop_id": string;
 }
@@ -2244,6 +2266,118 @@ export type RespondToMemeCollaborationRequest = Request<
   Record<string, never>
 >;
 
+export interface DeleteDropByIdPathParams {
+  "dropId": string;
+}
+
+export type DeleteDropByIdQuery = Record<string, never>;
+
+export type DeleteDropByIdResponse = Record<string, never>;
+
+export type DeleteDropByIdRequest = Request<
+  DeleteDropByIdPathParams,
+  ApiResponse<DeleteDropByIdResponse>,
+  ApiDeviceSignedWriteRequest,
+  DeleteDropByIdQuery,
+  Record<string, never>
+>;
+
+export interface UpdateDropByIdPathParams {
+  "dropId": string;
+}
+
+export type UpdateDropByIdQuery = Record<string, never>;
+
+export type UpdateDropByIdResponse = ApiDrop;
+
+export type UpdateDropByIdRequest = Request<
+  UpdateDropByIdPathParams,
+  ApiResponse<UpdateDropByIdResponse>,
+  ApiUpdateDropRequest,
+  UpdateDropByIdQuery,
+  Record<string, never>
+>;
+
+export interface UnbookmarkDropPathParams {
+  "dropId": string;
+}
+
+export type UnbookmarkDropQuery = Record<string, never>;
+
+export type UnbookmarkDropResponse = ApiDrop;
+
+export type UnbookmarkDropRequest = Request<
+  UnbookmarkDropPathParams,
+  ApiResponse<UnbookmarkDropResponse>,
+  never,
+  UnbookmarkDropQuery,
+  Record<string, never>
+>;
+
+export interface BookmarkDropPathParams {
+  "dropId": string;
+}
+
+export type BookmarkDropQuery = Record<string, never>;
+
+export type BookmarkDropResponse = ApiDrop;
+
+export type BookmarkDropRequest = Request<
+  BookmarkDropPathParams,
+  ApiResponse<BookmarkDropResponse>,
+  never,
+  BookmarkDropQuery,
+  Record<string, never>
+>;
+
+export interface DeleteDropBoostPathParams {
+  "dropId": string;
+}
+
+export type DeleteDropBoostQuery = Record<string, never>;
+
+export type DeleteDropBoostResponse = Record<string, never>;
+
+export type DeleteDropBoostRequest = Request<
+  DeleteDropBoostPathParams,
+  ApiResponse<DeleteDropBoostResponse>,
+  never,
+  DeleteDropBoostQuery,
+  Record<string, never>
+>;
+
+export interface BoostDropPathParams {
+  "dropId": string;
+}
+
+export type BoostDropQuery = Record<string, never>;
+
+export type BoostDropResponse = Record<string, never>;
+
+export type BoostDropRequest = Request<
+  BoostDropPathParams,
+  ApiResponse<BoostDropResponse>,
+  never,
+  BoostDropQuery,
+  Record<string, never>
+>;
+
+export interface RemoveDropCurationPathParams {
+  "dropId": string;
+}
+
+export type RemoveDropCurationQuery = Record<string, never>;
+
+export type RemoveDropCurationResponse = Record<string, never>;
+
+export type RemoveDropCurationRequest = Request<
+  RemoveDropCurationPathParams,
+  ApiResponse<RemoveDropCurationResponse>,
+  ApiDropCurationRequest,
+  RemoveDropCurationQuery,
+  Record<string, never>
+>;
+
 export interface GetDropCurationsPathParams {
   "dropId": string;
 }
@@ -2260,6 +2394,86 @@ export type GetDropCurationsRequest = Request<
   Record<string, never>
 >;
 
+export interface AddDropCurationPathParams {
+  "dropId": string;
+}
+
+export type AddDropCurationQuery = Record<string, never>;
+
+export type AddDropCurationResponse = Record<string, never>;
+
+export type AddDropCurationRequest = Request<
+  AddDropCurationPathParams,
+  ApiResponse<AddDropCurationResponse>,
+  ApiDropCurationRequest,
+  AddDropCurationQuery,
+  Record<string, never>
+>;
+
+export interface MarkDropUnreadPathParams {
+  "dropId": string;
+}
+
+export type MarkDropUnreadQuery = Record<string, never>;
+
+export type MarkDropUnreadResponse = ApiMarkDropUnreadResponse;
+
+export type MarkDropUnreadRequest = Request<
+  MarkDropUnreadPathParams,
+  ApiResponse<MarkDropUnreadResponse>,
+  never,
+  MarkDropUnreadQuery,
+  Record<string, never>
+>;
+
+export interface RateDropPathParams {
+  "dropId": string;
+}
+
+export type RateDropQuery = Record<string, never>;
+
+export type RateDropResponse = ApiDrop;
+
+export type RateDropRequest = Request<
+  RateDropPathParams,
+  ApiResponse<RateDropResponse>,
+  ApiDropRatingRequest,
+  RateDropQuery,
+  Record<string, never>
+>;
+
+export interface RemoveReactionFromDropPathParams {
+  "dropId": string;
+}
+
+export type RemoveReactionFromDropQuery = Record<string, never>;
+
+export type RemoveReactionFromDropResponse = ApiDrop;
+
+export type RemoveReactionFromDropRequest = Request<
+  RemoveReactionFromDropPathParams,
+  ApiResponse<RemoveReactionFromDropResponse>,
+  ApiAddReactionToDropRequest,
+  RemoveReactionFromDropQuery,
+  Record<string, never>
+>;
+
+export interface ReactToDropPathParams {
+  "dropId": string;
+}
+
+export type ReactToDropQuery = Record<string, never>;
+
+export type ReactToDropResponse = ApiDrop;
+
+export type ReactToDropRequest = Request<
+  ReactToDropPathParams,
+  ApiResponse<ReactToDropResponse>,
+  ApiAddReactionToDropRequest,
+  ReactToDropQuery,
+  Record<string, never>
+>;
+
 export interface GetDropSignedEventsPathParams {
   "dropId": string;
 }
@@ -2273,6 +2487,54 @@ export type GetDropSignedEventsRequest = Request<
   ApiResponse<GetDropSignedEventsResponse>,
   never,
   GetDropSignedEventsQuery,
+  Record<string, never>
+>;
+
+export interface UnsubscribeFromDropActionsPathParams {
+  "dropId": string;
+}
+
+export type UnsubscribeFromDropActionsQuery = Record<string, never>;
+
+export type UnsubscribeFromDropActionsResponse = ApiDropSubscriptionActions;
+
+export type UnsubscribeFromDropActionsRequest = Request<
+  UnsubscribeFromDropActionsPathParams,
+  ApiResponse<UnsubscribeFromDropActionsResponse>,
+  ApiDropSubscriptionActions,
+  UnsubscribeFromDropActionsQuery,
+  Record<string, never>
+>;
+
+export interface SubscribeToDropActionsPathParams {
+  "dropId": string;
+}
+
+export type SubscribeToDropActionsQuery = Record<string, never>;
+
+export type SubscribeToDropActionsResponse = ApiDropSubscriptionActions;
+
+export type SubscribeToDropActionsRequest = Request<
+  SubscribeToDropActionsPathParams,
+  ApiResponse<SubscribeToDropActionsResponse>,
+  ApiDropSubscriptionActions,
+  SubscribeToDropActionsQuery,
+  Record<string, never>
+>;
+
+export interface ToggleHideLinkPreviewPathParams {
+  "dropId": string;
+}
+
+export type ToggleHideLinkPreviewQuery = Record<string, never>;
+
+export type ToggleHideLinkPreviewResponse = ApiDrop;
+
+export type ToggleHideLinkPreviewRequest = Request<
+  ToggleHideLinkPreviewPathParams,
+  ApiResponse<ToggleHideLinkPreviewResponse>,
+  ApiToggleHideLinkPreviewRequest,
+  ToggleHideLinkPreviewQuery,
   Record<string, never>
 >;
 
