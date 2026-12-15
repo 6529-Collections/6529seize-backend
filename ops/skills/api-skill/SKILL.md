@@ -104,6 +104,60 @@ x-6529-router:
   `requireSubscriptionsAdmin()` after `needsAuthenticatedUser()`), and set
   `authDependent: true` whenever the response varies by viewer.
 
+## Fixed Headers, Route Middleware And Custom Cache
+
+For a route that sets a constant header, runs its own middleware or uses a
+cache other than `cacheRequest()`. Each header and middleware runs at a stage:
+`beforeAuth` (right after the contract check, so auth's 401 carries the
+header too) or `afterAuth` (after auth and before the cache, so a cache hit
+has passed it too). Within a stage, headers come first, then middleware in the
+order listed. Reproduce where the hand-wired route does it today: a
+router-level `router.use` header is `beforeAuth`, one set inside the handler is
+`afterAuth`.
+
+```yaml
+x-6529-router:
+  enabled: true
+  auth: required
+  headers:
+    beforeAuth:
+      Cache-Control: private, no-store
+  middleware:
+    afterAuth:
+      - import: "@/api/subscriptions/require-subscriptions-admin"
+        name: requireSubscriptionsAdmin
+        args: ["Only Subscription Admins can fetch distribution overview"]
+      - import: "@/api/nextgen/nextgen.middleware"
+        name: validateCollectionId
+  cache:
+    middleware:
+      import: "@/api/waves/wave-response-cache"
+      name: anonymousWaveResponseCache
+      args: []
+  handler:
+    import: "@/api/some-feature/get-something.handler"
+    name: handleGetSomething
+```
+
+- `headers.<stage>` maps header names to constant strings (printable ASCII).
+  Headers a constant cannot stand for are refused: `Set-Cookie`,
+  `Content-Length`, `Content-Type`, `Content-Encoding`, `Transfer-Encoding`,
+  `ETag`, `Vary`, `X-Cache`, `X-Request-Id` and `Access-Control-*`. A header
+  set only on some responses (for example only on success) belongs to the
+  handler, not here.
+- `middleware.<stage>` lists `{ import, name, args }`. With `args` (even `[]`)
+  the route runs `name(...args)`, a factory; without `args` it runs `name`
+  itself as the middleware. Export it from a module other than a
+  `*.routes.ts` file: importing a routes module would register its routes,
+  so generation refuses it.
+- `cache.middleware` (same shape) takes the place of `cacheRequest()`, after
+  auth and the `afterAuth` middleware. It cannot be combined with
+  `ttlSeconds`, `authDependent`, `methods` or `enabled: false`.
+- `args` are JSON constants written into the route file as literals. The
+  served spec is public and carries this block: nothing secret, nothing that
+  depends on the environment.
+- An operation without these keys generates exactly as before.
+
 ## Handler Rules
 
 1. For new generated endpoints, implement a thin handler file such as `src/api-serverless/src/<feature>/<operation>.handler.ts`.
