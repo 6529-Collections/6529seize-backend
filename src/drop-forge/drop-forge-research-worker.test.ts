@@ -92,6 +92,7 @@ it.each([
     chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
     await worker.tick(record.id);
     expect(action.state).toBe('CONFIRMED');
+    expect(action.confirmations).toBeUndefined();
     expect(pending.action_id).toBeNull();
 
     acknowledge();
@@ -108,6 +109,46 @@ it.each([
     expect(signer.sign).not.toHaveBeenCalled();
   }
 );
+
+it('records newer airdrop confirmations while settlement verification is deferred', async () => {
+  const { worker, data, record, pending, chain, acknowledge, save } = setup();
+  const action = data.actions.find(
+    (item) => item.kind === 'AIRDROP' && item.phase === 0
+  )!;
+  Object.assign(action, {
+    state: 'SIGNED',
+    hash: 'airdrop-transaction',
+    confirmations: 5
+  });
+  pending.launch_id = record.id;
+  pending.action_id = action.id;
+  chain.now.mockResolvedValue(action.due);
+  const receipt: ChainReceipt = {
+    status: 1,
+    blockNumber: 101,
+    blockHash: 'canonical',
+    confirmations: 6
+  };
+  chain.receipt.mockResolvedValue(receipt);
+  chain.verifySettlement.mockRejectedValueOnce(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1, block_number: 101 },
+      'Waiting for finalized supply'
+    )
+  );
+
+  await worker.tick(record.id);
+  expect(save).toHaveBeenCalled();
+  expect(action).toMatchObject({ state: 'SIGNED', confirmations: 6 });
+  expect(pending.action_id).toBe(action.id);
+
+  acknowledge();
+  chain.receipt.mockResolvedValue({ ...receipt, confirmations: 7 });
+  await worker.tick(record.id);
+  expect(chain.verifySettlement).toHaveBeenCalledTimes(1);
+  expect(action).toMatchObject({ state: 'SIGNED', confirmations: 7 });
+  expect(pending.action_id).toBe(action.id);
+});
 
 it.each(['UPDATE', 'METADATA', 'PAY_ARTIST'] as const)(
   'keeps %s pending at eleven confirmations',

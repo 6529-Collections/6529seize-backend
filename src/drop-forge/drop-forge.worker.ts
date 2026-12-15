@@ -1223,7 +1223,8 @@ export class DropForgeWorker {
       this.config.confirmations
     );
     if (!receipt || receipt.confirmations < required) {
-      await this.saveReceiptProgress(record, action, receipt, ctx);
+      if (this.updateReceiptProgress(action, receipt))
+        await this.repository.saveConfirmationProgress(record, ctx);
       return false;
     }
     await this.applyVerifiedReceipt(
@@ -1233,21 +1234,20 @@ export class DropForgeWorker {
       pending,
       await this.chain.now()
     );
+    if (action.state === 'SIGNED') this.updateReceiptProgress(action, receipt);
     await mirrorCompletion(record, ctx);
     await this.repository.save(record, ctx);
     return true;
   }
 
-  private async saveReceiptProgress(
-    record: LaunchRecord,
+  private updateReceiptProgress(
     action: LaunchAction,
-    receipt: ChainReceipt | null,
-    ctx: RequestContext
-  ): Promise<void> {
-    if (action.kind !== 'INITIALIZE' && action.kind !== 'AIRDROP') return;
-    if (action.confirmations === receipt?.confirmations) return;
+    receipt: ChainReceipt | null
+  ): boolean {
+    if (action.kind !== 'INITIALIZE' && action.kind !== 'AIRDROP') return false;
+    if (action.confirmations === receipt?.confirmations) return false;
     action.confirmations = receipt?.confirmations;
-    await this.repository.saveConfirmationProgress(record, ctx);
+    return true;
   }
 
   private async deferSignedActionToManualWork(
