@@ -8,6 +8,7 @@ import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiUpdateDropRequest } from '@/api/generated/models/ApiUpdateDropRequest';
 import { BadRequestException } from '@/exceptions';
 import { Logger } from '@/logging';
+import { ChainPollsNotOpenException } from '@/waves-freeze/waves-chain-polls';
 import { IngestedEvent } from './drop-index.db';
 
 /**
@@ -339,6 +340,11 @@ export class RelayDropApplier {
       event.kind !== DeviceEventKind.TOMBSTONE &&
       this.now() - event.received_at < POST_WAIT_MS
     ) {
+      return new Wait(reasonOf(thrown));
+    }
+    // A message naming a chain poll before 6529.io takes them (the setting
+    // off in this process, or before the switch-on) is written once it does.
+    if (thrown instanceof ChainPollsNotOpenException) {
       return new Wait(reasonOf(thrown));
     }
     if (

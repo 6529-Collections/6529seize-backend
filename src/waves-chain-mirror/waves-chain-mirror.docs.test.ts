@@ -11,6 +11,7 @@ import {
   DOC_CLASS,
   docCid,
   MAX_MANIFEST_BYTES,
+  MAX_POLL_DOCUMENT_BYTES,
   docCommitment,
   nonceWordOf,
   StoredDocuments
@@ -394,6 +395,35 @@ describe('waves chain mirror documents', () => {
       expect(reason(json, pollOf(doc, { documentCid: docCid(json) }))).toBe(
         'not_an_object'
       );
+    });
+
+    it('refuses one too large before reading it, and one whose fields are the wrong type', () => {
+      const reason = (bytes: Uint8Array, poll: ReturnType<typeof pollOf>) => {
+        const check = checkPollDocument(bytes, poll);
+        return check.ok ? 'ok' : check.reason;
+      };
+      // Over 256 KiB: refused before its CID is read or its bytes hashed.
+      const large = made({ question: 'x'.repeat(MAX_POLL_DOCUMENT_BYTES) });
+      expect(large.bytes.length).toBeGreaterThan(MAX_POLL_DOCUMENT_BYTES);
+      expect(reason(large.bytes, pollOf(large))).toBe('document_too_large');
+      expect(reason(large.bytes, pollOf(large, { documentCid: 'nope' }))).toBe(
+        'document_too_large'
+      );
+      // Bytes its CID names, but not JSON.
+      const text = new TextEncoder().encode('not json\n');
+      expect(reason(text, pollOf(made(), { documentCid: docCid(text) }))).toBe(
+        'not_json'
+      );
+      // A field of the wrong type.
+      for (const [extra, why] of [
+        [{ multichoice: 'yes' }, 'bad_multichoice'],
+        [{ anonymous: 1 }, 'bad_anonymous'],
+        [{ question: 7 }, 'bad_question'],
+        [{ created_at: 'soon' }, 'bad_envelope']
+      ] as const) {
+        const bad = made({ extra: { ...extra } });
+        expect(reason(bad.bytes, pollOf(bad))).toBe(why);
+      }
     });
   });
 });

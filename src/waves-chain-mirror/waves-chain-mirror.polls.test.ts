@@ -629,6 +629,33 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(store.polls.size).toBe(0);
     });
 
+    it("writes no votes from part of a poll's ballots once the run is out of time, and goes on next run", async () => {
+      const { store, run, gateway } = world();
+      // The time runs out once the first ballot's signer is asked for.
+      const first = await run(
+        true,
+        [],
+        false,
+        () => gateway.getTx.mock.calls.length > 0
+      );
+      expect(first.report).toMatchObject({
+        linked: 1,
+        refreshed: 0,
+        failed: 0,
+        left: 1
+      });
+      expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([T1]);
+      expect(store.votes.get(P1)).toBeUndefined();
+      // The next run asks only for the other signer, then writes both votes.
+      const next = await run(true, [P1]);
+      expect(next.report).toMatchObject({ refreshed: 1, left: 0 });
+      expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([T1, T2]);
+      expect(store.votes.get(P1)).toEqual([
+        { voterId: 'profile-author', optionNo: 1, voteTime: 10_000 },
+        { voterId: 'profile-other', optionNo: 2, voteTime: 11_000 }
+      ]);
+    });
+
     it('refuses a message whose document is still missing after the grace, and waits before it', async () => {
       const { store, run } = world();
       const late = (createdAt: number) =>

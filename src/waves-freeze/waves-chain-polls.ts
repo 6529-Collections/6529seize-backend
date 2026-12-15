@@ -100,6 +100,18 @@ export const CHAIN_POLL_POINTER_ON_EDIT_MESSAGE =
   'A poll made on the 6529 Network can only be added when the message is posted.';
 
 /**
+ * The 400 for a message naming a chain poll before 6529.io takes them:
+ * FEATURE_WAVES_CHAIN_POLLS off, or waves not switched on yet. Unlike the
+ * other refusals, it passes once both are on, so the relay applier waits on
+ * it and doesn't refuse the event for good.
+ */
+export class ChainPollsNotOpenException extends BadRequestException {
+  constructor() {
+    super(CHAIN_POLL_POINTER_CLOSED_MESSAGE);
+  }
+}
+
+/**
  * Throws a 400 for a new message whose metadata names a poll made on the
  * 6529 chain (src/drops/chain-poll-pointer.ts) unless it may: the rows
  * well formed, FEATURE_WAVES_CHAIN_POLLS on and waves switched on, a chat
@@ -125,7 +137,7 @@ export async function assertChainPollPointerAllowed(
     throw new BadRequestException(CHAIN_POLL_POINTER_MALFORMED_MESSAGE);
   }
   if (!appFeatures.isWavesChainPollsLive() || !isWavesSwitchedOn()) {
-    throw new BadRequestException(CHAIN_POLL_POINTER_CLOSED_MESSAGE);
+    throw new ChainPollsNotOpenException();
   }
   if ((request.drop_type ?? 'CHAT') !== 'CHAT') {
     throw new BadRequestException(CHAIN_POLL_POINTER_NOT_CHAT_MESSAGE);

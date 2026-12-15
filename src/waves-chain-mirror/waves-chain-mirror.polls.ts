@@ -467,8 +467,14 @@ export class WavesChainPollsMirror {
         continue;
       }
       try {
-        await this.mirrorVotes(poll, input.write, input.counter);
-        report.refreshed++;
+        const done = await this.mirrorVotes(
+          poll,
+          input.write,
+          input.counter,
+          input.outOfTime
+        );
+        if (done) report.refreshed++;
+        else report.left++;
       } catch (error) {
         report.failed++;
         logger.error(
@@ -633,11 +639,19 @@ export class WavesChainPollsMirror {
     );
   }
 
+  /**
+   * Replaces a linked poll's votes with those its ballots give. False when
+   * the step ran out of time before every ballot's signer was read: then
+   * nothing is written, as votes from part of the ballots would drop the
+   * rest. The poll's next read (a run its ballots touch, or a full pass)
+   * starts from the answers this one kept.
+   */
   private async mirrorVotes(
     poll: LinkedPoll,
     write: boolean,
-    counter: PlanCounter
-  ): Promise<void> {
+    counter: PlanCounter,
+    outOfTime: () => boolean
+  ): Promise<boolean> {
     const events = await this.store.ballotEvents(poll.pollId);
     const txIds = Array.from(
       new Set(
@@ -648,8 +662,10 @@ export class WavesChainPollsMirror {
     );
     const principals = new Map<string, string | null | undefined>();
     await eachLimit(txIds, TX_READS, async (txId) => {
+      if (outOfTime()) return;
       principals.set(txId, await this.actors.principalOf(txId));
     });
+    if (principals.size < txIds.length) return false;
     const known = Array.from(principals.values()).filter(
       (p): p is string => typeof p === 'string'
     );
@@ -668,6 +684,7 @@ export class WavesChainPollsMirror {
       : voteChanges(await this.store.pollVotes(poll.pollId), votes);
     counter.change('drop_poll_votes', 'delete', changes.deleteRows);
     counter.change('drop_poll_votes', 'insert', changes.insert.length);
+    return true;
   }
 }
 
