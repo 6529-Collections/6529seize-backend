@@ -10,8 +10,8 @@ jest.mock('@/api/auth/auth', () => {
 });
 
 import 'reflect-metadata';
-import distributionPhotosRoutes from '@/api/distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from '@/api/distributions/api.distributions.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import mintingClaimsRoutes from '@/api/minting-claims/api.minting-claims.routes';
 import {
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
@@ -184,7 +184,8 @@ async function capture() {
 
 /**
  * The public endpoints that read the minting tables, answered by the real
- * routers: distributions, photos, claim roots, airdrops and allowlists, and
+ * routers (the generated one last, as the API mounts it): distributions,
+ * photos, claim roots, airdrops and allowlists, and
  * the merkle proof of one allowlisted wallet. Minted counts come from the
  * distribution loop, which this test does not run; the minted-count test
  * below checks them.
@@ -192,9 +193,9 @@ async function capture() {
 function endpointJson(merkleRoot: string) {
   return apiAnswers(
     [
-      ['/distribution_photos', distributionPhotosRoutes],
       ['/minting-claims', mintingClaimsRoutes],
-      ['', distributionsRoutes]
+      ['', distributionsRoutes],
+      ['', generatedOpenApiRoutes]
     ],
     [
       `/distribution_phases/${CONTRACT}/${CARD_ID}`,
