@@ -7,6 +7,7 @@ import {
 } from '@/constants';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
+import { makeChoice } from '@/subscriptions-identity/identity/identity-choices';
 import { fetchSubscriptionEligibilityForecast } from '@/subscriptionsDaily/subscription-eligibility.db';
 import {
   fetchDetailsForConsolidationKey,
@@ -37,6 +38,9 @@ jest.mock('@/subscriptionsDaily/subscription-eligibility.db', () => ({
 }));
 jest.mock('@/subscription-coverage/subscription-coverage-dirty', () => ({
   markSubscriptionCoverageDirty: jest.fn()
+}));
+jest.mock('@/subscriptions-identity/timeline/journal', () => ({
+  insertIdentityLog: jest.fn()
 }));
 
 const profileKey = '0xsubscriber';
@@ -194,9 +198,58 @@ it.each([
     ).resolves.toMatchObject({ count: limit });
     await expect(
       updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, limit + 1)
-    ).rejects.toThrow(`Eligibility count for Meme #550 is ${limit}`);
+    ).rejects.toMatchObject({
+      code: 'OVER_ELIGIBILITY',
+      message: expect.stringContaining(
+        `Eligibility count for Meme #550 is ${limit}`
+      )
+    });
   }
 );
+
+it('revalidates eligibility in both write paths and preserves a saved request', async () => {
+  savedSubscriptions = [
+    {
+      consolidation_key: profileKey,
+      contract: MEMES_CONTRACT,
+      token_id: 550,
+      subscribed: true,
+      subscribed_count: 7
+    }
+  ];
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 10
+  });
+  await expect(
+    fetchDetailsForConsolidationKey(profileKey)
+  ).resolves.toMatchObject({ subscription_eligibility_count: 10 });
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 5
+  });
+
+  await expect(
+    updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, 9)
+  ).rejects.toMatchObject({ code: 'OVER_ELIGIBILITY' });
+  await expect(
+    makeChoice(
+      {
+        identityKey: profileKey,
+        consolidationKey: profileKey,
+        atText: '2026-09-14 08:00:00',
+        options: {},
+        rules: true
+      },
+      { type: 'subs.count', contract: MEMES_CONTRACT, tokenId: 550, count: 9 }
+    )
+  ).rejects.toMatchObject({ code: 'OVER_ELIGIBILITY' });
+  expect(sqlExecutor.executeNativeQueriesInTransaction).not.toHaveBeenCalled();
+  expect(
+    execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE)/i.test(sql))
+  ).toBe(false);
+  await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 550)
+  ).resolves.toMatchObject({ eligibility: 5, count: 7, source: 'manual' });
+});
 
 it.each([
   '2026-09-14T00:00:00Z',

@@ -12,7 +12,11 @@ import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
 import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
-import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
+import {
+  MINIMUM_SUBSCRIPTION_ELIGIBILITY,
+  SUBSCRIPTION_OVER_ELIGIBILITY,
+  subscriptionOverEligibilityMessage
+} from '@/subscriptionsDaily/subscription-eligibility';
 import {
   fetchSubscriptionEligibilityForecast,
   getSubscriptionCardCounts
@@ -380,8 +384,8 @@ async function countEffects(
     }
     if (count > eligibility) {
       throw new RecordRuleError(
-        `Eligibility count for Meme #${tokenId} is ${eligibility}. You cannot increase the subscription count beyond this limit.`,
-        'OVER_ELIGIBILITY'
+        subscriptionOverEligibilityMessage(tokenId, eligibility),
+        SUBSCRIPTION_OVER_ELIGIBILITY
       );
     }
     const balance = await balanceOf(scope);

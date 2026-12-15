@@ -33,12 +33,16 @@ import {
   SubscriptionBalance,
   SubscriptionMode
 } from '@/entities/ISubscription';
-import { BadRequestException } from '@/exceptions';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
 import { equalIgnoreCase } from '@/strings';
 import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
-import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
+import {
+  MINIMUM_SUBSCRIPTION_ELIGIBILITY,
+  SUBSCRIPTION_OVER_ELIGIBILITY,
+  subscriptionOverEligibilityMessage
+} from '@/subscriptionsDaily/subscription-eligibility';
 import {
   fetchSubscriptionEligibilityForecast,
   getRolloverCardEligibility,
@@ -639,8 +643,10 @@ export async function updateSubscriptionCount(
   );
 
   if (count > subscriptionEligibility) {
-    throw new BadRequestException(
-      `Eligibility count for Meme #${tokenId} is ${subscriptionEligibility}. You cannot increase the subscription count beyond this limit.`
+    throw new CustomApiCompliantException(
+      400,
+      subscriptionOverEligibilityMessage(tokenId, subscriptionEligibility),
+      SUBSCRIPTION_OVER_ELIGIBILITY
     );
   }
 

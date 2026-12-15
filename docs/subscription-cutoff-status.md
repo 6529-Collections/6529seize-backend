@@ -108,5 +108,11 @@ distributing card 4, verify that the published list uses the indexed holdings
 of all three opening cards and caps saved requests by eligibility and available
 balance.
 
-To roll back, restore the previous service releases as a group. If an affected
-list has already been published, verify its quantities before distribution.
+After the backend rollout, invalidate the subscription details and Upcoming
+Drops response caches before checking the frontend. The Redis cache keys are
+shared across API releases.
+
+To roll back, restore the previous service releases as a group and invalidate
+both caches once the rollback is healthy. Reload any open Subscriptions pages
+so they read the restored API's eligibility. If an affected list has already
+been published, verify its quantities before distribution.
