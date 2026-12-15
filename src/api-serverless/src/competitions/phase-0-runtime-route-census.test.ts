@@ -383,6 +383,9 @@ describe('Phase 0 permanent mounted GET route census', () => {
         )
       )
     ).toBe(false);
+    // Only GETs: the generated POST and DELETE routes on these paths are
+    // the drop writes and are expected; the retired drop reads must not
+    // come back as generated GETs.
     expect(
       generatedGets.filter((route) =>
         /^\/drops\/:[^/]+(\/boosts)?$/.test(route)

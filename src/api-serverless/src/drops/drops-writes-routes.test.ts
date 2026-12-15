@@ -317,6 +317,22 @@ describe('drop writes on the generated router', () => {
     expect(remove).toHaveBeenCalledWith('drop-1', 'profile-1', CTX);
   });
 
+  it('removes a reaction when the DELETE has no body', async () => {
+    const remove = jest
+      .spyOn(reactionsService, 'removeReaction')
+      .mockResolvedValue(DROP);
+
+    const response = await send('DELETE', '/drops/drop-1/reaction');
+
+    expect(response).toEqual({ status: 200, json: DROP });
+    expect(deviceSignedWritesService.mutateDrop).toHaveBeenCalledWith(
+      expect.objectContaining({ envelope: undefined, body: { on: false } }),
+      expect.any(Function),
+      CTX
+    );
+    expect(remove).toHaveBeenCalledWith('drop-1', 'profile-1', CTX);
+  });
+
   it('refuses a reaction from a proxy without the rating right', async () => {
     jest
       .mocked(getAuthenticationContext)
