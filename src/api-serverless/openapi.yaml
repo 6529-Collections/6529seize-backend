@@ -11131,6 +11131,12 @@ paths:
 
         console.log(`Signed drop verified: ${drop.id}`);
       operationId: createDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleCreateDrop
       requestBody:
         required: true
         content:
@@ -11162,6 +11168,8 @@ paths:
                     description: >-
                       Set to `INVALID_DEVICE_SIGNATURE` for a rejected device
                       signature.
+        "401":
+          description: Authentication required
         "403":
           description: Posting forbidden.
           content:
@@ -11192,6 +11200,20 @@ paths:
             decision (drop_type PARTICIPATORY) or carries a poll. The code is
             WAVES_FROZEN while the wave is frozen before the move and
             WAVES_ON_CHAIN after it. Chat drops without a poll are not refused.
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drop-ids:
     get:
       tags:
@@ -11255,6 +11277,12 @@ paths:
         - Drops
       summary: Boost drop
       operationId: boostDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleBoostDrop
       parameters:
         - name: dropId
           in: path
@@ -11265,17 +11293,34 @@ paths:
             Also takes the chain id (0x + 64 hex digits) of a drop entered in a
             competition.
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or the caller cannot boost this drop
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Delete drop boost
       operationId: deleteDropBoost
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleDeleteDropBoost
       parameters:
         - name: dropId
           in: path
@@ -11286,10 +11331,21 @@ paths:
             Also takes the chain id (0x + 64 hex digits) of a drop entered in a
             competition.
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or the caller cannot remove this boost
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/bookmark:
     post:
       tags:
@@ -11297,6 +11353,12 @@ paths:
       summary: Bookmark a drop
       description: Requires the user to be authenticated
       operationId: bookmarkDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleBookmarkDrop
       parameters:
         - name: dropId
           in: path
@@ -11315,14 +11377,26 @@ paths:
                 $ref: "#/components/schemas/ApiDrop"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Remove bookmark from drop
       description: Requires the user to be authenticated
       operationId: unbookmarkDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUnbookmarkDrop
       parameters:
         - name: dropId
           in: path
@@ -11339,8 +11413,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDrop"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops-bookmarked/status:
     get:
       tags:
@@ -11439,6 +11519,12 @@ paths:
         - Drops
       summary: Update drop by ID
       operationId: updateDropById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUpdateDropById
       parameters:
         - name: dropId
           in: path
@@ -11455,7 +11541,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUpdateDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11466,6 +11552,8 @@ paths:
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, an edit in a wave that moved to
@@ -11481,11 +11569,19 @@ paths:
             The drop is an entry in a decision of a wave that moved to the 6529
             Network. The code is WAVES_FROZEN while the wave is frozen before
             the move and WAVES_ON_CHAIN after it.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Delete drop by ID
       operationId: deleteDropById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleDeleteDropById
       parameters:
         - name: dropId
           in: path
@@ -11502,13 +11598,20 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDeviceSignedWriteRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, a delete in a wave that moved
@@ -11524,6 +11627,20 @@ paths:
             The drop is an entry in a decision, or carries a poll, in a wave
             that moved to the 6529 Network. The code is WAVES_FROZEN while the
             wave is frozen before the move and WAVES_ON_CHAIN after it.
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/{dropId}/ratings:
     post:
       tags:
@@ -11531,6 +11648,12 @@ paths:
       summary: Rate a drop
       description: Requires the user to be authenticated
       operationId: rateDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRateDrop
       parameters:
         - name: dropId
           in: path
@@ -11547,7 +11670,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropRatingRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11555,8 +11678,26 @@ paths:
                 $ref: "#/components/schemas/ApiDrop"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to rate drops
         "404":
           description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/{dropId}/curations:
     get:
       tags:
@@ -11603,29 +11744,12 @@ paths:
         - Drops
       summary: Add a drop to a curation
       operationId: addDropCuration
-      parameters:
-        - name: dropId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: >-
-            Also takes the chain id (0x + 64 hex digits) of a drop entered in a
-            competition.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ApiDropCurationRequest"
-      responses:
-        "201":
-          description: successful operation
-    delete:
-      tags:
-        - Drops
-      summary: Remove a drop from a curation
-      operationId: removeDropCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleAddDropCuration
       parameters:
         - name: dropId
           in: path
@@ -11644,12 +11768,77 @@ paths:
       responses:
         "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller cannot curate in this curation
+        "404":
+          description: Drop or curation not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
+    delete:
+      tags:
+        - Drops
+      summary: Remove a drop from a curation
+      operationId: removeDropCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRemoveDropCuration
+      parameters:
+        - name: dropId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: >-
+            Also takes the chain id (0x + 64 hex digits) of a drop entered in a
+            competition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiDropCurationRequest"
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller cannot curate in this curation
+        "404":
+          description: Drop or curation not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/reaction:
     post:
       tags:
         - Drops
       summary: React to a drop
       operationId: reactToDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleReactToDrop
       parameters:
         - name: dropId
           in: path
@@ -11666,13 +11855,19 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiAddReactionToDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiDrop"
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, a reaction in a wave that moved
@@ -11681,11 +11876,33 @@ paths:
             waves that stay on 6529.io (stays_on_site true) never require a
             signature. A proxy cannot sign for the profile it acts for. The body
             is {"error": "...", "code": "..."}.
+        "404":
+          description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - Drops
       summary: Remove reaction from a drop
       operationId: removeReactionFromDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRemoveReactionFromDrop
       parameters:
         - name: dropId
           in: path
@@ -11702,13 +11919,19 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiAddReactionToDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiDrop"
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, removing a reaction in a wave
@@ -11717,6 +11940,22 @@ paths:
             messages and waves that stay on 6529.io (stays_on_site true) never
             require a signature. A proxy cannot sign for the profile it acts
             for. The body is {"error": "...", "code": "..."}.
+        "404":
+          description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/signed-events:
     get:
       tags:
@@ -11823,6 +12062,12 @@ paths:
         - Drops
       summary: Subscribe authenticated user to drop actions.
       operationId: subscribeToDropActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleSubscribeToDropActions
       parameters:
         - name: dropId
           in: path
@@ -11839,21 +12084,35 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
         "409":
           description: The drop was made on the 6529 Network, and following such drops isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Unsubscribe authenticated user from drop actions.
       operationId: unsubscribeFromDropActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUnsubscribeFromDropActions
       parameters:
         - name: dropId
           in: path
@@ -11870,14 +12129,22 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/mark-unread:
     post:
       tags:
@@ -11887,6 +12154,12 @@ paths:
         Sets the user's latest_read_timestamp to just before this drop's
         created_at, making this drop and all newer drops unread.
       operationId: markDropUnread
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleMarkDropUnread
       parameters:
         - name: dropId
           in: path
@@ -11903,8 +12176,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMarkDropUnreadResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or cannot read the wave
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /dm-drops/unread:
     get:
       tags:
@@ -12012,6 +12291,12 @@ paths:
         or sets it to the provided value. Only the author can call this
         endpoint.
       operationId: toggleHideLinkPreview
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleToggleHideLinkPreview
       parameters:
         - name: dropId
           in: path
@@ -12034,10 +12319,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDrop"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Only the author can toggle hide link preview
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drop-media/proposal-frame:
     post:
       tags:

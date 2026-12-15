@@ -378,17 +378,28 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps the profile drop feed mounted and the four retired drop reads unmounted', () => {
-    const dropGets = getCalls(
-      path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
-    ).flatMap(({ paths }) => paths);
     const generatedGets = getCalls(
       path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
     ).flatMap(({ paths }) => paths);
-    // Wave 3 S4 moved the feed (GET /drops) to the generated router.
+    // Wave 3 S4 moved the feed (GET /drops) to the generated router, and
+    // batch 6 deleted drops.routes.ts with the last drop writes.
     expect(generatedGets).toContain('/drops');
-    expect(dropGets).not.toContain('/');
-    expect(dropGets).not.toContain('/:drop_id');
-    expect(dropGets).not.toContain('/:drop_id/boosts');
+    expect(
+      fs.existsSync(
+        path.join(
+          repositoryRoot,
+          'src/api-serverless/src/drops/drops.routes.ts'
+        )
+      )
+    ).toBe(false);
+    // Only GETs: the generated POST and DELETE routes on these paths are
+    // the drop writes and are expected; the retired drop reads must not
+    // come back as generated GETs.
+    expect(
+      generatedGets.filter((route) =>
+        /^\/drops\/:[^/]+(\/boosts)?$/.test(route)
+      )
+    ).toEqual([]);
     expect(appSource).not.toMatch(
       /['"`]\/(?:boosted-drops|curated-profile-wave-drops)\/?['"`]/
     );
