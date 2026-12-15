@@ -13,6 +13,7 @@ import {
 import { Time } from '../time';
 import { randomUUID } from 'node:crypto';
 import { xTdhRepository, XTdhRepository } from './xtdh.repository';
+import { XTDH_GRANT_END_EARLIER_ONLY_MESSAGE } from './xtdh-ending';
 
 export class XTdhGrantsFinder {
   constructor(private readonly xTdhRepository: XTdhRepository) {}
@@ -252,16 +253,15 @@ export class XTdhGrantsFinder {
           const validToBeforeUpdate = grantBeforeUpdate.valid_to
             ? Time.millis(grantBeforeUpdate.valid_to)
             : null;
-          if (validToBeforeUpdate) {
-            if (
-              validToBeforeUpdate.isInPast() &&
-              (proposedValidTo === null ||
-                proposedValidTo.gt(validToBeforeUpdate))
-            ) {
-              throw new BadRequestException(
-                `Extending validity of an expired grant is not allowed`
-              );
-            }
+          // xTDH is ending: a grant may only end earlier than it does now
+          // (stop or revoke). No end date, the same one or a later one would
+          // insert a replacement grant that runs as long or longer.
+          if (
+            proposedValidTo === null ||
+            (validToBeforeUpdate !== null &&
+              proposedValidTo.gte(validToBeforeUpdate))
+          ) {
+            throw new ForbiddenException(XTDH_GRANT_END_EARLIER_ONLY_MESSAGE);
           }
           let newFinalId = grantBeforeUpdate.id;
           const validFrom =
@@ -269,7 +269,6 @@ export class XTdhGrantsFinder {
               ? Time.millis(grantBeforeUpdate.valid_from)
               : null;
           const replacementGrantNeeded =
-            proposedValidTo === null ||
             (validFrom === null &&
               proposedValidTo.minus(Time.now()).gt(Time.days(1))) ||
             (validFrom !== null &&
@@ -292,7 +291,7 @@ export class XTdhGrantsFinder {
                 id: replacementGrantId,
                 created_at: Time.currentMillis(),
                 updated_at: Time.currentMillis(),
-                valid_to: proposedValidTo?.toMillis() ?? null,
+                valid_to: proposedValidTo.toMillis(),
                 replaced_grant_id: grantId
               },
               [],
