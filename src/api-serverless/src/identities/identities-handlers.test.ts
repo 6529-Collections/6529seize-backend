@@ -272,6 +272,62 @@ describe('identity reads on the generated router', () => {
     });
   });
 
+  describe('GET /identities/{identity_key}', () => {
+    it.each([
+      ['punk6529', 'punk6529'],
+      ['Punk6529', 'punk6529'],
+      [
+        '0xABCDEF0123456789abcdef0123456789ABCDEF01',
+        '0xabcdef0123456789abcdef0123456789abcdef01'
+      ],
+      [
+        'id-0xABCDEF0123456789abcdef0123456789ABCDEF01',
+        'id-0xabcdef0123456789abcdef0123456789abcdef01'
+      ],
+      [
+        '9A3E4F1C-1D2B-4C5D-8E6F-0123456789AB',
+        '9a3e4f1c-1d2b-4c5d-8e6f-0123456789ab'
+      ],
+      ['Punk6529.eth', 'punk6529.eth'],
+      ['by-wallet', 'by-wallet'],
+      ['punk%206529', 'punk 6529']
+    ])('looks %s up as %s', async (key, identityKey) => {
+      const lookup = jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(identity('member'));
+
+      await expect(get(`/identities/${key}`)).resolves.toEqual({
+        status: 200,
+        body: identity('member')
+      });
+      expect(lookup).toHaveBeenCalledWith(
+        { identityKey },
+        { timer: undefined }
+      );
+    });
+
+    it('returns an identity with a null id as the lookup gives it', async () => {
+      jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(identity(null));
+
+      await expect(
+        get('/identities/0x0000000000000000000000000000000000000001')
+      ).resolves.toEqual({ status: 200, body: identity(null) });
+    });
+
+    it('answers 404 with the key in lower case when the lookup finds nothing', async () => {
+      jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(null);
+
+      await expect(get('/identities/No-Such-Identity')).resolves.toEqual({
+        status: 404,
+        body: { error: 'Identity no-such-identity not found' }
+      });
+    });
+  });
+
   describe('GET /identities/{id}/activity', () => {
     it('passes the key as given and returns the counts', async () => {
       const activity = { days: [] } as never;

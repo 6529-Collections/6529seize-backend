@@ -1,0 +1,199 @@
+{
+  "description": "Wave 3 identities and notifications, batch B: GET /identities/{identity_key} (getIdentityByKey). Shapes from production request records, 14 to 15 December (12 hours): a lower-case handle (about 60%), a handle with capitals (18%), a lower-case wallet (14%), an identity id (4%), the `id-0x…` handle of a profile without one, an ENS name, a chain id (staging has no chain ids, so the production identity id with capitals and chain id answer 404 there); 404s for unknown handles, dotted names and encoded keys. No query strings were seen. The route reads no token, so every request is anonymous. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "capture": {
+        "wallet": "/primary_wallet",
+        "id": "/id"
+      }
+    },
+    {
+      "name": "handle",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "handle with capitals",
+      "path": "/api/identities/Punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "handle with a trailing slash",
+      "path": "/api/identities/punk6529/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "handle with a tracking parameter",
+      "path": "/api/identities/punk6529?utm_source=test",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "wallet",
+      "path": "/api/identities/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "wallet, mixed case",
+      "path": "/api/identities/0xFD22004806A6846EA67AD883356BE810F0428793",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "identity id",
+      "path": "/api/identities/{id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "identity id, capitals (punk6529 on production)",
+      "path": "/api/identities/0F831714-87B4-11EE-9D82-029A0E4B6159",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "chain id (punk6529 on production)",
+      "path": "/api/identities/0x9ae7d8d975d9af523e9e7c79cdd38e43f30e07729cfad0bb7641e3e9dd7090ce",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "ENS name",
+      "path": "/api/identities/punk6529.eth",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "ENS name with capitals",
+      "path": "/api/identities/Punk6529.ETH",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: id- form of a wallet that has a handle",
+      "path": "/api/identities/id-{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "wallet with no identity",
+      "path": "/api/identities/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: hex-like handle",
+      "path": "/api/identities/0x1234",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: route word by-wallet",
+      "path": "/api/identities/by-wallet",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: route word activity",
+      "path": "/api/identities/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: route word mute",
+      "path": "/api/identities/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: route word subscriptions",
+      "path": "/api/identities/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: unknown handle",
+      "path": "/api/identities/no-such-identity-oapi",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: digits",
+      "path": "/api/identities/6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: two characters",
+      "path": "/api/identities/ab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: dotted name",
+      "path": "/api/identities/no.such.oapi",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: encoded space",
+      "path": "/api/identities/punk%206529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: unknown identity id",
+      "path": "/api/identities/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: unknown chain id",
+      "path": "/api/identities/0x0000000000000000000000000000000000000000000000000000000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "404: unknown ENS name",
+      "path": "/api/identities/no-such-identity-oapi.eth",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    }
+  ]
+}

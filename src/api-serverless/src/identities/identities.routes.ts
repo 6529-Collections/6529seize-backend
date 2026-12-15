@@ -8,7 +8,6 @@ import { ApiIdentitySubscriptionActions } from '@/api/generated/models/ApiIdenti
 import * as Joi from 'joi';
 import { ApiIdentitySubscriptionTargetAction } from '@/api/generated/models/ApiIdentitySubscriptionTargetAction';
 import { identitiesService } from './identities.service';
-import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ApiIdentityMuteState } from '@/api/generated/models/ApiIdentityMuteState';
 import { Timer } from '@/time';
 import { identityFetcher } from './identity.fetcher';
@@ -16,26 +15,6 @@ import { identityMutesApiService } from '@/api/identity-mutes/identity-mutes.api
 import { rejectProxySession } from '@/api/proxy-session-guard';
 
 const router = asyncRouter();
-
-router.get(
-  `/:identity_key`,
-  async function (
-    req: Request<{ identity_key: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiIdentity>>
-  ) {
-    const identityKey = req.params.identity_key.toLowerCase();
-    const timer = Timer.getFromRequest(req);
-    const identity =
-      await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
-        { identityKey },
-        { timer }
-      );
-    if (!identity) {
-      throw new NotFoundException(`Identity ${identityKey} not found`);
-    }
-    res.send(identity);
-  }
-);
 
 router.post(
   '/:id/mute',

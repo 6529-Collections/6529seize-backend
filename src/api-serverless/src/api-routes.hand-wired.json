@@ -280,88 +280,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "POST",
-    "path": "/drops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/drops-bookmarked",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/bookmark",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/bookmark",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/boosts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/boosts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/mark-unread",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/ratings",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/reaction",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/reaction",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/toggle-hide-link-preview",
     "reason": "legacy, migrate"
   },
   {
@@ -392,11 +312,6 @@
   {
     "method": "POST",
     "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:identity_key",
     "reason": "legacy, migrate"
   },
   {
