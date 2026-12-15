@@ -22,6 +22,9 @@ import {
 } from '@/drop-forge/drop-forge.chain';
 import {
   DROP_FORGE_CONFIRMATIONS,
+  findDropForgePolicy,
+  launchActionConfirmations,
+  manualClaimConfirmations,
   getDropForgePolicy
 } from '@/drop-forge/drop-forge.policy';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
@@ -53,7 +56,8 @@ import { canRetryWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 
 function manualProgress(
   record: LaunchRecord,
-  action: LaunchAction
+  action: LaunchAction,
+  confirmations: number
 ): ApiDropForgeManualProgress | undefined {
   const proofs = [...(record.data.manual_transactions ?? [])].reverse();
   const configuration =
@@ -111,21 +115,44 @@ function manualProgress(
     state,
     confirmations: proof.confirmations,
     required_confirmations:
-      proof.confirmations === undefined ? undefined : DROP_FORGE_CONFIRMATIONS,
+      proof.confirmations === undefined
+        ? undefined
+        : manualClaimConfirmations(proof.method, confirmations),
     error: redactStoredText(proof.verification_error) ?? undefined
   };
 }
 
+function automatedReceiptProgress(action: LaunchAction, confirmations: number) {
+  if (
+    action.state !== 'SIGNED' ||
+    action.recovery ||
+    action.confirmations === undefined
+  )
+    return {};
+  return {
+    confirmations: action.confirmations,
+    required_confirmations: launchActionConfirmations(
+      action.kind,
+      confirmations
+    )
+  };
+}
+
 export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
-  const policy = Object.keys(record.data.wallet_blocks ?? {}).length
-    ? getDropForgePolicy()
-    : undefined;
+  const policy = findDropForgePolicy();
+  const confirmations = policy?.confirmations ?? DROP_FORGE_CONFIRMATIONS;
   const now = Math.floor(Date.now() / 1000);
   return {
     metadata_location: record.data.metadata,
     manual_pending:
       !!record.data.manual_lease ||
       !!record.data.manual_transactions?.some((it) => it.state === 'PENDING'),
+    manual_wallet_hold: !!record.data.manual_lease,
+    recoverable_manual_transaction_hashes: (
+      record.data.manual_transactions ?? []
+    )
+      .filter((proof) => proof.state === 'PENDING' && proof.verification_error)
+      .map((proof) => proof.hash),
     id: record.id,
     revision: record.revision,
     state: record.state as ApiDropForgeLaunch['state'],
@@ -248,7 +275,8 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           retry_at: outstandingRetry,
           waiting_for_finalized_supply: waitingForSupply || undefined,
           observed: observed ?? false,
-          manual_transaction: manualProgress(record, original),
+          manual_transaction: manualProgress(record, original, confirmations),
+          ...automatedReceiptProgress(original, confirmations),
           label,
           kind: kind as ApiDropForgeLaunch['actions'][number]['kind'],
           state: state as ApiDropForgeLaunch['actions'][number]['state'],
