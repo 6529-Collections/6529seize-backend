@@ -1,0 +1,447 @@
+{
+  "description": "Wave 3 quiet writes (30 routes) on staging, before and after the move to generated routes. Every request is refused before anything is written: no token (401), the identity or waves freeze (423), no profile (403, or proxies' 400), not a subscriptions admin (403), unknown ids (404, or the proxy services' 400) and bodies that fail validation (400). Run once as an identity with a profile and once as one without. Needs --allow-writes because of the methods; nothing is created. Ids that end in -qw exist nowhere. Unknown ids are written into the error messages, so the renamed path parameters (proxyId, actionId, the groups id and the pause route's waveId) are checked by the body diff.",
+  "requests": [
+    {
+      "name": "bulkRate without token",
+      "method": "POST",
+      "path": "/api/ratings",
+      "body": {}
+    },
+    {
+      "name": "bulkRate empty body",
+      "method": "POST",
+      "path": "/api/ratings",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createProxy without token",
+      "method": "POST",
+      "path": "/api/proxies",
+      "body": {}
+    },
+    {
+      "name": "createProxy empty body",
+      "method": "POST",
+      "path": "/api/proxies",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "addActionToProxy without token",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions"
+    },
+    {
+      "name": "addActionToProxy unknown proxy",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions",
+      "auth": true,
+      "body": {
+        "action_type": "READ_WAVE",
+        "end_time": null
+      }
+    },
+    {
+      "name": "addActionToProxy REP allocation (identity freeze)",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions",
+      "auth": true,
+      "body": {
+        "action_type": "ALLOCATE_REP",
+        "end_time": null,
+        "credit_amount": 1
+      }
+    },
+    {
+      "name": "updateAction without token",
+      "method": "PUT",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw",
+      "body": {}
+    },
+    {
+      "name": "updateAction unknown action",
+      "method": "PUT",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw",
+      "auth": true,
+      "body": {
+        "end_time": null
+      }
+    },
+    {
+      "name": "updateAction empty body",
+      "method": "PUT",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "acceptAction without token",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw/acceptance",
+      "body": {}
+    },
+    {
+      "name": "acceptAction unknown action",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw/acceptance",
+      "auth": true,
+      "body": {
+        "action": "ACCEPT"
+      }
+    },
+    {
+      "name": "acceptAction empty body",
+      "method": "POST",
+      "path": "/api/proxies/no-such-proxy-qw/actions/no-such-action-qw/acceptance",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "getDistributionPhotos",
+      "method": "GET",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1"
+    },
+    {
+      "name": "getDistributionPhotos bad nft_id",
+      "method": "GET",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/abc"
+    },
+    {
+      "name": "createDistributionPhotoUploadUrl without token",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/prep",
+      "body": {}
+    },
+    {
+      "name": "createDistributionPhotoUploadUrl not an admin",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/prep",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createDistributionPhotoMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload",
+      "body": {}
+    },
+    {
+      "name": "createDistributionPhotoMultipartUpload not an admin",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "uploadPartOfDistributionPhotoMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload/part",
+      "body": {}
+    },
+    {
+      "name": "uploadPartOfDistributionPhotoMultipartUpload not an admin",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload/part",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "completeDistributionPhotoMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload/completion",
+      "body": {}
+    },
+    {
+      "name": "completeDistributionPhotoMultipartUpload not an admin",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/multipart-upload/completion",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "completeDistributionPhotosUpload without token",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/complete",
+      "body": {}
+    },
+    {
+      "name": "completeDistributionPhotosUpload not an admin",
+      "method": "POST",
+      "path": "/api/distribution_photos/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/complete",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createGroup without token",
+      "method": "POST",
+      "path": "/api/groups",
+      "body": {}
+    },
+    {
+      "name": "createGroup empty body",
+      "method": "POST",
+      "path": "/api/groups",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "changeGroupVisibility without token",
+      "method": "POST",
+      "path": "/api/groups/no-such-group-qw/visible",
+      "body": {
+        "visible": true,
+        "old_version_id": null
+      }
+    },
+    {
+      "name": "changeGroupVisibility unknown group",
+      "method": "POST",
+      "path": "/api/groups/no-such-group-qw/visible",
+      "auth": true,
+      "body": {
+        "visible": true,
+        "old_version_id": null
+      }
+    },
+    {
+      "name": "changeGroupVisibility empty body",
+      "method": "POST",
+      "path": "/api/groups/no-such-group-qw/visible",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createWave without token",
+      "method": "POST",
+      "path": "/api/waves",
+      "body": {}
+    },
+    {
+      "name": "createWave empty body",
+      "method": "POST",
+      "path": "/api/waves",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createDirectMessageWave without token",
+      "method": "POST",
+      "path": "/api/waves/direct-message/new",
+      "body": {}
+    },
+    {
+      "name": "createDirectMessageWave bad addresses",
+      "method": "POST",
+      "path": "/api/waves/direct-message/new",
+      "auth": true,
+      "body": {
+        "identity_addresses": "not-a-list"
+      }
+    },
+    {
+      "name": "updateWaveById without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw",
+      "body": {}
+    },
+    {
+      "name": "updateWaveById unknown wave",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "deleteWaveById without token",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw"
+    },
+    {
+      "name": "deleteWaveById unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw",
+      "auth": true
+    },
+    {
+      "name": "createWaveCuration without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/curations",
+      "body": {}
+    },
+    {
+      "name": "createWaveCuration empty body",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/curations",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "updateWaveCuration without token",
+      "method": "PUT",
+      "path": "/api/waves/no-such-wave-qw/curations/no-such-curation-qw",
+      "body": {}
+    },
+    {
+      "name": "updateWaveCuration empty body",
+      "method": "PUT",
+      "path": "/api/waves/no-such-wave-qw/curations/no-such-curation-qw",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "deleteWaveCuration without token",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/curations/no-such-curation-qw"
+    },
+    {
+      "name": "deleteWaveCuration unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/curations/no-such-curation-qw",
+      "auth": true
+    },
+    {
+      "name": "muteWave without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/mute"
+    },
+    {
+      "name": "muteWave unknown wave",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/mute",
+      "auth": true
+    },
+    {
+      "name": "unmuteWave without token",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/mute"
+    },
+    {
+      "name": "unmuteWave unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/mute",
+      "auth": true
+    },
+    {
+      "name": "pinWave without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pins"
+    },
+    {
+      "name": "pinWave unknown wave",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pins",
+      "auth": true
+    },
+    {
+      "name": "unPinWave without token",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/pins"
+    },
+    {
+      "name": "unPinWave unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/pins",
+      "auth": true
+    },
+    {
+      "name": "updateWaveDecisionPause without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pauses",
+      "body": {}
+    },
+    {
+      "name": "updateWaveDecisionPause unknown wave",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pauses",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "deleteWaveDecisionPause without token (optional auth)",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/pauses/1"
+    },
+    {
+      "name": "deleteWaveDecisionPause unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/pauses/1",
+      "auth": true
+    },
+    {
+      "name": "setWavePinnedDrop without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pinned-drop",
+      "body": {}
+    },
+    {
+      "name": "setWavePinnedDrop empty body",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/pinned-drop",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "rateWaveRep without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/rep/rating",
+      "body": {}
+    },
+    {
+      "name": "rateWaveRep empty body",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/rep/rating",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "subscribeToWaveActions without token",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/subscriptions",
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "subscribeToWaveActions unknown wave",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/subscriptions",
+      "auth": true,
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "subscribeToWaveActions empty body",
+      "method": "POST",
+      "path": "/api/waves/no-such-wave-qw/subscriptions",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "unsubscribeFromWaveActions without token",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/subscriptions",
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "unsubscribeFromWaveActions unknown wave",
+      "method": "DELETE",
+      "path": "/api/waves/no-such-wave-qw/subscriptions",
+      "auth": true,
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    }
+  ]
+}
