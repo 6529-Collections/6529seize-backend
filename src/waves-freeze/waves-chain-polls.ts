@@ -112,6 +112,14 @@ export class ChainPollsNotOpenException extends BadRequestException {
 }
 
 /**
+ * Whether 6529.io takes messages naming chain polls: FEATURE_WAVES_CHAIN_POLLS
+ * on and waves switched on.
+ */
+export function chainPollsOpen(): boolean {
+  return appFeatures.isWavesChainPollsLive() && isWavesSwitchedOn();
+}
+
+/**
  * Throws a 400 for a new message whose metadata names a poll made on the
  * 6529 chain (src/drops/chain-poll-pointer.ts) unless it may: the rows
  * well formed, FEATURE_WAVES_CHAIN_POLLS on and waves switched on, a chat
@@ -136,7 +144,7 @@ export async function assertChainPollPointerAllowed(
   if (read.kind === 'malformed') {
     throw new BadRequestException(CHAIN_POLL_POINTER_MALFORMED_MESSAGE);
   }
-  if (!appFeatures.isWavesChainPollsLive() || !isWavesSwitchedOn()) {
+  if (!chainPollsOpen()) {
     throw new ChainPollsNotOpenException();
   }
   if ((request.drop_type ?? 'CHAT') !== 'CHAT') {
