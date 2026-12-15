@@ -13,6 +13,7 @@ import {
 import { Time } from '../time';
 import { randomUUID } from 'node:crypto';
 import { xTdhRepository, XTdhRepository } from './xtdh.repository';
+import { assertXTdhGrantWritesAllowed } from './xtdh-disabled';
 
 export class XTdhGrantsFinder {
   constructor(private readonly xTdhRepository: XTdhRepository) {}
@@ -222,6 +223,7 @@ export class XTdhGrantsFinder {
   ): Promise<XTdhGrantModel> {
     try {
       ctx.timer?.start(`${this.constructor.name}->updateTdhGrant`);
+      assertXTdhGrantWritesAllowed();
       return await this.xTdhRepository.executeNativeQueriesInTransaction(
         async (connection) => {
           const ctxWithConnection = { ...ctx, connection };
