@@ -362,6 +362,9 @@ async function buildSnapshot(
     return result;
   } finally {
     // Keep the checks even from an interrupted build: the next one resumes.
+    // Awaited because Lambda freezes work left running after the response;
+    // the API's fail-fast Redis client bounds the write (500 ms) and it
+    // runs only when the books changed since the remembered checks.
     await saveListingChecks(family, checks, books);
   }
 }
