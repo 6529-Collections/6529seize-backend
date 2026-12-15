@@ -1,5 +1,5 @@
 {
-  "description": "Wave 3 S5: GET /waves/{id}/drops (getDropsOfWave, deprecated for the v2 feeds). Pages are anchored at the winner of the memes wave's first decision (from /api/settings) so they stay put between runs. Covers the legacy DM export's request (limit, serial_no_less_than), each search strategy, serial_no_less_than over serial_no_limit, a reply thread, drop types, limits outside 1..199, the curation and quorum waves, and the 404 answers. 13% of production calls are signed in; signed-in requests run only against a local API. The production request records will add the shapes real callers send.",
+  "description": "Wave 3 S5: GET /waves/{id}/drops (getDropsOfWave, deprecated for the v2 feeds). Pages are anchored at the winner of the memes wave's first decision (from /api/settings) so they stay put between runs. Covers the legacy DM export's request (limit, serial_no_less_than), each search strategy, serial_no_less_than over serial_no_limit, a reply thread, drop types, limits outside 1..199, the curation and quorum waves, and the 404 answers. 13% of production calls are signed in; signed-in requests run only against a local API. Shapes from the production request records, 8 to 15 Dec 2026 (601,769 requests): limit 100 below an anchor (58%), the newest drops with no anchor (limit alone, page and page_size alone, sort_direction, drop_type), shown on the announcements wave, which gets few drops.",
   "ignore": ["/drops/*/nft_links/*/data/last_successfully_updated"],
   "requests": [
     {
@@ -8,7 +8,8 @@
       "capture": {
         "memes": "/memes_wave_id",
         "curation": "/curation_wave_id",
-        "quorum": "/quorum_wave_id"
+        "quorum": "/quorum_wave_id",
+        "announcements": "/announcements_wave_id"
       }
     },
     {
@@ -56,6 +57,18 @@
       "path": "/api/waves/{memes}/drops?drop_type=PARTICIPATORY&serial_no_less_than={anchor}&limit=3"
     },
     {
+      "name": "the most common real request: limit 100 below the anchor",
+      "path": "/api/waves/{memes}/drops?limit=100&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "winner drops below the anchor, limit 100",
+      "path": "/api/waves/{memes}/drops?limit=100&serial_no_less_than={anchor}&drop_type=WINNER"
+    },
+    {
+      "name": "below the anchor with sort_direction, which the route does not read",
+      "path": "/api/waves/{memes}/drops?limit=50&serial_no_less_than={anchor}&sort_direction=DESC"
+    },
+    {
       "name": "limit 199",
       "path": "/api/waves/{memes}/drops?limit=199&serial_no_less_than={anchor}"
     },
@@ -78,6 +91,34 @@
     {
       "name": "the quorum wave's first drops after the anchor",
       "path": "/api/waves/{quorum}/drops?serial_no_limit={anchor}&search_strategy=FIND_NEWER&limit=5"
+    },
+    {
+      "name": "latest announcements, no query",
+      "path": "/api/waves/{announcements}/drops"
+    },
+    {
+      "name": "latest announcements, limit 50",
+      "path": "/api/waves/{announcements}/drops?limit=50"
+    },
+    {
+      "name": "latest announcements, limit 200 (the route serves 50)",
+      "path": "/api/waves/{announcements}/drops?limit=200"
+    },
+    {
+      "name": "latest announcements, limit 5",
+      "path": "/api/waves/{announcements}/drops?limit=5"
+    },
+    {
+      "name": "latest announcements, page and page_size only, which the route does not read",
+      "path": "/api/waves/{announcements}/drops?page=1&page_size=20"
+    },
+    {
+      "name": "latest announcements, limit 50 with sort_direction",
+      "path": "/api/waves/{announcements}/drops?limit=50&sort_direction=DESC"
+    },
+    {
+      "name": "latest announcements, chat drops, limit 30",
+      "path": "/api/waves/{announcements}/drops?limit=30&drop_type=CHAT"
     },
     {
       "name": "404: unknown wave",
