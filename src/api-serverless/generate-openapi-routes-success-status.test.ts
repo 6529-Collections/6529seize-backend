@@ -30,6 +30,7 @@ const CONTENT = {
   inlinePrimitive: json({ type: 'string' }),
   inlinePrimitiveArray: json({ type: 'array', items: { type: 'integer' } }),
   namedPrimitive: json({ $ref: '#/components/schemas/ApiThingCount' }),
+  inlineEmptyObject: json({ type: 'object', additionalProperties: false }),
   csv: { content: { 'text/csv': { schema: { type: 'string' } } } },
   jsonWithoutSchema: { content: { 'application/json': {} } }
 };
@@ -84,7 +85,13 @@ describe('generated routes: documented success status', () => {
       'inlinePrimitiveArray',
       'number[]'
     ],
-    ['a named primitive', '202', 'namedPrimitive', 'number']
+    ['a named primitive', '202', 'namedPrimitive', 'number'],
+    [
+      'an inline empty object',
+      '202',
+      'inlineEmptyObject',
+      'Record<string, never>'
+    ]
   ])(
     'sends %s with a documented %s',
     (_name, status, content, typeExpression) => {
