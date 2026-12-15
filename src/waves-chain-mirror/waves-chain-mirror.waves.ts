@@ -358,6 +358,10 @@ export function newWaveRequestOf(input: {
       ...(replies ? { replies } : {})
     },
     wave: {
+      // A chat wave whatever decisions it holds: a wave is a hub, as
+      // 6529.io's own create makes every wave. Its decisions are its
+      // competitions (mirrorDecision writes them under its id), which
+      // 6529.io and the site read by wave id, not by this type.
       type: ApiWaveType.Chat,
       winning_threshold: null,
       max_winners: null,
