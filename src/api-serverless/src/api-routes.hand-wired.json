@@ -295,26 +295,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "DELETE",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/light-drops",
     "reason": "legacy, migrate"
@@ -487,31 +467,6 @@
   {
     "method": "GET",
     "path": "/nextgen/tokens/:id/traits",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/:id/read",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/read",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/wave/:wave_id/read",
     "reason": "legacy, migrate"
   },
   {
