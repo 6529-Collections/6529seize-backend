@@ -1,5 +1,5 @@
 {
-  "description": "Wave 3 batch C (identity and notification writes): success paths on staging only, as the test identity nativeqa0929 (RECORD_DIFF_BEARER_TOKEN), approved by the PO on 15 Dec. It mutes punk6529 (no notification, push or counter reaches them) and unmutes in the cleanup; follows itself (one 'followed you' notification to itself) and unfollows in the cleanup; marks that notification read by id; on the fixture wave (W3_FIXTURE_WAVE_ID, replaced by the recording script with wave_id from w3-fixture.json, a wave nativeqa0929 created and follows) marks it read, sets and clears its notification preferences and puts back in the cleanup the preferences read first; and last marks all its notifications read. Nothing is sent to any other wave or identity. Run with --allow-writes.",
+  "description": "Wave 3 batch C (identity and notification writes): success paths on staging only, as the test identity nativeqa0929 (RECORD_DIFF_BEARER_TOKEN), approved by the PO on 15 Dec. It mutes punk6529 (no notification, push or counter reaches them) and unmutes in the cleanup; follows itself (one 'followed you' notification to itself) and unfollows in the cleanup; marks that notification read by id (found as the newest IDENTITY_SUBSCRIBED notification, so other notifications arriving meanwhile do not move it); on the fixture wave (W3_FIXTURE_WAVE_ID, replaced by the recording script with wave_id from w3-fixture.json, a wave nativeqa0929 created and follows) marks it read, sets and clears its notification preferences and puts back in the cleanup the preferences read first; and last marks all its notifications read. Nothing is sent to any other wave or identity. Run with --allow-writes, only after the recording script has checked that nativeqa0929 does not already mute punk6529 or follow itself (the cleanup undoes those two unconditionally).",
   "ignore": [
     "/notifications/*/id",
     "/notifications/*/created_at",
@@ -67,9 +67,9 @@
       "auth": true
     },
     {
-      "name": "newest notification",
+      "name": "newest follow notification",
       "method": "GET",
-      "path": "/api/notifications?limit=1",
+      "path": "/api/notifications?limit=1&cause=IDENTITY_SUBSCRIBED",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
       },
@@ -162,9 +162,9 @@
       "auth": true
     },
     {
-      "name": "newest notification read",
+      "name": "newest follow notification read",
       "method": "GET",
-      "path": "/api/notifications?limit=1",
+      "path": "/api/notifications?limit=1&cause=IDENTITY_SUBSCRIBED",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
       },
