@@ -1,8 +1,19 @@
+import fc from 'fast-check';
 import { addRememe, fetchTransactions } from '@/db-api';
-import { MEMES_CONTRACT } from '@/constants';
+import {
+  ENS_TABLE,
+  GRADIENT_CONTRACT,
+  MANIFOLD,
+  MEMELAB_CONTRACT,
+  MEMES_CONTRACT,
+  NULL_ADDRESS,
+  NULL_ADDRESS_DEAD,
+  TRANSACTIONS_TABLE
+} from '@/constants';
 import { ApiTransaction } from '@/api/generated/models/ApiTransaction';
 import { redisCompareAndSetJson, redisGet } from '@/redis';
 import { setSqlExecutor, sqlExecutor } from '@/sql-executor';
+import { describeWithSeed } from '@/tests/_setup/seed';
 
 jest.mock('@/redis', () => ({
   redisCompareAndSetJson: jest.fn(),
@@ -123,11 +134,13 @@ describe('fetchTransactions', () => {
     const dataSql = executedSql.find((sql) =>
       sql.startsWith('select transactions.*')
     );
+    // The page's keys come from an index-ordered inner query; the outer
+    // query joins only those keys back to rows and ENS names.
     expect(dataSql).toContain(
-      'order by block desc, transaction desc, from_address desc, to_address desc, contract desc, token_id desc'
+      'from ( select transactions.block, transactions.transaction, transactions.from_address, transactions.to_address, transactions.contract, transactions.token_id from transactions where contract in (:contracts) order by transactions.block desc, transactions.transaction desc, transactions.from_address desc, transactions.to_address desc, transactions.contract desc, transactions.token_id desc limit :transactionlimit offset :transactionoffset ) page_keys'
     );
     expect(dataSql).toContain(
-      'limit :transactionlimit offset :transactionoffset'
+      'order by page_keys.block desc, page_keys.transaction desc, page_keys.from_address desc, page_keys.to_address desc, page_keys.contract desc, page_keys.token_id desc'
     );
     expect(redisCompareAndSetJsonMock).toHaveBeenCalledWith(
       expect.stringContaining('__SEIZE_TRANSACTION_COUNT_'),
@@ -504,6 +517,362 @@ describe('fetchTransactions', () => {
     ).resolves.toEqual({ count: 250, page: 1, next: null, data: [] });
   });
 });
+
+const WALLET_A = '0x00000000000000000000000000000000000000aa';
+const WALLET_B = '0x00000000000000000000000000000000000000bb';
+const WALLET_C = '0x00000000000000000000000000000000000000cc';
+const SEED_ADDRESSES = [
+  NULL_ADDRESS,
+  NULL_ADDRESS_DEAD,
+  MANIFOLD,
+  WALLET_A,
+  WALLET_B,
+  WALLET_C
+];
+const SEED_CONTRACTS = [MEMES_CONTRACT, GRADIENT_CONTRACT, MEMELAB_CONTRACT];
+const ENS_NAMES: Record<string, string> = {
+  [WALLET_A]: 'alice.eth',
+  [WALLET_B]: 'bob.eth'
+};
+
+interface SeedTransaction {
+  readonly transaction: string;
+  readonly block: number;
+  readonly from_address: string;
+  readonly to_address: string;
+  readonly contract: string;
+  readonly token_id: number;
+  readonly value: number;
+}
+
+/**
+ * Deterministic rows with few blocks and transactions, so most rows tie on
+ * block and many on transaction, and every type filter matches several rows.
+ */
+function seedTransactions(): SeedTransaction[] {
+  // A fixed-seed linear congruential generator keeps the rows stable.
+  let state = 6529;
+  const pick = (n: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+  const rows = new Map<string, SeedTransaction>();
+  for (let i = 0; i < 240; i++) {
+    const block = 100 + pick(9);
+    const row: SeedTransaction = {
+      transaction: `0x${(block * 10 + pick(4)).toString(16).padStart(64, '0')}`,
+      block,
+      from_address: SEED_ADDRESSES[pick(SEED_ADDRESSES.length)],
+      to_address: SEED_ADDRESSES[pick(SEED_ADDRESSES.length)],
+      contract: SEED_CONTRACTS[pick(SEED_CONTRACTS.length)],
+      token_id: 1 + pick(4),
+      value: pick(3) === 0 ? 0 : (1 + pick(4)) / 4
+    };
+    rows.set(transactionKey(row), row);
+  }
+  return Array.from(rows.values());
+}
+
+const SEEDED_TRANSACTIONS = seedTransactions();
+
+function transactionKey(row: {
+  transaction: string;
+  from_address: string;
+  to_address: string;
+  contract: string;
+  token_id: number | string;
+}): string {
+  return [
+    row.transaction,
+    row.from_address,
+    row.to_address,
+    row.contract,
+    row.token_id
+  ]
+    .join('|')
+    .toLowerCase();
+}
+
+interface TransactionQuery {
+  readonly wallets?: string;
+  readonly contracts?: string;
+  readonly nfts?: string;
+  readonly filter?: string;
+}
+
+const TRANSACTION_QUERIES: TransactionQuery[] = [
+  {},
+  { contracts: MEMES_CONTRACT },
+  { contracts: `${MEMES_CONTRACT},${GRADIENT_CONTRACT}` },
+  { filter: 'sales' },
+  { filter: 'purchases' },
+  { filter: 'airdrops' },
+  { filter: 'mints' },
+  { filter: 'transfers' },
+  { filter: 'burns' },
+  { wallets: WALLET_A },
+  { wallets: `${WALLET_A},${WALLET_B}` },
+  { wallets: 'alice.eth' },
+  { wallets: WALLET_A, filter: 'purchases' },
+  { wallets: WALLET_A, filter: 'sales' },
+  { wallets: WALLET_B, filter: 'burns' },
+  { wallets: WALLET_B, filter: 'transfers' },
+  { nfts: '1' },
+  { nfts: '1,3' },
+  { contracts: MEMES_CONTRACT, nfts: '2', filter: 'transfers' },
+  {
+    wallets: WALLET_C,
+    contracts: `${MEMES_CONTRACT},${MEMELAB_CONTRACT}`,
+    nfts: '1,2',
+    filter: 'mints'
+  }
+];
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const isNull = (address: string) => same(address, NULL_ADDRESS);
+const isNullOrDead = (address: string) =>
+  isNull(address) || same(address, NULL_ADDRESS_DEAD);
+
+/** What each type filter selects, written out independently of its SQL. */
+const TYPE_FILTERS: Record<string, (row: SeedTransaction) => boolean> = {
+  sales: isSale,
+  purchases: isSale,
+  airdrops: (row) => row.value === 0 && isNull(row.from_address),
+  mints: (row) =>
+    row.value > 0 &&
+    (isNull(row.from_address) || same(row.from_address, MANIFOLD)),
+  transfers: (row) =>
+    row.value === 0 &&
+    !isNull(row.from_address) &&
+    !isNullOrDead(row.to_address),
+  burns: (row) => isNullOrDead(row.to_address)
+};
+
+function isSale(row: SeedTransaction): boolean {
+  return (
+    row.value > 0 &&
+    !isNull(row.from_address) &&
+    !same(row.from_address, MANIFOLD) &&
+    !isNullOrDead(row.to_address)
+  );
+}
+
+function matchesWallets(row: SeedTransaction, query: TransactionQuery) {
+  if (!query.wallets) {
+    return true;
+  }
+  const wallets = query.wallets
+    .split(',')
+    .map(
+      (wallet) =>
+        Object.keys(ENS_NAMES).find((it) => ENS_NAMES[it] === wallet) ?? wallet
+    );
+  const has = (address: string) => wallets.some((it) => same(it, address));
+  if (query.filter === 'purchases') {
+    return has(row.to_address);
+  }
+  if (query.filter === 'sales' || query.filter === 'burns') {
+    return has(row.from_address);
+  }
+  return has(row.from_address) || has(row.to_address);
+}
+
+function matchesQuery(row: SeedTransaction, query: TransactionQuery) {
+  const listed = (list: string | undefined, value: string) =>
+    !list || list.split(',').some((it) => same(it, value));
+  return (
+    matchesWallets(row, query) &&
+    listed(query.contracts, row.contract) &&
+    listed(query.nfts, `${row.token_id}`) &&
+    (!query.filter || TYPE_FILTERS[query.filter](row))
+  );
+}
+
+/** Newest block first, then the primary key columns, all descending. */
+function compareTransactionsNewestFirst(
+  a: SeedTransaction,
+  b: SeedTransaction
+): number {
+  const text = (x: string, y: string) =>
+    y.toLowerCase().localeCompare(x.toLowerCase(), 'en');
+  return (
+    b.block - a.block ||
+    text(a.transaction, b.transaction) ||
+    text(a.from_address, b.from_address) ||
+    text(a.to_address, b.to_address) ||
+    text(a.contract, b.contract) ||
+    b.token_id - a.token_id
+  );
+}
+
+function expectedTransactions(query: TransactionQuery): SeedTransaction[] {
+  return SEEDED_TRANSACTIONS.filter((row) => matchesQuery(row, query)).sort(
+    compareTransactionsNewestFirst
+  );
+}
+
+/** Every seeded row as the API reads it, keyed by its primary key. */
+async function readAllTransactionRows(): Promise<Map<string, ApiTransaction>> {
+  const rows = await sqlExecutor.execute<ApiTransaction>(
+    `SELECT ${TRANSACTIONS_TABLE}.*, ens1.display as from_display, ens2.display as to_display
+     FROM ${TRANSACTIONS_TABLE}
+     LEFT JOIN ${ENS_TABLE} ens1 ON ${TRANSACTIONS_TABLE}.from_address = ens1.wallet
+     LEFT JOIN ${ENS_TABLE} ens2 ON ${TRANSACTIONS_TABLE}.to_address = ens2.wallet`
+  );
+  return new Map(rows.map((row) => [transactionKey(row), row]));
+}
+
+function fetchTransactionsFor(
+  query: TransactionQuery,
+  pageSize: number,
+  page: number
+) {
+  return fetchTransactions(
+    pageSize,
+    page,
+    query.wallets,
+    query.contracts,
+    query.nfts,
+    query.filter ?? null
+  );
+}
+
+describeWithSeed(
+  'fetchTransactions against MySQL',
+  [
+    {
+      table: TRANSACTIONS_TABLE,
+      rows: SEEDED_TRANSACTIONS.map((row, i) => ({
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
+        transaction_date: new Date(Date.UTC(2025, 0, 1, 0, 0, row.block)),
+        ...row,
+        token_count: 1 + (i % 2),
+        primary_proceeds: 0,
+        royalties: i / 100,
+        gas_gwei: i,
+        gas_price: i * 2,
+        gas_price_gwei: i * 3,
+        gas: 21000 + i,
+        eth_price_usd: 3000,
+        value_usd: row.value * 3000,
+        gas_usd: i / 10
+      }))
+    },
+    {
+      table: ENS_TABLE,
+      rows: Object.entries(ENS_NAMES).map(([wallet, display]) => ({
+        wallet,
+        display
+      }))
+    }
+  ],
+  () => {
+    beforeEach(() => {
+      redisGetMock.mockReset().mockResolvedValue(null);
+      redisCompareAndSetJsonMock.mockReset().mockResolvedValue(true);
+    });
+
+    it('seeds rows that every query matches', () => {
+      const unmatched = TRANSACTION_QUERIES.filter(
+        (query) => expectedTransactions(query).length === 0
+      );
+      expect(unmatched).toEqual([]);
+    });
+
+    it('pages through every row once, newest block first, ties broken by the primary key', async () => {
+      const expected = expectedTransactions({});
+      const pageSize = 7;
+      const lastPage = Math.ceil(expected.length / pageSize);
+      const seen: string[] = [];
+      for (let page = 1; page <= lastPage; page++) {
+        const result = await fetchTransactions(
+          pageSize,
+          page,
+          undefined,
+          undefined,
+          undefined,
+          null
+        );
+        expect(result.count).toBe(expected.length);
+        expect(result.page).toBe(page);
+        expect(result.next).toBe(page < lastPage ? 'true' : null);
+        expect(result.data).toHaveLength(
+          page < lastPage
+            ? pageSize
+            : expected.length - pageSize * (lastPage - 1)
+        );
+        seen.push(...result.data.map(transactionKey));
+      }
+      expect(seen).toEqual(expected.map(transactionKey));
+    });
+
+    it('returns an empty page with the full count past the last page', async () => {
+      const expected = expectedTransactions({ filter: 'burns' });
+      const lastPage = Math.ceil(expected.length / 5);
+      for (const page of [lastPage + 1, 10_000]) {
+        await expect(
+          fetchTransactions(5, page, undefined, undefined, undefined, 'burns')
+        ).resolves.toEqual({
+          count: expected.length,
+          page,
+          next: null,
+          data: []
+        });
+      }
+    });
+
+    it('returns whole rows with ENS names, in the same column order', async () => {
+      const allRows = await readAllTransactionRows();
+      const result = await fetchTransactions(
+        50,
+        1,
+        'alice.eth',
+        undefined,
+        undefined,
+        null
+      );
+      expect(result.data.length).toBeGreaterThan(0);
+      for (const row of result.data) {
+        const reference = allRows.get(transactionKey(row));
+        expect(row).toEqual(reference);
+        expect(Object.keys(row)).toEqual(Object.keys(reference!));
+      }
+      expect(
+        result.data.some(
+          (row) =>
+            row.from_display === 'alice.eth' || row.to_display === 'alice.eth'
+        )
+      ).toBe(true);
+    });
+
+    it('serves every filter, page size and page like the reference model', async () => {
+      const allRows = await readAllTransactionRows();
+      await fc.assert(
+        fc.asyncProperty(
+          fc.constantFrom(...TRANSACTION_QUERIES),
+          fc.integer({ min: 1, max: 12 }),
+          fc.integer({ min: 1, max: 30 }),
+          async (query, pageSize, page) => {
+            const expected = expectedTransactions(query);
+            const pageRows = expected.slice(
+              pageSize * (page - 1),
+              pageSize * page
+            );
+            await expect(
+              fetchTransactionsFor(query, pageSize, page)
+            ).resolves.toEqual({
+              count: expected.length,
+              page,
+              next: expected.length > pageSize * page ? 'true' : null,
+              data: pageRows.map((row) => allRows.get(transactionKey(row)))
+            });
+          }
+        ),
+        { numRuns: 60 }
+      );
+    });
+  }
+);
 
 function normalizeSql(sql: string): string {
   return sql.replace(/\s+/g, ' ').trim().toLowerCase();

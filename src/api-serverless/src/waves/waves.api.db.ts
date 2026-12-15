@@ -38,6 +38,7 @@ import {
 import { Logger } from '@/logging';
 import { ForbiddenException } from '@/exceptions';
 import {
+  chunkSqlInListValues,
   querySqlInListChunks,
   SQL_IN_LIST_CHUNK_BYTES,
   sqlInListBytes
@@ -68,7 +69,7 @@ import {
   dbSupplier,
   LazyDbAccessCompatibleService
 } from '../../../sql-executor';
-import { Time } from '../../../time';
+import { Time, Timer } from '../../../time';
 import {
   userGroupsService,
   UserGroupsService
@@ -192,6 +193,53 @@ type WaveUnreadSummaryRow = {
   unread_drops_count: number | string;
   first_unread_drop_serial_no: number | string | null;
 };
+
+type WaveReadPositionRow = {
+  wave_id: string;
+  latest_read_timestamp: number | string;
+  chat_replies_collapsed: boolean | number | string;
+};
+
+interface WaveReadPosition {
+  readonly waveId: string;
+  readonly latestReadTimestamp: number;
+  readonly chatRepliesCollapsed: boolean;
+}
+
+/**
+ * Waves per unread-count statement. Each wave is one UNION ALL branch of at
+ * most about 700 bytes once its UUIDs are inlined, so 20 keep a statement
+ * below the RDS Proxy pinning size (PROXY_PIN_STATEMENT_BYTES): about 14 KB.
+ */
+export const UNREAD_COUNT_WAVES_PER_STATEMENT = 20;
+
+/**
+ * Waves per hot-wave count statement. Below MySQL's eq_range_index_dive_limit
+ * (200), so the optimizer estimates each wave's range from the index itself
+ * and reads only the drops since the cutoff.
+ */
+export const HOT_WAVE_COUNT_WAVES_PER_STATEMENT = 100;
+
+/** A wave reaches the hot list with drops from at least this many authors. */
+export const HOT_WAVE_MIN_AUTHORS = 3;
+
+type HotWaveCountRow = {
+  wave_id: string;
+  drop_count: number | string;
+  author_count: number | string;
+};
+
+/**
+ * Wave ids in the order MySQL's utf8mb4_0900_ai_ci sorts them: wave ids are
+ * UUIDs or 0x chain ids, whose characters sort the same in that collation as
+ * their lower case does by code point.
+ */
+function compareWaveIds(a: string, b: string): number {
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  if (left < right) return -1;
+  return left > right ? 1 : 0;
+}
 
 type WaveOverviewCandidateRow = {
   wave_id: string;
@@ -3200,57 +3248,169 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  async findHotWaves({
-    cutoffTimestamp,
-    limit,
-    offset = 0,
-    authenticated_user_id,
-    exclude_followed
-  }: {
-    cutoffTimestamp: number;
-    limit: number;
-    offset?: number;
-    authenticated_user_id: string | null;
-    exclude_followed: boolean;
-  }): Promise<WaveEntity[]> {
-    return this.db
-      .execute<RawWaveEntity>(
-        `with hot_waves as (
-          select w.id, count(*) as drop_count
-          from ${legacyGetView(WAVES_TABLE)} w
-          join ${DROPS_TABLE} d on d.wave_id = w.id
-          ${
-            exclude_followed
-              ? `left join ${IDENTITY_SUBSCRIPTIONS_TABLE} f
-                  on f.subscriber_id = :authenticated_user_id
-                 and f.target_id = w.id
-                 and f.target_type = :wave_target_type
-                 and f.target_action = :drop_created_action`
-              : ``
-          }
-          where d.created_at >= :cutoffTimestamp
-            and w.visibility_group_id is null
-            and w.chat_group_id is null
-            and w.parent_wave_id is null
-            ${exclude_followed ? `and f.id is null` : ``}
-	          group by w.id
-	          having count(distinct d.author_id) >= 3
-	          order by drop_count desc, w.id
-	          limit :limit offset :offset
-	        )
-	        select w.* from ${legacyGetView(WAVES_TABLE)} w
-	        join hot_waves hw on hw.id = w.id
-        order by hw.drop_count desc, w.id`,
+  /**
+   * Hot waves: public root waves with drops from at least
+   * HOT_WAVE_MIN_AUTHORS authors since the cutoff, most drops first.
+   *
+   * Three steps, so the drops scan gets each wave id as a constant and reads
+   * only the drops since the cutoff (a range on idx_drop_wave_created_at).
+   * Joined to the waves in one statement, MySQL read every drop of every
+   * public wave on each call (about 3.5 s in production in December 2026).
+   */
+  async findHotWaves(
+    {
+      cutoffTimestamp,
+      limit,
+      offset = 0,
+      authenticated_user_id,
+      exclude_followed
+    }: {
+      cutoffTimestamp: number;
+      limit: number;
+      offset?: number;
+      authenticated_user_id: string | null;
+      exclude_followed: boolean;
+    },
+    ctx: RequestContext = {}
+  ): Promise<WaveEntity[]> {
+    return await Timer.timed(
+      ctx.timer,
+      `${this.constructor.name}->findHotWaves`,
+      async () => {
+        const candidateIds = await this.findHotWaveCandidateIds(
+          { cutoffTimestamp, authenticated_user_id, exclude_followed },
+          ctx
+        );
+        const counts = await this.countHotWaveDropsSince(
+          candidateIds,
+          cutoffTimestamp,
+          ctx
+        );
+        const pageIds = counts
+          .filter((count) => count.authorCount >= HOT_WAVE_MIN_AUTHORS)
+          .sort(
+            (a, b) =>
+              b.dropCount - a.dropCount || compareWaveIds(a.waveId, b.waveId)
+          )
+          .slice(offset, offset + limit)
+          .map((count) => count.waveId);
+        if (!pageIds.length) {
+          return [];
+        }
+        const rows = await this.db.execute<RawWaveEntity>(
+          `select w.* from ${legacyGetView(WAVES_TABLE)} w where w.id in (:waveIds)`,
+          { waveIds: pageIds },
+          ctx.connection ? { wrappedConnection: ctx.connection } : undefined
+        );
+        const wavesById = new Map(
+          rows.map((row) => [row.id, this.parseWaveEntity(row)])
+        );
+        return pageIds.flatMap((id) => {
+          const wave = wavesById.get(id);
+          return wave ? [wave] : [];
+        });
+      }
+    );
+  }
+
+  /**
+   * The public root waves (not followed, with exclude_followed) whose
+   * latest drop is at or after the cutoff. Every drop insert sets its
+   * wave's latest_drop_timestamp to the insert time, and a deletion sets it
+   * to the newest drop left, so every wave with a drop since the cutoff is
+   * here. An API post writes it after its commit; if that write fails,
+   * waveDropMetricsRefreshLoop recounts the wave within a minute, and a
+   * rebuild recounts after it finishes. Until then the wave is not listed.
+   */
+  private async findHotWaveCandidateIds(
+    {
+      cutoffTimestamp,
+      authenticated_user_id,
+      exclude_followed
+    }: {
+      readonly cutoffTimestamp: number;
+      readonly authenticated_user_id: string | null;
+      readonly exclude_followed: boolean;
+    },
+    ctx: RequestContext
+  ): Promise<string[]> {
+    // visibility_group_id, chat_group_id and parent_wave_id are the same in
+    // the base table and in its legacy GET view.
+    const rows = await withoutLegacyCompetitionGetFacade(() =>
+      this.db.execute<{ id: string }>(
+        `select w.id
+         from ${WAVE_METRICS_TABLE} wm
+         join ${WAVES_TABLE} w on w.id = wm.wave_id
+         ${
+           exclude_followed
+             ? `left join ${IDENTITY_SUBSCRIPTIONS_TABLE} f
+                 on f.subscriber_id = :authenticated_user_id
+                and f.target_id = w.id
+                and f.target_type = :wave_target_type
+                and f.target_action = :drop_created_action`
+             : ``
+         }
+         where wm.latest_drop_timestamp >= :cutoffTimestamp
+           and w.visibility_group_id is null
+           and w.chat_group_id is null
+           and w.parent_wave_id is null
+           ${exclude_followed ? `and f.id is null` : ``}`,
         {
           cutoffTimestamp,
-          limit,
-          offset,
           authenticated_user_id,
           wave_target_type: ActivityEventTargetType.WAVE,
           drop_created_action: ActivityEventAction.DROP_CREATED
-        }
+        },
+        ctx.connection ? { wrappedConnection: ctx.connection } : undefined
       )
-      .then((res) => res.map((it) => this.parseWaveEntity(it)));
+    );
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Each listed wave with drops since the cutoff: its drop and distinct
+   * author counts. Each statement lists its wave ids as constants beside
+   * the cutoff, a range on idx_drop_wave_created_at per wave. One statement
+   * at a time, on at most one pooled connection.
+   */
+  private async countHotWaveDropsSince(
+    waveIds: string[],
+    cutoffTimestamp: number,
+    ctx: RequestContext
+  ): Promise<{ waveId: string; dropCount: number; authorCount: number }[]> {
+    const chunks = chunkSqlInListValues(
+      waveIds,
+      SQL_IN_LIST_CHUNK_BYTES,
+      HOT_WAVE_COUNT_WAVES_PER_STATEMENT
+    );
+    const rows = await chunks.reduce<Promise<HotWaveCountRow[]>>(
+      (previous, chunk) =>
+        previous.then(async (counted) =>
+          counted.concat(
+            await withoutLegacyCompetitionGetFacade(() =>
+              this.db.execute<HotWaveCountRow>(
+                `select d.wave_id as wave_id,
+                        count(*) as drop_count,
+                        count(distinct d.author_id) as author_count
+                 from ${DROPS_TABLE} d
+                 where d.wave_id in (:waveIds)
+                   and d.created_at >= :cutoffTimestamp
+                 group by d.wave_id`,
+                { waveIds: chunk, cutoffTimestamp },
+                ctx.connection
+                  ? { wrappedConnection: ctx.connection }
+                  : undefined
+              )
+            )
+          )
+        ),
+      Promise.resolve([])
+    );
+    return rows.map((row) => ({
+      waveId: row.wave_id,
+      dropCount: Number(row.drop_count),
+      authorCount: Number(row.author_count)
+    }));
   }
 
   public async findAllRootWaveIds(
@@ -4758,46 +4918,10 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
     waveIds: string[],
     connection: ConnectionWrapper<any> | undefined
   ): Promise<Record<string, WaveUnreadSummary>> {
-    // Reader metrics are the unread baseline source of truth. Without a
-    // reader row we do not infer unread drops from old wave history. All
-    // consumed drop/wave fields pass through the compatibility views.
     // Every input below has a cache invalidation (see wave-unread-cache.ts):
     // drops (insert/delete), reader metrics, identity mutes, profile blocks
     // and the wave's chat_replies_collapsed.
-    const dbresult = await withoutLegacyCompetitionGetFacade(() =>
-      this.db.execute<WaveUnreadSummaryRow>(
-        `
-            SELECT d.wave_id AS wave_id,
-                   COUNT(d.id) AS unread_drops_count,
-                   MIN(d.serial_no) AS first_unread_drop_serial_no
-            FROM ${DROPS_TABLE} d
-            JOIN ${WAVE_READER_METRICS_TABLE} r
-              ON r.wave_id = d.wave_id
-              AND r.reader_id = :identityId
-            JOIN ${legacyGetView(WAVES_TABLE)} w
-              ON w.id = d.wave_id
-            LEFT JOIN ${IDENTITY_MUTES_TABLE} im
-              ON im.muter_id = :identityId
-              AND im.muted_identity_id = d.author_id
-            LEFT JOIN ${CONTENT_MODERATION_PROFILE_BLOCKS_TABLE} profile_block
-              ON profile_block.blocker_profile_id = :identityId
-              AND profile_block.blocked_profile_id = d.author_id
-            WHERE d.wave_id IN (:waveIds)
-              AND d.author_id != :identityId
-              AND im.id IS NULL
-              AND profile_block.id IS NULL
-              AND d.created_at > r.latest_read_timestamp
-              AND r.muted = false
-              -- Collapsed replies live in threads, not the main feed.
-              AND (d.reply_to_drop_id IS NULL OR w.chat_replies_collapsed = false)
-            GROUP BY d.wave_id
-          `,
-        { identityId, waveIds },
-        { wrappedConnection: connection }
-      )
-    );
-
-    const emptySummariesByWaveId = waveIds.reduce(
+    const summariesByWaveId = waveIds.reduce(
       (acc, waveId) => {
         acc[waveId] = {
           unread_drops_count: 0,
@@ -4807,16 +4931,125 @@ export class WavesApiDb extends LazyDbAccessCompatibleService {
       },
       {} as Record<string, WaveUnreadSummary>
     );
-    const summariesByWaveId = dbresult.reduce((acc, row) => {
-      acc[row.wave_id] = {
+    // Two steps, so each wave's read position reaches the drops scan as a
+    // constant: MySQL then reads only the drops after it (a range on
+    // idx_drop_wave_created_at). Joined to the reader rows in one statement,
+    // it read every drop of every listed wave once two or more were listed.
+    const readPositions = await this.findUnmutedWaveReadPositions(
+      identityId,
+      waveIds,
+      connection
+    );
+    const statements: WaveReadPosition[][] = [];
+    for (
+      let start = 0;
+      start < readPositions.length;
+      start += UNREAD_COUNT_WAVES_PER_STATEMENT
+    ) {
+      statements.push(
+        readPositions.slice(start, start + UNREAD_COUNT_WAVES_PER_STATEMENT)
+      );
+    }
+    // One statement at a time, on the caller's transaction connection or on
+    // at most one pooled connection at a time (each statement borrows its
+    // own, so the two steps share no snapshot outside a transaction). The
+    // overview reads run beside other queries on a 10-connection pool, and a
+    // count statement for caught-up readers takes a few ms.
+    const rows = await statements.reduce<Promise<WaveUnreadSummaryRow[]>>(
+      (previous, positions) =>
+        previous.then(async (counted) =>
+          counted.concat(
+            await this.countUnreadDropsAfterReadPositions(
+              identityId,
+              positions,
+              connection
+            )
+          )
+        ),
+      Promise.resolve([])
+    );
+    for (const row of rows) {
+      summariesByWaveId[row.wave_id] = {
         unread_drops_count: Number(row.unread_drops_count),
         first_unread_drop_serial_no: this.toNullableNumber(
           row.first_unread_drop_serial_no
         )
       };
-      return acc;
-    }, emptySummariesByWaveId);
+    }
     return summariesByWaveId;
+  }
+
+  /**
+   * The reader's position in each listed wave they have not muted. Reader
+   * metrics are the unread baseline source of truth: without a reader row we
+   * do not infer unread drops from old wave history.
+   */
+  private async findUnmutedWaveReadPositions(
+    identityId: string,
+    waveIds: string[],
+    connection: ConnectionWrapper<any> | undefined
+  ): Promise<WaveReadPosition[]> {
+    const rows = await querySqlInListChunks(
+      waveIds,
+      (chunk) =>
+        withoutLegacyCompetitionGetFacade(() =>
+          this.db.execute<WaveReadPositionRow>(
+            `
+              SELECT r.wave_id AS wave_id,
+                     r.latest_read_timestamp AS latest_read_timestamp,
+                     w.chat_replies_collapsed AS chat_replies_collapsed
+              FROM ${WAVE_READER_METRICS_TABLE} r
+              JOIN ${legacyGetView(WAVES_TABLE)} w
+                ON w.id = r.wave_id
+              WHERE r.reader_id = :identityId
+                AND r.wave_id IN (:waveIds)
+                AND r.muted = false
+            `,
+            { identityId, waveIds: chunk },
+            { wrappedConnection: connection }
+          )
+        ),
+      { sequential: true }
+    );
+    return rows.map((row) => ({
+      waveId: row.wave_id,
+      latestReadTimestamp: Number(row.latest_read_timestamp),
+      chatRepliesCollapsed: Boolean(Number(row.chat_replies_collapsed))
+    }));
+  }
+
+  /**
+   * One UNION ALL branch per wave, each with its wave id and read position
+   * bound as constants, so each is a range scan from the read position on.
+   * A branch always returns one row (a count of 0 when nothing is unread).
+   */
+  private async countUnreadDropsAfterReadPositions(
+    identityId: string,
+    readPositions: WaveReadPosition[],
+    connection: ConnectionWrapper<any> | undefined
+  ): Promise<WaveUnreadSummaryRow[]> {
+    const params: Record<string, string | number> = { identityId };
+    const branches = readPositions.map((position, index) => {
+      params[`waveId${index}`] = position.waveId;
+      params[`readAt${index}`] = position.latestReadTimestamp;
+      // Collapsed replies live in threads, not the main feed.
+      const replyFilter = position.chatRepliesCollapsed
+        ? 'AND d.reply_to_drop_id IS NULL'
+        : '';
+      return `SELECT :waveId${index} AS wave_id, COUNT(*) AS unread_drops_count, MIN(d.serial_no) AS first_unread_drop_serial_no
+  FROM ${DROPS_TABLE} d
+  LEFT JOIN ${IDENTITY_MUTES_TABLE} im ON im.muter_id = :identityId AND im.muted_identity_id = d.author_id
+  LEFT JOIN ${CONTENT_MODERATION_PROFILE_BLOCKS_TABLE} profile_block ON profile_block.blocker_profile_id = :identityId AND profile_block.blocked_profile_id = d.author_id
+  WHERE d.wave_id = :waveId${index} AND d.created_at > :readAt${index}
+  AND d.author_id != :identityId AND im.id IS NULL AND profile_block.id IS NULL ${replyFilter}`;
+    });
+    return await withoutLegacyCompetitionGetFacade(() =>
+      this.db.execute<WaveUnreadSummaryRow>(
+        branches.join('\nUNION ALL\n'),
+        params,
+        { wrappedConnection: connection }
+      )
+    );
   }
 
   async findIdentityUnreadDropsCountByWaveId(

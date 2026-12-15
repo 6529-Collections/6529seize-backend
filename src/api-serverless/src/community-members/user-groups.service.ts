@@ -55,6 +55,8 @@ import { Time, Timer } from '@/time';
 import * as mcache from 'memory-cache';
 import { RequestContext } from '@/request.context';
 import { readWaveCatalogueWithDiagnostics } from './wave-catalogue-read-diagnostics';
+import { membershipEligibilityUnavailable } from './eligibility-unavailable';
+import { readEligibilityRedis } from './eligibility-redis-retry';
 import {
   movingWaveRefusal,
   wavesFreezeAtMs,
@@ -1129,12 +1131,7 @@ export class UserGroupsService {
           timeout = setTimeout(() => {
             controller.abort();
             logger.warn('[ELIGIBILITY_COORDINATION] {"outcome":"timeout"}');
-            reject(
-              new CustomApiCompliantException(
-                503,
-                'Membership eligibility is temporarily unavailable'
-              )
-            );
+            reject(membershipEligibilityUnavailable('timeout'));
           }, ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
         })
       ]).finally(() => clearTimeout(timeout));
@@ -1518,10 +1515,7 @@ export class UserGroupsService {
     logger.warn(
       `[ELIGIBILITY_COORDINATION] ${JSON.stringify({ outcome: reason })}`
     );
-    throw new CustomApiCompliantException(
-      503,
-      'Membership eligibility is temporarily unavailable'
-    );
+    throw membershipEligibilityUnavailable(reason);
   }
 
   private logEligibilityRead(param: {
@@ -1602,7 +1596,9 @@ export class UserGroupsService {
     profileId: string
   ): Promise<string> {
     try {
-      return await readEligibleGroupsInvalidation(profileId);
+      return await readEligibilityRedis('invalidation', () =>
+        readEligibleGroupsInvalidation(profileId)
+      );
     } catch {
       this.eligibilityUnavailable('invalidation_read_redis_error');
     }
@@ -1621,7 +1617,10 @@ export class UserGroupsService {
       async () => {
         let cachedVersion: string | null;
         try {
-          cachedVersion = await redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY);
+          cachedVersion = await readEligibilityRedis(
+            'wave_groups_version',
+            () => redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY)
+          );
         } catch {
           this.eligibilityUnavailable('version_redis_error');
         }
@@ -1649,8 +1648,8 @@ export class UserGroupsService {
       async () => {
         let cachedValue: string | null;
         try {
-          cachedValue = await redisClient.get(
-            this.getEligibleGroupsRedisCacheKey(profileId)
+          cachedValue = await readEligibilityRedis('result', () =>
+            redisClient.get(this.getEligibleGroupsRedisCacheKey(profileId))
           );
         } catch {
           this.eligibilityUnavailable('result_redis_error');

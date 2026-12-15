@@ -69,6 +69,11 @@ import {
   applyMarketDepthKindFirstActivityIndex,
   MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
 } from './market-depth-kind-first-activity-index';
+import {
+  applyTransactionsAddressDateIndexes,
+  TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
+} from './transactions-address-date-indexes';
+import { Transaction } from '@/entities/ITransaction';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -164,6 +169,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
+      scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
       scope !== 'validator-accounts' &&
@@ -462,6 +468,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyTransactionsAddressDateIndexes,
+      {
+        logger,
+        entities: [Transaction],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED TRANSACTIONS ADDRESS DATE INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -523,6 +544,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+        await applyTransactionsAddressDateIndexes();
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up
