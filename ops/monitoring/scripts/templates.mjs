@@ -139,7 +139,7 @@ function functionResource(
     Properties: {
       CodeUri: 'dist/',
       Handler: `handlers.${handler}`,
-      Runtime: 'nodejs22.x',
+      Runtime: 'nodejs24.x',
       Architectures: ['arm64'],
       MemorySize: 256,
       Timeout: 30,
@@ -1075,13 +1075,20 @@ function platformAlarm(name, metric, environment) {
   };
 }
 
+// Services live on staging whose production log groups do not exist yet.
+// Enroll each one's production log groups after its production rollout
+// creates them: signedRecordLogLoop, and validatorRosterLoop, whose first
+// production deploy waits for an administrator-attached deploy policy.
+const PROD_SOURCE_DEFERRED = new Set([
+  'signedRecordLogLoop',
+  'validatorRosterLoop'
+]);
+
 function sourceTemplate(environment) {
-  // Signed Record Log is live on staging. Enroll its production log groups
-  // after the independent signedRecordLogLoop rollout creates them.
   const services = observedServices.filter(
     (service) =>
       inSourceRegion(service, environment) &&
-      !(environment === 'prod' && service.name === 'signedRecordLogLoop')
+      !(environment === 'prod' && PROD_SOURCE_DEFERRED.has(service.name))
   );
   const otherRegions = observedServices.filter(
     (service) =>
@@ -1163,7 +1170,7 @@ function sourceTemplate(environment) {
     Properties: {
       CodeUri: 'dist/',
       Handler: 'handlers.logs',
-      Runtime: 'nodejs22.x',
+      Runtime: 'nodejs24.x',
       FunctionName: sub('seize-monitoring-${Environment}-logs'),
       Role: attr('LogRole'),
       Architectures: ['arm64'],

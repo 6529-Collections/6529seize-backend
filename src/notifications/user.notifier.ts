@@ -180,7 +180,8 @@ export class UserNotifier {
       amount,
       rater_rating,
       total,
-      category
+      category,
+      proxy_id
     }: IdentityRepNotificationData,
     connection?: ConnectionWrapper<any>
   ) {
@@ -195,7 +196,13 @@ export class UserNotifier {
           related_drop_2_part_no: null,
           wave_id: null,
           cause: IdentityNotificationCause.IDENTITY_REP,
-          additional_data: { amount, rater_rating, total, category },
+          additional_data: {
+            amount,
+            rater_rating,
+            total,
+            category,
+            ...(proxy_id ? { proxy_id } : {})
+          },
           visibility_group_id: null
         },
         connection
@@ -209,7 +216,8 @@ export class UserNotifier {
       rated_id,
       amount,
       rater_rating,
-      total
+      total,
+      proxy_id
     }: IdentityNicNotificationData,
     connection?: ConnectionWrapper<any>
   ) {
@@ -224,7 +232,12 @@ export class UserNotifier {
           related_drop_2_part_no: null,
           wave_id: null,
           cause: IdentityNotificationCause.IDENTITY_NIC,
-          additional_data: { amount, rater_rating, total },
+          additional_data: {
+            amount,
+            rater_rating,
+            total,
+            ...(proxy_id ? { proxy_id } : {})
+          },
           visibility_group_id: null
         },
         connection

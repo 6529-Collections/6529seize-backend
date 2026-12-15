@@ -102,6 +102,7 @@ function fixture(
         (group) =>
           ({
             id: group.id,
+            chain_id: null,
             name: 'synthetic group',
             created_at: 0,
             created_by: mock<ApiProfileMin>(),

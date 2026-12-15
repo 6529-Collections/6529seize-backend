@@ -4689,3 +4689,146 @@ describe('ChainGatewayClient handle limits', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('proxy TDH grants', () => {
+  const GRANT = '0x' + 'dd'.repeat(32);
+  const OTHER_GRANT = '0x' + 'ee'.repeat(32);
+  const grant = (grantId: string) => ({
+    grantId,
+    index: 0,
+    grantor: PA,
+    grantee: { kind: 'wallet', principalId: null, wallet: WALLET1 },
+    status: 'active'
+  });
+  const notFound = (message: string) => () => ({
+    status: 404,
+    json: { read: stamp(10), error: { code: 'not_found', message } }
+  });
+
+  it('reads one grant by its id', async () => {
+    const { client, calls } = setup(
+      withStatus(
+        (call) => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: grant(decodeURIComponent(path(call).split('/')[4] ?? '')),
+            next: null
+          }
+        }),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant('0x' + 'DD'.repeat(32))).toEqual(
+      grant(GRANT)
+    );
+    expect(reads(calls).map(path)).toEqual([`/v1/ptdh/grants/${GRANT}`]);
+  });
+
+  it('reads a grant to an identity', async () => {
+    const toIdentity = {
+      ...grant(GRANT),
+      grantee: { kind: 'identity', principalId: PA, wallet: null }
+    };
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(10), data: toIdentity, next: null }
+        }),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant(GRANT)).toEqual(toIdentity);
+  });
+
+  it('answers null when the node has no such grant', async () => {
+    const { client } = setup(
+      withStatus(
+        notFound(
+          'no grant has that id (it never existed, or it ended and settled)'
+        ),
+        10
+      )
+    );
+    expect(await client.getPtdhGrant(GRANT)).toBeNull();
+  });
+
+  it('refuses a node without the route, never as no grant', async () => {
+    const { client } = setup(withStatus(notFound('no such route'), 10));
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'not_held',
+      status: 404
+    });
+  });
+
+  it('refuses an answer of another grant', async () => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: { read: stamp(10), data: grant(OTHER_GRANT), next: null }
+        }),
+        10
+      )
+    );
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+  });
+
+  it.each([
+    ['no grantor', { grantor: undefined }],
+    ['a grantor that is not a principal id', { grantor: '0x1234' }],
+    ['no grantee', { grantee: null }],
+    ['a grantee of another kind', { grantee: { kind: 'group' } }],
+    [
+      "a grantee whose wallet isn't one",
+      { grantee: { kind: 'wallet', principalId: null, wallet: 7 } }
+    ],
+    [
+      "a grantee whose principal id isn't one",
+      { grantee: { kind: 'identity', principalId: 'carol', wallet: null } }
+    ],
+    [
+      'an identity grantee without a principal id',
+      { grantee: { kind: 'identity', principalId: null, wallet: WALLET1 } }
+    ],
+    [
+      'a wallet grantee without a wallet',
+      { grantee: { kind: 'wallet', principalId: PA, wallet: null } }
+    ]
+  ])('refuses a grant with %s as bad_answer', async (_name, fields) => {
+    const { client } = setup(
+      withStatus(
+        () => ({
+          status: 200,
+          json: {
+            read: stamp(10),
+            data: { ...grant(GRANT), ...fields },
+            next: null
+          }
+        }),
+        10
+      )
+    );
+    await expect(client.getPtdhGrant(GRANT)).rejects.toMatchObject({
+      code: 'bad_answer',
+      message: expect.stringContaining(
+        'a grant whose grantor or grantee cannot be read'
+      )
+    });
+  });
+
+  it.each([
+    ['an empty grant id', ''],
+    ['a short grant id', '0xab'],
+    ['a wallet for a grant id', WALLET1]
+  ])('refuses %s before asking', async (_name, grantId) => {
+    const { client, calls } = setup(withStatus(() => new Error('not asked')));
+    await expect(client.getPtdhGrant(grantId)).rejects.toMatchObject({
+      code: 'bad_request'
+    });
+    expect(calls).toHaveLength(0);
+  });
+});

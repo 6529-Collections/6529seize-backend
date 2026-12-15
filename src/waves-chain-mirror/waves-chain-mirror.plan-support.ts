@@ -1,3 +1,4 @@
+import { entryVersions, isEditedEntry } from './waves-chain-mirror.edits';
 import { entryDropIdOf } from './waves-chain-mirror.ids';
 import {
   ChainDecisionState,
@@ -66,6 +67,8 @@ export function addCounts(
 /**
  * Each chain entry's 6529.io entry row: an imported entry's by its drop id
  * (the legacy id), an entry made on the chain's by its chain id as drop id.
+ * An edited entry's versions share the first version's drop and row: the
+ * row is the latest version's, and an edited (replaced) version has none.
  * Entries 6529.io has no row of are left out.
  */
 export function mapEntries(
@@ -73,10 +76,38 @@ export function mapEntries(
   targetEntries: readonly TargetEntry[]
 ): Map<string, TargetEntry> {
   const byDrop = new Map(targetEntries.map((e) => [e.dropId.toLowerCase(), e]));
+  const versions = entryVersions({ entries: chainEntries });
   const out = new Map<string, TargetEntry>();
   for (const entry of chainEntries) {
-    const target = byDrop.get(entryDropIdOf(entry));
+    if (isEditedEntry(entry)) continue;
+    const target = byDrop.get(
+      entry.legacyId === null
+        ? versions.rootOf(entry.entryId)
+        : entryDropIdOf(entry)
+    );
     if (target) out.set(entry.entryId, target);
+  }
+  return out;
+}
+
+/**
+ * The rows of a decision's edited (replaced) versions, for their history:
+ * each one's latest version's row, by the first version's drop. Votes on
+ * a version before its edit stay in that row's history, reset at the edit.
+ */
+export function editedVersionRows(
+  chainEntries: readonly ChainEntryRow[],
+  entries: ReadonlyMap<string, TargetEntry>
+): Map<string, TargetEntry> {
+  const byDrop = new Map(
+    Array.from(entries.values()).map((e) => [e.dropId.toLowerCase(), e])
+  );
+  const versions = entryVersions({ entries: chainEntries });
+  const out = new Map<string, TargetEntry>();
+  for (const entry of chainEntries) {
+    if (!isEditedEntry(entry) || entry.legacyId !== null) continue;
+    const row = byDrop.get(versions.rootOf(entry.entryId));
+    if (row) out.set(entry.entryId, row);
   }
   return out;
 }
@@ -174,11 +205,18 @@ export function historyReadOf(chain: ChainDecisionState): HistoryRead | null {
     ? (newest.data.winners as unknown[])
     : [];
   const entries = new Map(chain.entries.map((e) => [e.entryId, e]));
+  const versions = entryVersions(chain);
   const winnerDropIds = winners.flatMap((w) => {
     const entryId = (w as Record<string, unknown> | null)?.entryId;
     const entry =
       typeof entryId === 'string' ? entries.get(entryId.toLowerCase()) : null;
-    return entry ? [entryDropIdOf(entry)] : [];
+    if (!entry) return [];
+    // An edited entry's latest version wins under its first version's drop.
+    return [
+      entry.legacyId === null
+        ? versions.rootOf(entry.entryId)
+        : entryDropIdOf(entry)
+    ];
   });
   return { since, winnerDropIds };
 }

@@ -400,7 +400,8 @@ describeWithSeed(
             });
           }
           const notifier = new WsListenersNotifier(appSockets, repo, {
-            getViewerContextsForDrop: async () => ({})
+            getViewerContextsForDrop: async () => ({}),
+            findBlockedProfilePairs: async () => []
           });
           const notify = (drop: ApiDrop) => {
             if (kind === 'reaction')

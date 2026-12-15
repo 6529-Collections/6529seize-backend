@@ -92,6 +92,10 @@ export async function provisionWorkerDatabases({
   await executeRootQuery(
     `GRANT PROCESS ON *.* TO ${mysql.escape(appUser)}@'%'`
   );
+  // Market-depth lock diagnostics read lock waits and statements from here.
+  await executeRootQuery(
+    `GRANT SELECT ON performance_schema.* TO ${mysql.escape(appUser)}@'%'`
+  );
   await executeRootQuery('FLUSH PRIVILEGES');
 }
 

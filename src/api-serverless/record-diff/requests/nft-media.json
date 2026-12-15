@@ -1,0 +1,15 @@
+{
+  "description": "GET /api/nfts/{contract}/media for every collection it knows. Rows come in random order, so only their count and keys are compared.",
+  "ignore": ["/*/id", "/*/image", "/*/image_compact", "/*/animation", "/*/animation_compact"],
+  "requests": [
+    { "name": "memes", "path": "/api/nfts/0x33fd426905f149f8376e227d0c9d3340aad17af1/media" },
+    { "name": "memes mixed case", "path": "/api/nfts/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/media" },
+    { "name": "memes signed in", "path": "/api/nfts/0x33fd426905f149f8376e227d0c9d3340aad17af1/media", "auth": true },
+    { "name": "gradients", "path": "/api/nfts/0x0c58ef43ff3032005e472cb5709f8908acb00205/media" },
+    { "name": "meme lab", "path": "/api/nfts/0x4db52a61dc491e15a2f78f5ac001c14ffe3568cb/media" },
+    { "name": "rememes", "path": "/api/nfts/rememes/media" },
+    { "name": "nextgen", "path": "/api/nfts/nextgen/media" },
+    { "name": "unknown contract", "path": "/api/nfts/0x0000000000000000000000000000000000000000/media" },
+    { "name": "trailing slash", "path": "/api/nfts/rememes/media/" }
+  ]
+}

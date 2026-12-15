@@ -5,7 +5,7 @@ package:
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 3072
   timeout: 900
   architecture: x86_64

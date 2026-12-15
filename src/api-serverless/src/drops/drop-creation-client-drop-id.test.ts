@@ -205,7 +205,8 @@ describe('DropCreationApiService.createDrop with client_drop_id (R11-5)', () => 
         id: 'new-drop',
         client_drop_id: CLIENT_DROP_ID
       }),
-      expect.anything()
+      expect.anything(),
+      { newDrop: true }
     );
   });
 

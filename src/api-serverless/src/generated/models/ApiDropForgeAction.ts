@@ -16,7 +16,19 @@ import { ApiDropForgeSupplyEvidence } from '../models/ApiDropForgeSupplyEvidence
 import { HttpFile } from '../http/http';
 
 export class ApiDropForgeAction {
+    /**
+    * The indexed supply must include the verified manual Research receipt
+    */
+    'waiting_for_finalized_supply'?: boolean;
     'manual_transaction'?: ApiDropForgeManualProgress;
+    /**
+    * Confirmations observed for the current automated transaction
+    */
+    'confirmations'?: number;
+    /**
+    * Confirmations required to settle the automated transaction
+    */
+    'required_confirmations'?: number;
     'supply_evidence'?: ApiDropForgeSupplyEvidence;
     'payment_recipient'?: string | null;
     'payment_amount_wei'?: string | null;
@@ -65,9 +77,27 @@ export class ApiDropForgeAction {
 
     static readonly attributeTypeMap: Array<{name: string, baseName: string, type: string, format: string}> = [
         {
+            "name": "waiting_for_finalized_supply",
+            "baseName": "waiting_for_finalized_supply",
+            "type": "boolean",
+            "format": ""
+        },
+        {
             "name": "manual_transaction",
             "baseName": "manual_transaction",
             "type": "ApiDropForgeManualProgress",
+            "format": ""
+        },
+        {
+            "name": "confirmations",
+            "baseName": "confirmations",
+            "type": "number",
+            "format": ""
+        },
+        {
+            "name": "required_confirmations",
+            "baseName": "required_confirmations",
+            "type": "number",
             "format": ""
         },
         {

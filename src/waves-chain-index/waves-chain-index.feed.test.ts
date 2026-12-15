@@ -253,3 +253,54 @@ describe('the order of ids in feed batches', () => {
     ]);
   });
 });
+
+describe('feedEffects: submission edits (rule version 16)', () => {
+  const OLD = id('e1');
+  const NEXT = id('e2');
+  // The link and the edit's block, whatever order the block's records take.
+  const LINK = { next: NEXT, height: 10 };
+  const edit = {
+    family: '0x0617',
+    keyFields: { entryId: OLD },
+    valueFields: { next: NEXT }
+  };
+  const records = [
+    { family: '0x0603', keyFields: { entryId: OLD } },
+    { family: '0x0603', keyFields: { entryId: NEXT } },
+    edit
+  ];
+
+  it('follows EntryEditedTo in the feed', () => {
+    expect(WAVES_FEED_FAMILIES).toContain('0x0617');
+  });
+
+  it("reads both entries again and keeps the edited one's link", () => {
+    const effects = feedEffects({ blocks: [block(10, [edit])] });
+    expect(Array.from(effects.entries).sort()).toEqual([OLD, NEXT].sort());
+    expect(Array.from(effects.edits)).toEqual([[OLD, LINK]]);
+  });
+
+  it('keeps the link whatever order the records of the block come in', () => {
+    const orders = [
+      records,
+      [...records].reverse(),
+      [records[1], edit, records[0]],
+      [edit, records[0], records[1]]
+    ];
+    for (const order of orders) {
+      const effects = feedEffects({ blocks: [block(10, order)] });
+      expect(Array.from(effects.edits)).toEqual([[OLD, LINK]]);
+      expect(Array.from(effects.entries).sort()).toEqual([OLD, NEXT].sort());
+    }
+  });
+
+  it('gives every part of a block its edits', () => {
+    const effects = feedEffects({ blocks: [block(10, records)] });
+    for (let n = 0; n < 5; n++) effects.groups.add(id(`a${n}`));
+    const parts = splitFeedEffects(effects, 2);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(Array.from(part.edits)).toEqual([[OLD, LINK]]);
+    }
+  });
+});

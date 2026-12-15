@@ -1,0 +1,80 @@
+{
+  "description": "GET /api/community-members: search and top members, anonymous and signed in, with invalid values.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "top",
+      "path": "/api/community-members/top?page_size=5",
+      "capture": {
+        "handle": "/data/0/display",
+        "wallet": "/data/0/detail_view_key"
+      }
+    },
+    {
+      "name": "top signed in",
+      "path": "/api/community-members/top?page_size=5",
+      "auth": true
+    },
+    {
+      "name": "top by rep ascending, page 2",
+      "path": "/api/community-members/top?sort=rep&sort_direction=ASC&page=2&page_size=3"
+    },
+    {
+      "name": "top by combined tdh",
+      "path": "/api/community-members/top?sort=combined_tdh&page_size=3"
+    },
+    {
+      "name": "top unknown group",
+      "path": "/api/community-members/top?group_id=no-such-group&page_size=3"
+    },
+    {
+      "name": "top page size zero",
+      "path": "/api/community-members/top?page_size=0"
+    },
+    {
+      "name": "top unknown sort",
+      "path": "/api/community-members/top?sort=nope"
+    },
+    {
+      "name": "top trailing slash",
+      "path": "/api/community-members/top/?page_size=2"
+    },
+    {
+      "name": "search without param",
+      "path": "/api/community-members"
+    },
+    {
+      "name": "search trailing slash",
+      "path": "/api/community-members/"
+    },
+    {
+      "name": "search by handle",
+      "path": "/api/community-members?param={handle}"
+    },
+    {
+      "name": "search by handle, profile owners, by level",
+      "path": "/api/community-members?param={handle}&only_profile_owners=true&sort=level"
+    },
+    {
+      "name": "search by wallet",
+      "path": "/api/community-members?param={wallet}"
+    },
+    {
+      "name": "search short text",
+      "path": "/api/community-members?param=ab"
+    },
+    {
+      "name": "search unknown sort",
+      "path": "/api/community-members?param=pun&sort=unknown"
+    },
+    {
+      "name": "search repeated param",
+      "path": "/api/community-members?param=pun&param=abc"
+    },
+    {
+      "name": "search signed in",
+      "path": "/api/community-members?param=pun",
+      "auth": true
+    }
+  ]
+}

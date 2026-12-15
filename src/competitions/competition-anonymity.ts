@@ -48,6 +48,8 @@ export function anonymousCompetitionAuthor<T extends { id: string | null }>(
 ): T {
   return {
     id: stableUuid(ANONYMOUS_AUTHOR_NAMESPACE, dropId),
+    // The real identity's chain id would name the author.
+    chain_id: null,
     is_anonymous: true,
     handle: 'Anonymous',
     ...('normalised_handle' in profile

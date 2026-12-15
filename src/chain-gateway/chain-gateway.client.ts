@@ -22,6 +22,7 @@ import {
   ChainMembershipWallet,
   ChainPage,
   ChainPageOptions,
+  ChainPtdhGrant,
   ChainRating,
   ChainRatingMatter,
   ChainRatingTotal,
@@ -819,6 +820,32 @@ const UUID_ARG =
   /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 /**
+ * Whether a proxy TDH grant's grantor and grantee are as the node gives
+ * them: the grantor a principal id, the grantee an identity with its
+ * principal id or a wallet with its address, and the other field one or
+ * null. Any status passes.
+ */
+function isPtdhGrant(value: ChainPtdhGrant): boolean {
+  const grantee = value.grantee as Partial<ChainPtdhGrant['grantee']> | null;
+  const one = (it: unknown, valid: RegExp) =>
+    typeof it === 'string' && valid.test(it);
+  const oneOrNull = (it: unknown, valid: RegExp) =>
+    it === null || one(it, valid);
+  if (!grantee || typeof grantee !== 'object') return false;
+  const ownField =
+    grantee.kind === 'identity'
+      ? one(grantee.principalId, PRINCIPAL_ARG)
+      : grantee.kind === 'wallet' && one(grantee.wallet, ADDRESS_ARG);
+  return (
+    typeof value.grantor === 'string' &&
+    PRINCIPAL_ARG.test(value.grantor) &&
+    ownField &&
+    oneOrNull(grantee.principalId, PRINCIPAL_ARG) &&
+    oneOrNull(grantee.wallet, ADDRESS_ARG)
+  );
+}
+
+/**
  * A path argument checked before anything is sent: an empty or malformed
  * one would reach another route (an empty principal, the list of all).
  */
@@ -843,6 +870,8 @@ const principalArg = (it: string) =>
   lower(arg(it, 'a principal id', (v) => PRINCIPAL_ARG.test(v)));
 const walletArg = (it: string) =>
   lower(arg(it, 'an address', (v) => ADDRESS_ARG.test(v)));
+const grantArg = (it: string) =>
+  lower(arg(it, 'a grant id', (v) => PRINCIPAL_ARG.test(v)));
 const holderArg = (it: string) =>
   lower(
     arg(
@@ -2524,6 +2553,28 @@ export class ChainGatewayClient {
   async getRatingTotals(principalId: string, opts?: ChainReadOptions) {
     const path = `/v1/ratings/totals/${segment(principalArg(principalId))}`;
     return this.data<ChainRatingTotal[]>(path, {}, opts, listOnly(path));
+  }
+
+  // Proxy TDH
+
+  /**
+   * One proxy TDH grant; null when the node has none of that id (it never
+   * existed, or it was revoked or lapsed, or ended and settled). An answer
+   * whose grantor or grantee can't be read is bad_answer (isPtdhGrant).
+   */
+  async getPtdhGrant(grantId: string, opts?: ChainReadOptions) {
+    const asked = grantArg(grantId);
+    const path = `/v1/ptdh/grants/${segment(asked)}`;
+    return this.askedAnswer<ChainPtdhGrant>(path, opts, (it) => {
+      if (lower(it.grantId ?? '') !== asked) return false;
+      if (!isPtdhGrant(it)) {
+        throw badAnswer(
+          path,
+          'a grant whose grantor or grantee cannot be read'
+        );
+      }
+      return true;
+    });
   }
 
   // TDH (the TDH loop types the answers)

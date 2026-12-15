@@ -10,6 +10,7 @@ describe('WaveMentionSearchApiService', () => {
   const findWavesByIds = jest.fn();
   const getGroupsUserIsEligibleFor = jest.fn();
   const getSqlAndParamsByGroupId = jest.fn();
+  const findByProfileIds = jest.fn();
   const identitiesDb = {
     searchWaveMentionCandidates
   } as unknown as IdentitiesDb;
@@ -21,11 +22,13 @@ describe('WaveMentionSearchApiService', () => {
   const service = new WaveMentionSearchApiService(
     identitiesDb,
     wavesApiDb,
-    userGroupsService
+    userGroupsService,
+    { findByProfileIds }
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    findByProfileIds.mockResolvedValue(new Map());
     searchWaveMentionCandidates.mockResolvedValue([]);
     getGroupsUserIsEligibleFor.mockResolvedValue(['visibility-group']);
   });
@@ -52,6 +55,7 @@ describe('WaveMentionSearchApiService', () => {
       const expected = [
         {
           id: 'profile-alice',
+          chain_id: null,
           handle: 'alice',
           display: 'Alice',
           pfp: null,
@@ -234,6 +238,32 @@ describe('WaveMentionSearchApiService', () => {
     ).resolves.toEqual([]);
 
     expect(searchWaveMentionCandidates).not.toHaveBeenCalled();
+  });
+
+  it('gives candidates their chain ids from one lookup per search', async () => {
+    const chainId = `0x${'ef'.repeat(32)}`;
+    findWavesByIds.mockResolvedValue([{ visibility_group_id: null }]);
+    searchWaveMentionCandidates.mockResolvedValue([
+      { id: 'on-chain', handle: 'on', display: null, pfp: null, level_raw: 0 },
+      { id: 'off-chain', handle: 'off', display: null, pfp: null, level_raw: 0 }
+    ]);
+    findByProfileIds.mockResolvedValue(new Map([['on-chain', chainId]]));
+    const ctx = {};
+
+    const results = await service.search(
+      { waveId: 'wave-1', handle: 'o', limit: 5 },
+      ctx
+    );
+
+    expect(results.map(({ id, chain_id }) => ({ id, chain_id }))).toEqual([
+      { id: 'on-chain', chain_id: chainId },
+      { id: 'off-chain', chain_id: null }
+    ]);
+    expect(findByProfileIds).toHaveBeenCalledTimes(1);
+    expect(findByProfileIds).toHaveBeenCalledWith(
+      ['on-chain', 'off-chain'],
+      ctx
+    );
   });
 
   it('requires an acting profile for draft-wave searches', async () => {

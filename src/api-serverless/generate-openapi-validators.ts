@@ -27,8 +27,11 @@ export type ValidatedOperationSource = {
   readonly method: string;
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
-  /** The documented 2xx the route sends, from the route generator. */
-  readonly successStatus: string;
+  /**
+   * The documented 2xx the route sends. The route generator always sets it;
+   * a source built by hand for a 200 operation may leave it out.
+   */
+  readonly successStatus?: string;
   readonly operation: {
     readonly parameters?: ReadonlyArray<unknown>;
     readonly requestBody?: unknown;
@@ -684,7 +687,8 @@ function addOperation(
   }
 
   const responses = operation.responses ?? {};
-  const successResponse = responses[source.successStatus];
+  const successStatus = source.successStatus ?? '200';
+  const successResponse = responses[successStatus];
   const responseSchema =
     source.responseMode === 'json'
       ? jsonContentSchema(
@@ -698,7 +702,7 @@ function addOperation(
       'r',
       convertOpenApiSchema(
         responseSchema,
-        `${pointer}/responses/${source.successStatus}`,
+        `${pointer}/responses/${successStatus}`,
         builder.propertyNames
       ) as JsonObject
     );

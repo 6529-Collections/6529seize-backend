@@ -96,7 +96,7 @@ it('credits a verified Team airdrop while Artist is still confirming', async () 
   const calldata = (await inspectTransaction()).calldata;
   inspectTransaction.mockImplementation(async (_contract, _claim, hash) => ({
     calldata,
-    receipt: { ...receipt, confirmations: hash === 'artist-hash' ? 1 : 12 }
+    receipt: { ...receipt, confirmations: hash === 'artist-hash' ? 1 : 6 }
   }));
   expect(await reconcileManual(record, chain, testConfig)).toBe(false);
   expect(
@@ -104,8 +104,20 @@ it('credits a verified Team airdrop while Artist is still confirming', async () 
       .actions.slice(1, 3)
       .map((action) => action.manual_transaction)
   ).toEqual([
-    { hash: 'artist-hash', state: 'MINED', error: undefined },
-    { hash: 'team-hash', state: 'CONFIRMED', error: undefined }
+    {
+      hash: 'artist-hash',
+      state: 'MINED',
+      error: undefined,
+      confirmations: 1,
+      required_confirmations: 6
+    },
+    {
+      hash: 'team-hash',
+      state: 'CONFIRMED',
+      error: undefined,
+      confirmations: 6,
+      required_confirmations: 6
+    }
   ]);
   expect(artist.state).toBe('PENDING');
   expect(team.credited_tokens).toBe(1);

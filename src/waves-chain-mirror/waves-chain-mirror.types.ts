@@ -32,7 +32,10 @@ export interface ChainEntryRow {
   readonly legacyId: string | null;
   readonly decisionId: string;
   readonly author: string;
-  /** active, winner, withdrawn or disqualified. */
+  /**
+   * active, winner, withdrawn or disqualified; from rule version 16 also
+   * edited (its data's entryEditedTo names the entry that replaced it).
+   */
   readonly status: string;
   readonly total: string;
   readonly origin: string;
@@ -75,6 +78,11 @@ export interface ChainDecisionState {
   /** The live leaderboard; null when the index keeps none (not published). */
   readonly board: readonly ChainBoardRow[] | null;
   readonly results: readonly ChainResultRow[];
+  /**
+   * Each edited entry's edit time: the block time of its edit's height,
+   * which the mirror looks up before it plans (editTimesOf).
+   */
+  readonly editTimes?: ReadonlyMap<string, number>;
 }
 
 // ------------------------------------------------------------ 6529.io
@@ -105,6 +113,11 @@ export interface TargetEntry {
   readonly wonAt: number | null;
   readonly rank: number | null;
   readonly decisionId: string | null;
+  /**
+   * The drop's updated_at: for an entry made on the chain, the time of the
+   * edit whose version the drop shows (null: the first version's).
+   */
+  readonly dropUpdatedAt?: number | null;
 }
 
 export interface TargetVote {
@@ -233,6 +246,18 @@ export interface MirrorLookups {
   skippedClaimBuilds(): readonly SkippedClaimBuild[];
   /** The decision's VOTE events this run read after the cursor. */
   voteEvents(): readonly VoteEvent[];
+  /**
+   * The VOTE events, every run, on each edited row's latest version in the
+   * block of the edit that made it (editTimesOf from the log): they sit at
+   * the ratings' reset time, where a stored point can't be told from the
+   * replaced version's, so the ratings take them from here.
+   */
+  editBlockVotes?(): readonly VoteEvent[];
+  /**
+   * New drops wait (newDropsHeldBy): a full read after a feed gap is under
+   * way. Absent: none wait.
+   */
+  readonly newDropsHeld?: boolean;
   /**
    * The votes an entry's RELEASE events took away, by voter: what a winner
    * had at its result when the chain has released them since.

@@ -1,0 +1,73 @@
+{
+  "description": "GET /api/tdh-editions: by wallet, consolidation and identity, with filters, paging and invalid values.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: top consolidation",
+      "path": "/api/owners-balances?page_size=1",
+      "capture": {
+        "consolidation_key": "/data/0/consolidation_key",
+        "wallet": {
+          "pointer": "/data/0/consolidation_key",
+          "match": "(0x[0-9a-fA-F]{40})$"
+        }
+      }
+    },
+    {
+      "name": "wallet",
+      "path": "/api/tdh-editions/wallet/{wallet}"
+    },
+    {
+      "name": "wallet trailing slash",
+      "path": "/api/tdh-editions/wallet/{wallet}/"
+    },
+    {
+      "name": "wallet sorted by balance asc, page 2",
+      "path": "/api/tdh-editions/wallet/{wallet}?sort=balance&sort_direction=ASC&page=2&page_size=3"
+    },
+    {
+      "name": "wallet filtered to a Memes token",
+      "path": "/api/tdh-editions/wallet/{wallet}?contract=0x33FD426905F149F8376E227D0C9D3340AAD17AF1&token_id=1"
+    },
+    {
+      "name": "wallet unknown sort",
+      "path": "/api/tdh-editions/wallet/{wallet}?sort=nope"
+    },
+    {
+      "name": "wallet page size too big",
+      "path": "/api/tdh-editions/wallet/{wallet}?page_size=101"
+    },
+    {
+      "name": "wallet not an address",
+      "path": "/api/tdh-editions/wallet/not-a-wallet"
+    },
+    {
+      "name": "wallet unknown",
+      "path": "/api/tdh-editions/wallet/0x0000000000000000000000000000000000000001"
+    },
+    {
+      "name": "consolidation",
+      "path": "/api/tdh-editions/consolidation/{consolidation_key}?page_size=5"
+    },
+    {
+      "name": "consolidation by edition",
+      "path": "/api/tdh-editions/consolidation/{consolidation_key}?edition_id=1&sort=edition_id"
+    },
+    {
+      "name": "consolidation unknown",
+      "path": "/api/tdh-editions/consolidation/0x0000000000000000000000000000000000000001"
+    },
+    {
+      "name": "identity by wallet",
+      "path": "/api/tdh-editions/identity/{wallet}?page_size=5"
+    },
+    {
+      "name": "identity unknown",
+      "path": "/api/tdh-editions/identity/no-such-identity-xyz"
+    },
+    {
+      "name": "identity negative token id",
+      "path": "/api/tdh-editions/identity/{wallet}?token_id=-1"
+    }
+  ]
+}

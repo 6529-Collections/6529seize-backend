@@ -19,7 +19,11 @@ import {
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
 import { disabledActionReason } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
-import { RECEIPT_POLL_SECONDS } from '@/drop-forge/drop-forge.plan';
+import { manualResearchCheck } from '@/drop-forge/drop-forge.research';
+import {
+  RECEIPT_POLL_SECONDS,
+  SUBMISSION_CUTOFF_SECONDS
+} from '@/drop-forge/drop-forge.plan';
 import { POST_MINT_PREVIEW_DELAY } from '@/drop-forge/drop-forge.preview';
 
 const scheduler = new SchedulerClient({});
@@ -150,6 +154,15 @@ export function launchNeedsContinuation(
     )
   )
     return false;
+  if (manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS)) return true;
+  return launchHasDueActions(record, now, scheduled);
+}
+
+function launchHasDueActions(
+  record: LaunchRecord,
+  now: number,
+  scheduled: boolean
+): boolean {
   return (
     scheduled &&
     ['ARMED', 'RUNNING'].includes(record.state) &&
@@ -158,7 +171,8 @@ export function launchNeedsContinuation(
         (action) =>
           !isLaunchActionSettled(action) &&
           action.due <= now &&
-          (!action.window_reported || action.late_delivery)
+          (!action.window_reported || action.late_delivery) &&
+          !action.research_review_block
       ))
   );
 }
@@ -168,8 +182,16 @@ export async function continueLaunch(
   scheduled: boolean,
   settings?: DropForgeSettingsEntity
 ): Promise<void> {
+  const research = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
   const actions = record.data.actions.flatMap((action) => {
     if (['SIGNED', 'RESERVED'].includes(action.state)) return [action];
+    if (
+      action === research?.action &&
+      (research.waitingForSupply ||
+        research.waitingForAirdrops ||
+        now >= action.deadline - SUBMISSION_CUTOFF_SECONDS)
+    )
+      return [];
     if (settings && disabledActionReason(settings, action)) return [];
     const block = record.data.wallet_blocks?.[launchGroup(action)];
     if (!block || isLaunchActionSettled(action)) return [action];
@@ -186,26 +208,37 @@ export async function continueLaunch(
   const canContinue =
     actions.some((action) => !isLaunchActionSettled(action)) ||
     record.data.actions.every(isLaunchActionSettled);
-  if (
-    launchNeedsContinuation(
-      enabled,
-      now,
-      scheduled && canContinue && actions.length > 0
-    )
-  ) {
-    const manualDelay = pendingReceiptDelay(record, now);
-    const actionDelay = continuationDelay(actions, now);
-    const delay =
-      manualDelay !== undefined &&
+  const reviewProofPending = record.data.manual_transactions?.some(
+    (proof) => proof.state === 'PENDING' && proof.verification_error
+  );
+  const actionDue = launchHasDueActions(
+    enabled,
+    now,
+    scheduled && canContinue && actions.length > 0 && !reviewProofPending
+  );
+  let researchDelay = Infinity;
+  if (research) {
+    const nextCheck = research.at - now;
+    researchDelay = nextCheck > 0 ? Math.min(900, nextCheck) : 60;
+    if (research.waitingForAirdrops) researchDelay = 900;
+  }
+  const delay = Math.min(
+    pendingReceiptDelay(record, now) ?? Infinity,
+    researchDelay,
+    actionDue ||
       actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
-        ? Math.min(manualDelay, actionDelay)
-        : (manualDelay ?? actionDelay);
+      ? continuationDelay(actions, now)
+      : Infinity,
+    record.data.events.some(isPendingLaunchReport)
+      ? RECEIPT_POLL_SECONDS
+      : Infinity
+  );
+  if (Number.isFinite(delay))
     await wakeDropForge(
       { id: record.id, revision: record.revision },
       false,
       delay
     );
-  }
 }
 
 function pendingReceiptDelay(

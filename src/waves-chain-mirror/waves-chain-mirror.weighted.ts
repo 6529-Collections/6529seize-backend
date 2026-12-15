@@ -13,15 +13,41 @@ import { TargetScorePoint } from './waves-chain-mirror.types';
  * entry's rating and each VOTER series for a voter's vote, floored over the
  * time lock before the time asked (the value at that time without a lock).
  */
+/**
+ * An entry row whose chain entry was edited: its latest version and the
+ * time of the edit that made it. Its votes before count for nothing from
+ * then: its series restart at 0 at that time with the latest version's.
+ */
+export interface RatingReset {
+  readonly at: number;
+  readonly latest: string;
+}
+
 export class WeightedRatings {
   private readonly aggregate = new Map<string, NativeVotePoint[]>();
   private readonly voters = new Map<string, Map<string, NativeVotePoint[]>>();
 
   constructor(
     history: readonly TargetScorePoint[],
-    planned: readonly HistoryWrite[]
+    planned: readonly HistoryWrite[],
+    /** By entry row id. */
+    private readonly resets: ReadonlyMap<string, RatingReset> = new Map(),
+    /** Each planned write's chain entry (planHistory's chainEntryOf). */
+    chainEntryOf: ReadonlyMap<HistoryWrite, string> = new Map()
   ) {
+    resets.forEach((reset, entryRowId) => {
+      // Before the latest version's first vote the row rates 0.
+      this.add('AGGREGATE', entryRowId, '', {
+        timestamp: reset.at,
+        vote: 0,
+        sequence: Number.MIN_SAFE_INTEGER
+      });
+    });
     for (const row of history) {
+      // A stored point from before the edit, or of its block (the replaced
+      // version's), is the replaced version's.
+      const reset = resets.get(row.entryId);
+      if (reset && row.occurredAt <= reset.at) continue;
       this.add(row.kind, row.entryId, row.voterProfileId, {
         timestamp: row.occurredAt,
         vote: row.value,
@@ -30,6 +56,15 @@ export class WeightedRatings {
     }
     // Written after every stored row: ordered after them at equal times.
     planned.forEach((write, i) => {
+      const reset = resets.get(write.entryRowId);
+      if (
+        reset &&
+        (write.occurredAt < reset.at ||
+          (write.occurredAt === reset.at &&
+            chainEntryOf.get(write) !== reset.latest))
+      ) {
+        return;
+      }
       const sequence = Number.MAX_SAFE_INTEGER - planned.length + i;
       this.add('AGGREGATE', write.entryRowId, '', {
         timestamp: write.occurredAt,
@@ -64,10 +99,15 @@ export class WeightedRatings {
     }
   }
 
-  /** An entry's rating at `time`; null when its history is not here. */
+  /**
+   * An entry's rating at `time`; null when its history is not here, as for
+   * an edited entry's row with no point after its reset's zero (its latest
+   * version's votes, if any, fell where the log has no events).
+   */
   entryRating(entryRowId: string, time: number, timeLockMs: number) {
     const points = this.aggregate.get(entryRowId);
-    return points?.length
+    const onlyReset = points?.length === 1 && this.resets.has(entryRowId);
+    return points?.length && !onlyReset
       ? flooredWeightedNativeVote(points, time, timeLockMs)
       : null;
   }
@@ -82,7 +122,8 @@ export class WeightedRatings {
     timeLockMs: number
   ): Map<string, number> | null {
     const byVoter = this.voters.get(entryRowId);
-    if (!byVoter?.size) return null;
+    // An edited entry's history is here from its edit: none since, none.
+    if (!byVoter?.size) return this.resets.has(entryRowId) ? new Map() : null;
     const out = new Map<string, number>();
     byVoter.forEach((points, voter) => {
       const vote = flooredWeightedNativeVote(points, time, timeLockMs);

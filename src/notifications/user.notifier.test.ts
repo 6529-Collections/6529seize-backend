@@ -440,6 +440,70 @@ describe('UserNotifier notifyOfDropVote', () => {
       connection
     );
   });
+
+  it('stores the proxy who set a REP or NIC rating, and no proxy key without one', async () => {
+    const identityNotificationsDb = {
+      insertNotification: jest.fn()
+    };
+    const notifier = new UserNotifier(identityNotificationsDb as any);
+    const connection = {} as any;
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'rated-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+
+    await notifier.notifyOfIdentityRep(
+      { ...change, category: 'Memes', proxy_id: 'proxy-1' },
+      connection
+    );
+    await notifier.notifyOfIdentityNic(
+      { ...change, proxy_id: 'proxy-1' },
+      connection
+    );
+    await notifier.notifyOfIdentityNic(
+      { ...change, proxy_id: null },
+      connection
+    );
+
+    const stored = identityNotificationsDb.insertNotification.mock.calls.map(
+      ([it]) => [
+        it.cause,
+        it.identity_id,
+        it.additional_identity_id,
+        it.additional_data
+      ]
+    );
+    expect(stored).toEqual([
+      [
+        IdentityNotificationCause.IDENTITY_REP,
+        'rated-1',
+        'rater-1',
+        {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy_id: 'proxy-1'
+        }
+      ],
+      [
+        IdentityNotificationCause.IDENTITY_NIC,
+        'rated-1',
+        'rater-1',
+        { amount: 5, rater_rating: 5, total: 50, proxy_id: 'proxy-1' }
+      ],
+      [
+        IdentityNotificationCause.IDENTITY_NIC,
+        'rated-1',
+        'rater-1',
+        { amount: 5, rater_rating: 5, total: 50 }
+      ]
+    ]);
+    expect(stored[2][3]).not.toHaveProperty('proxy_id');
+  });
 });
 
 describe('UserNotifier notifyOfDropPollVote', () => {

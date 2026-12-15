@@ -17,6 +17,7 @@ import {
 } from '@/drop-forge/drop-forge.groups';
 import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   creditManualResearch,
   isResearchAirdrop
@@ -87,11 +88,21 @@ async function assertLatestManualCanonical(
   if (
     receipt?.status !== expectedStatus ||
     receipt.blockHash !== latest.block_hash ||
-    receipt.confirmations < config.confirmations
+    receipt.confirmations <
+      manualClaimConfirmations(latest.method, config.confirmations)
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
     );
+}
+
+export async function assertCanonicalManualHistory(
+  record: LaunchRecord,
+  chain: LaunchChain,
+  config: DropForgeConfig
+): Promise<void> {
+  await assertRecoveryCanonical(record, chain, config);
+  await assertLatestManualCanonical(record, chain, config);
 }
 
 function manualAllocations(
@@ -364,6 +375,7 @@ async function reconcileArtistPayment(
     );
   const receipt = await chain.inspectPayment(record.data, action, proof.hash);
   proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
   if (receipt.status !== 1)
     recordManualRevert(record, proof, receipt, 'artist payment', action.id);
@@ -403,6 +415,7 @@ async function reconcileContractProof(
     proof.hash
   );
   proof.mined = receipt !== null;
+  proof.confirmations = receipt?.confirmations;
   const decoded = claimAbi.parseTransaction({ data: calldata })!;
   tagManualConfiguration(record, proof, decoded);
   const scope =
@@ -411,7 +424,8 @@ async function reconcileContractProof(
       : 'configuration';
   if (
     !receipt ||
-    receipt.confirmations < config.confirmations ||
+    receipt.confirmations <
+      manualClaimConfirmations(decoded.name, config.confirmations) ||
     waitsForEarlierProof(decoded.name, scope, waiting)
   ) {
     waiting.add(scope);
@@ -449,8 +463,7 @@ export async function reconcileManual(
   publishedMetadata: string = record.data.metadata
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );

@@ -19,6 +19,11 @@ import {
   SCOPE_SQL_PARAMS,
   wavesScopeSql
 } from '@/waves-scope/waves-scope';
+import {
+  heldBeforeReadySql,
+  ScopeChainTables,
+  scopeChainTables
+} from '@/waves-scope/waves-scope-held';
 
 /**
  * Which waves' drops go to the 6529 relays: only waves that move to the
@@ -38,8 +43,10 @@ import {
  * - After the switch-on and before that full read: mode `hold`. The
  *   publisher reads nothing (its cursor waits, so no event is passed over)
  *   and warns each run with the reason. The API reads the rule, with a wave
- *   made on the chain counted as moved, so a moving wave still needs
- *   signatures.
+ *   made on the chain counted as moved, and a wave the chain already holds
+ *   as 6529.io's own tables show it (src/waves-scope/waves-scope-held.ts)
+ *   keeping only direct_message and records_wave, so a moving or held wave
+ *   still needs signatures.
  */
 export type RelayScopeMode = 'rule' | 'hold' | 'chain';
 
@@ -276,36 +283,87 @@ export async function relayRunScope(
  * The SQL condition "the waves row `alias` stays on 6529.io": the rule
  * (`rule`), the rule with a chain-made wave moved (`not_ready`: after the
  * switch-on, before the index's full read), or the chain's mapping
- * (`chain`). Its parameters are scopeSqlParamValues'.
+ * (`chain`). In `not_ready` a wave the chain already holds
+ * (`heldBeforeReady`: heldBeforeReadySql of the chain tables there, or
+ * null for none) keeps only direct_message and records_wave, as in the
+ * waves scope. Its parameters are scopeSqlParamValues'.
  */
+export function stayingWaveSql(alias: string, state: 'rule' | 'chain'): string;
 export function stayingWaveSql(
   alias: string,
-  state: 'rule' | 'not_ready' | 'chain'
+  state: 'not_ready',
+  heldBeforeReady: ((idSql: string) => string) | null
+): string;
+export function stayingWaveSql(
+  alias: string,
+  state: 'rule' | 'not_ready' | 'chain',
+  heldBeforeReady: ((idSql: string) => string) | null = null
 ): string {
   if (state === 'rule') return wavesScopeSql(alias).stays;
+  if (state === 'chain') {
+    return wavesScopeSql(alias, { switchedOn: true, heldSql: waveOnChainSql })
+      .stays;
+  }
   return wavesScopeSql(alias, {
     switchedOn: true,
-    heldSql: state === 'chain' ? waveOnChainSql : null
+    heldSql: null,
+    heldBeforeReadySql: heldBeforeReady
   }).stays;
 }
 
+/**
+ * How long WaveRelayScope keeps a reading of the chain tables with one of
+ * them missing; one with all of them is kept for the process. The waves
+ * scope keeps its own the same way (CHAIN_NOT_READY_CACHE_MS).
+ */
+export const CHAIN_TABLES_RECHECK_MS = 30_000;
+
 export class WaveRelayScope extends LazyDbAccessCompatibleService {
+  private tablesReading: {
+    readonly tables: ScopeChainTables;
+    readonly until: number;
+  } | null = null;
+
   /**
    * Whether the wave stays on 6529.io, so its drops never go to the relays
    * (stayingWaveSql). Read on the writer. False for a wave with no row.
+   * Until the index's full read after the switch-on, it also reads which
+   * chain tables exist (scopeChainTables), for what the chain holds.
    */
   async staysOnSite(waveId: string): Promise<boolean> {
     const options = { forcePool: DbPoolName.WRITE };
     const { mode } = await relayScopeMode(this.db, options);
-    const state =
-      mode === 'rule' ? 'rule' : mode === 'chain' ? 'chain' : 'not_ready';
+    const staying =
+      mode === 'hold'
+        ? stayingWaveSql(
+            'w',
+            'not_ready',
+            heldBeforeReadySql(await this.chainTables(options))
+          )
+        : stayingWaveSql('w', mode);
     const row = await this.db.oneOrNull<{ stays: number | string }>(
-      `select ${stayingWaveSql('w', state)} as stays
+      `select ${staying} as stays
          from ${WAVES_TABLE} w where w.id = :waveId`,
       { waveId, ...scopeSqlParamValues(recordsWaveId()) },
       options
     );
     return row !== null && Number(row.stays) === 1;
+  }
+
+  /** scopeChainTables, kept as CHAIN_TABLES_RECHECK_MS says. */
+  private async chainTables(
+    options: DbQueryOptions
+  ): Promise<ScopeChainTables> {
+    const now = Date.now();
+    const cached = this.tablesReading;
+    if (cached && cached.until > now) return cached.tables;
+    const tables = await scopeChainTables(this.db, options);
+    const all = tables.indexState && tables.chainWaves && tables.mirrorWaves;
+    this.tablesReading = {
+      tables,
+      until: all ? Number.POSITIVE_INFINITY : now + CHAIN_TABLES_RECHECK_MS
+    };
+    return tables;
   }
 }
 

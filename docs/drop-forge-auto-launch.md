@@ -31,8 +31,10 @@ services need the same `DROP_FORGE_ALERT_PROFILE_IDS` configuration.
 | `DROP_FORGE_REPORT_SIGNING_KEY_ID` | ARN of the dedicated Ed25519 report signing key |
 | `DROP_FORGE_REPORT_DEVICE_GRANT_ID` | Active Signed Posts grant issued by the posting profile's wallet |
 
-The stage policy fixes network/creator/proxy/receiver, 12 confirmations, and gas
-ceilings (100 gwei, 5,000,000 gas, 0.1 ETH gas cost per transaction). Deployment supplies the stage; no manual stage secret or calendar URL is needed.
+The stage policy fixes the network, creator, proxy, receiver, and gas ceilings
+(100 gwei, 5,000,000 gas, 0.1 ETH gas cost per transaction). Initialization and
+airdrops use six confirmations for launch sequencing. Other actions use twelve.
+Deployment supplies the stage.
 
 Dedicated execution and Scheduler delivery roles are referenced by versioned
 stage configuration, not GitHub variables. The API publishes targeted SQS work;
@@ -154,6 +156,17 @@ per transaction, at most 20,000 phase-recipient entries per plan):
   block inclusion. Supply is captured before reservation and rechecked before
   signing. Confirmed manual Research receipts are reconciled separately from
   subscriber allocations, and their supply reduces any remaining top-up.
+  Receipt reconciliation continues after the automatic execution window closes.
+  The supply comparison must include the last verified manual Research
+  transaction. While indexing or finality catches up, the action reports
+  that it is waiting for finalized supply. Research waits for earlier
+  airdrops to settle before checking supply. If verification fails, retry
+  after 1, 5, and then 15 minutes. If verification still fails on the fifth
+  retry, alert Ops once and continue checking every 15 minutes. Report a
+  confirmed configuration mismatch immediately for operator review. Research
+  cannot begin another delivery while verification or operator review is
+  pending. A verified shortfall after the execution window closes requires
+  manual delivery.
   Completion mirrors `RESEARCH_AIRDROP` into Launch and posts wave activity with
   transaction links; failures use the existing `@dropforgeops` alert path.
   Optional Pay Artist is a separate action in the same post-mint group; an ordinary Research failure does not cancel its eligibility.
@@ -336,6 +349,12 @@ No data migration is introduced. Enable and exercise a manually configured
 Sepolia launch before a separately authorized mainnet rollout. No deployment is
 part of this PR implementation request.
 
+Roll out confirmation-depth changes between launch windows, when there are no
+pending signed transactions or manual receipts. Update the launch handler and
+API and allow old invocations to finish before accepting new launch work. Older
+versions still require twelve confirmations and can block a launch if they
+recheck a receipt the new worker settled at six.
+
 ## Grouped readiness and wave reporting
 
 Each scheduled readiness checkpoint posts a signed `[👀 MINT WATCH]` result in
@@ -367,6 +386,9 @@ Subsequent phase groups contain their claim update and subscriber batches; Publi
 and Research retain the existing schedule. Group identity is returned with each
 action, along with attempt count, readiness error, retry eligibility and observed
 completion. Each group may span worker invocations while transactions confirm.
+The Launch API's `retry_at` is the scheduled time for outstanding work. The
+time can pass while the worker is picking up the retry. The UI shows
+`Next attempt` only for times in the future.
 
 New plans use the same subscription rank as manual Launch. Entries for the
 same wallet are combined at its earliest rank. The worker fills each ranked
@@ -381,12 +403,16 @@ Each due action checks its own completed state and readiness. An initialization
 or funding/admin failure stays on that action and does not suspend later groups.
 Missing creator-admin permission and insufficient operational ETH share a retry
 budget per phase group. The worker reports the initial failure and schedules one
-final attempt if the remaining work can safely fit before cutoff. Authorized
+final attempt if the remaining work fits before cutoff. For Phase 0 it targets
+40 minutes before mint, or the calculated safe retry deadline if that comes
+earlier. If the target has passed, it retries after one minute when the remaining
+work still fits. Authorized
 operators can use **Retry now** after fixing the wallet while the window allows.
 Other unsigned failures retry no more than once per minute within their submission
 window. Expired work remains outstanding and is not sent late automatically.
-Current matching configuration is read at the configured confirmation depth;
-manual airdrops require confirmed exact ERC-1155 mint events and category-aware
+Matching initialization is observed at six confirmations. Phase updates,
+metadata and sold-out checks use twelve. Manual airdrops require confirmed exact
+ERC-1155 mint events and category-aware
 remaining-allocation credits. A manual initialization and Phase 0 deliveries can
 therefore be skipped while the next scheduled group proceeds without Resume.
 A later update may advance any compatible earlier configuration once its own

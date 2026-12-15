@@ -17,6 +17,10 @@ export class ApiNft {
     'contract': string;
     'mint_price': number;
     'supply': number;
+    /**
+    * The smallest edition size that TDH calculations use for this card: they take the larger of `supply` and this value. For The Memes it is the Manifold claim\'s maximum edition size, capped at 310, read for the latest card and for cards minted in the last 30 days; other cards keep their stored value, which starts as the supply. For other collections it equals `supply`.
+    */
+    'edition_size_floor': number;
     'name': string;
     'collection': string;
     'token_type': ApiNftTokenTypeEnum;
@@ -54,7 +58,10 @@ export class ApiNft {
     'mint_date': Date | null;
     'boosted_tdh': number;
     'artist_seize_handle': string | null;
-    'has_distribution': boolean;
+    /**
+    * 1 when the distribution records hold this card (same contract and token ID), otherwise 0. An integer, not a boolean.
+    */
+    'has_distribution': number;
     'highest_offer': number;
     'highest_offer_from': string | null;
 
@@ -84,6 +91,12 @@ export class ApiNft {
         {
             "name": "supply",
             "baseName": "supply",
+            "type": "number",
+            "format": "int64"
+        },
+        {
+            "name": "edition_size_floor",
+            "baseName": "edition_size_floor",
             "type": "number",
             "format": "int64"
         },
@@ -258,7 +271,7 @@ export class ApiNft {
         {
             "name": "has_distribution",
             "baseName": "has_distribution",
-            "type": "boolean",
+            "type": "number",
             "format": ""
         },
         {
