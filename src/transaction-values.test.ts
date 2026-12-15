@@ -432,7 +432,8 @@ describe('reconcileTransactionTokenCounts', () => {
     expect(result.value).toBe(0.06579);
     expect(result.primary_proceeds).toBe(0.06529);
     expect(result.value_usd).toBe(0.06579);
-    expect(send).toHaveBeenCalledWith('trace_block', ['0x01']);
+    expect(send).toHaveBeenCalledWith('trace_transaction', [HASH]);
+    expect(send).not.toHaveBeenCalledWith('trace_block', expect.anything());
   });
 
   it('uses primary proceeds as the final mint value fallback', async () => {
@@ -619,7 +620,7 @@ describe('reconcileTransactionTokenCounts', () => {
         )
       ]
     };
-    mockTransactionValueRpc(receipt, [
+    const { send } = mockTransactionValueRpc(receipt, [
       {
         transactionHash: HASH,
         traceAddress: [0],
@@ -658,6 +659,9 @@ describe('reconcileTransactionTokenCounts', () => {
     expect(firstResult.primary_proceeds).toBe(0.09);
     expect(secondResult.value).toBe(0.2);
     expect(secondResult.primary_proceeds).toBe(0.18);
+    // The transaction's two rows share one request for its traces.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('trace_transaction', [HASH]);
   });
 
   it('does not double-count nested gross mint payments', async () => {
@@ -811,7 +815,9 @@ describe('ordinary RPC and trace isolation', () => {
     expect(context.getTransaction).toHaveBeenCalledWith(HASH);
     expect(context.getTransactionReceipt).toHaveBeenCalledWith(HASH);
     expect(context.ordinarySend).not.toHaveBeenCalled();
-    expect(context.primarySend).toHaveBeenCalledWith('trace_block', ['0x01']);
+    expect(context.primarySend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
     expect(getAlchemyTraceProvider).not.toHaveBeenCalled();
   });
 
@@ -829,8 +835,12 @@ describe('ordinary RPC and trace isolation', () => {
       true
     );
     expect(result).toMatchObject({ value: 0, primary_proceeds: 0 });
-    expect(context.primarySend).toHaveBeenCalledWith('trace_block', ['0x01']);
-    expect(context.fallbackSend).toHaveBeenCalledWith('trace_block', ['0x01']);
+    expect(context.primarySend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
+    expect(context.fallbackSend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
     expect(context.getTransactionReceipt).toHaveBeenCalledTimes(1);
     expect(context.ordinarySend).not.toHaveBeenCalled();
     const [[title, error]] = alerts();
@@ -972,6 +982,107 @@ describe('ordinary RPC and trace isolation', () => {
     expect(results).toHaveLength(2);
     expect(context.primarySend).toHaveBeenCalledTimes(1);
     expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  function erc4337MintTraces(hash: string, paid: string, proceeds: string) {
+    return [
+      {
+        transactionHash: hash,
+        traceAddress: [0],
+        action: { from: TO, to: CLAIM_CONTRACT, value: ethers.parseEther(paid) }
+      },
+      {
+        transactionHash: hash,
+        traceAddress: [0, 0],
+        action: {
+          from: CLAIM_CONTRACT,
+          to: MEMES_DEPLOYER,
+          value: ethers.parseEther(proceeds)
+        }
+      }
+    ];
+  }
+
+  it("prices each mint from its own transaction's traces, never the block's", async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    const tracesByHash: Record<string, unknown[]> = {
+      [HASH]: erc4337MintTraces(HASH, '0.06579', '0.06529'),
+      [later]: erc4337MintTraces(later, '0.1', '0.09')
+    };
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) =>
+        method === 'trace_transaction' ? tracesByHash[hash] : null
+    );
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues([context.row, second]);
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0.06579, 0.06529],
+      [0.1, 0.09]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+  });
+
+  it('asks for traces once per distinct mint transaction, whatever the blocks', async () => {
+    const context = mintContext();
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.record({
+            hash: fc.constantFrom(
+              HASH,
+              `0x${'b'.repeat(64)}`,
+              `0x${'c'.repeat(64)}`
+            ),
+            block: fc.integer({ min: 1, max: 3 })
+          }),
+          { minLength: 1, maxLength: 8 }
+        ),
+        async (picks) => {
+          context.fallbackSend.mockReset().mockResolvedValue([]);
+          // A transaction sits in one block.
+          const blockOf = new Map<string, number>();
+          const rows = picks.map(({ hash, block }) => {
+            if (!blockOf.has(hash)) blockOf.set(hash, block);
+            return {
+              ...context.row,
+              transaction: hash,
+              block: blockOf.get(hash)!
+            };
+          });
+
+          await findTransactionValues(rows);
+
+          const asked = context.fallbackSend.mock.calls;
+          expect(
+            asked.every(([method]) => method === 'trace_transaction')
+          ).toBe(true);
+          expect(
+            asked.map(([, [hash]]) => hash).sort((a, b) => a.localeCompare(b))
+          ).toEqual(
+            Array.from(blockOf.keys()).sort((a, b) => a.localeCompare(b))
+          );
+        }
+      ),
+      { numRuns: 50 }
+    );
   });
 
   it('remembers only the newest 100 blocks it alerted', async () => {

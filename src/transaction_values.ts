@@ -92,7 +92,9 @@ type ResolveValueContext = {
   fallbackTraceProvider: (() => RpcProvider) | null;
   rowsByHash: Map<string, Transaction[]>;
   txRpcCache: Map<string, Promise<TxRpcContext>>;
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>;
+  /** Keyed by transaction hash (getHashKey). */
+  internalTransfersCache: Map<string, Promise<RpcInternalTransfersResponse>>;
+  traceFailuresByBlock: Map<number, TraceUnavailableError>;
 };
 
 type Erc20Transfer = {
@@ -331,40 +333,60 @@ async function getTxRpcContext(
   }
 }
 
-async function getInternalTransfersForBlock(
-  blockNumber: number,
-  traceProvider: () => RpcProvider,
-  fallbackTraceProvider: (() => RpcProvider) | null,
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>
+/**
+ * The internal ETH transfers of one transaction, from its own traces.
+ *
+ * Traces are asked per transaction, not per block: a whole block's traces
+ * can run to hundreds of megabytes, and a mint needs only its own.
+ */
+async function getInternalTransfersForTransaction(
+  t: Pick<Transaction, 'block' | 'transaction'>,
+  context: Pick<
+    ResolveValueContext,
+    | 'traceProvider'
+    | 'fallbackTraceProvider'
+    | 'internalTransfersCache'
+    | 'traceFailuresByBlock'
+  >
 ): Promise<RpcInternalTransfersResponse> {
-  const cached = internalTransfersCache.get(blockNumber);
+  const key = getHashKey(t.transaction);
+  const cached = context.internalTransfersCache.get(key);
   if (cached) {
     return cached;
   }
 
   // Defer the work to a microtask so the cache.set below runs first and the
-  // block's other rows share this one request.
+  // transaction's other rows share this one request.
   const request = Promise.resolve().then(async () => {
-    const blockHex = ethers.toBeHex(blockNumber);
+    // Once every provider failed for a transaction in this block, the
+    // block's other transactions reuse that failure for the rest of this
+    // findTransactionValues() invocation rather than asking every provider
+    // again (each can take a provider timeout). The next run asks afresh.
+    const failed = context.traceFailuresByBlock.get(t.block);
+    if (failed) {
+      throw failed;
+    }
     const categories: string[] = [];
-    for (const provider of [traceProvider, fallbackTraceProvider]) {
+    for (const provider of [
+      context.traceProvider,
+      context.fallbackTraceProvider
+    ]) {
       if (!provider) continue;
-      const traced = await traceBlock(provider, blockHex);
+      const traced = await traceTransaction(provider, t.transaction);
       if ('transfers' in traced) {
         return traced;
       }
       categories.push(traced.category);
       logger.warn(
-        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
+        `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [TRACE_TRANSACTION_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
     }
-    // The failure stays cached for this findTransactionValues() invocation:
-    // the block's other rows reuse it rather than asking every provider
-    // again (each can take a provider timeout). The next run asks afresh.
-    throw new TraceUnavailableError(blockNumber, categories);
+    const error = new TraceUnavailableError(t.block, categories);
+    context.traceFailuresByBlock.set(t.block, error);
+    throw error;
   });
 
-  internalTransfersCache.set(blockNumber, request);
+  context.internalTransfersCache.set(key, request);
   return request;
 }
 
@@ -422,9 +444,9 @@ export function traceErrorCategory(error: unknown): string {
   return 'UNKNOWN';
 }
 
-async function traceBlock(
+async function traceTransaction(
   provider: () => RpcProvider,
-  blockHex: string
+  transactionHash: string
 ): Promise<RpcInternalTransfersResponse | { category: string }> {
   let traceProvider: RpcProvider;
   try {
@@ -433,7 +455,9 @@ async function traceBlock(
     return { category: 'PROVIDER_SETUP' };
   }
   try {
-    const traces = await traceProvider.send('trace_block', [blockHex]);
+    const traces = await traceProvider.send('trace_transaction', [
+      transactionHash
+    ]);
     if (!Array.isArray(traces)) {
       return { category: 'BAD_RESPONSE' };
     }
@@ -570,9 +594,10 @@ export const findTransactionValues = async (
     rowsByHash: buildRowsByHash(transactions),
     txRpcCache: new Map<string, Promise<TxRpcContext>>(),
     internalTransfersCache: new Map<
-      number,
+      string,
       Promise<RpcInternalTransfersResponse>
-    >()
+    >(),
+    traceFailuresByBlock: new Map<number, TraceUnavailableError>()
   };
 
   const limiter = pLimit(concurrency);
@@ -933,12 +958,7 @@ async function applyMintInternalValues(
 ) {
   let internalTransfers: RpcInternalTransfersResponse;
   try {
-    internalTransfers = await getInternalTransfersForBlock(
-      t.block,
-      context.traceProvider,
-      context.fallbackTraceProvider,
-      context.internalTransfersCache
-    );
+    internalTransfers = await getInternalTransfersForTransaction(t, context);
   } catch (e) {
     const unavailable =
       e instanceof TraceUnavailableError
@@ -1405,9 +1425,10 @@ export const debugValues = async () => {
         rowsByHash: buildRowsByHash(tr),
         txRpcCache: new Map<string, Promise<TxRpcContext>>(),
         internalTransfersCache: new Map<
-          number,
+          string,
           Promise<RpcInternalTransfersResponse>
-        >()
+        >(),
+        traceFailuresByBlock: new Map<number, TraceUnavailableError>()
       };
 
       let totalValue = 0;

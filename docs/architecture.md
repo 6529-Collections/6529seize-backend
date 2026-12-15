@@ -1657,7 +1657,7 @@ transport with an explicit mainnet chain check.
 
 `src/alchemy-sdk.ts` now owns only NFT REST and `alchemy_getAssetTransfers`.
 Mixed indexing jobs use both clients without changing pagination or checkpoints.
-Non-standard `trace_block` has a separate provider policy: Alchemy normally,
+Non-standard `trace_transaction` has a separate provider policy: Alchemy normally,
 or the existing mainnet 6529 trace endpoint with Alchemy fallback where selected.
 Selecting traces does not select the transaction/receipt provider. ENS no longer
 has a hidden 6529 endpoint fallback; its Universal Resolver fallback uses the
