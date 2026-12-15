@@ -124,11 +124,10 @@ const snsStatements = resourcesByFile.flatMap(([file, resources]) =>
 );
 
 // Every queue that SNS delivers to. Adding or removing one is a deliberate
-// change to this list.
+// change to this list. xTdhLoop's queue left it when xTDH was retired.
 const EXPECTED_SNS_DELIVERY_QUEUES = [
   'overRatesRevocationLoop/serverless.yaml#OverRatesRevocationStartQueue',
-  'waveScoreRefreshLoop/serverless.yaml#WaveScoreRefreshStartQueue',
-  'xTdhLoop/serverless.yaml#XTdhStartQueue'
+  'waveScoreRefreshLoop/serverless.yaml#WaveScoreRefreshStartQueue'
 ];
 
 describe('SNS delivery queue policies', () => {

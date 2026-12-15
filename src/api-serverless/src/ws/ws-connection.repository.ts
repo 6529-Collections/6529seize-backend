@@ -893,15 +893,12 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
         ? `wave_id = :waveId and drop_id = :dropId`
         : `wave_id = :waveId`;
     switch (waveProps.credit_type) {
+      // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone. Votes
+      // cast against a larger credit leave none, never a negative amount, as
+      // in the API's vote range.
       case WaveCreditType.TDH:
       case WaveCreditType.XTDH:
       case WaveCreditType.TDH_PLUS_XTDH: {
-        let creditSql = 'MAX(i.tdh)';
-        if (waveProps.credit_type === WaveCreditType.XTDH) {
-          creditSql = 'FLOOR(MAX(i.xtdh))';
-        } else if (waveProps.credit_type === WaveCreditType.TDH_PLUS_XTDH) {
-          creditSql = 'FLOOR(MAX(i.tdh + i.xtdh))';
-        }
         const res = await this.db.execute<{
           profile_id: string;
           credit_left: number;
@@ -914,13 +911,13 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
               group by 1
             ),
             profile_credit as (
-              select i.profile_id as profile_id, ${creditSql} as total_credit
+              select i.profile_id as profile_id, MAX(i.tdh) as total_credit
               from ${IDENTITIES_TABLE} i
               where i.profile_id in (:profileIds)
               group by i.profile_id
             )
             select pc.profile_id as profile_id,
-                   pc.total_credit - ifnull(v.credit_spent, 0) as credit_left
+                   greatest(pc.total_credit - ifnull(v.credit_spent, 0), 0) as credit_left
             from profile_credit pc
             left join given_votes v on v.profile_id = pc.profile_id
           `,

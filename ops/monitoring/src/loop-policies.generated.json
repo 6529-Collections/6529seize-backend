@@ -808,18 +808,6 @@
       ]
     },
     {
-      "service": "xTdhGrantsReviewerLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
       "service": "xTdhLoop",
       "reservedConcurrency": 1,
       "expectedOverlap": false,
@@ -1589,18 +1577,6 @@
       "delaySeconds": 600,
       "stallSeconds": 330,
       "freshSeconds": 150,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhGrantsReviewerLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
       "operations": [
         "processing"
       ]
