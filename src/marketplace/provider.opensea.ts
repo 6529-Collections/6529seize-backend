@@ -342,6 +342,33 @@ export function describeIndexedMarketOrder(
 }
 
 /** Recheck indexed discovery with the same signed-order boundary as live orders. */
+function plainRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Every part of a stored provider order that describeIndexedMarketListing
+ * reads (see parseProviderOrder). A remembered result may be keyed on these:
+ * the rest of the provider's response can differ on every fetch. Keep this in
+ * step with parseProviderOrder.
+ */
+export function indexedListingCheckInputs(value: unknown): unknown {
+  const raw = plainRecord(value);
+  if (raw === null) return value;
+  const protocol = plainRecord(raw.protocol_data);
+  return {
+    chain: raw.chain,
+    protocol_address: raw.protocol_address,
+    order_hash: raw.order_hash,
+    protocol_data:
+      protocol === null
+        ? raw.protocol_data
+        : { parameters: protocol.parameters, signature: protocol.signature }
+  };
+}
+
 export function describeIndexedMarketListing(
   value: unknown,
   asset: MarketAsset,

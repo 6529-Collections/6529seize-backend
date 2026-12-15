@@ -558,6 +558,28 @@ describe('remembered signed-order checks', () => {
     expect(describeListing).toHaveBeenCalledTimes(1);
   });
 
+  it('reuses remembered checks when a refresh changes only unsigned provider fields', () => {
+    const indexed = order();
+    const checks = new IndexedListingChecks();
+    rankWith([asset()], [indexed], checks);
+    const remembered = fromRedis(checks.retained([book([indexed])]));
+    const refreshed = {
+      ...indexed,
+      source_data: {
+        ...(indexed.source_data as Record<string, unknown>),
+        price: { current: { currency: 'ETH', decimals: 18, value: '1' } },
+        fetched_at: '2026-12-15T14:23:34.734Z'
+      }
+    };
+    describeListing.mockClear();
+    const reused = rankWith([asset()], [refreshed], remembered);
+    expect(describeListing).not.toHaveBeenCalled();
+    expect(remembered.counts()).toEqual({ remembered: 1, checked: 0 });
+    expect(reused).toEqual(
+      rankWith([asset()], [indexed], new IndexedListingChecks())
+    );
+  });
+
   it('keeps only rows still in the books and reports when nothing changed', () => {
     const [kept, dropped] = [order('1'), order('2')];
     const checks = new IndexedListingChecks();
