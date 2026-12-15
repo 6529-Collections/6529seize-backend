@@ -219,11 +219,15 @@ import { ApiGradientsPage } from '@/api/generated/models/ApiGradientsPage';
 import { ApiGroupDetails } from '@/api/generated/models/ApiGroupDetails';
 import { ApiGroupFull } from '@/api/generated/models/ApiGroupFull';
 import { ApiGroupMembersPreviewRequest } from '@/api/generated/models/ApiGroupMembersPreviewRequest';
+import { ApiIdentity } from '@/api/generated/models/ApiIdentity';
+import { ApiIdentityActivity } from '@/api/generated/models/ApiIdentityActivity';
 import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityContentBlock';
 import { ApiIdentityContentBlockRequest } from '@/api/generated/models/ApiIdentityContentBlockRequest';
 import { ApiIdentityContentDocumentUpload } from '@/api/generated/models/ApiIdentityContentDocumentUpload';
 import { ApiIdentityContentImageUpload } from '@/api/generated/models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult } from '@/api/generated/models/ApiIdentityContentUploadResult';
+import { ApiIdentityMuteState } from '@/api/generated/models/ApiIdentityMuteState';
+import { ApiIdentitySubscriptionActions } from '@/api/generated/models/ApiIdentitySubscriptionActions';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
@@ -270,6 +274,7 @@ import { ApiNftMedia } from '@/api/generated/models/ApiNftMedia';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
 import { ApiNftsPage } from '@/api/generated/models/ApiNftsPage';
+import { ApiNotificationsResponse } from '@/api/generated/models/ApiNotificationsResponse';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
 import { ApiOgMetadata } from '@/api/generated/models/ApiOgMetadata';
@@ -357,6 +362,7 @@ import { ApiWaveGroupValidationResponse } from '@/api/generated/models/ApiWaveGr
 import { ApiWaveLog } from '@/api/generated/models/ApiWaveLog';
 import { ApiWaveMentionSearchResult } from '@/api/generated/models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '@/api/generated/models/ApiWaveMetadata';
+import { ApiWaveNotificationPreferences } from '@/api/generated/models/ApiWaveNotificationPreferences';
 import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiWaveOutcomeDistributionItemsPage';
 import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
@@ -3063,6 +3069,44 @@ export type PreviewGroupMembersRequest = Request<
   Record<string, never>
 >;
 
+export type SearchIdentitiesPathParams = Record<string, never>;
+
+export interface SearchIdentitiesQuery {
+  "handle"?: string;
+  "wave_id"?: string;
+  "limit"?: number;
+  "group_id"?: string;
+  "ignore_authenticated_user"?: boolean;
+  "classification"?: string;
+  "subclassification"?: string;
+}
+
+export type SearchIdentitiesResponse = ApiIdentity[];
+
+export type SearchIdentitiesRequest = Request<
+  SearchIdentitiesPathParams,
+  ApiResponse<SearchIdentitiesResponse>,
+  never,
+  SearchIdentitiesQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentityActivityPathParams {
+  "id": string;
+}
+
+export type GetIdentityActivityQuery = Record<string, never>;
+
+export type GetIdentityActivityResponse = ApiIdentityActivity;
+
+export type GetIdentityActivityRequest = Request<
+  GetIdentityActivityPathParams,
+  ApiResponse<GetIdentityActivityResponse>,
+  never,
+  GetIdentityActivityQuery,
+  Record<string, never>
+>;
+
 export interface DisableArtistArtworkAlertPathParams {
   "id": string;
 }
@@ -3108,6 +3152,54 @@ export type EnableArtistArtworkAlertRequest = Request<
   ApiResponse<EnableArtistArtworkAlertResponse>,
   never,
   EnableArtistArtworkAlertQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentityMuteStatePathParams {
+  "id": string;
+}
+
+export type GetIdentityMuteStateQuery = Record<string, never>;
+
+export type GetIdentityMuteStateResponse = ApiIdentityMuteState;
+
+export type GetIdentityMuteStateRequest = Request<
+  GetIdentityMuteStatePathParams,
+  ApiResponse<GetIdentityMuteStateResponse>,
+  never,
+  GetIdentityMuteStateQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentitySubscriptionsPathParams {
+  "id": string;
+}
+
+export type GetIdentitySubscriptionsQuery = Record<string, never>;
+
+export type GetIdentitySubscriptionsResponse = ApiIdentitySubscriptionActions;
+
+export type GetIdentitySubscriptionsRequest = Request<
+  GetIdentitySubscriptionsPathParams,
+  ApiResponse<GetIdentitySubscriptionsResponse>,
+  never,
+  GetIdentitySubscriptionsQuery,
+  Record<string, never>
+>;
+
+export interface GetIdentityByWalletPathParams {
+  "wallet": string;
+}
+
+export type GetIdentityByWalletQuery = Record<string, never>;
+
+export type GetIdentityByWalletResponse = ApiIdentity;
+
+export type GetIdentityByWalletRequest = Request<
+  GetIdentityByWalletPathParams,
+  ApiResponse<GetIdentityByWalletResponse>,
+  never,
+  GetIdentityByWalletQuery,
   Record<string, never>
 >;
 
@@ -3833,6 +3925,42 @@ export type GetGradientsRequest = Request<
   ApiResponse<GetGradientsResponse>,
   never,
   GetGradientsQuery,
+  Record<string, never>
+>;
+
+export type GetNotificationsPathParams = Record<string, never>;
+
+export interface GetNotificationsQuery {
+  "limit"?: number;
+  "id_less_than"?: number;
+  "cause"?: string;
+  "cause_exclude"?: string;
+  "unread_only"?: boolean;
+}
+
+export type GetNotificationsResponse = ApiNotificationsResponse;
+
+export type GetNotificationsRequest = Request<
+  GetNotificationsPathParams,
+  ApiResponse<GetNotificationsResponse>,
+  never,
+  GetNotificationsQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveSubscriptionPathParams {
+  "wave_id": string;
+}
+
+export type GetWaveSubscriptionQuery = Record<string, never>;
+
+export type GetWaveSubscriptionResponse = ApiWaveNotificationPreferences;
+
+export type GetWaveSubscriptionRequest = Request<
+  GetWaveSubscriptionPathParams,
+  ApiResponse<GetWaveSubscriptionResponse>,
+  never,
+  GetWaveSubscriptionQuery,
   Record<string, never>
 >;
 
