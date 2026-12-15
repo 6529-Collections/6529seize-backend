@@ -5,7 +5,8 @@
     "/media_url",
     "/key",
     "/upload_id",
-    "/media_upload_id"
+    "/media_upload_id",
+    "/first_part_upload_url"
   ],
   "requests": [
     {
