@@ -2134,6 +2134,62 @@ export type RecoverDropForgeLaunchRequest = Request<
   Record<string, never>
 >;
 
+export type CreateMultipartDropMediaUrlPathParams = Record<string, never>;
+
+export type CreateMultipartDropMediaUrlQuery = Record<string, never>;
+
+export type CreateMultipartDropMediaUrlResponse = ApiStartMultipartMediaUploadResponse;
+
+export type CreateMultipartDropMediaUrlRequest = Request<
+  CreateMultipartDropMediaUrlPathParams,
+  ApiResponse<CreateMultipartDropMediaUrlResponse>,
+  ApiCreateMediaUploadUrlRequest,
+  CreateMultipartDropMediaUrlQuery,
+  Record<string, never>
+>;
+
+export type CompleteDropMultipartUploadPathParams = Record<string, never>;
+
+export type CompleteDropMultipartUploadQuery = Record<string, never>;
+
+export type CompleteDropMultipartUploadResponse = ApiCompleteMultipartUploadResponse;
+
+export type CompleteDropMultipartUploadRequest = Request<
+  CompleteDropMultipartUploadPathParams,
+  ApiResponse<CompleteDropMultipartUploadResponse>,
+  ApiCompleteMultipartUploadRequest,
+  CompleteDropMultipartUploadQuery,
+  Record<string, never>
+>;
+
+export type UploadPartOfDropMultipartUploadPathParams = Record<string, never>;
+
+export type UploadPartOfDropMultipartUploadQuery = Record<string, never>;
+
+export type UploadPartOfDropMultipartUploadResponse = ApiUploadPartOfMultipartUploadResponse;
+
+export type UploadPartOfDropMultipartUploadRequest = Request<
+  UploadPartOfDropMultipartUploadPathParams,
+  ApiResponse<UploadPartOfDropMultipartUploadResponse>,
+  ApiUploadPartOfMultipartUploadRequest,
+  UploadPartOfDropMultipartUploadQuery,
+  Record<string, never>
+>;
+
+export type CreateDropMediaUrlPathParams = Record<string, never>;
+
+export type CreateDropMediaUrlQuery = Record<string, never>;
+
+export type CreateDropMediaUrlResponse = ApiCreateMediaUrlResponse;
+
+export type CreateDropMediaUrlRequest = Request<
+  CreateDropMediaUrlPathParams,
+  ApiResponse<CreateDropMediaUrlResponse>,
+  ApiCreateMediaUploadUrlRequest,
+  CreateDropMediaUrlQuery,
+  Record<string, never>
+>;
+
 export type CreateProposalFramePathParams = Record<string, never>;
 
 export type CreateProposalFrameQuery = Record<string, never>;
