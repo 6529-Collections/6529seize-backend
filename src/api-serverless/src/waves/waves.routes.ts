@@ -18,11 +18,7 @@ export {
 } from '@/api/waves/wave-write.schemas';
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
-import {
-  DropLogsQueryParams,
-  DropVotersStatsParams,
-  DropVotersStatsSort
-} from '../../../drops/drops.db';
+import { DropLogsQueryParams } from '../../../drops/drops.db';
 import { DROP_LOG_TYPES } from '../../../entities/IProfileActivityLog';
 import { ProfileProxyActionType } from '../../../entities/IProfileProxyAction';
 import { enums } from '../../../enums';
@@ -66,12 +62,10 @@ import { ApiWaveLog } from '../generated/models/ApiWaveLog';
 import { ApiWaveSubscriptionActions } from '../generated/models/ApiWaveSubscriptionActions';
 import { ApiWaveSubscriptionTargetAction } from '../generated/models/ApiWaveSubscriptionTargetAction';
 import { ApiWaveType } from '../generated/models/ApiWaveType';
-import { ApiWaveVotersPage } from '../generated/models/ApiWaveVotersPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { PageSortDirection } from '../page-request';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { waveApiService } from './wave.api.service';
-import { SearchWavesParams } from './waves.api.db';
 import { ApiWaveCuration } from '@/api/generated/models/ApiWaveCuration';
 import { ApiWaveCurationRequest } from '@/api/generated/models/ApiWaveCurationRequest';
 import { WaveCurationSchema } from '@/api/curations/wave-curation.schema';
@@ -244,24 +238,6 @@ router.post(
     await invalidateAnonymousWaveResponse(req.params.id);
     await giveReadReplicaTimeToCatchUp();
     res.send(wave);
-  }
-);
-
-router.get(
-  '/',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<any, any, any, SearchWavesParams, any>,
-    res: Response<ApiResponse<ApiWave[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const params = await validateWavesSearchParams(req);
-    const waves = await waveApiService.searchWaves(params, {
-      authenticationContext,
-      timer
-    });
-    res.send(waves);
   }
 );
 
@@ -684,47 +660,6 @@ router.get(
   }
 );
 
-router.get(
-  '/:id/voters',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string },
-      any,
-      any,
-      Omit<DropVotersStatsParams, 'wave_id'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiWaveVotersPage>>
-  ) => {
-    const { id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req);
-    const params: DropVotersStatsParams = {
-      wave_id: id,
-      ...getValidatedByJoiOrThrow(
-        req.query,
-        Joi.object<Omit<DropVotersStatsParams, 'wave_id'>>({
-          page_size: Joi.number().integer().min(1).max(100).default(50),
-          page: Joi.number().integer().min(1).default(1),
-          sort_direction: Joi.string()
-            .valid(...Object.values(PageSortDirection))
-            .default(PageSortDirection.DESC),
-          sort: Joi.string()
-            .valid(...Object.values(DropVotersStatsSort))
-            .default(DropVotersStatsSort.ABSOLUTE),
-          drop_id: Joi.string().optional().default(null)
-        })
-      )
-    };
-    const result = await dropsService.findVotersInfo(params, {
-      authenticationContext,
-      timer
-    });
-    res.send(result);
-  }
-);
-
 router.post(
   '/:id/pauses',
   needsAuthenticatedUser(),
@@ -790,32 +725,5 @@ const WaveSubscriptionActionsSchema = Joi.object<ApiWaveSubscriptionActions>({
     )
     .required()
 });
-
-async function validateWavesSearchParams(
-  req: Request<any, any, any, SearchWavesParams, any>
-): Promise<SearchWavesParams> {
-  const validatedRequest = getValidatedByJoiOrThrow(
-    req.query,
-    Joi.object<SearchWavesParams>({
-      name: Joi.string().optional(),
-      author: Joi.string().optional(),
-      limit: Joi.number().integer().min(1).max(50).default(20),
-      serial_no_less_than: Joi.number().integer().min(1).optional(),
-      group_id: Joi.string().optional().min(1),
-      direct_message: Joi.boolean().truthy('true').falsy('false').optional()
-    })
-  );
-  if (validatedRequest.author) {
-    const authorId = await identityFetcher.getProfileIdByIdentityKeyOrThrow(
-      { identityKey: validatedRequest.author },
-      { timer: Timer.getFromRequest(req) }
-    );
-    return {
-      ...validatedRequest,
-      author: authorId
-    };
-  }
-  return validatedRequest;
-}
 
 export default router;
