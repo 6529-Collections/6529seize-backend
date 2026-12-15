@@ -8515,6 +8515,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropHiddenState"
+        "409":
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
     delete:
       tags:
         - Content Moderation
@@ -8529,6 +8531,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropHiddenState"
+        "409":
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
   /content-moderation/drops/{drop_id}/reports:
     post:
       tags:
@@ -8559,6 +8563,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiContentModerationReportResponse"
+        "409":
+          description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
   /content-moderation/moderator-access:
     get:
       tags:
@@ -11240,6 +11246,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropSubscriptionActions"
         "404":
           description: Wave not found
+        "409":
+          description: The drop was made on the 6529 Network, and following such drops isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
     delete:
       tags:
         - Drops
@@ -27374,6 +27382,8 @@ paths:
                 $ref: "#/components/schemas/ApiWaveSubscriptionActions"
         "404":
           description: Wave not found
+        "409":
+          description: The wave was made on the 6529 Network, and joining such waves isn't open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
     delete:
       tags:
         - Waves
