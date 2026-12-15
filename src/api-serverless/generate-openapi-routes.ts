@@ -5,6 +5,14 @@ import {
   generateOpenApiValidationFiles,
   VALIDATORS_DIRECTORY
 } from './generate-openapi-validators';
+import {
+  getRouteMiddleware,
+  hasCustomCache,
+  RouteHeadersConfig,
+  RouteMiddleware,
+  RouteMiddlewareConfig,
+  RouteMiddlewareStagesConfig
+} from './generate-openapi-route-middleware';
 
 type HttpMethod =
   | 'get'
@@ -59,12 +67,15 @@ type RouteCacheConfig =
       ttlSeconds?: number;
       authDependent?: boolean;
       methods?: string[];
+      middleware?: RouteMiddlewareConfig;
     };
 
 type RouteGenerationConfig = {
   enabled?: boolean;
   auth?: 'optional' | 'required' | 'none';
   cache?: RouteCacheConfig;
+  headers?: RouteHeadersConfig;
+  middleware?: RouteMiddlewareStagesConfig;
   handler?: RouteHandlerConfig;
   typeImportGroup?: string;
 };
@@ -99,6 +110,7 @@ export type GeneratedOpenApiRouteFile = {
 type GeneratedOperation = {
   auth: 'optional' | 'required' | 'none';
   cache?: NormalizedRouteCacheConfig;
+  routeMiddleware: RouteMiddleware;
   expressPath: string;
   handlerImport: string;
   handlerName: string;
@@ -366,6 +378,7 @@ function toGeneratedOperation({
   return {
     auth,
     cache: normalizeCacheConfig(config.cache, operation.operationId),
+    routeMiddleware: getRouteMiddleware(config, operation.operationId),
     expressPath,
     handlerImport: config.handler.import,
     handlerName: config.handler.name,
@@ -397,6 +410,10 @@ function normalizeCacheConfig(
   }
   if (cache === true) {
     return {};
+  }
+  // A custom cache middleware takes the ttl cache's place (getRouteMiddleware).
+  if (hasCustomCache(cache)) {
+    return undefined;
   }
   if (typeof cache !== 'object') {
     throw new TypeError(
@@ -789,11 +806,19 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
 
 function renderHandlerImports(operations: GeneratedOperation[]): string[] {
   const handlerNamesByImport = new Map<string, Set<string>>();
-  for (const operation of operations) {
+  const importPathByName = new Map<string, string>();
+  for (const { importPath, name } of operations.flatMap(importedNamesOf)) {
+    const importedFrom = importPathByName.get(name) ?? importPath;
+    if (importedFrom !== importPath) {
+      throw new Error(
+        `Cannot generate routes: ${name} is imported from both ${importedFrom} and ${importPath}`
+      );
+    }
+    importPathByName.set(name, importPath);
     const handlerNames =
-      handlerNamesByImport.get(operation.handlerImport) ?? new Set<string>();
-    handlerNames.add(operation.handlerName);
-    handlerNamesByImport.set(operation.handlerImport, handlerNames);
+      handlerNamesByImport.get(importPath) ?? new Set<string>();
+    handlerNames.add(name);
+    handlerNamesByImport.set(importPath, handlerNames);
   }
   return Array.from(handlerNamesByImport.entries())
     .sort(([a], [b]) => compareStrings(a, b))
@@ -803,6 +828,16 @@ function renderHandlerImports(operations: GeneratedOperation[]): string[] {
         ', '
       )} } from '${importPath}';`;
     });
+}
+
+/** The handler and the route middleware an operation's route imports. */
+function importedNamesOf(
+  operation: GeneratedOperation
+): { importPath: string; name: string }[] {
+  return [
+    { importPath: operation.handlerImport, name: operation.handlerName },
+    ...operation.routeMiddleware.imports
+  ];
 }
 
 function renderValidationImport(operations: GeneratedOperation[]): string {
@@ -826,8 +861,10 @@ function renderRouteBlock(operation: GeneratedOperation): string {
   // 401 from auth is still checked against the documented status codes.
   const middleware = [
     `openApiOperation('${operation.operationId}')`,
+    ...operation.routeMiddleware.beforeAuth,
     renderAuthMiddleware(operation),
-    renderCacheMiddleware(operation.cache)
+    ...operation.routeMiddleware.afterAuth,
+    operation.routeMiddleware.cache ?? renderCacheMiddleware(operation.cache)
   ].filter((value): value is string => !!value);
   const middlewareLines = `\n  ${middleware.join(',\n  ')},`;
   if (operation.responseMode === 'raw') {
