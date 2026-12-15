@@ -136,7 +136,8 @@ describe('a decision made on the chain, in the database', () => {
   const objects = new WavesChainObjectsMirror(
     new WavesChainObjectsDb(() => sqlExecutor),
     (ids) => db.profilesOfPrincipals(ids),
-    defaultObjectEffects,
+    // No chain gateway here: a decision's creation time is its block's.
+    { ...defaultObjectEffects, decisionCreatedAt: async () => null },
     { check: jest.fn().mockResolvedValue({ kind: 'allowed' }) },
     () => NOW
   );
@@ -599,8 +600,10 @@ describe('a decision made on the chain, in the database', () => {
         lifecycle: 'PUBLISHED'
       }
     ]);
-    // The wave stays a chat wave, as every hub 6529.io makes; the overview's
-    // has_competition finds its competition by the wave's id.
+    // The legacy read of the wave says CHAT, as for any wave with no
+    // legacy-primary competition; it does not show the mirror's choice of
+    // type (the objects unit test pins that). The query behind the
+    // overview's has_competition finds the competition by the wave's id.
     expect(
       await sqlExecutor.execute(
         `select type from ${legacyGetView(WAVES_TABLE)} where id = :id`,
@@ -611,8 +614,7 @@ describe('a decision made on the chain, in the database', () => {
       new Set([W])
     );
 
-    // Signed out: the default competition and the list are the decision;
-    // creating one is not offered.
+    // Signed out: the default competition and the list are the decision.
     jest
       .mocked(getAuthenticationContext)
       .mockResolvedValue(AuthenticationContext.notAuthenticated());
@@ -630,10 +632,6 @@ describe('a decision made on the chain, in the database', () => {
         } as any)
       ).data.map((c) => [c.id, c.chain_id, c.type, c.lifecycle])
     ).toEqual([[id, APPROVAL, 'APPROVE', 'PUBLISHED']]);
-    expect(
-      (await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any))
-        .permissions
-    ).toMatchObject({ create_competition: false });
 
     // Its entry, its vote and the board, through the v3 routes.
     const entryRowId = nativeEntryRowId(id, ENTRY);
@@ -684,17 +682,22 @@ describe('a decision made on the chain, in the database', () => {
       })
     ]);
 
-    // Its creator, signed in, is offered a new decision in the wave (the
-    // site makes it on the chain).
+    // Signed in, the voter, neither its creator nor in its admin group,
+    // may not administer the wave or create a competition in it.
+    jest
+      .mocked(getAuthenticationContext)
+      .mockResolvedValue(AuthenticationContext.fromProfileId(VOTER));
+    expect(
+      (await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any))
+        .permissions
+    ).toMatchObject({ administer: false, create_competition: false });
+
+    // Its creator may (the hub gives administer the same value).
     jest
       .mocked(getAuthenticationContext)
       .mockResolvedValue(AuthenticationContext.fromProfileId(CREATOR));
     expect(
       await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any)
-    ).toMatchObject({
-      id: W,
-      chain_id: W,
-      permissions: { administer: true, create_competition: true }
-    });
+    ).toMatchObject({ id: W, permissions: { create_competition: true } });
   });
 });

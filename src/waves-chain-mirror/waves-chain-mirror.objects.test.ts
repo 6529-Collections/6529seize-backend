@@ -2958,6 +2958,7 @@ describe('WavesChainObjectsMirror: decisions made on the chain', () => {
     w.store.chainDecisions = [
       aChainDecisionRow(D, W, {
         metadataCid: CID2,
+        kind: 'approve',
         config: {
           kind: 2,
           threshold: '100',
