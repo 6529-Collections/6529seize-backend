@@ -330,11 +330,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/drops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/drops",
     "reason": "legacy, migrate"
