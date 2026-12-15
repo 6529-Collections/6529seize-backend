@@ -1,0 +1,140 @@
+{
+  "description": "POST /api/drop-media (prep, multipart start, part, completion) on staging, before and after the move to generated routes. Needs --allow-writes and a staging identity with a profile in RECORD_DIFF_BEARER_TOKEN. Each run makes two upload reservations against that profile's daily budget: the video prep (an upload row whose file is never sent) and the image start (one incomplete S3 upload, as any abandoned upload leaves). No API can remove either. Completion can't succeed here, because it needs a real part uploaded to S3; the route test covers that answer, and staging checks its refusals.",
+  "ignore": [
+    "/upload_url",
+    "/media_url",
+    "/key",
+    "/upload_id",
+    "/media_upload_id",
+    "/first_part_upload_url"
+  ],
+  "requests": [
+    {
+      "name": "prep without token",
+      "method": "POST",
+      "path": "/api/drop-media/prep",
+      "body": {
+        "content_type": "video/mp4",
+        "file_name": "record-diff.mp4"
+      }
+    },
+    {
+      "name": "prep video",
+      "method": "POST",
+      "path": "/api/drop-media/prep",
+      "auth": true,
+      "body": {
+        "content_type": "video/mp4",
+        "file_name": "record-diff.mp4"
+      }
+    },
+    {
+      "name": "prep image refused",
+      "method": "POST",
+      "path": "/api/drop-media/prep",
+      "auth": true,
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      }
+    },
+    {
+      "name": "prep empty body refused",
+      "method": "POST",
+      "path": "/api/drop-media/prep",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "start without token",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload",
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      }
+    },
+    {
+      "name": "start",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload",
+      "auth": true,
+      "body": {
+        "content_type": "image/png",
+        "file_name": "record-diff.png"
+      },
+      "capture": {
+        "upload_id": "/upload_id",
+        "key": "/key"
+      }
+    },
+    {
+      "name": "start file type refused",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload",
+      "auth": true,
+      "body": {
+        "content_type": "application/x-msdownload",
+        "file_name": "record-diff.exe"
+      }
+    },
+    {
+      "name": "part without token",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload/part",
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 1
+      }
+    },
+    {
+      "name": "part",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload/part",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 1
+      }
+    },
+    {
+      "name": "part number 0 refused",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload/part",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "part_no": 0
+      }
+    },
+    {
+      "name": "completion without token",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload/completion",
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "parts": [
+          {
+            "etag": "\"record-diff\"",
+            "part_no": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "completion without parts refused",
+      "method": "POST",
+      "path": "/api/drop-media/multipart-upload/completion",
+      "auth": true,
+      "body": {
+        "upload_id": "{upload_id}",
+        "key": "{key}",
+        "parts": []
+      }
+    }
+  ]
+}

@@ -5,6 +5,15 @@ import {
   generateOpenApiValidationFiles,
   VALIDATORS_DIRECTORY
 } from './generate-openapi-validators';
+import {
+  getRouteMiddleware,
+  hasCustomCache,
+  renderRouteMiddlewareType,
+  RouteHeadersConfig,
+  RouteMiddleware,
+  RouteMiddlewareConfig,
+  RouteMiddlewareStagesConfig
+} from './generate-openapi-route-middleware';
 
 type HttpMethod =
   | 'get'
@@ -61,12 +70,15 @@ type RouteCacheConfig =
       ttlSeconds?: number;
       authDependent?: boolean;
       methods?: string[];
+      middleware?: RouteMiddlewareConfig;
     };
 
 type RouteGenerationConfig = {
   enabled?: boolean;
   auth?: 'optional' | 'required' | 'none';
   cache?: RouteCacheConfig;
+  headers?: RouteHeadersConfig;
+  middleware?: RouteMiddlewareStagesConfig;
   handler?: RouteHandlerConfig;
   typeImportGroup?: string;
 };
@@ -101,6 +113,7 @@ export type GeneratedOpenApiRouteFile = {
 type GeneratedOperation = {
   auth: 'optional' | 'required' | 'none';
   cache?: NormalizedRouteCacheConfig;
+  routeMiddleware: RouteMiddleware;
   expressPath: string;
   handlerImport: string;
   handlerName: string;
@@ -115,6 +128,7 @@ type GeneratedOperation = {
   responseModelImports: string[];
   responseTypeExpression: string;
   responseTypeName: string;
+  successStatus: string;
   typeImportGroup?: string;
   pathParams: OpenApiParameter[];
   queryParams: OpenApiParameter[];
@@ -345,7 +359,12 @@ function toGeneratedOperation({
   }
   seenRoutes.add(routeKey);
 
-  const responseType = getResponseType(operation, componentSchemas);
+  const successStatus = getSuccessStatus(operation);
+  const responseType = getSuccessResponseType(
+    operation,
+    componentSchemas,
+    successStatus
+  );
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
   const parameters = resolveParameters(operation, componentParameters);
@@ -368,6 +387,7 @@ function toGeneratedOperation({
   return {
     auth,
     cache: normalizeCacheConfig(config.cache, operation.operationId),
+    routeMiddleware: getRouteMiddleware(config, operation.operationId),
     expressPath,
     handlerImport: config.handler.import,
     handlerName: config.handler.name,
@@ -382,6 +402,7 @@ function toGeneratedOperation({
     responseModelImports: responseType.modelImports,
     responseTypeExpression: responseType.typeExpression,
     responseTypeName: `${typePrefix}Response`,
+    successStatus,
     typeImportGroup: config.typeImportGroup,
     pathParams: parameters.filter((param) => param.in === 'path'),
     queryParams: parameters.filter((param) => param.in === 'query'),
@@ -399,6 +420,10 @@ function normalizeCacheConfig(
   }
   if (cache === true) {
     return {};
+  }
+  // A custom cache middleware takes the ttl cache's place (getRouteMiddleware).
+  if (hasCustomCache(cache)) {
+    return undefined;
   }
   if (typeof cache !== 'object') {
     throw new TypeError(
@@ -552,9 +577,10 @@ function getAliasTypeExpression(
 
 function getResponseType(
   operation: OpenApiOperation,
-  componentSchemas: Record<string, unknown>
+  componentSchemas: Record<string, unknown>,
+  successStatus: string
 ): JsonResponseType {
-  const successResponse = operation.responses?.['200'];
+  const successResponse = operation.responses?.[successStatus];
   const jsonSchema = successResponse?.content?.['application/json']?.schema;
   const ref = jsonSchema?.$ref;
   if (ref) {
@@ -610,8 +636,82 @@ function getResponseType(
   }
 
   throw new Error(
-    `Cannot generate route for ${operation.operationId}: expected a 200 application/json $ref, array of $ref, inline primitive or array of primitives, inline empty object, or text/csv string response`
+    `Cannot generate route for ${operation.operationId}: expected a ${successStatus} application/json $ref, array of $ref, inline primitive or array of primitives, inline empty object, or text/csv string response`
   );
+}
+
+const SUCCESS_STATUS_PATTERN = /^2\d\d$/;
+const DEFAULT_SUCCESS_STATUS = '200';
+const NO_CONTENT_STATUS = '204';
+const OTHER_SUCCESS_STATUSES = new Set(['201', '202', NO_CONTENT_STATUS]);
+
+/**
+ * The status the route sends: the documented 200, as before, or else the
+ * operation's one documented 2xx (201, 202 or 204). Next to a 200, another
+ * documented 2xx stays the handler's to set itself, as before.
+ */
+function getSuccessStatus(operation: OpenApiOperation): string {
+  const documented = Object.keys(operation.responses ?? {});
+  if (documented.includes(DEFAULT_SUCCESS_STATUS)) {
+    return DEFAULT_SUCCESS_STATUS;
+  }
+  const statuses = documented
+    .filter((status) => SUCCESS_STATUS_PATTERN.test(status))
+    .sort(compareStrings);
+  if (statuses.length !== 1) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: expected a documented 200, or else exactly one documented 2xx response, found ${
+        statuses.length ? statuses.join(', ') : 'none'
+      }`
+    );
+  }
+  if (!OTHER_SUCCESS_STATUSES.has(statuses[0])) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: a ${statuses[0]} success response is not supported; use 200, 201, 202 or 204`
+    );
+  }
+  return statuses[0];
+}
+
+/**
+ * The response type for the operation's documented success status. A 204
+ * has no content and its handler returns nothing; any other status takes
+ * the same content as a 200, except text/csv: a raw handler writes its own
+ * response, so the route cannot send another status for it.
+ */
+function getSuccessResponseType(
+  operation: OpenApiOperation,
+  componentSchemas: Record<string, unknown>,
+  successStatus: string
+): JsonResponseType {
+  if (successStatus === NO_CONTENT_STATUS) {
+    if (
+      Object.keys(operation.responses?.[successStatus]?.content ?? {}).length
+    ) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: a 204 response has no content`
+      );
+    }
+    return {
+      modelImports: [],
+      responseMode: 'json',
+      typeExpression: 'void'
+    };
+  }
+  const responseType = getResponseType(
+    operation,
+    componentSchemas,
+    successStatus
+  );
+  if (
+    responseType.responseMode === 'raw' &&
+    successStatus !== DEFAULT_SUCCESS_STATUS
+  ) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: a text/csv response must be a 200, not a ${successStatus}`
+    );
+  }
+  return responseType;
 }
 
 function getRequestBodyType(operation: OpenApiOperation): {
@@ -873,6 +973,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
     ...groupedTypeImportLines,
     ...handlerImports,
     ...defaultTypeImportLines,
+    renderRouteMiddlewareType(operations.map((op) => op.routeMiddleware)),
     '',
     'const router = asyncRouter();',
     '',
@@ -887,11 +988,30 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
 
 function renderHandlerImports(operations: GeneratedOperation[]): string[] {
   const handlerNamesByImport = new Map<string, Set<string>>();
-  for (const operation of operations) {
+  const importPathByName = new Map<string, string>();
+  const operationTypeNames = new Set(
+    operations.flatMap((operation) => [
+      operation.requestTypeName,
+      operation.responseTypeName
+    ])
+  );
+  for (const { importPath, name } of operations.flatMap(importedNamesOf)) {
+    if (operationTypeNames.has(name)) {
+      throw new Error(
+        `Cannot generate routes: ${name} from ${importPath} has the name of an operation type the routes file imports`
+      );
+    }
+    const importedFrom = importPathByName.get(name) ?? importPath;
+    if (importedFrom !== importPath) {
+      throw new Error(
+        `Cannot generate routes: ${name} is imported from both ${importedFrom} and ${importPath}`
+      );
+    }
+    importPathByName.set(name, importPath);
     const handlerNames =
-      handlerNamesByImport.get(operation.handlerImport) ?? new Set<string>();
-    handlerNames.add(operation.handlerName);
-    handlerNamesByImport.set(operation.handlerImport, handlerNames);
+      handlerNamesByImport.get(importPath) ?? new Set<string>();
+    handlerNames.add(name);
+    handlerNamesByImport.set(importPath, handlerNames);
   }
   return Array.from(handlerNamesByImport.entries())
     .sort(([a], [b]) => compareStrings(a, b))
@@ -901,6 +1021,16 @@ function renderHandlerImports(operations: GeneratedOperation[]): string[] {
         ', '
       )} } from '${importPath}';`;
     });
+}
+
+/** The handler and the route middleware an operation's route imports. */
+function importedNamesOf(
+  operation: GeneratedOperation
+): { importPath: string; name: string }[] {
+  return [
+    { importPath: operation.handlerImport, name: operation.handlerName },
+    ...operation.routeMiddleware.imports
+  ];
 }
 
 function renderValidationImport(operations: GeneratedOperation[]): string {
@@ -924,14 +1054,20 @@ function renderRouteBlock(operation: GeneratedOperation): string {
   // 401 from auth is still checked against the documented status codes.
   const middleware = [
     `openApiOperation('${operation.operationId}')`,
+    ...operation.routeMiddleware.beforeAuth,
     renderAuthMiddleware(operation),
-    renderCacheMiddleware(operation.cache)
+    ...operation.routeMiddleware.afterAuth,
+    operation.routeMiddleware.cache ?? renderCacheMiddleware(operation.cache)
   ].filter((value): value is string => !!value);
   const middlewareLines = `\n  ${middleware.join(',\n  ')},`;
   if (operation.responseMode === 'raw') {
     return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<${operation.responseTypeName}>\n  ) => {\n    await runOpenApiRawOperation(req, res, () =>\n      ${operation.handlerName}(req, res)\n    );\n  }\n);`;
   }
-  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req));\n  }\n);`;
+  const successStatusArg =
+    operation.successStatus === DEFAULT_SUCCESS_STATUS
+      ? ''
+      : `, ${operation.successStatus}`;
+  return `router.${operation.method}(\n  '${operation.expressPath}',${middlewareLines}\n  async (\n    req: ${operation.requestTypeName},\n    res: Response<ApiResponse<${operation.responseTypeName}>>\n  ) => {\n    await runOpenApiOperation(req, res, () => ${operation.handlerName}(req)${successStatusArg});\n  }\n);`;
 }
 
 function renderAuthMiddleware(

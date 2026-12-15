@@ -24,7 +24,7 @@ import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
 import { getAuthenticatedProfileIdOrNull } from '@/api/auth/auth';
 import { ApiDropMediaStatus } from '@/api/generated/models/ApiDropMediaStatus';
-import type { GetDropMediaUploadStatusRequest } from '@/api/generated/routes/operations';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { mediaUploadReadyWait } from '@/api/media/media-upload-ready-wait';
 import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import {
@@ -33,8 +33,6 @@ import {
 } from '@/entities/IDropMediaUpload';
 import { Timer } from '@/time';
 import { uploadMediaService } from '../media/upload-media.service';
-import { handleGetDropMediaUploadStatus } from './drops-media.handlers';
-import dropsMediaRoutes from './drops-media.routes';
 
 function upload(
   status: DropMediaUploadStatus,
@@ -67,14 +65,8 @@ describe('drop media routes hold a processing image', () => {
       (req as any).timer = new Timer(`${req.method} ${req.url}`);
       next();
     });
-    // The status GET is generated from the spec; this mounts its handler
-    // the way the generated router does, after auth.
-    app.get('/drop-media/uploads/:media_upload_id', (req, res, next) => {
-      handleGetDropMediaUploadStatus(
-        req as unknown as GetDropMediaUploadStatusRequest
-      ).then((body) => res.send(body), next);
-    });
-    app.use('/drop-media', dropsMediaRoutes);
+    // The status GET and the completion are both generated routes.
+    app.use(generatedOpenApiRoutes);
     app.use(customErrorMiddleware());
     server = await new Promise<Server>((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));

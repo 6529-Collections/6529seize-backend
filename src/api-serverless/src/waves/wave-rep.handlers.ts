@@ -1,5 +1,7 @@
+import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
+import { ApiChangeWaveRepRating } from '@/api/generated/models/ApiChangeWaveRepRating';
 import type {
   GetWaveRepCategoriesRequest,
   GetWaveRepCategoriesResponse,
@@ -10,7 +12,9 @@ import type {
   GetWaveRepRatingRequest,
   GetWaveRepRatingResponse,
   GetWaveRepRatingsByRaterRequest,
-  GetWaveRepRatingsByRaterResponse
+  GetWaveRepRatingsByRaterResponse,
+  RateWaveRepRequest,
+  RateWaveRepResponse
 } from '@/api/generated/routes/operations';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { optionalQueryString } from '@/api/query-values';
@@ -20,10 +24,19 @@ import {
   getGroupsUserIsEligibleForReadContext
 } from '@/api/waves/wave-access.helpers';
 import { waveRepOverviewApiService } from '@/api/waves/wave-rep-overview.api.service';
+import {
+  waveScoreService,
+  WaveScoreDirtyRefreshReason
+} from '@/api/waves/wave-score.service';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { REP_CATEGORY_PATTERN } from '@/entities/IAbusivenessDetectionResult';
 import { RateMatter } from '@/entities/IRating';
-import { NotFoundException } from '@/exceptions';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException
+} from '@/exceptions';
+import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
 import { ratingsDb } from '@/rates/ratings.db';
 import { ratingsService } from '@/rates/ratings.service';
 import { RequestContext } from '@/request.context';
@@ -222,4 +235,66 @@ export async function handleGetWaveRepRating(
     category: optionalQueryString(query, 'category') ?? null
   });
   return { rating };
+}
+
+const ChangeWaveRepRatingSchema: Joi.ObjectSchema<ApiChangeWaveRepRating> =
+  Joi.object({
+    amount: Joi.number().integer().required(),
+    category: Joi.string().max(100).regex(REP_CATEGORY_PATTERN).messages({
+      'string.pattern.base': `Invalid category. Category can't be longer than 100 characters. It can only alphanumeric characters, spaces, commas, punctuation, parentheses and single quotes.`
+    })
+  });
+
+export async function handleRateWaveRep(
+  req: RateWaveRepRequest
+): Promise<RateWaveRepResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  if (authenticationContext.isAuthenticatedAsProxy()) {
+    throw new ForbiddenException(`Proxy is not allowed to give Wave REP`);
+  }
+  const authenticatedProfileId = authenticationContext.getActingAsId();
+  if (!authenticatedProfileId) {
+    throw new ForbiddenException(`Please create a profile first`);
+  }
+  const { amount, category } = getValidatedByJoiOrThrow(
+    req.body,
+    ChangeWaveRepRatingSchema
+  );
+  const ctx: RequestContext = { timer, authenticationContext };
+  const wave = await assertWaveVisible(req.params.id, ctx);
+  if (wave.created_by === authenticatedProfileId) {
+    throw new BadRequestException(`Wave creator can not rate their own wave`);
+  }
+  timer.start(`abusivenessDetection`);
+  const proposedCategory = category?.trim() ?? '';
+  if (proposedCategory !== '') {
+    const abusivenessDetectionResult =
+      await abusivenessCheckService.checkRepPhrase(proposedCategory, ctx);
+    if (abusivenessDetectionResult.status === 'DISALLOWED') {
+      throw new BadRequestException(
+        abusivenessDetectionResult.explanation ??
+          'Given category is not allowed'
+      );
+    }
+  }
+  timer.stop(`abusivenessDetection`);
+  await ratingsService.updateRating(
+    {
+      authenticationContext,
+      rater_profile_id: authenticatedProfileId,
+      matter: RateMatter.WAVE_REP,
+      matter_category: proposedCategory,
+      matter_target_id: req.params.id,
+      rating: amount
+    },
+    ctx
+  );
+  await waveScoreService.requestWaveScoreRefreshBestEffort(
+    [req.params.id],
+    WaveScoreDirtyRefreshReason.WAVE_REP_CHANGED,
+    ctx
+  );
+  await giveReadReplicaTimeToCatchUp();
+  return {};
 }
