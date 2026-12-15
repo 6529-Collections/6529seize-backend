@@ -13,11 +13,6 @@ jest.mock('@/db/api-sql-executor', () => ({
   ...jest.requireActual('@/db/api-sql-executor'),
   createApiDbPool: (...args: unknown[]) => mockCreateApiDbPool(...args)
 }));
-const mockInstallIam = jest.fn();
-jest.mock('@/db-iam-auth', () => ({
-  ...jest.requireActual('@/db-iam-auth'),
-  installMysqlIamAuthSupport: () => mockInstallIam()
-}));
 
 import type { SqlExecutor } from '@/sql-executor';
 
@@ -66,8 +61,7 @@ describe('withApiSqlExecutor', () => {
       mockCreateApiDbPool,
       mockPoolEnd,
       mockGetConnection,
-      mockPoolOn,
-      mockInstallIam
+      mockPoolOn
     ]) {
       mock.mockClear();
     }
@@ -91,7 +85,6 @@ describe('withApiSqlExecutor', () => {
       3306,
       expect.any(Number)
     );
-    expect(mockInstallIam).not.toHaveBeenCalled();
     expect(executor.sqlExecutor).toBe(before);
     expect(mockPoolEnd).toHaveBeenCalledTimes(1);
   });
@@ -367,7 +360,7 @@ describe('withApiSqlExecutor', () => {
     delete process.env.DB_PASS;
     const { db } = load();
     await db.withApiSqlExecutor(async () => undefined);
-    expect(mockInstallIam).toHaveBeenCalledTimes(1);
+    // An IAM target: the pool logs in through its own auth plugins.
     expect(mockCreateApiDbPool).toHaveBeenCalledWith(
       { host: 'proxy.invalid', user: 'iam-reader', iam: true },
       3306,
@@ -381,7 +374,6 @@ describe('withApiSqlExecutor', () => {
     process.env.DB_IAM_USER = 'iam-reader';
     const { db } = load();
     await db.withApiSqlExecutor(async () => undefined);
-    expect(mockInstallIam).not.toHaveBeenCalled();
     expect(mockCreateApiDbPool).toHaveBeenCalledWith(
       { host: 'db.invalid', user: 'reader', password: 'made-up', iam: false },
       3306,

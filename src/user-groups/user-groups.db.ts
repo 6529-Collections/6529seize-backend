@@ -42,7 +42,7 @@ import {
   legacyUuidOfGroupId
 } from '@/waves-chain-mirror/waves-chain-mirror.ids';
 
-const mysql = require('mysql');
+const mysql = require('mysql2');
 
 /**
  * community_groups.chain_legacy_uuid of a group id: the UUID the 6529

@@ -79,7 +79,7 @@ import {
   IdentityChainMirrorDb,
   NO_RETRY
 } from '@/identity-chain-mirror/identity-chain-mirror.db';
-import * as mysql from 'mysql';
+import * as mysql from 'mysql2';
 
 /**
  * Database fixtures for the waves chain mirror: the identity mirror's

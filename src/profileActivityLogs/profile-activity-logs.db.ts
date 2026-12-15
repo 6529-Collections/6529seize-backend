@@ -46,7 +46,7 @@ import {
   competitionAnonymityViewerId
 } from '@/competitions/competition-anonymity';
 
-const mysql = require('mysql');
+const mysql = require('mysql2');
 
 /** Most log entries one page returns. */
 export const PROFILE_LOGS_MAX_PAGE_SIZE = 500;

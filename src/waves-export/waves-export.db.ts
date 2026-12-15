@@ -1,12 +1,11 @@
 import { timingSafeEqual } from 'node:crypto';
-import * as mysql from 'mysql';
+import type * as mysql from 'mysql2';
 import {
   apiDbConnection,
   apiSqlExecutor,
   createApiDbPool
 } from '@/db/api-sql-executor';
 import {
-  installMysqlIamAuthSupport,
   isDbConnectionTargetComplete,
   resolveDbConnectionTargets
 } from '@/db-iam-auth';
@@ -144,17 +143,17 @@ function open(
   port: number,
   server: string
 ) {
-  if (target.iam) installMysqlIamAuthSupport();
+  // An IAM target logs in through the pool's own auth plugins.
   const pool = createApiDbPool(target, port, EXPORT_POOL_CONNECTIONS);
-  // The pool emits 'connection' for each new connection (and again after a
-  // change of user, as an IAM token refresh does) before handing it out.
+  // The pool emits 'connection' for each new connection before handing it
+  // out.
   // Each gets the SET first; no statement runs on a connection until its
   // SET has succeeded, and one whose SET failed is destroyed and its
   // statement refused: fail closed, never a wait.
   const readOnly = new WeakMap<mysql.PoolConnection, Promise<void>>();
   pool.on('connection', (connection: mysql.PoolConnection) => {
     const set = new Promise<void>((resolve, reject) =>
-      connection.query(EXPORT_SESSION_SQL, (error: mysql.MysqlError | null) =>
+      connection.query(EXPORT_SESSION_SQL, (error: mysql.QueryError | null) =>
         error ? reject(error) : resolve()
       )
     );
