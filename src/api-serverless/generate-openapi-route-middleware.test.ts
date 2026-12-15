@@ -453,6 +453,26 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         'middleware.afterAuth[0].import must be a module path'
       ],
       [
+        'an import from a routes module',
+        {
+          middleware: {
+            afterAuth: [
+              { import: '@/api/nextgen/nextgen.routes', name: 'validate' }
+            ]
+          }
+        },
+        'middleware.afterAuth[0].import @/api/nextgen/nextgen.routes is a routes module'
+      ],
+      [
+        'a custom cache from a routes module',
+        {
+          cache: {
+            middleware: { import: '@/api/waves/waves.routes.ts', name: 'c' }
+          }
+        },
+        'cache.middleware.import @/api/waves/waves.routes.ts is a routes module'
+      ],
+      [
         'a name that is not an identifier',
         { middleware: { afterAuth: [{ import: 'm', name: 'f()' }] } },
         'middleware.afterAuth[0].name must be an identifier'

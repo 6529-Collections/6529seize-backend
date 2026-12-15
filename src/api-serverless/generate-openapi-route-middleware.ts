@@ -57,6 +57,8 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const HEADER_VALUE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const IMPORT_PATH = /^[^\s'"\\`]+$/;
+// Importing a routes module would register its routes as a side effect.
+const ROUTES_MODULE = /\.routes(?:\.ts)?$/;
 
 /**
  * Headers a constant cannot stand for: the body, Express, compression, CORS,
@@ -180,6 +182,12 @@ function readMiddleware(
     fail(
       operationId,
       `${where}.import must be a module path with no spaces or quotes`
+    );
+  }
+  if (ROUTES_MODULE.test(importPath)) {
+    fail(
+      operationId,
+      `${where}.import ${importPath} is a routes module; export the middleware from another module`
     );
   }
   if (typeof name !== 'string' || !IDENTIFIER.test(name)) {

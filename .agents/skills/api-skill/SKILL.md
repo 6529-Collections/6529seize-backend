@@ -148,7 +148,8 @@ x-6529-router:
 - `middleware.<stage>` lists `{ import, name, args }`. With `args` (even `[]`)
   the route runs `name(...args)`, a factory; without `args` it runs `name`
   itself as the middleware. Export it from a module other than a
-  `*.routes.ts` file.
+  `*.routes.ts` file: importing a routes module would register its routes,
+  so generation refuses it.
 - `cache.middleware` (same shape) takes the place of `cacheRequest()`, after
   auth and the `afterAuth` middleware. It cannot be combined with
   `ttlSeconds`, `authDependent`, `methods` or `enabled: false`.
