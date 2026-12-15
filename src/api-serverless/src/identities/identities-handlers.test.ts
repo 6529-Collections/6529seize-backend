@@ -20,6 +20,7 @@ import { handleSearchIdentities } from '@/api/identities/identities.handlers';
 import { identitiesService } from '@/api/identities/identities.service';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { identityMutesApiService } from '@/api/identity-mutes/identity-mutes.api.service';
+import { identityMutesDb } from '@/api/identity-mutes/identity-mutes.db';
 import { AuthenticationContext } from '@/auth-context';
 import { ProfileClassification } from '@/entities/IProfile';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
@@ -37,6 +38,7 @@ const member = AuthenticationContext.fromProfileId('member');
 
 function createTestApp() {
   const app = express();
+  app.use(express.json());
   app.use(generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
@@ -49,26 +51,53 @@ function createTestApp() {
 }
 
 async function get(path: string): Promise<{ status: number; body: unknown }> {
+  return send('GET', path);
+}
+
+async function send(
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<{ status: number; body: unknown }> {
   const app = createTestApp();
   const server = await new Promise<Server>((resolve) => {
-    const listening = app.listen(0, () => resolve(listening));
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });
   try {
     const address = server.address();
     if (!address || typeof address === 'string') {
       throw new Error('Expected test server to listen on a TCP port');
     }
-    const response = await fetch(`http://127.0.0.1:${address.port}${path}`);
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method,
+      headers:
+        body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
     return { status: response.status, body: await response.json() };
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
 
+const proxy = new AuthenticationContext({
+  authenticatedWallet: '0xproxy',
+  authenticatedProfileId: 'proxy-profile',
+  roleProfileId: 'grantor-profile',
+  activeProxyActions: [
+    {
+      id: 'action-1',
+      type: ProfileProxyActionType.READ_WAVE,
+      credit_amount: null,
+      credit_spent: null
+    }
+  ]
+});
+
 const identity = (id: string | null) =>
   ({ id, handle: id, primary_wallet: '0xabc' }) as unknown as ApiIdentity;
 
-describe('identity reads on the generated router', () => {
+describe('identity routes on the generated router', () => {
   const validationEnv = {
     OPENAPI_REQUEST_VALIDATION: process.env.OPENAPI_REQUEST_VALIDATION,
     OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE:
@@ -439,6 +468,148 @@ describe('identity reads on the generated router', () => {
         status: 200,
         body: { actions: [], follows_viewer: false }
       });
+    });
+  });
+
+  describe.each([
+    ['POST', 'muteIdentity', true],
+    ['DELETE', 'unmuteIdentity', false]
+  ] as const)('%s /identities/{id}/mute', (method, write, muted) => {
+    it('passes the key and the caller and returns the state', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      const change = jest
+        .spyOn(identityMutesApiService, write)
+        .mockResolvedValue({ muted });
+
+      await expect(send(method, '/identities/Target/mute')).resolves.toEqual({
+        status: 200,
+        body: { muted }
+      });
+      expect(change).toHaveBeenCalledWith('Target', {
+        authenticationContext: member,
+        timer: undefined
+      });
+    });
+
+    it.each([
+      [anonymous, 403, 'Please create a profile first'],
+      [proxy, 403, 'Proxies cannot manage identity mutes'],
+      [member, 400, "You can't mute your own profile"]
+    ])('refuses with %#: %s before writing', async (context, status, error) => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(context);
+      jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKeyOrThrow')
+        .mockResolvedValue('member');
+      const db = jest.spyOn(identityMutesDb, write);
+
+      await expect(send(method, '/identities/me/mute')).resolves.toEqual({
+        status,
+        body: { error }
+      });
+      expect(db).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown identity with 404 before writing', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKeyOrThrow')
+        .mockRejectedValue(new NotFoundException('Identity nobody not found'));
+      const db = jest.spyOn(identityMutesDb, write);
+
+      await expect(send(method, '/identities/nobody/mute')).resolves.toEqual({
+        status: 404,
+        body: { error: 'Identity nobody not found' }
+      });
+      expect(db).not.toHaveBeenCalled();
+    });
+  });
+
+  describe.each([
+    ['POST', 'addIdentitySubscriptionActions', ['DROP_CREATED', 'DROP_VOTED']],
+    ['DELETE', 'removeIdentitySubscriptionActions', ['DROP_CREATED']]
+  ] as const)('%s /identities/{id}/subscriptions', (method, write, passed) => {
+    it('passes the actions for the target wallet', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      const lookup = jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue({ primary_wallet: '0xtarget' } as never);
+      const change = jest
+        .spyOn(identitiesService, write)
+        .mockResolvedValue(['DROP_CREATED'] as never);
+
+      await expect(
+        send(method, '/identities/Target/subscriptions', {
+          actions: ['DROP_CREATED', 'DROP_VOTED']
+        })
+      ).resolves.toEqual({ status: 200, body: { actions: ['DROP_CREATED'] } });
+      expect(lookup).toHaveBeenCalledWith(
+        { identityKey: 'Target' },
+        { timer: undefined, authenticationContext: member }
+      );
+      expect(change).toHaveBeenCalledWith({
+        identityAddress: '0xtarget',
+        subscriber: 'member',
+        actions: passed
+      });
+    });
+
+    it.each([
+      [anonymous, 403, 'Please create a profile first', {}],
+      [proxy, 403, 'Proxies cannot manage identity subscriptions', {}],
+      [member, 400, '"actions" is required', {}],
+      [member, 400, undefined, { actions: ['NOT_AN_ACTION'] }],
+      [member, 400, undefined, { actions: [], extra: true }]
+    ])(
+      'refuses with %#: %s before any lookup',
+      async (context, status, error, body) => {
+        jest.mocked(getAuthenticationContext).mockResolvedValue(context);
+        const lookup = jest.spyOn(
+          identityFetcher,
+          'getIdentityAndConsolidationsByIdentityKey'
+        );
+        const change = jest.spyOn(identitiesService, write);
+
+        const response = await send(
+          method,
+          '/identities/target/subscriptions',
+          body
+        );
+        expect(response.status).toBe(status);
+        if (error) expect(response.body).toEqual({ error });
+        expect(lookup).not.toHaveBeenCalled();
+        expect(change).not.toHaveBeenCalled();
+      }
+    );
+
+    it('refuses an identity with no wallet with 404', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(null);
+      const change = jest.spyOn(identitiesService, write);
+
+      await expect(
+        send(method, '/identities/nobody/subscriptions', { actions: [] })
+      ).resolves.toEqual({
+        status: 404,
+        body: { error: 'Identity nobody not found' }
+      });
+      expect(change).not.toHaveBeenCalled();
+    });
+
+    it('passes the refusals the service sends', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue({ primary_wallet: '0xtarget' } as never);
+      const error = new BadRequestException(
+        `You can't follow a profile you have blocked`
+      );
+      jest.spyOn(identitiesService, write).mockRejectedValue(error);
+
+      await expect(
+        send(method, '/identities/target/subscriptions', { actions: [] })
+      ).resolves.toEqual({ status: 400, body: { error: error.message } });
     });
   });
 });

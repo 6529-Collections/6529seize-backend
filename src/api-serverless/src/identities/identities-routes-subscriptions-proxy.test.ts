@@ -1,22 +1,3 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn(),
@@ -55,10 +36,13 @@ import {
 } from '@/entities/IActivityEvent';
 import { ForbiddenException } from '@/exceptions';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
-import { handleGetIdentitySubscriptions } from './identities.handlers';
+import {
+  handleGetIdentitySubscriptions,
+  handleSubscribeToIdentityActions,
+  handleUnsubscribeFromIdentityActions
+} from './identities.handlers';
 import { identitiesService } from './identities.service';
 import { identityFetcher } from './identity.fetcher';
-import './identities.routes';
 
 function proxyContext() {
   return new AuthenticationContext({
@@ -76,15 +60,17 @@ function proxyContext() {
   });
 }
 
+const HANDLERS = {
+  get: handleGetIdentitySubscriptions,
+  post: handleSubscribeToIdentityActions,
+  delete: handleUnsubscribeFromIdentityActions
+};
+
+// The routes are generated since wave 3: each one sends its handler's result.
 function routeFor(method: string) {
-  if (method === 'get') {
-    // The GET is generated since wave 3 batch A: same handler logic.
-    return async (req: never, res: { send: (body: unknown) => void }) =>
-      res.send(await handleGetIdentitySubscriptions(req));
-  }
-  return mockRoutes.find(
-    (it) => it.method === method && it.path === '/:id/subscriptions'
-  )!.handler;
+  const handler = HANDLERS[method as keyof typeof HANDLERS];
+  return async (req: unknown, res: { send: (body: unknown) => void }) =>
+    res.send(await handler(req as never));
 }
 
 describe('identity subscription routes', () => {

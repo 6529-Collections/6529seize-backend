@@ -66,8 +66,6 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-const NOTIFICATIONS_ROUTE_SOURCE =
-  'src/api-serverless/src/notifications/notifications.routes.ts';
 // Keeps only GET /waves/:id and its logs, far from their baseline lines since
 // the wave writes moved to generated routes; matched by mounted path instead.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
@@ -82,7 +80,6 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   ],
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
   [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])]
 ]);
 
