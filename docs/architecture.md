@@ -671,8 +671,7 @@ flowchart TD
     WaveDecisionExecutionLoop ~~~ WaveLeaderboardSnapshotterLoop["waveLeaderboardSnapshotterLoop"]
     WaveLeaderboardSnapshotterLoop ~~~ WaveDropMetricsRefreshLoop["waveDropMetricsRefreshLoop"]
     WaveDropMetricsRefreshLoop ~~~ WaveScoreRefreshLoop["waveScoreRefreshLoop"]
-    WaveScoreRefreshLoop ~~~ XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop"]
-    XTdhGrantsReviewerLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
+    WaveScoreRefreshLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
     SubscriptionsDaily ~~~ SubscriptionCoverageReconciliationLoop["subscriptionCoverageReconciliationLoop (subscriptionsDaily stack)"]
     SubscriptionCoverageReconciliationLoop ~~~ SubscriptionsTopUpLoop["subscriptionsTopUpLoop"]
     SubscriptionsTopUpLoop ~~~ DiscoverEnsLoop["discoverEnsLoop"]
@@ -705,8 +704,7 @@ flowchart TD
     SeizeAPI --> WaveDropMetricsDirtyQueue["SQS: wave-drop-metrics-refresh-dirty.fifo"] --> WaveDropMetricsRefreshLoop
     SeizeAPI --> WaveScoreDirtyQueue["SQS: wave-score-refresh-dirty.fifo"] --> WaveScoreRefreshLoop
     TdhLoop --> TdhDoneTopic["SNS: tdh-calculation-done.fifo"]
-    TdhDoneTopic --> XTdhQueue["SQS: xtdh-start.fifo"] --> XTdhLoop["xTdhLoop"]
-    DelegationsLoop -->|partial TDH persisted| XTdhQueue
+    XTdhQueue["SQS: xtdh-start.fifo (retired: nothing enqueues)"] --> XTdhLoop["xTdhLoop"]
     XTdhLoop --> XTdhQueue
     TdhDoneTopic --> OverRatesQueue["SQS: over-rates-revocation-start.fifo"] --> OverRatesRevocationLoop["overRatesRevocationLoop"]
     TdhDoneTopic --> WaveScoreRefreshQueue["SQS: wave-score-refresh-start.fifo"] --> WaveScoreRefreshLoop["waveScoreRefreshLoop"]
@@ -722,6 +720,7 @@ flowchart TD
     Operator --> CustomReplayLoop["customReplayLoop"]
     Operator --> PopulateHistoricConsolidatedTdh["populateHistoricConsolidatedTdh"]
     Operator --> TeamLoop["teamLoop"]
+    Operator --> XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop (retired)"]
     CloudwatchTopic["SNS: cloudwatch-alarms"] --> AlarmEmail["confirmed email subscribers"]
     CloudWatch["CloudWatch alarm state changes"] --> MonitorBus["independent monitoring EventBridge bus"]
   end
@@ -772,7 +771,6 @@ flowchart TD
 | `waveLeaderboardSnapshotterLoop`         | Snapshot wave leaderboards.                                                                                                                                         |
 | `waveDropMetricsRefreshLoop`             | Scheduled fallback that drains dirty drop metric refresh requests.                                                                                                  |
 | `waveScoreRefreshLoop`                   | Scheduled fallback that drains dirty Wave Score refresh requests.                                                                                                   |
-| `xTdhGrantsReviewerLoop`                 | Review xTDH grants.                                                                                                                                                 |
 | `subscriptionsDaily`                     | Process daily subscription work and own the shared Serverless deployment stack for subscription reconciliation.                                                     |
 | `subscriptionCoverageReconciliationLoop` | Reconcile projected subscription coverage from durable dirty keys every minute and run an hourly full sweep as a separate Lambda in the `subscriptionsDaily` stack. |
 | `subscriptionsTopUpLoop`                 | Process subscription top-ups.                                                                                                                                       |
@@ -834,7 +832,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
 | `waveDropMetricsRefreshLoop`     | SQS `wave-drop-metrics-refresh-dirty.fifo`; EventBridge fallback                                                                    | Repair materialized wave/dropper drop counts and latest-drop timestamps after drop deletes.                                                                                             |
-| `xTdhLoop`                       | SNS `tdh-calculation-done.fifo` or a direct post-persistence partial-TDH enqueue via SQS `xtdh-start.fifo`; self-queued stats phase | Recalculate the xTDH universe after TDH finishes, then rebuild and publish xTDH stats in a follow-up queue message.                                                                     |
+| `xTdhLoop`                       | SQS `xtdh-start.fifo` (retired: nothing enqueues); self-queued stats phase                                                          | Retired with xTDH; recalculated the xTDH universe and stats ([xTDH retirement](#xtdh-retirement)).                                                                                      |
 | `overRatesRevocationLoop`        | SNS `tdh-calculation-done.fifo` via SQS `over-rates-revocation-start.fifo`                                                          | Revoke over-rates after TDH changes.                                                                                                                                                    |
 | `waveScoreRefreshLoop`           | SNS `tdh-calculation-done.fifo` via SQS `wave-score-refresh-start.fifo`; SQS `wave-score-refresh-dirty.fifo`; EventBridge fallback  | Refresh materialized wave REP and Wave Score discovery fields after TDH changes or wave/drop/rating/subscription mutations.                                                             |
 | `mediaResizerLoop`               | Prod: S3 website 404 routing → HTTP API. Staging: media CDN failover origin (function URL) for size paths                           | Resize images on demand.                                                                                                                                                                |
@@ -849,6 +847,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `customReplayLoop`                | Operator-invoked one-off jobs, chosen by the payload's `job`; `REP_RATINGS_REMOVE` deletes one rater's REP ratings in given categories and recomputes the targets (`src/rep-ratings-removal`). |
 | `populateHistoricConsolidatedTdh` | Historic consolidated TDH backfill.                                                                                                                                                            |
 | `teamLoop`                        | Team CSV and Arweave upload.                                                                                                                                                                   |
+| `xTdhGrantsReviewerLoop`          | Reviews pending xTDH grants. Retired with xTDH: it has no schedule and runs only if invoked by hand ([xTDH retirement](#xtdh-retirement)).                                                    |
 
 ## Runtime Shape
 
@@ -2377,7 +2376,8 @@ summary refreshes reuse cached content, while opening a drop retains the full
 drop reader. The option is additive, with no schema changes; deploy `api` before
 the frontend that requests it.
 TDH publication discovers native overvotes in one set-based query per locked
-competition, using absolute active-entry spending and current TDH/xTDH or the
+competition, using absolute active-entry spending and current TDH (TDH alone
+for XTDH and TDH_PLUS_XTDH waves too, since xTDH's retirement) or the
 configured NFT set. WAVE credit compares the shared total; DROP credit compares
 the largest individual allocation. Only over-limit voters enter the existing
 credit-reduction/history/notification path, and the leaderboard is rebuilt once
@@ -2433,8 +2433,8 @@ A consolidated-TDH run (`persistConsolidatedTDH`, from `delegationsLoop` and
   per candidate competition. A competition busy past the lock wait is skipped,
   logged and counted (`failed=n`), and picked up by the next revocation.
 - E: TDH consumers are told: a full rewrite's "TDH calculations done" event
-  (xTDH, over-rate revocation, wave scores) is published exactly once, any
-  other write enqueues the xTDH recalculation. Then the generation is marked
+  (over-rate revocation, wave scores) is published exactly once; any other
+  write announces nothing (xTDH is retired). Then the generation is marked
   synced with C's ratings watermark, and its scope rows are deleted.
 
 `tdhLoop` runs only A and leaves B to E to `delegationsLoop`, which syncs
@@ -3278,6 +3278,22 @@ warm sandbox between invocations, so V8 gets no idle time to collect a run's
 garbage, and the next run would allocate on top of it: without the collection,
 the instance's Max Memory Used creeps up run after run. Other invocations skip
 it.
+
+### xTDH retirement
+
+xTDH is retired (December 2026). Nothing starts an xTDH recalculation: the
+identities sync no longer queues a universe phase after a partial TDH write,
+and `xTdhLoop` no longer subscribes to `tdh-calculation-done.fifo` (the topic
+and its other consumers stay). `xTdhGrantsReviewerLoop` has no schedule. The
+xTDH columns, grants and stats stay at the last run, and the read endpoints
+(`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
+`/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
+waves is the voter's TDH alone, the same as a `TDH` wave, in the API's vote
+range and budgets, the WebSocket credit-left lookup, competition credit
+reconciliation and TDH overvote revocation; votes above it are reduced the
+usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
+since the identity switch-on. The Lambda stacks, the queue and the xTDH tables
+remain; the paragraphs below describe how the loop worked while it ran.
 
 `xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
 on the TDH completion SNS topic, published after the remaining TDH work

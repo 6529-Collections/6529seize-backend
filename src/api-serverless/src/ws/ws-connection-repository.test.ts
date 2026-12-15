@@ -743,4 +743,39 @@ describe('WsConnectionRepository', () => {
       profileIds: ['profile-1']
     });
   });
+
+  it.each([
+    WaveCreditType.TDH,
+    WaveCreditType.XTDH,
+    WaveCreditType.TDH_PLUS_XTDH
+  ])(
+    'reads TDH alone as the credit of a %s wave now that xTDH is retired',
+    async (creditType) => {
+      const oneOrNull = jest.fn().mockResolvedValue({
+        credit_type: creditType,
+        credit_scope: WaveCreditScope.WAVE
+      });
+      const execute = jest
+        .fn()
+        .mockResolvedValue([{ profile_id: 'profile-1', credit_left: 3 }]);
+      const repo = new WsConnectionRepository(
+        () =>
+          ({
+            oneOrNull,
+            execute
+          }) as any,
+        {} as any
+      );
+
+      const result = await repo.getCreditLeftForProfilesForTdhBasedWave({
+        profileIds: ['profile-1'],
+        waveId: 'wave-1'
+      });
+
+      expect(result).toEqual({ 'profile-1': 3 });
+      const [sql] = execute.mock.calls[0];
+      expect(sql).toContain('MAX(i.tdh) as total_credit');
+      expect(sql).not.toContain('xtdh');
+    }
+  );
 });

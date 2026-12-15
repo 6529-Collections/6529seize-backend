@@ -20,3 +20,16 @@ it('retains whole-batch retries without a FIFO batching window', () => {
     config.resources.Resources.XTdhStartQueue.Properties.VisibilityTimeout
   ).toBeGreaterThanOrEqual(config.provider.timeout);
 });
+
+it('takes no TDH calculations done deliveries now that xTDH is retired', () => {
+  const resources = Object.values(config.resources.Resources) as {
+    Type?: string;
+  }[];
+  expect(
+    resources.filter(
+      (resource) =>
+        resource.Type === 'AWS::SNS::Subscription' ||
+        resource.Type === 'AWS::SQS::QueuePolicy'
+    )
+  ).toEqual([]);
+});
