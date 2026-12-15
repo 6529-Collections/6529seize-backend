@@ -391,7 +391,12 @@ export class BallotActors {
   }
 
   private keep(key: string, principal: string | null): string | null {
-    if (this.known.size >= this.kept) this.known.clear();
+    // Full: the oldest answer goes, so a poll read over several runs keeps
+    // the answers its earlier runs read.
+    if (this.known.size >= this.kept) {
+      const oldest = this.known.keys().next();
+      if (!oldest.done) this.known.delete(oldest.value);
+    }
     this.known.set(key, principal);
     return principal;
   }

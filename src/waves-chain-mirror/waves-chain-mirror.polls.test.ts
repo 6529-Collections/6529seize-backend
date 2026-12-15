@@ -360,6 +360,21 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(gateway.getTx).toHaveBeenCalledWith(TX);
     });
 
+    it('lets the oldest answer go when full, and keeps the rest', async () => {
+      const gateway = { getTx: jest.fn().mockResolvedValue(txOf(AUTHOR)) };
+      const actors = new BallotActors(gateway, 2);
+      for (const tx of [id('a1'), id('a2'), id('a3'), id('a2'), id('a3')]) {
+        await actors.principalOf(tx);
+      }
+      expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([
+        id('a1'),
+        id('a2'),
+        id('a3')
+      ]);
+      await actors.principalOf(id('a1'));
+      expect(gateway.getTx).toHaveBeenCalledTimes(4);
+    });
+
     it('says not yet for a gateway with no row, a transaction not held or not final', async () => {
       for (const answer of [
         { status: 'final' } as ChainTx,
