@@ -3,12 +3,8 @@ import { Request, Response } from 'express';
 import { getValidatedByJoiOrThrow } from '../validation';
 import * as Joi from 'joi';
 import { ApiResponse } from '../api-response';
-import {
-  getAuthenticationContext,
-  maybeAuthenticatedUser,
-  needsAuthenticatedUser
-} from '../auth/auth';
-import { ForbiddenException, NotFoundException } from '../../../exceptions';
+import { getAuthenticationContext, needsAuthenticatedUser } from '../auth/auth';
+import { ForbiddenException } from '../../../exceptions';
 import { userGroupsService } from './user-groups.service';
 import { toNewUserGroupInput } from './new-user-group-input';
 import { ApiChangeGroupVisibility } from '../generated/models/ApiChangeGroupVisibility';
@@ -21,46 +17,6 @@ import { GroupDescriptionSchema } from './group-description.schema';
 import { rejectProxySession } from '@/api/proxy-session-guard';
 
 const router = asyncRouter();
-
-router.get(
-  '/:group_id/identity_groups/:identity_group_id',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { group_id: string; identity_group_id: string },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<string[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = {
-      timer,
-      authenticationContext
-    };
-    const group = await userGroupsService.getByIdOrThrow(
-      req.params.group_id,
-      ctx
-    );
-    const identityGroupId = group.group.identity_group_id;
-    const exclusionGroupId = group.group.excluded_identity_group_id;
-    const givenIdentityGroupId = req.params.identity_group_id;
-    if (![identityGroupId, exclusionGroupId].includes(givenIdentityGroupId)) {
-      throw new NotFoundException(
-        `Group does not have identity group with id ${givenIdentityGroupId}`
-      );
-    } else {
-      const addresses =
-        await userGroupsService.findUserGroupsIdentityGroupIdentities(
-          givenIdentityGroupId
-        );
-      res.send(addresses);
-    }
-  }
-);
 
 router.post(
   '/',
