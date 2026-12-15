@@ -17,6 +17,7 @@ import {
 } from '@/drop-forge/drop-forge.groups';
 import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   creditManualResearch,
   isResearchAirdrop
@@ -87,7 +88,8 @@ async function assertLatestManualCanonical(
   if (
     receipt?.status !== expectedStatus ||
     receipt.blockHash !== latest.block_hash ||
-    receipt.confirmations < config.confirmations
+    receipt.confirmations <
+      manualClaimConfirmations(latest.method, config.confirmations)
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
@@ -422,7 +424,8 @@ async function reconcileContractProof(
       : 'configuration';
   if (
     !receipt ||
-    receipt.confirmations < config.confirmations ||
+    receipt.confirmations <
+      manualClaimConfirmations(decoded.name, config.confirmations) ||
     waitsForEarlierProof(decoded.name, scope, waiting)
   ) {
     waiting.add(scope);

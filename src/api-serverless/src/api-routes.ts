@@ -7,7 +7,6 @@ import distributionPhotosRoutes from './distribution-photos/api.distribution_pho
 import distributionsRoutes from './distributions/api.distributions.routes';
 import bookmarkedDropsRoutes from './drops/bookmarked-drops.routes';
 import dropIdsRoutes from './drops/drop-ids.routes';
-import dropsMediaRoutes from './drops/drops-media.routes';
 import dropsRoutes from './drops/drops.routes';
 import lightDropsRoutes from './drops/light-drops.routes';
 import feedRoutes from './feed/feed.routes';
@@ -103,7 +102,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
   apiRouter.use(`/drops`, dropsRoutes);
   apiRouter.use(`/light-drops`, lightDropsRoutes);
-  apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(`/distribution_photos`, distributionPhotosRoutes);
   apiRouter.use(``, distributionsRoutes);
