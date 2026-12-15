@@ -380,11 +380,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/drops/:drop_id/curations",
     "reason": "legacy, migrate"
@@ -437,11 +432,6 @@
   {
     "method": "POST",
     "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups/:group_id/identity_groups/:identity_group_id",
     "reason": "legacy, migrate"
   },
   {
@@ -1055,11 +1045,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/waves",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/waves",
     "reason": "legacy, migrate"
@@ -1092,11 +1077,6 @@
   {
     "method": "POST",
     "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/curations",
     "reason": "legacy, migrate"
   },
   {
@@ -1172,11 +1152,6 @@
   {
     "method": "GET",
     "path": "/waves/:id/undiscovered-drop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/voters",
     "reason": "legacy, migrate"
   },
   {

@@ -1974,12 +1974,15 @@ export class WaveApiService {
             ctx.timer
           );
     const cutoffTimestamp = Time.currentMillis() - Time.hours(24).toMillis();
-    const waveEntities = await this.wavesApiDb.findHotWaves({
-      cutoffTimestamp,
-      limit: 25,
-      authenticated_user_id: authenticatedProfileId,
-      exclude_followed
-    });
+    const waveEntities = await this.wavesApiDb.findHotWaves(
+      {
+        cutoffTimestamp,
+        limit: 25,
+        authenticated_user_id: authenticatedProfileId,
+        exclude_followed
+      },
+      ctx
+    );
     const noRightToVote =
       !authenticationContext ||
       !authenticatedProfileId ||

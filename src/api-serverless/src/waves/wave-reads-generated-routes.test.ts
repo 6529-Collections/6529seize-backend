@@ -23,6 +23,7 @@ import {
   assertWaveAndParentVisibleOrThrow,
   getGroupsUserIsEligibleForReadContext
 } from '@/api/waves/wave-access.helpers';
+import { waveApiService } from '@/api/waves/wave.api.service';
 import { waveDecisionsApiService } from '@/api/waves/wave-decisions-api.service';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { AuthenticationContext } from '@/auth-context';
@@ -156,6 +157,53 @@ describe('wave reads on the generated router', () => {
     expect(response.status).toBe(200);
     expect(drops).toHaveBeenCalledWith(
       { wave_id: 'wave-1', curation_id: 'curation-1', page: 1, page_size: 50 },
+      expect.anything()
+    );
+  });
+
+  // The spec says at most 20; the route has always taken up to 50.
+  it('serves a wave search with a limit above the spec maximum', async () => {
+    const search = jest
+      .spyOn(waveApiService, 'searchWaves')
+      .mockResolvedValue([]);
+
+    await expect(
+      get('/waves?limit=50&direct_message=true&name=memes')
+    ).resolves.toEqual({ status: 200, body: [] });
+    expect(search).toHaveBeenCalledWith(
+      { limit: 50, direct_message: true, name: 'memes' },
+      expect.anything()
+    );
+  });
+
+  it('answers 400 with the old message for a limit above 50', async () => {
+    const search = jest.spyOn(waveApiService, 'searchWaves');
+
+    await expect(get('/waves?limit=51')).resolves.toEqual({
+      status: 400,
+      body: { error: '"limit" must be less than or equal to 50' }
+    });
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('reads the voters of a drop in the wave', async () => {
+    const page = { page: 2, next: false, count: 0, data: [] };
+    const voters = jest
+      .spyOn(dropsService, 'findVotersInfo')
+      .mockResolvedValue(page);
+
+    await expect(
+      get('/waves/wave-1/voters?drop_id=drop-1&page=2&sort=POSITIVE')
+    ).resolves.toEqual({ status: 200, body: page });
+    expect(voters).toHaveBeenCalledWith(
+      {
+        wave_id: 'wave-1',
+        drop_id: 'drop-1',
+        page: 2,
+        page_size: 50,
+        sort: 'POSITIVE',
+        sort_direction: 'DESC'
+      },
       expect.anything()
     );
   });
