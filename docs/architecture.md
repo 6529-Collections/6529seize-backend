@@ -3292,10 +3292,13 @@ waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
 API's vote range and budgets, the WebSocket credit-left lookup, competition
 credit reconciliation and TDH overvote revocation; votes above it are reduced
 the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
-since the identity switch-on. Grants created through `POST /xtdh/grants`, where
-`FEATURE_XTDH` allows it, stay pending: nothing reviews them. The Lambda stacks,
-the queue and the xTDH tables remain; the paragraphs below describe how the loop
-worked while it ran.
+since the identity switch-on. Grants can no longer be created or changed:
+`POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
+and code `XTDH_DISABLED`, before authentication, the status identity writes get
+now that identities live on the chain. The grant create and update services
+refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
+pending. The Lambda stacks, the queue and the xTDH tables remain; the
+paragraphs below describe how the loop worked while it ran.
 
 Deploy `api` first, so it stops accepting votes above TDH before revocation
 reduces them, then `delegationsLoop` (the sync and its revocation),
@@ -4238,12 +4241,13 @@ ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
 and token stats alike; `xTdhLoop` computes it.
 
-Grant creation (`POST /xtdh/grants`) checks the token list as strings before
-any range is expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
+Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
+(`POST /xtdh/grants`) checked the token list as strings before any range was
+expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
 the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
-larger requests get 400. An identity may have at most `XTDH_MAX_PENDING_GRANTS`
-grants waiting for review (default 50); the next one gets 409
+larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
+grants waiting for review (default 50); the next one got 409
 `PENDING_GRANT_LIMIT`.
 
 ### Transfer reconciliation after late indexing

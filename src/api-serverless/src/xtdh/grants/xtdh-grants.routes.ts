@@ -1,20 +1,14 @@
 import { asyncRouter } from '../../async.router';
 import {
   getAuthenticationContext,
-  maybeAuthenticatedUser,
-  needsAuthenticatedUser
+  maybeAuthenticatedUser
 } from '../../auth/auth';
 import { Request, Response } from 'express';
 import { ApiResponse } from '../../api-response';
 import { getValidatedByJoiOrThrow } from '../../validation';
-import { ApiXTdhCreateGrantSchema } from './xtdh-grants.validator';
-import { ForbiddenException } from '../../../../exceptions';
-import { Time, Timer } from '../../../../time';
-import { createXTdhGrantUseCase } from '../../../../xtdh/create-xtdh-grant.use-case';
+import { Timer } from '../../../../time';
 import { xTdhGrantApiConverter } from './xtdh-grant.api-converter';
-import { appFeatures } from '../../../../app-features';
 import {
-  ApiXTdhGrantUpdateRequestSchema,
   XTdhGrantSearchRequestApiModel,
   XTdhGrantSearchRequestApiModelSchema,
   XTdhGrantTokensSearchRequestApiModel,
@@ -24,9 +18,8 @@ import { RequestContext } from '../../../../request.context';
 import { xTdhGrantsFinder } from '../../../../xtdh/xtdh-grants.finder';
 import { ApiXTdhGrantsPage } from '../../generated/models/ApiXTdhGrantsPage';
 import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
-import { ApiXTdhGrantUpdateRequest } from '../../generated/models/ApiXTdhGrantUpdateRequest';
 import { ApiXTdhGrantTokensPage } from '../../generated/models/ApiXTdhGrantTokensPage';
-import { ApiXTdhCreateGrant } from '../../generated/models/ApiXTdhCreateGrant';
+import { XTdhDisabledException } from '@/xtdh/xtdh-disabled';
 
 const router = asyncRouter();
 
@@ -83,33 +76,12 @@ router.get(
   }
 );
 
-router.post(
-  '/:id',
-  needsAuthenticatedUser(),
-  async (
-    req: Request<{ id: string }, any, ApiXTdhGrantUpdateRequest, any, any>,
-    res: Response<ApiResponse<ApiXTdhGrant>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const grantId = req.params.id;
-    const { valid_to } = getValidatedByJoiOrThrow(
-      req.body,
-      ApiXTdhGrantUpdateRequestSchema
-    );
-    const updatedGrantModel = await xTdhGrantsFinder.updateXTdhGrant(
-      { grantId, proposedValidTo: valid_to ? Time.millis(valid_to) : null },
-      ctx
-    );
-    const updatedGrant =
-      await xTdhGrantApiConverter.fromXTdhGrantModelToApiXTdhGrant(
-        updatedGrantModel,
-        ctx
-      );
-    res.send(updatedGrant);
-  }
-);
+// xTDH is retired: grant writes are refused with 423 XTDH_DISABLED before
+// authentication or validation, as identity writes are refused now that
+// identities live on the 6529 chain.
+router.post('/:id', () => {
+  throw new XTdhDisabledException();
+});
 
 router.get(
   '/:id/tokens',
@@ -141,48 +113,8 @@ router.get(
   }
 );
 
-router.post(
-  '/',
-  needsAuthenticatedUser(),
-  async (
-    req: Request<any, any, ApiXTdhCreateGrant, any, any>,
-    res: Response<ApiResponse<ApiXTdhGrant>>
-  ) => {
-    if (!appFeatures.isXTdhEnabled()) {
-      throw new ForbiddenException(
-        `This endpoint is part of an ongoing development and is not yet enabled`
-      );
-    }
-    const apiCreateXTdhGrant = getValidatedByJoiOrThrow(
-      req.body,
-      ApiXTdhCreateGrantSchema
-    );
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const grantorId = authenticationContext.getActingAsId();
-    if (!grantorId) {
-      throw new ForbiddenException(
-        `No profile found for authenticated user ${authenticationContext.authenticatedWallet}`
-      );
-    }
-    if (authenticationContext.isAuthenticatedAsProxy()) {
-      throw new ForbiddenException(`Proxies can't create xTDH grants`);
-    }
-
-    const createCommand = xTdhGrantApiConverter.fromApiCreateXTdhGrantToModel({
-      apiCreateXTdhGrant,
-      grantorId
-    });
-    const model = await createXTdhGrantUseCase.handle(createCommand, {
-      timer
-    });
-    const apiResponse =
-      await xTdhGrantApiConverter.fromXTdhGrantModelToApiXTdhGrant(model, {
-        authenticationContext,
-        timer
-      });
-    res.send(apiResponse);
-  }
-);
+router.post('/', () => {
+  throw new XTdhDisabledException();
+});
 
 export default router;
