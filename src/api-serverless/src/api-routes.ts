@@ -33,7 +33,6 @@ import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
 import tdhRoutes from './tdh/api.tdh.routes';
 import cmsRoutes from './cms/cms.routes';
-import waveMediaRoutes from './waves/wave-media.routes';
 import wavesOverviewRoutes from './waves/waves-overview.routes';
 import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
 import wavesRoutes from './waves/waves.routes';
@@ -106,7 +105,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/light-drops`, lightDropsRoutes);
   apiRouter.use(`/drop-media`, dropsMediaRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
-  apiRouter.use(`/wave-media`, waveMediaRoutes);
   apiRouter.use(`/distribution_photos`, distributionPhotosRoutes);
   apiRouter.use(``, distributionsRoutes);
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);

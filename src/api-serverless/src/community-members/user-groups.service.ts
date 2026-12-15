@@ -14,8 +14,7 @@ import {
 } from '@/constants';
 import {
   getLevelComponentsBorderByLevel,
-  getLevelFromScore,
-  LAST_SAFE_LEVEL
+  getLevelFromScore
 } from '@/profiles/profile-level';
 import {
   GroupBeneficiaryGrantMatchMode,
@@ -55,6 +54,8 @@ import { Time, Timer } from '@/time';
 import * as mcache from 'memory-cache';
 import { RequestContext } from '@/request.context';
 import { readWaveCatalogueWithDiagnostics } from './wave-catalogue-read-diagnostics';
+import { membershipEligibilityUnavailable } from './eligibility-unavailable';
+import { readEligibilityRedis } from './eligibility-redis-retry';
 import {
   movingWaveRefusal,
   wavesFreezeAtMs,
@@ -1129,12 +1130,7 @@ export class UserGroupsService {
           timeout = setTimeout(() => {
             controller.abort();
             logger.warn('[ELIGIBILITY_COORDINATION] {"outcome":"timeout"}');
-            reject(
-              new CustomApiCompliantException(
-                503,
-                'Membership eligibility is temporarily unavailable'
-              )
-            );
+            reject(membershipEligibilityUnavailable('timeout'));
           }, ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
         })
       ]).finally(() => clearTimeout(timeout));
@@ -1518,10 +1514,7 @@ export class UserGroupsService {
     logger.warn(
       `[ELIGIBILITY_COORDINATION] ${JSON.stringify({ outcome: reason })}`
     );
-    throw new CustomApiCompliantException(
-      503,
-      'Membership eligibility is temporarily unavailable'
-    );
+    throw membershipEligibilityUnavailable(reason);
   }
 
   private logEligibilityRead(param: {
@@ -1602,7 +1595,9 @@ export class UserGroupsService {
     profileId: string
   ): Promise<string> {
     try {
-      return await readEligibleGroupsInvalidation(profileId);
+      return await readEligibilityRedis('invalidation', () =>
+        readEligibleGroupsInvalidation(profileId)
+      );
     } catch {
       this.eligibilityUnavailable('invalidation_read_redis_error');
     }
@@ -1621,7 +1616,10 @@ export class UserGroupsService {
       async () => {
         let cachedVersion: string | null;
         try {
-          cachedVersion = await redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY);
+          cachedVersion = await readEligibilityRedis(
+            'wave_groups_version',
+            () => redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY)
+          );
         } catch {
           this.eligibilityUnavailable('version_redis_error');
         }
@@ -1649,8 +1647,8 @@ export class UserGroupsService {
       async () => {
         let cachedValue: string | null;
         try {
-          cachedValue = await redisClient.get(
-            this.getEligibleGroupsRedisCacheKey(profileId)
+          cachedValue = await readEligibilityRedis('result', () =>
+            redisClient.get(this.getEligibleGroupsRedisCacheKey(profileId))
           );
         } catch {
           this.eligibilityUnavailable('result_redis_error');
@@ -2893,24 +2891,19 @@ export class UserGroupsService {
     params: Record<string, any>
   ): string {
     const { min, max } = group.level;
-    // Every raw score maps to a level from 0 to LAST_SAFE_LEVEL (602), the
-    // highest level a JS number reaches. A negative upper bound or a lower
-    // bound above 602 admits nobody, while a nonpositive lower bound or an
-    // upper bound of 602 or more admits every level. Leaving those last two
-    // out of the SQL keeps it equal to the in-memory check for every score,
-    // even one past 2^53 - 1.
-    if ((max !== null && max < 0) || (min !== null && min > LAST_SAFE_LEVEL)) {
+    // All raw scores map to levels 0..100. A negative upper bound is
+    // impossible, while a nonpositive lower bound is vacuous.
+    if (max !== null && max < 0) {
       return 'and false ';
     }
-    // Borders increase up to level 602, so reversed ranges stay empty:
+    // Strictly increasing borders make reversed ranges empty:
     // min > max implies border(min) >= border(max + 1).
     let sql = '';
     if (min !== null && min > 0) {
       sql += 'and i.level_raw >= :level_min ';
       params.level_min = getLevelComponentsBorderByLevel(min);
     }
-    if (max !== null && max < LAST_SAFE_LEVEL) {
-      // Level max ends just below the next level's border.
+    if (max !== null && max < 100) {
       sql += 'and i.level_raw < :level_max ';
       params.level_max = getLevelComponentsBorderByLevel(max + 1);
     }
