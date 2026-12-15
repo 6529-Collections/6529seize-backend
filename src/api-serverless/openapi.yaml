@@ -5291,6 +5291,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /community-metrics:
     get:
       tags:
@@ -5486,6 +5488,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/configuration:
     get:
       tags:
@@ -5546,6 +5550,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/awards:
     get:
       tags:
@@ -5633,6 +5639,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/votes/me:
     get:
       tags:
@@ -5746,6 +5754,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/credits/me:
     get:
       tags:
@@ -5826,6 +5836,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/entries/{entry_id}/votes/me:
     put:
       tags:
@@ -5906,6 +5918,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -5995,6 +6009,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -6059,6 +6075,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -6106,6 +6124,8 @@ paths:
           description: Invalid wave identifier or unexpected query parameter
         "404":
           description: Wave unavailable or unreadable
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions:
     post:
       tags:
@@ -6170,6 +6190,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -6288,6 +6310,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}:
     patch:
       tags:
@@ -6360,6 +6384,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -6422,6 +6448,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/main-stage-traits/validate:
     post:
       tags:
@@ -6484,6 +6512,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/entries:
     post:
       tags:
@@ -6556,6 +6586,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
       requestBody:
         required: true
         content:
@@ -6679,6 +6711,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}:
     patch:
       tags:
@@ -6723,6 +6757,8 @@ paths:
           description: Wave administration is not permitted
         "404":
           description: Wave is absent or unavailable
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     get:
       tags:
         - Competitions
@@ -6766,6 +6802,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/versions:
     get:
       tags:
@@ -6834,6 +6872,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/drops/{drop_id}/competition-context:
     get:
       tags:
@@ -6894,6 +6934,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/entry-contexts:
     get:
       tags:
@@ -6969,6 +7011,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/entries/{entry_id}:
     get:
       tags:
@@ -7032,6 +7076,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/entries/{entry_id}/votes:
     get:
       tags:
@@ -7122,6 +7168,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/leaderboard:
     get:
       tags:
@@ -7266,6 +7314,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/voters:
     get:
       tags:
@@ -7368,6 +7418,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/decisions:
     get:
       tags:
@@ -7450,6 +7502,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/winners:
     get:
       tags:
@@ -7543,6 +7597,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/outcomes:
     get:
       tags:
@@ -7618,6 +7674,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/outcomes/{outcome_id}/distribution:
     get:
       tags:
@@ -7699,6 +7757,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/activity:
     get:
       tags:
@@ -7777,6 +7837,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v3/waves/{wave_id}/competitions/{competition_id}/pauses:
     get:
       tags:
@@ -7852,6 +7914,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCompetitionError"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /consolidations:
     get:
       tags:
@@ -10187,6 +10251,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       operationId: inviteMemeCollaborators
       tags:
@@ -10219,6 +10285,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMemeCollaborationState"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{drop_id}/collaborations/{invitation_id}/response:
     post:
       operationId: respondToMemeCollaboration
@@ -10257,6 +10325,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMemeCollaborationState"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /light-drops:
     get:
       tags:
@@ -10321,6 +10391,15 @@ paths:
       deprecated: true
       description: Deprecated. Use GET /v2/drops instead.
       operationId: getLatestDrops
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/drops/latest-drops.handlers"
+          name: handleGetLatestDrops
       parameters:
         - name: public_only
           in: query
@@ -10437,6 +10516,25 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiDrop"
+        "400":
+          description: >-
+            The route refuses the request: `serial_nos` or `public_only` is not
+            valid, `curation_name` is longer than 50 characters, or both
+            `curation_id` and `curation_name` are given.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: >-
+            `author` names no identity, or the curation is not found or not
+            visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Drops
@@ -10679,6 +10777,8 @@ paths:
           description: Authentication required
         "403":
           description: Authentication with a profile required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops-bookmarked/:
     get:
       tags:
@@ -10889,6 +10989,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Drops
@@ -11059,6 +11161,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropSignedEventsBatch"
         "400":
           description: drop_ids is missing, empty or lists more than 50 ids
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/signed-events:
     get:
       tags:
@@ -11104,6 +11208,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropSignedEvents"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/subscriptions:
     post:
       tags:
@@ -11215,6 +11321,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - profile required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /dm-drops/unread/snapshot:
     get:
       tags:
@@ -11240,6 +11348,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - profile required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{id}/collapse-replies:
     post:
       tags:
@@ -11281,6 +11391,8 @@ paths:
           description: Only the author can change reply placement
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/toggle-hide-link-preview:
     post:
       tags:
@@ -11641,6 +11753,12 @@ paths:
         Requires the user to be authenticated. Wave pictures are always chat
         media (metadata removed, neutral file name); `purpose` is ignored.
       operationId: createMultipartWaveMediaUrl
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-media.handlers"
+          name: handleCreateMultipartWaveMediaUrl
       requestBody:
         required: true
         content:
@@ -11648,7 +11766,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11656,6 +11774,14 @@ paths:
                 $ref: "#/components/schemas/ApiStartMultipartMediaUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /wave-media/multipart-upload/part:
     post:
       tags:
@@ -11663,6 +11789,12 @@ paths:
       summary: Upload a part of multipart upload
       description: Requires the user to be authenticated
       operationId: uploadPartOfWaveMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-media.handlers"
+          name: handleUploadPartOfWaveMultipartUpload
       requestBody:
         required: true
         content:
@@ -11670,7 +11802,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11678,6 +11810,14 @@ paths:
                 $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /wave-media/multipart-upload/completion:
     post:
       tags:
@@ -11690,6 +11830,12 @@ paths:
         processing; follow processing with GET
         /drop-media/uploads/{media_upload_id}.
       operationId: completeWaveMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-media.handlers"
+          name: handleCompleteWaveMultipartUpload
       requestBody:
         required: true
         content:
@@ -11697,7 +11843,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCompleteMultipartUploadRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11705,6 +11851,14 @@ paths:
                 $ref: "#/components/schemas/ApiCompleteMultipartUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/boosted-drops:
     get:
       tags:
@@ -11800,6 +11954,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropV2Page"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/curated-profile-wave-drops:
     get:
       tags:
@@ -11845,6 +12001,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropV2PageWithoutCount"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops:
     get:
       tags:
@@ -11917,6 +12075,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}:
     get:
       tags:
@@ -11950,6 +12110,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropAndWave"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/vote-summary:
     get:
       tags:
@@ -11989,6 +12151,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropVoteSummary"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/replies:
     get:
       tags:
@@ -12056,6 +12220,8 @@ paths:
           description: Invalid reply feed query params
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/metadata:
     get:
       tags:
@@ -12091,6 +12257,8 @@ paths:
                   $ref: "#/components/schemas/ApiDropMetadataV2"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/parts/{part_no}:
     get:
       tags:
@@ -12133,6 +12301,8 @@ paths:
           description: Invalid request
         "404":
           description: Drop or drop part not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/boosts:
     get:
       tags:
@@ -12168,6 +12338,8 @@ paths:
                   $ref: "#/components/schemas/ApiDropBoostV2"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/reactions:
     get:
       tags:
@@ -12203,6 +12375,8 @@ paths:
                   $ref: "#/components/schemas/ApiDropReactionV2"
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/votes:
     get:
       tags:
@@ -12261,6 +12435,8 @@ paths:
           description: Invalid request
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/votes/download:
     get:
       tags:
@@ -12295,6 +12471,8 @@ paths:
                 format: binary
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/votes/logs:
     get:
       tags:
@@ -12355,6 +12533,8 @@ paths:
           description: Invalid request
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/poll/{option_no}/voters:
     get:
       tags:
@@ -12416,6 +12596,8 @@ paths:
           description: Poll is anonymous
         "404":
           description: Drop, poll, or option not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/{id}/poll/vote:
     post:
       tags:
@@ -12456,6 +12638,8 @@ paths:
           description: User cannot vote
         "404":
           description: Drop or poll not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/drops/search:
     get:
       tags:
@@ -12529,6 +12713,8 @@ paths:
           description: >-
             At least one of term or author_id is required; term must contain 3
             to 200 characters
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /e2ee/me:
     get:
       tags:
@@ -14876,6 +15062,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Groups
@@ -14967,6 +15155,8 @@ paths:
           description: Invalid request
         "401":
           description: Authentication required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /groups/{group_id}:
     get:
       tags:
@@ -15053,6 +15243,15 @@ paths:
         Get identity groups identities. Identities are represented as primary
         wallet addresses
       operationId: getIdentityGroupIdentities
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/community-members/user-groups.handlers"
+          name: handleGetIdentityGroupIdentities
       parameters:
         - name: id
           in: path
@@ -15075,7 +15274,15 @@ paths:
                 items:
                   type: string
         "404":
-          description: Group not found
+          description: >-
+            Group not found, or the identity list is neither the group's
+            included nor its excluded list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /identities:
     get:
       tags:
@@ -18972,6 +19179,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/notifications/unread-count:
     get:
       tags:
@@ -19019,6 +19228,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /og-metadata/profiles/{identity}:
     get:
       tags:
@@ -19083,6 +19294,8 @@ paths:
                 $ref: "#/components/schemas/ApiOgMetadata"
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /og-metadata/drops/{drop}:
     get:
       tags:
@@ -19118,6 +19331,8 @@ paths:
           description: Invalid drop identifier
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /blocks:
     get:
       tags:
@@ -21515,6 +21730,8 @@ paths:
                 maxItems: 12
                 items:
                   $ref: "#/components/schemas/ApiGlobalRepCategorySuggestedCategory"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /rep/categories/{category}/overview:
     get:
       tags:
@@ -21814,6 +22031,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /rep/categories/{category}/waves:
     get:
       tags:
@@ -21895,6 +22114,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /rep/categories/{category}/wave-contributors:
     get:
       tags:
@@ -21963,6 +22184,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /profile-logs:
     get:
       tags:
@@ -22107,6 +22330,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /profile-preferences:
     get:
       tags:
@@ -22168,6 +22393,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - authenticated profile required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /profiles:
     post:
       tags:
@@ -24169,6 +24396,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /identity-subscriptions/incoming/{target_type}/{target_id}:
     get:
       tags:
@@ -24236,6 +24465,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /recent_tdh_history/{consolidation_key}:
     get:
       tags:
@@ -25090,6 +25321,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/rep/ratings/by-rater:
     get:
       tags:
@@ -25167,6 +25400,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/rep/overview:
     get:
       tags:
@@ -25223,6 +25458,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/rep/categories:
     get:
       tags:
@@ -25297,6 +25534,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/rep/categories/{category}/contributors:
     get:
       tags:
@@ -25361,6 +25600,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{waveId}/outcomes:
     get:
       tags:
@@ -25430,6 +25671,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{waveId}/outcomes/{outcomeIndex}/distribution:
     get:
       tags:
@@ -25505,6 +25748,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/decisions:
     get:
       tags:
@@ -25592,6 +25837,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/pauses:
     post:
       tags:
@@ -25724,6 +25971,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /wave-media/prep:
     post:
       tags:
@@ -25731,6 +25980,12 @@ paths:
       summary: Create S3 URL for wave PFP
       description: Requires the user to be authenticated
       operationId: createWaveMediaUrl
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/waves/wave-media.handlers"
+          name: handleCreateWaveMediaUrl
       requestBody:
         required: true
         content:
@@ -25738,7 +25993,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -25746,6 +26001,14 @@ paths:
                 $ref: "#/components/schemas/ApiCreateMediaUrlResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile yet ("Please create a profile first").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /waves-overview:
     get:
       tags:
@@ -25972,6 +26235,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Waves
@@ -26034,6 +26299,8 @@ paths:
           description: Invalid request or unavailable group
         "403":
           description: Authentication is required when validating the caller as Admin
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/direct-message/new:
     post:
       tags:
@@ -26201,6 +26468,8 @@ paths:
           description: Invalid request
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/drops:
     get:
       tags:
@@ -26212,6 +26481,15 @@ paths:
         /v2/drops/{id}/replies for reply threads, and GET
         /v2/waves/{id}/curations/{curation_id}/drops for curation drops.
       operationId: getDropsOfWave
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/waves/wave-drops-feed.handler"
+          name: handleGetDropsOfWave
       parameters:
         - name: id
           in: path
@@ -26283,6 +26561,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveDropsFeed"
+        "404":
+          description: >-
+            The wave is not found or not visible to the caller, `drop_id` names
+            no drop in the wave, or `curation_id` names no curation of the
+            wave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/my-chat-history:
     post:
       tags:
@@ -26372,6 +26661,8 @@ paths:
           description: A profile is required and proxies cannot delete chat history
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/undiscovered-drop:
     get:
       tags:
@@ -26461,6 +26752,8 @@ paths:
           description: User is not eligible to quick vote in this wave
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/pinned-drop:
     post:
       tags:
@@ -26711,12 +27004,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/curations:
     get:
       tags:
         - Waves
       summary: List curations configured for wave
       operationId: listWaveCurations
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/curations/wave-curations.handlers"
+          name: handleListWaveCurations
       parameters:
         - name: id
           in: path
@@ -26733,6 +27037,14 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiWaveCuration"
+        "404":
+          description: Wave not found, or not visible to the caller
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - Waves
@@ -26827,6 +27139,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/curations/{curationId}:
     post:
       tags:
@@ -27030,6 +27344,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves/{id}/subscriptions:
     post:
       tags:
@@ -27109,6 +27425,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiWaveOverview"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves:
     get:
       tags:
@@ -27338,6 +27656,8 @@ paths:
                 $ref: "#/components/schemas/ApiWaveOverviewPage"
         "400":
           description: Invalid request
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/pinned:
     get:
       tags:
@@ -27363,6 +27683,8 @@ paths:
           description: Authentication required
         "403":
           description: A non-proxy profile is required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     put:
       tags:
         - WavesV2
@@ -27396,6 +27718,8 @@ paths:
           description: A non-proxy profile is required
         "409":
           description: The pinned waves changed since they were loaded
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/joined:
     get:
       tags:
@@ -27446,7 +27770,9 @@ paths:
         "410":
           description: Snapshot expired or unavailable; restart without a cursor
         "503":
-          description: Snapshot storage unavailable; retry without losing loaded waves
+          description: >-
+            Snapshot storage unavailable; retry without losing loaded waves.
+            Also sent when membership eligibility is temporarily unavailable.
   /v2/waves/all:
     get:
       tags:
@@ -27496,7 +27822,9 @@ paths:
         "410":
           description: Snapshot expired or unavailable; restart without a cursor
         "503":
-          description: Snapshot storage unavailable; retry without losing loaded waves
+          description: >-
+            Snapshot storage unavailable; retry without losing loaded waves.
+            Also sent when membership eligibility is temporarily unavailable.
   /v2/waves/active-votes:
     get:
       tags:
@@ -27548,6 +27876,8 @@ paths:
                 $ref: "#/components/schemas/ApiActiveWaveVotesPage"
         "400":
           description: Invalid pagination parameters
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/profile-activity/{identity}:
     get:
       tags:
@@ -27611,6 +27941,8 @@ paths:
           description: Invalid request or cursor
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/metadata:
     get:
       tags:
@@ -27644,6 +27976,8 @@ paths:
                   $ref: "#/components/schemas/ApiWaveMetadata"
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     post:
       tags:
         - WavesV2
@@ -27681,6 +28015,8 @@ paths:
           description: User cannot manage wave metadata
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/metadata/{metadata_id}:
     delete:
       tags:
@@ -27718,6 +28054,8 @@ paths:
           description: User cannot manage wave metadata
         "404":
           description: Wave metadata not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/competition-drops:
     get:
       tags:
@@ -27787,6 +28125,8 @@ paths:
           description: Invalid competition drop query params
         "404":
           description: Wave not found or not visible
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/drops:
     get:
       tags:
@@ -27867,6 +28207,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/polls:
     get:
       tags:
@@ -27940,6 +28282,8 @@ paths:
           description: Invalid request
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/curations/{curation_id}/drops:
     get:
       tags:
@@ -27993,6 +28337,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropV2PageWithoutCount"
         "404":
           description: Wave or curation not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/decisions:
     get:
       tags:
@@ -28075,6 +28421,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{id}/leaderboard:
     get:
       tags:
@@ -28216,6 +28564,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/mention-search:
     get:
       tags:
@@ -28272,6 +28622,8 @@ paths:
           description: Authentication required
         "403":
           description: An acting profile is required
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{waveId}/all-mention-count:
     get:
       tags:
@@ -28309,6 +28661,8 @@ paths:
           description: Wave creator or admin posting rights required
         "404":
           description: Wave not found or not visible to the caller
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{waveId}/mention-search:
     get:
       tags:
@@ -28365,6 +28719,8 @@ paths:
           description: Invalid search request
         "404":
           description: Wave not found or not visible to the caller
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{waveId}/search:
     get:
       tags:
@@ -28449,6 +28805,8 @@ paths:
             both dates are provided, after must be less than before
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /v2/waves/{waveId}/search-authors:
     get:
       tags:
@@ -28510,6 +28868,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found or not visible to the caller
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /xtdh/stats:
     get:
       tags:
@@ -29018,6 +29378,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiXTdhGranteesPage"
 components:
+  responses:
+    ApiMembershipEligibilityUnavailable:
+      description: Membership eligibility is temporarily unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiErrorResponse"
   securitySchemes:
     bearerAuth:
       type: http
