@@ -1,0 +1,388 @@
+import { Server } from 'node:http';
+import { NextFunction, Request, Response } from 'express';
+
+jest.mock('@/api/auth/auth', () => ({
+  maybeAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  needsAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  getAuthenticationContext: jest.fn()
+}));
+
+import { getAuthenticationContext } from '@/api/auth/auth';
+import { membershipEligibilityUnavailable } from '@/api/community-members/eligibility-unavailable';
+import type { ApiIdentity } from '@/api/generated/models/ApiIdentity';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { identitiesActivityApiService } from '@/api/identities/identities.activity.api.service';
+import { handleSearchIdentities } from '@/api/identities/identities.handlers';
+import { identitiesService } from '@/api/identities/identities.service';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { identityMutesApiService } from '@/api/identity-mutes/identity-mutes.api.service';
+import { AuthenticationContext } from '@/auth-context';
+import { ProfileClassification } from '@/entities/IProfile';
+import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
+import {
+  ApiCompliantException,
+  apiCompliantErrorBody,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException
+} from '@/exceptions';
+import express from 'express';
+
+const anonymous = AuthenticationContext.notAuthenticated();
+const member = AuthenticationContext.fromProfileId('member');
+
+function createTestApp() {
+  const app = express();
+  app.use(generatedOpenApiRoutes);
+  app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof ApiCompliantException) {
+      res.status(err.getStatusCode()).send(apiCompliantErrorBody(err));
+      return;
+    }
+    next(err);
+  });
+  return app;
+}
+
+async function get(path: string): Promise<{ status: number; body: unknown }> {
+  const app = createTestApp();
+  const server = await new Promise<Server>((resolve) => {
+    const listening = app.listen(0, () => resolve(listening));
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected test server to listen on a TCP port');
+    }
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`);
+    return { status: response.status, body: await response.json() };
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const identity = (id: string | null) =>
+  ({ id, handle: id, primary_wallet: '0xabc' }) as unknown as ApiIdentity;
+
+describe('identity reads on the generated router', () => {
+  const validationEnv = {
+    OPENAPI_REQUEST_VALIDATION: process.env.OPENAPI_REQUEST_VALIDATION,
+    OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE:
+      process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE
+  };
+  beforeAll(() => {
+    process.env.OPENAPI_REQUEST_VALIDATION = 'log';
+    process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE = '1';
+  });
+  afterAll(() => {
+    for (const [name, value] of Object.entries(validationEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  beforeEach(() => {
+    jest.mocked(getAuthenticationContext).mockResolvedValue(anonymous);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('GET /identities', () => {
+    it('lists identities without a handle and passes optional filters', async () => {
+      const search = jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([]);
+      const query = new URLSearchParams({
+        classification: ProfileClassification.ORGANIZATION,
+        subclassification: '  Arts & Culture: Museum  '
+      });
+
+      await expect(get(`/identities?${query}`)).resolves.toEqual({
+        status: 200,
+        body: []
+      });
+      expect(search).toHaveBeenCalledWith(
+        {
+          handle: null,
+          limit: 20,
+          wave_id: null,
+          group_id: null,
+          classification: ProfileClassification.ORGANIZATION,
+          subclassification: 'Arts & Culture: Museum'
+        },
+        expect.objectContaining({ authenticationContext: anonymous })
+      );
+    });
+
+    it('passes a trimmed handle, the limit, the wave and the group', async () => {
+      const search = jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([]);
+
+      await expect(
+        get('/identities?handle=%20Punk%20&limit=5&wave_id=w1&group_id=g1')
+      ).resolves.toMatchObject({ status: 200 });
+      expect(search).toHaveBeenCalledWith(
+        {
+          handle: 'Punk',
+          limit: 5,
+          wave_id: 'w1',
+          group_id: 'g1',
+          classification: null,
+          subclassification: null
+        },
+        expect.anything()
+      );
+    });
+
+    // 85% of production requests send a `page` the route does not read.
+    it('ignores a page parameter and reads a non-number limit as 20', async () => {
+      const search = jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([]);
+
+      await expect(get('/identities?page=3&limit=abc')).resolves.toEqual({
+        status: 200,
+        body: []
+      });
+      expect(search).toHaveBeenCalledWith(
+        expect.objectContaining({ handle: null, limit: 20 }),
+        expect.anything()
+      );
+    });
+
+    it.each([
+      ['handle=ab', 'Handle must be at least 3 characters.'],
+      ['handle=%20%20ab%20', 'Handle must be at least 3 characters.'],
+      ['limit=0', 'Limit must be between 1 and 100.'],
+      ['limit=101', 'Limit must be between 1 and 100.']
+    ])('refuses %s with 400', async (query, error) => {
+      const search = jest.spyOn(identitiesService, 'searchIdentities');
+
+      await expect(get(`/identities?${query}`)).resolves.toEqual({
+        status: 400,
+        body: { error }
+      });
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it.each(['classification=UNKNOWN', 'subclassification='])(
+      'refuses %s with 400',
+      async (query) => {
+        const search = jest.spyOn(identitiesService, 'searchIdentities');
+
+        await expect(get(`/identities?${query}`)).resolves.toMatchObject({
+          status: 400
+        });
+        expect(search).not.toHaveBeenCalled();
+      }
+    );
+
+    it('passes the 403, 404 and 503 the search sends', async () => {
+      const search = jest.spyOn(identitiesService, 'searchIdentities');
+      search.mockRejectedValueOnce(new ForbiddenException('not a member'));
+      await expect(get('/identities?group_id=g1')).resolves.toEqual({
+        status: 403,
+        body: { error: 'not a member' }
+      });
+      search.mockRejectedValueOnce(new NotFoundException('no wave'));
+      await expect(get('/identities?wave_id=w1')).resolves.toEqual({
+        status: 404,
+        body: { error: 'no wave' }
+      });
+      search.mockRejectedValueOnce(membershipEligibilityUnavailable('test'));
+      await expect(get('/identities?wave_id=w1')).resolves.toMatchObject({
+        status: 503
+      });
+    });
+
+    // The old route tested the raw query value, so any value (even "false")
+    // leaves the caller out. Kept as it was.
+    it.each(['true', 'false', '1'])(
+      'leaves the caller out for ignore_authenticated_user=%s',
+      async (value) => {
+        jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+        jest
+          .spyOn(identitiesService, 'searchIdentities')
+          .mockResolvedValue([identity('member'), identity('other')]);
+
+        const { body } = await get(
+          `/identities?handle=abc&ignore_authenticated_user=${value}`
+        );
+
+        expect(body).toEqual([identity('other')]);
+      }
+    );
+
+    it('keeps the caller without ignore_authenticated_user', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity('member'), identity('other')]);
+
+      await expect(
+        handleSearchIdentities({ query: { handle: 'abc' } } as never)
+      ).resolves.toEqual([identity('member'), identity('other')]);
+    });
+  });
+
+  describe('GET /identities/by-wallet/{wallet}', () => {
+    it('looks the wallet up in lower case', async () => {
+      const lookup = jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(identity('member'));
+
+      await expect(
+        get('/identities/by-wallet/0xABCDEF0123456789abcdef0123456789ABCDEF01')
+      ).resolves.toEqual({ status: 200, body: identity('member') });
+      expect(lookup).toHaveBeenCalledWith(
+        { identityKey: '0xabcdef0123456789abcdef0123456789abcdef01' },
+        { timer: undefined }
+      );
+    });
+
+    it.each(['punk6529', '6529', '0x1234'])(
+      'refuses %s with 400',
+      async (wallet) => {
+        const lookup = jest.spyOn(
+          identityFetcher,
+          'getIdentityAndConsolidationsByIdentityKey'
+        );
+
+        await expect(get(`/identities/by-wallet/${wallet}`)).resolves.toEqual({
+          status: 400,
+          body: { error: `Invalid wallet ${wallet}` }
+        });
+        expect(lookup).not.toHaveBeenCalled();
+      }
+    );
+
+    it('answers 404 when the lookup finds nothing', async () => {
+      jest
+        .spyOn(identityFetcher, 'getIdentityAndConsolidationsByIdentityKey')
+        .mockResolvedValue(null);
+      const wallet = '0x0000000000000000000000000000000000000001';
+
+      await expect(get(`/identities/by-wallet/${wallet}`)).resolves.toEqual({
+        status: 404,
+        body: { error: `Identity ${wallet} not found` }
+      });
+    });
+  });
+
+  describe('GET /identities/{id}/activity', () => {
+    it('passes the key as given and returns the counts', async () => {
+      const activity = { days: [] } as never;
+      const read = jest
+        .spyOn(identitiesActivityApiService, 'getIdentityActivity')
+        .mockResolvedValue(activity);
+
+      await expect(get('/identities/Punk6529/activity')).resolves.toEqual({
+        status: 200,
+        body: activity
+      });
+      expect(read).toHaveBeenCalledWith(
+        { identity: 'Punk6529' },
+        { timer: undefined }
+      );
+    });
+
+    it('passes the 404 for an unknown key', async () => {
+      jest
+        .spyOn(identitiesActivityApiService, 'getIdentityActivity')
+        .mockRejectedValue(new NotFoundException('Profile not found'));
+
+      await expect(get('/identities/nobody/activity')).resolves.toEqual({
+        status: 404,
+        body: { error: 'Profile not found' }
+      });
+    });
+  });
+
+  describe('GET /identities/{id}/mute', () => {
+    it('passes the key and the caller and returns the state', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      const read = jest
+        .spyOn(identityMutesApiService, 'getIdentityMuteState')
+        .mockResolvedValue({ muted: true });
+
+      await expect(get('/identities/Target/mute')).resolves.toEqual({
+        status: 200,
+        body: { muted: true }
+      });
+      expect(read).toHaveBeenCalledWith('Target', {
+        authenticationContext: member,
+        timer: undefined
+      });
+    });
+
+    it.each([
+      [400, new BadRequestException(`You can't mute your own profile`)],
+      [403, new ForbiddenException('Please create a profile first')],
+      [404, new NotFoundException('Identity not found')]
+    ])('passes the %s the service sends', async (status, error) => {
+      jest
+        .spyOn(identityMutesApiService, 'getIdentityMuteState')
+        .mockRejectedValue(error);
+
+      await expect(get('/identities/target/mute')).resolves.toEqual({
+        status,
+        body: { error: error.message }
+      });
+    });
+  });
+
+  describe('GET /identities/{id}/subscriptions', () => {
+    it('refuses a caller without a profile with 403', async () => {
+      const lookup = jest.spyOn(identityFetcher, 'getProfileIdByIdentityKey');
+
+      await expect(get('/identities/target/subscriptions')).resolves.toEqual({
+        status: 403,
+        body: { error: 'Please create a profile first' }
+      });
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('refuses a proxy session with 403 before any lookup', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(
+        new AuthenticationContext({
+          authenticatedWallet: '0xproxy',
+          authenticatedProfileId: 'proxy-profile',
+          roleProfileId: 'grantor-profile',
+          activeProxyActions: [
+            {
+              id: 'action-1',
+              type: ProfileProxyActionType.READ_WAVE,
+              credit_amount: null,
+              credit_spent: null
+            }
+          ]
+        })
+      );
+      const lookup = jest.spyOn(identityFetcher, 'getProfileIdByIdentityKey');
+
+      await expect(get('/identities/target/subscriptions')).resolves.toEqual({
+        status: 403,
+        body: { error: 'Proxies cannot manage identity subscriptions' }
+      });
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('returns the actions and the reverse follow', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKey')
+        .mockResolvedValue('member');
+      jest
+        .spyOn(identityFetcher, 'getOverviewsByIds')
+        .mockResolvedValue({ member: { subscribed_actions: [] } as never });
+
+      await expect(get('/identities/me/subscriptions')).resolves.toEqual({
+        status: 200,
+        body: { actions: [], follows_viewer: false }
+      });
+    });
+  });
+});

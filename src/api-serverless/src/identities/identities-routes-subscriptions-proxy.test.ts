@@ -55,6 +55,7 @@ import {
 } from '@/entities/IActivityEvent';
 import { ForbiddenException } from '@/exceptions';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
+import { handleGetIdentitySubscriptions } from './identities.handlers';
 import { identitiesService } from './identities.service';
 import { identityFetcher } from './identity.fetcher';
 import './identities.routes';
@@ -76,6 +77,11 @@ function proxyContext() {
 }
 
 function routeFor(method: string) {
+  if (method === 'get') {
+    // The GET is generated since wave 3 batch A: same handler logic.
+    return async (req: never, res: { send: (body: unknown) => void }) =>
+      res.send(await handleGetIdentitySubscriptions(req));
+  }
   return mockRoutes.find(
     (it) => it.method === method && it.path === '/:id/subscriptions'
   )!.handler;

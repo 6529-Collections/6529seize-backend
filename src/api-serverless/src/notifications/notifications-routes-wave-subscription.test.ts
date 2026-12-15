@@ -39,6 +39,7 @@ import { AuthenticationContext } from '@/auth-context';
 import { ForbiddenException } from '@/exceptions';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { notificationsApiService } from './notifications.api.service';
+import { handleGetWaveSubscription } from './notifications.handlers';
 import './notifications.routes';
 
 function proxyContext() {
@@ -58,6 +59,11 @@ function proxyContext() {
 }
 
 function routeFor(method: string) {
+  if (method === 'get') {
+    // The GET is generated since wave 3 batch A: same handler logic.
+    return async (req: never, res: { send: (body: unknown) => void }) =>
+      res.send(await handleGetWaveSubscription(req));
+  }
   return mockRoutes.find(
     (it) => it.method === method && it.path === '/wave-subscription/:wave_id'
   )!.handler;
