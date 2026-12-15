@@ -76,6 +76,11 @@ const uncuratedProfileWave = aWave(
   { visibility_group_id: null, is_direct_message: false },
   { id: 'profile-wave-uncurated', serial_no: 16, name: 'Profile Uncurated' }
 );
+// Two curations created at the same time: the lower id is the fallback.
+const tiedProfileWave = aWave(
+  { visibility_group_id: null, is_direct_message: false },
+  { id: 'profile-wave-tied', serial_no: 17, name: 'Profile Tied' }
+);
 
 const publicFeedWaves = [
   publicWaveA,
@@ -335,7 +340,8 @@ describeWithSeed(
       privateProfileWave,
       directMessageProfileWave,
       mismatchedProfileWave,
-      uncuratedProfileWave
+      uncuratedProfileWave,
+      tiedProfileWave
     ]),
     {
       table: DROPS_TABLE,
@@ -410,6 +416,20 @@ describeWithSeed(
           wave_id: uncuratedProfileWave.id,
           author_id: 'profile-bob',
           created_at: 310
+        }),
+        aDropRow({
+          id: 'drop-tied-lower-id',
+          serial_no: 311,
+          wave_id: tiedProfileWave.id,
+          author_id: 'profile-carol',
+          created_at: 311
+        }),
+        aDropRow({
+          id: 'drop-tied-higher-id',
+          serial_no: 312,
+          wave_id: tiedProfileWave.id,
+          author_id: 'profile-dave',
+          created_at: 312
         })
       ]
     },
@@ -479,6 +499,22 @@ describeWithSeed(
           community_group_id: 'group-public',
           created_at: 2,
           updated_at: 2
+        },
+        {
+          id: 'curation-tied-b',
+          name: 'Tied B',
+          wave_id: tiedProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 1,
+          updated_at: 1
+        },
+        {
+          id: 'curation-tied-a',
+          name: 'Tied A',
+          wave_id: tiedProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 1,
+          updated_at: 1
         }
       ]
     },
@@ -566,6 +602,24 @@ describeWithSeed(
           wave_id: mismatchedProfileWave.id,
           curated_by: 'profile-mismatched',
           priority_order: 1
+        },
+        {
+          drop_id: 'drop-tied-lower-id',
+          curation_id: 'curation-tied-a',
+          created_at: 10,
+          updated_at: 10,
+          wave_id: tiedProfileWave.id,
+          curated_by: 'profile-tied',
+          priority_order: 1
+        },
+        {
+          drop_id: 'drop-tied-higher-id',
+          curation_id: 'curation-tied-b',
+          created_at: 11,
+          updated_at: 11,
+          wave_id: tiedProfileWave.id,
+          curated_by: 'profile-tied',
+          priority_order: 1
         }
       ]
     },
@@ -601,6 +655,11 @@ describeWithSeed(
           profile_id: 'profile-uncurated',
           wave_id: uncuratedProfileWave.id,
           profile_curation_id: null
+        },
+        {
+          profile_id: 'profile-tied',
+          wave_id: tiedProfileWave.id,
+          profile_curation_id: null
         }
       ]
     }
@@ -616,6 +675,7 @@ describeWithSeed(
       );
 
       expect(results.map((it) => it.id)).toEqual([
+        'drop-tied-lower-id',
         'drop-mismatched-fallback',
         'drop-fallback-old',
         'drop-explicit-selected'
@@ -630,7 +690,7 @@ describeWithSeed(
       const results = await repo.findCuratedProfileWaveDrops(
         {
           limit: 1,
-          offset: 2
+          offset: 3
         },
         ctx
       );
@@ -646,7 +706,7 @@ describeWithSeed(
         await fc.assert(
           fc.asyncProperty(
             fc.integer({ min: 1, max: 5 }),
-            fc.integer({ min: 0, max: 4 }),
+            fc.integer({ min: 0, max: 5 }),
             async (limit, offset) => {
               const actual = await run(() =>
                 repo.findCuratedProfileWaveDrops({ limit, offset }, ctx)
