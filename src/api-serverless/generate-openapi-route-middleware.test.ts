@@ -86,10 +86,10 @@ function chainOf(routes: string): string {
 }
 
 const HEADER_MIDDLEWARE = [
-  '  (_req, res, next) => {',
+  '  ((_req, res, next) => {',
   "    res.setHeader('Cache-Control', 'private, no-store');",
   '    next();',
-  '  },'
+  '  }) as RouteMiddleware,'
 ].join('\n');
 
 describe('x-6529-router headers, middleware and cache.middleware', () => {
@@ -104,6 +104,8 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         ''
       ].join('\n')
     );
+    expect(plain).not.toContain('RouteMiddleware');
+    expect(plain).not.toContain('RequestHandler');
     expect(getRouteMiddleware({}, 'getThing')).toEqual({
       beforeAuth: [],
       afterAuth: [],
@@ -143,11 +145,11 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         "router.get(\n  '/things/:id',",
         "  openApiOperation('getThing'),",
         '  maybeAuthenticatedUser(),',
-        '  (_req, res, next) => {',
+        '  ((_req, res, next) => {',
         "    res.setHeader('Cache-Control', 'private, no-store');",
         "    res.setHeader('X-Robots-Tag', 'noindex');",
         '    next();',
-        '  },',
+        '  }) as RouteMiddleware,',
         '  cacheRequest({ ttl: Time.seconds(60) }),',
         ''
       ].join('\n')
@@ -186,16 +188,24 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
       [
         "router.get(\n  '/things/:id',",
         "  openApiOperation('getThing'),",
-        "  recordLegacyAuthUseOnFinish('legacy_desktop_link'),",
+        "  recordLegacyAuthUseOnFinish('legacy_desktop_link') as RouteMiddleware,",
         '  needsAuthenticatedUser(),',
         HEADER_MIDDLEWARE,
-        String.raw`  requireSubscriptionsAdmin('Only Subscription Admins can fetch Bob\'s overview'),`,
-        '  validateThingId,',
-        '  limitThings(),',
+        String.raw`  requireSubscriptionsAdmin('Only Subscription Admins can fetch Bob\'s overview') as RouteMiddleware,`,
+        '  validateThingId as RouteMiddleware,',
+        '  limitThings() as RouteMiddleware,',
         '  cacheRequest(),',
         ''
       ].join('\n')
     );
+    expect(routes).toContain(
+      [
+        "import type { RequestHandler } from 'express';",
+        'type RouteMiddleware = RequestHandler<any, any, any, any, any>;',
+        'const router = asyncRouter();'
+      ].join('\n')
+    );
+    expect(routes.match(/type RouteMiddleware/g)).toHaveLength(1);
     expect(routes).toContain(
       "import { recordLegacyAuthUseOnFinish } from '@/api/auth/legacy-auth-metrics';"
     );
@@ -234,7 +244,7 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
       }
     });
     expect(routes).toContain(
-      "  configured(1.5, true, null, ['a', 2], { limit: 3, 'x-key': 'v' }, {}),"
+      "  configured(1.5, true, null, ['a', 2], { limit: 3, 'x-key': 'v' }, {}) as RouteMiddleware,"
     );
   });
 
@@ -250,7 +260,10 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
           },
           'getThing'
         );
-        const literal = afterAuth[0].slice('f('.length, -1);
+        const literal = afterAuth[0].slice(
+          'f('.length,
+          -') as RouteMiddleware'.length
+        );
         const evaluated = new Function(`return ${literal};`)();
         expect(JSON.stringify(evaluated)).toBe(JSON.stringify(value));
       })
@@ -273,7 +286,7 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         "router.get(\n  '/things/:id',",
         "  openApiOperation('getThing'),",
         '  maybeAuthenticatedUser(),',
-        '  anonymousWaveResponseCache(),',
+        '  anonymousWaveResponseCache() as RouteMiddleware,',
         ''
       ].join('\n')
     );
@@ -291,7 +304,7 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         middleware: { import: '@/api/things/cache', name: 'thingCache' }
       }
     });
-    expect(chainOf(routes)).toContain('  thingCache,\n');
+    expect(chainOf(routes)).toContain('  thingCache as RouteMiddleware,\n');
   });
 
   it('adds the same middleware to a raw text/csv route', () => {
@@ -313,7 +326,7 @@ describe('x-6529-router headers, middleware and cache.middleware', () => {
         "  openApiOperation('getThing'),",
         HEADER_MIDDLEWARE,
         '  needsAuthenticatedUser(),',
-        '  check,',
+        '  check as RouteMiddleware,',
         ''
       ].join('\n')
     );

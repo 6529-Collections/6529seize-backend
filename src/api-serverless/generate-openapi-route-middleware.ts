@@ -75,9 +75,18 @@ const REFUSED_HEADERS = new Set([
 ]);
 const REFUSED_HEADER_PREFIX = 'access-control-';
 
+/**
+ * The type every rendered header and middleware is cast to, like the auth and
+ * cache middleware: an imported middleware typed for a plain `Request` would
+ * otherwise clash with the route's typed request.
+ */
+const MIDDLEWARE_TYPE = 'RouteMiddleware';
+
 /** Identifiers the generated routes file declares or imports itself. */
 const RESERVED_NAMES = new Set([
+  MIDDLEWARE_TYPE,
   'ApiResponse',
+  'RequestHandler',
   'Response',
   'Time',
   'asyncRouter',
@@ -183,7 +192,7 @@ function readMiddleware(
     );
   }
   if (args === undefined) {
-    return { expression: name, importPath, name };
+    return { expression: `${name} as ${MIDDLEWARE_TYPE}`, importPath, name };
   }
   if (!Array.isArray(args)) {
     fail(operationId, `${where}.args must be an array`);
@@ -196,7 +205,11 @@ function readMiddleware(
   } catch (error) {
     fail(operationId, (error as Error).message);
   }
-  return { expression: `${name}(${rendered})`, importPath, name };
+  return {
+    expression: `${name}(${rendered}) as ${MIDDLEWARE_TYPE}`,
+    importPath,
+    name
+  };
 }
 
 function readStages(
@@ -264,7 +277,9 @@ function renderHeaders(
     }
     return `    res.setHeader(${quote(name)}, ${quote(value)});`;
   });
-  return `(_req, res, next) => {\n${lines.join('\n')}\n    next();\n  }`;
+  return `((_req, res, next) => {\n${lines.join(
+    '\n'
+  )}\n    next();\n  }) as ${MIDDLEWARE_TYPE}`;
 }
 
 function readCustomCache(
@@ -286,6 +301,25 @@ function readCustomCache(
     );
   }
   return cache;
+}
+
+/**
+ * The type the rendered expressions are cast to, declared once after the
+ * routes file's imports; empty when no route has headers or middleware, so
+ * the file is generated exactly as before.
+ */
+export function renderRouteMiddlewareType(
+  routeMiddleware: RouteMiddleware[]
+): string {
+  const used = routeMiddleware.some(
+    (route) => route.beforeAuth.length || route.afterAuth.length || route.cache
+  );
+  return used
+    ? [
+        "import type { RequestHandler } from 'express';",
+        `type ${MIDDLEWARE_TYPE} = RequestHandler<any, any, any, any, any>;`
+      ].join('\n')
+    : '';
 }
 
 /** True when `cache` names a custom cache middleware instead of the ttl cache. */

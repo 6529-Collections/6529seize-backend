@@ -8,6 +8,7 @@ import {
 import {
   getRouteMiddleware,
   hasCustomCache,
+  renderRouteMiddlewareType,
   RouteHeadersConfig,
   RouteMiddleware,
   RouteMiddlewareConfig,
@@ -792,6 +793,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
     ...groupedTypeImportLines,
     ...handlerImports,
     ...defaultTypeImportLines,
+    renderRouteMiddlewareType(operations.map((op) => op.routeMiddleware)),
     '',
     'const router = asyncRouter();',
     '',
