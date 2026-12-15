@@ -1,0 +1,502 @@
+{
+  "description": "Wave 3 identities and notifications, batch A: the seven held reads (searchIdentities, getIdentityByWallet, getIdentityActivity, getIdentityMuteState, getIdentitySubscriptions, getNotifications, getWaveSubscription). Shapes from production request records, 8 to 15 December: GET /identities is 85% `page=1` (a key the route does not read), the rest a handle with limit 5 or 50; by-wallet is a lower-case wallet; GET /notifications is limit 5, 1 or 50, sometimes with id_less_than. Includes the 400, 403 and 404 answers and each signed-in route without a token (401). Requests marked auth run as the test identity (`auth: true`, has a profile) and a wallet with no profile (`auth: \"noprofile\"`) on staging only; --skip-auth leaves them out. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "capture": {
+        "memes": "/memes_wave_id"
+      }
+    },
+    {
+      "name": "seed: punk6529",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "capture": {
+        "wallet": "/primary_wallet"
+      }
+    },
+    {
+      "name": "search: page only (85% of calls)",
+      "path": "/api/identities?page=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: handle, limit 5",
+      "path": "/api/identities?handle=punk&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: handle with capitals, limit 5",
+      "path": "/api/identities?handle=Punk&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: digits as handle",
+      "path": "/api/identities?handle=6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: handle, limit 50",
+      "path": "/api/identities?handle=punk&limit=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: no parameters",
+      "path": "/api/identities",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: a wallet as handle",
+      "path": "/api/identities?handle={wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: unknown keys are not read",
+      "path": "/api/identities?limit=6&search=punk",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: ignore_authenticated_user without a token",
+      "path": "/api/identities?handle=punk&ignore_authenticated_user=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: readers of the memes wave",
+      "path": "/api/identities?handle=punk&wave_id={memes}&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: classification",
+      "path": "/api/identities?classification=ORGANIZATION&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: subclassification",
+      "path": "/api/identities?subclassification=Museum&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 400: handle of 2 characters",
+      "path": "/api/identities?handle=ab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 400: limit 0",
+      "path": "/api/identities?limit=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 400: limit 101",
+      "path": "/api/identities?limit=101",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 400: unknown classification",
+      "path": "/api/identities?classification=NOPE",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 400: empty subclassification",
+      "path": "/api/identities?subclassification=",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search 404: unknown wave",
+      "path": "/api/identities?handle=punk&wave_id=00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search: unknown group without a token",
+      "path": "/api/identities?handle=punk&group_id=00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "search signed in: handle, limit 5",
+      "path": "/api/identities?handle=punk&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "search signed in: leaves the caller out",
+      "path": "/api/identities?handle=nativeqa&ignore_authenticated_user=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "search signed in: unknown group",
+      "path": "/api/identities?handle=punk&group_id=00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "by-wallet: a lower-case wallet",
+      "path": "/api/identities/by-wallet/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet: with a tracking parameter",
+      "path": "/api/identities/by-wallet/{wallet}?utm_source=test",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet: a wallet with no identity",
+      "path": "/api/identities/by-wallet/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet: mixed case",
+      "path": "/api/identities/by-wallet/0x000000000000000000000000000000000000dEaD",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet 400: a handle",
+      "path": "/api/identities/by-wallet/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet 400: digits",
+      "path": "/api/identities/by-wallet/6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet 400: short hex",
+      "path": "/api/identities/by-wallet/0x1234",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet: a route word as wallet (400)",
+      "path": "/api/identities/by-wallet/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "by-wallet signed in",
+      "path": "/api/identities/by-wallet/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "activity: handle",
+      "path": "/api/identities/punk6529/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "activity: handle with capitals",
+      "path": "/api/identities/Punk6529/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "activity: wallet",
+      "path": "/api/identities/{wallet}/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "activity: wallet 0x…01",
+      "path": "/api/identities/0x0000000000000000000000000000000000000001/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "activity 404: unknown handle",
+      "path": "/api/identities/no-such-identity-oapi/activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "mute 401: no token",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "mute signed in",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute 400: own identity",
+      "path": "/api/identities/nativeqa0929/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute 404: unknown identity",
+      "path": "/api/identities/no-such-identity-oapi/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute 403: no profile",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "subscriptions 401: no token",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "subscriptions signed in",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "subscriptions: own identity",
+      "path": "/api/identities/nativeqa0929/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "subscriptions: unknown identity",
+      "path": "/api/identities/no-such-identity-oapi/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "subscriptions 403: no profile",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "notifications 401: no token",
+      "path": "/api/notifications?limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "notifications: limit 5 (70% of calls)",
+      "path": "/api/notifications?limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: limit 1 (24%)",
+      "path": "/api/notifications?limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: limit 50",
+      "path": "/api/notifications?limit=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: no parameters",
+      "path": "/api/notifications",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: older than an id",
+      "path": "/api/notifications?id_less_than=999999999&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: one cause",
+      "path": "/api/notifications?cause=IDENTITY_MENTIONED&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications: excluded cause, unread only",
+      "path": "/api/notifications?cause_exclude=DROP_QUOTED&unread_only=true&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 400: limit 0",
+      "path": "/api/notifications?limit=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 400: limit 101",
+      "path": "/api/notifications?limit=101",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 400: limit not a number",
+      "path": "/api/notifications?limit=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 400: unknown cause",
+      "path": "/api/notifications?cause=NOPE",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 400: unknown key",
+      "path": "/api/notifications?page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "notifications 403: no profile",
+      "path": "/api/notifications?limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "wave subscription 401: no token",
+      "path": "/api/notifications/wave-subscription/{memes}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "wave subscription: memes wave",
+      "path": "/api/notifications/wave-subscription/{memes}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave subscription: unknown wave",
+      "path": "/api/notifications/wave-subscription/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave subscription 403: no profile",
+      "path": "/api/notifications/wave-subscription/{memes}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    }
+  ]
+}

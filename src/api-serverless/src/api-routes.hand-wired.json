@@ -375,22 +375,7 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/identities",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:id/activity",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/identities/:id/mute",
     "reason": "legacy, migrate"
   },
@@ -401,11 +386,6 @@
   },
   {
     "method": "DELETE",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/identities/:id/subscriptions",
     "reason": "legacy, migrate"
   },
@@ -417,11 +397,6 @@
   {
     "method": "GET",
     "path": "/identities/:identity_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/by-wallet/:wallet",
     "reason": "legacy, migrate"
   },
   {
@@ -600,11 +575,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/notifications",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/notifications/:id/read",
     "reason": "legacy, migrate"
@@ -616,11 +586,6 @@
   },
   {
     "method": "DELETE",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/notifications/wave-subscription/:wave_id",
     "reason": "legacy, migrate"
   },
