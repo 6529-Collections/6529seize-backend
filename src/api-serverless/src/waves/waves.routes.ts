@@ -1,6 +1,5 @@
 import { getGroupsUserIsEligibleForReadContext } from '@/api/waves/wave-access.helpers';
 import { assertNotMovedOnChain } from '@/waves-freeze/waves-freeze-scope';
-import { optionalQueryString } from '@/api/query-values';
 import {
   legacyWaveCreation,
   legacyWaveHubPatch
@@ -21,14 +20,12 @@ import * as Joi from 'joi';
 import { DropLogsQueryParams } from '../../../drops/drops.db';
 import { DROP_LOG_TYPES } from '../../../entities/IProfileActivityLog';
 import { ProfileProxyActionType } from '../../../entities/IProfileProxyAction';
-import { enums } from '../../../enums';
 import {
   BadRequestException,
   CustomApiCompliantException,
   ForbiddenException,
   NotFoundException
 } from '../../../exceptions';
-import { numbers } from '../../../numbers';
 import { RequestContext } from '../../../request.context';
 import { Time, Timer } from '../../../time';
 import { giveReadReplicaTimeToCatchUp } from '../api-helpers';
@@ -51,13 +48,10 @@ import {
   markShareableWaveResponse
 } from './wave-response-cache';
 import { ApiCreateNewWave } from '../generated/models/ApiCreateNewWave';
-import { ApiDropSearchStrategy } from '../generated/models/ApiDropSearchStrategy';
-import { ApiDropType } from '../generated/models/ApiDropType';
 import { ApiSetPinnedDropRequest } from '../generated/models/ApiSetPinnedDropRequest';
 import { ApiUpdateWaveDecisionPause } from '../generated/models/ApiUpdateWaveDecisionPause';
 import { ApiUpdateWaveRequest } from '../generated/models/ApiUpdateWaveRequest';
 import { ApiWave } from '../generated/models/ApiWave';
-import { ApiWaveDropsFeed } from '../generated/models/ApiWaveDropsFeed';
 import { ApiWaveLog } from '../generated/models/ApiWaveLog';
 import { ApiWaveSubscriptionActions } from '../generated/models/ApiWaveSubscriptionActions';
 import { ApiWaveSubscriptionTargetAction } from '../generated/models/ApiWaveSubscriptionTargetAction';
@@ -439,63 +433,6 @@ router.delete(
     res.send({
       actions: activeActions
     });
-  }
-);
-
-router.get(
-  '/:id/drops',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string },
-      any,
-      any,
-      {
-        drop_id?: string;
-        limit?: string;
-        serial_no_less_than?: string;
-        serial_no_limit?: string;
-        search_strategy?: string;
-        drop_type?: ApiDropType;
-        curation_id?: string;
-      },
-      any
-    >,
-    res: Response<ApiResponse<ApiWaveDropsFeed>>
-  ) => {
-    const { id } = req.params;
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req);
-    const dropId = optionalQueryString(req.query, 'drop_id') ?? null;
-    const amount = numbers.parseIntOrNull(req.query.limit) ?? 200;
-    const serialNoLessThan = numbers.parseIntOrNull(
-      req.query.serial_no_less_than
-    );
-    const serialNoLimit =
-      serialNoLessThan ?? numbers.parseIntOrNull(req.query.serial_no_limit);
-    const searchStrategy =
-      serialNoLessThan === null
-        ? (enums.resolve(ApiDropSearchStrategy, req.query.search_strategy) ??
-          ApiDropSearchStrategy.Older)
-        : ApiDropSearchStrategy.Older;
-    const drop_type_str = optionalQueryString(req.query, 'drop_type');
-    const drop_type = drop_type_str
-      ? (enums.resolve(ApiDropType, drop_type_str) ?? null)
-      : null;
-    const curation_id = optionalQueryString(req.query, 'curation_id') ?? null;
-    const result = await dropsService.findWaveDropsFeed(
-      {
-        wave_id: id,
-        drop_id: dropId,
-        amount: amount >= 200 || amount < 1 ? 50 : amount,
-        serial_no_limit: serialNoLimit,
-        search_strategy: searchStrategy,
-        drop_type,
-        curation_id
-      },
-      { authenticationContext, timer }
-    );
-    res.send(result);
   }
 );
 

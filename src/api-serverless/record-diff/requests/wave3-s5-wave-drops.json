@@ -1,0 +1,146 @@
+{
+  "description": "Wave 3 S5: GET /waves/{id}/drops (getDropsOfWave, deprecated for the v2 feeds). Pages are anchored at the winner of the memes wave's first decision (from /api/settings) so they stay put between runs. Covers the legacy DM export's request (limit, serial_no_less_than), each search strategy, serial_no_less_than over serial_no_limit, a reply thread, drop types, limits outside 1..199, the curation and quorum waves, and the 404 answers. 13% of production calls are signed in; signed-in requests run only against a local API. Shapes from the production request records, 8 to 15 Dec 2026 (601,769 requests): limit 100 below an anchor (58%), the newest drops with no anchor (limit alone, page and page_size alone, sort_direction, drop_type), shown on the announcements wave, which gets few drops.",
+  "ignore": ["/drops/*/nft_links/*/data/last_successfully_updated"],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id",
+        "curation": "/curation_wave_id",
+        "quorum": "/quorum_wave_id",
+        "announcements": "/announcements_wave_id"
+      }
+    },
+    {
+      "name": "seed: first memes decision",
+      "path": "/api/waves/{memes}/decisions?page_size=1&sort_direction=ASC",
+      "capture": {
+        "winner": "/data/0/winners/0/drop/id",
+        "anchor": "/data/0/winners/0/drop/serial_no"
+      }
+    },
+    {
+      "name": "the legacy DM export's request",
+      "path": "/api/waves/{memes}/drops?limit=50&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "older than the anchor, by serial_no_limit",
+      "path": "/api/waves/{memes}/drops?serial_no_limit={anchor}&search_strategy=FIND_OLDER&limit=5"
+    },
+    {
+      "name": "newer than the anchor",
+      "path": "/api/waves/{memes}/drops?serial_no_limit={anchor}&search_strategy=FIND_NEWER&limit=5"
+    },
+    {
+      "name": "both sides of the anchor",
+      "path": "/api/waves/{memes}/drops?serial_no_limit={anchor}&search_strategy=FIND_BOTH&limit=6"
+    },
+    {
+      "name": "serial_no_less_than wins over serial_no_limit and the strategy",
+      "path": "/api/waves/{memes}/drops?serial_no_less_than={anchor}&serial_no_limit=1&search_strategy=FIND_NEWER&limit=3"
+    },
+    {
+      "name": "a strategy the route does not know",
+      "path": "/api/waves/{memes}/drops?serial_no_limit={anchor}&search_strategy=sideways&limit=3"
+    },
+    {
+      "name": "replies to the first winner",
+      "path": "/api/waves/{memes}/drops?drop_id={winner}&limit=5"
+    },
+    {
+      "name": "winner drops newer than the anchor",
+      "path": "/api/waves/{memes}/drops?drop_type=WINNER&serial_no_limit={anchor}&search_strategy=FIND_NEWER&limit=3"
+    },
+    {
+      "name": "participatory drops older than the anchor",
+      "path": "/api/waves/{memes}/drops?drop_type=PARTICIPATORY&serial_no_less_than={anchor}&limit=3"
+    },
+    {
+      "name": "the most common real request: limit 100 below the anchor",
+      "path": "/api/waves/{memes}/drops?limit=100&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "winner drops below the anchor, limit 100",
+      "path": "/api/waves/{memes}/drops?limit=100&serial_no_less_than={anchor}&drop_type=WINNER"
+    },
+    {
+      "name": "below the anchor with sort_direction, which the route does not read",
+      "path": "/api/waves/{memes}/drops?limit=50&serial_no_less_than={anchor}&sort_direction=DESC"
+    },
+    {
+      "name": "limit 199",
+      "path": "/api/waves/{memes}/drops?limit=199&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "limit above 199 falls back to 50",
+      "path": "/api/waves/{memes}/drops?limit=500&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "limit 0 falls back to 50",
+      "path": "/api/waves/{memes}/drops?limit=0&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "a query key the route does not read",
+      "path": "/api/waves/{memes}/drops?page=2&serial_no_less_than={anchor}&limit=3"
+    },
+    {
+      "name": "the curation wave's first drops after the anchor",
+      "path": "/api/waves/{curation}/drops?serial_no_limit={anchor}&search_strategy=FIND_NEWER&limit=5"
+    },
+    {
+      "name": "the quorum wave's first drops after the anchor",
+      "path": "/api/waves/{quorum}/drops?serial_no_limit={anchor}&search_strategy=FIND_NEWER&limit=5"
+    },
+    {
+      "name": "latest announcements, no query",
+      "path": "/api/waves/{announcements}/drops"
+    },
+    {
+      "name": "latest announcements, limit 50",
+      "path": "/api/waves/{announcements}/drops?limit=50"
+    },
+    {
+      "name": "latest announcements, limit 200 (the route serves 50)",
+      "path": "/api/waves/{announcements}/drops?limit=200"
+    },
+    {
+      "name": "latest announcements, limit 5",
+      "path": "/api/waves/{announcements}/drops?limit=5"
+    },
+    {
+      "name": "latest announcements, page and page_size only, which the route does not read",
+      "path": "/api/waves/{announcements}/drops?page=1&page_size=20"
+    },
+    {
+      "name": "latest announcements, limit 50 with sort_direction",
+      "path": "/api/waves/{announcements}/drops?limit=50&sort_direction=DESC"
+    },
+    {
+      "name": "latest announcements, chat drops, limit 30",
+      "path": "/api/waves/{announcements}/drops?limit=30&drop_type=CHAT"
+    },
+    {
+      "name": "404: unknown wave",
+      "path": "/api/waves/no-such-wave-s5/drops"
+    },
+    {
+      "name": "404: a drop that is not in the wave",
+      "path": "/api/waves/{curation}/drops?drop_id={winner}"
+    },
+    {
+      "name": "404: unknown curation",
+      "path": "/api/waves/{memes}/drops?curation_id=6f1c2a8e-5b4d-4e3a-9c7f-0000000000a5"
+    },
+    {
+      "name": "the legacy DM export's request, signed in",
+      "path": "/api/waves/{memes}/drops?limit=50&serial_no_less_than={anchor}",
+      "auth": true
+    },
+    {
+      "name": "replies to the first winner, signed in",
+      "path": "/api/waves/{memes}/drops?drop_id={winner}&limit=5",
+      "auth": true
+    }
+  ]
+}

@@ -203,6 +203,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
   ['/api/drops/:drop_id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/drops', GENERATED_ROUTE_SOURCE],
   ['/api/drops', GENERATED_ROUTE_SOURCE],
   [
     '/api/groups/:group_id/identity_groups/:identity_group_id',
