@@ -4,6 +4,10 @@ import {
   fetchDistributionReserveWallets,
   refreshNormalizedAirdrops
 } from '@/api/distributions/normalized-airdrops';
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY
+} from '@/minting-claims/memes-airdrop-policy';
 import { mintCard } from '@/mint-log/mint-log-parts';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { randomUUID, createHash } from 'node:crypto';
@@ -41,6 +45,7 @@ import {
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
+import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
 
 export async function readyLaunch(
   claim: number,
@@ -266,24 +271,22 @@ async function prepareManualSubmission(
   const data = (await dropForgeRepository.find(id, ctx))?.data;
   const held = data?.manual_lease;
   const owned = held && ownsManualLease(held, wallet, lease) ? held : undefined;
-  const category = owned?.action ?? actionHint;
+  const hintedCategory = owned?.action ?? actionHint;
   let calldata: string | undefined;
-  if (category === 'PAY_ARTIST')
+  if (hintedCategory === 'PAY_ARTIST')
     await chain.inspectPaymentSubmission(hash, wallet);
   else
     calldata = (
       await chain.inspectTransaction(config.creator, claim, hash, wallet)
     ).calldata;
-  if (
-    category === 'NETWORK_MUSEUM_AIRDROP' &&
-    (!calldata ||
-      !isNetworkMuseumTransfer(claimAbi.parseTransaction({ data: calldata })))
-  )
-    throw new LaunchSafetyError(
-      'The transaction must send exactly one copy to the Network Museum'
-    );
+  const category = claimSubmissionCategory(
+    claim,
+    calldata,
+    owned?.action,
+    hintedCategory
+  );
   if (category === 'NETWORK_MUSEUM_AIRDROP') {
-    await archiveMuseumSubmission(config, claim, hash, data, ctx);
+    await archiveMuseumSubmission(config, id, claim, hash, ctx);
   } else {
     await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
   }
@@ -295,6 +298,31 @@ async function prepareManualSubmission(
   };
 }
 
+function claimSubmissionCategory(
+  claim: number,
+  calldata: string | undefined,
+  reservedAction: string | undefined,
+  category: string | undefined
+): string | undefined {
+  if (
+    category !== 'NETWORK_MUSEUM_AIRDROP' &&
+    airdropPolicyForMint(claim) !== NETWORK_MUSEUM_AIRDROP_POLICY
+  )
+    return category;
+  const museumTransfer =
+    !!calldata &&
+    isNetworkMuseumTransfer(claimAbi.parseTransaction({ data: calldata }));
+  if (category === 'NETWORK_MUSEUM_AIRDROP' && !museumTransfer)
+    throw new LaunchSafetyError(
+      'The transaction must send exactly one copy to the Network Museum'
+    );
+  // An exact Museum send takes precedence over an unreserved recovery hint.
+  // An owned artist or subscription reservation still identifies its own send.
+  if (museumTransfer && (!reservedAction || reservedAction === 'TEAM_AIRDROP'))
+    return 'NETWORK_MUSEUM_AIRDROP';
+  return category;
+}
+
 function manualSignerLockId(
   config: ReturnType<typeof getDropForgeConfig>
 ): string {
@@ -303,23 +331,28 @@ function manualSignerLockId(
 
 async function archiveMuseumSubmission(
   config: ReturnType<typeof getDropForgeConfig>,
+  id: string,
   claim: number,
   hash: string,
-  data: LaunchRecord['data'] | undefined,
   ctx: RequestContext
 ): Promise<void> {
-  // Commit before updating Launch, while serializing the archive write with BEGIN.
+  // Commit the hash before updating Launch, under the same lock as BEGIN.
   await dropForgeRepository.wallet(
     manualSignerLockId(config),
-    (_, txCtx) =>
-      storeEvidence(
+    async (_, txCtx) => {
+      const current = await dropForgeRepository.find(id, txCtx);
+      const replaceAction = museumProofReplacement(
+        submittedProof(current?.data, hash)
+      );
+      // Keep any existing category until both records can change together.
+      await storeEvidence(
         config,
         claim,
         hash,
-        'NETWORK_MUSEUM_AIRDROP',
-        txCtx,
-        replaceableProofAction(submittedProof(data, hash))
-      ),
+        replaceAction ? undefined : 'NETWORK_MUSEUM_AIRDROP',
+        txCtx
+      );
+    },
     { timer: ctx.timer }
   );
 }
@@ -330,6 +363,10 @@ async function verifiedMuseumReverts(
   claim: number,
   ctx: RequestContext
 ): Promise<Map<string, ChainReceipt>> {
+  const requiredConfirmations = manualClaimConfirmations(
+    'airdrop',
+    config.confirmations
+  );
   const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
     (proof) => proof.action === 'NETWORK_MUSEUM_AIRDROP'
   );
@@ -342,7 +379,10 @@ async function verifiedMuseumReverts(
         throw new LaunchSafetyError(
           'The Network Museum airdrop is already completed'
         );
-      if (receipt?.status !== 0 || receipt.confirmations < config.confirmations)
+      if (
+        receipt?.status !== 0 ||
+        receipt.confirmations < requiredConfirmations
+      )
         throw new LaunchSafetyError(
           `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
         );
@@ -592,6 +632,19 @@ function replaceableProofAction(
     : undefined;
 }
 
+function museumProofReplacement(
+  existing: ReturnType<typeof submittedProof>
+): string | undefined {
+  if (!existing?.action || existing.action === 'NETWORK_MUSEUM_AIRDROP')
+    return undefined;
+  const replaceAction = replaceableProofAction(existing);
+  if (!replaceAction)
+    throw new LaunchSafetyError(
+      'Transaction evidence is already assigned to another claim or action'
+    );
+  return replaceAction;
+}
+
 async function attachSubmittedProof(
   record: LaunchRecord,
   config: ReturnType<typeof getDropForgeConfig>,
@@ -600,15 +653,21 @@ async function attachSubmittedProof(
   calldata: string | undefined,
   ctx: RequestContext
 ): Promise<boolean> {
-  if (actionHint)
+  if (actionHint) {
+    const existing = submittedProof(record.data, hash);
+    const replaceAction =
+      actionHint === 'NETWORK_MUSEUM_AIRDROP'
+        ? museumProofReplacement(existing)
+        : replaceableProofAction(existing);
     await storeEvidence(
       config,
       record.data.claim_id,
       hash,
       actionHint,
       ctx,
-      replaceableProofAction(submittedProof(record.data, hash))
+      replaceAction
     );
+  }
   const registered = registerManualTransaction(
     record,
     hash,
