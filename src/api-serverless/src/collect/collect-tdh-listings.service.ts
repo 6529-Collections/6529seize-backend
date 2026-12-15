@@ -84,6 +84,52 @@ function listingCheckField(indexed: CurrentMarketDepthOrder): string {
   return field;
 }
 
+const REMEMBERED_TERMS = [
+  'maker',
+  'recipient',
+  'side',
+  'quantity',
+  'currency',
+  'totalWei',
+  'netWei',
+  'startTime',
+  'endTime'
+];
+const REMEMBERED_OPTIONAL_TERMS = ['unitTotalWei', 'availableQuantity'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasRememberedFees(order: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(order.fees) &&
+    order.fees.every(
+      (fee) =>
+        isRecord(fee) &&
+        typeof fee.recipient === 'string' &&
+        typeof fee.amountWei === 'string'
+    )
+  );
+}
+
+/** A remembered check, or undefined when the entry is not a usable one. */
+function rememberedCheck(value: unknown): ListingCheck | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !isRecord(value.identity) || !isRecord(value.asset))
+    return undefined;
+  const order = value;
+  const usable =
+    typeof value.identity.orderHash === 'string' &&
+    typeof value.identity.protocolAddress === 'string' &&
+    REMEMBERED_TERMS.every((term) => typeof order[term] === 'string') &&
+    REMEMBERED_OPTIONAL_TERMS.every(
+      (term) => order[term] === undefined || typeof order[term] === 'string'
+    ) &&
+    hasRememberedFees(order);
+  return usable ? (value as unknown as MarketDiscoveredOrder) : undefined;
+}
+
 /**
  * Signed-order checks keyed by the book row's order hash, token, remaining
  * quantity and stored order data, so a rebuild only checks rows that are new
@@ -91,11 +137,15 @@ function listingCheckField(indexed: CurrentMarketDepthOrder): string {
  * every build.
  */
 export class IndexedListingChecks {
-  private readonly known: Map<string, ListingCheck>;
+  private readonly known = new Map<string, ListingCheck>();
   private readonly computed = new Map<string, ListingCheck>();
 
-  constructor(known: Record<string, ListingCheck> = {}) {
-    this.known = new Map(Object.entries(known));
+  /** Entries that are not usable checks are left out and checked afresh. */
+  constructor(known: Record<string, unknown> = {}) {
+    Object.entries(known).forEach(([field, value]) => {
+      const check = rememberedCheck(value);
+      if (check !== undefined) this.known.set(field, check);
+    });
   }
 
   resolve(
@@ -369,9 +419,13 @@ async function buildSnapshot(
   }
 }
 
-function listingChecksKey(family: CollectingFamily): string {
-  // A deploy can change what a check accepts, so each build starts afresh.
-  const build = process.env.GIT_COMMIT ?? 'local';
+/**
+ * A deploy can change what a check accepts, so remembered checks belong to
+ * one build. Without a build commit nothing is remembered.
+ */
+function listingChecksKey(family: CollectingFamily): string | null {
+  const build = process.env.GIT_COMMIT;
+  if (!build) return null;
   return getRedisCacheKeyForPath(
     `collect/tdh-listings/checks/v1/${build}/${family}`
   );
@@ -380,15 +434,11 @@ function listingChecksKey(family: CollectingFamily): string {
 async function loadListingChecks(
   family: CollectingFamily
 ): Promise<IndexedListingChecks> {
+  const key = listingChecksKey(family);
+  if (key === null) return new IndexedListingChecks();
   try {
-    const known = await redisGet<Record<string, ListingCheck>>(
-      listingChecksKey(family)
-    );
-    return new IndexedListingChecks(
-      known !== null && typeof known === 'object' && !Array.isArray(known)
-        ? known
-        : {}
-    );
+    const known = await redisGet<unknown>(key);
+    return new IndexedListingChecks(isRecord(known) ? known : {});
   } catch (error) {
     logger.warn(`[TDH LISTING CHECKS UNREADABLE] ${family}`, error);
     return new IndexedListingChecks();
@@ -400,10 +450,11 @@ async function saveListingChecks(
   checks: IndexedListingChecks,
   books: CurrentMarketDepthSnapshot[]
 ): Promise<void> {
-  const retained = checks.retained(books);
-  if (retained === null) return;
+  const key = listingChecksKey(family);
+  const retained = key === null ? null : checks.retained(books);
+  if (key === null || retained === null) return;
   try {
-    await redisSetJson(listingChecksKey(family), retained, LISTING_CHECKS_TTL);
+    await redisSetJson(key, retained, LISTING_CHECKS_TTL);
   } catch (error) {
     logger.warn(`[TDH LISTING CHECKS NOT SAVED] ${family}`, error);
   }

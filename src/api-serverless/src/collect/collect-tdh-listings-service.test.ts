@@ -483,6 +483,7 @@ describe('remembered signed-order checks', () => {
   const fromRedis = (record: unknown) =>
     new IndexedListingChecks(JSON.parse(JSON.stringify(record)));
   let describeListing: jest.SpyInstance;
+  const originalCommit = process.env.GIT_COMMIT;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -495,6 +496,8 @@ describe('remembered signed-order checks', () => {
   afterEach(() => {
     describeListing.mockRestore();
     jest.useRealTimers();
+    if (originalCommit === undefined) delete process.env.GIT_COMMIT;
+    else process.env.GIT_COMMIT = originalCommit;
   });
 
   it('checks only rows new to the books and ranks exactly as a fresh build', () => {
@@ -593,7 +596,39 @@ describe('remembered signed-order checks', () => {
     );
   });
 
+  it('rechecks remembered entries that are not usable checks', () => {
+    const assets = [asset('1'), asset('2'), asset('3')];
+    const orders = [order('1', '100'), order('2', '200'), order('3', '300')];
+    const checks = new IndexedListingChecks();
+    const fresh = rankWith(assets, orders, checks);
+    const saved = JSON.parse(
+      JSON.stringify(checks.retained([book(orders)]))
+    ) as Record<string, Record<string, unknown>>;
+    const [first, second, third] = Object.keys(saved);
+    delete saved[first].endTime;
+    saved[second].quantity = 5;
+    (saved as Record<string, unknown>)[third] = 'not a check';
+    describeListing.mockClear();
+    expect(rankWith(assets, orders, new IndexedListingChecks(saved))).toEqual(
+      fresh
+    );
+    expect(describeListing).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers nothing without a build commit', async () => {
+    delete process.env.GIT_COMMIT;
+    jest
+      .mocked(collectingService.getCatalog)
+      .mockResolvedValue(catalog([asset('1')]));
+    jest.mocked(marketDepthApiDb.getBooks).mockResolvedValue([book([order()])]);
+    const page = await getCollectTdhListings('memes', 24);
+    expect(page.entries).toHaveLength(1);
+    expect(redisGet).not.toHaveBeenCalled();
+    expect(redisSetJson).not.toHaveBeenCalled();
+  });
+
   it('reads and saves the checks per family and deploy, and answers when Redis fails', async () => {
+    process.env.GIT_COMMIT = 'build-a';
     const assets = [asset('1'), asset('2')];
     const orders = [order('1'), order('2')];
     jest
@@ -603,8 +638,7 @@ describe('remembered signed-order checks', () => {
     const fresh = await getCollectTdhListings('memes', 24);
     expect(redisSetJson).toHaveBeenCalledTimes(1);
     const [key, saved] = jest.mocked(redisSetJson).mock.calls[0];
-    expect(key).toContain('collect/tdh-listings/checks/v1/');
-    expect(key).toMatch(/\/memes$/);
+    expect(key).toContain('collect/tdh-listings/checks/v1/build-a/memes');
     expect(Object.keys(saved as object)).toHaveLength(2);
 
     describeListing.mockClear();
