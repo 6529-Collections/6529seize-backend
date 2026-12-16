@@ -3,6 +3,12 @@ import 'tsconfig-paths/register';
 import * as dbMigrationsLoop from '../../dbMigrationsLoop';
 import { DataSource } from 'typeorm';
 import * as Entities from '@/entities/entities';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
 import { doInDbContext } from '@/secrets';
 import { sqlExecutor } from '@/sql-executor';
 import { installLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
@@ -67,9 +73,16 @@ module.exports = async (globalConfig?: unknown) => {
         database: `${databasePrefix}_${workerId}`,
         charset: 'utf8mb4',
         ...mysql2TypeOrmOptions({ timezone: 'Etc/UTC' }),
-        entities: Object.values(Entities).filter(
-          (entity) => typeof entity === 'function'
-        ),
+        // These four tables are created by a separate production scope.
+        entities: [
+          ...Object.values(Entities).filter(
+            (entity) => typeof entity === 'function'
+          ),
+          IdentityContentBlockEntity,
+          IdentityContentPinEntity,
+          IdentityContentUploadEntity,
+          IdentityContentWatchStateEntity
+        ],
         synchronize: true
       });
       try {
