@@ -378,27 +378,66 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   version 1), a header with `name` and `sequence`, then one rule per CID,
   sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
   no reasons, notes or moderator ids, and no unblock lines: a lifted block
-  is left out of the next list. Nothing publishes the file yet.
+  is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
+  `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
+  returns a double-hash list cached for up to 15 seconds per worker. Both flags default off. No moderation
+  metadata is returned. A node feed pointing to the list requires separate
+  publication.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
   name already screened, a raw CID or an `ipfs://` link to one; any other
   `ipfs://` link is refused). It fails closed: content is pinned, and its CID
   answered, only when the `ScreeningGate` says pass with a verdict it can
-  record. The default gate passes nothing, so every upload is answered 503
-  and nothing is stored. Each upload that reaches screening is recorded in
+  record. Disabled uploads return 503 and store no bytes. Each upload that reaches screening is recorded in
   `identity_content_uploads` with its verdict before anything is pinned, and
   marked once pinned; the bytes of content that did not pass are not kept.
 
 The four tables are created only by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Their entities are not in
 `src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
-the test and rebuild schemas built from it. A schema built from that registry
+the rebuild schemas built from it. The disposable MySQL test fixture
+adds these four entities separately. A schema built from that registry
 lacks the four tables until the `identity-content` scope runs on it; until
 then, with its flag on, the watcher fails and logs
 `[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
 `dbMigrationsLoop` with `db_schema_scope=identity-content`, then
 `delegationsLoop` with the flag on.
+
+### Screened identity upload rollout
+
+`GET /identity-content/capabilities` reports configured availability only.
+The image and document routes stay closed until the API, denylist and
+`FEATURE_IDENTITY_CONTENT_UPLOADS` flags are true and the pin and read
+endpoints are configured. Each accepted upload pins its own bytes directly.
+The independent historical watcher flag `FEATURE_IDENTITY_CONTENT_PINNING`
+can stay off. Verify scoped tables, API rate limiting and moderation
+controls before activation. Read back exact bytes over the API in staging.
+The first denylist is version 1, named 6529, sequence 1 with zero rules on
+an empty database. Existing records take precedence. Each later sequence
+comes from the latest moderation timestamp, including removals.
+
+`IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
+supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
+overrides the origin. With the API and denylist enabled, the image
+route returns pinned, format-validated image uploads as base64 in JSON so the
+API front door can transmit them without a binary integration. A blocked CID returns
+451. Each worker can reuse eight verified immutable image blocks, and
+checks moderation before every read and before sending bytes.
+Disabling uploads preserves reads and moderation.
+
+Enabling uploads publishes format-validated images without reviewing what
+they depict. Moderators can block content by CID. Confirm that this policy
+is intended before enabling uploads. The audit records identify the
+validation policy and the existing bio moderation check applies to text.
+
+The API package includes the same Sharp decoder as the media services,
+built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
+in total and four seconds of processing. Signature, content type, metadata
+and size checks precede decode. Documents go through the mirror's field
+checks, with raw image CIDs checked against the upload table. Bio text uses
+the existing bio moderation service. Only a pass permits pinning and the
+content CID is always computed over the original submitted bytes.
 
 ## Profile collecting and marketplace operations
 

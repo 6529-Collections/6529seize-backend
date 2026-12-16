@@ -97,8 +97,8 @@ interface IntakeDeps {
 /**
  * Takes identity content for the chain: pictures and profile documents.
  * It fails closed: content is pinned, and its CID answered, only after the
- * screening gate says pass. Until a provider is set up the gate passes
- * nothing, so every upload is answered 503 and nothing is stored. The
+ * screening gate says pass. The disabled gate returns 503. When enabled, the gate validates image
+ * formats and profile fields and applies bio moderation. The
  * bytes are never kept for content that didn't pass.
  */
 export class IdentityContentIntake {
@@ -267,6 +267,11 @@ export class IdentityContentIntake {
         default:
           return { status: 503, body: { error: 'screening_unavailable' } };
       }
+    }
+    // A block can arrive while screening is in progress.
+    if ((await this.deps.db.blockedOf([cid])).has(cid)) {
+      await this.record(kind, contentType, input, cid, 'blocked', null, nowMs);
+      return { status: 451, body: { error: 'blocked' } };
     }
     // Recorded before the pin, so nothing is stored that isn't recorded;
     // it counts as passed only once marked pinned.
