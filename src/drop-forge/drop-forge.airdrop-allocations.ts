@@ -141,12 +141,56 @@ function checkReservation(
     );
 }
 
-export function assertAvailableBatches(
+function requiresSupplyCap(
+  batch: Batch,
+  requested: Map<string, number>,
+  remaining: Map<string, number>,
+  available: Map<string, number>,
+  singleBatch: boolean
+) {
+  const last =
+    batch.recipients[batch.recipients.length - 1]?.wallet.toLowerCase();
+  for (const [wallet, count] of Array.from(requested)) {
+    const due = remaining.get(wallet) ?? 0;
+    if (count > due || count > (available.get(wallet) ?? 0))
+      throw allocationMismatch();
+    if (count === due) continue;
+    // The ranked selection may split only its last wallet at sellout.
+    if (!singleBatch || !subscriptionPhases[batch.action] || wallet !== last)
+      throw allocationMismatch();
+  }
+  return last !== undefined && requested.get(last) !== remaining.get(last);
+}
+
+function allocationMismatch() {
+  return new LaunchSafetyError(
+    'Airdrop does not match outstanding allocations. Refresh this claim.'
+  );
+}
+
+function assertResearchAllocation(
+  batches: Batch[],
+  requested: Map<string, number>,
+  edition: number,
+  data?: LaunchData
+) {
+  if (
+    batches.length !== 1 ||
+    requested.size !== 1 ||
+    (requested.get(RESEARCH_AIRDROP_ADDRESS.toLowerCase()) ?? Infinity) >
+      edition ||
+    data?.actions.some((a) => isResearchAirdrop(a) && a.state === 'CONFIRMED')
+  )
+    throw new LaunchSafetyError('Invalid or completed Research airdrop');
+}
+
+export async function assertAvailableBatches(
   claim: number,
   source: LaunchSource,
   batches: Batch[],
   attempts: AirdropAttempt[],
-  data?: LaunchData
+  data?: LaunchData,
+  remainingSupply?: () => Promise<number>
 ) {
   if (
     !batches.length ||
@@ -158,16 +202,7 @@ export function assertAvailableBatches(
     const requested = totals(recipients);
     checkReservation(batch, attempts, requested, data);
     if (action === 'RESEARCH_AIRDROP') {
-      if (
-        batches.length !== 1 ||
-        requested.size !== 1 ||
-        (requested.get(RESEARCH_AIRDROP_ADDRESS.toLowerCase()) ?? Infinity) >
-          source.edition ||
-        data?.actions.some(
-          (a) => isResearchAirdrop(a) && a.state === 'CONFIRMED'
-        )
-      )
-        throw new LaunchSafetyError('Invalid or completed Research airdrop');
+      assertResearchAllocation(batches, requested, source.edition, data);
       continue;
     }
     const allocations = planned(claim, source, action);
@@ -182,15 +217,18 @@ export function assertAvailableBatches(
           }))
         )
       : available;
-    for (const [wallet, count] of Array.from(requested)) {
-      if (
-        count > (remaining.get(wallet) ?? 0) ||
-        (!subscriptionPhases[action] && count !== remaining.get(wallet)) ||
-        count > (available.get(wallet) ?? 0)
+    if (
+      requiresSupplyCap(
+        batch,
+        requested,
+        remaining,
+        available,
+        batches.length === 1
       )
-        throw new LaunchSafetyError(
-          'Airdrop does not match outstanding allocations. Refresh this claim.'
-        );
+    ) {
+      const total = recipients.reduce((sum, row) => sum + row.amount, 0);
+      if (!remainingSupply || total !== (await remainingSupply()))
+        throw allocationMismatch();
     }
   }
 }

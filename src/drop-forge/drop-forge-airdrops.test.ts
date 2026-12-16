@@ -229,7 +229,7 @@ it.each([
   ['RESEARCH_AIRDROP', 'Research']
 ])(
   'protects %s without locking unrelated wallets or categories',
-  (action, phase) => {
+  async (action, phase) => {
     const target =
       action === 'RESEARCH_AIRDROP' ? RESEARCH_AIRDROP_ADDRESS : wallet;
     const input = { action, recipients: [{ wallet: target, amount: 1 }] };
@@ -243,11 +243,13 @@ it.each([
     const attempts = [
       { wallet: operator, nonce: 0, id: 'a', batches: [input] }
     ];
-    expect(() => assertAvailableBatches(1, source, [input], [])).not.toThrow();
-    expect(() => assertAvailableBatches(1, source, [input], attempts)).toThrow(
-      'already reserved'
-    );
-    expect(() =>
+    await expect(
+      assertAvailableBatches(1, source, [input], [])
+    ).resolves.toBeUndefined();
+    await expect(
+      assertAvailableBatches(1, source, [input], attempts)
+    ).rejects.toThrow('already reserved');
+    await expect(
       assertAvailableBatches(
         1,
         source,
@@ -259,7 +261,7 @@ it.each([
         ],
         attempts
       )
-    ).not.toThrow();
+    ).resolves.toBeUndefined();
   }
 );
 
@@ -289,10 +291,10 @@ it('credits a mixed transaction by category when the Museum also subscribed', as
   };
   ledger = [{ id: 'one', wallet: operator, nonce: 0, batches, hash }];
   const attempts = ledger.map((attempt) => ({ ...attempt }));
-  assertAvailableBatches(595, source, batches, [], data);
-  expect(() =>
+  await assertAvailableBatches(595, source, batches, [], data);
+  await expect(
     assertAvailableBatches(595, source, [batch], attempts, data)
-  ).toThrow('already reserved');
+  ).rejects.toThrow('already reserved');
   expect(() => assertReservedTransfer(batches, calldata)).toThrow(
     'does not match'
   );
@@ -330,4 +332,74 @@ it('credits a mixed transaction by category when the Museum also subscribed', as
     undefined,
     true
   );
+});
+
+it('requires a complete subscription allocation unless the last wallet exhausts live supply', async () => {
+  jest.mocked(dropForgeRepository.source).mockResolvedValue({
+    ...testSource,
+    rows: [{ ...testSource.rows[0], count_airdrop: 3, count: 4 }]
+  });
+  const live = (remaining: number) =>
+    ({
+      tokenId: BigInt(1),
+      totalMax: BigInt(testSource.edition),
+      total: BigInt(testSource.edition - remaining)
+    }) as unknown as Awaited<ReturnType<typeof chain.readDropForgeClaim>>;
+  const read = jest
+    .spyOn(chain, 'readDropForgeClaim')
+    .mockResolvedValueOnce(live(3))
+    .mockResolvedValueOnce(live(1));
+  await expect(request(operator, reserve)).rejects.toThrow(
+    'outstanding allocations'
+  );
+  expect(ledger).toHaveLength(0);
+  await expect(request(operator, reserve)).resolves.toMatchObject({
+    lease_id: expect.any(String)
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+});
+
+it('does not split an earlier subscription wallet, even at sellout', async () => {
+  const source = {
+    ...testSource,
+    rows: [
+      { ...testSource.rows[0], count_airdrop: 2, count: 3 },
+      { ...testSource.rows[0], wallet: other }
+    ]
+  };
+  const partial = {
+    ...batch,
+    recipients: [...batch.recipients, { wallet: other, amount: 1 }]
+  };
+  const supply = jest.fn().mockResolvedValue(2);
+  await expect(
+    assertAvailableBatches(1, source, [partial], [], undefined, supply)
+  ).rejects.toThrow('outstanding allocations');
+  expect(supply).not.toHaveBeenCalled();
+  const full = { ...batch, recipients: [{ wallet, amount: 2 }] };
+  await assertAvailableBatches(1, source, [full], [], undefined, supply);
+  expect(supply).not.toHaveBeenCalled();
+  const capped = { ...batch, recipients: [...partial.recipients].reverse() };
+  await assertAvailableBatches(1, source, [capped], [], undefined, supply);
+  expect(supply).toHaveBeenCalledTimes(1);
+});
+
+it('releases adjacent verified reverts without skipping a later confirmation', async () => {
+  ledger = ['ab', 'cd', 'ef'].map((id) => ({
+    id,
+    hash: '0x' + id.repeat(32),
+    wallet: operator,
+    nonce: 0,
+    batches: [batch]
+  }));
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValueOnce({ calldata, receipt: { ...receipt, status: 0 } })
+    .mockResolvedValueOnce({ calldata, receipt: { ...receipt, status: 0 } })
+    .mockResolvedValueOnce({ calldata, receipt });
+  expect((await status()).reservations).toMatchObject([
+    { id: 'ef', state: 'CONFIRMED' }
+  ]);
+  expect(ledger).toMatchObject([{ id: 'ef', confirmed: true }]);
 });

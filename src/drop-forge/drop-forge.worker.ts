@@ -284,26 +284,10 @@ export class DropForgeWorker {
           : await this.repository.active(await this.chain.now(), ctx);
         for (const candidate of candidates) {
           const record = await this.repository.lockLaunch(candidate.id, ctx);
-          if (ctx.connection) {
-            const attempts = await airdropAttempts.list(record.id, ctx);
-            const { changed, held } = await reconcileAirdrops(
-              attempts,
-              this.config,
-              record.data.claim_id,
-              record,
-              (...args) => this.chain.inspectTransaction!(...args),
-              ctx
-            );
-            if (changed) await this.repository.save(record, ctx);
-            if (held) continue;
-          }
-          if (await this.reconcileDisabled(record, ctx, settings, targeted))
+          if (
+            !(await this.canReserveCandidate(record, ctx, settings, targeted))
+          )
             continue;
-          if (!runnable(record)) {
-            await this.reconcileInactive(record, ctx, targeted);
-            continue;
-          }
-          if (record.data.events.some(isPendingLaunchReport)) continue;
           const reserved = await this.reserveCandidate(
             record,
             pending,
@@ -331,6 +315,40 @@ export class DropForgeWorker {
       await this.sign(walletId, work);
     }
     await this.reconcile(walletId, work.record.id);
+  }
+
+  private async canReserveCandidate(
+    record: LaunchRecord,
+    ctx: RequestContext,
+    settings: DropForgeSettingsEntity,
+    targeted: boolean
+  ): Promise<boolean> {
+    if (await this.reconcileAirdropReservations(record, ctx)) return false;
+    if (await this.reconcileDisabled(record, ctx, settings, targeted))
+      return false;
+    if (!runnable(record)) {
+      await this.reconcileInactive(record, ctx, targeted);
+      return false;
+    }
+    return !record.data.events.some(isPendingLaunchReport);
+  }
+
+  private async reconcileAirdropReservations(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!ctx.connection) return false;
+    const attempts = await airdropAttempts.list(record.id, ctx);
+    const { changed, held } = await reconcileAirdrops(
+      attempts,
+      this.config,
+      record.data.claim_id,
+      record,
+      (...args) => this.chain.inspectTransaction!(...args),
+      ctx
+    );
+    if (changed) await this.repository.save(record, ctx);
+    return held;
   }
 
   private async reconcileDisabled(

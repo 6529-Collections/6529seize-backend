@@ -199,6 +199,25 @@ export async function creatorAdmin(
   return adminAbi.decodeFunctionResult('isAdmin', result)[0] === true;
 }
 
+export function claimRemaining(
+  data: Pick<LaunchData, 'claim_id' | 'edition_size'>,
+  claim: Result | null
+): number {
+  const total = Number(claim?.total);
+  if (
+    !claim ||
+    Number(claim.tokenId) !== data.claim_id ||
+    Number(claim.totalMax) !== data.edition_size ||
+    !Number.isSafeInteger(total) ||
+    total < 0 ||
+    total > data.edition_size
+  )
+    throw new LaunchSafetyError(
+      'On-chain supply does not match the frozen claim'
+    );
+  return data.edition_size - total;
+}
+
 export async function readDropForgeClaim(
   provider: JsonRpcProvider,
   data: Pick<LaunchData, 'contract' | 'claim_id' | 'proxy'>,
@@ -321,7 +340,7 @@ export class EthereumLaunchChain implements LaunchChain {
     this.assertBinding(data);
     const head = await rpcWithDeadline(this.provider.getBlockNumber());
     const current = await this.readClaim(data, head);
-    const remaining = this.claimRemaining(data, current);
+    const remaining = claimRemaining(data, current);
     if (remaining > 0) return remaining;
 
     // A temporary chain tip must not irreversibly skip the rest of a launch.
@@ -329,25 +348,9 @@ export class EthereumLaunchChain implements LaunchChain {
       data,
       Math.max(0, head - this.config.confirmations + 1)
     );
-    if (this.claimRemaining(data, confirmed) !== 0)
+    if (claimRemaining(data, confirmed) !== 0)
       throw new LaunchSafetyError('Waiting for sold-out supply to confirm');
     return 0;
-  }
-
-  private claimRemaining(data: LaunchData, claim: Result | null): number {
-    const total = Number(claim?.total);
-    if (
-      !claim ||
-      Number(claim.tokenId) !== data.claim_id ||
-      Number(claim.totalMax) !== data.edition_size ||
-      !Number.isSafeInteger(total) ||
-      total < 0 ||
-      total > data.edition_size
-    )
-      throw new LaunchSafetyError(
-        'On-chain supply does not match the frozen claim'
-      );
-    return data.edition_size - total;
   }
 
   async nonce(address: string, pending: boolean): Promise<number> {
