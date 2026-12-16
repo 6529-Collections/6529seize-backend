@@ -1,5 +1,9 @@
 import { NextFunction, Request, Response } from 'express';
 import {
+  isNativeProfileCuration,
+  nativeProfileCurationsOpen
+} from '@/api/profiles/native-profile-curation';
+import {
   IdentityFrozenException,
   isIdentityFrozen
 } from '@/identity-freeze/identity-freeze';
@@ -50,6 +54,16 @@ export function isFrozenIdentityWrite({
   body
 }: IdentityWriteCandidate): boolean {
   if (READ_METHODS.has(method.toUpperCase())) {
+    return false;
+  }
+  // The service checks the owner and locked rows, including the existing
+  // link for a DELETE. No other profile write reopens after the move.
+  if (
+    /^\/profiles\/[^/]+\/wave\/?$/i.test(path) &&
+    nativeProfileCurationsOpen() &&
+    (method === 'DELETE' ||
+      (method === 'POST' && isNativeProfileCuration(body)))
+  ) {
     return false;
   }
   if (FROZEN_ROUTERS.some((router) => router.test(path))) {
