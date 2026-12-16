@@ -82,9 +82,9 @@ export async function mappedChanges(blocks: ChainFeedBlock[]) {
 async function projectEvents(
   profileId: string,
   blocks: ChainFeedBlock[]
-): Promise<CompletedRatingEvent[]> {
+): Promise<CompletedRatingEvent[] | null> {
   const result = await mappedChanges(blocks);
-  if (!result) return [];
+  if (!result) return null;
   const { changes, mapped, categoryNames, totals } = result;
   const [ledger, initialTotals] = await Promise.all([
     db.ratingLedgerOf(changes),
@@ -102,22 +102,22 @@ async function projectEvents(
     const before = values.get(key) ?? row?.value ?? 0;
     const after = change.value;
     if (row?.stale || after === null || !Number.isSafeInteger(before))
-      return [];
+      return null;
     values.set(key, after);
     const blockTotal = totals.get(change.height)?.get(totalKey);
     if (blockTotal === undefined && !running.has(totalKey) && initial?.stale)
-      return [];
+      return null;
     const sum =
       blockTotal ??
       (running.get(totalKey) ?? initial?.total ?? 0) + after - before;
-    if (!Number.isSafeInteger(sum)) return [];
+    if (!Number.isSafeInteger(sum)) return null;
     running.set(totalKey, sum);
     const rater = mapped.get(change.rater);
     const target = mapped.get(change.target);
     if (before === after || (rater !== profileId && target !== profileId))
       continue;
     const name = change.categoryId ? categoryNames.get(change.categoryId) : '';
-    if (name === undefined || !rater || !target) return [];
+    if (name === undefined || !rater || !target) return null;
     if (change.matter === 'REP' && isHelpBotCreditCategory(name)) continue;
     rows.push({
       height: change.height,
@@ -149,12 +149,18 @@ export async function completedRatings(profileId: string) {
   if (!state?.chain_id || state.events_next_height === null) return null;
   const from = state.events_next_height;
   const network = state.chain_id;
-  const base = { from, network, events: [] as CompletedRatingEvent[] };
+  const base = {
+    status: 'finalized' as const,
+    from,
+    network,
+    events: [] as CompletedRatingEvent[]
+  };
   if (state.events_rebuild_height !== null) return base;
   try {
     const blocks = await completedRatingBlocks(network, from);
-    if (!blocks?.length) return base;
+    if (!blocks) return base;
     const events = await projectEvents(profileId, blocks);
+    if (!events) return base;
     const end = await db.getState();
     if (
       end?.chain_id !== network ||
@@ -162,7 +168,7 @@ export async function completedRatings(profileId: string) {
       end.events_next_height !== from
     )
       return base;
-    return { from, network, events };
+    return { status: 'completed' as const, from, network, events };
   } catch {
     return base;
   }
