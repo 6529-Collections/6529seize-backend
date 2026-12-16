@@ -371,7 +371,7 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   no reasons, notes or moderator ids, and no unblock lines: a lifted block
   is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
   `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
-  returns a fresh double-hash list. Both flags default off. No moderation
+  returns a double-hash list cached for up to 15 seconds per worker. Both flags default off. No moderation
   metadata is returned. A node feed pointing to the list requires separate
   publication.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
@@ -401,26 +401,28 @@ then, with its flag on, the watcher fails and logs
 `GET /identity-content/capabilities` reports configured availability only.
 The image and document routes stay closed until the API and denylist flags,
 `FEATURE_IDENTITY_CONTENT_PINNING` and `FEATURE_IDENTITY_CONTENT_UPLOADS` are
-true and the required endpoints and credential are supplied. Before enabling
-uploads, verify the scoped tables, watcher, moderation process, approved
-screening provider, denylist distribution and readback of a synthetic image.
-Confirm the API front door preserves binary response bodies.
+true and the pin and read endpoints are available. Verify scoped tables,
+watcher, API rate limiting and moderation controls before activation.
+Confirm the API front door preserves binary responses in staging.
+The first denylist is version 1, named 6529, sequence 1 with zero rules on
+an empty database. Existing records take precedence. Each later sequence
+comes from the latest moderation timestamp, including removals.
 
-The pin endpoint `IPFS_API_ENDPOINT` takes adds only. A separate HTTPS origin
-`IDENTITY_CONTENT_IMAGE_GATEWAY` supplies `/ipfs/{cid}?format=raw`. With the
-API and denylist enabled, `GET /identity-content/{cid}?format=raw` serves
-only pinned, screened image uploads after checking the byte digest. A
-blocked CID returns 451. Disabling uploads preserves reads and moderation.
+`IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
+supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
+overrides the origin. With the API and denylist enabled, the raw image
+route only serves pinned, screened image uploads. A blocked CID returns
+451. Each worker can reuse eight verified immutable image blocks, and
+checks moderation before every read and before sending bytes.
+Disabling uploads preserves reads and moderation.
 
-The approved HTTPS screening service at `IDENTITY_CONTENT_SCREENING_URL`
-receives a POST of the exact content bytes with their MIME type, bearer
-authentication from `IDENTITY_CONTENT_SCREENING_TOKEN`, `X-Content-Cid`
-and `X-Content-Kind` (image or profile_doc). It must return HTTP 200 with
-JSON containing the same cid and kind plus a verdict of pass, hold or
-refuse. Only pass permits pinning. A held upload must be resubmitted after
-review. Redirects, errors, malformed replies and timeouts cannot approve an
-upload. Neither the original bytes nor the response text go into the audit
-table. Keep this integration disabled until approved for both content kinds.
+The API package includes the same Sharp decoder as the media services,
+built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
+in total and four seconds of processing. Signature, content type, metadata
+and size checks precede decode. Documents go through the mirror's field
+checks, with raw image CIDs checked against the upload table. Bio text uses
+the existing bio moderation service. Only a pass permits pinning and the
+content CID is always computed over the original submitted bytes.
 
 ## Profile collecting and marketplace operations
 

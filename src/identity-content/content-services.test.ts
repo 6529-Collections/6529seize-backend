@@ -1,4 +1,13 @@
 import fetch from 'node-fetch';
+import sharp from 'sharp';
+import { encodeTestProfileDoc } from '@/tests/fixtures/profile-cms-chain.fixture';
+import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
+jest.mock('@/profiles/abusiveness-check.service', () => ({
+  abusivenessCheckService: { checkBio: jest.fn() }
+}));
+jest.mock('@/profiles/profiles.db', () => ({
+  profilesDb: { getProfileById: async () => ({ handle: 'madeup' }) }
+}));
 import {
   readPinnedImage,
   screeningGate,
@@ -27,10 +36,7 @@ beforeEach(() => {
     FEATURE_IDENTITY_CONTENT_PINNING: 'true',
     FEATURE_IDENTITY_CONTENT_DENYLIST: 'true',
     FEATURE_IDENTITY_CONTENT_UPLOADS: 'true',
-    IPFS_API_ENDPOINT: endpoint,
-    IDENTITY_CONTENT_IMAGE_GATEWAY: 'https://read.example.test',
-    IDENTITY_CONTENT_SCREENING_URL: 'https://screen.example.test/check',
-    IDENTITY_CONTENT_SCREENING_TOKEN: 'mock-test-value'
+    IPFS_API_ENDPOINT: endpoint
   };
 });
 afterEach(() => {
@@ -42,49 +48,63 @@ it.each([
   'FEATURE_IDENTITY_CONTENT_PINNING',
   'FEATURE_IDENTITY_CONTENT_DENYLIST',
   'FEATURE_IDENTITY_CONTENT_UPLOADS',
-  'IPFS_API_ENDPOINT',
-  'IDENTITY_CONTENT_IMAGE_GATEWAY',
-  'IDENTITY_CONTENT_SCREENING_URL',
-  'IDENTITY_CONTENT_SCREENING_TOKEN'
+  'IPFS_API_ENDPOINT'
 ])('stays closed without %s', async (key) => {
   delete process.env[key];
   expect(uploadCapabilities()).toEqual({ images: false, documents: false });
   expect((await screeningGate().screen(request)).verdict).toBe('unavailable');
-  expect(http).not.toHaveBeenCalled();
 });
 
-it('accepts an exact provider pass without sending the site profile ID', async () => {
-  http.mockResolvedValue({
-    status: 200,
-    json: async () => ({ verdict: 'pass', cid: request.cid, kind: 'image' })
-  } as import('node-fetch').Response);
+it('requires an exact format match and complete decode of each supported image format', async () => {
+  const gate = screeningGate();
   expect(uploadCapabilities()).toEqual({ images: true, documents: true });
-  expect((await screeningGate().screen(request)).verdict).toBe('pass');
-  expect(http).toHaveBeenCalledWith(
-    process.env.IDENTITY_CONTENT_SCREENING_URL,
-    expect.objectContaining({ method: 'POST', redirect: 'error', body: bytes })
+  for (const format of ['png', 'jpeg', 'webp', 'gif'] as const) {
+    const buffer = await sharp({
+      create: { width: 24, height: 12, channels: 3, background: 'red' }
+    })
+      .toFormat(format)
+      .toBuffer();
+    const input = {
+      ...request,
+      bytes: buffer,
+      cid: rawCidOf(buffer),
+      contentType: 'image/' + format
+    };
+    expect((await gate.screen(input)).verdict).toBe('pass');
+    expect(
+      (await gate.screen({ ...input, bytes: buffer.subarray(0, 10) })).verdict
+    ).toBe('refuse');
+    expect(
+      (await gate.screen({ ...input, contentType: 'image/other' })).verdict
+    ).toBe('refuse');
+  }
+});
+
+it('checks the bio of the signed profile against existing moderation', async () => {
+  const bytes = encodeTestProfileDoc({
+    principal: '0x' + 'fa'.repeat(32),
+    version: 1,
+    fields: { bio: 'Sample bio', avatar: request.cid }
+  });
+  const input = {
+    ...request,
+    bytes,
+    kind: 'profile_doc' as const,
+    cid: rawCidOf(bytes)
+  };
+  const check = abusivenessCheckService.checkBio as jest.Mock;
+  check
+    .mockResolvedValueOnce({ status: 'DISALLOWED' })
+    .mockResolvedValueOnce({ status: 'ALLOWED' });
+  expect((await screeningGate().screen(input)).verdict).toBe('refuse');
+  expect((await screeningGate().screen(input)).verdict).toBe('pass');
+  expect(check).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: 'Sample bio',
+      profile_id: request.profileId
+    })
   );
-  expect(JSON.stringify(http.mock.calls)).not.toContain(request.profileId);
-});
-
-it.each([
-  { cid: 'different', kind: 'image' },
-  { cid: request.cid, kind: 'profile_doc' },
-  {},
-  null
-])('does not accept a mismatched answer %p', async (answer) => {
-  http.mockResolvedValue({
-    status: 200,
-    json: async () => answer && { ...answer, verdict: 'pass' }
-  } as import('node-fetch').Response);
-  expect((await screeningGate().screen(request)).verdict).toBe('unavailable');
-});
-
-it('does not accept an upstream error or insecure screening endpoint', async () => {
-  http.mockRejectedValue(new Error('unavailable'));
-  expect((await screeningGate().screen(request)).verdict).toBe('unavailable');
-  process.env.IDENTITY_CONTENT_SCREENING_URL = 'http://screen.example.test';
-  expect(uploadCapabilities().images).toBe(false);
+  expect(http).not.toHaveBeenCalled();
 });
 
 it('only returns bytes matching the requested raw CID', async () => {
@@ -93,6 +113,8 @@ it('only returns bytes matching the requested raw CID', async () => {
     buffer: async () => bytes
   } as import('node-fetch').Response);
   expect(await readPinnedImage(endpoint, request.cid)).toEqual(bytes);
+  expect(await readPinnedImage(endpoint, request.cid)).toEqual(bytes);
+  expect(http).toHaveBeenCalledTimes(1);
   expect(
     await readPinnedImage(endpoint, rawCidOf(Buffer.from('other')))
   ).toBeNull();

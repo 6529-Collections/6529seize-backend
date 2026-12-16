@@ -295,18 +295,23 @@ function unavailable(): never {
   );
 }
 
+let denylist: { text: string; expires: number } | undefined;
 export async function handleGetIdentityContentDenylist(
   _req: GetIdentityContentDenylistRequest,
   res: Response<string>
 ): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
   if (!publishesDenylist()) unavailable();
-  const sequence = Date.now();
-  const list = exportBlockList(await identityContentDb.activeBlocks(), {
-    name: '6529',
-    sequence
-  });
-  res.type('text/plain').send(list.bytes.toString('utf8'));
+  const now = Date.now();
+  if (!denylist || denylist.expires <= now) {
+    const sequence = await identityContentDb.blockSequence();
+    const list = exportBlockList(await identityContentDb.activeBlocks(), {
+      name: '6529',
+      sequence
+    });
+    denylist = { text: list.bytes.toString('utf8'), expires: now + 15_000 };
+  }
+  res.type('text/plain').send(denylist.text);
 }
 
 async function assertImageAvailable(cid: string): Promise<void> {

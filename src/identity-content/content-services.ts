@@ -1,4 +1,14 @@
 import fetch from 'node-fetch';
+import { ProfileClassification } from '@/entities/IProfile';
+import { profilesDb } from '@/profiles/profiles.db';
+import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
+import {
+  decodeProfileDoc,
+  toProfileDocFields
+} from '@/identity-chain-mirror/profile-doc';
+import { isBioStatement } from '@/identity-chain-mirror/profile-doc-checks';
+import { pictureCidOf } from './identity-content-intake';
+import { USER_CONTENT_MEDIA_RESOLVER_ORIGIN } from '@/decentralized-media/decentralized-media';
 import { appFeatures } from '@/app-features';
 import { MAX_IMAGE_BYTES, rawCidOf } from './raw-cid';
 import {
@@ -30,7 +40,10 @@ export function pinEndpoint(): string | null {
 
 // The pinning router accepts adds only. Reads use a separately approved gateway.
 export function imageGateway(): string | null {
-  return configuredUrl(process.env.IDENTITY_CONTENT_IMAGE_GATEWAY);
+  return configuredUrl(
+    process.env.IDENTITY_CONTENT_IMAGE_GATEWAY ??
+      USER_CONTENT_MEDIA_RESOLVER_ORIGIN
+  );
 }
 
 export function publishesDenylist(): boolean {
@@ -40,81 +53,89 @@ export function publishesDenylist(): boolean {
   );
 }
 
-interface Provider {
-  endpoint: string;
-  token: string;
-}
-
-function provider(): Provider | null {
-  if (
-    !publishesDenylist() ||
-    !appFeatures.isIdentityContentPinningEnabled() ||
-    !appFeatures.isIdentityContentUploadsEnabled() ||
-    !imageGateway() ||
-    !pinEndpoint()
-  )
-    return null;
-  const endpoint = configuredUrl(process.env.IDENTITY_CONTENT_SCREENING_URL);
-  const token = process.env.IDENTITY_CONTENT_SCREENING_TOKEN?.trim();
-  return endpoint && token ? { endpoint, token } : null;
-}
-
 export function uploadCapabilities() {
-  const enabled = provider() !== null;
+  const enabled =
+    publishesDenylist() &&
+    appFeatures.isIdentityContentPinningEnabled() &&
+    appFeatures.isIdentityContentUploadsEnabled() &&
+    !!imageGateway() &&
+    !!pinEndpoint();
   return { images: enabled, documents: enabled };
 }
 
-// Only a decision for this exact upload can authorize the pin. Do not send
-// the uploader's site identifier or retain provider response text.
-async function screen(
-  config: Provider,
+const provider = 'profile-media-v1';
+const refused: ScreeningVerdict = { verdict: 'refuse', provider };
+const approved: ScreeningVerdict = { verdict: 'pass', provider };
+
+// The intake already checked the container and rejected identifying metadata.
+// Decode every frame before publishing. Limit the aggregate RGBA output to 64 MiB.
+async function screenImage(
   request: ScreeningRequest
 ): Promise<ScreeningVerdict> {
-  const unavailable = {
-    verdict: 'unavailable',
-    reason: 'no_decision'
-  } as const;
+  const { default: sharp } = await import('sharp');
   try {
-    const response = await fetch(config.endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(5000),
-      size: 4096,
-      headers: {
-        Authorization: 'Bearer ' + config.token,
-        'Content-Type': request.contentType,
-        'X-Content-Cid': request.cid,
-        'X-Content-Kind': request.kind
-      },
-      body: request.bytes
-    });
-    if (response.status !== 200) return unavailable;
-    const decision: unknown = await response.json();
+    const image = sharp(request.bytes, {
+      animated: true,
+      failOn: 'warning',
+      limitInputPixels: 16_777_216
+    }).timeout({ seconds: 4 });
+    const meta = await image.metadata();
     if (
-      !decision ||
-      typeof decision !== 'object' ||
-      !('cid' in decision) ||
-      decision.cid !== request.cid ||
-      !('kind' in decision) ||
-      decision.kind !== request.kind ||
-      !('verdict' in decision)
+      'image/' + meta.format !== request.contentType ||
+      !meta.width ||
+      !meta.height ||
+      meta.width * meta.height > 16_777_216
     )
-      return unavailable;
-    const verdict = decision.verdict;
-    if (verdict !== 'pass' && verdict !== 'refuse' && verdict !== 'hold')
-      return unavailable;
-    return { verdict, provider: 'identity-screening' };
+      return refused;
+    await image
+      .toColourspace('srgb')
+      .ensureAlpha()
+      .raw({ depth: 'uchar' })
+      .toBuffer();
+    return approved;
   } catch {
-    return unavailable;
+    return refused;
   }
 }
 
-export function screeningGate(): ScreeningGate {
-  const config = provider();
-  return config
-    ? { screen: (request) => screen(config, request) }
-    : closedScreeningGate;
+async function screenDocument(
+  request: ScreeningRequest
+): Promise<ScreeningVerdict> {
+  const fields = decodeProfileDoc(request.bytes);
+  // Raw image references were checked against screened uploads in the intake.
+  // Keep the mirror's existing media host and URL checks for other values.
+  for (const key of ['avatar', 'banner1', 'banner2']) {
+    const value = fields[key];
+    if (value && pictureCidOf(value)) delete fields[key];
+  }
+  const problems: string[] = [];
+  const profile = toProfileDocFields(fields, problems);
+  if (problems.length) return refused;
+  const bios = profile.statements.filter(isBioStatement);
+  if (!bios.length) return approved;
+  if (bios.length > 1 || bios[0].value.trim().length > 500) return refused;
+  const owner = await profilesDb.getProfileById(request.profileId);
+  if (!owner) return refused;
+  const review = await abusivenessCheckService.checkBio({
+    profile_id: request.profileId,
+    handle: owner.handle,
+    profile_type: owner.classification ?? ProfileClassification.PSEUDONYM,
+    text: bios[0].value
+  });
+  return review.status === 'ALLOWED' ? approved : refused;
 }
+
+export function screeningGate(): ScreeningGate {
+  if (!uploadCapabilities().images) return closedScreeningGate;
+  return {
+    screen: (request) =>
+      request.kind === 'image' ? screenImage(request) : screenDocument(request)
+  };
+}
+
+// At most eight immutable image blocks per worker. A hit never replaces
+// the per-request DB checks for a takedown.
+const images = new Map<string, Buffer>();
 
 /** Only called after the DB confirms a screened, pinned image. */
 export async function readPinnedImage(
@@ -122,6 +143,9 @@ export async function readPinnedImage(
   cid: string
 ): Promise<Buffer | null> {
   try {
+    const key = endpoint + '/' + cid;
+    const cached = images.get(key);
+    if (cached) return cached;
     const response = await fetch(
       endpoint + '/ipfs/' + encodeURIComponent(cid) + '?format=raw',
       {
@@ -134,7 +158,13 @@ export async function readPinnedImage(
     );
     if (response.status !== 200) return null;
     const bytes = await response.buffer();
-    return rawCidOf(bytes) === cid ? bytes : null;
+    if (rawCidOf(bytes) !== cid) return null;
+    if (images.size >= 8) {
+      const first = images.keys().next();
+      if (!first.done) images.delete(first.value);
+    }
+    images.set(key, bytes);
+    return bytes;
   } catch {
     return null;
   }

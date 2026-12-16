@@ -74,6 +74,7 @@ describeWithSeed('IdentityContentDb', [], () => {
       pinned_at: 2
     });
     await db.recordUpload(upload);
+    expect(await db.blockSequence()).toBe(1);
     expect(await db.countUploadsSince('uploader', 0)).toBe(2);
     expect(await db.passedUpload(cid)).toBe(false);
     await db.markUploadPinned(upload.id, 3);
@@ -86,6 +87,7 @@ describeWithSeed('IdentityContentDb', [], () => {
     expect(await db.blockedOf([cid])).toEqual(new Set([cid]));
     expect(await db.pendingPins(1, 10, 100)).toEqual([]);
     expect(await db.removeBlock(cid, 'moderator', 11)).toBe(true);
+    expect(await db.blockSequence()).toBe(11);
     expect(await db.removeBlock(cid, 'moderator', 12)).toBe(false);
     expect(await db.passedUpload(cid)).toBe(true);
     expect(await db.pendingPins(1, 12, 100)).toEqual([cid]);

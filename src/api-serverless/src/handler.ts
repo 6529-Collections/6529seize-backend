@@ -60,9 +60,13 @@ type SetCookieIdentity = {
 };
 
 // Protect binary image bytes from the Lambda bridge's UTF-8 conversion.
-const httpHandler = serverlessHttp(app, {
+const defaultHttpHandler = serverlessHttp(app);
+const imageHttpHandler = serverlessHttp(app, {
   binary: [
-    ...(process.env.BINARY_CONTENT_TYPES || '').split(',').filter(Boolean),
+    ...(process.env.BINARY_CONTENT_TYPES || '')
+      .split(',')
+      .map((type) => type.trim())
+      .filter(Boolean),
     'application/octet-stream'
   ]
 });
@@ -112,6 +116,10 @@ async function handleInvocation(
       typeof context?.getRemainingTimeInMillis === 'function'
         ? context.getRemainingTimeInMillis()
         : null;
+    const httpHandler =
+      method === 'GET' && /\/identity-content\/[^/]+\/?$/.test(path)
+        ? imageHttpHandler
+        : defaultHttpHandler;
     const response = remaining
       ? await withRequestDeadline(remaining, () => httpHandler(event, context))
       : await httpHandler(event, context);
