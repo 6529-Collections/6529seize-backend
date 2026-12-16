@@ -134,15 +134,22 @@ it.each(museumReceiptCases)(
     const read = jest
       .spyOn(chain, 'readDropForgeReceipt')
       .mockResolvedValue(outcome);
-    const attempt = request(operator, {
-      operation: Op.ReserveAirdrop,
-      batches: [
-        {
-          action: 'NETWORK_MUSEUM_AIRDROP',
-          recipients: [{ wallet: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }]
-        }
-      ]
-    });
+    const attempt = coordinateAirdrop(
+      595,
+      operator,
+      {
+        operation: Op.ReserveAirdrop,
+        batches: [
+          {
+            action: 'NETWORK_MUSEUM_AIRDROP',
+            recipients: [
+              { wallet: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }
+            ]
+          }
+        ]
+      },
+      {}
+    );
     if (error) {
       await expect(attempt).rejects.toThrow(
         'already complete or pending verification'
@@ -290,6 +297,7 @@ it.each([
 ])(
   'protects %s without locking unrelated wallets or categories',
   async (action, phase) => {
+    const claim = action === 'NETWORK_MUSEUM_AIRDROP' ? 595 : 594;
     const target =
       action === 'RESEARCH_AIRDROP' ? RESEARCH_AIRDROP_ADDRESS : wallet;
     const input = { action, recipients: [{ wallet: target, amount: 1 }] };
@@ -304,14 +312,14 @@ it.each([
       { wallet: operator, nonce: 0, id: 'a', batches: [input] }
     ];
     await expect(
-      assertAvailableBatches(1, source, [input], [])
+      assertAvailableBatches(claim, source, [input], [])
     ).resolves.toBeUndefined();
     await expect(
-      assertAvailableBatches(1, source, [input], attempts)
+      assertAvailableBatches(claim, source, [input], attempts)
     ).rejects.toThrow('already reserved');
     await expect(
       assertAvailableBatches(
-        1,
+        claim,
         source,
         [
           {
@@ -324,6 +332,23 @@ it.each([
     ).resolves.toBeUndefined();
   }
 );
+
+it('rejects a conflicting Museum allocation on an Epoch 1 claim without blocking subscriptions', async () => {
+  const museum = {
+    action: 'NETWORK_MUSEUM_AIRDROP',
+    recipients: [{ wallet: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }]
+  };
+  const source = {
+    ...testMuseumSource,
+    rows: [...testSource.rows, testMuseumSource.rows[1]]
+  };
+  await expect(
+    assertAvailableBatches(594, source, [museum], [])
+  ).rejects.toThrow('Network Museum');
+  await expect(
+    assertAvailableBatches(594, source, [batch], [])
+  ).resolves.toBeUndefined();
+});
 
 it('credits a mixed transaction by category when the Museum also subscribed', async () => {
   const data = testLaunchData();

@@ -1,3 +1,4 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { coordinateAirdrop } from '@/drop-forge/drop-forge.airdrops';
 import { airdropCategories } from '@/drop-forge/drop-forge.airdrop-allocations';
 import * as Joi from 'joi';
@@ -100,6 +101,10 @@ export async function getDropForgeMuseumAirdrop(
 ): Promise<PhaseAirdrop> {
   const { contract, claim_id } = getValidatedByJoiOrThrow(req.params, params);
   await assertLaunchAccess(getAuthenticatedWalletOrNull(req), contract);
+  if (!usesNetworkMuseumPolicy(claim_id))
+    throw new BadRequestException(
+      'Network Museum airdrops do not apply to this claim'
+    );
   const rows = await fetchDistributionPhaseAirdrops(
     contract,
     claim_id,

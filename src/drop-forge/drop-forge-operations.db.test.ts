@@ -23,7 +23,11 @@ import {
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
-import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
+import { airdropAttempts } from './drop-forge.airdrops.repository';
+import {
+  dropForgeRepository,
+  launchId
+} from '@/drop-forge/drop-forge.repository';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as schedule from '@/drop-forge/drop-forge.schedule';
 import * as reporting from '@/drop-forge/drop-forge.reporting-access';
@@ -396,20 +400,58 @@ it('refuses reusing payment evidence on another claim without relabeling the ori
   expect(row).toMatchObject({ claim_id: 1, action: null });
 });
 
+it('includes an uncommitted manual reservation in a status snapshot in the same transaction without taking a signer lock', async () => {
+  jest.mocked(config.launchConfigured).mockReturnValue(false);
+  jest
+    .spyOn(policy, 'getDropForgePolicy')
+    .mockReturnValue({ ...testConfig, chainId: 11155111 } as ReturnType<
+      typeof policy.getDropForgePolicy
+    >);
+  const lock = jest.spyOn(dropForgeRepository, 'wallet');
+  const id = launchId(testConfig.chainId, testConfig.creator, 1);
+  const attempt = {
+    id: '98ad9c68-4fdb-4652-871c-599a3be3eb59',
+    wallet: testConfig.signer.toLowerCase(),
+    nonce: 0,
+    batches: [
+      {
+        action: 'PHASE0_AIRDROP',
+        recipients: [{ wallet: testSource.rows[0].wallet, amount: 1 }]
+      }
+    ]
+  };
+  await sqlExecutor.executeNativeQueriesInTransaction(async (connection) => {
+    const ctx = { connection };
+    await airdropAttempts.insert(id, testConfig.chainId, attempt, ctx);
+    const status = await coordinateAirdrop(
+      1,
+      testConfig.receiver,
+      { operation: Op.AirdropStatus },
+      ctx
+    );
+    expect(status.reservations).toMatchObject([
+      { id: attempt.id, state: 'RESERVED', owned: false }
+    ]);
+    expect(lock).not.toHaveBeenCalled();
+  });
+});
+
 it.each([
   {
+    claim: 594,
     action: 'PHASE0_AIRDROP',
     source: testSource,
     recipient: testSource.rows[0].wallet
   },
   {
+    claim: 595,
     action: 'NETWORK_MUSEUM_AIRDROP',
     source: testMuseumSource,
     recipient: NETWORK_MUSEUM_ALLOCATION.address
   }
 ])(
   'serializes competing manual-only $action operators before the wallet and after recording the hash',
-  async ({ action, source, recipient }) => {
+  async ({ claim, action, source, recipient }) => {
     jest.mocked(dropForgeRepository.source).mockResolvedValue(source);
     jest.mocked(config.launchConfigured).mockReturnValue(false);
     jest
@@ -432,7 +474,7 @@ it.each([
     };
     const operators = [testConfig.receiver, testConfig.signer];
     const results = await Promise.allSettled(
-      operators.map((wallet) => coordinateAirdrop(1, wallet, reserve, {}))
+      operators.map((wallet) => coordinateAirdrop(claim, wallet, reserve, {}))
     );
     expect(
       results.filter((result) => result.status === 'fulfilled')
@@ -449,7 +491,7 @@ it.each([
     if (result.status !== 'fulfilled') throw new Error('Reservation failed');
     const hash = '0x' + 'aa'.repeat(32);
     const recorded = await coordinateAirdrop(
-      1,
+      claim,
       operators[winner],
       {
         operation: Op.RecordAirdrop,
@@ -460,7 +502,7 @@ it.each([
     );
     expect(recorded.reservations).toMatchObject([{ hash, state: 'SUBMITTED' }]);
     await expect(
-      coordinateAirdrop(1, operators[1 - winner], reserve, {})
+      coordinateAirdrop(claim, operators[1 - winner], reserve, {})
     ).rejects.toThrow('already reserved');
   }
 );

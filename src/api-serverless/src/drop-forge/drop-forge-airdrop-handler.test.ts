@@ -49,11 +49,16 @@ it.each([
 it('loads only the requested claim allocation and requires one wallet with one copy', async () => {
   const access = jest.spyOn(launch, 'assertLaunchAccess').mockResolvedValue();
   const contract = '0x' + '22'.repeat(20);
-  const req = {
-    user: { wallet },
-    params: { contract, claim_id: 595 }
-  } as unknown as Parameters<typeof getDropForgeMuseumAirdrop>[0];
+  const requestFor = (claimId: number) =>
+    ({
+      user: { wallet },
+      params: { contract, claim_id: claimId }
+    }) as unknown as Parameters<typeof getDropForgeMuseumAirdrop>[0];
   const fetch = jest.spyOn(distributions, 'fetchDistributionPhaseAirdrops');
+  await expect(getDropForgeMuseumAirdrop(requestFor(594))).rejects.toThrow(
+    'do not apply'
+  );
+  expect(fetch).not.toHaveBeenCalled();
   const row = { wallet, amount: 1 };
   for (const rows of [
     [],
@@ -62,12 +67,14 @@ it('loads only the requested claim allocation and requires one wallet with one c
     [{ wallet: '0x' + '00'.repeat(20), amount: 1 }]
   ]) {
     fetch.mockResolvedValueOnce(rows);
-    await expect(getDropForgeMuseumAirdrop(req)).rejects.toThrow(
+    await expect(getDropForgeMuseumAirdrop(requestFor(595))).rejects.toThrow(
       'one Network Museum'
     );
   }
   fetch.mockResolvedValueOnce([row]);
-  await expect(getDropForgeMuseumAirdrop(req)).resolves.toEqual(row);
+  await expect(getDropForgeMuseumAirdrop(requestFor(595))).resolves.toEqual(
+    row
+  );
   expect(access).toHaveBeenCalledWith(wallet, contract);
   expect(fetch).toHaveBeenCalledWith(contract, 595, 'Airdrop - Network Museum');
 });

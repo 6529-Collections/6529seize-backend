@@ -6,10 +6,7 @@ import {
   DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
-import {
-  airdropPolicyForMint,
-  NETWORK_MUSEUM_AIRDROP_POLICY
-} from '@/minting-claims/memes-airdrop-policy';
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
@@ -256,22 +253,19 @@ function validateNetworkMuseumAllocation(
   const museum = deriveAirdropRecipients(rows, [
     DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
   ]);
-  if (
-    museum.length > 0 ||
-    airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY
-  ) {
-    const [recipient] = museum;
-    if (
-      museum.length !== 1 ||
-      recipient.address === ZeroAddress ||
-      recipient.amount !== 1 ||
-      rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
-    )
-      throw new LaunchSafetyError(
-        'Network Museum allocations do not match the airdrop policy'
-      );
-  }
-  return museum.length > 0;
+  const required = usesNetworkMuseumPolicy(claim);
+  const [recipient] = museum;
+  const valid = required
+    ? museum.length === 1 &&
+      recipient.address !== ZeroAddress &&
+      recipient.amount === 1 &&
+      !rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
+    : museum.length === 0;
+  if (!valid)
+    throw new LaunchSafetyError(
+      'Network Museum allocations do not match the airdrop policy'
+    );
+  return required;
 }
 
 export function buildLaunchPlan(

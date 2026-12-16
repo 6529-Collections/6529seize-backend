@@ -256,15 +256,18 @@ export async function replaceMemesTeamAirdrops(
     throw new LaunchSafetyError(
       'Build the claim before uploading Team airdrops'
     );
-  if (
-    usesNetworkMuseumPolicy(Number(cardId)) ||
-    (await hasSavedMuseumAllocation(contract, cardId, {
-      wrappedConnection: ctx.connection,
-      forcePool: DbPoolName.WRITE
-    }))
-  )
+  if (usesNetworkMuseumPolicy(Number(cardId)))
     throw new LaunchSafetyError(
       'Team airdrops are unavailable under the Network Museum policy'
+    );
+  if (
+    await hasSavedMuseumAllocation(contract, cardId, {
+      wrappedConnection: ctx.connection,
+      forcePool: DbPoolName.WRITE
+    })
+  )
+    throw new LaunchSafetyError(
+      'Team airdrops are unavailable because a saved Network Museum allocation conflicts with the Epoch 1 policy'
     );
 
   const wallets = await fetchDistributionReserveWallets(ctx);

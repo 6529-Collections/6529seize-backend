@@ -29,14 +29,12 @@ export function airdropPolicyForMint(mintNumber: number) {
     : EPOCH_1_AIRDROP_POLICY;
 }
 
-export function usesNetworkMuseumPolicy(
-  claim: number,
-  entries?: number | string | null
-): boolean {
+// The mint calendar selects the policy. A conflicting allocation is a data
+// error and must never switch an Epoch 1 claim to the Network Museum policy.
+export function usesNetworkMuseumPolicy(claim: number): boolean {
   return (
-    Number(entries) > 0 ||
-    (Number.isSafeInteger(claim) &&
-      claim > 0 &&
-      airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY)
+    Number.isSafeInteger(claim) &&
+    claim > 0 &&
+    airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY
   );
 }

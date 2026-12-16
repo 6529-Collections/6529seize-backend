@@ -263,6 +263,9 @@ it('plans the fixed Museum allocation as its own Phase 0 action before subscript
     count_allowlist: 0
   };
   const source = { ...testSource, rows: [...testSource.rows, museum] };
+  expect(() => buildLaunchPlan(testConfig, 594, testPlan, source, 0)).toThrow(
+    'Network Museum allocations do not match'
+  );
   const actions = buildLaunchPlan(testConfig, 595, testPlan, source, 0).actions;
   expect(actions[1]).toMatchObject({
     phase: 0,

@@ -325,9 +325,13 @@ The full migration also synchronizes launch, signer, preparation, job, settings,
 funding, readiness and `transaction_scan_checkpoints` tables.
 
 For the Network Museum release, update the schema first. Deploy the launch
-worker before the API so it observes manual reservations. Deploy the web UI
-after the API supports batch reservations. Update `memesDistributionHandler`
-and `transactionsProcessingLoop` before the claim writer. Release
+worker before the API so it observes manual reservations. Before releasing the
+web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
+`ABANDON_AIRDROP` and the authenticated recipient lookup
+`GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
+An older API returns 404 for the lookup and prevents Phase 0 from loading
+the saved recipient. Update `memesDistributionHandler` and
+`transactionsProcessingLoop` before the claim writer. Release
 `claimsBuilder` last, before preparation of Meme 595. The writer needs mainnet
 ENS access for `thememes.networkmuseum.6529.eth`. If the name has no valid
 address, resolve the ENS issue and retry claim creation. Do not substitute

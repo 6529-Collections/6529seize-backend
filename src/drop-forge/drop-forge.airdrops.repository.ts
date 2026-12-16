@@ -32,7 +32,9 @@ export const airdropAttempts = {
     const rows = await sqlExecutor.execute<AirdropAttempt>(
       `SELECT id,wallet,nonce,batches,hash,confirmed,submission,replacement_hash FROM ${table} WHERE launch_id=:launchId${mode === 'lock' ? ' FOR UPDATE' : ''}`,
       { launchId },
-      mode === 'lock' ? options(ctx) : { forcePool: DbPoolName.WRITE }
+      mode === 'lock'
+        ? options(ctx)
+        : { forcePool: DbPoolName.WRITE, wrappedConnection: ctx.connection }
     );
     return rows.map((row) => ({
       ...row,

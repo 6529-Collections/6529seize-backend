@@ -133,11 +133,32 @@ describe('Drop Forge durable worker', () => {
     expect(saved.data.actions[1].hash).toBeUndefined();
     expect(saved.data.manual_transactions?.[0].state).toBe('PENDING');
   });
+  const museumClaim = 595;
+  const museumId = launchId(
+    testConfig.chainId,
+    testConfig.creator,
+    museumClaim
+  );
+  const readMuseum = () => repository.find(museumId, {});
   const museumHash = '0x' + '99'.repeat(32);
-  function initializedMuseumPlan() {
-    const data = buildLaunchPlan(testConfig, 1, testPlan, testMuseumSource, 0);
+  async function seedMuseumPlan() {
+    const data = buildLaunchPlan(
+      testConfig,
+      museumClaim,
+      testPlan,
+      testMuseumSource,
+      0
+    );
     data.actions[0].state = 'CONFIRMED';
     jest.mocked(repository.source).mockResolvedValue(testMuseumSource);
+    await repository.putDraft(museumId, 0, data, {});
+    await repository.change(
+      museumId,
+      (record) => {
+        record.state = 'ARMED';
+      },
+      {}
+    );
     return data;
   }
 
@@ -146,7 +167,7 @@ describe('Drop Forge durable worker', () => {
     priorAction?: string
   ) {
     const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
-    const data = initializedMuseumPlan();
+    const data = await seedMuseumPlan();
     const action = data.actions[1];
     const unsigned = Transaction.from(await chain.prepare(data, action));
     unsigned.data = encodeLaunchAction(data, action);
@@ -155,7 +176,7 @@ describe('Drop Forge durable worker', () => {
       walletId,
       async (pending, ctx) => {
         await repository.change(
-          id,
+          museumId,
           (record) => {
             record.data = data;
             action.state = 'SIGNED';
@@ -163,13 +184,13 @@ describe('Drop Forge durable worker', () => {
             action.signed_tx = raw;
             action.broadcast_possible = broadcastPossible;
             pending.action_id = action.id;
-            pending.launch_id = id;
+            pending.launch_id = museumId;
           },
           ctx
         );
         await storeEvidence(
           testConfig,
-          1,
+          museumClaim,
           museumHash,
           priorAction,
           ctx,
@@ -193,17 +214,10 @@ describe('Drop Forge durable worker', () => {
       });
 
       it('checks the earlier transfer before preparing an automatic send', async () => {
-        const data = initializedMuseumPlan();
-        await repository.change(
-          id,
-          (record) => {
-            record.data = data;
-          },
-          {}
-        );
+        await seedMuseumPlan();
         await storeEvidence(
           testConfig,
-          1,
+          museumClaim,
           museumHash,
           'TEAM_AIRDROP',
           {},
@@ -211,14 +225,14 @@ describe('Drop Forge durable worker', () => {
           true
         );
 
-        await worker.tick(id);
+        await worker.tick(museumId);
 
         expect(chain.receipt).toHaveBeenCalledWith(museumHash);
         if (error) {
           expect(chain.prepare).not.toHaveBeenCalled();
           expect(signer.sign).not.toHaveBeenCalled();
           expect(chain.broadcast).not.toHaveBeenCalled();
-          expect((await read())!.data.actions[1].attempt_error).toContain(
+          expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
             error
           );
         } else {
@@ -231,11 +245,11 @@ describe('Drop Forge durable worker', () => {
 
       it('rechecks the earlier transfer after signing and before broadcast', async () => {
         const { raw } = await seedSignedMuseum(false, 'TEAM_AIRDROP');
-        await worker.tick(id);
+        await worker.tick(museumId);
         expect(chain.receipt).toHaveBeenCalledWith(museumHash);
         if (error) {
           expect(chain.broadcast).not.toHaveBeenCalled();
-          expect((await read())!.data.actions[1].attempt_error).toContain(
+          expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
             error
           );
         } else {
@@ -250,10 +264,10 @@ describe('Drop Forge durable worker', () => {
     'holds a Museum signature only if broadcast was possible: %s',
     async (broadcastPossible) => {
       const { walletId, raw } = await seedSignedMuseum(broadcastPossible);
-      await worker.tick(id);
+      await worker.tick(museumId);
 
       expect(chain.broadcast).not.toHaveBeenCalled();
-      const saved = (await read())!;
+      const saved = (await readMuseum())!;
       expect(saved.data.actions[1].state).toBe(
         broadcastPossible ? 'SIGNED' : 'PENDING'
       );
@@ -266,7 +280,7 @@ describe('Drop Forge durable worker', () => {
       await repository.wallet(
         walletId,
         async (pending) => {
-          expect(pending.launch_id).toBe(broadcastPossible ? id : null);
+          expect(pending.launch_id).toBe(broadcastPossible ? museumId : null);
         },
         {}
       );

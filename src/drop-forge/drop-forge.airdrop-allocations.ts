@@ -76,17 +76,17 @@ function planned(claim: number, source: LaunchSource, action: string) {
   const rows = deriveAirdropRecipients(source.rows, [fixed[action]]);
   if (
     action === 'NETWORK_MUSEUM_AIRDROP' &&
-    (rows.length !== 1 || rows[0].amount !== 1)
+    (!usesNetworkMuseumPolicy(claim) ||
+      rows.length !== 1 ||
+      rows[0].amount !== 1)
   )
     throw new LaunchSafetyError(
       'Network Museum recipient is missing or invalid'
     );
   if (
     action === 'TEAM_AIRDROP' &&
-    usesNetworkMuseumPolicy(
-      claim,
-      source.rows.filter((r) => r.phase === museum).length
-    )
+    (usesNetworkMuseumPolicy(claim) ||
+      source.rows.some((row) => row.phase === museum))
   )
     throw new LaunchSafetyError('Team airdrops do not apply to this claim');
   return rows;
