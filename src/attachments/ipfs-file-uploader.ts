@@ -49,6 +49,7 @@ function getFixedCidProfileUploadPath(): string {
   const params = new URLSearchParams(
     queryStart < 0 ? '' : filePath.slice(queryStart + 1)
   );
+  params.set('pin', 'true');
   params.set('cid-version', '1');
   params.set('raw-leaves', 'true');
   params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);

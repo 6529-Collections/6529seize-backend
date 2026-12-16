@@ -164,6 +164,31 @@ describe('DropMediaIpfsPinService', () => {
     expectNothingReadOrPinned();
   });
 
+  it('never pins an interrupted read and retries against the same ready upload', async () => {
+    readMedia.mockRejectedValueOnce(new Error('interrupted'));
+    await expect(service.pin(request(), PROFILE)).rejects.toThrow(
+      'interrupted'
+    );
+    expect(uploadFileWithFixedCidProfile).not.toHaveBeenCalled();
+    await expect(service.pin(request(), PROFILE)).resolves.toMatchObject({
+      cid: CID
+    });
+    expect(uploadFileWithFixedCidProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the published bytes when the IPFS reply was lost', async () => {
+    uploadFileWithFixedCidProfile.mockRejectedValueOnce(
+      new Error('lost reply')
+    );
+    await expect(service.pin(request(), PROFILE)).rejects.toThrow('lost reply');
+    await expect(service.pin(request(), PROFILE)).resolves.toMatchObject({
+      cid: CID,
+      size_bytes: BYTES.length
+    });
+    expect(readMedia).toHaveBeenCalledTimes(2);
+    expect(uploadFileWithFixedCidProfile).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses an empty file without pinning it', async () => {
     readMedia.mockResolvedValue(Buffer.alloc(0));
 

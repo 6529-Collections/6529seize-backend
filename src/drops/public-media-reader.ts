@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { CustomApiCompliantException } from '@/exceptions';
 
 /** Bounds one read, body included, so a stalled CDN fails the caller. */
@@ -18,34 +17,71 @@ function tooLarge(maxBytes: number): CustomApiCompliantException {
   );
 }
 
-/**
- * Reads a published file from the media CDN into memory. The caller chooses
- * the address; this function follows no redirect from it. The size is checked
- * from the declared length first and then as the body arrives, so an
- * oversized file is dropped without being held whole.
- */
-export const readPublicMedia: PublicMediaReader = async (url, maxBytes) => {
-  const response = await fetch(url, {
-    redirect: 'error',
-    // node-fetch also aborts reading the body when this signal fires.
-    signal: AbortSignal.timeout(PUBLIC_MEDIA_READ_TIMEOUT_MS) as any
-  });
-  if (!response.ok) {
-    throw new Error(`Reading media failed with status ${response.status}`);
+function readFailed(
+  message = 'Could not read the complete published file'
+): CustomApiCompliantException {
+  return new CustomApiCompliantException(
+    502,
+    message,
+    'DROP_MEDIA_IPFS_PIN_READ_FAILED'
+  );
+}
+
+async function readCompleteBody(
+  response: Response,
+  maxBytes: number
+): Promise<Buffer> {
+  if (response.status !== 200 || !response.body) {
+    throw readFailed(`Reading media failed with status ${response.status}`);
   }
-  const declaredLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+  if (response.headers.has('content-range')) {
+    throw readFailed();
+  }
+  const length = response.headers.get('content-length');
+  if (length !== null && Number(length) > maxBytes) {
     throw tooLarge(maxBytes);
   }
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of response.body) {
-    const bytes = Buffer.from(chunk as Buffer);
-    total += bytes.length;
+  const reader = response.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
     if (total > maxBytes) {
       throw tooLarge(maxBytes);
     }
-    chunks.push(bytes);
+    chunks.push(Buffer.from(value));
+  }
+  if (length !== null && total !== Number(length)) {
+    throw readFailed();
   }
   return Buffer.concat(chunks, total);
+}
+
+/** Read only complete responses, including when the CDN sends a chunked body. */
+export const readPublicMedia: PublicMediaReader = async (url, maxBytes) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    PUBLIC_MEDIA_READ_TIMEOUT_MS
+  );
+  try {
+    const response = await fetch(url, {
+      redirect: 'error',
+      headers: { 'Accept-Encoding': 'identity' },
+      signal: controller.signal
+    });
+    return await readCompleteBody(response, maxBytes);
+  } catch (error) {
+    if (error instanceof CustomApiCompliantException) {
+      throw error;
+    }
+    throw readFailed();
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
 };

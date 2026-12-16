@@ -123,7 +123,11 @@ describe('IpfsFileUploader', () => {
     ],
     [
       '/custom/add',
-      '/custom/add?cid-version=1&raw-leaves=true&chunker=size-262144'
+      '/custom/add?pin=true&cid-version=1&raw-leaves=true&chunker=size-262144'
+    ],
+    [
+      '/custom/add?pin=false',
+      '/custom/add?pin=true&cid-version=1&raw-leaves=true&chunker=size-262144'
     ]
   ])(
     'adds one file under the fixed CID profile whatever IPFS_API_UPLOAD_PATH %s sets',

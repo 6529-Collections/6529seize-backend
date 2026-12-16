@@ -290,7 +290,10 @@ query or fragment. An unknown upload and another profile's upload both get 403;
 an upload that is not `READY` gets 400. The service then reads the stored
 `public_url` from the media CDN, never the caller's spelling of it, with no
 redirect followed, a 15 second limit and at most 50,000,000 bytes (413 above
-that), which sits under the IPFS node's 50 MiB add limit.
+that), which sits under the IPFS node's 50 MiB add limit. A partial response,
+interrupted read or declared size mismatch returns 502 before the pin request.
+After an interrupted pin response, retry with the same ready media URL. The
+service recomputes and checks the CID again.
 
 The address is a CIDv1 under one fixed import profile: sha2-256, raw leaves,
 262,144-byte chunks and the balanced UnixFS layout with at most 174 links per

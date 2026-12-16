@@ -74,6 +74,33 @@ describe('readPublicMedia', () => {
     );
   });
 
+  it.each([200, 206])(
+    'refuses a ranged response with status %s',
+    async (status) => {
+      respond = (res) => {
+        res.writeHead(status, { 'Content-Range': 'bytes 0-2/9' });
+        res.end('abc');
+      };
+      await expect(readPublicMedia(origin, 64)).rejects.toMatchObject({
+        code: 'DROP_MEDIA_IPFS_PIN_READ_FAILED'
+      });
+    }
+  );
+
+  it('refuses a truncated response and accepts a complete retry', async () => {
+    respond = (res) => {
+      res.writeHead(200, { 'Content-Length': '9', Connection: 'close' });
+      res.end('abc');
+    };
+    await expect(readPublicMedia(origin, 64)).rejects.toMatchObject({
+      code: 'DROP_MEDIA_IPFS_PIN_READ_FAILED'
+    });
+    respond = (res) => res.end('abcdefghi');
+    await expect(readPublicMedia(origin, 64)).resolves.toEqual(
+      Buffer.from('abcdefghi')
+    );
+  });
+
   it('follows no redirect', async () => {
     respond = (res) => {
       res.statusCode = 302;
