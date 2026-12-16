@@ -140,6 +140,17 @@ describe('wave id column widening migration', () => {
     expect(statements()).toEqual([]);
   });
 
+  it('checks even a 100-character column before altering the other table', async () => {
+    const { runSql, statements } = aDb({
+      identity_subscriptions: varchar(50),
+      activity_events: varchar(100, { data_type: 'char' })
+    });
+    await expect(widenWaveIdColumns({ runSql }, sleep)).rejects.toThrow(
+      'Unexpected column definition for activity_events.target_id'
+    );
+    expect(statements()).toEqual([]);
+  });
+
   it('leaves a missing table to the sync, which creates it at full width', async () => {
     const { runSql, statements } = aDb({
       identity_subscriptions: null,

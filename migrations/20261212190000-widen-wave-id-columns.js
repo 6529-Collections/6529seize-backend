@@ -103,8 +103,9 @@ async function widenWaveIdColumns(db, sleep = wait, now = Date.now) {
         `${target.table}.${target.column} is wider than ${target.length}`
       );
     }
+    const statement = wideningStatement(target, current);
     if (Number(current.max_length) === target.length) continue;
-    statements.push(wideningStatement(target, current));
+    statements.push(statement);
   }
   if (!statements.length) return;
 
