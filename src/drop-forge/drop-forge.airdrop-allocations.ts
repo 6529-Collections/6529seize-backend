@@ -148,8 +148,11 @@ function requiresSupplyCap(
   available: Map<string, number>,
   singleBatch: boolean
 ) {
-  const last =
-    batch.recipients[batch.recipients.length - 1]?.wallet.toLowerCase();
+  // The saved plan or ranked subscription list determines the order.
+  // A caller can reorder or repeat recipient rows in the same batch.
+  const last = Array.from(remaining.keys())
+    .filter((wallet) => requested.has(wallet))
+    .at(-1);
   for (const [wallet, count] of Array.from(requested)) {
     const due = remaining.get(wallet) ?? 0;
     if (count > due || count > (available.get(wallet) ?? 0))

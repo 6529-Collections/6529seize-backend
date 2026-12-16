@@ -415,6 +415,10 @@ export const mintManifest: AreaManifest = {
       class: 'EXEMPT',
       why: "Distribution jobs: their checkpoints, results, the encrypted credential until the input snapshot commits, and report acknowledgements, kept to prevent duplicate processing; no public source holds it; kept by the database's backups, not by the rebuild"
     },
+    drop_forge_airdrops: {
+      class: 'EXEMPT',
+      why: 'MySQL backups preserve manual batch reservations and transaction hashes that prevent duplicate airdrops. Public chain data cannot reconstruct reservations made before the wallet sends a transaction.'
+    },
     drop_forge_evidence: {
       class: 'EXEMPT',
       why: "Transactions an operator sent by hand for a claim's actions, registered so a launch counts them and never repeats them; no public source holds it; kept by the database's backups, not by the rebuild"

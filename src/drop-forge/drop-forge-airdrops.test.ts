@@ -1,6 +1,7 @@
 import { JsonRpcProvider } from 'ethers';
 import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
+import { buildLaunchPlan } from './drop-forge.plan';
 import { coordinateAirdrop, reconcileAirdrops } from './drop-forge.airdrops';
 import {
   assertReservedTransfer,
@@ -18,6 +19,7 @@ import * as chain from './drop-forge.chain';
 import {
   testSource,
   testConfig,
+  testPlan,
   testLaunchData
 } from './drop-forge.test-fixtures';
 import { LaunchRecord } from './drop-forge.types';
@@ -360,30 +362,54 @@ it('requires a complete subscription allocation unless the last wallet exhausts 
   await expect(request(other, reserve)).rejects.toThrow('already reserved');
 });
 
-it('does not split an earlier subscription wallet, even at sellout', async () => {
-  const source = {
-    ...testSource,
-    rows: [
-      { ...testSource.rows[0], count_airdrop: 2, count: 3 },
-      { ...testSource.rows[0], wallet: other }
-    ]
-  };
-  const partial = {
-    ...batch,
-    recipients: [...batch.recipients, { wallet: other, amount: 1 }]
-  };
-  const supply = jest.fn().mockResolvedValue(2);
-  await expect(
-    assertAvailableBatches(1, source, [partial], [], undefined, supply)
-  ).rejects.toThrow('outstanding allocations');
-  expect(supply).not.toHaveBeenCalled();
-  const full = { ...batch, recipients: [{ wallet, amount: 2 }] };
-  await assertAvailableBatches(1, source, [full], [], undefined, supply);
-  expect(supply).not.toHaveBeenCalled();
-  const capped = { ...batch, recipients: [...partial.recipients].reverse() };
-  await assertAvailableBatches(1, source, [capped], [], undefined, supply);
-  expect(supply).toHaveBeenCalledTimes(1);
-});
+it.each([false, true])(
+  'uses subscription rank for the sellout split regardless of request order (saved plan: %s)',
+  async (savedPlan) => {
+    // Rank the first wallet ahead of the second even though its address sorts later.
+    const source = {
+      ...testSource,
+      subscriptions: [
+        { phase: 'Phase 0', wallet, amount: 2 },
+        { phase: 'Phase 0', wallet: other, amount: 2 },
+        { phase: 'Phase 0', wallet: operator, amount: 1 }
+      ]
+    };
+    const data = savedPlan
+      ? buildLaunchPlan(testConfig, 1, testPlan, source, 0)
+      : undefined;
+    const supply = jest.fn().mockResolvedValue(3);
+    const validate = (recipients: typeof batch.recipients) =>
+      assertAvailableBatches(
+        1,
+        source,
+        [{ ...batch, recipients }],
+        [],
+        data,
+        supply
+      );
+
+    const earlierSplit = [
+      { wallet, amount: 1 },
+      { wallet: other, amount: 2 }
+    ];
+    await expect(validate(earlierSplit)).rejects.toThrow(
+      'outstanding allocations'
+    );
+    await expect(validate([...earlierSplit].reverse())).rejects.toThrow(
+      'outstanding allocations'
+    );
+    await validate([{ wallet, amount: 2 }]);
+    expect(supply).not.toHaveBeenCalled();
+
+    const lastSplit = [
+      { wallet, amount: 2 },
+      { wallet: other, amount: 1 }
+    ];
+    await validate(lastSplit);
+    await validate([...lastSplit].reverse());
+    expect(supply).toHaveBeenCalledTimes(2);
+  }
+);
 
 it('releases adjacent verified reverts without skipping a later confirmation', async () => {
   ledger = ['ab', 'cd', 'ef'].map((id) => ({
