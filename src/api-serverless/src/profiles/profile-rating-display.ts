@@ -1,3 +1,4 @@
+import type { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import { totalKeyOf } from '@/identity-chain-mirror/rating-events';
 import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
@@ -147,12 +148,45 @@ export class ProfileRatingDisplay {
   }
 }
 
+// The validator's RatingTotal key for REP across all categories.
+const REP_ALL = '0x' + 'ff'.repeat(32);
+
+/** Request-local totals for nested contributors. Do not mutate shared profiles. */
+export class ContributorScores {
+  private cic: ReadonlyMap<string, number> = new Map();
+  private rep: ReadonlyMap<string, number> = new Map();
+  constructor(private readonly onCompleted?: () => void) {}
+  readonly capture = (
+    cic: ReadonlyMap<string, number>,
+    rep: ReadonlyMap<string, number>
+  ) => {
+    this.cic = cic;
+    this.rep = rep;
+    this.onCompleted?.();
+  };
+  display(profile: ApiProfileMin): ApiProfileMin {
+    if (
+      profile.is_anonymous ||
+      (!this.cic.has(profile.id) && !this.rep.has(profile.id))
+    )
+      return profile;
+    return {
+      ...profile,
+      cic: this.cic.get(profile.id) ?? profile.cic,
+      rep: this.rep.get(profile.id) ?? profile.rep
+    };
+  }
+}
+
 /** Use the ratings mirror's own cursor, independent of the history ledger. */
 export async function profileRatingDisplay(
   profileId: string,
   direction: RepDirection,
   matter: string,
-  onCompleted?: (cic: ReadonlyMap<string, number>) => void
+  onCompleted?: (
+    cic: ReadonlyMap<string, number>,
+    rep: ReadonlyMap<string, number>
+  ) => void
 ) {
   if (!isIdentityOnChain()) return null;
   try {
@@ -172,11 +206,14 @@ export async function profileRatingDisplay(
     if (!result) return null;
     // The same branch carries target NIC totals for secondary badges.
     const cic = new Map<string, number>();
+    const rep = new Map<string, number>();
     for (const change of result.changes) {
-      if (change.matter !== 'CIC') continue;
+      const isRep = change.matter === 'REP';
       const id = result.mapped.get(change.target);
-      const value = result.totals.get(change.height)?.get(totalKeyOf(change));
-      if (id && value !== undefined) cic.set(id, value);
+      const value = result.totals
+        .get(change.height)
+        ?.get(totalKeyOf(isRep ? { ...change, category: REP_ALL } : change));
+      if (id && value !== undefined) (isRep ? rep : cic).set(id, value);
     }
     const incoming = direction === 'incoming';
     const updates: Row[] = [];
@@ -200,7 +237,7 @@ export async function profileRatingDisplay(
       });
     }
     if (!updates.length) {
-      onCompleted?.(cic);
+      onCompleted?.(cic, rep);
       return null;
     }
     const base = await dbSupplier().execute<Row>(
@@ -216,7 +253,7 @@ export async function profileRatingDisplay(
       after.sync_phase !== null
     )
       return null;
-    onCompleted?.(cic);
+    onCompleted?.(cic, rep);
     return new ProfileRatingDisplay(
       base
         .filter(

@@ -1,4 +1,7 @@
-import { profileRatingDisplay } from './profile-rating-display';
+import {
+  ContributorScores,
+  profileRatingDisplay
+} from './profile-rating-display';
 import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
 import { NotFoundException } from '@/exceptions';
 import {
@@ -41,12 +44,13 @@ export class ProfileCicOverviewApiService {
     ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiCicOverview> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
+    const badges = new ContributorScores(ctx.onCompleted);
     const source =
       (await profileRatingDisplay(
         contextProfileId,
         direction,
         'CIC',
-        ctx.onCompleted
+        badges.capture
       )) ?? this.profileCicOverviewDb;
     const authenticatedProfileId =
       ctx.authenticationContext?.getActingAsId() ?? null;
@@ -73,7 +77,11 @@ export class ProfileCicOverviewApiService {
             ) ?? 0),
       contributor_count:
         numbers.parseIntOrNull(overviewStats.contributor_count) ?? 0,
-      contributors: await this.mapContributorsPage(contributorsPage, ctx)
+      contributors: await this.mapContributorsPage(
+        contributorsPage,
+        ctx,
+        badges
+      )
     };
   }
 
@@ -92,12 +100,13 @@ export class ProfileCicOverviewApiService {
     ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiCicContributorsPage> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
+    const badges = new ContributorScores(ctx.onCompleted);
     const source =
       (await profileRatingDisplay(
         contextProfileId,
         direction,
         'CIC',
-        ctx.onCompleted
+        badges.capture
       )) ?? this.profileCicOverviewDb;
     const contributorsPage = await source.getCicContributorsPage({
       contextProfileId,
@@ -105,7 +114,7 @@ export class ProfileCicOverviewApiService {
       page,
       page_size
     });
-    return this.mapContributorsPage(contributorsPage, ctx);
+    return this.mapContributorsPage(contributorsPage, ctx, badges);
   }
 
   private async resolveProfileIdOrThrow(
@@ -124,18 +133,20 @@ export class ProfileCicOverviewApiService {
 
   private async mapContributorsPage(
     contributorsPage: CountlessPage<CicContributorAggregationRow>,
-    ctx: RequestContext
+    ctx: RequestContext,
+    badges: ContributorScores
   ): Promise<ApiCicContributorsPage> {
     return {
       page: contributorsPage.page,
       next: contributorsPage.next,
-      data: await this.mapContributors(contributorsPage.data, ctx)
+      data: await this.mapContributors(contributorsPage.data, ctx, badges)
     };
   }
 
   private async mapContributors(
     rows: CicContributorAggregationRow[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    badges: ContributorScores
   ): Promise<ApiCicContributor[]> {
     if (!rows.length) {
       return [];
@@ -154,7 +165,7 @@ export class ProfileCicOverviewApiService {
       }
       return {
         contribution: numbers.parseIntOrNull(row.contribution) ?? 0,
-        profile
+        profile: badges.display(profile)
       };
     });
   }

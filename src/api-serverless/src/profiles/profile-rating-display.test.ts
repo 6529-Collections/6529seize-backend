@@ -1,4 +1,7 @@
-import { ProfileRatingDisplay } from './profile-rating-display';
+import {
+  ContributorScores,
+  ProfileRatingDisplay
+} from './profile-rating-display';
 const row = (profile_id: string, rating: number, category = 'Art') => ({
   profile_id,
   rating,
@@ -65,4 +68,15 @@ describe('completed profile display', () => {
       new ProfileRatingDisplay(cic, []).getCicOverviewStats(viewer).total_cic
     ).toBe(10);
   });
+});
+
+it('copies nested contributor totals without changing the shared profile', () => {
+  const scores = new ContributorScores();
+  const profile = { id: 'a', cic: 1, rep: 2 } as Parameters<
+    ContributorScores['display']
+  >[0];
+  scores.capture(new Map([['a', 0]]), new Map([['a', -8]]));
+  expect(scores.display(profile)).toEqual({ ...profile, cic: 0, rep: -8 });
+  expect(profile.rep).toBe(2);
+  expect(scores.display({ ...profile, is_anonymous: true }).cic).toBe(1);
 });
