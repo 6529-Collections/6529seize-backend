@@ -239,6 +239,7 @@ import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityConte
 import { ApiIdentityContentBlockRequest } from '@/api/generated/models/ApiIdentityContentBlockRequest';
 import { ApiIdentityContentCapabilities } from '@/api/generated/models/ApiIdentityContentCapabilities';
 import { ApiIdentityContentDocumentUpload } from '@/api/generated/models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImage } from '@/api/generated/models/ApiIdentityContentImage';
 import { ApiIdentityContentImageUpload } from '@/api/generated/models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult } from '@/api/generated/models/ApiIdentityContentUploadResult';
 import { ApiIdentityMuteState } from '@/api/generated/models/ApiIdentityMuteState';
@@ -3706,14 +3707,14 @@ export interface GetIdentityContentImagePathParams {
 }
 
 export interface GetIdentityContentImageQuery {
-  "format": "raw";
+  "format": "base64";
 }
 
-export type GetIdentityContentImageResponse = Buffer;
+export type GetIdentityContentImageResponse = ApiIdentityContentImage;
 
 export type GetIdentityContentImageRequest = Request<
   GetIdentityContentImagePathParams,
-  GetIdentityContentImageResponse,
+  ApiResponse<GetIdentityContentImageResponse>,
   never,
   GetIdentityContentImageQuery,
   Record<string, never>

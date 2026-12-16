@@ -2622,11 +2622,9 @@ router.get(
   openApiOperation('getIdentityContentImage'),
   async (
     req: GetIdentityContentImageRequest,
-    res: Response<GetIdentityContentImageResponse>
+    res: Response<ApiResponse<GetIdentityContentImageResponse>>
   ) => {
-    await runOpenApiRawOperation(req, res, () =>
-      handleGetIdentityContentImage(req, res)
-    );
+    await runOpenApiOperation(req, res, () => handleGetIdentityContentImage(req));
   }
 );
 

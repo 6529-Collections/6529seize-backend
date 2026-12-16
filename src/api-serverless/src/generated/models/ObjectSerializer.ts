@@ -608,6 +608,7 @@ export * from '../models/ApiIdentityContentBlock';
 export * from '../models/ApiIdentityContentBlockRequest';
 export * from '../models/ApiIdentityContentCapabilities';
 export * from '../models/ApiIdentityContentDocumentUpload';
+export * from '../models/ApiIdentityContentImage';
 export * from '../models/ApiIdentityContentImageUpload';
 export * from '../models/ApiIdentityContentUploadResult';
 export * from '../models/ApiIdentityMuteState';
@@ -1781,6 +1782,7 @@ import { ApiIdentityContentBlock } from '../models/ApiIdentityContentBlock';
 import { ApiIdentityContentBlockRequest , ApiIdentityContentBlockRequestReasonEnum    } from '../models/ApiIdentityContentBlockRequest';
 import { ApiIdentityContentCapabilities } from '../models/ApiIdentityContentCapabilities';
 import { ApiIdentityContentDocumentUpload } from '../models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImage } from '../models/ApiIdentityContentImage';
 import { ApiIdentityContentImageUpload, ApiIdentityContentImageUploadContentTypeEnum    } from '../models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult, ApiIdentityContentUploadResultStatusEnum       } from '../models/ApiIdentityContentUploadResult';
 import { ApiIdentityMuteState } from '../models/ApiIdentityMuteState';
@@ -3290,6 +3292,7 @@ let typeMap: {[index: string]: any} = {
     "ApiIdentityContentBlockRequest": ApiIdentityContentBlockRequest,
     "ApiIdentityContentCapabilities": ApiIdentityContentCapabilities,
     "ApiIdentityContentDocumentUpload": ApiIdentityContentDocumentUpload,
+    "ApiIdentityContentImage": ApiIdentityContentImage,
     "ApiIdentityContentImageUpload": ApiIdentityContentImageUpload,
     "ApiIdentityContentUploadResult": ApiIdentityContentUploadResult,
     "ApiIdentityMuteState": ApiIdentityMuteState,

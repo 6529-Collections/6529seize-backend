@@ -56,14 +56,13 @@ export function publishesDenylist(): boolean {
 export function uploadCapabilities() {
   const enabled =
     publishesDenylist() &&
-    appFeatures.isIdentityContentPinningEnabled() &&
     appFeatures.isIdentityContentUploadsEnabled() &&
     !!imageGateway() &&
     !!pinEndpoint();
   return { images: enabled, documents: enabled };
 }
 
-const provider = 'profile-media-v1';
+const provider = 'profile-format-and-bio-v1';
 const refused: ScreeningVerdict = { verdict: 'refuse', provider };
 const approved: ScreeningVerdict = { verdict: 'pass', provider };
 

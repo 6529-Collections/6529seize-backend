@@ -623,11 +623,6 @@ function getResponseType(
     };
   }
 
-  const binary = successResponse?.content?.['application/octet-stream']?.schema;
-  if (binary?.type === 'string' && binary.format === 'binary') {
-    return { modelImports: [], responseMode: 'raw', typeExpression: 'Buffer' };
-  }
-
   // An inline primitive or array of primitives has no model to import.
   // Checked after text/csv, so a route that also documents CSV stays raw.
   const inlineType =

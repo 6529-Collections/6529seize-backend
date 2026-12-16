@@ -13,6 +13,7 @@ import {
   GetIdentityContentCapabilitiesResponse,
   GetIdentityContentDenylistRequest,
   GetIdentityContentImageRequest,
+  GetIdentityContentImageResponse,
   RemoveIdentityContentBlockRequest,
   UploadIdentityContentDocumentRequest,
   UploadIdentityContentImageRequest
@@ -328,20 +329,18 @@ async function assertImageAvailable(cid: string): Promise<void> {
 }
 
 export async function handleGetIdentityContentImage(
-  req: GetIdentityContentImageRequest,
-  res: Response<Buffer>
-): Promise<void> {
-  res.setHeader('Cache-Control', 'no-store');
+  req: GetIdentityContentImageRequest
+): Promise<GetIdentityContentImageResponse> {
+  req.res?.setHeader('Cache-Control', 'no-store');
   const endpoint = imageGateway();
   if (!publishesDenylist() || !endpoint) unavailable();
-  if (req.query.format !== 'raw')
-    throw new BadRequestException('Expected raw image format');
+  if (req.query.format !== 'base64')
+    throw new BadRequestException('Expected base64 image format');
   const cid = cidOrThrow(req.params.cid);
   await assertImageAvailable(cid);
   const bytes = await readPinnedImage(endpoint, cid);
   if (!bytes) unavailable();
   // A moderator may have removed the image during the store read.
   await assertImageAvailable(cid);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.type('application/octet-stream').send(bytes);
+  return { data: bytes.toString('base64') };
 }

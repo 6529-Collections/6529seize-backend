@@ -380,8 +380,7 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   name already screened, a raw CID or an `ipfs://` link to one; any other
   `ipfs://` link is refused). It fails closed: content is pinned, and its CID
   answered, only when the `ScreeningGate` says pass with a verdict it can
-  record. The default gate passes nothing, so every upload is answered 503
-  and nothing is stored. Each upload that reaches screening is recorded in
+  record. Disabled uploads return 503 and store no bytes. Each upload that reaches screening is recorded in
   `identity_content_uploads` with its verdict before anything is pinned, and
   marked once pinned; the bytes of content that did not pass are not kept.
 
@@ -399,22 +398,29 @@ then, with its flag on, the watcher fails and logs
 ### Screened identity upload rollout
 
 `GET /identity-content/capabilities` reports configured availability only.
-The image and document routes stay closed until the API and denylist flags,
-`FEATURE_IDENTITY_CONTENT_PINNING` and `FEATURE_IDENTITY_CONTENT_UPLOADS` are
-true and the pin and read endpoints are available. Verify scoped tables,
-watcher, API rate limiting and moderation controls before activation.
-Confirm the API front door preserves binary responses in staging.
+The image and document routes stay closed until the API, denylist and
+`FEATURE_IDENTITY_CONTENT_UPLOADS` flags are true and the pin and read
+endpoints are configured. Each accepted upload pins its own bytes directly.
+The independent historical watcher flag `FEATURE_IDENTITY_CONTENT_PINNING`
+can stay off. Verify scoped tables, API rate limiting and moderation
+controls before activation. Read back exact bytes over the API in staging.
 The first denylist is version 1, named 6529, sequence 1 with zero rules on
 an empty database. Existing records take precedence. Each later sequence
 comes from the latest moderation timestamp, including removals.
 
 `IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
 supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
-overrides the origin. With the API and denylist enabled, the raw image
-route only serves pinned, screened image uploads. A blocked CID returns
+overrides the origin. With the API and denylist enabled, the image
+route returns pinned, format-validated image uploads as base64 in JSON so the
+API front door can transmit them without a binary integration. A blocked CID returns
 451. Each worker can reuse eight verified immutable image blocks, and
 checks moderation before every read and before sending bytes.
 Disabling uploads preserves reads and moderation.
+
+Enabling uploads publishes format-validated images without reviewing what
+they depict. Moderators can block content by CID. Confirm that this policy
+is intended before enabling uploads. The audit records identify the
+validation policy and the existing bio moderation check applies to text.
 
 The API package includes the same Sharp decoder as the media services,
 built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
