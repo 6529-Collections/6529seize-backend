@@ -3,14 +3,13 @@ import { IDENTITY_SUBSCRIPTIONS_TABLE } from '@/constants';
 import { ActivityEventAction, ActivityEventTargetType } from './IActivityEvent';
 
 /**
- * Characters `target_id` holds. A wave made on the 6529 Network has a
- * 66-character id, so it can't be followed until the column is widened.
- * Raise it only with a migration that widens the live column before the
- * schema sync, in the same run (`runMigrationBeforeSchemaSync`): the sync
- * changes a varchar length, in either direction, by dropping the column and
- * adding it back empty.
+ * Characters `target_id` holds: the 66-character id of a wave made on the
+ * 6529 Network fits. The column was varchar(50);
+ * `widenWaveIdColumnsBeforeSchemaSync` widens it before the schema sync, in
+ * the same run. Change it only that way: the sync changes a varchar length,
+ * in either direction, by dropping the column and adding it back empty.
  */
-export const IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH = 50;
+export const IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH = 100;
 
 @Entity(IDENTITY_SUBSCRIPTIONS_TABLE)
 @Index(['subscriber_id', 'target_id', 'target_type', 'target_action'], {
