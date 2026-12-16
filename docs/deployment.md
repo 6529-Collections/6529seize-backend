@@ -128,6 +128,25 @@ run IDs to correlate E2E replies.
 
 ## Failure and rollback
 
+### Network Wave IDs
+
+Deploy `dbMigrationsLoop` with `db_schema_scope=wave-id-columns` before the
+mirror and API accept follows for 66-character IDs. It widens
+`identity_subscriptions.target_id` and `activity_events.target_id` to 100
+characters. Deploy `waveDecisionExecutionLoop` and let the previous mirror
+finish. Then run `dbMigrationsLoop` with `db_schema_scope=wave-creator-follows`
+before deploying `api` and `webSocketDeliveryLoop`. This second scope runs
+only the two packaged Wave migrations in timestamp order. It rechecks
+the widths, then backfills creator follows and counts, including Waves
+created during the rollout. Both scopes skip entity sync and maintenance.
+The ordinary migration ledger prevents a retry or later
+full run from adding back a follow that a creator removed.
+
+Reads continue while MySQL copies each table. Writes to that table wait.
+Check both widths and the migration records after the run. If a copy fails,
+inspect the lock and column definitions before retrying the same scope.
+Keep the wider columns on rollback, since narrowing can destroy IDs.
+
 ### Wave score input index
 
 For the author-first Wave Score aggregation, deploy `dbMigrationsLoop` with

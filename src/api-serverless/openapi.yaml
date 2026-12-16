@@ -12098,8 +12098,6 @@ paths:
           description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
-        "409":
-          description: The drop was made on the 6529 Network, and following such drops isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
@@ -29345,8 +29343,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
-        "409":
-          description: The wave was made on the 6529 Network, and joining such waves isn't open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
