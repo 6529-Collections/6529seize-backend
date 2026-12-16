@@ -3391,6 +3391,12 @@ refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
 pending. The Lambda stacks, the queue and the xTDH tables remain; the
 paragraphs below describe how the loop worked while it ran.
 
+New groups, including inline curation groups, can set TDH thresholds only.
+The API rejects xTDH and combined thresholds and grant requirements with 400.
+Without thresholds, it stores TDH even if an older client sends `BOTH`.
+Existing groups keep their original rules for membership and visibility.
+Previews still evaluate those rules so owners can check existing criteria.
+
 Deploy `api` first, so it stops accepting votes above TDH before revocation
 reduces them, then `delegationsLoop` (the sync and its revocation),
 `overRatesRevocationLoop` (its TDH overvote revocation),
