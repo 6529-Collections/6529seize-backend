@@ -147,14 +147,9 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
   ): Promise<void> {
     try {
       ctx.timer?.start(`${this.constructor.name}->setProfileWave`);
-      await this.db.execute(
-        `
-          delete from ${PROFILE_WAVES_TABLE}
-          where profile_id = :profileId or wave_id = :waveId
-        `,
-        { profileId, waveId },
-        { wrappedConnection: ctx.connection }
-      );
+      // A conflicting Wave belongs to another profile. Let the unique key
+      // reject the transaction instead of deleting someone else's selection.
+      await this.deleteByProfileId(profileId, ctx);
       await this.db.execute(
         `
           insert into ${PROFILE_WAVES_TABLE} (profile_id, wave_id, profile_curation_id)
@@ -299,13 +294,15 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
 
   public async findByProfileId(
     profileId: string,
-    connection?: ConnectionWrapper<any>
+    connection?: ConnectionWrapper<any>,
+    forUpdate = false
   ): Promise<ProfileWaveEntity | null> {
     return await this.db.oneOrNull<ProfileWaveEntity>(
       `
         select profile_id, wave_id, profile_curation_id
         from ${PROFILE_WAVES_TABLE}
         where profile_id = :profileId
+        ${forUpdate ? 'for update' : ''}
       `,
       { profileId },
       connection ? { wrappedConnection: connection } : undefined

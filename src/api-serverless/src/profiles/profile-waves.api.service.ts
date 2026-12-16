@@ -1,6 +1,11 @@
 import { ForbiddenException, NotFoundException } from '@/exceptions';
 import { RequestContext } from '@/request.context';
-import { assertIdentityNotFrozenAtCommit } from '@/identity-freeze/identity-freeze';
+import { IdentityFrozenException } from '@/identity-freeze/identity-freeze';
+import {
+  guardProfileWaveChange,
+  isNativeProfileCuration,
+  isNativeWaveId
+} from './native-profile-curation';
 import { ApiIdentity } from '@/api/generated/models/ApiIdentity';
 import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiSetProfileWaveRequest } from '@/api/generated/models/ApiSetProfileWaveRequest';
@@ -33,13 +38,18 @@ export class ProfileWavesApiService {
   ): Promise<ApiIdentity> {
     return await profileWavesDb.executeNativeQueriesInTransaction(
       async (connection) => {
-        assertIdentityNotFrozenAtCommit(connection);
+        const native = guardProfileWaveChange(connection);
+        if (native && !isNativeProfileCuration(request)) {
+          throw new IdentityFrozenException();
+        }
         const txCtx = { ...ctx, connection };
         const profileId = await this.assertCanManageProfileWave(
           identityKey,
           txCtx
         );
-        const wave = await wavesApiDb.findWaveById(request.wave_id, connection);
+        const wave = native
+          ? await wavesApiDb.findWaveByIdForUpdate(request.wave_id, txCtx)
+          : await wavesApiDb.findWaveById(request.wave_id, connection);
         if (!wave) {
           throw new NotFoundException(`Wave ${request.wave_id} not found`);
         }
@@ -58,10 +68,10 @@ export class ProfileWavesApiService {
         }
         const profileCurationId = request.profile_curation_id ?? null;
         if (profileCurationId !== null) {
-          const curation = await curationsDb.findWaveCurationById(
-            { id: profileCurationId, wave_id: wave.id },
-            connection
-          );
+          const key = { id: profileCurationId, wave_id: wave.id };
+          const curation = native
+            ? await curationsDb.lockWaveCurationById(key, txCtx)
+            : await curationsDb.findWaveCurationById(key, connection);
           if (!curation) {
             throw new NotFoundException(
               `Curation ${profileCurationId} not found`
@@ -87,12 +97,25 @@ export class ProfileWavesApiService {
   ): Promise<ApiIdentity> {
     return await profileWavesDb.executeNativeQueriesInTransaction(
       async (connection) => {
-        assertIdentityNotFrozenAtCommit(connection);
+        const native = guardProfileWaveChange(connection);
         const txCtx = { ...ctx, connection };
         const profileId = await this.assertCanManageProfileWave(
           identityKey,
           txCtx
         );
+        if (native) {
+          const selected = await profileWavesDb.findByProfileId(
+            profileId,
+            connection,
+            true
+          );
+          // The curation may have been deleted since it was selected.
+          if (!selected)
+            return await this.getIdentityOrThrow(identityKey, txCtx);
+          if (!isNativeWaveId(selected.wave_id)) {
+            throw new IdentityFrozenException();
+          }
+        }
         await profileWavesDb.deleteByProfileId(profileId, txCtx);
         return await this.getIdentityOrThrow(identityKey, txCtx);
       }

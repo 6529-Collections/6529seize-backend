@@ -53,6 +53,25 @@ describeWithSeed(
       ).resolves.toEqual(new Set(['wave-2']));
     });
 
+    it('never removes another profile selection on a conflicting wave', async () => {
+      await expect(
+        repo.executeNativeQueriesInTransaction((connection) =>
+          repo.setProfileWave(
+            {
+              profileId: 'profile-2',
+              waveId: 'wave-1',
+              profileCurationId: null
+            },
+            { ...ctx, connection }
+          )
+        )
+      ).rejects.toThrow();
+      await expect(repo.findByProfileId('profile-1')).resolves.toMatchObject({
+        wave_id: 'wave-1'
+      });
+      await expect(repo.findByProfileId('profile-2')).resolves.toBeNull();
+    });
+
     it('clears explicit profile wave by wave id', async () => {
       await repo.deleteByWaveId('wave-1', ctx);
 
