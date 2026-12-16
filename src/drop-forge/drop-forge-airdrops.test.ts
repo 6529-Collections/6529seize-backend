@@ -362,32 +362,39 @@ it('requires a complete subscription allocation unless the last wallet exhausts 
   await expect(request(other, reserve)).rejects.toThrow('already reserved');
 });
 
+function selloutBatch(savedPlan: boolean) {
+  // The first wallet ranks ahead of the second even though its address sorts later.
+  const source = {
+    ...testSource,
+    subscriptions: [wallet, other, operator].map((recipient) => ({
+      phase: 'Phase 0',
+      wallet: recipient,
+      amount: 2
+    }))
+  };
+  const data = savedPlan
+    ? buildLaunchPlan(testConfig, 1, testPlan, source, 0)
+    : undefined;
+  const supply = jest.fn().mockResolvedValue(3);
+  const validate = (
+    recipients: typeof batch.recipients,
+    attempts: AirdropAttempt[] = []
+  ) =>
+    assertAvailableBatches(
+      1,
+      source,
+      [{ ...batch, recipients }],
+      attempts,
+      data,
+      supply
+    );
+  return { validate, supply, data };
+}
+
 it.each([false, true])(
   'uses subscription rank for the sellout split regardless of request order (saved plan: %s)',
   async (savedPlan) => {
-    // Rank the first wallet ahead of the second even though its address sorts later.
-    const source = {
-      ...testSource,
-      subscriptions: [
-        { phase: 'Phase 0', wallet, amount: 2 },
-        { phase: 'Phase 0', wallet: other, amount: 2 },
-        { phase: 'Phase 0', wallet: operator, amount: 1 }
-      ]
-    };
-    const data = savedPlan
-      ? buildLaunchPlan(testConfig, 1, testPlan, source, 0)
-      : undefined;
-    const supply = jest.fn().mockResolvedValue(3);
-    const validate = (recipients: typeof batch.recipients) =>
-      assertAvailableBatches(
-        1,
-        source,
-        [{ ...batch, recipients }],
-        [],
-        data,
-        supply
-      );
-
+    const { validate, supply } = selloutBatch(savedPlan);
     const earlierSplit = [
       { wallet, amount: 1 },
       { wallet: other, amount: 2 }
@@ -410,6 +417,90 @@ it.each([false, true])(
     expect(supply).toHaveBeenCalledTimes(2);
   }
 );
+
+it.each([false, true])(
+  'requires all earlier subscribers before a sellout split (saved plan: %s)',
+  async (savedPlan) => {
+    const { validate, supply } = selloutBatch(savedPlan);
+    const skipMiddle = [
+      { wallet, amount: 2 },
+      { wallet: operator, amount: 1 }
+    ];
+    const middle = {
+      id: 'middle',
+      wallet: operator,
+      nonce: 0,
+      hash,
+      confirmed: true,
+      batches: [{ ...batch, recipients: [{ wallet: other, amount: 2 }] }]
+    };
+    await expect(validate(skipMiddle)).rejects.toThrow(
+      'outstanding allocations'
+    );
+    await expect(validate([...skipMiddle].reverse())).rejects.toThrow(
+      'outstanding allocations'
+    );
+    await expect(
+      validate(skipMiddle, [{ ...middle, confirmed: false }])
+    ).rejects.toThrow('outstanding allocations');
+    await expect(
+      validate(skipMiddle, [
+        {
+          ...middle,
+          batches: [{ ...middle.batches[0], action: 'PHASE1_AIRDROP' }]
+        }
+      ])
+    ).rejects.toThrow('outstanding allocations');
+    await expect(
+      validate(skipMiddle, [
+        {
+          ...middle,
+          batches: [{ ...batch, recipients: [{ wallet: other, amount: 1 }] }]
+        }
+      ])
+    ).rejects.toThrow('outstanding allocations');
+
+    // Independent full batches remain available even while another send is pending.
+    await validate(
+      [{ wallet: operator, amount: 2 }],
+      [{ ...middle, confirmed: false }]
+    );
+    expect(supply).not.toHaveBeenCalled();
+    await validate(skipMiddle, [middle]);
+    expect(supply).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('does not count a confirmed copy again after Launch credits it', async () => {
+  const { validate, data, supply } = selloutBatch(true);
+  const action = data!.actions.find(
+    (a) => a.ranked_subscription && a.phase === 0
+  )!;
+  action.manual_hashes = [hash];
+  action.remaining_recipients = action.recipients.map((row) =>
+    row.address.toLowerCase() === other.toLowerCase()
+      ? { ...row, amount: 1 }
+      : row
+  );
+  const prior = {
+    id: 'credited',
+    wallet: operator,
+    nonce: 0,
+    hash,
+    confirmed: true,
+    batches: [{ ...batch, recipients: [{ wallet: other, amount: 1 }] }]
+  };
+  await expect(
+    validate(
+      [
+        { wallet, amount: 2 },
+        { wallet: operator, amount: 1 }
+      ],
+      [prior]
+    )
+  ).rejects.toThrow('outstanding allocations');
+  expect(supply).not.toHaveBeenCalled();
+});
 
 it('releases adjacent verified reverts without skipping a later confirmation', async () => {
   ledger = ['ab', 'cd', 'ef'].map((id) => ({

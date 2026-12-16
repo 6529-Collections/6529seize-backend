@@ -141,28 +141,57 @@ function checkReservation(
     );
 }
 
+function assertRankedSplit(
+  action: string,
+  requested: Map<string, number>,
+  remaining: Map<string, number>,
+  available: Map<string, number>,
+  attempts: AirdropAttempt[]
+) {
+  // A prior batch may have confirmed before Launch recorded the credit.
+  // A pending transaction can still revert and cannot satisfy an earlier rank.
+  const confirmed = totals(
+    attempts
+      .filter((attempt) => attempt.confirmed)
+      .flatMap((attempt) => attempt.batches)
+      .filter((batch) => batch.action === action)
+      .flatMap((batch) => batch.recipients)
+  );
+  // Walk the server's ranking until the first missing or partially filled wallet.
+  // No later subscriber can be part of this sellout batch.
+  let included = 0;
+  for (const [wallet, due] of Array.from(remaining)) {
+    // Compare with the full allocation so a credited partial send cannot count twice.
+    if (confirmed.get(wallet) === due && due === available.get(wallet))
+      continue;
+    const count = requested.get(wallet);
+    if (count === undefined) break;
+    included++;
+    if (count < due) break;
+  }
+  if (included !== requested.size) throw allocationMismatch();
+}
+
 function requiresSupplyCap(
   batch: Batch,
   requested: Map<string, number>,
   remaining: Map<string, number>,
   available: Map<string, number>,
-  singleBatch: boolean
+  singleBatch: boolean,
+  attempts: AirdropAttempt[]
 ) {
-  // The saved plan or ranked subscription list determines the order.
-  // A caller can reorder or repeat recipient rows in the same batch.
-  const last = Array.from(remaining.keys())
-    .filter((wallet) => requested.has(wallet))
-    .at(-1);
+  let split = false;
   for (const [wallet, count] of Array.from(requested)) {
     const due = remaining.get(wallet) ?? 0;
     if (count > due || count > (available.get(wallet) ?? 0))
       throw allocationMismatch();
-    if (count === due) continue;
-    // The ranked selection may split only its last wallet at sellout.
-    if (!singleBatch || !subscriptionPhases[batch.action] || wallet !== last)
-      throw allocationMismatch();
+    if (count < due) split = true;
   }
-  return last !== undefined && requested.get(last) !== remaining.get(last);
+  if (!split) return false;
+  if (!singleBatch || !subscriptionPhases[batch.action])
+    throw allocationMismatch();
+  assertRankedSplit(batch.action, requested, remaining, available, attempts);
+  return true;
 }
 
 function allocationMismatch() {
@@ -226,7 +255,8 @@ export async function assertAvailableBatches(
         requested,
         remaining,
         available,
-        batches.length === 1
+        batches.length === 1,
+        attempts
       )
     ) {
       const total = recipients.reduce((sum, row) => sum + row.amount, 0);
