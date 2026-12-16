@@ -390,40 +390,44 @@ describe('DropPollsApiService', () => {
     expect(deps.dropPollsDb.replaceVoterVotes).not.toHaveBeenCalled();
   });
 
-  it('rejects votes after poll closing time', async () => {
-    jest.spyOn(Time, 'currentMillis').mockReturnValue(2_000);
-    const { service, deps } = createService();
-    deps.dropPollsDb.findPollByDropIdForUpdate.mockResolvedValue({
-      id: 'poll-1',
-      wave_id: 'wave-1',
-      drop_id: 'drop-1',
-      closing_time: 2_000,
-      multichoice: true,
-      anonymous: false
-    });
-    deps.wavesApiDb.findById.mockResolvedValueOnce({
-      id: 'wave-1',
-      created_by: 'creator-1',
-      admin_group_id: 'admin-group',
-      visibility_group_id: 'visibility-group',
-      chat_enabled: true,
-      chat_group_id: null
-    });
+  it.each(['poll-1', `0x${'ab'.repeat(32)}`])(
+    'rejects votes after poll closing time for %s',
+    async (pollId) => {
+      jest.spyOn(Time, 'currentMillis').mockReturnValue(2_000);
+      const { service, deps } = createService();
+      deps.dropPollsDb.findPollByDropIdForUpdate.mockResolvedValue({
+        id: pollId,
+        wave_id: 'wave-1',
+        drop_id: 'drop-1',
+        closing_time: 2_000,
+        multichoice: true,
+        anonymous: false
+      });
+      deps.wavesApiDb.findById.mockResolvedValueOnce({
+        id: 'wave-1',
+        created_by: 'creator-1',
+        admin_group_id: 'admin-group',
+        visibility_group_id: 'visibility-group',
+        chat_enabled: true,
+        chat_group_id: null
+      });
 
-    await expect(
-      service.vote(
-        {
-          dropId: 'drop-1',
-          voterId: 'voter-1',
-          options: [1]
-        },
-        {
-          authenticationContext: AuthenticationContext.fromProfileId('voter-1')
-        }
-      )
-    ).rejects.toThrow('Poll is closed');
-    expect(deps.dropPollsDb.replaceVoterVotes).not.toHaveBeenCalled();
-  });
+      await expect(
+        service.vote(
+          {
+            dropId: 'drop-1',
+            voterId: 'voter-1',
+            options: [1]
+          },
+          {
+            authenticationContext:
+              AuthenticationContext.fromProfileId('voter-1')
+          }
+        )
+      ).rejects.toThrow('Poll is closed');
+      expect(deps.dropPollsDb.replaceVoterVotes).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects restricted poll votes from users who cannot chat in the wave', async () => {
     jest.spyOn(Time, 'currentMillis').mockReturnValue(1_000);

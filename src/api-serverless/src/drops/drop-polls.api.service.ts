@@ -261,14 +261,15 @@ export class DropPollsApiService {
         if (!poll) {
           throw new NotFoundException(`Drop ${dropId} does not have a poll`);
         }
+        if (poll.closing_time <= Time.currentMillis()) {
+          throw new BadRequestException(`Poll is closed`);
+        }
         // Only the mirror writes these ballots, even if the freeze is lifted.
+        // Use the locked row so a separate lookup cannot race the mirror.
         if (isChainPollId(poll.id)) {
           throw new WavesOnChainException(
             'Vote in this poll on the 6529 Network.'
           );
-        }
-        if (poll.closing_time <= Time.currentMillis()) {
-          throw new BadRequestException(`Poll is closed`);
         }
         if (!poll.multichoice && uniqueOptions.length > 1) {
           throw new BadRequestException(`Poll does not allow multiple options`);
