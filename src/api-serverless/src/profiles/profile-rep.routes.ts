@@ -1,3 +1,5 @@
+import { profileRatingDisplay } from './profile-rating-display';
+import { isHelpBotCreditCategory } from '@/identity-chain-mirror/help-bot-credit-category';
 import { asyncRouter } from '../async.router';
 import { optionalQueryString } from '@/api/query-values';
 import {
@@ -28,7 +30,6 @@ import { ApiRepRating } from '../generated/models/ApiRepRating';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
-import { RequestContext } from '@/request.context';
 import { ApiRepCategoriesPage } from '@/api/generated/models/ApiRepCategoriesPage';
 import { ApiRepContributorsPage } from '@/api/generated/models/ApiRepContributorsPage';
 import { ApiRepOverview } from '@/api/generated/models/ApiRepOverview';
@@ -37,10 +38,15 @@ import { ApiRepDirection } from '@/api/generated/models/ApiRepDirection';
 import type { ApiProfileReceivedRepRatesState } from '@/api/generated/models/ApiProfileReceivedRepRatesState';
 
 const router = asyncRouter({ mergeParams: true });
+router.use((req, res, next) => {
+  if (req.method === 'GET') res.setHeader('X-6529-Display', 'finalized');
+  next();
+});
 
 async function getReceivedRatingsStats(
   raterProfileId: string | null,
-  targetProfileId: string | null
+  targetProfileId: string | null,
+  onCompleted: () => void
 ): Promise<ApiProfileReceivedRepRatesState> {
   const repRatesLeftForRater = raterProfileId
     ? await ratingsService.getRatesLeftOnMatterForProfile({
@@ -49,20 +55,34 @@ async function getReceivedRatingsStats(
       })
     : null;
 
-  const ratingStats = targetProfileId
-    ? await ratingsService.getAllRatingsForMatterOnProfileGroupedByCategories({
-        matter: RateMatter.REP,
-        matter_target_id: targetProfileId,
-        rater_profile_id: raterProfileId ?? null
-      })
-    : [];
+  const display = targetProfileId
+    ? await profileRatingDisplay(
+        targetProfileId,
+        'incoming',
+        'REP',
+        onCompleted
+      )
+    : null;
+  const ratingStats = display
+    ? display.received(raterProfileId)
+    : targetProfileId
+      ? await ratingsService.getAllRatingsForMatterOnProfileGroupedByCategories(
+          {
+            matter: RateMatter.REP,
+            matter_target_id: targetProfileId,
+            rater_profile_id: raterProfileId ?? null
+          }
+        )
+      : [];
 
-  const numberOfProfileReppers = targetProfileId
-    ? await ratingsService.getNumberOfRatersForMatterOnProfile({
-        matter: RateMatter.REP,
-        profile_id: targetProfileId
-      })
-    : 0;
+  const numberOfProfileReppers = display
+    ? display.contributors().length
+    : targetProfileId
+      ? await ratingsService.getNumberOfRatersForMatterOnProfile({
+          matter: RateMatter.REP,
+          profile_id: targetProfileId
+        })
+      : 0;
 
   return {
     total_rep_rating: ratingStats.reduce(
@@ -86,6 +106,7 @@ router.get(
   ) {
     const result = await ratingsService.getRatingsByRatersForMatter({
       queryParams: req.query,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed'),
       identity: req.params.identity,
       matter: RateMatter.REP
     });
@@ -112,7 +133,11 @@ router.get(
       ApiRepOverviewQuerySchema
     );
     const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
+    const ctx = {
+      timer,
+      authenticationContext,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed')
+    };
     const response = await profileRepOverviewApiService.getOverview(
       {
         identity: req.params.identity.toLowerCase(),
@@ -145,7 +170,11 @@ router.get(
       ApiRepCategoriesQuerySchema
     );
     const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
+    const ctx = {
+      timer,
+      authenticationContext,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed')
+    };
     const response = await profileRepOverviewApiService.getCategories(
       {
         identity: req.params.identity.toLowerCase(),
@@ -179,7 +208,11 @@ router.get(
       ApiRepCategoryContributorsQuerySchema
     );
     const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
+    const ctx = {
+      timer,
+      authenticationContext,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed')
+    };
     const response = await profileRepOverviewApiService.getCategoryContributors(
       {
         identity: params.identity.toLowerCase(),
@@ -225,7 +258,8 @@ router.get(
         );
     const response = await getReceivedRatingsStats(
       raterProfileId,
-      targetProfileId
+      targetProfileId,
+      () => res.setHeader('X-6529-Display', 'completed')
     );
     res.send(response);
   }
@@ -318,11 +352,22 @@ router.get(
     ) {
       res.send({ rating: 0 });
     } else {
-      const repRating = await ratingsService.getRepRating({
-        rater_profile_id: resolvedRaterProfileId ?? null,
-        target_profile_id: resolvedTargetProfileId,
-        category: category ?? null
-      });
+      const display =
+        category && isHelpBotCreditCategory(category)
+          ? null
+          : await profileRatingDisplay(
+              resolvedTargetProfileId,
+              'incoming',
+              'REP',
+              () => res.setHeader('X-6529-Display', 'completed')
+            );
+      const repRating =
+        display?.total(resolvedRaterProfileId ?? null, category ?? null) ??
+        (await ratingsService.getRepRating({
+          rater_profile_id: resolvedRaterProfileId ?? null,
+          target_profile_id: resolvedTargetProfileId,
+          category: category ?? null
+        }));
       res.send({
         rating: repRating
       });

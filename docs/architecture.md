@@ -5226,3 +5226,24 @@ environment's database that the mirror is current. Its
 close to the gateway's finalized height (`/v1/status`), and an `updated_at`
 (ms) from the last few minutes. `identity_chain_wallets` and
 `identity_chain_principals` have rows.
+
+### Completed 6529 Network profile reads
+
+For identities on the 6529 Network, public identity detail responses copy
+REP, NIC and level from the mapped principal's uncached head read. The shared
+identity fetcher retains its authoritative semantics. Profile ratings start
+at the ratings mirror cursor and history starts at the independent event
+ledger cursor. The API reads the gateway feed with the mirror network id
+and validates the finalized boundary, every subsequent parent link and the
+head marker. It replaces each changed rating key before sorting and paging.
+A zero removes the rating. Missing pages, changed cursors and unavailable
+gateway reads leave the finalized view intact. A fresh request reconstructs
+the branch, including after a same-height replacement. No provisional row
+is written to the database or published as a notification.
+
+Profile logs preserve visibility filters and pagination across the finalized
+event ledger and the request-local suffix. Ratings and identity details expose
+`X-6529-Display: completed` when the canonical read succeeds, or
+`X-6529-Display: finalized` when serving the existing fallback. The header
+describes the displayed scores or events only. Available credit and permissions
+remain authoritative on both paths.

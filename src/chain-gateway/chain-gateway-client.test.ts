@@ -4832,3 +4832,65 @@ describe('proxy TDH grants', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('completed display branch', () => {
+  const network = stamp(1).network;
+  const finalized = { height: 6, root: '0x' + '33'.repeat(32) };
+  const read = { ...stamp(7, 'head'), finalizedHeight: 6, headHeight: 7 };
+  const block = {
+    height: 7,
+    slot: 17,
+    root: read.root,
+    time: read.time,
+    recordsFrom: 0,
+    complete: true,
+    final: false,
+    parentRoot: finalized.root,
+    records: []
+  };
+  const page = {
+    from: 5,
+    through: 7,
+    finalized,
+    head: { height: 7, root: read.root },
+    blocks: [block]
+  };
+  const make = (data: unknown) =>
+    setup((call) =>
+      path(call) === '/v1/status'
+        ? status(6)
+        : { status: 200, json: { read, data, next: '7' } }
+    );
+  it('returns the complete branch, including empty blocks, uncached', async () => {
+    const { client, calls } = make(page);
+    for (let i = 0; i < 2; i++)
+      expect((await client.getCompletedChanges(5, { network })).head).toEqual([
+        block
+      ]);
+    expect(calls.filter((call) => call.url.includes('at=head'))).toHaveLength(
+      2
+    );
+  });
+  it('discards a partial page', async () => {
+    expect(
+      (
+        await make({ ...page, head: undefined }).client.getCompletedChanges(5, {
+          network
+        })
+      ).head
+    ).toBeNull();
+  });
+  it.each([
+    { parentRoot: read.root },
+    { root: finalized.root },
+    { complete: false },
+    { final: true }
+  ])('rejects a broken branch %j', async (patch) => {
+    await expect(
+      make({
+        ...page,
+        blocks: [{ ...block, ...patch }]
+      }).client.getCompletedChanges(5, { network })
+    ).rejects.toThrow();
+  });
+});

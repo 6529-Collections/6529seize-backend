@@ -1,3 +1,4 @@
+import { profileRatingDisplay } from './profile-rating-display';
 import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
 import { NotFoundException } from '@/exceptions';
 import {
@@ -37,18 +38,25 @@ export class ProfileCicOverviewApiService {
       readonly page: number;
       readonly page_size: number;
     },
-    ctx: RequestContext
+    ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiCicOverview> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
+    const source =
+      (await profileRatingDisplay(
+        contextProfileId,
+        direction,
+        'CIC',
+        ctx.onCompleted
+      )) ?? this.profileCicOverviewDb;
     const authenticatedProfileId =
       ctx.authenticationContext?.getActingAsId() ?? null;
     const [overviewStats, contributorsPage] = await Promise.all([
-      this.profileCicOverviewDb.getCicOverviewStats({
+      source.getCicOverviewStats({
         contextProfileId,
         direction,
         authenticatedProfileId
       }),
-      this.profileCicOverviewDb.getCicContributorsPage({
+      source.getCicContributorsPage({
         contextProfileId,
         direction,
         page,
@@ -81,16 +89,22 @@ export class ProfileCicOverviewApiService {
       readonly page: number;
       readonly page_size: number;
     },
-    ctx: RequestContext
+    ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiCicContributorsPage> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
-    const contributorsPage =
-      await this.profileCicOverviewDb.getCicContributorsPage({
+    const source =
+      (await profileRatingDisplay(
         contextProfileId,
         direction,
-        page,
-        page_size
-      });
+        'CIC',
+        ctx.onCompleted
+      )) ?? this.profileCicOverviewDb;
+    const contributorsPage = await source.getCicContributorsPage({
+      contextProfileId,
+      direction,
+      page,
+      page_size
+    });
     return this.mapContributorsPage(contributorsPage, ctx);
   }
 

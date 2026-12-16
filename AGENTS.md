@@ -525,3 +525,14 @@ Do **not** create new migrations for table creation or schema changes unless the
 # Deployment plan
 
 Any time you finish a development, list all the lambdas that need to be redeployed and their deployment order.
+
+## 6529 Network display reads
+
+Show successful 6529 Network effects when their canonical block completes.
+Use uncached, network-bound head state or a verified whole branch above the
+matching mirror cursor. Replace provisional state on every refresh, including
+same-height reorgs. Never count pending transactions, failed operations or
+duplicate effects. On gaps or invalid data, fall back to a coherent finalized
+view. Keep authorization, available credit, ownership, settlement, notifications,
+durable indexing and other networks on their existing authoritative rules.
+Test rollback, partial responses and isolation before changing a read path.
