@@ -24,6 +24,7 @@ import {
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
 import {
+  MuseumTransferEvidenceError,
   reconcileManual,
   verifiedMuseumReverts
 } from '@/drop-forge/drop-forge.manual';
@@ -1375,7 +1376,10 @@ export class DropForgeWorker {
       await this.chain.verify(record.data, action, false, artistPaymentCap);
       return true;
     } catch (error) {
-      if (error instanceof LaunchWalletBlockError) {
+      if (
+        error instanceof LaunchWalletBlockError ||
+        error instanceof MuseumTransferEvidenceError
+      ) {
         const attempted = { ...action };
         if (action.broadcast_possible === false)
           clearUnsubmittedAction(action, pending);

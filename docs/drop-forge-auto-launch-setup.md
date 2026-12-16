@@ -314,7 +314,7 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 
 | Order | Deployment unit | What must be available before continuing |
 | ----- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`; synchronize launch, signer, evidence, preparation/jobs, settings, funding, readiness and `transaction_scan_checkpoints` tables |
+| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Confirm the Drop Forge evidence table has the `museum_transfer` column before updating the API or launch worker. This also synchronizes launch, signer, preparation/jobs, settings, funding, readiness and `transaction_scan_checkpoints` tables. |
 | 2 | Existing `transactionsLoop` service | The configured creator consumer completes normal discovery. After enabling Automatic launch, inspect the bounded finalized scan coverage before post-mint execution |
 | 3 | New `dropForgeLaunchHandler` | Launch Lambda, queue/DLQ, alarms and shared Scheduler group |
 | 4 | New `memesDistributionHandler` | Distribution Lambda, queue/DLQ and alarms; watchdogs use the group from step 3 |

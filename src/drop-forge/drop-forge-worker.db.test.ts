@@ -1,3 +1,5 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { storeEvidence } from '@/drop-forge/drop-forge.evidence';
 import { JsonRpcProvider, Transaction, ZeroAddress } from 'ethers';
 import { DropForgeWorker } from '@/drop-forge/drop-forge.worker';
 import {
@@ -129,6 +131,68 @@ describe('Drop Forge durable worker', () => {
     expect(saved.data.actions[1].hash).toBeUndefined();
     expect(saved.data.manual_transactions?.[0].state).toBe('PENDING');
   });
+  it.each([false, true])(
+    'holds a Museum signature only if broadcast was possible: %s',
+    async (broadcastPossible) => {
+      const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+      const draft = testLaunchData();
+      const raw = await signer.sign(
+        await chain.prepare(draft, draft.actions[1])
+      );
+      const museumHash = '0x' + '99'.repeat(32);
+      await repository.wallet(
+        walletId,
+        async (pending, ctx) => {
+          await repository.change(
+            id,
+            (record) => {
+              const action = record.data.actions[1];
+              action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
+              action.state = 'SIGNED';
+              action.hash = Transaction.from(raw).hash!;
+              action.signed_tx = raw;
+              action.broadcast_possible = broadcastPossible;
+              pending.action_id = action.id;
+              pending.launch_id = id;
+            },
+            ctx
+          );
+          await storeEvidence(
+            testConfig,
+            1,
+            museumHash,
+            undefined,
+            ctx,
+            undefined,
+            true
+          );
+        },
+        {}
+      );
+
+      await worker.tick(id);
+
+      expect(chain.broadcast).not.toHaveBeenCalled();
+      const saved = (await read())!;
+      expect(saved.data.actions[1].state).toBe(
+        broadcastPossible ? 'SIGNED' : 'PENDING'
+      );
+      expect(saved.data.actions[1].signed_tx).toBe(
+        broadcastPossible ? raw : undefined
+      );
+      expect(saved.data.actions[1].attempt_error).toContain(
+        'outcome is still uncertain'
+      );
+      await repository.wallet(
+        walletId,
+        async (pending) => {
+          expect(pending.launch_id).toBe(broadcastPossible ? id : null);
+        },
+        {}
+      );
+    }
+  );
+
   it.each([
     { capacity: 0, phase2: [], publicDrop: [], unfilled: [8, 3] },
     { capacity: 4, phase2: [3, 1], publicDrop: [], unfilled: [4, 3] },

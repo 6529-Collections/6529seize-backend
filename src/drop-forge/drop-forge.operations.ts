@@ -42,6 +42,7 @@ import {
 import {
   hasReservedNonMuseumAllocation,
   isNetworkMuseumTransfer,
+  museumCopiesInTransfer,
   tagManualConfiguration,
   verifiedMuseumReverts
 } from '@/drop-forge/drop-forge.manual';
@@ -285,15 +286,15 @@ async function prepareManualSubmission(
     calldata = (
       await chain.inspectTransaction(config.creator, claim, hash, wallet)
     ).calldata;
-  const category = claimSubmissionCategory(
+  const { category, museumTransfer } = classifyClaimSubmission(
     claim,
     calldata,
     data,
     owned?.action,
     hintedCategory
   );
-  if (category === 'NETWORK_MUSEUM_AIRDROP') {
-    await archiveMuseumSubmission(config, id, claim, hash, ctx);
+  if (museumTransfer) {
+    await archiveMuseumSubmission(config, id, claim, hash, category, ctx);
   } else {
     await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
   }
@@ -305,28 +306,41 @@ async function prepareManualSubmission(
   };
 }
 
-function claimSubmissionCategory(
+function classifyClaimSubmission(
   claim: number,
   calldata: string | undefined,
   data: LaunchRecord['data'] | undefined,
   reservedAction: string | undefined,
   category: string | undefined
-): string | undefined {
+): { category: string | undefined; museumTransfer: boolean } {
+  const ordinary = { category, museumTransfer: false };
   if (
     category !== 'NETWORK_MUSEUM_AIRDROP' &&
     airdropPolicyForMint(claim) !== NETWORK_MUSEUM_AIRDROP_POLICY
   )
-    return category;
-  const museumTransfer =
-    !!calldata &&
-    isNetworkMuseumTransfer(claimAbi.parseTransaction({ data: calldata }));
-  if (category === 'NETWORK_MUSEUM_AIRDROP' && !museumTransfer)
+    return ordinary;
+  const decoded = calldata
+    ? claimAbi.parseTransaction({ data: calldata })
+    : null;
+  const exactMuseumTransfer = isNetworkMuseumTransfer(decoded);
+  if (category === 'NETWORK_MUSEUM_AIRDROP' && !exactMuseumTransfer)
     throw new LaunchSafetyError(
       'The transaction must send exactly one copy to the Network Museum'
     );
-  if (!museumTransfer || hasReservedNonMuseumAllocation(data, reservedAction))
-    return category;
-  return 'NETWORK_MUSEUM_AIRDROP';
+  if (exactMuseumTransfer)
+    return hasReservedNonMuseumAllocation(data, reservedAction)
+      ? ordinary
+      : { category: 'NETWORK_MUSEUM_AIRDROP', museumTransfer: true };
+
+  // A mixed airdrop keeps its category for reconciliation. Guard the Museum
+  // copy independently when the category cannot account for what was sent.
+  const copies = museumCopiesInTransfer(decoded);
+  return {
+    category,
+    museumTransfer:
+      copies > BigInt(0) &&
+      !hasReservedNonMuseumAllocation(data, category, copies)
+  };
 }
 
 function manualSignerLockId(
@@ -340,6 +354,7 @@ async function archiveMuseumSubmission(
   id: string,
   claim: number,
   hash: string,
+  category: string | undefined,
   ctx: RequestContext
 ): Promise<void> {
   // Commit the hash before updating Launch, under the same lock as BEGIN.
@@ -353,7 +368,7 @@ async function archiveMuseumSubmission(
         config,
         claim,
         hash,
-        action ?? 'NETWORK_MUSEUM_AIRDROP',
+        action ?? category,
         txCtx,
         undefined,
         true

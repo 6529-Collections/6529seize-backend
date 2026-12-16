@@ -432,6 +432,77 @@ describe('Museum transaction evidence before a launch', () => {
     }
   );
 
+  it('guards a Museum copy archived as part of an unclassified airdrop', async () => {
+    record.data.claim_id = 595;
+    const proofs: Awaited<ReturnType<typeof evidence.evidenceForClaim>> = [];
+    jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue(proofs);
+    jest
+      .spyOn(evidence, 'storeEvidence')
+      .mockImplementation(
+        async (
+          _config,
+          _claim,
+          storedHash,
+          action,
+          _ctx,
+          _replaceAction,
+          museumTransfer
+        ) => {
+          proofs.push({
+            hash: storedHash,
+            action,
+            ...(museumTransfer ? { museum_transfer: true as const } : {})
+          });
+        }
+      );
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: claimAbi.encodeFunctionData('airdrop', [
+          testConfig.creator,
+          595,
+          [testConfig.receiver, NETWORK_MUSEUM_ALLOCATION.address],
+          [2, 1]
+        ]),
+        receipt: null
+      });
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'receipt')
+      .mockResolvedValue(null);
+
+    await coordinateManual(
+      595,
+      testConfig.signer,
+      'SUBMIT',
+      undefined,
+      hash,
+      undefined,
+      {}
+    );
+    expect(proofs).toEqual([
+      { hash, action: undefined, museum_transfer: true }
+    ]);
+    expect(record.data.manual_transactions).toMatchObject([
+      { hash, action: undefined }
+    ]);
+    await expect(
+      coordinateManual(
+        595,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      )
+    ).rejects.toThrow('requires a confirmed revert');
+  });
+
   it.each([
     { matchingAllocation: true, category: 'ARTIST_AIRDROP' },
     { matchingAllocation: false, category: hint }

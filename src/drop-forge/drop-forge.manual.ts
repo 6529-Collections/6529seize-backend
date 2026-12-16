@@ -45,6 +45,21 @@ export function isNetworkMuseumTransfer(
   );
 }
 
+export function museumCopiesInTransfer(
+  decoded: TransactionDescription | null
+): bigint {
+  if (decoded?.name !== 'airdrop') return BigInt(0);
+  const recipients = decoded.args[2] as string[];
+  const amounts = decoded.args[3] as bigint[];
+  return recipients.reduce(
+    (copies, address, index) =>
+      address.toLowerCase() === NETWORK_MUSEUM_ALLOCATION.address.toLowerCase()
+        ? copies + (amounts[index] ?? BigInt(0))
+        : copies,
+    BigInt(0)
+  );
+}
+
 export function matchesManualAction(
   label: string | undefined,
   phase: number,
@@ -156,7 +171,8 @@ function availableAirdrops(record: LaunchRecord): LaunchAction[] {
 
 export function hasReservedNonMuseumAllocation(
   data: LaunchRecord['data'] | undefined,
-  actionHint: string | undefined
+  actionHint: string | undefined,
+  copies = BigInt(NETWORK_MUSEUM_ALLOCATION.count)
 ): boolean {
   if (
     !data ||
@@ -165,7 +181,7 @@ export function hasReservedNonMuseumAllocation(
     actionHint === 'NETWORK_MUSEUM_AIRDROP'
   )
     return false;
-  return data.actions.some(
+  const matchingActions = data.actions.filter(
     (action) =>
       action.kind === 'AIRDROP' &&
       manualAllocationAvailable(action) &&
@@ -174,14 +190,19 @@ export function hasReservedNonMuseumAllocation(
         action.phase,
         actionHint,
         !!data.separate_public_airdrops
-      ) &&
-      (action.remaining_recipients ?? action.recipients).some(
-        (row) =>
-          row.address.toLowerCase() ===
-            NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
-          row.amount >= NETWORK_MUSEUM_ALLOCATION.count
       )
   );
+  const remaining = matchingActions
+    .flatMap((action) => action.remaining_recipients ?? action.recipients)
+    .reduce(
+      (count, row) =>
+        row.address.toLowerCase() ===
+        NETWORK_MUSEUM_ALLOCATION.address.toLowerCase()
+          ? count + BigInt(row.amount)
+          : count,
+      BigInt(0)
+    );
+  return remaining >= copies;
 }
 
 function assertUnambiguousAllocations(
@@ -564,6 +585,8 @@ export async function reconcileManual(
   return waiting.size === 0;
 }
 
+export class MuseumTransferEvidenceError extends LaunchSafetyError {}
+
 export async function verifiedMuseumReverts(
   config: DropForgeConfig,
   chain: Pick<LaunchChain, 'receipt'>,
@@ -582,14 +605,14 @@ export async function verifiedMuseumReverts(
     proofs.map(async ({ hash }) => {
       const receipt = await chain.receipt(hash);
       if (receipt?.status === 1)
-        throw new LaunchSafetyError(
+        throw new MuseumTransferEvidenceError(
           'The Network Museum airdrop is already completed'
         );
       if (
         receipt?.status !== 0 ||
         receipt.confirmations < requiredConfirmations
       )
-        throw new LaunchSafetyError(
+        throw new MuseumTransferEvidenceError(
           `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
         );
       return [hash.toLowerCase(), receipt] as const;
