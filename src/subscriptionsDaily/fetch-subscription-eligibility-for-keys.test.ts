@@ -7,7 +7,8 @@ import {
 } from './db.subscriptions';
 import {
   fetchDailySubscriptionEligibilityBasis,
-  fetchSubscriptionEligibilityForecast
+  fetchSubscriptionEligibilityForecast,
+  getRolloverCardEligibility
 } from './subscription-eligibility.db';
 import {
   resolveFinalSubscriptionCount,
@@ -35,6 +36,7 @@ class MockSqlExecutor extends SqlExecutor {
       pendingMintOwner?: boolean;
       openingSets?: number;
       previousSets: number;
+      uniqueByKey?: Record<string, number>;
     }
   ) {
     super();
@@ -88,7 +90,9 @@ class MockSqlExecutor extends SqlExecutor {
         .filter((key) => setsByKey[key] !== undefined)
         .map((key) => ({
           consolidation_key: key,
-          sets: setsByKey[key]
+          sets: setsByKey[key],
+          unique_cards:
+            this.opening?.uniqueByKey?.[key] ?? this.opening?.count ?? 30
         })) as T[];
     }
     throw new Error(`Unexpected query: ${sql}`);
@@ -175,6 +179,97 @@ describe('fetchSubscriptionEligibility (single key, unchanged behavior)', () => 
 });
 
 describe('season rollover eligibility', () => {
+  it('rechecks only impossible multi-set totals in one daily batch and leaves projections alone', async () => {
+    const executor = new MockSqlExecutor(
+      17,
+      { regular: 10, '0xrollover': 10, missing: 10, one: 1, zero: 0 },
+      {
+        count: 39,
+        start: 556,
+        previousSets: 5,
+        openingSets: 8,
+        uniqueByKey: { '0xrollover': 38, missing: 38, one: 38, zero: 1 }
+      }
+    );
+    setSqlExecutor(executor);
+    const keys = ['regular', '0xrollover', 'missing', 'one', 'zero'];
+    const reads = { forcePool: DbPoolName.WRITE };
+    const basis = await fetchDailySubscriptionEligibilityBasis(595);
+    expect(
+      await fetchSubscriptionEligibilityForKeys(keys, reads, basis)
+    ).toEqual(
+      new Map([
+        ['regular', 10],
+        ['0xrollover', 8],
+        ['missing', 1],
+        ['one', 1],
+        ['zero', 1]
+      ])
+    );
+    expect(
+      (await fetchSubscriptionEligibilityForKeys(keys)).get('0xrollover')
+    ).toBe(10);
+    await fetchSubscriptionEligibilityForKeys(
+      ['regular', 'one', 'zero'],
+      reads,
+      basis
+    );
+    expect(
+      executor.queries.filter((q) =>
+        q.sql.includes('FROM nft_owners_consolidation')
+      )
+    ).toEqual([
+      expect.objectContaining({
+        options: reads,
+        sql: expect.stringContaining('token_id IN (:tokenIds)'),
+        params: expect.objectContaining({
+          tokenIds: Array.from({ length: 39 }, (_, i) => 556 + i),
+          cardCount: 39,
+          chunk: ['0xrollover', 'missing']
+        })
+      })
+    ]);
+  });
+
+  it('previews the next season only from midnight UTC on the last scheduled mint day', async () => {
+    jest.useFakeTimers();
+    try {
+      const current = { count: 38, start: 556, previousSets: 3 };
+      setSqlExecutor(new MockSqlExecutor(17, { regular: 10 }, current));
+      const forecast = () => fetchSubscriptionEligibilityForecast('regular');
+      jest.setSystemTime(new Date('2026-12-29T23:59:59Z'));
+      expect(await forecast()).toEqual({ nextEligibility: 10 });
+      jest.setSystemTime(new Date('2026-12-30T00:00:00Z'));
+      const { rollover } = await forecast();
+      expect(getRolloverCardEligibility(594, rollover)).toBeUndefined();
+      for (const id of [595, 596, 597]) {
+        expect(getRolloverCardEligibility(id, rollover)).toEqual({
+          count: 10,
+          estimated: true
+        });
+      }
+      for (const id of [598, 633]) {
+        expect(getRolloverCardEligibility(id, rollover)).toEqual({
+          count: null,
+          estimated: true
+        });
+      }
+      expect(getRolloverCardEligibility(634, rollover)).toBeUndefined();
+      current.count = 39;
+      const indexed = await forecast();
+      expect(getRolloverCardEligibility(595, indexed.rollover)).toEqual({
+        count: 10,
+        estimated: false
+      });
+      expect(getRolloverCardEligibility(598, indexed.rollover)).toEqual({
+        count: null,
+        estimated: true
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('identifies the first scheduled January drop before the season index has an opening row', async () => {
     const first = getMintNumberForMintDate(new Date('2027-01-01T00:00:00Z'));
     setSqlExecutor(
@@ -238,9 +333,8 @@ describe('season rollover eligibility', () => {
       expect(executor.queries).toContainEqual(
         expect.objectContaining({
           params: expect.objectContaining({
-            first: 101,
-            last: 100 + count,
-            openingCount: count
+            tokenIds: [101, 102, 103].slice(0, count),
+            cardCount: count
           })
         })
       );
@@ -360,7 +454,8 @@ describe('season rollover eligibility', () => {
 
     opening.end = 102;
     await expect(fetchDailySubscriptionEligibilityBasis(103)).resolves.toEqual({
-      seasonId: 17
+      seasonId: 17,
+      verifySeason: { first: 71, last: 100, count: 30 }
     });
   });
 
@@ -424,9 +519,8 @@ describe('season rollover eligibility', () => {
         expect(executor.queries[1]?.params?.seasonId).toBe(seasonId);
       } else {
         expect(executor.queries[1]?.params).toMatchObject({
-          first: 101,
-          last: 103,
-          openingCount: 3
+          tokenIds: [101, 102, 103],
+          cardCount: 3
         });
       }
     }

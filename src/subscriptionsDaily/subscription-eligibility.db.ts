@@ -15,7 +15,8 @@ import {
   getMintNumberForMintDate,
   getSeasonIndexForDate,
   getSeasonStartDate,
-  nextMintDateOnOrAfter
+  nextMintDateOnOrAfter,
+  startOfUtcDay
 } from '@/memes-calendar/calendar';
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import {
@@ -36,10 +37,11 @@ interface IndexedSeason {
 
 export interface SubscriptionEligibilityBasis {
   readonly seasonId: number | null;
-  readonly openingCards?: OpeningCards;
+  readonly openingCards?: CardRange;
+  readonly verifySeason?: CardRange;
 }
 
-interface OpeningCards {
+interface CardRange {
   readonly first: number;
   readonly last: number;
   readonly count: number;
@@ -48,6 +50,7 @@ interface OpeningCards {
 interface SubscriptionRolloverForecast {
   readonly firstTokenId: number;
   readonly lastTokenId: number;
+  /** Zero only for the preview while the preceding season’s final mint is outstanding. */
   readonly nextCardPosition: number;
   readonly previousSeasonEligibility: number;
   readonly currentSeasonEligibility: number | null;
@@ -65,7 +68,10 @@ export function getRolloverCardEligibility(
   if (!rollover || tokenId < rollover.firstTokenId) return undefined;
   const position = tokenId - rollover.firstTokenId + 1;
   if (position <= SUBSCRIPTION_OPENING_CARDS) {
-    return { count: rollover.previousSeasonEligibility, estimated: false };
+    return {
+      count: rollover.previousSeasonEligibility,
+      estimated: rollover.nextCardPosition === 0
+    };
   }
   if (
     rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS &&
@@ -151,13 +157,25 @@ export async function fetchDailySubscriptionEligibilityBasis(
   const basis = selectBasis(latest, previous);
   if (basis.openingCards) {
     await assertOpeningOwnershipReady(tokenId, basis.openingCards);
+    return basis;
   }
-  return basis;
+  // Only the daily list verifies cached totals. The previous season is
+  // still the basis when the new season already has one or two cards.
+  const season = basis.seasonId === Number(latest.id) ? latest : previous;
+  if (!season) return basis;
+  return {
+    ...basis,
+    verifySeason: {
+      first: Number(season.start_index),
+      last: Number(season.end_index),
+      count: Number(season.count)
+    }
+  };
 }
 
 async function assertOpeningOwnershipReady(
   tokenId: number,
-  openingCards: OpeningCards
+  openingCards: CardRange
 ): Promise<void> {
   const { ready, indexedCards, mintBlock, ownerBlock, pendingMintOwner } =
     await loadOpeningOwnership(openingCards, PRIMARY);
@@ -169,7 +187,7 @@ async function assertOpeningOwnershipReady(
 }
 
 async function loadOpeningOwnership(
-  { first, last, count }: OpeningCards,
+  { first, last, count }: CardRange,
   options?: DbQueryOptions
 ) {
   // The owner loop commits its consolidated holdings before advancing the
@@ -231,8 +249,7 @@ async function readProfileEligibility(
   return eligibility.get(key) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY;
 }
 
-function startsScheduledSeason(tokenId: number): boolean {
-  const mintDate = dateFromMintNumber(tokenId);
+function startsScheduledSeason(tokenId: number, mintDate: Date): boolean {
   const seasonStart = getSeasonStartDate(getSeasonIndexForDate(mintDate));
   return (
     tokenId === getMintNumberForMintDate(nextMintDateOnOrAfter(seasonStart))
@@ -245,10 +262,33 @@ function lastScheduledTokenInSeason(firstTokenId: number): number {
   return getMintNumberForMintDate(nextMintDateOnOrAfter(nextSeasonStart)) - 1;
 }
 
+function scheduledRollover(
+  nextTokenId: number,
+  nextEligibility: number
+): SubscriptionRolloverForecast | undefined {
+  const mintDate = dateFromMintNumber(nextTokenId);
+  let firstTokenId = nextTokenId;
+  if (!startsScheduledSeason(nextTokenId, mintDate)) {
+    // Upcoming Drops shows next season from 00:00 UTC on the last mint
+    // day. Keep settings and the closing card on their existing basis.
+    if (+startOfUtcDay(mintDate) !== +startOfUtcDay(new Date())) return;
+    firstTokenId++;
+    if (!startsScheduledSeason(firstTokenId, dateFromMintNumber(firstTokenId)))
+      return;
+  }
+  return {
+    firstTokenId,
+    lastTokenId: lastScheduledTokenInSeason(firstTokenId),
+    nextCardPosition: firstTokenId === nextTokenId ? 1 : 0,
+    previousSeasonEligibility: nextEligibility,
+    currentSeasonEligibility: null
+  };
+}
+
 async function projectOpeningEligibility(
   key: string,
   seasonId: number,
-  openingCards: OpeningCards,
+  openingCards: CardRange,
   options?: DbQueryOptions
 ): Promise<number | null> {
   if (openingCards.count === 0) return null;
@@ -282,26 +322,11 @@ export async function fetchSubscriptionEligibilityForecast(
   const basis = selectBasis(latest, previous);
   const nextTokenId = Number(latest.end_index) + 1;
   const indexedCount = Number(latest.count);
-  if (
-    indexedCount > SUBSCRIPTION_OPENING_CARDS &&
-    startsScheduledSeason(nextTokenId)
-  ) {
-    const nextEligibility = await readProfileEligibility(key, basis, options);
-    return {
-      nextEligibility,
-      rollover: {
-        firstTokenId: nextTokenId,
-        lastTokenId: lastScheduledTokenInSeason(nextTokenId),
-        nextCardPosition: 1,
-        previousSeasonEligibility: nextEligibility,
-        currentSeasonEligibility: null
-      }
-    };
-  }
   if (indexedCount < 1 || indexedCount > SUBSCRIPTION_OPENING_CARDS) {
-    return {
-      nextEligibility: await readProfileEligibility(key, basis, options)
-    };
+    const nextEligibility = await readProfileEligibility(key, basis, options);
+    if (indexedCount < 1) return { nextEligibility };
+    const rollover = scheduledRollover(nextTokenId, nextEligibility);
+    return rollover ? { nextEligibility, rollover } : { nextEligibility };
   }
 
   const firstTokenId = Number(latest.start_index);
@@ -362,44 +387,79 @@ export async function fetchSubscriptionSets(
   );
   if (basis?.seasonId == null) return eligibility;
 
-  const { openingCards, seasonId } = basis;
-  // The season metadata can include card 3 while the cached set total still
-  // covers two cards. At the crossover, derive sets from all three holdings.
-  const sql = openingCards
-    ? `SELECT consolidation_key, MIN(balance) AS sets
-       FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
-       WHERE contract = :contract AND token_id BETWEEN :first AND :last
-         AND consolidation_key IN (:chunk) AND balance > 0
-       GROUP BY consolidation_key HAVING COUNT(*) = :openingCount`
-    : `SELECT consolidation_key, sets FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
-       WHERE consolidation_key IN (:chunk) AND season = :seasonId`;
-  const params = openingCards
-    ? {
-        first: openingCards.first,
-        last: openingCards.last,
-        contract: MEMES_CONTRACT,
-        openingCount: openingCards.count
-      }
-    : { seasonId };
-  const tasks: (() => Promise<void>)[] = [];
+  const { openingCards, seasonId, verifySeason } = basis;
   for (let i = 0; i < distinctKeys.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
     const chunk = distinctKeys.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
-    tasks.push(async () => {
-      const rows = await db.execute<EligibilityRow>(
-        sql,
-        { ...params, chunk },
-        options
-      );
-      for (const row of rows) {
-        eligibility.set(
-          row.consolidation_key.toLowerCase(),
-          normalizeSubscriptionEligibility(row.sets)
-        );
+    // Card 4 always uses per-card holdings. For other daily lists only
+    // recheck accounts claiming multiple sets without all distinct cards.
+    if (openingCards) {
+      await readCompleteSets(db, chunk, openingCards, eligibility, options);
+      continue;
+    }
+    const rows = await db.execute<
+      EligibilityRow & { unique_cards: number | string }
+    >(
+      `SELECT consolidation_key, sets, \`unique\` AS unique_cards
+       FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
+       WHERE consolidation_key IN (:chunk) AND season = :seasonId`,
+      { seasonId, chunk },
+      options
+    );
+    const suspect: string[] = [];
+    for (const row of rows) {
+      const key = row.consolidation_key.toLowerCase();
+      const sets = normalizeSubscriptionEligibility(row.sets);
+      if (
+        verifySeason &&
+        sets > MINIMUM_SUBSCRIPTION_ELIGIBILITY &&
+        Number(row.unique_cards) !== verifySeason.count
+      ) {
+        suspect.push(key);
+      } else {
+        eligibility.set(key, sets);
       }
-    });
+    }
+    if (verifySeason && suspect.length) {
+      await readCompleteSets(db, suspect, verifySeason, eligibility, options);
+    }
   }
-  await inSequence(tasks);
   return eligibility;
+}
+
+// Keys missing any card keep the minimum assigned when the map was created.
+async function readCompleteSets(
+  db: SqlExecutor,
+  chunk: readonly string[],
+  cards: CardRange,
+  eligibility: Map<string, number>,
+  options?: DbQueryOptions
+): Promise<void> {
+  // The primary key starts with token_id. Exact IDs let MySQL include
+  // contract and consolidation_key in the index lookup for sparse batches.
+  const tokenIds = Array.from(
+    { length: cards.last - cards.first + 1 },
+    (_, index) => cards.first + index
+  );
+  const rows = await db.execute<EligibilityRow>(
+    `SELECT consolidation_key, MIN(balance) AS sets
+       FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
+       WHERE contract = :contract AND token_id IN (:tokenIds)
+         AND consolidation_key IN (:chunk) AND balance > 0
+       GROUP BY consolidation_key HAVING COUNT(*) = :cardCount`,
+    {
+      tokenIds,
+      contract: MEMES_CONTRACT,
+      cardCount: cards.count,
+      chunk
+    },
+    options
+  );
+  for (const row of rows) {
+    eligibility.set(
+      row.consolidation_key.toLowerCase(),
+      normalizeSubscriptionEligibility(row.sets)
+    );
+  }
 }
 
 interface EligibilityRow {

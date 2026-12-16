@@ -30,6 +30,7 @@ import {
 import { fetchPaginated } from '@/db-api';
 import { DbPoolName } from '@/db-query.options';
 import {
+  NFTSubscription as StoredSubscription,
   SubscriptionBalance,
   SubscriptionMode
 } from '@/entities/ISubscription';
@@ -133,7 +134,9 @@ export async function fetchDetailsForConsolidationKey(
     automatic: !!mode?.automatic,
     subscribe_all_editions: !!mode?.subscribe_all_editions,
     subscription_eligibility_count: nextEligibility,
-    ...(rollover && rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS
+    ...(rollover &&
+    rollover.nextCardPosition > 0 &&
+    rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS
       ? {
           eligibility_rollover: {
             next_card_position: rollover.nextCardPosition,
@@ -277,15 +280,19 @@ async function updateSubscriptionModeInternal(
     { consolidationKey, log },
     { wrappedConnection }
   );
-  await updateSubscriptionsAfterModeChange(
+  const cutoff = await updateSubscriptionsAfterModeChange(
     consolidationKey,
     automatic,
     wrappedConnection
   );
-  await synchronizeAutomaticSubscriptionQuantities([consolidationKey], {
-    connection: wrappedConnection,
-    timer: undefined
-  });
+  await synchronizeAutomaticSubscriptionQuantities(
+    [consolidationKey],
+    {
+      connection: wrappedConnection,
+      timer: undefined
+    },
+    cutoff
+  );
 }
 
 async function updateSubscriptionsAfterModeChange(
@@ -344,6 +351,7 @@ async function updateSubscriptionsAfterModeChange(
     );
   });
   await Promise.all(promises);
+  return maxMemeId;
 }
 
 export async function updateSubscribeAllEditions(
@@ -414,6 +422,23 @@ async function updateSubscribeAllEditionsInternal(
   });
 }
 
+// A persisted automatic row may still hold the next card's quantity.
+// Only an open, automatic all-editions request follows a card-specific estimate.
+function followsEstimate(
+  subscription: StoredSubscription | undefined,
+  mode: SubscriptionMode | null,
+  eligibility: ReturnType<typeof getRolloverCardEligibility>
+): boolean {
+  return !!(
+    subscription?.subscribed &&
+    subscription.automatic_subscription &&
+    mode?.automatic &&
+    mode.subscribe_all_editions &&
+    eligibility?.estimated &&
+    eligibility.count !== null
+  );
+}
+
 export async function fetchUpcomingMemeSubscriptions(
   consolidationKey: string,
   cardCount: number
@@ -429,7 +454,7 @@ export async function fetchUpcomingMemeSubscriptions(
     scope.tables.key
   );
 
-  const results: NFTSubscription[] = await sqlExecutor.execute(
+  const results: StoredSubscription[] = await sqlExecutor.execute(
     `SELECT
           *
         FROM
@@ -465,7 +490,10 @@ export async function fetchUpcomingMemeSubscriptions(
       subscribed: sub
         ? sub.subscribed
         : id > cutoffMemeId && (mode?.automatic ?? false),
-      subscribed_count: sub?.subscribed_count ?? defaultCount,
+      subscribed_count:
+        id > cutoffMemeId && followsEstimate(sub, mode, eligibility)
+          ? defaultCount
+          : (sub?.subscribed_count ?? defaultCount),
       ...(eligibility
         ? {
             eligibility_count: eligibility.count,
@@ -514,11 +542,21 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   }
 
   if (subscription?.subscribed) {
+    const projected =
+      followsEstimate(
+        subscription,
+        mode,
+        getRolloverCardEligibility(memeId, forecast.rollover)
+      ) && memeId > (await getSubscriptionCutoffMemeId());
     return {
       subscribed: true,
       eligibility: subscriptionEligibility,
-      count: subscription.subscribed_count ?? 1,
-      source: ApiUpcomingMemeSubscriptionStatusSourceEnum.Manual
+      count: projected
+        ? subscriptionEligibility
+        : (subscription.subscribed_count ?? 1),
+      source: projected
+        ? ApiUpcomingMemeSubscriptionStatusSourceEnum.Automatic
+        : ApiUpcomingMemeSubscriptionStatusSourceEnum.Manual
     };
   }
 
@@ -1236,8 +1274,8 @@ async function fetchSubscriptionForConsolidationKey(
   contract: string,
   tokenId: number,
   tables: SubscriptionTables = LEGACY_SUBSCRIPTION_TABLES
-): Promise<NFTSubscription | undefined> {
-  const result = await sqlExecutor.execute<NFTSubscription>(
+): Promise<StoredSubscription | undefined> {
+  const result = await sqlExecutor.execute<StoredSubscription>(
     `SELECT * FROM ${tables.nfts} WHERE ${tables.key} = :consolidationKey AND contract = :contract AND token_id = :tokenId`,
     { consolidationKey, contract, tokenId }
   );

@@ -416,6 +416,41 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
     expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
   });
 
+  it.each([
+    { type: 'subs.mode' as const, automatic: true },
+    { type: 'subs.all-editions' as const, all: true }
+  ])(
+    'keeps the closed card at 10 and syncs the next card to 5 on $type',
+    async (change) => {
+      await seedBoth({
+        balance: 1,
+        mode: {
+          automatic: change.type !== 'subs.mode',
+          all: change.type !== 'subs.all-editions'
+        },
+        cards: [597, 598].map((token) => ({
+          token,
+          subscribed: true,
+          count: 10,
+          automatic: true
+        })),
+        eligibility: 5
+      });
+      await execute(
+        `UPDATE ${NFTS_TABLE} SET id = 597, mint_date = UTC_TIMESTAMP() WHERE contract = :contract AND id = :id`,
+        { contract: MEMES_CONTRACT, id: RELEASED }
+      );
+      await legacyChange(change);
+      await identityChange(change);
+      const legacy = await stateOf('legacy');
+      expect(legacy.cards).toEqual([
+        [597, 1, 10, 1, 'kept'],
+        [598, 1, 5, 1, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(legacy);
+    }
+  );
+
   it('uses the same card-4 opt-in default and request limit as the legacy writer', async () => {
     await seedBoth({
       balance: 1,

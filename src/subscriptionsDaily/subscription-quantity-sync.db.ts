@@ -3,8 +3,8 @@ import {
   SUBSCRIPTIONS_MODE_TABLE,
   SUBSCRIPTIONS_NFTS_TABLE
 } from '@/constants';
-import { getMaxMemeId } from '@/nftsLoop/db.nfts';
-import { DbPoolName, DbQueryOptions } from '@/db-query.options';
+import { getSubscriptionCutoffMemeId } from '@/api/subscriptions/subscription-cutoff';
+import { DbQueryOptions } from '@/db-query.options';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { fetchSubscriptionEligibilityForKeys } from './db.subscriptions';
@@ -28,7 +28,6 @@ export async function synchronizeAutomaticSubscriptionQuantitiesAfterReset(
   const timerName = 'synchronizeAutomaticSubscriptionQuantitiesAfterReset';
   ctx?.timer?.start(timerName);
   try {
-    const maxMemeId = await getMaxMemeId(true, { forcePool: DbPoolName.WRITE });
     let afterId = 0;
     for (;;) {
       const page = await sqlExecutor.executeNativeQueriesInTransaction(
@@ -37,7 +36,7 @@ export async function synchronizeAutomaticSubscriptionQuantitiesAfterReset(
           const subscriptions = await fetchAutomaticQuantityPage(
             undefined,
             afterId,
-            maxMemeId,
+            await getSubscriptionCutoffMemeId(options),
             options
           );
           const changedKeys = await synchronizeBatch(subscriptions, options);
@@ -56,7 +55,8 @@ export async function synchronizeAutomaticSubscriptionQuantitiesAfterReset(
 /** Run in the writer's transaction, after eligibility or mode has been saved. */
 export async function synchronizeAutomaticSubscriptionQuantities(
   consolidationKeys: readonly string[] | undefined,
-  ctx: RequestContext
+  ctx: RequestContext,
+  modeChangeCutoff?: number
 ): Promise<string[]> {
   if (!ctx.connection) {
     throw new Error(
@@ -71,9 +71,10 @@ export async function synchronizeAutomaticSubscriptionQuantities(
   ctx.timer?.start(timerName);
   try {
     const options = { wrappedConnection: ctx.connection };
-    // Match the upcoming API, including an ingested mint-day card. Finalized
-    // allocations are a separate table and are never changed by this sync.
-    const maxMemeId = await getMaxMemeId(true, options);
+    // A mint-day row stays visible after it closes. Never apply the
+    // following card's eligibility to that row.
+    const cutoff =
+      modeChangeCutoff ?? (await getSubscriptionCutoffMemeId(options));
     const changedKeys = new Set<string>();
     const batches = keys ?? [undefined];
     for (let start = 0; start < batches.length; start += BATCH_SIZE) {
@@ -83,7 +84,7 @@ export async function synchronizeAutomaticSubscriptionQuantities(
         const subscriptions = await fetchAutomaticQuantityPage(
           chunk,
           afterId,
-          maxMemeId,
+          cutoff,
           options
         );
         for (const key of await synchronizeBatch(subscriptions, options)) {
@@ -102,20 +103,20 @@ export async function synchronizeAutomaticSubscriptionQuantities(
 async function fetchAutomaticQuantityPage(
   chunk: string[] | undefined,
   afterId: number,
-  maxMemeId: number,
+  cutoff: number,
   options: DbQueryOptions
 ): Promise<AutomaticSubscriptionQuantity[]> {
   return sqlExecutor.execute<AutomaticSubscriptionQuantity>(
     `SELECT subscription.id, subscription.consolidation_key, subscription.subscribed_count
          FROM ${SUBSCRIPTIONS_NFTS_TABLE} subscription
          JOIN ${SUBSCRIPTIONS_MODE_TABLE} mode USING (consolidation_key)
-         WHERE subscription.contract = :contract AND subscription.token_id > :maxMemeId
+         WHERE subscription.contract = :contract AND subscription.token_id > :cutoff
            AND subscription.subscribed = true AND subscription.automatic_subscription = true
            AND mode.automatic = true AND mode.subscribe_all_editions = true
            AND subscription.id > :afterId
            ${chunk ? 'AND subscription.consolidation_key IN (:chunk)' : ''}
          ORDER BY subscription.id LIMIT ${BATCH_SIZE}`,
-    { contract: MEMES_CONTRACT, maxMemeId, chunk, afterId },
+    { contract: MEMES_CONTRACT, cutoff, chunk, afterId },
     options
   );
 }

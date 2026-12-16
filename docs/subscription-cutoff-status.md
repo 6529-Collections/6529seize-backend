@@ -62,12 +62,26 @@ profile shows previous-season eligibility for the opening three cards and a
 separate estimate for card 4 onward. The estimate uses complete sets of the
 opening cards whose mints and ownership are indexed so far. Until card 1 is
 indexed, there is no current-season estimate.
-Finalization applies eligibility and available balance to the saved request.
-A lower estimate or allocation leaves a manually saved quantity intact.
 
-Both daily list paths use the same season selection. For card 4, the job reads
-the indexed holdings of all three opening cards directly since the cached
-season set totals may still reflect the first two. The job waits for mint
+On the final scheduled mint day, Upcoming Drops includes the next season
+from 00:00 UTC. Until the closing card is indexed, the first three rows of
+the next season show estimated quantities based on the closing season so far.
+Later rows show a dash. Minting settings keep one eligibility count during
+this preview. Once the closing card is indexed, settings show both groups.
+
+Automatic all-editions updates skip closed cards, even when a mint-day row
+remains visible. Open automatic rows follow their card's estimate when one
+is available. A lower estimate or allocation leaves a manual request intact.
+Finalization caps the request by eligibility and available balance.
+
+For accounts reporting multiple sets, both daily list paths compare the
+stored distinct card count with the season's released card count. If the
+counts differ, the job checks those accounts in batches against
+consolidated per-card holdings. A missing card leaves eligibility at one.
+This check cannot detect a delayed transfer that preserves the distinct count.
+
+For card 4, the job reads the indexed holdings of all three opening cards
+directly since the cached season set totals may still reflect the first two. The job waits for mint
 transactions for all three cards, an ownership checkpoint through the latest
 of those transactions, and completion of any pending ownership replay for
 those mint recipients. The owner loop advances that checkpoint after saving
@@ -91,26 +105,26 @@ the new season.
    saves the holdings.
 2. `ownersBalancesLoop` uses season-aware eligibility when it synchronizes
    automatic subscription quantities.
-3. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
+3. `delegationsLoop` applies the same cutoff when wallet consolidation
+   changes trigger balance and quantity updates.
+4. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
    enables automatic subscriptions.
-4. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
+5. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
    quantity edits.
-5. `subscriptionsDaily` applies rollover eligibility when it finalizes each
+6. `subscriptionsDaily` applies rollover eligibility when it finalizes each
    list. This deploy also updates `subscriptionCoverageReconciliationLoop`,
    which uses the same season rule for funding forecasts.
 
 The rollout uses the existing database schema and scheduled ownership indexing.
-Deploy the companion frontend after the backend services are healthy.
+Once the backend services are healthy, invalidate the subscription details
+and Upcoming Drops response caches. Redis keys are shared across API releases.
+Then deploy the companion frontend and reload open Subscriptions pages.
 [Frontend PR #5339](https://github.com/6529-Collections/6529seize-frontend/pull/5339)
 
 Verify the forecast with holdings that differ between seasons. Before
 distributing card 4, verify that the published list uses the indexed holdings
 of all three opening cards and caps saved requests by eligibility and available
 balance.
-
-After the backend rollout, invalidate the subscription details and Upcoming
-Drops response caches before checking the frontend. The Redis cache keys are
-shared across API releases.
 
 To roll back, restore the previous service releases as a group and invalidate
 both caches once the rollback is healthy. Reload any open Subscriptions pages
