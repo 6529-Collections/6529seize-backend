@@ -280,3 +280,26 @@ it('withholds unverified, anonymous, held, blocked, hidden and unscreened entrie
   expect((await invoke()).data).toEqual([]);
   expect(screen).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { indexHeight: null },
+  { indexHeight: 0 },
+  { fullRunning: true },
+  { network: chainId('cd') },
+  { lastError: 'interrupted' }
+])(
+  'waits for a usable mirror and recovers without restarting: %j',
+  async (unavailable) => {
+    const { invoke, feed, save } = fixture();
+    jest.mocked(WavesChainMirrorDb.prototype.loadState).mockResolvedValueOnce({
+      ...EMPTY_MIRROR_STATE,
+      network: read.network,
+      indexHeight: 100,
+      ...unavailable
+    });
+    await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+    expect(feed).not.toHaveBeenCalled();
+    expect((await invoke()).data.map((item) => item.chain_id)).toEqual([entry]);
+    expect(save).not.toHaveBeenCalled();
+  }
+);

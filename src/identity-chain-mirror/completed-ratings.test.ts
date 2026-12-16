@@ -96,3 +96,22 @@ it('rejects duplicate keys, partial responses and a moved ledger', async () => {
     events: []
   });
 });
+
+it('does not overlay until the first ledger window is available', async () => {
+  cursor
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...state, events_next_height: null })
+    .mockResolvedValueOnce({ ...state, events_rebuild_height: 3 });
+  expect(await completedRatings('receiver')).toBeNull();
+  expect(await completedRatings('receiver')).toBeNull();
+  expect(await completedRatings('receiver')).toMatchObject({
+    status: 'finalized',
+    events: []
+  });
+  expect(page).not.toHaveBeenCalled();
+  page.mockResolvedValueOnce({ blocks: [], head: [block(4, '7')] });
+  expect(await completedRatings('receiver')).toMatchObject({
+    status: 'completed',
+    events: [{ old_rating: 0, new_rating: 7 }]
+  });
+});
