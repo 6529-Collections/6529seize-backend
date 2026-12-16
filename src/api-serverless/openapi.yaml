@@ -16406,6 +16406,118 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /identity-content/capabilities:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentCapabilities
+      description: Whether screened image and profile document uploads are configured.
+      operationId: getIdentityContentCapabilities
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentCapabilities
+      responses:
+        "200":
+          description: Whether screened image and profile document uploads are configured.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiIdentityContentCapabilities"
+  /identity-content/blocked.deny:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentDenylist
+      description: Compact double-hash denylist without moderator details.
+      operationId: getIdentityContentDenylist
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentDenylist
+      responses:
+        "200":
+          description: Compact double-hash denylist without moderator details.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Identity content service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /identity-content/{cid}:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentImage
+      description: A screened and pinned image matching the supplied CID, encoded in base64.
+      operationId: getIdentityContentImage
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentImage
+      parameters:
+        - name: cid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - base64
+      responses:
+        "200":
+          description: A screened and pinned image matching the supplied CID, encoded in base64.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiIdentityContentImage"
+        "400":
+          description: Invalid CID or format.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: No screened image is available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "451":
+          description: The content has been blocked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          description: Identity content service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /identity-content/blocks:
     get:
       tags:
@@ -46121,6 +46233,16 @@ components:
           nullable: true
           maxLength: 500
           description: For moderators only. Never published.
+    ApiIdentityContentCapabilities:
+      type: object
+      required:
+        - images
+        - documents
+      properties:
+        images:
+          type: boolean
+        documents:
+          type: boolean
     ApiIdentityContentDocumentUpload:
       type: object
       required:
@@ -46130,6 +46252,15 @@ components:
           type: string
           format: byte
           description: The document's bytes, base64.
+    ApiIdentityContentImage:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: string
+          format: byte
+          description: The verified image bytes, encoded in padded base64.
     ApiIdentityContentImageUpload:
       type: object
       required:

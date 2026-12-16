@@ -103,6 +103,14 @@ export class AppFeatures {
     return this.isFeatureEnabled('IDENTITY_CONTENT_API');
   }
 
+  public isIdentityContentDenylistEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_DENYLIST');
+  }
+
+  public isIdentityContentUploadsEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_UPLOADS');
+  }
+
   /**
    * Identity lookups by wallet, handle and profile id, login and handle
    * availability read the 6529 chain (src/identity-chain-mirror).
