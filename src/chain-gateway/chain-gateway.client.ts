@@ -1959,16 +1959,46 @@ export class ChainGatewayClient {
 
   /** Presentation only. Auth, resolution and wallet bindings use finalized reads. */
   async getCompletedIdentity(principalId: string, network: string) {
-    const asked = principalArg(principalId);
-    const path = `/v1/identities/${segment(asked)}`;
+    const answer = await this.getCompletedIdentityRead(
+      'principal',
+      principalId,
+      network
+    );
+    return answer?.data ?? null;
+  }
+
+  /** Keep the stamp with the exact public lookup. Never establish a binding. */
+  async getCompletedIdentityRead(
+    kind: 'principal' | 'handle' | 'wallet',
+    key: string,
+    network: string
+  ) {
+    const base = '/v1/identities';
+    let path: string;
+    let matches: (identity: ChainIdentity) => boolean;
+    if (kind === 'wallet') {
+      const wallet = walletArg(key);
+      path = `${base}/by-wallet/${segment(wallet)}`;
+      matches = (it) => holdsWallet(it, wallet);
+    } else if (kind === 'handle') {
+      const handle = handleArg(key);
+      if (tooLongForHandle(handle)) return null;
+      path = `${base}/by-handle/${segment(handle)}`;
+      matches = (it) => lower(it.handle ?? '') === handle;
+    } else {
+      const principal = principalArg(key);
+      path = `${base}/${segment(principal)}`;
+      matches = (it) => lower(it.principalId ?? '') === principal;
+    }
     const answer = await this.askedRead<ChainIdentity>(
       path,
       { at: 'head', network },
-      (it) => lower(it.principalId ?? '') === asked
+      matches
     );
     if (!answer) return null;
+    if (answer.next != null) throw badAnswer(path, 'partial identity');
     await this.checkCompletedRead(path, answer.read);
-    return answer.data;
+    return answer;
   }
 
   async getIdentityByPrincipal(principalId: string, opts?: ChainReadOptions) {

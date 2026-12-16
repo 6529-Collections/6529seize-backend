@@ -4871,6 +4871,27 @@ describe('completed display branch', () => {
       2
     );
   });
+  it.each([
+    ['wallet', WALLET1, { wallets: [WALLET1] }, { wallets: [] }],
+    ['handle', 'alpha', { handle: 'alpha' }, { handle: 'beta' }]
+  ] as const)(
+    'verifies the exact completed %s and preserves its stamp',
+    async (kind, key, data, wrong) => {
+      const ask = (value: unknown, next: string | null = null) =>
+        setup((call) =>
+          path(call) === '/v1/status'
+            ? status(6)
+            : {
+                status: 200,
+                json: { read, data: value, next }
+              }
+        ).client.getCompletedIdentityRead(kind, key, network);
+      await expect(ask(data)).resolves.toMatchObject({ read, data });
+      await expect(ask(wrong)).rejects.toThrow();
+      await expect(ask(data, 'incomplete')).rejects.toThrow();
+    }
+  );
+
   it('does not use identity scores from a stale node or a finalized response', async () => {
     const principal = '0x' + '44'.repeat(32);
     const makeIdentity = (floor: number, stampValue: unknown) =>

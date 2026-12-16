@@ -106,6 +106,7 @@ import { ApiCompetitionOutcomePage } from '@/api/generated/models/ApiCompetition
 import { ApiCompetitionPage } from '@/api/generated/models/ApiCompetitionPage';
 import { ApiCompetitionPausePage } from '@/api/generated/models/ApiCompetitionPausePage';
 import { ApiCompetitionVoterPage } from '@/api/generated/models/ApiCompetitionVoterPage';
+import { ApiCompletedIdentity } from '@/api/generated/models/ApiCompletedIdentity';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
@@ -3684,6 +3685,22 @@ export type GetIdentityByKeyRequest = Request<
   ApiResponse<GetIdentityByKeyResponse>,
   never,
   GetIdentityByKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetCompletedIdentityPathParams {
+  "identity_key": string;
+}
+
+export type GetCompletedIdentityQuery = Record<string, never>;
+
+export type GetCompletedIdentityResponse = ApiCompletedIdentity;
+
+export type GetCompletedIdentityRequest = Request<
+  GetCompletedIdentityPathParams,
+  ApiResponse<GetCompletedIdentityResponse>,
+  never,
+  GetCompletedIdentityQuery,
   Record<string, never>
 >;
 

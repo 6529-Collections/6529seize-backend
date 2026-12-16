@@ -5248,6 +5248,13 @@ event ledger and the request-local suffix. Ratings and identity details expose
 describes the displayed scores or events only. Available credit and permissions
 remain authoritative on both paths.
 
+Before a native identity has a site mapping, `GET /identities/{identity_key}/completed`
+accepts its principal, handle or bound wallet. The response contains public
+scores, a history principal and a canonical read stamp only. Clients must
+discard it on failure, replacement or site resolution. Imported identities,
+held or merged principals and existing site bindings are excluded. This
+uncached lookup never grants access, resolves a session or writes a profile.
+
 Waves uses its own switch and expected network. After the existing site
 visibility checks, Wave REP, poll and competition responses can read
 completed totals at one root per projection. Inconsistent reads, oversized
