@@ -22,9 +22,9 @@ export async function displayIdentityScores(
         identity.chain_id.toLowerCase() !== principal.toLowerCase())
     )
       return identity;
-    const head = await identityReadsGatewayClient.getIdentityByPrincipal(
+    const head = await identityReadsGatewayClient.getCompletedIdentity(
       principal,
-      { at: 'head', network: state.chainId }
+      state.chainId
     );
     if (
       !head ||

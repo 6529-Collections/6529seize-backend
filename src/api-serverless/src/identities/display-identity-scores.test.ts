@@ -12,9 +12,9 @@ jest.mock('@/identity-chain-mirror/identity-chain-mirror.db', () => ({
   }
 }));
 jest.mock('@/chain-gateway/chain-gateway.client', () => ({
-  identityReadsGatewayClient: { getIdentityByPrincipal: jest.fn() }
+  identityReadsGatewayClient: { getCompletedIdentity: jest.fn() }
 }));
-const read = identityReadsGatewayClient.getIdentityByPrincipal as jest.Mock;
+const read = identityReadsGatewayClient.getCompletedIdentity as jest.Mock;
 const final = {
   id: 'profile',
   chain_id: 'principal',
@@ -48,10 +48,7 @@ it('copies only scores from canonical state and drops a replaced branch', async 
     cic: -1,
     level: 9
   });
-  expect(read).toHaveBeenCalledWith('principal', {
-    network: 'network',
-    at: 'head'
-  });
+  expect(read).toHaveBeenCalledWith('principal', 'network');
   expect(await displayIdentityScores(final)).toEqual(final);
   expect(final.rep).toBe(3);
 });

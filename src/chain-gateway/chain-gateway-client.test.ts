@@ -4871,6 +4871,25 @@ describe('completed display branch', () => {
       2
     );
   });
+  it('does not use identity scores from a stale node or a finalized response', async () => {
+    const principal = '0x' + '44'.repeat(32);
+    const makeIdentity = (floor: number, stampValue: unknown) =>
+      setup((call) =>
+        path(call) === '/v1/status'
+          ? status(floor)
+          : {
+              status: 200,
+              json: { read: stampValue, data: { principalId: principal } }
+            }
+      ).client.getCompletedIdentity(principal, network);
+    await expect(makeIdentity(6, read)).resolves.toEqual({
+      principalId: principal
+    });
+    await expect(makeIdentity(8, read)).rejects.toThrow();
+    await expect(
+      makeIdentity(6, { ...read, at: 'finalized' })
+    ).rejects.toThrow();
+  });
   it('discards a partial page', async () => {
     expect(
       (

@@ -1940,6 +1940,37 @@ export class ChainGatewayClient {
 
   // Identities
 
+  /** Reject a warming node or a head below the known finalized floor.
+   * Head height may itself move backwards on a reorg. */
+  private async checkCompletedRead(path: string, read: ChainReadStamp) {
+    const status = await this.getHead();
+    if (
+      !status.ready ||
+      status.network !== lower(read.network) ||
+      read.at !== 'head' ||
+      read.height !== read.headHeight ||
+      read.height < read.finalizedHeight ||
+      read.finalizedHeight < status.finalizedHeight ||
+      !NETWORK_ID.test(read.root)
+    ) {
+      throw badAnswer(path, 'unavailable or stale canonical head');
+    }
+  }
+
+  /** Presentation only. Auth, resolution and wallet bindings use finalized reads. */
+  async getCompletedIdentity(principalId: string, network: string) {
+    const asked = principalArg(principalId);
+    const path = `/v1/identities/${segment(asked)}`;
+    const answer = await this.askedRead<ChainIdentity>(
+      path,
+      { at: 'head', network },
+      (it) => lower(it.principalId ?? '') === asked
+    );
+    if (!answer) return null;
+    await this.checkCompletedRead(path, answer.read);
+    return answer.data;
+  }
+
   async getIdentityByPrincipal(principalId: string, opts?: ChainReadOptions) {
     const asked = principalArg(principalId);
     return this.identityAnswer(
@@ -2699,6 +2730,7 @@ export class ChainGatewayClient {
     );
     if (!page) throw badAnswer(path, 'no completed page');
     const { read, data, next } = page;
+    await this.checkCompletedRead(path, read);
     const { head, finalized, blocks } = data;
     if (!head) return { read, blocks: [], head: null };
     if (
