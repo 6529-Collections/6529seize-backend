@@ -671,8 +671,7 @@ flowchart TD
     WaveDecisionExecutionLoop ~~~ WaveLeaderboardSnapshotterLoop["waveLeaderboardSnapshotterLoop"]
     WaveLeaderboardSnapshotterLoop ~~~ WaveDropMetricsRefreshLoop["waveDropMetricsRefreshLoop"]
     WaveDropMetricsRefreshLoop ~~~ WaveScoreRefreshLoop["waveScoreRefreshLoop"]
-    WaveScoreRefreshLoop ~~~ XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop"]
-    XTdhGrantsReviewerLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
+    WaveScoreRefreshLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
     SubscriptionsDaily ~~~ SubscriptionCoverageReconciliationLoop["subscriptionCoverageReconciliationLoop (subscriptionsDaily stack)"]
     SubscriptionCoverageReconciliationLoop ~~~ SubscriptionsTopUpLoop["subscriptionsTopUpLoop"]
     SubscriptionsTopUpLoop ~~~ DiscoverEnsLoop["discoverEnsLoop"]
@@ -705,8 +704,7 @@ flowchart TD
     SeizeAPI --> WaveDropMetricsDirtyQueue["SQS: wave-drop-metrics-refresh-dirty.fifo"] --> WaveDropMetricsRefreshLoop
     SeizeAPI --> WaveScoreDirtyQueue["SQS: wave-score-refresh-dirty.fifo"] --> WaveScoreRefreshLoop
     TdhLoop --> TdhDoneTopic["SNS: tdh-calculation-done.fifo"]
-    TdhDoneTopic --> XTdhQueue["SQS: xtdh-start.fifo"] --> XTdhLoop["xTdhLoop"]
-    DelegationsLoop -->|partial TDH persisted| XTdhQueue
+    XTdhQueue["SQS: xtdh-start.fifo (retired: nothing enqueues)"] --> XTdhLoop["xTdhLoop"]
     XTdhLoop --> XTdhQueue
     TdhDoneTopic --> OverRatesQueue["SQS: over-rates-revocation-start.fifo"] --> OverRatesRevocationLoop["overRatesRevocationLoop"]
     TdhDoneTopic --> WaveScoreRefreshQueue["SQS: wave-score-refresh-start.fifo"] --> WaveScoreRefreshLoop["waveScoreRefreshLoop"]
@@ -722,6 +720,7 @@ flowchart TD
     Operator --> CustomReplayLoop["customReplayLoop"]
     Operator --> PopulateHistoricConsolidatedTdh["populateHistoricConsolidatedTdh"]
     Operator --> TeamLoop["teamLoop"]
+    Operator --> XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop (retired)"]
     CloudwatchTopic["SNS: cloudwatch-alarms"] --> AlarmEmail["confirmed email subscribers"]
     CloudWatch["CloudWatch alarm state changes"] --> MonitorBus["independent monitoring EventBridge bus"]
   end
@@ -772,7 +771,6 @@ flowchart TD
 | `waveLeaderboardSnapshotterLoop`         | Snapshot wave leaderboards.                                                                                                                                         |
 | `waveDropMetricsRefreshLoop`             | Scheduled fallback that drains dirty drop metric refresh requests.                                                                                                  |
 | `waveScoreRefreshLoop`                   | Scheduled fallback that drains dirty Wave Score refresh requests.                                                                                                   |
-| `xTdhGrantsReviewerLoop`                 | Review xTDH grants.                                                                                                                                                 |
 | `subscriptionsDaily`                     | Process daily subscription work and own the shared Serverless deployment stack for subscription reconciliation.                                                     |
 | `subscriptionCoverageReconciliationLoop` | Reconcile projected subscription coverage from durable dirty keys every minute and run an hourly full sweep as a separate Lambda in the `subscriptionsDaily` stack. |
 | `subscriptionsTopUpLoop`                 | Process subscription top-ups.                                                                                                                                       |
@@ -834,7 +832,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
 | `waveDropMetricsRefreshLoop`     | SQS `wave-drop-metrics-refresh-dirty.fifo`; EventBridge fallback                                                                    | Repair materialized wave/dropper drop counts and latest-drop timestamps after drop deletes.                                                                                             |
-| `xTdhLoop`                       | SNS `tdh-calculation-done.fifo` or a direct post-persistence partial-TDH enqueue via SQS `xtdh-start.fifo`; self-queued stats phase | Recalculate the xTDH universe after TDH finishes, then rebuild and publish xTDH stats in a follow-up queue message.                                                                     |
+| `xTdhLoop`                       | SQS `xtdh-start.fifo` (retired: nothing enqueues); self-queued stats phase                                                          | Retired with xTDH; recalculated the xTDH universe and stats ([xTDH retirement](#xtdh-retirement)).                                                                                      |
 | `overRatesRevocationLoop`        | SNS `tdh-calculation-done.fifo` via SQS `over-rates-revocation-start.fifo`                                                          | Revoke over-rates after TDH changes.                                                                                                                                                    |
 | `waveScoreRefreshLoop`           | SNS `tdh-calculation-done.fifo` via SQS `wave-score-refresh-start.fifo`; SQS `wave-score-refresh-dirty.fifo`; EventBridge fallback  | Refresh materialized wave REP and Wave Score discovery fields after TDH changes or wave/drop/rating/subscription mutations.                                                             |
 | `mediaResizerLoop`               | Prod: S3 website 404 routing → HTTP API. Staging: media CDN failover origin (function URL) for size paths                           | Resize images on demand.                                                                                                                                                                |
@@ -849,6 +847,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `customReplayLoop`                | Operator-invoked one-off jobs, chosen by the payload's `job`; `REP_RATINGS_REMOVE` deletes one rater's REP ratings in given categories and recomputes the targets (`src/rep-ratings-removal`). |
 | `populateHistoricConsolidatedTdh` | Historic consolidated TDH backfill.                                                                                                                                                            |
 | `teamLoop`                        | Team CSV and Arweave upload.                                                                                                                                                                   |
+| `xTdhGrantsReviewerLoop`          | Reviews pending xTDH grants. Retired with xTDH: it has no schedule and runs only if invoked by hand ([xTDH retirement](#xtdh-retirement)).                                                    |
 
 ## Runtime Shape
 
@@ -2377,7 +2376,8 @@ summary refreshes reuse cached content, while opening a drop retains the full
 drop reader. The option is additive, with no schema changes; deploy `api` before
 the frontend that requests it.
 TDH publication discovers native overvotes in one set-based query per locked
-competition, using absolute active-entry spending and current TDH/xTDH or the
+competition, using absolute active-entry spending and current TDH (TDH alone
+for XTDH and TDH_PLUS_XTDH waves too, since xTDH's retirement) or the
 configured NFT set. WAVE credit compares the shared total; DROP credit compares
 the largest individual allocation. Only over-limit voters enter the existing
 credit-reduction/history/notification path, and the leaderboard is rebuilt once
@@ -2433,8 +2433,8 @@ A consolidated-TDH run (`persistConsolidatedTDH`, from `delegationsLoop` and
   per candidate competition. A competition busy past the lock wait is skipped,
   logged and counted (`failed=n`), and picked up by the next revocation.
 - E: TDH consumers are told: a full rewrite's "TDH calculations done" event
-  (xTDH, over-rate revocation, wave scores) is published exactly once, any
-  other write enqueues the xTDH recalculation. Then the generation is marked
+  (over-rate revocation, wave scores) is published exactly once; any other
+  write announces nothing (xTDH is retired). Then the generation is marked
   synced with C's ratings watermark, and its scope rows are deleted.
 
 `tdhLoop` runs only A and leaves B to E to `delegationsLoop`, which syncs
@@ -2448,9 +2448,9 @@ when it already committed for that generation and continuing after the last
 committed chunk. B to E run under a renewed lease row, one run at a time; a
 failure is logged and sent to Sentry, without stopping delegations, and stays
 pending. A lease taken over by another invocation is logged as a warning only.
-TDH consumers run after the identities are synced, as before; xTDH's
-`level_raw` update and C's chunks both compute from the row's current values,
-so an xTDH run that lands between invocations stays consistent. Any
+TDH consumers run after the identities are synced, as before. Nothing else
+writes the TDH columns C reads since xTDH was retired (see `### xTDH
+retirement`), so a pause between invocations stays consistent. Any
 transaction writing both `ratings` and `identities` takes the `ratings` locks
 first. A rating write that checks its rater's credit (single and bulk REP,
 CIC and wave REP ratings) and the over-rate revocation first take that
@@ -2847,6 +2847,21 @@ Wave creators and wave admins can manage arbitrary wave metadata pairs through `
 Wave creators and wave admins can attach one inline poll to a chat drop through the drop creation API. Poll definitions, options, and votes are stored in `drop_polls`, `drop_poll_options`, and `drop_poll_votes`; poll reads follow existing drop and wave visibility rules, include the authenticated profile's selected option numbers, and poll votes replace the acting profile's previous answers for that poll. A poll vote also creates the normal notification and Firebase push notification path for the drop author with the voter identity and selected option labels.
 
 Wave poll listing is exposed through `/v2/waves/{id}/polls`, returning paginated `ApiDropV2` data for drops that have inline polls, ordered by drop `created_at` descending by default, with optional `sort=closing_time` and `state=OPEN|CLOSED` filtering.
+
+In a wave that moved to the 6529 chain, a poll is made on the chain (POLL_CREATE) and shown on 6529.io by the waves chain mirror (`src/waves-chain-mirror/waves-chain-mirror.polls.ts`). The chain's poll holds only a commitment (`optionsHash`) to a poll document (class 11) with the question and choices. The website signs POLL_CREATE first, then posts the chat drop with two reserved metadata rows, `chain_poll` (the poll id) and `chain_poll_document` (the document's CID) (`src/drops/chain-poll-pointer.ts`). Drop creation takes them only with `FEATURE_WAVES_CHAIN_POLLS=true` and after the switch-on, and only in lower case. A key that differs only in case is refused, so a mis-cased pointer fails when posted instead of never linking. The API's reads and the mirror compare the keys exactly, so any other spelling, an accented one say, is ordinary metadata. The drop must be a chat drop with no `poll` field, in a wave that moved. An edit can't add them. In a frozen wave an edit of a drop that has them is refused like one with a poll. A delete goes through, since anyone who can post can name a poll; once the poll is linked, its poll row refuses the delete as for any poll. No response shows them. The mirror links a chain poll to the oldest such drop in its wave whose document matches the poll: the commitment, the wave, the choice count and the most-choices rule. The drop's author must be the document's author, by the identity mirror's principal map. A drop whose document isn't read yet doesn't hold up later drops. A drop whose document no store holds 15 minutes after it was posted is refused. Each run reads each document once, and stops reading a poll's messages when its time is up. Poll documents are copied into `chain_docs` only once they pass the check. The question shown is the drop's own text; the mirror doesn't compare it with the document's `question`, which only the drop's author wrote. It writes `drop_polls` (id = the chain poll id) and `drop_poll_options`. It keeps `drop_poll_votes` equal to the chain's ballots. Each TDH cluster's latest ballot counts, under the profile of its transaction's principal. The chain index logs the ballot's `txId`, and the gateway's `GET /v1/tx/{id}` gives the principal from release 0.31.13. When one identity has more than one ballot, its latest stands. Counts for chain polls come from `chain_polls.data.tallies`, not from the vote rows, so a ballot whose identity can't be read yet is missing from who answered, not from the counts. The mirror writes polls only with `WAVES_CHAIN_MIRROR_WRITE=true` and `FEATURE_WAVES_CHAIN_POLLS=true` in the wave decision loop's environment; otherwise it reports what it would write. Turning the flag on follows the list below. Polls open at the freeze in a moved wave stay closed at the freeze (`src/waves-freeze/waves-moved-polls.ts`); a chain poll's drop is posted after the move, so that rule never closes it.
+
+Drops that other apps send through the relays are written by `webSocketDeliveryLoop` (`src/wave-drop-index/relay-drop-applier.ts`), through the same drop creation, so the same rule applies there. While that loop takes no chain polls (the flag off in its environment, or before the switch-on), a relayed drop that names one waits, and is tried again every five minutes, for a day. Then it's refused. The applier checks for the pointer before the grant, the signature and the reservation, so a waiting drop costs one read of its wave a try. If a run is out of time before it has read the principal of every ballot of a poll, the mirror leaves that poll's votes as they were. The next read of that poll goes on from the principals this run read.
+
+The mirror saves its next unlinked poll and pending ballot refreshes in the `polls:` rows of `waves_chain_mirror_state`. Each write run tries up to 100 unlinked polls in order, then resumes with the next page on the following run. A failed or unfinished refresh stays pending even after the poll closes. The mirror looks up only the latest ballot per cluster, including withdrawals. If a transaction or profile is temporarily unavailable, it keeps the previous voter list until it can refresh the whole poll.
+
+Turning chain polls on:
+
+1. Before the deploy, count the drop metadata rows that already use the two reserved keys ([ops/runbooks/chain-polls-reserved-keys.md](../ops/runbooks/chain-polls-reserved-keys.md)). After the deploy no response shows such rows.
+2. Deploy the gateway at 0.31.13 or later.
+3. Deploy `waveDecisionExecutionLoop`, then `api`, then `webSocketDeliveryLoop`, with the flag off.
+4. Check that the loop already runs with `WAVES_CHAIN_MIRROR_WRITE=true`, then set `FEATURE_WAVES_CHAIN_POLLS=true` in the environments of all three. `WAVES_CHAIN_MIRROR_WRITE` turns on every write the mirror makes, so don't turn it on as part of this.
+
+The chain index logs a ballot's `txId` from this release. A POLL_BALLOT event logged before it has none, and nothing fills it in later. The mirror can't read the principal of such a ballot, so that vote is missing from who answered; the poll's counts still include it.
 
 ## Database Boundary
 
@@ -3278,6 +3293,44 @@ warm sandbox between invocations, so V8 gets no idle time to collect a run's
 garbage, and the next run would allocate on top of it: without the collection,
 the instance's Max Memory Used creeps up run after run. Other invocations skip
 it.
+
+### xTDH retirement
+
+xTDH is retired (December 2026). Nothing starts an xTDH recalculation: the
+identities sync no longer queues a universe phase after a partial TDH write,
+and `xTdhLoop` no longer subscribes to `tdh-calculation-done.fifo` (the topic
+and its other consumers stay). `xTdhGrantsReviewerLoop` has no schedule. The
+xTDH columns, grants and stats stay at the last run, and the read endpoints
+(`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
+`/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
+waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
+API's vote range and budgets, the WebSocket credit-left lookup, competition
+credit reconciliation and TDH overvote revocation; votes above it are reduced
+the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
+since the identity switch-on. Grants can no longer be created or changed:
+`POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
+and code `XTDH_DISABLED`, before authentication, the status identity writes get
+now that identities live on the chain. The grant create and update services
+refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
+pending. The Lambda stacks, the queue and the xTDH tables remain; the
+paragraphs below describe how the loop worked while it ran.
+
+New groups, including inline curation groups, can set TDH thresholds only.
+The API rejects xTDH and combined thresholds and grant requirements with 400.
+Without thresholds, it stores TDH even if an older client sends `BOTH`.
+Existing groups keep their original rules for membership and visibility.
+Previews still evaluate those rules so owners can check existing criteria.
+
+Deploy `api` first, so it stops accepting votes above TDH before revocation
+reduces them, then `delegationsLoop` (the sync and its revocation),
+`overRatesRevocationLoop` (its TDH overvote revocation),
+`waveDecisionExecutionLoop`, `waveLeaderboardSnapshotterLoop`, `xTdhLoop` and
+`xTdhGrantsReviewerLoop`. Code changes alone stop nothing: until `xTdhLoop` is
+redeployed its subscription stays, and until `xTdhGrantsReviewerLoop` is, its
+schedule keeps firing. After those two deploys, check that
+`tdh-calculation-done.fifo` has no `xtdh-start.fifo` subscription and that the
+reviewer has no schedule rule. `tdhLoop` needs no deploy: its full runs leave
+the sync to `delegationsLoop`.
 
 `xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
 on the TDH completion SNS topic, published after the remaining TDH work
@@ -4209,12 +4262,13 @@ ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
 and token stats alike; `xTdhLoop` computes it.
 
-Grant creation (`POST /xtdh/grants`) checks the token list as strings before
-any range is expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
+Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
+(`POST /xtdh/grants`) checked the token list as strings before any range was
+expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
 the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
-larger requests get 400. An identity may have at most `XTDH_MAX_PENDING_GRANTS`
-grants waiting for review (default 50); the next one gets 409
+larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
+grants waiting for review (default 50); the next one got 409
 `PENDING_GRANT_LIMIT`.
 
 ### Transfer reconciliation after late indexing

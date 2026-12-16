@@ -1,6 +1,6 @@
 import { ApiDropSubscriptionTargetAction } from '@/api/generated/models/ApiDropSubscriptionTargetAction';
 import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
-import { CustomApiCompliantException, NotFoundException } from '@/exceptions';
+import { NotFoundException } from '@/exceptions';
 import { DropsApiService } from './drops.api.service';
 
 /** A drop made on the 6529 Network: its 6529.io id is its chain id. */
@@ -49,29 +49,18 @@ const follow = (svc: DropsApiService, dropId: string) =>
 describe('DropsApiService: following a drop made on the 6529 Network', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it("answers 409 with a plain reason, writing nothing, while the subscriptions column can't hold its id", async () => {
-    expect(CHAIN_DROP.length).toBeGreaterThan(
+  it('follows it: the subscriptions column holds its 66-character id', async () => {
+    expect(CHAIN_DROP.length).toBeLessThanOrEqual(
       IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH
     );
-    const { svc, subscriptionsDb, findDrop } = aService();
-    const refused = await follow(svc, CHAIN_DROP).catch((e: unknown) => e);
-    // Before the fix the insert ran and MySQL refused the 66-character id,
-    // which the API answered as a 500.
-    expect(refused).toBeInstanceOf(CustomApiCompliantException);
-    expect((refused as CustomApiCompliantException).getStatusCode()).toBe(409);
-    expect((refused as CustomApiCompliantException).message).toBe(
-      "Following posts made on the 6529 Network isn't open yet."
+    const { svc, subscriptionsDb } = aService();
+    await expect(follow(svc, CHAIN_DROP)).resolves.toEqual([
+      ApiDropSubscriptionTargetAction.Replied
+    ]);
+    expect(subscriptionsDb.addIdentitySubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ target_id: CHAIN_DROP, wave_id: WAVE }),
+      'tx'
     );
-    expect((refused as CustomApiCompliantException).code).toBe(
-      'CHAIN_DROP_FOLLOW_NOT_OPEN'
-    );
-    expect(findDrop).toHaveBeenCalledWith(
-      { dropId: CHAIN_DROP },
-      { authenticationContext: {} }
-    );
-    expect(
-      subscriptionsDb.executeNativeQueriesInTransaction
-    ).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a drop that is not there or not visible, whatever its id', async () => {

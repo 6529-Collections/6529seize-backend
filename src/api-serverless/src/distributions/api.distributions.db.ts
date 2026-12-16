@@ -123,9 +123,12 @@ export async function fetchDistributions(
     params.contracts = parsedContracts;
   }
   if (parsedWallets.length > 0) {
+    // The column's collation (utf8mb4_0900_ai_ci) already compares without
+    // case. LOWER() on the column would stop the wallet index from being used
+    // and scan the whole table (seconds in production).
     filters = constructFilters(
       filters,
-      `LOWER(${DISTRIBUTION_NORMALIZED_TABLE}.wallet) in (:wallets)`
+      `${DISTRIBUTION_NORMALIZED_TABLE}.wallet in (:wallets)`
     );
     params.wallets = parsedWallets.map((wallet) => wallet.toLowerCase());
   }

@@ -80,33 +80,6 @@ resources:
           - ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):cwtopic}
         OKActions:
           - ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):cwtopic}
-    XTdhSubscription:
-      Type: AWS::SNS::Subscription
-      Properties:
-        TopicArn: arn:aws:sns:${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):region}:${aws:accountId}:tdh-calculation-done.fifo
-        Protocol: sqs
-        Endpoint: !GetAtt
-          - XTdhStartQueue
-          - Arn
-        RawMessageDelivery: true
-    XTdhStartQueuePolicy:
-      Type: "AWS::SQS::QueuePolicy"
-      Properties:
-        Queues:
-          - Ref: "XTdhStartQueue"
-        PolicyDocument:
-          Statement:
-            - Effect: "Allow"
-              Principal:
-                Service: "sns.amazonaws.com"
-              # SNS only delivers messages; scope delivery to the subscribed topic.
-              Action:
-                - sqs:SendMessage
-              Resource:
-                - !GetAtt XTdhStartQueue.Arn
-              Condition:
-                ArnEquals:
-                  aws:SourceArn: arn:aws:sns:${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):region}:${aws:accountId}:tdh-calculation-done.fifo
     XTdhLoopOOMFilter:
       Type: AWS::Logs::MetricFilter
       DependsOn:
