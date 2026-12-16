@@ -2,6 +2,10 @@ import { AuthenticationContext } from '@/auth-context';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { identitiesDb } from '@/identities/identities.db';
+import {
+  identityChainMirrorDb,
+  MirrorState
+} from '@/identity-chain-mirror/identity-chain-mirror.db';
 import { ProfileActivityLogsApiService } from './profile-activity-logs-api.service';
 
 function createService(
@@ -46,6 +50,13 @@ describe('ProfileActivityLogsApiService wave read context', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('distinguishes a completed empty branch from finalized fallback on the next visitor request', async () => {
+    const state = jest
+      .spyOn(identityChainMirrorDb, 'getState')
+      .mockResolvedValue({
+        chain_id: 'network',
+        events_next_height: 3,
+        events_rebuild_height: null
+      } as MirrorState);
     const load = jest
       .fn()
       .mockResolvedValueOnce({
@@ -78,11 +89,49 @@ describe('ProfileActivityLogsApiService wave read context', () => {
     }
     expect(load.mock.calls).toEqual([['recipient'], ['recipient']]);
     expect(display.mock.calls).toEqual([['completed'], ['finalized']]);
+    expect(state).toHaveBeenCalledTimes(1);
     expect(profileActivityLogsDb.searchLogs.mock.calls[0][0]).toMatchObject({
       viewer_eligible_group_ids: [],
       ratingActivity: { direction: 'incoming', profile: 'recipient' }
     });
   });
+
+  it.each([
+    { chain_id: 'network', events_next_height: 4, events_rebuild_height: null },
+    {
+      chain_id: 'relaunch',
+      events_next_height: 3,
+      events_rebuild_height: null
+    },
+    { chain_id: 'network', events_next_height: 3, events_rebuild_height: 2 },
+    null
+  ])(
+    'downgrades the header when the mirror moves during the SQL read (%j)',
+    async (state) => {
+      jest
+        .spyOn(identityChainMirrorDb, 'getState')
+        .mockResolvedValue(state as MirrorState | null);
+      const { service } = createService(async () => ({
+        status: 'completed' as const,
+        network: 'network',
+        from: 3,
+        events: []
+      }));
+      const display = jest.fn();
+      await service.getProfileActivityLogsFiltered(
+        {
+          profileId: 'recipient',
+          includeProfileIdToIncoming: true,
+          pageRequest: { page: 1, page_size: 10 },
+          order: 'desc',
+          group_id: null
+        },
+        { authenticationContext: AuthenticationContext.notAuthenticated() },
+        display
+      );
+      expect(display).toHaveBeenCalledWith('finalized');
+    }
+  );
 
   it('omits the internal competition scope without changing retained public activity fields', async () => {
     const { service, profileActivityLogsDb } = createService();

@@ -1,5 +1,9 @@
 import { completedRatings } from '@/identity-chain-mirror/completed-ratings';
-import { ratingActivityFor } from '@/profileActivityLogs/profile-rating-activity';
+import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
+import {
+  RatingActivity,
+  ratingActivityFor
+} from '@/profileActivityLogs/profile-rating-activity';
 import {
   nicActivityContext,
   decodeNicActivityCursor,
@@ -43,6 +47,18 @@ export interface ProfileActivityLogsSearchRequest {
   group_id: string | null;
 }
 
+/** A moving mirror can suppress the completed branch during the SQL read,
+ * even for an empty page. Never advertise that branch when this happens. */
+async function activityDisplay(window: RatingActivity['window'] | undefined) {
+  if (window?.status !== 'completed') return 'finalized';
+  const state = await identityChainMirrorDb.getState().catch(() => null);
+  return state?.chain_id === window.network &&
+    state.events_next_height === window.from &&
+    state.events_rebuild_height === null
+    ? 'completed'
+    : 'finalized';
+}
+
 export class ProfileActivityLogsApiService {
   constructor(
     private readonly profileActivityLogsDb: ProfileActivityLogsDb,
@@ -65,7 +81,7 @@ export class ProfileActivityLogsApiService {
         );
       return {
         logs: await this.profileActivityLogsDb.searchLogs(params, ctx),
-        display: params.ratingActivity?.window.status,
+        window: params.ratingActivity?.window,
         nextCursor: null
       };
     }
@@ -95,7 +111,7 @@ export class ProfileActivityLogsApiService {
     );
     return {
       logs: result.logs,
-      display: activity?.window.status,
+      window: activity?.window,
       nextCursor: result.nextPosition
         ? encodeNicActivityCursor(
             result.nextPosition,
@@ -173,7 +189,7 @@ export class ProfileActivityLogsApiService {
     ctx.timer?.start(searchLogsTimerKey);
     try {
       const result = await this.searchActivityLogs(request, params, ctx);
-      display?.(result.display ?? 'finalized');
+      display?.(await activityDisplay(result.window));
       foundLogs = result.logs;
       nextCursor = result.nextCursor;
     } finally {
