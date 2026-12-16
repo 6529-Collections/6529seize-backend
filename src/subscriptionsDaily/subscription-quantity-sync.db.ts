@@ -33,6 +33,8 @@ export async function synchronizeAutomaticSubscriptionQuantitiesAfterReset(
       const page = await sqlExecutor.executeNativeQueriesInTransaction(
         async (connection) => {
           const options = { wrappedConnection: connection };
+          // A reset can span midnight UTC. Each page must skip any cards
+          // that closed since the previous transaction committed.
           const subscriptions = await fetchAutomaticQuantityPage(
             undefined,
             afterId,

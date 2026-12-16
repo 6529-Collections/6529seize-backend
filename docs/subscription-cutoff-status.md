@@ -70,22 +70,28 @@ Later rows show a dash. Minting settings keep one eligibility count during
 this preview. Once the closing card is indexed, settings show both groups.
 
 Automatic all-editions updates skip closed cards, even when a mint-day row
-remains visible. Open automatic rows follow their card's estimate when one
-is available. A lower estimate or allocation leaves a manual request intact.
+remains visible. A reset checks the cutoff for each batch so it also skips
+cards that close while the reset runs. Open automatic rows follow their
+card's estimate when one is available. A lower estimate or allocation leaves
+a manual request intact.
 Finalization caps the request by eligibility and available balance.
 
 For accounts reporting multiple sets, both daily list paths compare the
 stored distinct card count with the season's released card count. If the
-counts differ, the job checks those accounts in batches against
-consolidated per-card holdings. A missing card leaves eligibility at one.
-This check cannot detect a delayed transfer that preserves the distinct count.
+counts differ, the job first checks that the latest card in the season used
+for eligibility has indexed mints, an ownership checkpoint through its latest
+mint and no pending replay for its mint recipients. The job stops before
+publication if that check fails. Once ready, the job checks only the affected
+accounts in batches against consolidated per-card holdings. A missing card
+leaves eligibility at one. This check cannot detect a delayed transfer that
+preserves the distinct count.
 
 For card 4, the job reads the indexed holdings of all three opening cards
-directly since the cached season set totals may still reflect the first two. The job waits for mint
-transactions for all three cards, an ownership checkpoint through the latest
-of those transactions, and completion of any pending ownership replay for
-those mint recipients. The owner loop advances that checkpoint after saving
-the consolidated per-card holdings.
+directly since the cached season set totals may still reflect the first two.
+The job waits for mint transactions for all three cards, an ownership
+checkpoint through the latest of those transactions, and completion of any
+pending ownership replay for those mint recipients. The owner loop advances
+that checkpoint after saving the consolidated per-card holdings.
 
 If the season or owner index is behind, the job fails before publishing and
 the existing daily subscription priority alert reports which index is behind

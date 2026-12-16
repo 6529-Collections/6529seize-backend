@@ -493,6 +493,38 @@ describeWithSeed('identity writers after the switch', [], () => {
         .spyOn(nftsDb, 'getMaxMemeId')
         .mockResolvedValue(594);
       try {
+        // A missing card in the owner's holdings cannot be trusted until
+        // the index has processed the mint, even if somebody else minted it.
+        await execute(
+          `INSERT INTO ${TRANSACTIONS_TABLE}
+            (transaction, block, created_at, transaction_date, from_address, to_address, contract, token_id, token_count,
+             value, primary_proceeds, royalties, gas_gwei, gas_price, gas_price_gwei, gas)
+           VALUES ('closing-mint', 500, :time, :time, :zeroAddress, :recipient, :c, 594, 5, 0, 0, 0, 0, 0, 0, 0)`,
+          {
+            recipient: C,
+            c: MEMES_CONTRACT,
+            zeroAddress: NULL_ADDRESS,
+            time: NOV_21
+          }
+        );
+        await execute(
+          `INSERT INTO ${NFT_OWNERS_SYNC_STATE_TABLE} (id, block_reference) VALUES (1, 499)`
+        );
+        await expect(updateSubscriptions()).rejects.toThrow(
+          'ownership index is not ready for subscription list #595'
+        );
+        expect(uploadFile).not.toHaveBeenCalled();
+        for (const table of [
+          SUBSCRIPTIONS_NFTS_FINAL_TABLE,
+          SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE
+        ]) {
+          expect(
+            await execute(`SELECT id FROM ${table} WHERE token_id = 595`)
+          ).toEqual([]);
+        }
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 500 WHERE id = 1`
+        );
         const checkList = async (expected: number) => {
           await updateSubscriptions();
           const [final] = await execute(

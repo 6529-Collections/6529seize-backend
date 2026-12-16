@@ -228,6 +228,23 @@ describeWithSeed(
       expect((await saved(600))?.subscribed_count).toBe(11);
     });
 
+    it('skips a card that closes between reset pages', async () => {
+      await addSubscriptionPages();
+      // The newly closed card has a later row ID than the first 500 rows.
+      await sqlExecutor.bulkInsert(
+        SUBSCRIPTIONS_NFTS_TABLE,
+        [automaticRow(559)],
+        Object.keys(automaticRow(559))
+      );
+      jest
+        .mocked(cutoff.getSubscriptionCutoffMemeId)
+        .mockResolvedValueOnce(558)
+        .mockResolvedValue(559);
+      await synchronizeAutomaticSubscriptionQuantitiesAfterReset();
+      expect((await saved(559))?.subscribed_count).toBe(11);
+      expect((await saved(1500))?.subscribed_count).toBe(24);
+    });
+
     it('reconciles reset pages in separate transactions and evicts each only after commit', async () => {
       await addSubscriptionPages();
       const transaction = jest.spyOn(

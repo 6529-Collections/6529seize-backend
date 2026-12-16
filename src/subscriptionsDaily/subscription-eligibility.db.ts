@@ -38,7 +38,7 @@ interface IndexedSeason {
 export interface SubscriptionEligibilityBasis {
   readonly seasonId: number | null;
   readonly openingCards?: CardRange;
-  readonly verifySeason?: CardRange;
+  readonly verifySeason?: CardRange & { readonly targetTokenId: number };
 }
 
 interface CardRange {
@@ -156,7 +156,7 @@ export async function fetchDailySubscriptionEligibilityBasis(
 
   const basis = selectBasis(latest, previous);
   if (basis.openingCards) {
-    await assertOpeningOwnershipReady(tokenId, basis.openingCards);
+    await assertOwnershipReady(sqlExecutor, tokenId, basis.openingCards);
     return basis;
   }
   // Only the daily list verifies cached totals. The previous season is
@@ -166,6 +166,7 @@ export async function fetchDailySubscriptionEligibilityBasis(
   return {
     ...basis,
     verifySeason: {
+      targetTokenId: tokenId,
       first: Number(season.start_index),
       last: Number(season.end_index),
       count: Number(season.count)
@@ -173,26 +174,29 @@ export async function fetchDailySubscriptionEligibilityBasis(
   };
 }
 
-async function assertOpeningOwnershipReady(
+async function assertOwnershipReady(
+  db: SqlExecutor,
   tokenId: number,
-  openingCards: CardRange
+  cards: CardRange
 ): Promise<void> {
   const { ready, indexedCards, mintBlock, ownerBlock, pendingMintOwner } =
-    await loadOpeningOwnership(openingCards, PRIMARY);
+    await loadOwnership(db, cards, PRIMARY);
   if (!ready) {
+    const label = cards.count === 1 ? `card #${cards.last}` : 'opening cards';
     throw new Error(
-      `Meme ownership index is not ready for subscription list #${tokenId} (indexed opening cards ${indexedCards}/${openingCards.count}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
+      `Meme ownership index is not ready for subscription list #${tokenId} (indexed ${label} ${indexedCards}/${cards.count}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
     );
   }
 }
 
-async function loadOpeningOwnership(
+async function loadOwnership(
+  db: SqlExecutor,
   { first, last, count }: CardRange,
   options?: DbQueryOptions
 ) {
   // The owner loop commits its consolidated holdings before advancing the
   // checkpoint. It also queues late transfers below the checkpoint for replay.
-  const snapshot = await sqlExecutor.oneOrNull<OpeningOwnership>(
+  const snapshot = await db.oneOrNull<OwnershipSnapshot>(
     `SELECT COUNT(DISTINCT mint.token_id) AS indexed_cards,
             MAX(mint.block) AS mint_block, MAX(pending.wallet IS NOT NULL) AS pending_mint_owner,
             (SELECT block_reference FROM ${NFT_OWNERS_SYNC_STATE_TABLE} WHERE id = 1) AS owner_block
@@ -216,7 +220,7 @@ async function loadOpeningOwnership(
   return { indexedCards, mintBlock, ownerBlock, pendingMintOwner, ready };
 }
 
-interface OpeningOwnership {
+interface OwnershipSnapshot {
   readonly indexed_cards: number | string;
   readonly mint_block: number | string | null;
   readonly owner_block: number | string | null;
@@ -295,7 +299,7 @@ async function projectOpeningEligibility(
 
   // Keep the last complete projection if the season index advances before
   // the mint transactions or consolidated ownership for the newest card.
-  const { ready } = await loadOpeningOwnership(openingCards, options);
+  const { ready } = await loadOwnership(sqlExecutor, openingCards, options);
   if (ready) {
     return readProfileEligibility(key, { seasonId, openingCards }, options);
   }
@@ -388,6 +392,7 @@ export async function fetchSubscriptionSets(
   if (basis?.seasonId == null) return eligibility;
 
   const { openingCards, seasonId, verifySeason } = basis;
+  const suspect: string[] = [];
   for (let i = 0; i < distinctKeys.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
     const chunk = distinctKeys.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
     // Card 4 always uses per-card holdings. For other daily lists only
@@ -405,7 +410,6 @@ export async function fetchSubscriptionSets(
       { seasonId, chunk },
       options
     );
-    const suspect: string[] = [];
     for (const row of rows) {
       const key = row.consolidation_key.toLowerCase();
       const sets = normalizeSubscriptionEligibility(row.sets);
@@ -419,8 +423,19 @@ export async function fetchSubscriptionSets(
         eligibility.set(key, sets);
       }
     }
-    if (verifySeason && suspect.length) {
-      await readCompleteSets(db, suspect, verifySeason, eligibility, options);
+  }
+  if (verifySeason && suspect.length) {
+    // Missing holdings are meaningful only after the owner loop has caught
+    // up with the last card of the season used for this list.
+    const { last, targetTokenId } = verifySeason;
+    await assertOwnershipReady(db, targetTokenId, {
+      first: last,
+      last,
+      count: 1
+    });
+    for (let i = 0; i < suspect.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
+      const chunk = suspect.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
+      await readCompleteSets(db, chunk, verifySeason, eligibility, options);
     }
   }
   return eligibility;

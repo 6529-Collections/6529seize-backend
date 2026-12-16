@@ -187,6 +187,7 @@ describe('season rollover eligibility', () => {
         count: 39,
         start: 556,
         previousSets: 5,
+        ownerBlock: 50,
         openingSets: 8,
         uniqueByKey: { '0xrollover': 38, missing: 38, one: 38, zero: 1 }
       }
@@ -215,6 +216,14 @@ describe('season rollover eligibility', () => {
       basis
     );
     expect(
+      executor.queries.filter(({ sql }) => sql.includes('MAX(mint.block)'))
+    ).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({ first: 594, last: 594 }),
+        options: reads
+      })
+    ]);
+    expect(
       executor.queries.filter((q) =>
         q.sql.includes('FROM nft_owners_consolidation')
       )
@@ -229,6 +238,77 @@ describe('season rollover eligibility', () => {
         })
       })
     ]);
+  });
+
+  it.each([
+    { indexedCards: 0 },
+    { ownerBlock: 49 },
+    { pendingMintOwner: true }
+  ])(
+    'blocks a stale recheck for card 3 while the previous season needs indexing (%j)',
+    async (lag) => {
+      const executor = new MockSqlExecutor(
+        18,
+        {},
+        {
+          count: 2,
+          previousSets: 10,
+          uniqueByKey: { '0xrollover': 29 },
+          ownerBlock: 50,
+          ...lag
+        }
+      );
+      setSqlExecutor(executor);
+      const basis = await fetchDailySubscriptionEligibilityBasis(103);
+      await expect(
+        fetchSubscriptionEligibilityForKeys(
+          ['0xrollover'],
+          { forcePool: DbPoolName.WRITE },
+          basis
+        )
+      ).rejects.toThrow(
+        'ownership index is not ready for subscription list #103 (indexed card #100'
+      );
+      expect(
+        executor.queries.some(({ sql }) =>
+          sql.includes('FROM nft_owners_consolidation')
+        )
+      ).toBe(false);
+    }
+  );
+
+  it('checks the latest mint only once across multiple batches of stale accounts', async () => {
+    const keys = Array.from({ length: 5001 }, (_, i) => `key${i}`);
+    const executor = new MockSqlExecutor(
+      18,
+      Object.fromEntries(keys.map((key) => [key, 10])),
+      {
+        count: 4,
+        previousSets: 10,
+        ownerBlock: 50,
+        uniqueByKey: Object.fromEntries(keys.map((key) => [key, 3]))
+      }
+    );
+    setSqlExecutor(executor);
+    const basis = await fetchDailySubscriptionEligibilityBasis(105);
+    const result = await fetchSubscriptionEligibilityForKeys(
+      keys,
+      { forcePool: DbPoolName.WRITE },
+      basis
+    );
+    expect(result.size).toBe(keys.length);
+    expect(
+      executor.queries.filter(({ sql }) => sql.includes('MAX(mint.block)'))
+    ).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({ first: 104, last: 104 })
+      })
+    ]);
+    expect(
+      executor.queries
+        .filter(({ sql }) => sql.includes('FROM nft_owners_consolidation'))
+        .map((q) => q.params?.chunk.length)
+    ).toEqual([5000, 1]);
   });
 
   it('previews the next season only from midnight UTC on the last scheduled mint day', async () => {
@@ -455,7 +535,7 @@ describe('season rollover eligibility', () => {
     opening.end = 102;
     await expect(fetchDailySubscriptionEligibilityBasis(103)).resolves.toEqual({
       seasonId: 17,
-      verifySeason: { first: 71, last: 100, count: 30 }
+      verifySeason: { targetTokenId: 103, first: 71, last: 100, count: 30 }
     });
   });
 
