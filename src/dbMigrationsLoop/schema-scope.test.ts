@@ -83,8 +83,23 @@ jest.mock('./global-tdh-history-schema', () => ({
   widenGlobalTdhHistoryBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
+import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
+jest.mock('./wave-id-columns-schema', () => ({
+  widenWaveIdColumnsBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
+}));
 jest.mock('./consolidation-key-schema', () => ({
   widenConsolidationKeysBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
+}));
+// The full run fills legacy group UUIDs after the sync; here it has no
+// database to read.
+jest.mock('./group-chain-legacy-uuid-backfill', () => ({
+  ...jest.requireActual('./group-chain-legacy-uuid-backfill'),
+  backfillGroupChainLegacyUuids: jest.fn().mockResolvedValue({
+    completed: true,
+    filled: 0,
+    remaining: 0,
+    shared_uuid_groups: 0
+  })
 }));
 import { DropEntity } from '@/entities/IDrop';
 import { applyWaveScoreInputIndexSchema } from './wave-score-input-index-schema';
@@ -141,7 +156,7 @@ jest.mock('@/secrets', () => ({
   doInDbContext: jest.fn(async (fn: () => Promise<unknown>) => fn())
 }));
 jest.mock('@/app-features', () => ({
-  appFeatures: { isDbMigrateDisabled: () => false }
+  appFeatures: { isDbMigrateDisabled: jest.fn(() => false) }
 }));
 jest.mock('@/content-moderation/content-moderation.db', () => ({
   contentModerationDb: {
@@ -485,6 +500,81 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(migrations.getInstance).not.toHaveBeenCalled();
   });
 
+  it.each(['wave-id-columns', 'wave-creator-follows'])(
+    'stops %s when migrations are disabled',
+    async (scope) => {
+      jest
+        .requireMock('@/app-features')
+        .appFeatures.isDbMigrateDisabled.mockReturnValueOnce(true);
+      await expect(invoke({ schema_scope: scope })).rejects.toThrow(
+        'Wave id migrations are disabled'
+      );
+      expect(widenWaveIdColumnsBeforeSchemaSync).not.toHaveBeenCalled();
+      expect(migrations.getInstance).not.toHaveBeenCalled();
+    }
+  );
+
+  it('widens the columns before mirror deployment without backfilling follows', async () => {
+    const event = { schema_scope: 'wave-id-columns' };
+    await expect(invoke(event)).resolves.toEqual(event);
+    expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('runs only the packaged wave migrations against the usual ledger', async () => {
+    const event = { schema_scope: 'wave-creator-follows' };
+    await expect(invoke(event)).resolves.toEqual(event);
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(migrations.getInstance).toHaveBeenCalledWith(true, {
+      config: './database.json',
+      env: 'main',
+      cmdOptions: { 'migrations-dir': './wave-id-migrations' }
+    });
+    expect(migrations.up).toHaveBeenCalledTimes(1);
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('propagates wave migration errors without falling back to a full sync', async () => {
+    const failure = new Error('column preflight failed');
+    migrations.up.mockRejectedValueOnce(failure);
+    await expect(invoke({ schema_scope: 'wave-creator-follows' })).rejects.toBe(
+      failure
+    );
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+  });
+
+  it('stops before TypeORM sync if widening the wave id columns fails', async () => {
+    jest
+      .mocked(widenWaveIdColumnsBeforeSchemaSync)
+      .mockRejectedValueOnce(new Error('wave id column widening failed'));
+
+    await expect(invoke({ schema_scope: 'full' })).rejects.toThrow(
+      'wave id column widening failed'
+    );
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+  });
+
+  it('widens the wave id columns after the consolidation keys and before the sync', async () => {
+    await expect(invoke({ schema_scope: 'full' })).resolves.toBeUndefined();
+    const firstCall = (fn: unknown) =>
+      jest.mocked(fn as jest.Mock).mock.invocationCallOrder[0];
+    expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
+    expect(firstCall(widenConsolidationKeysBeforeSchemaSync)).toBeLessThan(
+      firstCall(widenWaveIdColumnsBeforeSchemaSync)
+    );
+    expect(firstCall(widenWaveIdColumnsBeforeSchemaSync)).toBeLessThan(
+      firstCall(getDataSource().synchronize)
+    );
+  });
+
   it('stops before TypeORM sync if widening global TDH history fails', async () => {
     jest
       .mocked(widenGlobalTdhHistoryBeforeSchemaSync)
@@ -586,6 +676,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(deleteUnusedViewerGroupSets).toHaveBeenCalledTimes(1);
       expect(getDataSource().synchronize).not.toHaveBeenCalled();
       expect(widenConsolidationKeysBeforeSchemaSync).not.toHaveBeenCalled();
+      expect(widenWaveIdColumnsBeforeSchemaSync).not.toHaveBeenCalled();
       expect(migrations.getInstance).not.toHaveBeenCalled();
       expect(
         contentModerationDb.deleteExpiredPrePublicationChecks
@@ -723,6 +814,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'validator-wallets',
     'validator-accounts',
     'identity-content',
+    'wave-id-columns',
+    'wave-creator-follows',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',

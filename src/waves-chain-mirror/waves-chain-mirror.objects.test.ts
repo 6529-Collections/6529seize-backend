@@ -1992,9 +1992,9 @@ describe('WavesChainObjectsMirror: waves', () => {
       parts: [{ content: 'What this wave is about', media: [] }]
     });
     expect(create.metadata).toEqual({ 'wave_display.rules.custom': 'Be kind' });
-    // identity_subscriptions.target_id can't hold a chain id yet.
-    expect(create.follow).toBe(false);
-    expect(counter.waiting).toEqual({ wave_creator_follow_id_too_long: 1 });
+    // identity_subscriptions.target_id holds a chain id.
+    expect(create.follow).toBe(true);
+    expect(counter.waiting).toEqual({});
     expect(gate.check).toHaveBeenCalledWith(
       expect.objectContaining({
         dropId: waveDescriptionDropId(W),
@@ -2012,7 +2012,7 @@ describe('WavesChainObjectsMirror: waves', () => {
       drops: { insert: 1 },
       waves_metadatas: { insert: 1 }
     });
-    expect(counter.changes.identity_subscriptions).toBeUndefined();
+    expect(counter.changes.identity_subscriptions).toMatchObject({ insert: 1 });
 
     const again = await run();
     expect(again.report.waves).toMatchObject({ mirrored: 0, unchanged: 1 });
@@ -2044,10 +2044,9 @@ describe('WavesChainObjectsMirror: waves', () => {
       { content: 'A place to talk about the cards', media: [] }
     ]);
     expect(create.metadata).toEqual({});
-    // The only wait is the creator's follow, until the column is widened.
-    expect(first.counter.waiting).toEqual({
-      wave_creator_follow_id_too_long: 1
-    });
+    // Nothing waits; the creator follows the wave.
+    expect(create.follow).toBe(true);
+    expect(first.counter.waiting).toEqual({});
 
     // Groups made before, a picture, media, display settings and a parent
     // its creator manages on the chain.
@@ -2942,6 +2941,94 @@ describe('WavesChainObjectsMirror: decisions made on the chain', () => {
     });
     expect(store.writes()).toBe(0);
     expect(store.decisionRecords.size).toBe(0);
+  });
+
+  it('makes a wave and its approve decision in one run: a chat wave, and the decision its APPROVE competition', async () => {
+    const w = world();
+    w.store.chainGroups = [
+      aChainGroupRow(G, { includes: [{ kind: 'principal', value: P1 }] })
+    ];
+    w.store.chainWaves = [
+      aChainWaveRow(W, { read: G, admin: G, metadataCid: CID })
+    ];
+    w.store.events = [
+      { kind: 'WAVE_CREATED', id: W, time: 1_764_500_000_000, actor: P1 }
+    ];
+    w.documents.put(CID, aWaveDoc());
+    w.store.chainDecisions = [
+      aChainDecisionRow(D, W, {
+        metadataCid: CID2,
+        kind: 'approve',
+        config: {
+          kind: 2,
+          threshold: '100',
+          holdMs: '0',
+          maxWinners: 3,
+          timeLock: '0',
+          firstResult: '0',
+          gaps: []
+        }
+      })
+    ];
+    w.documents.put(
+      CID2,
+      aDecisionDoc(
+        { type: 'APPROVE' },
+        {
+          type: 'APPROVE',
+          winning_threshold: 100,
+          winning_threshold_min_duration_ms: 0,
+          max_winners: 3,
+          time_lock_ms: null,
+          decisions_strategy: null
+        }
+      )
+    );
+
+    const { report } = await w.run();
+    expect(report.waves).toMatchObject({ mirrored: 1, waiting: 0 });
+    expect(report.decisions).toMatchObject({ mirrored: 1, waiting: 0 });
+    // The wave is written as 6529.io writes every wave: a chat hub.
+    expect(w.effects.newWaveEntity).toHaveBeenCalledTimes(1);
+    expect(w.effects.newWaveEntity.mock.calls[0][0].request.wave).toMatchObject(
+      {
+        type: 'CHAT',
+        winning_threshold: null,
+        max_winners: null,
+        decisions_strategy: null
+      }
+    );
+    // The decision is that wave's competition, of the decision's kind.
+    expect(w.store.competitionWrites).toHaveLength(1);
+    const [write] = w.store.competitionWrites;
+    expect(write.create).toBe(true);
+    expect(write.record).toMatchObject({
+      id: nativeCompetitionId(D),
+      wave_id: W,
+      legacy_wave_id: null,
+      chain_id: D,
+      execution_mode: 'DISABLED',
+      lifecycle: 'DRAFT',
+      type: 'APPROVE',
+      decision_config: {
+        strategy: null,
+        next_decision_time: null,
+        winning_min_threshold: 100,
+        max_winners: 3
+      },
+      winner_config: { max_winners: 3, winning_min_threshold: 100 }
+    });
+    expect(w.effects.checkCompetition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rules: expect.objectContaining({ type: 'APPROVE' })
+      }),
+      w.store.waves.get(W)
+    );
+    expect(w.store.decisionRecords.get(D)).toMatchObject({
+      competitionId: nativeCompetitionId(D),
+      written: 1,
+      held: null
+    });
   });
 });
 
