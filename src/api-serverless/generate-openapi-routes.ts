@@ -614,12 +614,18 @@ function getResponseType(
   }
 
   const csvSchema = successResponse?.content?.['text/csv']?.schema;
-  if (csvSchema?.type === 'string') {
+  const textSchema = successResponse?.content?.['text/plain']?.schema;
+  if (csvSchema?.type === 'string' || textSchema?.type === 'string') {
     return {
       modelImports: [],
       responseMode: 'raw',
       typeExpression: 'string'
     };
+  }
+
+  const binary = successResponse?.content?.['application/octet-stream']?.schema;
+  if (binary?.type === 'string' && binary.format === 'binary') {
+    return { modelImports: [], responseMode: 'raw', typeExpression: 'Buffer' };
   }
 
   // An inline primitive or array of primitives has no model to import.

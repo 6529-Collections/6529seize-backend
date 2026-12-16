@@ -472,7 +472,7 @@ export class IdentityContentDb extends LazyDbAccessCompatibleService {
   async passedUpload(cid: string): Promise<boolean> {
     const row = await this.db.oneOrNull<{ id: string }>(
       `select u.id from ${IDENTITY_CONTENT_UPLOADS_TABLE} u
-       where u.cid = :cid and u.verdict = 'pass' and u.pinned_at is not null
+       where u.cid = :cid and u.kind = 'image' and u.verdict = 'pass' and u.pinned_at is not null
          and not exists (select 1 from ${IDENTITY_CONTENT_BLOCKS_TABLE} b
                          where b.cid = u.cid and b.removed_at is null)
        limit 1`,

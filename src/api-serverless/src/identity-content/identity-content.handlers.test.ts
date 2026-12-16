@@ -23,6 +23,9 @@ import { encodeTestProfileDoc } from '@/tests/fixtures/profile-cms-chain.fixture
 import {
   handleAddIdentityContentBlock,
   handleGetIdentityContentBlocks,
+  handleGetIdentityContentCapabilities,
+  handleGetIdentityContentDenylist,
+  handleGetIdentityContentImage,
   handleRemoveIdentityContentBlock,
   handleUploadIdentityContentDocument,
   handleUploadIdentityContentImage,
@@ -50,6 +53,7 @@ jest.mock('@/content-moderation/moderation-developer-access', () => ({
 jest.mock('@/time', () => ({ Timer: { getFromRequest: jest.fn() } }));
 jest.mock('@/identity-content/identity-content.db', () => ({
   identityContentDb: {
+    activeBlocks: jest.fn(),
     blockedOf: jest.fn(),
     countUploadsSince: jest.fn(),
     recordUpload: jest.fn(),
@@ -65,7 +69,9 @@ jest.mock('@/identity-content/identity-content.db', () => ({
 const db = identityContentDb as unknown as Record<string, jest.Mock>;
 const assertModerator = assertModerationDeveloper as jest.Mock;
 
-function request<T>(parts: { body?: unknown; params?: unknown } = {}): T {
+function request<T>(
+  parts: { body?: unknown; params?: unknown; query?: unknown } = {}
+): T {
   const res = { setHeader: jest.fn(), status: jest.fn() };
   return { query: {}, params: {}, ...parts, res } as unknown as T;
 }
@@ -407,5 +413,70 @@ describe('identity content block list', () => {
         )
       )
     ).toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('public identity content', () => {
+  afterEach(() => {
+    delete process.env.FEATURE_IDENTITY_CONTENT_DENYLIST;
+    delete process.env.IDENTITY_CONTENT_IMAGE_GATEWAY;
+  });
+
+  it('advertises no uploads when the screening service is not configured', async () => {
+    expect(await handleGetIdentityContentCapabilities(request())).toEqual({
+      images: false,
+      documents: false
+    });
+  });
+
+  it('does not publish block details or bytes while off', async () => {
+    const res = {
+      setHeader: jest.fn()
+    } as unknown as import('express').Response;
+    expect(
+      statusOf(
+        await rejection(handleGetIdentityContentDenylist(request(), res))
+      )
+    ).toBe(503);
+    expect(
+      statusOf(await rejection(handleGetIdentityContentImage(request(), res)))
+    ).toBe(503);
+    expect(db.activeBlocks).not.toHaveBeenCalled();
+    expect(db.blockedOf).not.toHaveBeenCalled();
+  });
+
+  it('publishes only double hashes', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    db.activeBlocks.mockResolvedValue([
+      { cid: rawCidOf(clean), note: 'not-for-publication' }
+    ]);
+    const send = jest.fn();
+    const res = {
+      setHeader: jest.fn(),
+      type: () => ({ send })
+    } as unknown as import('express').Response<string>;
+    await handleGetIdentityContentDenylist(request(), res);
+    const list = send.mock.calls[0][0];
+    expect(list).toContain('//');
+    expect(list).not.toContain('not-for-publication');
+    expect(list).not.toContain(rawCidOf(clean));
+  });
+
+  it('rejects blocked and unscreened CIDs before a store lookup', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    process.env.IDENTITY_CONTENT_IMAGE_GATEWAY = 'https://read.example.test';
+    const cid = rawCidOf(clean);
+    const res = {
+      setHeader: jest.fn()
+    } as unknown as import('express').Response<Buffer>;
+    const read = () =>
+      handleGetIdentityContentImage(
+        request({ params: { cid }, query: { format: 'raw' } }),
+        res
+      );
+    db.blockedOf.mockResolvedValueOnce(new Set([cid]));
+    expect(statusOf(await rejection(read()))).toBe(451);
+    db.passedUpload.mockResolvedValue(false);
+    expect(statusOf(await rejection(read()))).toBe(404);
   });
 });

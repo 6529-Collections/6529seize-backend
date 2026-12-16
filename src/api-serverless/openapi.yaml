@@ -16406,6 +16406,101 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+  /identity-content/capabilities:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentCapabilities
+      description: Whether screened image and profile document uploads are configured.
+      operationId: getIdentityContentCapabilities
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentCapabilities
+      responses:
+        "200":
+          description: Whether screened image and profile document uploads are configured.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiIdentityContentCapabilities"
+        "503":
+          description: Identity content service unavailable.
+  /identity-content/blocked.deny:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentDenylist
+      description: Compact double-hash denylist without moderator details.
+      operationId: getIdentityContentDenylist
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentDenylist
+      responses:
+        "200":
+          description: Compact double-hash denylist without moderator details.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Identity content service unavailable.
+  /identity-content/{cid}:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentImage
+      description: A screened and pinned raw image matching the supplied CID.
+      operationId: getIdentityContentImage
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentImage
+      parameters:
+        - name: cid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - raw
+      responses:
+        "200":
+          description: A screened and pinned raw image matching the supplied CID.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid CID or format.
+        "404":
+          description: No screened image is available.
+        "451":
+          description: The content has been blocked.
+        "503":
+          description: Identity content service unavailable.
   /identity-content/blocks:
     get:
       tags:
@@ -46064,6 +46159,16 @@ components:
           nullable: true
           maxLength: 500
           description: For moderators only. Never published.
+    ApiIdentityContentCapabilities:
+      type: object
+      required:
+        - images
+        - documents
+      properties:
+        images:
+          type: boolean
+        documents:
+          type: boolean
     ApiIdentityContentDocumentUpload:
       type: object
       required:

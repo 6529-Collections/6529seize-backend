@@ -237,6 +237,7 @@ import { ApiIdentity } from '@/api/generated/models/ApiIdentity';
 import { ApiIdentityActivity } from '@/api/generated/models/ApiIdentityActivity';
 import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityContentBlock';
 import { ApiIdentityContentBlockRequest } from '@/api/generated/models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentCapabilities } from '@/api/generated/models/ApiIdentityContentCapabilities';
 import { ApiIdentityContentDocumentUpload } from '@/api/generated/models/ApiIdentityContentDocumentUpload';
 import { ApiIdentityContentImageUpload } from '@/api/generated/models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult } from '@/api/generated/models/ApiIdentityContentUploadResult';
@@ -3700,6 +3701,38 @@ export type GetIdentityByWalletRequest = Request<
   Record<string, never>
 >;
 
+export interface GetIdentityContentImagePathParams {
+  "cid": string;
+}
+
+export interface GetIdentityContentImageQuery {
+  "format": "raw";
+}
+
+export type GetIdentityContentImageResponse = Buffer;
+
+export type GetIdentityContentImageRequest = Request<
+  GetIdentityContentImagePathParams,
+  GetIdentityContentImageResponse,
+  never,
+  GetIdentityContentImageQuery,
+  Record<string, never>
+>;
+
+export type GetIdentityContentDenylistPathParams = Record<string, never>;
+
+export type GetIdentityContentDenylistQuery = Record<string, never>;
+
+export type GetIdentityContentDenylistResponse = string;
+
+export type GetIdentityContentDenylistRequest = Request<
+  GetIdentityContentDenylistPathParams,
+  GetIdentityContentDenylistResponse,
+  never,
+  GetIdentityContentDenylistQuery,
+  Record<string, never>
+>;
+
 export type GetIdentityContentBlocksPathParams = Record<string, never>;
 
 export type GetIdentityContentBlocksQuery = Record<string, never>;
@@ -3741,6 +3774,20 @@ export type RemoveIdentityContentBlockRequest = Request<
   ApiResponse<RemoveIdentityContentBlockResponse>,
   never,
   RemoveIdentityContentBlockQuery,
+  Record<string, never>
+>;
+
+export type GetIdentityContentCapabilitiesPathParams = Record<string, never>;
+
+export type GetIdentityContentCapabilitiesQuery = Record<string, never>;
+
+export type GetIdentityContentCapabilitiesResponse = ApiIdentityContentCapabilities;
+
+export type GetIdentityContentCapabilitiesRequest = Request<
+  GetIdentityContentCapabilitiesPathParams,
+  ApiResponse<GetIdentityContentCapabilitiesResponse>,
+  never,
+  GetIdentityContentCapabilitiesQuery,
   Record<string, never>
 >;
 

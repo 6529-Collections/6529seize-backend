@@ -268,6 +268,11 @@ export class IdentityContentIntake {
           return { status: 503, body: { error: 'screening_unavailable' } };
       }
     }
+    // A block can arrive while screening is in progress.
+    if ((await this.deps.db.blockedOf([cid])).has(cid)) {
+      await this.record(kind, contentType, input, cid, 'blocked', null, nowMs);
+      return { status: 451, body: { error: 'blocked' } };
+    }
     // Recorded before the pin, so nothing is stored that isn't recorded;
     // it counts as passed only once marked pinned.
     const id = await this.record(

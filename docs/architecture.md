@@ -369,7 +369,11 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   version 1), a header with `name` and `sequence`, then one rule per CID,
   sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
   no reasons, notes or moderator ids, and no unblock lines: a lifted block
-  is left out of the next list. Nothing publishes the file yet.
+  is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
+  `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
+  returns a fresh double-hash list. Both flags default off. No moderation
+  metadata is returned. A node feed pointing to the list requires separate
+  publication.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
@@ -384,12 +388,39 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
 The four tables are created only by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Their entities are not in
 `src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
-the test and rebuild schemas built from it. A schema built from that registry
+the rebuild schemas built from it. The disposable MySQL test fixture
+adds these four entities separately. A schema built from that registry
 lacks the four tables until the `identity-content` scope runs on it; until
 then, with its flag on, the watcher fails and logs
 `[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
 `dbMigrationsLoop` with `db_schema_scope=identity-content`, then
 `delegationsLoop` with the flag on.
+
+### Screened identity upload rollout
+
+`GET /identity-content/capabilities` reports configured availability only.
+The image and document routes stay closed until the API and denylist flags,
+`FEATURE_IDENTITY_CONTENT_PINNING` and `FEATURE_IDENTITY_CONTENT_UPLOADS` are
+true and the required endpoints and credential are supplied. Before enabling
+uploads, verify the scoped tables, watcher, moderation process, approved
+screening provider, denylist distribution and readback of a synthetic image.
+Confirm the API front door preserves binary response bodies.
+
+The pin endpoint `IPFS_API_ENDPOINT` takes adds only. A separate HTTPS origin
+`IDENTITY_CONTENT_IMAGE_GATEWAY` supplies `/ipfs/{cid}?format=raw`. With the
+API and denylist enabled, `GET /identity-content/{cid}?format=raw` serves
+only pinned, screened image uploads after checking the byte digest. A
+blocked CID returns 451. Disabling uploads preserves reads and moderation.
+
+The approved HTTPS screening service at `IDENTITY_CONTENT_SCREENING_URL`
+receives a POST of the exact content bytes with their MIME type, bearer
+authentication from `IDENTITY_CONTENT_SCREENING_TOKEN`, `X-Content-Cid`
+and `X-Content-Kind` (image or profile_doc). It must return HTTP 200 with
+JSON containing the same cid and kind plus a verdict of pass, hold or
+refuse. Only pass permits pinning. A held upload must be resubmitted after
+review. Redirects, errors, malformed replies and timeouts cannot approve an
+upload. Neither the original bytes nor the response text go into the audit
+table. Keep this integration disabled until approved for both content kinds.
 
 ## Profile collecting and marketplace operations
 

@@ -59,7 +59,13 @@ type SetCookieIdentity = {
   readonly domain: string;
 };
 
-const httpHandler = serverlessHttp(app);
+// Protect binary image bytes from the Lambda bridge's UTF-8 conversion.
+const httpHandler = serverlessHttp(app, {
+  binary: [
+    ...(process.env.BINARY_CONTENT_TYPES || '').split(',').filter(Boolean),
+    'application/octet-stream'
+  ]
+});
 export const handler = sentryContext.wrapLambdaHandler(
   async (
     event: APIGatewayEvent,
