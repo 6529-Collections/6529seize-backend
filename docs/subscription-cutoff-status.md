@@ -76,15 +76,24 @@ card's estimate when one is available. A lower estimate or allocation leaves
 a manual request intact.
 Finalization caps the request by eligibility and available balance.
 
-For accounts reporting multiple sets, both daily list paths compare the
-stored distinct card count with the season's released card count. If the
-counts differ, the job first checks that the latest card in the season used
-for eligibility has indexed mints, an ownership checkpoint through its latest
-mint and no pending replay for its mint recipients. The job stops before
-publication if that check fails. Once ready, the job checks only the affected
-accounts in batches against consolidated per-card holdings. A missing card
-leaves eligibility at one. This check cannot detect a delayed transfer that
-preserves the distinct count.
+The profile, quantity checks and public report share the same forecast.
+The report reads automatic all-editions forecasts in batches and applies
+each card's estimate. While card 4 has no estimate, the report uses the
+next drop's eligibility. Manual requests and opt-outs still take precedence.
+
+When an account reports multiple sets and its distinct card count differs
+from the season's released card count, forecasts and daily lists check that
+account's consolidated holdings. A missing card leaves eligibility at one.
+While ownership is catching up, forecasts retain the cached count and mark
+affected opening rows as estimates. A transfer that preserves the distinct
+count still depends on the normal balance refresh.
+
+Before either daily writer builds a list, the job checks the last released
+card of the season used for eligibility. Its mints must be indexed, the
+ownership checkpoint must cover its latest mint and its mint recipients
+must have no pending ownership replay. Both writers use this one result,
+even when the two lists include different accounts. Only the accounts with
+inconsistent totals need a per-card lookup.
 
 For card 4, the job reads the indexed holdings of all three opening cards
 directly since the cached season set totals may still reflect the first two.
@@ -123,7 +132,8 @@ the new season.
 
 The rollout uses the existing database schema and scheduled ownership indexing.
 Once the backend services are healthy, invalidate the subscription details
-and Upcoming Drops response caches. Redis keys are shared across API releases.
+and Upcoming Drops response caches, including the public upcoming counts
+and individual card count endpoints. Redis keys are shared across API releases.
 Then deploy the companion frontend and reload open Subscriptions pages.
 [Frontend PR #5339](https://github.com/6529-Collections/6529seize-frontend/pull/5339)
 
@@ -133,6 +143,6 @@ of all three opening cards and caps saved requests by eligibility and available
 balance.
 
 To roll back, restore the previous service releases as a group and invalidate
-both caches once the rollback is healthy. Reload any open Subscriptions pages
+the same caches once the rollback is healthy. Reload any open Subscriptions pages
 so they read the restored API's eligibility. If an affected list has already
 been published, verify its quantities before distribution.

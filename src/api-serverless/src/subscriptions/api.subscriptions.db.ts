@@ -37,8 +37,6 @@ import {
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
-import { equalIgnoreCase } from '@/strings';
-import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
   SUBSCRIPTION_OVER_ELIGIBILITY,
@@ -46,6 +44,8 @@ import {
 } from '@/subscriptionsDaily/subscription-eligibility';
 import {
   fetchSubscriptionEligibilityForecast,
+  fetchSubscriptionEligibilityForecasts,
+  SubscriptionEligibilityForecast,
   getRolloverCardEligibility,
   getSubscriptionCardCounts,
   SUBSCRIPTION_OPENING_CARDS
@@ -422,20 +422,17 @@ async function updateSubscribeAllEditionsInternal(
   });
 }
 
-// A persisted automatic row may still hold the next card's quantity.
-// Only an open, automatic all-editions request follows a card-specific estimate.
-function followsEstimate(
+// Stored automatic quantities can predate the latest holdings. Only open
+// all-editions rows follow the forecast. Manual choices keep their request.
+function followsAutomaticQuantity(
   subscription: StoredSubscription | undefined,
-  mode: SubscriptionMode | null,
-  eligibility: ReturnType<typeof getRolloverCardEligibility>
+  mode: SubscriptionMode | null | undefined
 ): boolean {
   return !!(
     subscription?.subscribed &&
     subscription.automatic_subscription &&
     mode?.automatic &&
-    mode.subscribe_all_editions &&
-    eligibility?.estimated &&
-    eligibility.count !== null
+    mode.subscribe_all_editions
   );
 }
 
@@ -491,7 +488,7 @@ export async function fetchUpcomingMemeSubscriptions(
         ? sub.subscribed
         : id > cutoffMemeId && (mode?.automatic ?? false),
       subscribed_count:
-        id > cutoffMemeId && followsEstimate(sub, mode, eligibility)
+        id > cutoffMemeId && followsAutomaticQuantity(sub, mode)
           ? defaultCount
           : (sub?.subscribed_count ?? defaultCount),
       ...(eligibility
@@ -543,11 +540,8 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
 
   if (subscription?.subscribed) {
     const projected =
-      followsEstimate(
-        subscription,
-        mode,
-        getRolloverCardEligibility(memeId, forecast.rollover)
-      ) && memeId > (await getSubscriptionCutoffMemeId());
+      followsAutomaticQuantity(subscription, mode) &&
+      memeId > (await getSubscriptionCutoffMemeId());
     return {
       subscribed: true,
       eligibility: subscriptionEligibility,
@@ -954,57 +948,43 @@ function getEffectiveSubscriptionCount(
   return Math.min(requestedCount, Math.max(0, affordableCount));
 }
 
-function getSubscriptionBalance(
-  balanceMap: Map<string, number>,
-  consolidationKey: string
-): number {
-  return balanceMap.get(consolidationKey.toLowerCase()) ?? 0;
-}
-
-function getTokenSubscriptionPartitions(
+function projectedAutomaticCount(
   tokenId: number,
-  subs: NFTSubscription[],
-  autoSubs: SubscriptionMode[]
-): {
-  tokenSubs: NFTSubscription[];
-  tokenAutoSubs: SubscriptionMode[];
-} {
-  const allTokenSubs = subs.filter((s) => s.token_id === tokenId);
-  const tokenSubs = allTokenSubs.filter((s) => s.subscribed);
-  const tokenAutoSubs = autoSubs.filter(
-    (s) =>
-      !allTokenSubs.some((ts) =>
-        equalIgnoreCase(ts.consolidation_key, s.consolidation_key)
-      )
-  );
-
-  return { tokenSubs, tokenAutoSubs };
+  forecast: SubscriptionEligibilityForecast | undefined
+): number {
+  return forecast
+    ? getSubscriptionCardCounts(tokenId, forecast).defaultCount
+    : MINIMUM_SUBSCRIPTION_ELIGIBILITY;
 }
 
-function getManualSubscriptionEffectiveCount(
-  sub: NFTSubscription,
-  balanceMap: Map<string, number>
+function countUpcomingSubscriptions(
+  tokenId: number,
+  subscriptions: StoredSubscription[],
+  modes: Map<string, SubscriptionMode>,
+  balances: Map<string, number>,
+  forecasts: Map<string, SubscriptionEligibilityForecast>
 ): number {
-  return getEffectiveSubscriptionCount(
-    getSubscriptionBalance(balanceMap, sub.consolidation_key),
-    sub.subscribed_count ?? 1
-  );
-}
-
-function getAutomaticSubscriptionEffectiveCount(
-  autoSub: SubscriptionMode,
-  balanceMap: Map<string, number>,
-  autoSubEligibilityMap: Map<string, number>
-): number {
-  const eligibility =
-    autoSubEligibilityMap.get(autoSub.consolidation_key.toLowerCase()) ??
-    MINIMUM_SUBSCRIPTION_ELIGIBILITY;
-  const subscribedCount = autoSub.subscribe_all_editions ? eligibility : 1;
-
-  return getEffectiveSubscriptionCount(
-    getSubscriptionBalance(balanceMap, autoSub.consolidation_key),
-    subscribedCount
-  );
+  const explicit = new Set<string>();
+  let total = 0;
+  for (const sub of subscriptions) {
+    if (sub.token_id !== tokenId) continue;
+    const key = sub.consolidation_key.toLowerCase();
+    // A saved opt-out also takes precedence over automatic mode.
+    explicit.add(key);
+    if (!sub.subscribed) continue;
+    const requested = followsAutomaticQuantity(sub, modes.get(key))
+      ? projectedAutomaticCount(tokenId, forecasts.get(key))
+      : (sub.subscribed_count ?? 1);
+    total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
+  }
+  modes.forEach((mode, key) => {
+    if (explicit.has(key)) return;
+    const requested = mode.subscribe_all_editions
+      ? projectedAutomaticCount(tokenId, forecasts.get(key))
+      : 1;
+    total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
+  });
+  return total;
 }
 
 async function fetchEffectiveUpcomingMemeSubscriptionCounts(
@@ -1031,8 +1011,8 @@ async function fetchEffectiveUpcomingMemeSubscriptionCounts(
 
   // Fetch all subscription records (both subscribed = true and false)
   // to check if someone manually unsubscribed from a specific card
-  const subs: NFTSubscription[] = (
-    await sqlExecutor.execute<NFTSubscription>(
+  const subs = (
+    await sqlExecutor.execute<StoredSubscription>(
       `SELECT ${columns} FROM ${tables.nfts} WHERE token_id IN (:tokenIds)`,
       { tokenIds }
     )
@@ -1058,9 +1038,13 @@ async function fetchEffectiveUpcomingMemeSubscriptionCounts(
     balanceMap.set(b.consolidation_key.toLowerCase(), b.balance);
   });
 
-  // Fetch subscription eligibility for auto subscriptions in one batched query
-  const autoSubEligibilityMap = await eligibilityByRowKey(
-    autoSubs.map((autoSub) => autoSub.consolidation_key),
+  const modes = new Map(
+    autoSubs.map((mode) => [mode.consolidation_key.toLowerCase(), mode])
+  );
+  const forecasts = await forecastsByRowKey(
+    autoSubs
+      .filter((mode) => mode.subscribe_all_editions)
+      .map((mode) => mode.consolidation_key),
     tables
   );
 
@@ -1071,31 +1055,10 @@ async function fetchEffectiveUpcomingMemeSubscriptionCounts(
       continue;
     }
 
-    const { tokenSubs, tokenAutoSubs } = getTokenSubscriptionPartitions(
-      id,
-      subs,
-      autoSubs
-    );
-    const manualCount = tokenSubs.reduce(
-      (total, sub) =>
-        total + getManualSubscriptionEffectiveCount(sub, balanceMap),
-      0
-    );
-    const automaticCount = tokenAutoSubs.reduce(
-      (total, autoSub) =>
-        total +
-        getAutomaticSubscriptionEffectiveCount(
-          autoSub,
-          balanceMap,
-          autoSubEligibilityMap
-        ),
-      0
-    );
-
     counts.push({
       contract: MEMES_CONTRACT,
       token_id: id,
-      count: manualCount + automaticCount
+      count: countUpcomingSubscriptions(id, subs, modes, balanceMap, forecasts)
     });
   }
   return counts;
@@ -1147,22 +1110,23 @@ function redeemedCountsJoins(redeemed: string): string {
  * Eligibility for rows keyed by the tables' key column. Identity rows are
  * read by the consolidation key their identity has now, as eligibility is.
  */
-async function eligibilityByRowKey(
+async function forecastsByRowKey(
   rowKeys: string[],
   tables: SubscriptionTables
-): Promise<Map<string, number>> {
+): Promise<Map<string, SubscriptionEligibilityForecast>> {
+  if (!rowKeys.length) return new Map();
   if (!tables.identity) {
-    return fetchSubscriptionEligibilityForKeys(rowKeys);
+    return fetchSubscriptionEligibilityForecasts(rowKeys);
   }
   const consolidationKeys =
     await mirrorIdentityDirectory.consolidationKeysOf(rowKeys);
-  const eligibility = await fetchSubscriptionEligibilityForKeys(
-    Array.from(new Set(consolidationKeys.values()))
+  const forecasts = await fetchSubscriptionEligibilityForecasts(
+    rowKeys.map((key) => consolidationKeys.get(key.toLowerCase()) ?? key)
   );
-  const byRowKey = new Map<string, number>();
+  const byRowKey = new Map<string, SubscriptionEligibilityForecast>();
   for (const rowKey of rowKeys) {
     const key = consolidationKeys.get(rowKey.toLowerCase()) ?? rowKey;
-    const value = eligibility.get(key.toLowerCase());
+    const value = forecasts.get(key.toLowerCase());
     if (value !== undefined) {
       byRowKey.set(rowKey.toLowerCase(), value);
     }

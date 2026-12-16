@@ -8,6 +8,8 @@ import {
 import {
   fetchDailySubscriptionEligibilityBasis,
   fetchSubscriptionEligibilityForecast,
+  fetchSubscriptionEligibilityForecasts,
+  getSubscriptionCardCounts,
   getRolloverCardEligibility
 } from './subscription-eligibility.db';
 import {
@@ -76,7 +78,7 @@ class MockSqlExecutor extends SqlExecutor {
     }
     if (sql.includes('FROM nft_owners_consolidation')) {
       const sets = this.opening?.openingSets;
-      return sets === undefined
+      return sets === undefined || !params?.chunk.includes('0xrollover')
         ? []
         : ([{ consolidation_key: '0xrollover', sets }] as T[]);
     }
@@ -92,7 +94,10 @@ class MockSqlExecutor extends SqlExecutor {
           consolidation_key: key,
           sets: setsByKey[key],
           unique_cards:
-            this.opening?.uniqueByKey?.[key] ?? this.opening?.count ?? 30
+            this.opening?.uniqueByKey?.[key] ??
+            (params?.seasonId === this.maxSeasonId
+              ? (this.opening?.count ?? 30)
+              : 30)
         })) as T[];
     }
     throw new Error(`Unexpected query: ${sql}`);
@@ -179,7 +184,7 @@ describe('fetchSubscriptionEligibility (single key, unchanged behavior)', () => 
 });
 
 describe('season rollover eligibility', () => {
-  it('rechecks only impossible multi-set totals in one daily batch and leaves projections alone', async () => {
+  it('rechecks only inconsistent multi-set totals in one daily batch and leaves ordinary bulk lookups alone', async () => {
     const executor = new MockSqlExecutor(
       17,
       { regular: 10, '0xrollover': 10, missing: 10, one: 1, zero: 0 },
@@ -259,14 +264,7 @@ describe('season rollover eligibility', () => {
         }
       );
       setSqlExecutor(executor);
-      const basis = await fetchDailySubscriptionEligibilityBasis(103);
-      await expect(
-        fetchSubscriptionEligibilityForKeys(
-          ['0xrollover'],
-          { forcePool: DbPoolName.WRITE },
-          basis
-        )
-      ).rejects.toThrow(
+      await expect(fetchDailySubscriptionEligibilityBasis(103)).rejects.toThrow(
         'ownership index is not ready for subscription list #103 (indexed card #100'
       );
       expect(
@@ -276,6 +274,148 @@ describe('season rollover eligibility', () => {
       ).toBe(false);
     }
   );
+
+  it('makes one ownership decision before either list even if only the second has stale totals', async () => {
+    const state = {
+      count: 39,
+      start: 556,
+      previousSets: 10,
+      ownerBlock: 50,
+      uniqueByKey: { missing: 38 },
+      pendingMintOwner: false
+    };
+    const executor = new MockSqlExecutor(
+      17,
+      { regular: 10, missing: 10 },
+      state
+    );
+    setSqlExecutor(executor);
+    const basis = await fetchDailySubscriptionEligibilityBasis(595);
+    expect(
+      executor.queries.filter((q) => q.sql.includes('MAX(mint.block)'))
+    ).toHaveLength(1);
+    const read = (key: string) =>
+      fetchSubscriptionEligibilityForKeys(
+        [key],
+        { forcePool: DbPoolName.WRITE },
+        basis
+      );
+    expect((await read('regular')).get('regular')).toBe(10);
+    state.pendingMintOwner = true;
+    expect((await read('missing')).get('missing')).toBe(1);
+    expect(
+      executor.queries.filter((q) => q.sql.includes('MAX(mint.block)'))
+    ).toHaveLength(1);
+    await expect(fetchDailySubscriptionEligibilityBasis(595)).rejects.toThrow(
+      'pending mint owner true'
+    );
+  });
+
+  it('checks only stale multi-set forecasts and keeps the previous estimate until the index catches up', async () => {
+    const state = {
+      count: 39,
+      start: 556,
+      previousSets: 10,
+      ownerBlock: 49,
+      openingSets: 5,
+      uniqueByKey: { '0xrollover': 38, missing: 38, one: 3 }
+    };
+    const executor = new MockSqlExecutor(
+      17,
+      { regular: 10, '0xrollover': 10, missing: 10, one: 1 },
+      state
+    );
+    setSqlExecutor(executor);
+    const keys = ['regular', '0xRollover', 'missing', 'one', 'MISSING'];
+    const pending = await fetchSubscriptionEligibilityForecasts(keys);
+    expect(
+      getRolloverCardEligibility(595, pending.get('missing')?.rollover)
+    ).toEqual({ count: 10, estimated: true });
+    expect(
+      getRolloverCardEligibility(595, pending.get('regular')?.rollover)
+    ).toEqual({ count: 10, estimated: false });
+    expect(
+      executor.queries.some((q) =>
+        q.sql.includes('FROM nft_owners_consolidation')
+      )
+    ).toBe(false);
+    state.ownerBlock = 50;
+    const forecasts = await fetchSubscriptionEligibilityForecasts(keys);
+    expect(Array.from(forecasts.values(), (f) => f.nextEligibility)).toEqual([
+      10, 5, 1, 1
+    ]);
+    expect(
+      executor.queries.filter((q) =>
+        q.sql.includes('FROM nft_owners_consolidation')
+      )
+    ).toEqual([
+      expect.objectContaining({
+        params: expect.objectContaining({
+          chunk: ['0xrollover', 'missing'],
+          cardCount: 39
+        })
+      })
+    ]);
+    const skipped = await fetchSubscriptionEligibilityForecast('missing');
+    for (const id of [595, 596, 597]) {
+      expect(getRolloverCardEligibility(id, skipped.rollover)).toEqual({
+        count: 1,
+        estimated: false
+      });
+      expect(getSubscriptionCardCounts(id, skipped).requestLimit).toBe(1);
+    }
+  });
+
+  it.each([1, 2])(
+    'verifies the previous season after %i indexed opening cards',
+    async (count) => {
+      const executor = new MockSqlExecutor(
+        18,
+        {},
+        {
+          count,
+          previousSets: 10,
+          ownerBlock: 50,
+          uniqueByKey: { '0xrollover': 29 }
+        }
+      );
+      setSqlExecutor(executor);
+      const forecast = await fetchSubscriptionEligibilityForecast('0xrollover');
+      expect(forecast.nextEligibility).toBe(1);
+      expect(getSubscriptionCardCounts(103, forecast).requestLimit).toBe(1);
+      expect(
+        executor.queries.some(
+          (q) => q.params?.cardCount === 30 && q.params?.tokenIds.at(-1) === 100
+        )
+      ).toBe(true);
+    }
+  );
+
+  it('rechecks a skipped current-season card after the opening and keeps healthy profiles on the fast path', async () => {
+    const executor = new MockSqlExecutor(
+      18,
+      { regular: 10, skipped: 10 },
+      {
+        count: 4,
+        start: 595,
+        previousSets: 12,
+        ownerBlock: 50,
+        uniqueByKey: { skipped: 3 }
+      }
+    );
+    setSqlExecutor(executor);
+    await expect(
+      fetchSubscriptionEligibilityForecast('regular')
+    ).resolves.toEqual({ nextEligibility: 10 });
+    expect(executor.queries).toHaveLength(2);
+    await expect(
+      fetchSubscriptionEligibilityForecast('skipped')
+    ).resolves.toEqual({ nextEligibility: 1 });
+    expect(executor.queries.at(-1)?.params).toMatchObject({
+      tokenIds: [595, 596, 597, 598],
+      chunk: ['skipped']
+    });
+  });
 
   it('checks the latest mint only once across multiple batches of stale accounts', async () => {
     const keys = Array.from({ length: 5001 }, (_, i) => `key${i}`);
@@ -523,7 +663,7 @@ describe('season rollover eligibility', () => {
   });
 
   it('rejects gaps in the indexed season opening before choosing a daily basis', async () => {
-    const opening = { count: 2, end: 103, previousSets: 10 };
+    const opening = { count: 2, end: 103, previousSets: 10, ownerBlock: 50 };
     const executor = new MockSqlExecutor(18, {}, opening);
     setSqlExecutor(executor);
 
@@ -535,7 +675,7 @@ describe('season rollover eligibility', () => {
     opening.end = 102;
     await expect(fetchDailySubscriptionEligibilityBasis(103)).resolves.toEqual({
       seasonId: 17,
-      verifySeason: { targetTokenId: 103, first: 71, last: 100, count: 30 }
+      verifySeason: { ownershipVerified: true, first: 71, last: 100, count: 30 }
     });
   });
 
