@@ -1271,6 +1271,10 @@ class BlockEvents {
     if (!known) return;
     const old = this.beforeBallot(key, version!);
     const poll = this.context.polls.get(pollId);
+    // The transaction that set it: its acting identity is the voter, which
+    // the ballot's key (the TDH cluster) doesn't name.
+    const writer = r.record.writer;
+    const txId = writer?.kind === 'tx' ? hexId(writer.txId) : null;
     const waveId =
       hexId(this.records.polls.get(pollId)?.waveId) ?? poll?.waveId ?? null;
     this.push(
@@ -1287,7 +1291,8 @@ class BlockEvents {
         newSelection: selection,
         oldChoices: old === null ? null : choicesOf(old),
         newChoices: choicesOf(selection!),
-        version
+        version,
+        txId
       }
     );
   }

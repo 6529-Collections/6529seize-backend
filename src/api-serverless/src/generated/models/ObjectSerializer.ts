@@ -606,6 +606,13 @@ export * from '../models/ApiGroupTdhInclusionStrategy';
 export * from '../models/ApiIdentity';
 export * from '../models/ApiIdentityActivity';
 export * from '../models/ApiIdentityAndSubscriptionActions';
+export * from '../models/ApiIdentityContentBlock';
+export * from '../models/ApiIdentityContentBlockRequest';
+export * from '../models/ApiIdentityContentCapabilities';
+export * from '../models/ApiIdentityContentDocumentUpload';
+export * from '../models/ApiIdentityContentImage';
+export * from '../models/ApiIdentityContentImageUpload';
+export * from '../models/ApiIdentityContentUploadResult';
 export * from '../models/ApiIdentityMuteState';
 export * from '../models/ApiIdentityOverview';
 export * from '../models/ApiIdentityOverviewBadges';
@@ -1025,6 +1032,7 @@ export * from '../models/ApiWaveDecisionAward';
 export * from '../models/ApiWaveDecisionPause';
 export * from '../models/ApiWaveDecisionV2';
 export * from '../models/ApiWaveDecisionWinner';
+export * from '../models/ApiWaveDecisionWinnerAward';
 export * from '../models/ApiWaveDecisionWinnerV2';
 export * from '../models/ApiWaveDecisionsPage';
 export * from '../models/ApiWaveDecisionsPageV2';
@@ -1100,6 +1108,7 @@ export * from '../models/ApiXTdhCollectionsPage';
 export * from '../models/ApiXTdhContribution';
 export * from '../models/ApiXTdhContributionsPage';
 export * from '../models/ApiXTdhCreateGrant';
+export * from '../models/ApiXTdhDisabledError';
 export * from '../models/ApiXTdhGlobalStats';
 export * from '../models/ApiXTdhGrant';
 export * from '../models/ApiXTdhGrantStatus';
@@ -1599,13 +1608,13 @@ import { ApiDropCompetitionEntryReference } from '../models/ApiDropCompetitionEn
 import { ApiDropContextProfileContext } from '../models/ApiDropContextProfileContext';
 import { ApiDropCuration } from '../models/ApiDropCuration';
 import { ApiDropCurationRequest } from '../models/ApiDropCurationRequest';
-import { ApiDropForgeAction                , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
+import { ApiDropForgeAction                  , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
 import { ApiDropForgeControlRequest , ApiDropForgeControlRequestOperationEnum   } from '../models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '../models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '../models/ApiDropForgeFundingResponse';
 import { ApiDropForgeJob     , ApiDropForgeJobKindEnum  , ApiDropForgeJobStatusEnum      } from '../models/ApiDropForgeJob';
 import { ApiDropForgeJobRequest  , ApiDropForgeJobRequestKindEnum     } from '../models/ApiDropForgeJobRequest';
-import { ApiDropForgeLaunch    , ApiDropForgeLaunchStateEnum             } from '../models/ApiDropForgeLaunch';
+import { ApiDropForgeLaunch      , ApiDropForgeLaunchStateEnum             } from '../models/ApiDropForgeLaunch';
 import { ApiDropForgeListPage } from '../models/ApiDropForgeListPage';
 import { ApiDropForgeListPageRowsInner } from '../models/ApiDropForgeListPageRowsInner';
 import { ApiDropForgeManualProgress , ApiDropForgeManualProgressStateEnum      } from '../models/ApiDropForgeManualProgress';
@@ -1773,6 +1782,13 @@ import { ApiGroupTdhInclusionStrategy } from '../models/ApiGroupTdhInclusionStra
 import { ApiIdentity                             } from '../models/ApiIdentity';
 import { ApiIdentityActivity } from '../models/ApiIdentityActivity';
 import { ApiIdentityAndSubscriptionActions } from '../models/ApiIdentityAndSubscriptionActions';
+import { ApiIdentityContentBlock } from '../models/ApiIdentityContentBlock';
+import { ApiIdentityContentBlockRequest , ApiIdentityContentBlockRequestReasonEnum    } from '../models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentCapabilities } from '../models/ApiIdentityContentCapabilities';
+import { ApiIdentityContentDocumentUpload } from '../models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImage } from '../models/ApiIdentityContentImage';
+import { ApiIdentityContentImageUpload, ApiIdentityContentImageUploadContentTypeEnum    } from '../models/ApiIdentityContentImageUpload';
+import { ApiIdentityContentUploadResult, ApiIdentityContentUploadResultStatusEnum       } from '../models/ApiIdentityContentUploadResult';
 import { ApiIdentityMuteState } from '../models/ApiIdentityMuteState';
 import { ApiIdentityOverview            } from '../models/ApiIdentityOverview';
 import { ApiIdentityOverviewBadges } from '../models/ApiIdentityOverviewBadges';
@@ -2192,6 +2208,7 @@ import { ApiWaveDecisionAward       } from '../models/ApiWaveDecisionAward';
 import { ApiWaveDecisionPause } from '../models/ApiWaveDecisionPause';
 import { ApiWaveDecisionV2 } from '../models/ApiWaveDecisionV2';
 import { ApiWaveDecisionWinner } from '../models/ApiWaveDecisionWinner';
+import { ApiWaveDecisionWinnerAward        } from '../models/ApiWaveDecisionWinnerAward';
 import { ApiWaveDecisionWinnerV2 } from '../models/ApiWaveDecisionWinnerV2';
 import { ApiWaveDecisionsPage } from '../models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '../models/ApiWaveDecisionsPageV2';
@@ -2267,6 +2284,7 @@ import { ApiXTdhCollectionsPage } from '../models/ApiXTdhCollectionsPage';
 import { ApiXTdhContribution } from '../models/ApiXTdhContribution';
 import { ApiXTdhContributionsPage } from '../models/ApiXTdhContributionsPage';
 import { ApiXTdhCreateGrant       } from '../models/ApiXTdhCreateGrant';
+import { ApiXTdhDisabledError , ApiXTdhDisabledErrorCodeEnum   } from '../models/ApiXTdhDisabledError';
 import { ApiXTdhGlobalStats } from '../models/ApiXTdhGlobalStats';
 import { ApiXTdhGrant                 } from '../models/ApiXTdhGrant';
 import { ApiXTdhGrantStatus } from '../models/ApiXTdhGrantStatus';
@@ -2520,6 +2538,9 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiGroupNftOwnershipMatchMode",
     "ApiGroupOwnsNftNameEnum",
     "ApiGroupTdhInclusionStrategy",
+    "ApiIdentityContentBlockRequestReasonEnum",
+    "ApiIdentityContentImageUploadContentTypeEnum",
+    "ApiIdentityContentUploadResultStatusEnum",
     "ApiIdentitySubscriptionTargetAction",
     "ApiIdentitySubscriptionTargetType",
     "ApiMainStageTraitIssueCodeEnum",
@@ -2695,6 +2716,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWavesOverviewType",
     "ApiWavesPinFilter",
     "ApiWavesV2ListType",
+    "ApiXTdhDisabledErrorCodeEnum",
     "ApiXTdhGrantStatus",
     "ApiXTdhGrantTargetChain",
     "ApiXTdhGrantTargetTokenMode",
@@ -3272,6 +3294,13 @@ let typeMap: {[index: string]: any} = {
     "ApiIdentity": ApiIdentity,
     "ApiIdentityActivity": ApiIdentityActivity,
     "ApiIdentityAndSubscriptionActions": ApiIdentityAndSubscriptionActions,
+    "ApiIdentityContentBlock": ApiIdentityContentBlock,
+    "ApiIdentityContentBlockRequest": ApiIdentityContentBlockRequest,
+    "ApiIdentityContentCapabilities": ApiIdentityContentCapabilities,
+    "ApiIdentityContentDocumentUpload": ApiIdentityContentDocumentUpload,
+    "ApiIdentityContentImage": ApiIdentityContentImage,
+    "ApiIdentityContentImageUpload": ApiIdentityContentImageUpload,
+    "ApiIdentityContentUploadResult": ApiIdentityContentUploadResult,
     "ApiIdentityMuteState": ApiIdentityMuteState,
     "ApiIdentityOverview": ApiIdentityOverview,
     "ApiIdentityOverviewBadges": ApiIdentityOverviewBadges,
@@ -3662,6 +3691,7 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveDecisionPause": ApiWaveDecisionPause,
     "ApiWaveDecisionV2": ApiWaveDecisionV2,
     "ApiWaveDecisionWinner": ApiWaveDecisionWinner,
+    "ApiWaveDecisionWinnerAward": ApiWaveDecisionWinnerAward,
     "ApiWaveDecisionWinnerV2": ApiWaveDecisionWinnerV2,
     "ApiWaveDecisionsPage": ApiWaveDecisionsPage,
     "ApiWaveDecisionsPageV2": ApiWaveDecisionsPageV2,
@@ -3721,6 +3751,7 @@ let typeMap: {[index: string]: any} = {
     "ApiXTdhContribution": ApiXTdhContribution,
     "ApiXTdhContributionsPage": ApiXTdhContributionsPage,
     "ApiXTdhCreateGrant": ApiXTdhCreateGrant,
+    "ApiXTdhDisabledError": ApiXTdhDisabledError,
     "ApiXTdhGlobalStats": ApiXTdhGlobalStats,
     "ApiXTdhGrant": ApiXTdhGrant,
     "ApiXTdhGrantToken": ApiXTdhGrantToken,

@@ -308,8 +308,12 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     }
   }
 
-  function selectResponse(state: OperationState, res: Response): boolean {
-    if (!state.contract.validatesResponse || res.statusCode !== 200) {
+  function selectResponse(
+    state: OperationState,
+    res: Response,
+    successStatus: number
+  ): boolean {
+    if (!state.contract.validatesResponse || res.statusCode !== successStatus) {
       return false;
     }
     if (!validatedOperations.has(state.operationId)) return true;
@@ -360,11 +364,13 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   function sendResult(
     state: OperationState,
     res: Response,
-    result: unknown
+    result: unknown,
+    successStatus: number
   ): void {
     let selected = false;
     try {
-      selected = isPlainJsonValue(result) && selectResponse(state, res);
+      selected =
+        isPlainJsonValue(result) && selectResponse(state, res, successStatus);
     } catch (error) {
       reporter.reportInternalError('select', error);
     }
@@ -388,15 +394,28 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     res.send(body);
   }
 
-  /** Wrapper for a generated JSON route: `res.send(await handler(req))`. */
+  /** Set only after the handler returns, so a thrown error keeps its own status. */
+  function setSuccessStatus(res: Response, successStatus: number): void {
+    if (successStatus !== 200) {
+      res.status(successStatus);
+    }
+  }
+
+  /**
+   * Wrapper for a generated JSON route: `res.send(await handler(req))`, with
+   * the operation's documented success status when it is not 200.
+   */
   async function runOpenApiOperation<ResBody>(
     req: Request<any, any, any, any, any>,
     res: Response<ResBody>,
-    handler: () => Promise<NoInfer<ResBody>> | NoInfer<ResBody>
+    handler: () => Promise<NoInfer<ResBody>> | NoInfer<ResBody>,
+    successStatus = 200
   ): Promise<void> {
     const state = stateOf(res);
     if (!state) {
-      res.send(await handler());
+      const result = await handler();
+      setSuccessStatus(res, successStatus);
+      res.send(result);
       return;
     }
     validateRequest(state, req as Request);
@@ -407,7 +426,8 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       recordRejection(state, error);
       throw error;
     }
-    sendResult(state, res, result);
+    setSuccessStatus(res, successStatus);
+    sendResult(state, res, result, successStatus);
   }
 
   /** Wrapper for a generated raw route (the handler writes the response). */

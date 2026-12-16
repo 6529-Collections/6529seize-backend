@@ -339,6 +339,18 @@ Network profile document. The shared identity freeze guard rejects legacy
 profile writes, including the legacy IPFS upload and requests to the retired
 `POST /profiles/{identity}/pfp` URL.
 
+Once both identities and Waves have switched on, a fully authenticated owner
+can use `POST /profiles/{identity}/wave` to select a curation on a public
+Network Wave they created. The site stores this display choice in
+`profile_waves`. It grants no Wave roles and leaves the signed profile
+document unchanged. To replace a preference, including an imported one,
+the owner confirms the existing Wave and curation shown by `GET`. Both
+expected IDs must still match at write time. A stale choice returns 409
+and leaves the preference intact. `DELETE` on the same route clears the owner's native
+Wave selection, even if its curation was removed. Proxies cannot manage
+these links. Explicit freezes and the original migration window still block
+the changes.
+
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
 path), or an `ipfs://` link. Profile edits resend the stored picture URL, so a
@@ -350,6 +362,121 @@ logged as `[PROFILE_PICTURE_IPFS_FORM]` and still accepted unless
 `PROFILE_PICTURE_IPFS_URLS_STRICT=true` (unset by default), which rejects them.
 Wave `picture` URLs are checked against the same host; wave updates already
 checked the exact host before, so resent wave pictures are unaffected.
+
+## Identity content pinning and intake
+
+The 6529 chain names each identity's profile document by a CIDv1 with the raw
+codec and sha2-256 (`bafkrei…`, chain hex `0x01551220…`). Such a CID is one
+IPFS block, so one sha256 checks the bytes. `src/identity-content/` keeps
+those documents pinned on 6529's IPFS node so anyone can fetch them.
+
+- `identity-content:pin-docs` (`pin-profile-docs.cli.ts`) reads the Profile
+  writes (family `0x0104`) from the identity import on, reads each document
+  from the gateway's document store (checked against its CID), and adds it
+  through the public add API with raw leaves and a 1 MiB chunk, so the node
+  stores it as one raw block under the chain's CID. Every hash the node
+  answers must equal the CID, or the run stops. Adds are spaced to the API's
+  6 a minute. It pins only bytes that decode as a CE ProfileDoc.v1
+  (`--allow-undecodable` also pins other bytes the chain names), and needs
+  `--block-list <file>`, a list as `block-list-export.ts` writes it: a CID
+  on it is never read or pinned. A file without its `version: 1` and `---`
+  lines (an empty one included), or with a line the run cannot read, stops
+  it.
+  `--dry-run` reads and checks only; `--verify-only <file>` asks gateways
+  for a sample and checks the bytes.
+- With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
+  same work as a watcher after its identity steps (with the identity mirror
+  on, also after a failed NFTDelegation step). Its budget is at most 2
+  minutes, and never more than the run's time left less 1 minute; under 30
+  seconds it waits for the next run. Reading the feed may use half the
+  budget. Pinning starts only with 40 seconds left; document reads stop 20
+  seconds before the end, and an add is sent or retried only while it can
+  finish by the end. A read still in flight at the deadline is left to end
+  on its own and its answer is dropped.
+- The watcher reads the feed on from `identity_content_watch_state`, which
+  also records the chain it read (the gateway's network). Another chain stops
+  it, unless `IDENTITY_CHAIN_MIRROR_RELAUNCH_ALLOWED` is set; then it starts
+  again at the new import. It records in `identity_content_pins`, one row per
+  CID and identity, which document each identity names and which it replaced,
+  each page in the same transaction as the cursor. A failure leaves the
+  cursor where the failing page starts and is written to the watch state's
+  `last_error`.
+- It pins only bytes that decode as a CE ProfileDoc.v1; any other bytes a
+  Profile write names are recorded `refused` and never pinned. A CID that is
+  not raw sha2-256 is refused without a read. A read that fails is tried
+  again after 5 minutes, doubling each time, up to 5 tries; `failed` rows are
+  tried again after a day. When the add API fails as a whole, the CIDs wait 5
+  minutes and the try is not counted. Without `IPFS_API_ENDPOINT` it records
+  and pins nothing. A replaced document stays pinned 30 days, then is marked
+  `released`. Nothing is unpinned: the node has no unpin route. A watcher
+  failure is logged as `[IDENTITY CONTENT WATCHER FAILED]` and never fails the
+  run.
+- `identity_content_blocks` is the block list. A blocked CID is not pinned,
+  read or taken by the intake. `block-list-export.ts` writes the list as
+  nodes read it: a strict subset of the IPFS compact denylist (IPIP-383,
+  version 1), a header with `name` and `sequence`, then one rule per CID,
+  sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
+  no reasons, notes or moderator ids, and no unblock lines: a lifted block
+  is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
+  `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
+  returns a double-hash list cached for up to 15 seconds per worker. Both flags default off. No moderation
+  metadata is returned. A node feed pointing to the list requires separate
+  publication.
+- The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
+  GIF of at most 1 MiB, refused if any metadata block remains) and profile
+  documents (at most 512 KiB, the uploader's own principal, every picture they
+  name already screened, a raw CID or an `ipfs://` link to one; any other
+  `ipfs://` link is refused). It fails closed: content is pinned, and its CID
+  answered, only when the `ScreeningGate` says pass with a verdict it can
+  record. Disabled uploads return 503 and store no bytes. Each upload that reaches screening is recorded in
+  `identity_content_uploads` with its verdict before anything is pinned, and
+  marked once pinned; the bytes of content that did not pass are not kept.
+
+The four tables are created only by the `identity-content` schema scope of
+`dbMigrationsLoop` (additive). Their entities are not in
+`src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
+the rebuild schemas built from it. The disposable MySQL test fixture
+adds these four entities separately. A schema built from that registry
+lacks the four tables until the `identity-content` scope runs on it; until
+then, with its flag on, the watcher fails and logs
+`[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
+`dbMigrationsLoop` with `db_schema_scope=identity-content`, then
+`delegationsLoop` with the flag on.
+
+### Screened identity upload rollout
+
+`GET /identity-content/capabilities` reports configured availability only.
+The image and document routes stay closed until the API, denylist and
+`FEATURE_IDENTITY_CONTENT_UPLOADS` flags are true and the pin and read
+endpoints are configured. Each accepted upload pins its own bytes directly.
+The independent historical watcher flag `FEATURE_IDENTITY_CONTENT_PINNING`
+can stay off. Verify scoped tables, API rate limiting and moderation
+controls before activation. Read back exact bytes over the API in staging.
+The first denylist is version 1, named 6529, sequence 1 with zero rules on
+an empty database. Existing records take precedence. Each later sequence
+comes from the latest moderation timestamp, including removals.
+
+`IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
+supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
+overrides the origin. With the API and denylist enabled, the image
+route returns pinned, format-validated image uploads as base64 in JSON so the
+API front door can transmit them without a binary integration. A blocked CID returns
+451. Each worker can reuse eight verified immutable image blocks, and
+checks moderation before every read and before sending bytes.
+Disabling uploads preserves reads and moderation.
+
+Enabling uploads publishes format-validated images without reviewing what
+they depict. Moderators can block content by CID. Confirm that this policy
+is intended before enabling uploads. The audit records identify the
+validation policy and the existing bio moderation check applies to text.
+
+The API package includes the same Sharp decoder as the media services,
+built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
+in total and four seconds of processing. Signature, content type, metadata
+and size checks precede decode. Documents go through the mirror's field
+checks, with raw image CIDs checked against the upload table. Bio text uses
+the existing bio moderation service. Only a pass permits pinning and the
+content CID is always computed over the original submitted bytes.
 
 ## Profile collecting and marketplace operations
 
@@ -631,8 +758,7 @@ flowchart TD
     WaveDecisionExecutionLoop ~~~ WaveLeaderboardSnapshotterLoop["waveLeaderboardSnapshotterLoop"]
     WaveLeaderboardSnapshotterLoop ~~~ WaveDropMetricsRefreshLoop["waveDropMetricsRefreshLoop"]
     WaveDropMetricsRefreshLoop ~~~ WaveScoreRefreshLoop["waveScoreRefreshLoop"]
-    WaveScoreRefreshLoop ~~~ XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop"]
-    XTdhGrantsReviewerLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
+    WaveScoreRefreshLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
     SubscriptionsDaily ~~~ SubscriptionCoverageReconciliationLoop["subscriptionCoverageReconciliationLoop (subscriptionsDaily stack)"]
     SubscriptionCoverageReconciliationLoop ~~~ SubscriptionsTopUpLoop["subscriptionsTopUpLoop"]
     SubscriptionsTopUpLoop ~~~ DiscoverEnsLoop["discoverEnsLoop"]
@@ -665,8 +791,7 @@ flowchart TD
     SeizeAPI --> WaveDropMetricsDirtyQueue["SQS: wave-drop-metrics-refresh-dirty.fifo"] --> WaveDropMetricsRefreshLoop
     SeizeAPI --> WaveScoreDirtyQueue["SQS: wave-score-refresh-dirty.fifo"] --> WaveScoreRefreshLoop
     TdhLoop --> TdhDoneTopic["SNS: tdh-calculation-done.fifo"]
-    TdhDoneTopic --> XTdhQueue["SQS: xtdh-start.fifo"] --> XTdhLoop["xTdhLoop"]
-    DelegationsLoop -->|partial TDH persisted| XTdhQueue
+    XTdhQueue["SQS: xtdh-start.fifo (retired: nothing enqueues)"] --> XTdhLoop["xTdhLoop"]
     XTdhLoop --> XTdhQueue
     TdhDoneTopic --> OverRatesQueue["SQS: over-rates-revocation-start.fifo"] --> OverRatesRevocationLoop["overRatesRevocationLoop"]
     TdhDoneTopic --> WaveScoreRefreshQueue["SQS: wave-score-refresh-start.fifo"] --> WaveScoreRefreshLoop["waveScoreRefreshLoop"]
@@ -682,6 +807,7 @@ flowchart TD
     Operator --> CustomReplayLoop["customReplayLoop"]
     Operator --> PopulateHistoricConsolidatedTdh["populateHistoricConsolidatedTdh"]
     Operator --> TeamLoop["teamLoop"]
+    Operator --> XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop (retired)"]
     CloudwatchTopic["SNS: cloudwatch-alarms"] --> AlarmEmail["confirmed email subscribers"]
     CloudWatch["CloudWatch alarm state changes"] --> MonitorBus["independent monitoring EventBridge bus"]
   end
@@ -732,7 +858,6 @@ flowchart TD
 | `waveLeaderboardSnapshotterLoop`         | Snapshot wave leaderboards.                                                                                                                                         |
 | `waveDropMetricsRefreshLoop`             | Scheduled fallback that drains dirty drop metric refresh requests.                                                                                                  |
 | `waveScoreRefreshLoop`                   | Scheduled fallback that drains dirty Wave Score refresh requests.                                                                                                   |
-| `xTdhGrantsReviewerLoop`                 | Review xTDH grants.                                                                                                                                                 |
 | `subscriptionsDaily`                     | Process daily subscription work and own the shared Serverless deployment stack for subscription reconciliation.                                                     |
 | `subscriptionCoverageReconciliationLoop` | Reconcile projected subscription coverage from durable dirty keys every minute and run an hourly full sweep as a separate Lambda in the `subscriptionsDaily` stack. |
 | `subscriptionsTopUpLoop`                 | Process subscription top-ups.                                                                                                                                       |
@@ -746,7 +871,7 @@ flowchart TD
 | `dbDumpsDaily`                           | Create daily database dumps.                                                                                                                                        |
 | `nextgenMediaUploader`                   | Upload NextGen media.                                                                                                                                               |
 | `nextgenMediaImageResolutions`           | Generate NextGen image resolutions.                                                                                                                                 |
-| `validatorRosterLoop`                    | Record the 6529 Network validator roster's wallets once per roster day (hourly runs).                                                                               |
+| `validatorRosterLoop`                    | Record the 6529 Network validator roster's accounts once per roster day (hourly runs).                                                                              |
 
 `transactionsLoop` receipt verification fails closed and raises per-function
 error alarms. The mint write queues alerts for unverified pricing. The
@@ -794,7 +919,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
 | `waveDropMetricsRefreshLoop`     | SQS `wave-drop-metrics-refresh-dirty.fifo`; EventBridge fallback                                                                    | Repair materialized wave/dropper drop counts and latest-drop timestamps after drop deletes.                                                                                             |
-| `xTdhLoop`                       | SNS `tdh-calculation-done.fifo` or a direct post-persistence partial-TDH enqueue via SQS `xtdh-start.fifo`; self-queued stats phase | Recalculate the xTDH universe after TDH finishes, then rebuild and publish xTDH stats in a follow-up queue message.                                                                     |
+| `xTdhLoop`                       | SQS `xtdh-start.fifo` (retired: nothing enqueues); self-queued stats phase                                                          | Retired with xTDH; recalculated the xTDH universe and stats ([xTDH retirement](#xtdh-retirement)).                                                                                      |
 | `overRatesRevocationLoop`        | SNS `tdh-calculation-done.fifo` via SQS `over-rates-revocation-start.fifo`                                                          | Revoke over-rates after TDH changes.                                                                                                                                                    |
 | `waveScoreRefreshLoop`           | SNS `tdh-calculation-done.fifo` via SQS `wave-score-refresh-start.fifo`; SQS `wave-score-refresh-dirty.fifo`; EventBridge fallback  | Refresh materialized wave REP and Wave Score discovery fields after TDH changes or wave/drop/rating/subscription mutations.                                                             |
 | `mediaResizerLoop`               | Prod: S3 website 404 routing → HTTP API. Staging: media CDN failover origin (function URL) for size paths                           | Resize images on demand.                                                                                                                                                                |
@@ -809,6 +934,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `customReplayLoop`                | Operator-invoked one-off jobs, chosen by the payload's `job`; `REP_RATINGS_REMOVE` deletes one rater's REP ratings in given categories and recomputes the targets (`src/rep-ratings-removal`). |
 | `populateHistoricConsolidatedTdh` | Historic consolidated TDH backfill.                                                                                                                                                            |
 | `teamLoop`                        | Team CSV and Arweave upload.                                                                                                                                                                   |
+| `xTdhGrantsReviewerLoop`          | Reviews pending xTDH grants. Retired with xTDH: it has no schedule and runs only if invoked by hand ([xTDH retirement](#xtdh-retirement)).                                                    |
 
 ## Runtime Shape
 
@@ -1693,7 +1819,7 @@ transport with an explicit mainnet chain check.
 
 `src/alchemy-sdk.ts` now owns only NFT REST and `alchemy_getAssetTransfers`.
 Mixed indexing jobs use both clients without changing pagination or checkpoints.
-Non-standard `trace_block` has a separate provider policy: Alchemy normally,
+Non-standard `trace_transaction` has a separate provider policy: Alchemy normally,
 or the existing mainnet 6529 trace endpoint with Alchemy fallback where selected.
 Selecting traces does not select the transaction/receipt provider. ENS no longer
 has a hidden 6529 endpoint fallback; its Universal Resolver fallback uses the
@@ -2337,7 +2463,8 @@ summary refreshes reuse cached content, while opening a drop retains the full
 drop reader. The option is additive, with no schema changes; deploy `api` before
 the frontend that requests it.
 TDH publication discovers native overvotes in one set-based query per locked
-competition, using absolute active-entry spending and current TDH/xTDH or the
+competition, using absolute active-entry spending and current TDH (TDH alone
+for XTDH and TDH_PLUS_XTDH waves too, since xTDH's retirement) or the
 configured NFT set. WAVE credit compares the shared total; DROP credit compares
 the largest individual allocation. Only over-limit voters enter the existing
 credit-reduction/history/notification path, and the leaderboard is rebuilt once
@@ -2393,8 +2520,8 @@ A consolidated-TDH run (`persistConsolidatedTDH`, from `delegationsLoop` and
   per candidate competition. A competition busy past the lock wait is skipped,
   logged and counted (`failed=n`), and picked up by the next revocation.
 - E: TDH consumers are told: a full rewrite's "TDH calculations done" event
-  (xTDH, over-rate revocation, wave scores) is published exactly once, any
-  other write enqueues the xTDH recalculation. Then the generation is marked
+  (over-rate revocation, wave scores) is published exactly once; any other
+  write announces nothing (xTDH is retired). Then the generation is marked
   synced with C's ratings watermark, and its scope rows are deleted.
 
 `tdhLoop` runs only A and leaves B to E to `delegationsLoop`, which syncs
@@ -2408,9 +2535,9 @@ when it already committed for that generation and continuing after the last
 committed chunk. B to E run under a renewed lease row, one run at a time; a
 failure is logged and sent to Sentry, without stopping delegations, and stays
 pending. A lease taken over by another invocation is logged as a warning only.
-TDH consumers run after the identities are synced, as before; xTDH's
-`level_raw` update and C's chunks both compute from the row's current values,
-so an xTDH run that lands between invocations stays consistent. Any
+TDH consumers run after the identities are synced, as before. Nothing else
+writes the TDH columns C reads since xTDH was retired (see `### xTDH
+retirement`), so a pause between invocations stays consistent. Any
 transaction writing both `ratings` and `identities` takes the `ratings` locks
 first. A rating write that checks its rater's credit (single and bulk REP,
 CIC and wave REP ratings) and the over-rate revocation first take that
@@ -2808,6 +2935,21 @@ Wave creators and wave admins can attach one inline poll to a chat drop through 
 
 Wave poll listing is exposed through `/v2/waves/{id}/polls`, returning paginated `ApiDropV2` data for drops that have inline polls, ordered by drop `created_at` descending by default, with optional `sort=closing_time` and `state=OPEN|CLOSED` filtering.
 
+In a wave that moved to the 6529 chain, a poll is made on the chain (POLL_CREATE) and shown on 6529.io by the waves chain mirror (`src/waves-chain-mirror/waves-chain-mirror.polls.ts`). The chain's poll holds only a commitment (`optionsHash`) to a poll document (class 11) with the question and choices. The website signs POLL_CREATE first, then posts the chat drop with two reserved metadata rows, `chain_poll` (the poll id) and `chain_poll_document` (the document's CID) (`src/drops/chain-poll-pointer.ts`). Drop creation takes them only with `FEATURE_WAVES_CHAIN_POLLS=true` and after the switch-on, and only in lower case. A key that differs only in case is refused, so a mis-cased pointer fails when posted instead of never linking. The API's reads and the mirror compare the keys exactly, so any other spelling, an accented one say, is ordinary metadata. The drop must be a chat drop with no `poll` field, in a wave that moved. An edit can't add them. In a frozen wave an edit of a drop that has them is refused like one with a poll. A delete goes through, since anyone who can post can name a poll; once the poll is linked, its poll row refuses the delete as for any poll. No response shows them. The mirror links a chain poll to the oldest such drop in its wave whose document matches the poll: the commitment, the wave, the choice count and the most-choices rule. The drop's author must be the document's author, by the identity mirror's principal map. A drop whose document isn't read yet doesn't hold up later drops. A drop whose document no store holds 15 minutes after it was posted is refused. Each run reads each document once, and stops reading a poll's messages when its time is up. Poll documents are copied into `chain_docs` only once they pass the check. The question shown is the drop's own text; the mirror doesn't compare it with the document's `question`, which only the drop's author wrote. It writes `drop_polls` (id = the chain poll id) and `drop_poll_options`. It keeps `drop_poll_votes` equal to the chain's ballots. Each TDH cluster's latest ballot counts, under the profile of its transaction's principal. The chain index logs the ballot's `txId`, and the gateway's `GET /v1/tx/{id}` gives the principal from release 0.31.13. When one identity has more than one ballot, its latest stands. Counts for chain polls come from `chain_polls.data.tallies`, not from the vote rows, so a ballot whose identity can't be read yet is missing from who answered, not from the counts. The mirror writes polls only with `WAVES_CHAIN_MIRROR_WRITE=true` and `FEATURE_WAVES_CHAIN_POLLS=true` in the wave decision loop's environment; otherwise it reports what it would write. Turning the flag on follows the list below. Polls open at the freeze in a moved wave stay closed at the freeze (`src/waves-freeze/waves-moved-polls.ts`); a chain poll's drop is posted after the move, so that rule never closes it.
+
+Drops that other apps send through the relays are written by `webSocketDeliveryLoop` (`src/wave-drop-index/relay-drop-applier.ts`), through the same drop creation, so the same rule applies there. While that loop takes no chain polls (the flag off in its environment, or before the switch-on), a relayed drop that names one waits, and is tried again every five minutes, for a day. Then it's refused. The applier checks for the pointer before the grant, the signature and the reservation, so a waiting drop costs one read of its wave a try. If a run is out of time before it has read the principal of every ballot of a poll, the mirror leaves that poll's votes as they were. The next read of that poll goes on from the principals this run read.
+
+The mirror saves its next unlinked poll and pending ballot refreshes in the `polls:` rows of `waves_chain_mirror_state`. Each write run tries up to 100 unlinked polls in order, then resumes with the next page on the following run. A failed or unfinished refresh stays pending even after the poll closes. The mirror looks up only the latest ballot per cluster, including withdrawals. If a transaction or profile is temporarily unavailable, it keeps the previous voter list until it can refresh the whole poll.
+
+Turning chain polls on:
+
+1. Before the deploy, count the drop metadata rows that already use the two reserved keys ([ops/runbooks/chain-polls-reserved-keys.md](../ops/runbooks/chain-polls-reserved-keys.md)). After the deploy no response shows such rows.
+2. Deploy the gateway at 0.31.13 or later.
+3. Deploy `waveDecisionExecutionLoop`, then `api`, then `webSocketDeliveryLoop`, with the flag off.
+4. Check that the loop already runs with `WAVES_CHAIN_MIRROR_WRITE=true`, then set `FEATURE_WAVES_CHAIN_POLLS=true` in the environments of all three. `WAVES_CHAIN_MIRROR_WRITE` turns on every write the mirror makes, so don't turn it on as part of this.
+
+The chain index logs a ballot's `txId` from this release. A POLL_BALLOT event logged before it has none, and nothing fills it in later. The mirror can't read the principal of such a ballot, so that vote is missing from who answered; the poll's counts still include it.
+
 ## Database Boundary
 
 There are two DB access modes:
@@ -2839,8 +2981,22 @@ disposal emits the `6529/DbProxy` `ProxyPinnedSessionRetired` metric (`When`
 is `release` or `request_end`) with a value-free statement fingerprint, and
 each invocation that pinned emits `ProxyPinnedSessionsRetiredPerRequest`.
 Long inlined `IN` lists that can be split per value use
-`querySqlInListChunks`, which keeps each statement's list near 12 KB. Loop mode
-is unchanged; loops disconnect after each invocation.
+`querySqlInListChunks`, which keeps each statement's list near 12 KB, or
+`dealSqlInListValues`, which keeps the same budget but deals neighbouring
+values into different statements (for lists sorted by lookup cost, such as the
+member list's last-activity lookup). Loop mode is unchanged; loops disconnect
+after each invocation.
+
+The member list's last-activity lookup reads a wallet's latest transfer out and
+in as the last entry of `transactions(from_address, transaction_date)` and
+`transactions(to_address, transaction_date)`, so its cost does not grow with the
+wallet's history. Both indexes are declared on `Transaction` with
+`synchronize: false` and installed only through the online index helper in
+`dbMigrationsLoop`: its `transactions-address-date-indexes` scope adds them
+without general schema synchronization or unrelated maintenance, and a full
+manual synchronization ensures them too. The lookup names them in optimizer
+hints, which MySQL ignores while an index is missing; it then sorts each
+wallet's transfers instead and returns the same answers.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 
@@ -3224,6 +3380,44 @@ warm sandbox between invocations, so V8 gets no idle time to collect a run's
 garbage, and the next run would allocate on top of it: without the collection,
 the instance's Max Memory Used creeps up run after run. Other invocations skip
 it.
+
+### xTDH retirement
+
+xTDH is retired (December 2026). Nothing starts an xTDH recalculation: the
+identities sync no longer queues a universe phase after a partial TDH write,
+and `xTdhLoop` no longer subscribes to `tdh-calculation-done.fifo` (the topic
+and its other consumers stay). `xTdhGrantsReviewerLoop` has no schedule. The
+xTDH columns, grants and stats stay at the last run, and the read endpoints
+(`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
+`/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
+waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
+API's vote range and budgets, the WebSocket credit-left lookup, competition
+credit reconciliation and TDH overvote revocation; votes above it are reduced
+the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
+since the identity switch-on. Grants can no longer be created or changed:
+`POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
+and code `XTDH_DISABLED`, before authentication, the status identity writes get
+now that identities live on the chain. The grant create and update services
+refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
+pending. The Lambda stacks, the queue and the xTDH tables remain; the
+paragraphs below describe how the loop worked while it ran.
+
+New groups, including inline curation groups, can set TDH thresholds only.
+The API rejects xTDH and combined thresholds and grant requirements with 400.
+Without thresholds, it stores TDH even if an older client sends `BOTH`.
+Existing groups keep their original rules for membership and visibility.
+Previews still evaluate those rules so owners can check existing criteria.
+
+Deploy `api` first, so it stops accepting votes above TDH before revocation
+reduces them, then `delegationsLoop` (the sync and its revocation),
+`overRatesRevocationLoop` (its TDH overvote revocation),
+`waveDecisionExecutionLoop`, `waveLeaderboardSnapshotterLoop`, `xTdhLoop` and
+`xTdhGrantsReviewerLoop`. Code changes alone stop nothing: until `xTdhLoop` is
+redeployed its subscription stays, and until `xTdhGrantsReviewerLoop` is, its
+schedule keeps firing. After those two deploys, check that
+`tdh-calculation-done.fifo` has no `xtdh-start.fifo` subscription and that the
+reviewer has no schedule rule. `tdhLoop` needs no deploy: its full runs leave
+the sync to `delegationsLoop`.
 
 `xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
 on the TDH completion SNS topic, published after the remaining TDH work
@@ -4155,12 +4349,13 @@ ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
 and token stats alike; `xTdhLoop` computes it.
 
-Grant creation (`POST /xtdh/grants`) checks the token list as strings before
-any range is expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
+Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
+(`POST /xtdh/grants`) checked the token list as strings before any range was
+expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
 the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
-larger requests get 400. An identity may have at most `XTDH_MAX_PENDING_GRANTS`
-grants waiting for review (default 50); the next one gets 409
+larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
+grants waiting for review (default 50); the next one got 409
 `PENDING_GRANT_LIMIT`.
 
 ### Transfer reconciliation after late indexing
@@ -4909,13 +5104,18 @@ rather than a URL extension. Both paths remain bounded and retain final failures
 
 ## Validator roster
 
-Identities with a wallet on the 6529 Network's validator roster get a
+Identities with an account on the 6529 Network's validator roster get a
 validator badge: the API's `validator_since` on `ApiProfileMin`, `ApiIdentity`
 and `ApiIdentityOverviewBadges`, present only while the identity is a
-validator. The roster list has no public route, so the backend reproduces it
-from the chain's state through the chain gateway (`chainGatewayClient.getState`):
-`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17).
-No validator or gateway change is involved.
+validator. An account is a wallet's own (an address account) or the
+identity's own account, whose account word is its principal id. The roster
+list has no public route, so the backend reproduces it from the chain's
+state through the chain gateway (`chainGatewayClient.getState`):
+`RosterScan` (0x0C16), each `CandidateAt[i]` (0x0C15) and `Roster[D]` (0x0C17),
+and for each admitted account its `ValidatorAuth` (0x0C12), `KeyAuthAt`
+(0x0C14) and `KeyAuth` (0x0C13) records. No validator or gateway change is
+involved. The list stays reproduced until the gateway serves a day's own
+list; the job will then read that list and drop its port of the rule.
 
 `validatorRosterLoop` (hourly, reserved concurrency 1, named schedule
 `validatorRosterLoop-<stage>-hourly`) pins one finalized height for all its
@@ -4925,46 +5125,140 @@ scan before it, so a run soon after the fix reads the candidates the fix read.
 A day already recorded (or older) ends the run after two or three reads. It
 then reads every candidate, about 8 at a time (a list over 10,000 is refused
 as a bad answer), leaves out those authorized after the fix's lease time,
-which the fix never saw, except a renewal: one whose wallet is on the
-recorded day just before (with that day not recorded, none is kept). A wallet
-whose lease ran out just before the fix and that renewed after it looks the
-same, so it keeps one extra day. Then it applies the validator's
+which the fix never saw, except a renewal: one whose account is on the
+recorded day just before (with that day not recorded, none is kept). An
+account whose lease ran out just before the fix and that renewed after it
+looks the same, so it keeps one extra day. Then it applies the validator's
 `admits_at` (`src/validators/validator-roster.rule.ts`): keys and weight above
 zero, the 7-day lease running at the fix's lease time (the slot before the
 fix), and no exclusion through day D. The seat cap, one seat per
 consolidation cluster and the slices are not reproduced, so each run logs its
 count beside `Roster[D].accounts` and reports a difference to Sentry as a
 warning when its count is below the chain's or more than 5 above it
-(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. A height the gateway drops mid-run is
-pinned again and the run starts over. Missed days are not backfilled: the
-chain keeps no past candidate state. The job reads `CHAIN_GATEWAY_URL` like
-the other gateway users; its own setting, `https://gateway.6529.io`, applies
-only where the shared secret names no gateway. Public state reads need no key.
+(`MAX_REPORTED_COUNT_EXCESS`); the day is recorded anyway. For each admitted
+account it then reads, at the same height and 8 accounts at a time, its
+`ValidatorAuth.listed`, each `KeyAuthAt[(account, i)]` below it and that
+key's `KeyAuth`: about four reads an account. A height the gateway drops
+mid-run is pinned again and the run starts over. Missed days are not
+backfilled: the chain keeps no past candidate state. The job reads
+`CHAIN_GATEWAY_URL` like the other gateway users; its own setting,
+`https://gateway.6529.io`, applies only where the shared secret names no
+gateway. Public state reads need no key.
 
 One transaction per day writes `validator_roster_days` (the day with its
-counts, written even when the roster has no wallets), `validator_wallet_days`
-(wallet, day; never updated or deleted) and `validator_wallets` (wallet,
-`first_day`, `last_day`). `first_day` is the UTC day of the wallet's chain
-authorization when it is first seen (the roster day when the chain gives
-none) and never moves, so a pause or a re-authorization keeps the date;
-`last_day` is the newest roster day the wallet was on. The tables are created
-by the `validator-wallets` schema scope of `dbMigrationsLoop`; the rebuild
-check keeps them (EXEMPT), as no source holds past rosters. A day recorded
-wrongly is corrected by hand: delete its rows from the three tables and
-recompute `validator_wallets` from `validator_wallet_days`.
+counts, written even when the roster has no accounts),
+`validator_account_days` (day, account; never updated or deleted) and
+`validator_accounts` (account, `wallet`, `first_day`, `last_day`). The
+roster day's `wallets` column holds the number of accounts recorded.
+`wallet` is an address account's wallet, and null for an identity's own
+account. `first_day` is the day the
+account's keys were named: the smallest `KeyAuth.changedDay` among its keys
+with status NAMED. A renewal that names the same key keeps that day, and so
+does a key's move from a wallet to its identity. The job reads `KeyAuth`
+through the gateway's state read (`/v1/state/<key>`), which every node
+release since 0.31.1 serves with these fields. The gateway's validators
+read gives the same date as a key's `namedDay` once a release carries it.
+It is not the first
+roster day, which comes a day or two later and which the chain keeps for
+only about a week. A validator that replaced all its keys before the job
+first recorded it is dated by the replacement. `first_day` only ever moves
+earlier (`least` on each write), so a pause keeps the date. An admitted
+account that holds no NAMED key fails the run: nothing is recorded for the
+day, and no date is made up. So does a record the gateway doesn't give
+(absent, or of a family its release can't decode): nothing is written, so
+no stored date is blanked or moved later. `last_day` is the newest roster day the
+account was on (`greatest` on each write). The tables are created by the
+`validator-accounts` schema scope of `dbMigrationsLoop`; the rebuild check
+keeps them (EXEMPT), as no source holds past rosters. A day recorded
+wrongly is corrected by hand: delete its rows from `validator_roster_days`
+and `validator_account_days`, then set each account's `last_day` to its
+newest remaining day, deleting an account with none. A wrong `first_day`
+never heals by itself, as `least` never moves it later: it is set by hand
+to the chain's `KeyAuth` date. An account copied from `validator_wallets`
+(see below) keeps that table's days: a hand fix keeps its row, its
+`first_day` and its old `last_day`, even where its keys are newer.
 
-The API derives identities at read time through active consolidations
-(`address_consolidation_keys` → `identities`) in one query, cached in memory
-for 60 seconds (`src/validators/validator-badges.ts`): an identity is a
-validator when one of its wallets' `last_day` is the newest recorded roster
-day, and its `validator_since` is 00:00 UTC of the earliest `first_day` among
-its wallets. A newest roster day more than one day behind today counts as no
-roster, so badges go when the job stops recording. A failed read answers "no
-validators" for 60 seconds and is reported, except a missing table, which is
-only logged, so the badge never breaks the profiles it rides on. Anonymous
-and placeholder authors carry no badge.
+Before the account tables the job recorded wallets only, in
+`validator_wallets` and `validator_wallet_days` (the `validator-wallets`
+schema scope), and left identities' own accounts out. Those tables stay in
+place, no longer written, until they are dropped. A day recorded
+then has no account rows, so it doesn't count as recorded; a day recorded
+with no accounts at all does. The first run after the switch records the
+newest roster day again, into the account tables, and the day keeps the
+counts it was first recorded with. For its renewals that run reads the day
+before from `validator_wallet_days`, each wallet as its address account, so
+a late renewal of an address account is kept. The wallet tables never held
+an identity's own account, so a late renewal of one is left off that day;
+such an identity had no badge before the switch either. No identity's date
+moves later at the switch. Each recording, while `validator_wallets`
+exists, first copies every row of it whose address account has no
+`validator_accounts` row yet, with its own `first_day` and `last_day`. A
+wallet that left the roster before the switch keeps its date in its
+identity's earliest day, and as it keeps its `last_day`, it shows no
+validator the wallet tables didn't already show. A validator that replaced all its keys since the wallet tables
+first recorded it keeps its old day: its new named day only moves the
+copied `first_day` earlier. An account already recorded is never changed by
+the copy. After the switch run the job needs neither wallet table: it reads
+`validator_wallet_days` only for a day the old job recorded and the account
+tables lack, and the copy finds every wallet already copied. So the wallet
+tables can be dropped any time after the switch run; dropping them rules
+out going back to the old job.
+
+The API derives identities at read time through the chain's bindings, as the
+identity chain mirror keeps them. An address account's wallet has an
+`identity_chain_wallets` row (from AddressBinding) naming its principal; an
+identity's own account is its principal id. `identity_chain_principals`
+gives the principal's profile id. A wallet the chain binds to no identity
+gives no badge, whatever 6529.io's consolidations say. So the badge depends
+on the identity chain mirror keeping those two tables: in an environment
+where the mirror has never run, no identity gets a badge. The delegations
+loop runs the mirror from switch-on with `FEATURE_IDENTITY_CHAIN_MIRROR` on;
+both come from the environment's secret, not the deploy config. The API reads the
+mirror's current rows, not the bindings at the roster's height. While the
+mirror is behind, a wallet bound since its cursor gets no badge yet, and a
+wallet unbound or moved since then still shows under its former identity
+until the mirror catches up. A mirror that stopped leaves its last rows,
+and the badges follow them. When the bindings start again from the
+import's start (on a relaunch of the chain), the mirror clears
+`identity_chain_wallets` and reads them again, and badges drop until it
+has caught up. It is one query, cached in
+memory for 60 seconds (`src/validators/validator-badges.ts`): an identity is
+a validator when one of its accounts' `last_day` is the newest recorded
+roster day, and its `validator_since` is 00:00 UTC of the earliest
+`first_day` among its accounts. A newest roster day more than one day
+behind today counts as no roster, so badges go when the job stops
+recording. A failed read answers "no validators" for 60 seconds and is
+reported, except a missing table, which is only logged, so the badge never
+breaks the profiles it rides on. Anonymous and placeholder authors carry no
+badge.
 
 Deploy order in each environment: `dbMigrationsLoop` with
-`db_schema_scope=validator-wallets`, then `validatorRosterLoop` (in
+`db_schema_scope=validator-accounts`, then `validatorRosterLoop` (in
 production only after an administrator attaches
-`ValidatorRosterProductionDeployment`), then `api`.
+`ValidatorRosterProductionDeployment`), then `api` once the job has logged
+`[RECORDED DAY`, before the next fix at 22:00 UTC. Until then the
+API in place reads the wallet tables, and their newest day is still the
+newest recorded. An API on the account tables before they hold that day
+shows no badges, and so does an API on the wallet tables once the next day
+is recorded. Roll the job and the API back together, never one alone. With
+only the job back, the new API finds no account on the old job's next day.
+With only the API back, the old API finds no wallet on the new job's next
+day. Either way there are no badges from that day until both match. Once
+the new job has recorded a day the wallet tables lack, a rollback of both
+shows no badges until the old job records the next roster day, after the
+next fix. The old job counts the days the new one recorded, and the old API
+finds no wallet on them. A rollback on the switch day itself, before the
+next fix, keeps the badges, as the wallet tables still hold that day. The
+old job's first day after a rollback keeps no late renewals, as the day
+before has no wallet rows, and identities that validate from their own
+account lose the badge. Going forward again works like the switch: the old
+job's days have no account rows, so the newest is recorded again, with
+renewals from `validator_wallet_days`, and the wallets the old job added
+are copied. The identity chain mirror must already run there
+(`FEATURE_IDENTITY_CHAIN_MIRROR` on), or the API finds no validating
+identity. Before deploying, a person checks in that
+environment's database that the mirror is current. Its
+`identity_chain_mirror_state` row `identity` has `bindings_next_height` set,
+close to the gateway's finalized height (`/v1/status`), and an `updated_at`
+(ms) from the last few minutes. `identity_chain_wallets` and
+`identity_chain_principals` have rows.

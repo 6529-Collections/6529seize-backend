@@ -24,6 +24,7 @@ import {
 } from '@/drop-forge/drop-forge.completion';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   PUBLIC_SUBSCRIPTION_AIRDROP_LABEL,
   sourceMatchesLaunch,
@@ -244,6 +245,7 @@ function clearUnsubmittedAction(
   delete action.unsigned_tx;
   delete action.signed_tx;
   delete action.hash;
+  delete action.confirmations;
   delete action.broadcast_possible;
   pending.launch_id = null;
   pending.action_id = null;
@@ -504,7 +506,8 @@ export class DropForgeWorker {
         !receipt ||
         receipt.blockHash !== previous.block_hash ||
         receipt.status !== 1 ||
-        receipt.confirmations < this.config.confirmations
+        receipt.confirmations <
+          launchActionConfirmations(previous.kind, this.config.confirmations)
       )
         throw new LaunchSafetyError(
           'A previously confirmed transaction is no longer canonical'
@@ -1067,6 +1070,7 @@ export class DropForgeWorker {
         }
         action.signed_tx = raw;
         action.hash = signed.hash!;
+        delete action.confirmations;
         action.broadcast_possible = false;
         action.state = 'SIGNED';
         addLaunchEvent(record, `Signed ${action.id}: ${action.hash}`);
@@ -1145,18 +1149,8 @@ export class DropForgeWorker {
         )!;
         if (action.state !== 'SIGNED' || action.recovery) return;
         const receipt = await this.chain.receipt(action.hash!);
-        if (receipt && receipt.confirmations >= this.config.confirmations) {
-          await this.applyVerifiedReceipt(
-            record,
-            action,
-            receipt,
-            pending,
-            await this.chain.now()
-          );
-          await mirrorCompletion(record, ctx);
-          await this.repository.save(record, ctx);
-          return;
-        }
+        const work = { action, pending };
+        if (await this.reconcileReceipt(record, work, receipt, ctx)) return;
         if (hasPendingManualWork(record)) {
           await this.deferSignedActionToManualWork(
             record,
@@ -1183,17 +1177,7 @@ export class DropForgeWorker {
           // Inclusion may happen between the first receipt and nonce reads.
           const included = await this.chain.receipt(action.hash!);
           if (included) {
-            if (included.confirmations >= this.config.confirmations) {
-              await this.applyVerifiedReceipt(
-                record,
-                action,
-                included,
-                pending,
-                await this.chain.now()
-              );
-              await mirrorCompletion(record, ctx);
-              await this.repository.save(record, ctx);
-            }
+            await this.reconcileReceipt(record, work, included, ctx);
             return;
           }
           setLaunchState(
@@ -1226,6 +1210,49 @@ export class DropForgeWorker {
       {}
     );
     if (proceed) await this.reconcile(walletId, launch);
+  }
+
+  private async reconcileReceipt(
+    record: LaunchRecord,
+    { action, pending }: { action: LaunchAction; pending: PendingSigner },
+    receipt: ChainReceipt | null,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    const required = launchActionConfirmations(
+      action.kind,
+      this.config.confirmations
+    );
+    if (!receipt || receipt.confirmations < required) {
+      if (this.updateReceiptProgress(action, receipt))
+        await this.repository.saveConfirmationProgress(record, ctx);
+      return false;
+    }
+    const settlementChanged = await this.applyVerifiedReceipt(
+      record,
+      action,
+      receipt,
+      pending,
+      await this.chain.now()
+    );
+    const progressChanged =
+      action.state === 'SIGNED' && this.updateReceiptProgress(action, receipt);
+    if (settlementChanged) {
+      await mirrorCompletion(record, ctx);
+      await this.repository.save(record, ctx);
+    } else if (progressChanged) {
+      await this.repository.saveConfirmationProgress(record, ctx);
+    }
+    return true;
+  }
+
+  private updateReceiptProgress(
+    action: LaunchAction,
+    receipt: ChainReceipt | null
+  ): boolean {
+    if (action.kind !== 'INITIALIZE' && action.kind !== 'AIRDROP') return false;
+    if (action.confirmations === receipt?.confirmations) return false;
+    action.confirmations = receipt?.confirmations;
+    return true;
   }
 
   private async deferSignedActionToManualWork(
@@ -1366,10 +1393,10 @@ export class DropForgeWorker {
     receipt: ChainReceipt,
     pending: PendingSigner,
     now: number
-  ): Promise<void> {
-    if (action.settlement_error) return;
+  ): Promise<boolean> {
+    if (action.settlement_error) return false;
     if (receipt.status === 1 && this.chain.verifySettlement) {
-      if ((action.settlement_retry_at ?? 0) > now) return;
+      if ((action.settlement_retry_at ?? 0) > now) return false;
       const attempt = new LaunchAttempt('verify_settlement', 'read_receipt');
       try {
         await this.chain.verifySettlement(
@@ -1399,11 +1426,12 @@ export class DropForgeWorker {
             'Confirmed transaction evidence differs from the intended delivery; retain its hash and wallet reservation for operator reconciliation'
           );
         }
-        return;
+        return true;
       }
     }
     delete action.settlement_retry_at;
     this.applyReceipt(record, action, receipt, pending, now);
+    return true;
   }
 
   private applyReceipt(
@@ -1415,6 +1443,7 @@ export class DropForgeWorker {
   ): void {
     action.block_number = receipt.blockNumber;
     action.block_hash = receipt.blockHash;
+    delete action.confirmations;
     action.state = receipt.status === 1 ? 'CONFIRMED' : 'FAILED';
     pending.launch_id = null;
     pending.action_id = null;

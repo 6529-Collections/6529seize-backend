@@ -236,36 +236,6 @@
   },
   {
     "method": "GET",
-    "path": "/distribution_photos/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distribution_photos/:contract/:nft_id/complete",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distribution_photos/:contract/:nft_id/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distribution_photos/:contract/:nft_id/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distribution_photos/:contract/:nft_id/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distribution_photos/:contract/:nft_id/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/distributions",
     "reason": "legacy, migrate"
   },
@@ -310,123 +280,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drop-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drop-media/uploads/:media_upload_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/drops-bookmarked",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/bookmark",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/bookmark",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/boosts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/boosts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/mark-unread",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/ratings",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/reaction",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/reaction",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/drops/:drop_id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/drops/:drop_id/toggle-hide-link-preview",
     "reason": "legacy, migrate"
   },
   {
@@ -437,81 +292,6 @@
   {
     "method": "GET",
     "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/groups",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups/:group_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/groups/:group_id/identity_groups/:identity_group_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/groups/:group_id/visible",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:id/activity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/identities/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/identities/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/:identity_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/identities/by-wallet/:wallet",
     "reason": "legacy, migrate"
   },
   {
@@ -690,41 +470,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/notifications",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/:id/read",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/read",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/wave-subscription/:wave_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/notifications/wave/:wave_id/read",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
     "path": "/policies/cookies-consent",
     "reason": "legacy, migrate"
@@ -880,31 +625,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "POST",
-    "path": "/proxies",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/proxies/:proxy_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/proxies/:proxy_id/actions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/proxies/:proxy_id/actions/:action_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/proxies/:proxy_id/actions/:action_id/acceptance",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/push-notifications/devices",
     "reason": "legacy, migrate"
@@ -927,16 +647,6 @@
   {
     "method": "PUT",
     "path": "/push-notifications/settings/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/ratings",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/ratings/credit",
     "reason": "legacy, migrate"
   },
   {
@@ -1080,36 +790,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/wave-media/prep",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/waves-overview",
     "reason": "legacy, migrate"
@@ -1125,58 +805,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "DELETE",
-    "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/curations",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/waves/:id/curations/:curationId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/curations/:curationId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/curations/:curation_id/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/decisions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/leaderboard",
     "reason": "legacy, migrate"
   },
   {
@@ -1185,108 +815,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "DELETE",
-    "path": "/waves/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/mute",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/pauses",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/pinned-drop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/waves/:id/pins",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/pins",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/categories",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/categories/:category/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/rep/ratings/by-rater",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/waves/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/:id/subscriptions",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "GET",
     "path": "/waves/:id/undiscovered-drop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/voters",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/waves/:waveId/pauses/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/outcomes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/outcomes/:index/distribution",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:wave_id/search",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/waves/direct-message/new",
     "reason": "legacy, migrate"
   },
   {

@@ -66,9 +66,9 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-const NOTIFICATIONS_ROUTE_SOURCE =
-  'src/api-serverless/src/notifications/notifications.routes.ts';
-const RATINGS_ROUTE_SOURCE = 'src/api-serverless/src/ratings/ratings.routes.ts';
+// Keeps only GET /waves/:id and its logs, far from their baseline lines since
+// the wave writes moved to generated routes; matched by mounted path instead.
+const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -80,8 +80,7 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   ],
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
-  [RATINGS_ROUTE_SOURCE, new Map([['router', '/api/ratings']])]
+  [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -96,6 +95,23 @@ const ACCEPTED_ROUTE_CACHE_CHANGES = new Map<string, ManifestRoute['cache']>([
 // list followers of waves they can read.
 const ACCEPTED_ROUTE_AUTH_CHANGES = new Map<string, ManifestRoute['auth']>([
   ['/api/identity-subscriptions/incoming/:target_type/:target_id', 'optional']
+]);
+
+// The generated router names a path parameter as the spec does. The
+// parameters are positional, so the route still matches the same URLs.
+const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
+  ['/api/proxies/:proxy_id', '/api/proxies/:proxyId'],
+  ['/api/waves/:wave_id/outcomes', '/api/waves/:waveId/outcomes'],
+  [
+    '/api/waves/:wave_id/outcomes/:index/distribution',
+    '/api/waves/:waveId/outcomes/:outcomeIndex/distribution'
+  ],
+  ['/api/waves/:wave_id/search', '/api/waves/:waveId/search'],
+  ['/api/drops/:drop_id/curations', '/api/drops/:dropId/curations'],
+  [
+    '/api/groups/:group_id/identity_groups/:identity_group_id',
+    '/api/groups/:id/identity_groups/:identity_group_id'
+  ]
 ]);
 
 const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
@@ -119,6 +135,11 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/rep/categories', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/availability', GENERATED_ROUTE_SOURCE],
   ['/api/rep/categories/top', GENERATED_ROUTE_SOURCE],
+  ['/api/ratings/credit', GENERATED_ROUTE_SOURCE],
+  ['/api/proxies/:proxy_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/uploads/:media_upload_id', GENERATED_ROUTE_SOURCE],
+  ['/api/groups/:group_id', GENERATED_ROUTE_SOURCE],
   ['/api/blocks', GENERATED_ROUTE_SOURCE],
   ['/api/consolidated_uploads', GENERATED_ROUTE_SOURCE],
   ['/api/consolidations', GENERATED_ROUTE_SOURCE],
@@ -143,6 +164,14 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/memes-mint-stats/:id', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/total', GENERATED_ROUTE_SOURCE],
   ['/api/memes-mint-stats/yearly', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/wave-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/prep', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/part', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-media/multipart-upload/completion', GENERATED_ROUTE_SOURCE],
   [
     '/api/tdh-editions/consolidation/:consolidation_key',
     GENERATED_ROUTE_SOURCE
@@ -164,8 +193,40 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/transactions_memelab', GENERATED_ROUTE_SOURCE],
   ['/api/uploads', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/subwaves', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/curations/:curation_id/drops', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/decisions', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/leaderboard', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/categories', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/waves/:id/rep/categories/:category/contributors',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/waves/:id/rep/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/rating', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/rep/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/outcomes', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/outcomes/:index/distribution', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:wave_id/search', GENERATED_ROUTE_SOURCE],
+  ['/api/waves', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
+  ['/api/drops/:drop_id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/drops', GENERATED_ROUTE_SOURCE],
+  ['/api/drops', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/groups/:group_id/identity_groups/:identity_group_id',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/waves/:id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/identities', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/activity', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/mute', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:id/subscriptions', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/by-wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:identity_key', GENERATED_ROUTE_SOURCE],
+  ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
+  ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
-  ['/api/notifications', NOTIFICATIONS_ROUTE_SOURCE],
+  ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
 ]);
 
@@ -315,12 +376,28 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps the profile drop feed mounted and the four retired drop reads unmounted', () => {
-    const dropGets = getCalls(
-      path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
+    const generatedGets = getCalls(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
     ).flatMap(({ paths }) => paths);
-    expect(dropGets).toContain('/');
-    expect(dropGets).not.toContain('/:drop_id');
-    expect(dropGets).not.toContain('/:drop_id/boosts');
+    // Wave 3 S4 moved the feed (GET /drops) to the generated router, and
+    // batch 6 deleted drops.routes.ts with the last drop writes.
+    expect(generatedGets).toContain('/drops');
+    expect(
+      fs.existsSync(
+        path.join(
+          repositoryRoot,
+          'src/api-serverless/src/drops/drops.routes.ts'
+        )
+      )
+    ).toBe(false);
+    // Only GETs: the generated POST and DELETE routes on these paths are
+    // the drop writes and are expected; the retired drop reads must not
+    // come back as generated GETs.
+    expect(
+      generatedGets.filter((route) =>
+        /^\/drops\/:[^/]+(\/boosts)?$/.test(route)
+      )
+    ).toEqual([]);
     expect(appSource).not.toMatch(
       /['"`]\/(?:boosted-drops|curated-profile-wave-drops)\/?['"`]/
     );
@@ -339,8 +416,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     const mountedPaths = [
       APP_SOURCE,
       API_ROUTES_SOURCE,
-      GENERATED_ROUTE_SOURCE,
-      RATINGS_ROUTE_SOURCE
+      GENERATED_ROUTE_SOURCE
     ].flatMap((source) =>
       getCalls(
         path.join(repositoryRoot, source),
@@ -419,12 +495,14 @@ describe('Phase 0 permanent mounted GET route census', () => {
           callsBySource.set(sourcePath, parsed);
           return parsed;
         })();
+      const mountedPath =
+        ACCEPTED_ROUTE_PARAMETER_RENAMES.get(route.path) ?? route.path;
       const matching = calls
         .filter((call) =>
           call.paths.some((candidatePath) =>
             routerPrefixes
-              ? route.path === candidatePath
-              : localPathMatches(route.path, candidatePath)
+              ? mountedPath === candidatePath
+              : localPathMatches(mountedPath, candidatePath)
           )
         )
         .sort(

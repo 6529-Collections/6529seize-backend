@@ -76,6 +76,12 @@ import {
 } from './waves-chain-mirror.objects';
 import { wavesChainObjectsDb } from './waves-chain-mirror.objects.db';
 import {
+  BallotActors,
+  PollsReport,
+  WavesChainPollsMirror
+} from './waves-chain-mirror.polls';
+import { wavesChainPollsDb } from './waves-chain-mirror.polls.db';
+import {
   collaborationCheck,
   collaborationReads,
   CollaborationReads
@@ -107,7 +113,10 @@ const logger = Logger.get('WAVES_CHAIN_MIRROR');
  *    FEATURE_WAVES_FREEZE_KEEP_MAIN_STAGE keeps the runtime running it; it
  *    waits for the index's first full read and for the identity mirror's
  *    principal map;
- * 2. mirrors the chain's groups and waves (waves-chain-mirror.objects.ts);
+ * 2. mirrors the chain's groups and waves (waves-chain-mirror.objects.ts),
+ *    then the polls made on the chain and their ballots
+ *    (waves-chain-mirror.polls.ts: written only with
+ *    FEATURE_WAVES_CHAIN_POLLS on as well, reported otherwise);
  * 3. reads the event log after its cursor: each event names a decision to
  *    mirror again; a GAP starts a full pass;
  * 4. mirrors the decisions that failed last run, those whose votes waited
@@ -176,6 +185,11 @@ export interface WavesChainMirrorSettings {
    * lists one run may write (importedRemapCapOf); absent, its default.
    */
   readonly importedRemapCap?: number;
+  /**
+   * FEATURE_WAVES_CHAIN_POLLS: the poll step writes (with `write`);
+   * otherwise it only reports.
+   */
+  readonly chainPolls?: boolean;
 }
 
 export function mirrorSettingsFromEnv(
@@ -187,7 +201,9 @@ export function mirrorSettingsFromEnv(
     frozen: isWavesFrozenAt(env, now),
     keepMainStage: env.FEATURE_WAVES_FREEZE_KEEP_MAIN_STAGE === 'true',
     mainStageWaveId: env.MAIN_STAGE_WAVE_ID?.trim() || null,
-    importedRemapCap: importedRemapCapOf(env)
+    importedRemapCap: importedRemapCapOf(env),
+    // As appFeatures.isWavesChainPollsLive() reads it, from `env`.
+    chainPolls: env.FEATURE_WAVES_CHAIN_POLLS === 'true'
   };
 }
 
@@ -241,6 +257,8 @@ export interface WavesChainMirrorReport {
   notes: Record<string, number>;
   /** The chain's groups and waves (written before its decisions). */
   objects: ObjectsReport | null;
+  /** The polls made on the chain and their ballots (absent: no poll step). */
+  polls?: PollsReport | null;
   /**
    * The chain's objects this mirror left out so far (its runs together)
    * for a legacy id that isn't an RFC 4122 UUID.
@@ -415,7 +433,9 @@ export class WavesChainMirror {
     /** Objects left out for a legacy id that isn't an RFC 4122 UUID. */
     private readonly legacyIds: InvalidLegacyIds = new InvalidLegacyIds(
       (message) => logger.warn(`[WAVES CHAIN MIRROR] ${message}`)
-    )
+    ),
+    /** The polls made on the chain; none to mirror when null. */
+    private readonly polls: Pick<WavesChainPollsMirror, 'run'> | null = null
   ) {}
 
   async run({
@@ -492,6 +512,7 @@ export class WavesChainMirror {
     newDropsHeld: boolean
   ) {
     await this.mirrorObjects(false, report, deadline, readHeight, settings);
+    await this.mirrorPolls(false, report, deadline, new Set(), true);
     // A pass that didn't finish goes on where it stopped, in the next run.
     report.full.running = true;
     report.full.started = 'report';
@@ -572,6 +593,8 @@ export class WavesChainMirror {
     // The event log after the cursor: the decisions its events name.
     const touched = new Set<string>();
     const voteEvents = new Map<string, VoteEvent[]>();
+    // The polls whose ballots this run's events name.
+    const ballotPolls = new Set<string>();
     // The cursor before each decision's first event read this run: a
     // decision that fails reads its VOTE events again from there when next
     // tried (their history is written once: waves_chain_mirror_events).
@@ -590,6 +613,9 @@ export class WavesChainMirror {
           }
           previous = eventCursor(event, read.network ?? index.network);
           if (event.decisionId) touched.add(event.decisionId);
+          if (event.kind === 'POLL_BALLOT' && event.pollId) {
+            ballotPolls.add(event.pollId);
+          }
           const vote = voteEventOf(event);
           if (vote && event.decisionId) {
             const list = voteEvents.get(event.decisionId) ?? [];
@@ -606,6 +632,7 @@ export class WavesChainMirror {
       logger.warn(`[EVENT CURSOR] ${error.message}; reading the log again`);
       cursor = null;
       before.clear();
+      ballotPolls.clear();
       // The log is read from its start: nothing before it to read again.
       replayFrom.clear();
       replayUpTo = null;
@@ -632,6 +659,15 @@ export class WavesChainMirror {
       deadline,
       chainReadHeight(index),
       settings
+    );
+    // Polls after waves (a poll's message is in a mirrored wave); a pass
+    // that starts reads every linked poll's ballots again.
+    const pollsSaved = await this.mirrorPolls(
+      settings.chainPolls === true,
+      report,
+      deadline,
+      ballotPolls,
+      report.full.started !== null
     );
     // Decisions that changed or move with time, then the full pass.
     const run: MirrorRun = {
@@ -757,7 +793,7 @@ export class WavesChainMirror {
       network: index.network,
       indexGeneration: gapPassWaits ? state.indexGeneration : index.generation,
       // Not all done: the same events and rows are read again next run.
-      eventsCursor: incrementalDone ? cursor : state.eventsCursor,
+      eventsCursor: incrementalDone && pollsSaved ? cursor : state.eventsCursor,
       indexHeight: incrementalDone ? report.height : state.indexHeight,
       retryIds: Array.from(
         new Set([...retryIds, ...Array.from(replayNext.keys())])
@@ -840,6 +876,36 @@ export class WavesChainMirror {
     addChanges(report.changes, counter.changes);
     addCounts(report.waiting, counter.waiting);
     addCounts(report.notes, counter.notes);
+  }
+
+  /** The polls made on the chain and their ballots (waves-chain-mirror.polls.ts). */
+  private async mirrorPolls(
+    write: boolean,
+    report: WavesChainMirrorReport,
+    deadline: number,
+    touched: ReadonlySet<string>,
+    full: boolean
+  ): Promise<boolean> {
+    if (!this.polls) return true;
+    const counter = new PlanCounter();
+    try {
+      report.polls = await this.polls.run({
+        network: report.network,
+        write,
+        documents: this.documents(write),
+        counter,
+        outOfTime: () => this.outOfTime(deadline),
+        touched,
+        full
+      });
+    } catch (error) {
+      logger.error(`[WAVES CHAIN MIRROR] polls failed: ${error}`);
+      return !write;
+    }
+    addChanges(report.changes, counter.changes);
+    addCounts(report.waiting, counter.waiting);
+    addCounts(report.notes, counter.notes);
+    return true;
   }
 
   private outOfTime(deadline: number): boolean {
@@ -1465,6 +1531,7 @@ function emptyReport(mode: 'report' | 'write'): WavesChainMirrorReport {
     waiting: {},
     notes: {},
     objects: null,
+    polls: null,
     invalidLegacyIds: 0,
     differences: []
   };
@@ -1485,6 +1552,14 @@ export const wavesChainMirror = new WavesChainMirror(
     (ids) => wavesChainMirrorDb.profilesOfPrincipals(ids),
     defaultObjectEffects,
     new ModerationContentGate(),
+    () => Date.now()
+  ),
+  undefined,
+  undefined,
+  new WavesChainPollsMirror(
+    wavesChainPollsDb,
+    (ids) => wavesChainMirrorDb.profilesOfPrincipals(ids),
+    new BallotActors(chainGatewayClient),
     () => Date.now()
   )
 );

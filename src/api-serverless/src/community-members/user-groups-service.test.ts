@@ -25,8 +25,12 @@ import * as mcache from 'memory-cache';
 import { MetricsRecorder } from '@/metrics/MetricsRecorder';
 import fc from 'fast-check';
 import { xTdhRepository } from '@/xtdh/xtdh.repository';
+import { ApiGroupBeneficiaryGrantMatchMode } from '@/api/generated/models/ApiGroupBeneficiaryGrantMatchMode';
 import { ApiCreateGroupDescription } from '@/api/generated/models/ApiCreateGroupDescription';
 import { ApiGroupOwnsNftNameEnum } from '@/api/generated/models/ApiGroupOwnsNft';
+import { ErrorReply, SocketClosedUnexpectedlyError } from 'redis';
+import { Logger } from '@/logging';
+import { eligibleGroupsLeaseKeys } from './eligible-groups-lease';
 
 function buildPreviewGroup(
   overrides: Partial<ApiCreateGroupDescription> = {}
@@ -279,19 +283,57 @@ describe('UserGroupsService save validation', () => {
     ).rejects.toThrow('requires an xTDH grant');
   });
 
-  it('rejects all-token beneficiary grant matching for full-collection grants', async () => {
+  it.each([GroupTdhInclusionStrategy.XTDH, GroupTdhInclusionStrategy.BOTH])(
+    'rejects new %s thresholds, including a zero maximum',
+    async (strategy) => {
+      const service = buildService(buildTransactionalDbMock());
+      for (const bounds of [{ tdh_min: 1 }, { tdh_max: 0 }]) {
+        await expect(
+          service.save(
+            buildSaveUserGroup({ ...bounds, tdh_inclusion_strategy: strategy }),
+            PROFILE_ID,
+            {}
+          )
+        ).rejects.toThrow(
+          /New groups cannot use xTDH.*update the app and select TDH/
+        );
+      }
+    }
+  );
+
+  it.each([
+    GroupBeneficiaryGrantMatchMode.ANY_TOKEN,
+    GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+  ])('rejects new %s grant requirements before lookup', async (mode) => {
+    const lookup = jest.spyOn(xTdhRepository, 'getGrantById');
+    const service = buildService(buildTransactionalDbMock());
+    await expect(
+      service.save(
+        buildSaveUserGroup({
+          is_beneficiary_of_grant_id: 'grant-1',
+          is_beneficiary_of_grant_match_mode: mode
+        }),
+        PROFILE_ID,
+        {}
+      )
+    ).rejects.toThrow(
+      /New groups cannot require an xTDH grant.*remove the grant requirement/
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('still rejects all-token matching for full-collection grants in previews', async () => {
     jest.spyOn(xTdhRepository, 'getGrantById').mockResolvedValue(buildGrant());
     const userGroupsDb = buildTransactionalDbMock();
     const service = buildService(userGroupsDb as unknown as UserGroupsDb);
 
     await expect(
-      service.save(
-        buildSaveUserGroup({
+      service.getSqlAndParamsForPreview(
+        buildPreviewGroup({
           is_beneficiary_of_grant_id: 'grant-1',
           is_beneficiary_of_grant_match_mode:
-            GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+            ApiGroupBeneficiaryGrantMatchMode.AllTokens
         }),
-        PROFILE_ID,
         {}
       )
     ).rejects.toThrow(
@@ -1261,6 +1303,54 @@ describe('UserGroupsService draft membership SQL', () => {
     expect(result!.params).toEqual({ level_max: 25 });
   });
 
+  it('bounds levels above 100 by their raw score borders', async () => {
+    const service = buildService();
+    const sqlFor = async (level: { min: number | null; max: number | null }) =>
+      (await service.getSqlAndParamsForPreview(
+        buildPreviewGroup({ level }),
+        {}
+      ))!;
+
+    // Level 101 starts at 26,000,000, so level_max 100 ends just below it.
+    expect((await sqlFor({ min: null, max: 100 })).params).toEqual({
+      level_max: 26000000
+    });
+    expect((await sqlFor({ min: 101, max: null })).params).toEqual({
+      level_min: 26000000
+    });
+    // Level 601 ends just below level 602's border, the last safe integer one.
+    expect((await sqlFor({ min: null, max: 601 })).params).toEqual({
+      level_max: 8885382734061690
+    });
+    expect((await sqlFor({ min: 602, max: null })).params).toEqual({
+      level_min: 8885382734061690
+    });
+  });
+
+  it('matches the in-memory check at the highest level a JS number reaches', async () => {
+    const service = buildService();
+    const sqlFor = async (level: { min: number | null; max: number | null }) =>
+      (await service.getSqlAndParamsForPreview(
+        buildPreviewGroup({ level }),
+        {}
+      ))!;
+
+    // No level is above 602, so a level_max of 602 or more admits every
+    // level and adds no SQL bound.
+    for (const max of [602, 1000, Number.MAX_SAFE_INTEGER]) {
+      const result = await sqlFor({ min: 150, max });
+      expect(result.params).toEqual({ level_min: 177667015 });
+      expect(result.sql).not.toContain(':level_max');
+    }
+    // A level_min above 602 admits nobody by criteria.
+    for (const min of [603, 1000]) {
+      const result = await sqlFor({ min, max: null });
+      expect(result.params).toEqual({});
+      expect(result.sql).toContain('and false');
+      expect(result.sql).not.toContain(':level_min');
+    }
+  });
+
   it('separates NFT and beneficiary grant CTEs with valid delimiters', async () => {
     const service = buildService();
     const getGrantById = jest
@@ -1302,5 +1392,168 @@ describe('UserGroupsService draft membership SQL', () => {
       )
     ).rejects.toThrow("Can't create group based on grant missing-grant");
     expect(getGrantById).toHaveBeenCalledWith('missing-grant', {});
+  });
+});
+
+describe('UserGroupsService eligibility Redis retry after a dropped connection', () => {
+  const INVALIDATION_KEY = eligibleGroupsLeaseKeys(PROFILE_ID).invalidation;
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+    mcache.clear();
+    delete process.env.USER_GROUPS_ELIGIBILITY_CACHE_TTL_SEC;
+    (waitForRedisReady as jest.Mock).mockResolvedValue(true);
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+
+  /** Redis holding a valid cached result; the given keys fail first. */
+  function redisWithCachedResult(failures: Record<string, unknown[]>) {
+    const redis = buildRedisMock();
+    const pending = new Map(
+      Object.entries(failures).map(([key, errors]) => [key, [...errors]])
+    );
+    redis.get.mockImplementation((key: string) => {
+      const failure = pending.get(key)?.shift();
+      if (failure) return Promise.reject(failure);
+      if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+      if (key === ELIGIBLE_GROUPS_CACHE_KEY)
+        return Promise.resolve(
+          JSON.stringify({
+            eligibleGroupIds: [GROUP_ID],
+            computedAtMillis: 1_000,
+            waveGroupsVersion: 7
+          })
+        );
+      return Promise.resolve(null);
+    });
+    (getRedisClient as jest.Mock).mockReturnValue(redis);
+    return redis;
+  }
+
+  function loggedLines(tag: string): unknown[] {
+    return warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.startsWith(`${tag} `))
+      .map((message) => JSON.parse(message.slice(tag.length + 1)));
+  }
+
+  function invalidationReads(redis: RedisMock): number {
+    return redis.get.mock.calls.filter(([key]) => key === INVALIDATION_KEY)
+      .length;
+  }
+
+  it('answers after the invalidation read fails once on a dropped socket', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).resolves.toEqual([GROUP_ID]);
+
+    expect(waitForRedisReady).toHaveBeenCalledWith(500);
+    expect(invalidationReads(redis)).toBe(3);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([
+      {
+        outcome: 'recovered',
+        read: 'invalidation',
+        dropped: 'socket_closed',
+        reconnected: true
+      }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([]);
+  });
+
+  it('answers after the version and result reads fail once each', async () => {
+    redisWithCachedResult({
+      [WAVE_GROUPS_VERSION_CACHE_KEY]: [new SocketClosedUnexpectedlyError()],
+      [ELIGIBLE_GROUPS_CACHE_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).resolves.toEqual([GROUP_ID]);
+
+    expect(
+      loggedLines('[ELIGIBILITY_REDIS_RETRY]').map(
+        (line) => (line as { read: string }).read
+      )
+    ).toEqual(expect.arrayContaining(['wave_groups_version', 'result']));
+  });
+
+  it('answers 503 with its reason when the retry fails too', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [
+        new SocketClosedUnexpectedlyError(),
+        new SocketClosedUnexpectedlyError()
+      ]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(2);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'invalidation_read_redis_error' }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([
+      expect.objectContaining({ outcome: 'failed', read: 'invalidation' })
+    ]);
+  });
+
+  it('answers 503 without a retry when the client does not reconnect in time', async () => {
+    (waitForRedisReady as jest.Mock).mockResolvedValue(false);
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new SocketClosedUnexpectedlyError()]
+    });
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(1);
+  });
+
+  it('does not retry a read that failed for another reason', async () => {
+    const redis = redisWithCachedResult({
+      [INVALIDATION_KEY]: [new ErrorReply('WRONGTYPE Operation against a key')]
+    });
+    const userGroupsDb = buildUserGroupsDbMock();
+
+    await expect(
+      buildService(userGroupsDb).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(invalidationReads(redis)).toBe(1);
+    expect(waitForRedisReady).not.toHaveBeenCalledWith(500);
+    expect(userGroupsDb.getByIds).not.toHaveBeenCalled();
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'invalidation_read_redis_error' }
+    ]);
+    expect(loggedLines('[ELIGIBILITY_REDIS_RETRY]')).toEqual([]);
+  });
+
+  it('does not retry the lease acquisition after a dropped socket', async () => {
+    const redis = redisWithCachedResult({});
+    redis.get.mockImplementation((key: string) =>
+      Promise.resolve(key === WAVE_GROUPS_VERSION_CACHE_KEY ? '7' : null)
+    );
+    redis.set.mockRejectedValue(new SocketClosedUnexpectedlyError());
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(redis.set).toHaveBeenCalledTimes(1);
+    expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
+      { outcome: 'redis_error' }
+    ]);
   });
 });

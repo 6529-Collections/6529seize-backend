@@ -604,6 +604,20 @@ export interface ChainSubmitResult {
   readonly opType?: number;
 }
 
+/**
+ * A transaction's row on the node's chain, as `GET /v1/tx/{id}` gives it
+ * from release 0.31.13 (the fields 6529.io reads).
+ */
+export interface ChainTxRow {
+  readonly id?: string;
+  readonly opType?: number | null;
+  readonly name?: string | null;
+  /** The acting identity, null for principal zero. */
+  readonly principal?: string | null;
+  readonly result?: { readonly ok?: boolean | null } | null;
+  readonly state?: 'final' | 'in_block' | 'failed';
+}
+
 export interface ChainTx {
   readonly status: 'final' | 'in_block' | 'failed' | 'pending';
   readonly height?: number;
@@ -617,6 +631,8 @@ export interface ChainTx {
     readonly feePaid?: string;
     readonly ruUsed?: number;
   };
+  /** Its row, from gateway release 0.31.13; absent before, null when unindexed. */
+  readonly row?: ChainTxRow | null;
 }
 
 export interface ChainTdhQuery {

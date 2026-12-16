@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { MarketTradeIntent } from '@/marketplace/provider.types';
 import { TypedDataEncoder, Wallet } from 'ethers';
 import {
@@ -9,7 +10,9 @@ import {
   OpenSeaMarketplaceProvider,
   OPENSEA_REQUEST_TIMEOUT_MS,
   marketFeesForTotal,
-  describeMarketOrder
+  describeIndexedMarketListing,
+  describeMarketOrder,
+  indexedListingCheckInputs
 } from '@/marketplace/provider.opensea';
 import { validateMarketOrder } from '@/marketplace/quote-validation';
 import * as quoteValidation from '@/marketplace/quote-validation';
@@ -740,6 +743,59 @@ describe('OpenSea boundary', () => {
     );
     expect(mock).toHaveBeenCalledTimes(1);
   });
+  it('keys indexed listing checks on the signed order, not on the rest of the provider response', () => {
+    const components = buildMarketOrder(intent, '0', '1').order.components;
+    const { orderHash } = validateMarketOrder(intent, components);
+    const raw = {
+      order_hash: orderHash,
+      chain: 'ethereum',
+      protocol_address: MARKET_SEAPORT,
+      protocol_data: { parameters: components, signature: null },
+      status: 'ACTIVE',
+      remaining_quantity: 2
+    };
+    const listing = describeIndexedMarketListing(raw, intent.asset, '2');
+    const inputs = indexedListingCheckInputs(raw);
+    const signedKeys = new Set([
+      'chain',
+      'protocol_address',
+      'order_hash',
+      'protocol_data',
+      '__proto__'
+    ]);
+    const unsignedKey = (taken: Set<string>) =>
+      fc.string().filter((key) => !taken.has(key));
+    fc.assert(
+      fc.property(
+        fc.dictionary(unsignedKey(signedKeys), fc.jsonValue()),
+        fc.dictionary(
+          unsignedKey(new Set(['parameters', 'signature', '__proto__'])),
+          fc.jsonValue()
+        ),
+        (top, protocol) => {
+          const refetched = {
+            ...raw,
+            ...top,
+            protocol_data: { ...raw.protocol_data, ...protocol }
+          };
+          expect(indexedListingCheckInputs(refetched)).toEqual(inputs);
+          expect(
+            describeIndexedMarketListing(refetched, intent.asset, '2')
+          ).toEqual(listing);
+        }
+      )
+    );
+    expect(
+      indexedListingCheckInputs({
+        ...raw,
+        protocol_data: { ...raw.protocol_data, signature: '0x01' }
+      })
+    ).not.toEqual(inputs);
+    expect(indexedListingCheckInputs({ ...raw, chain: 'base' })).not.toEqual(
+      inputs
+    );
+  });
+
   it('calculates each fee with integers and includes optional fees only when reviewed', () => {
     const policy = {
       version: 'v',

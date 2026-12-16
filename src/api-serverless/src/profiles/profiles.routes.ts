@@ -328,6 +328,12 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
 
 const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
   Joi.object({
+    expected_profile_wave_id: Joi.string().trim().min(1).max(100).allow(null),
+    expected_profile_curation_id: Joi.string()
+      .trim()
+      .min(1)
+      .max(50)
+      .allow(null),
     wave_id: Joi.string().trim().required().min(1).max(100),
     profile_curation_id: Joi.string().trim().min(1).max(50).allow(null)
   });

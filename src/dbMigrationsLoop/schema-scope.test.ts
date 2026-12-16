@@ -7,10 +7,19 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
   ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
+import { getMetadataArgsStorage } from 'typeorm';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 jest.mock('@/notifications/push-notification-cancellations.db', () => ({
   pushNotificationCancellationsDb: {
@@ -53,6 +62,12 @@ jest.mock('./market-depth-kind-first-activity-index', () => ({
   ...jest.requireActual('./market-depth-kind-first-activity-index'),
   applyMarketDepthKindFirstActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyTransactionsAddressDateIndexes } from './transactions-address-date-indexes';
+jest.mock('./transactions-address-date-indexes', () => ({
+  ...jest.requireActual('./transactions-address-date-indexes'),
+  applyTransactionsAddressDateIndexes: jest.fn().mockResolvedValue(2)
+}));
+import { Transaction } from '@/entities/ITransaction';
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -68,8 +83,23 @@ jest.mock('./global-tdh-history-schema', () => ({
   widenGlobalTdhHistoryBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
+import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
+jest.mock('./wave-id-columns-schema', () => ({
+  widenWaveIdColumnsBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
+}));
 jest.mock('./consolidation-key-schema', () => ({
   widenConsolidationKeysBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
+}));
+// The full run fills legacy group UUIDs after the sync; here it has no
+// database to read.
+jest.mock('./group-chain-legacy-uuid-backfill', () => ({
+  ...jest.requireActual('./group-chain-legacy-uuid-backfill'),
+  backfillGroupChainLegacyUuids: jest.fn().mockResolvedValue({
+    completed: true,
+    filled: 0,
+    remaining: 0,
+    shared_uuid_groups: 0
+  })
 }));
 import { DropEntity } from '@/entities/IDrop';
 import { applyWaveScoreInputIndexSchema } from './wave-score-input-index-schema';
@@ -126,7 +156,7 @@ jest.mock('@/secrets', () => ({
   doInDbContext: jest.fn(async (fn: () => Promise<unknown>) => fn())
 }));
 jest.mock('@/app-features', () => ({
-  appFeatures: { isDbMigrateDisabled: () => false }
+  appFeatures: { isDbMigrateDisabled: jest.fn(() => false) }
 }));
 jest.mock('@/content-moderation/content-moderation.db', () => ({
   contentModerationDb: {
@@ -306,6 +336,27 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('applies only the transactions address date indexes and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'transactions-address-date-indexes' })
+    ).resolves.toEqual({
+      schema_scope: 'transactions-address-date-indexes',
+      changed_indexes: 2
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [Transaction],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
   it('applies only the kind-first activity index and reports the change', async () => {
     await expect(
       invoke({ schema_scope: 'market-depth-kind-first-activity-index' })
@@ -389,6 +440,23 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       ]
     },
     {
+      scope: 'validator-accounts',
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ]
+    },
+    {
+      scope: 'identity-content',
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
+      ]
+    },
+    {
       scope: 'market-depth-publication-lock',
       entities: [MarketDepthPublicationLockEntity]
     }
@@ -430,6 +498,81 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       compatibilityFacade.installLegacyCompetitionGetFacade
     ).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
+  });
+
+  it.each(['wave-id-columns', 'wave-creator-follows'])(
+    'stops %s when migrations are disabled',
+    async (scope) => {
+      jest
+        .requireMock('@/app-features')
+        .appFeatures.isDbMigrateDisabled.mockReturnValueOnce(true);
+      await expect(invoke({ schema_scope: scope })).rejects.toThrow(
+        'Wave id migrations are disabled'
+      );
+      expect(widenWaveIdColumnsBeforeSchemaSync).not.toHaveBeenCalled();
+      expect(migrations.getInstance).not.toHaveBeenCalled();
+    }
+  );
+
+  it('widens the columns before mirror deployment without backfilling follows', async () => {
+    const event = { schema_scope: 'wave-id-columns' };
+    await expect(invoke(event)).resolves.toEqual(event);
+    expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('runs only the packaged wave migrations against the usual ledger', async () => {
+    const event = { schema_scope: 'wave-creator-follows' };
+    await expect(invoke(event)).resolves.toEqual(event);
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(migrations.getInstance).toHaveBeenCalledWith(true, {
+      config: './database.json',
+      env: 'main',
+      cmdOptions: { 'migrations-dir': './wave-id-migrations' }
+    });
+    expect(migrations.up).toHaveBeenCalledTimes(1);
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('propagates wave migration errors without falling back to a full sync', async () => {
+    const failure = new Error('column preflight failed');
+    migrations.up.mockRejectedValueOnce(failure);
+    await expect(invoke({ schema_scope: 'wave-creator-follows' })).rejects.toBe(
+      failure
+    );
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+  });
+
+  it('stops before TypeORM sync if widening the wave id columns fails', async () => {
+    jest
+      .mocked(widenWaveIdColumnsBeforeSchemaSync)
+      .mockRejectedValueOnce(new Error('wave id column widening failed'));
+
+    await expect(invoke({ schema_scope: 'full' })).rejects.toThrow(
+      'wave id column widening failed'
+    );
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+  });
+
+  it('widens the wave id columns after the consolidation keys and before the sync', async () => {
+    await expect(invoke({ schema_scope: 'full' })).resolves.toBeUndefined();
+    const firstCall = (fn: unknown) =>
+      jest.mocked(fn as jest.Mock).mock.invocationCallOrder[0];
+    expect(widenWaveIdColumnsBeforeSchemaSync).toHaveBeenCalledTimes(1);
+    expect(firstCall(widenConsolidationKeysBeforeSchemaSync)).toBeLessThan(
+      firstCall(widenWaveIdColumnsBeforeSchemaSync)
+    );
+    expect(firstCall(widenWaveIdColumnsBeforeSchemaSync)).toBeLessThan(
+      firstCall(getDataSource().synchronize)
+    );
   });
 
   it('stops before TypeORM sync if widening global TDH history fails', async () => {
@@ -486,6 +629,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -532,6 +676,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(deleteUnusedViewerGroupSets).toHaveBeenCalledTimes(1);
       expect(getDataSource().synchronize).not.toHaveBeenCalled();
       expect(widenConsolidationKeysBeforeSchemaSync).not.toHaveBeenCalled();
+      expect(widenWaveIdColumnsBeforeSchemaSync).not.toHaveBeenCalled();
       expect(migrations.getInstance).not.toHaveBeenCalled();
       expect(
         contentModerationDb.deleteExpiredPrePublicationChecks
@@ -664,8 +809,13 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-collection-activity-index',
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
+    'transactions-address-date-indexes',
     'voting-credit-returns',
     'validator-wallets',
+    'validator-accounts',
+    'identity-content',
+    'wave-id-columns',
+    'wave-creator-follows',
     'wave-hub-configuration-preparation',
     'wave-hub-configuration-finalize',
     'membership-refresh',
@@ -683,7 +833,9 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'claims-media-upload',
     'market-depth-publication-lock',
     'voting-credit-returns',
-    'validator-wallets'
+    'validator-wallets',
+    'validator-accounts',
+    'identity-content'
   ])(
     'propagates %s schema synchronization failure without starting maintenance',
     async (scope) => {
@@ -721,4 +873,25 @@ it('syncs only the replay job table in the explicit NFT history replay scope', a
     })
   );
   expect(getDataSource().synchronize).not.toHaveBeenCalled();
+});
+
+it('leaves the identity content tables to their own scope, out of the full sync', () => {
+  // The full scope and the test and rebuild schemas sync every entity
+  // entities.ts exports; only the identity-content scope may create these.
+  const fullSync = new Set<unknown>(Object.values(Entities));
+  const fullSyncTables = getMetadataArgsStorage()
+    .tables.filter((table) => fullSync.has(table.target))
+    .map((table) => table.name ?? '');
+  expect(fullSyncTables.length).toBeGreaterThan(0);
+  expect(
+    fullSyncTables.filter((name) => name.startsWith('identity_content_'))
+  ).toEqual([]);
+  for (const entity of [
+    IdentityContentPinEntity,
+    IdentityContentWatchStateEntity,
+    IdentityContentUploadEntity,
+    IdentityContentBlockEntity
+  ]) {
+    expect(fullSync.has(entity)).toBe(false);
+  }
 });

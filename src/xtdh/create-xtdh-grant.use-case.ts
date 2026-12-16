@@ -27,6 +27,7 @@ import {
 import { numbers } from '../numbers';
 import { XTdhGrantTokenEntity } from '../entities/IXTdhGrantToken';
 import { xTdhRepository, XTdhRepository } from './xtdh.repository';
+import { assertXTdhGrantWritesAllowed } from './xtdh-disabled';
 
 export class CreateXTdhGrantUseCase {
   constructor(
@@ -41,6 +42,9 @@ export class CreateXTdhGrantUseCase {
   ): Promise<XTdhGrantModel> {
     ctx.timer?.start(`${this.constructor.name}->handle`);
     try {
+      // xTDH is retired: this always throws. The code below stays until the
+      // xTDH code goes with its Lambda stacks (see src/xtdh/xtdh-disabled.ts).
+      assertXTdhGrantWritesAllowed();
       if (command.is_irrevocable) {
         throw new BadRequestException(
           `Irrevocable grants are not supported yet`

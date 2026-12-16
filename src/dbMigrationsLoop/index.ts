@@ -12,10 +12,18 @@ import {
   VotingCreditReleaseRecipientEntity
 } from '@/entities/IVotingCreditRelease';
 import {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
   ValidatorRosterDayEntity,
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from '@/entities/IValidatorWallet';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
 import { pushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import * as sentryContext from '../sentry.context';
 import { Logger } from '../logging';
@@ -61,12 +69,18 @@ import {
   applyMarketDepthKindFirstActivityIndex,
   MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
 } from './market-depth-kind-first-activity-index';
+import {
+  applyTransactionsAddressDateIndexes,
+  TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
+} from './transactions-address-date-indexes';
+import { Transaction } from '@/entities/ITransaction';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
 import { applyWaveScoreInputIndexSchema } from './wave-score-input-index-schema';
 import { widenGlobalTdhHistoryBeforeSchemaSync } from './global-tdh-history-schema';
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
+import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
 import { E2eeBlobChunkEntity, E2eeBlobEntity } from '@/entities/IE2ee';
 import {
   E2EE_BLOB_MIGRATION_SCOPE,
@@ -155,8 +169,13 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
+      scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
+      scope !== 'validator-accounts' &&
+      scope !== 'identity-content' &&
+      scope !== 'wave-id-columns' &&
+      scope !== 'wave-creator-follows' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
       scope !== 'wave-score-input-index' &&
@@ -216,6 +235,30 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     ? { schemaSync: { acknowledgedDestructivePlanSha256 } }
     : {};
   logger.info(`[RUNNING]`);
+  if (scope === 'wave-id-columns' || scope === 'wave-creator-follows') {
+    await doInDbContext(
+      async () => {
+        if (appFeatures.isDbMigrateDisabled()) {
+          throw new Error('Wave id migrations are disabled');
+        }
+        if (scope === 'wave-id-columns') {
+          await widenWaveIdColumnsBeforeSchemaSync();
+          return;
+        }
+        // After the mirror rolls out, include waves it created during the copy.
+        // This directory holds only the width check and the creator backfill.
+        // Keep the usual ledger so a later full run respects unfollows.
+        const migrations = await DBMigrate.getInstance(true, {
+          config: './database.json',
+          env: 'main',
+          cmdOptions: { 'migrations-dir': './wave-id-migrations' }
+        });
+        await migrations.up();
+      },
+      { logger, syncEntities: false, skipRedis: true }
+    );
+    return { schema_scope: scope };
+  }
   if (scope === 'competition-score-resets') {
     await doInDbContext(() => Promise.resolve(), {
       logger,
@@ -349,6 +392,37 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     return { schema_scope: scope };
   }
 
+  if (scope === 'validator-accounts') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        ValidatorRosterDayEntity,
+        ValidatorAccountDayEntity,
+        ValidatorAccountEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
+  if (scope === 'identity-content') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: [
+        IdentityContentPinEntity,
+        IdentityContentWatchStateEntity,
+        IdentityContentUploadEntity,
+        IdentityContentBlockEntity
+      ],
+      syncEntities: true,
+      skipRedis: true,
+      ...schemaSync
+    });
+    return { schema_scope: scope };
+  }
+
   if (scope === 'market-depth-publication-lock') {
     await doInDbContext(() => Promise.resolve(undefined), {
       logger,
@@ -420,6 +494,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyTransactionsAddressDateIndexes,
+      {
+        logger,
+        entities: [Transaction],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED TRANSACTIONS ADDRESS DATE INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -471,6 +560,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         // or lengths.
         await widenGlobalTdhHistoryBeforeSchemaSync();
         await widenConsolidationKeysBeforeSchemaSync();
+        await widenWaveIdColumnsBeforeSchemaSync();
         await expandCompetitionVoteHistory();
         await synchronizeSchemaBounded(getDataSource(), {
           acknowledgedDestructivePlanSha256
@@ -480,6 +570,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+        await applyTransactionsAddressDateIndexes();
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up

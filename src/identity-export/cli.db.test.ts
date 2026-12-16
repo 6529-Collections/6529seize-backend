@@ -193,7 +193,9 @@ describeWithSeed(
       expect(doc.stats.help_bot_credits_left_out).toBe(1);
       expect(doc.stats.over_credit_raters).toBe(0);
       expect(doc.stats.over_credit_raters_in_file).toBe(0);
-      expect(doc.rules.level_table).toBe('6529.io levels, capped at 100');
+      expect(doc.rules.level_table).toBe(
+        '6529.io levels: the table to 100, then each level a 25th more'
+      );
       expect([byId.get(ALICE).io_rep, byId.get(ALICE).io_level_raw]).toEqual([
         4, 102
       ]);
