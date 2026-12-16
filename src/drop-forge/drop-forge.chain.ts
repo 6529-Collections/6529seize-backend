@@ -12,6 +12,7 @@ import {
   Result
 } from 'ethers';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import type { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
 import {
   LaunchAction,
@@ -278,7 +279,8 @@ export async function inspectDropForgeTransaction(
   if (
     decoded.name === 'airdrop' &&
     receipt?.status === 1 &&
-    receipt.confirmations >= config.confirmations
+    receipt.confirmations >=
+      launchActionConfirmations('AIRDROP', config.confirmations)
   ) {
     const mined = await rpcWithDeadline(provider.getTransactionReceipt(hash));
     if (mined?.blockHash !== receipt.blockHash)
@@ -986,14 +988,12 @@ export class EthereumLaunchChain implements LaunchChain {
   }
 
   private async readConfirmedConfiguration(
-    data: LaunchData
+    data: LaunchData,
+    confirmations: number
   ): Promise<Result | null> {
     try {
       const head = await rpcWithDeadline(this.provider.getBlockNumber());
-      return await this.readClaim(
-        data,
-        Math.max(0, head - this.config.confirmations + 1)
-      );
+      return await this.readClaim(data, Math.max(0, head - confirmations + 1));
     } catch (error) {
       if (isProviderAccessDenied(error)) throw error;
       const retryable = isError(error, 'CALL_EXCEPTION')
@@ -1021,7 +1021,10 @@ export class EthereumLaunchChain implements LaunchChain {
     if (isResearchAirdrop(action)) return this.researchCompleted(data, action);
     if (!['INITIALIZE', 'UPDATE', 'METADATA'].includes(action.kind))
       return null;
-    const claim = await this.readConfirmedConfiguration(data);
+    const claim = await this.readConfirmedConfiguration(
+      data,
+      launchActionConfirmations(action.kind, this.config.confirmations)
+    );
     if (!claim) return null;
     if (Number(claim.tokenId) !== data.claim_id)
       throw new LaunchSafetyError(
