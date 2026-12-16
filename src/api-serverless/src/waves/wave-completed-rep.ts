@@ -1,3 +1,6 @@
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import type { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
 import { displayOnly, integer, word } from '@/api/waves/wave-completed-display';
 import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import type { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
@@ -55,11 +58,51 @@ async function ids(
   };
 }
 
+/** Use the same ordering and authorized profile projection as the site's Wave REP query. */
+async function contributors(
+  sums: Map<string, number>,
+  page: number,
+  size: number,
+  ctx: RequestContext
+): Promise<ApiWaveRepContributorsPage> {
+  const principals = Array.from(sums.keys());
+  const profiles = await chainIdResolver.toSiteIds('identity', principals, ctx);
+  const unique = new Set<string>();
+  const order = principals.map((principal) => {
+    const id = profiles.get(principal);
+    if (!id || unique.has(id))
+      throw new Error('Unresolved Wave REP contributor');
+    unique.add(id);
+    return { id, principal, contribution: sums.get(principal)! };
+  });
+  order.sort(
+    (a, b) => b.contribution - a.contribution || a.id.localeCompare(b.id)
+  );
+  const offset = (page - 1) * size;
+  const part = order.slice(offset, offset + size);
+  if (!part.length) return { data: [], page, next: false };
+  const mapped = await identityFetcher.getOverviewsByIds(
+    part.map((x) => x.id),
+    ctx
+  );
+  const data = part.map(({ id, principal, contribution }) => {
+    const profile = mapped[id];
+    if (
+      profile?.chain_id !== principal ||
+      profile.id !== id ||
+      profile.is_anonymous
+    )
+      throw new Error('Unverified Wave REP contributor');
+    return { profile, contribution };
+  });
+  return { data, page, next: order.length > offset + size };
+}
 export function displayRepOverview(
   overview: ApiWaveRepOverview,
   waveId: string,
   profileId: string | null,
-  ctx: RequestContext
+  ctx: RequestContext,
+  pageSize: number
 ): Promise<ApiWaveRepOverview> {
   return displayOnly(overview, async (r) => {
     const { wave, viewer } = await ids(waveId, profileId, ctx);
@@ -69,13 +112,15 @@ export function displayRepOverview(
       500
     );
     const { sums, positive, negative } = aggregate(rows, wave);
-    const data = overview.contributors.data.map((item) => {
-      const key = item.profile.chain_id;
-      return key ? { ...item, contribution: sums.get(key) ?? 0 } : item;
-    });
+    const current = await contributors(
+      sums,
+      overview.contributors.page,
+      pageSize,
+      ctx
+    );
     return {
       ...overview,
-      contributors: { ...overview.contributors, data },
+      contributors: current,
       positive_rep: positive,
       negative_rep: negative,
       total_rep: positive + negative,
