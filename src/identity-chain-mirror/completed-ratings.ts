@@ -73,7 +73,7 @@ export async function mappedChanges(blocks: ChainFeedBlock[]) {
   );
   const [mapped, stored] = await Promise.all([
     db.profileIdsOfPrincipals(changes.flatMap((c) => [c.rater, c.target])),
-    db.ratingCategoryNamesOf([...unknown])
+    db.ratingCategoryNamesOf(Array.from(unknown))
   ]);
   stored.forEach((name, id) => categoryNames.set(id, name));
   return { changes, mapped, categoryNames, totals };
