@@ -303,6 +303,23 @@ describe('the chain index event log', () => {
     expect(events).toHaveLength(8 + 1 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 3);
   });
 
+  it('logs the transaction that set a ballot, and none for a record no transaction wrote', async () => {
+    const { db, index } = indexOf(chain, clock);
+    await index.run({ budgetMs: BIG });
+    const T1 = id('7a');
+    chain.ballotIn(T1.toUpperCase().replace('0X', '0x'), P1, C(3), 0b010);
+    chain.ballot(P1, C(4), 0b001);
+    await index.run({ budgetMs: BIG });
+    expect(
+      db.events
+        .filter((e) => e.kind === 'POLL_BALLOT')
+        .map((e) => [e.actor, e.data.txId])
+    ).toEqual([
+      [C(3), T1],
+      [C(4), null]
+    ]);
+  });
+
   it('reads a ballot before from the log, and votes before from the index, across runs', async () => {
     const { db, index } = indexOf(chain, clock);
     await index.run({ budgetMs: BIG });

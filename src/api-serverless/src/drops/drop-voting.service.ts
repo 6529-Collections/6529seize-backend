@@ -41,7 +41,6 @@ export class DropVotingService {
     wave,
     repRatings,
     tdh,
-    xtdh,
     cardSetCredits
   }: {
     wave: Pick<
@@ -55,7 +54,6 @@ export class DropVotingService {
     >;
     repRatings: Rating[];
     tdh: number;
-    xtdh: number;
     cardSetCredits: Record<string, number>;
   }): number {
     switch (wave.voting_credit_type) {
@@ -72,12 +70,11 @@ export class DropVotingService {
           )
           .reduce((acc, it) => acc + it.rating, 0);
       }
+      // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone.
       case WaveCreditType.TDH:
-        return tdh;
       case WaveCreditType.XTDH:
-        return Math.floor(xtdh);
       case WaveCreditType.TDH_PLUS_XTDH:
-        return Math.floor(tdh + xtdh);
+        return tdh;
       case WaveCreditType.CARD_SET_TDH:
         if (!wave.voting_credit_nfts.length) {
           throw new Error(
@@ -220,11 +217,8 @@ export class DropVotingService {
       needsGlobalIdentityCredit
         ? this.identitiesDb
             .getIdentityByProfileId(profileId, connection)
-            .then((identity) => ({
-              tdh: identity?.tdh ?? 0,
-              xtdh: identity?.xtdh ?? 0
-            }))
-        : Promise.resolve({ tdh: 0, xtdh: 0 }),
+            .then((identity) => ({ tdh: identity?.tdh ?? 0 }))
+        : Promise.resolve({ tdh: 0 }),
       repWaves.length > 0
         ? this.ratingsDb.getAllProfilesRepRatings(
             profileId,
@@ -245,7 +239,7 @@ export class DropVotingService {
           )
         : Promise.resolve({} as Record<string, number>)
     ]);
-    const { tdh, xtdh } = identityCredit;
+    const { tdh } = identityCredit;
     const wavesById = new Map(
       relevantWavesWithCredits.map((it) => [it.id, it] as const)
     );
@@ -275,7 +269,6 @@ export class DropVotingService {
           wave,
           repRatings,
           tdh,
-          xtdh,
           cardSetCredits
         });
         acc[dropId] = this.getAllowedVoteRange({

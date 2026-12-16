@@ -202,4 +202,36 @@ describe('polls still open at the freeze, from the switch-on', () => {
       ).resolves.toBeUndefined();
     });
   });
+
+  describe('a poll made on the 6529 chain beside one open at the freeze', () => {
+    it('keeps the chain poll open while the imported one reads closed at the freeze, with the plain line', async () => {
+      const chainPoll = {
+        id: `0x${'b7'.repeat(32)}`,
+        wave_id: 'moved-wave',
+        closing_time: LATER,
+        // Its message is posted once the poll is in a block, after the move.
+        created_at: SWITCH_ON + 60_000
+      };
+      const shown = await withPollsClosedAtMove(
+        {
+          'drop-chain': chainPoll,
+          'drop-imported': openAtFreeze('moved-wave')
+        },
+        ctx
+      );
+      expect(shown['drop-chain']).toBe(chainPoll);
+      expect(shown['drop-imported'].closing_time).toBe(FREEZE);
+      // Voting on the imported one is refused with the line saying why.
+      const error = await assertBallotNotClosedAtMove(
+        openAtFreeze('moved-wave'),
+        ctx
+      ).catch((e) => e);
+      expect(error.message).toBe(
+        'This poll closed when the wave moved to the 6529 Network.'
+      );
+      await expect(
+        assertBallotNotClosedAtMove(chainPoll, ctx)
+      ).resolves.toBeUndefined();
+    });
+  });
 });

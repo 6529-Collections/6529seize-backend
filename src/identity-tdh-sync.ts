@@ -21,13 +21,10 @@ import {
 import { Logger } from '@/logging';
 import * as notifier from '@/notifier';
 import * as sentryContext from '@/sentry.context';
-import { sqs } from '@/sqs';
 import { sqlExecutor } from '@/sql-executor';
 import { Time } from '@/time';
-import { XTDH_LOOP_PHASE } from '@/xtdh/xtdh-loop-phase';
 
 const logger = Logger.get('IDENTITY_TDH_SYNC');
-const XTDH_LOOP_QUEUE_NAME = 'xtdh-start.fifo';
 
 /** Longer than the loops' 15 minute Lambda timeout. */
 const LEASE_TTL_MS = Time.minutes(16).toMillis();
@@ -237,35 +234,22 @@ async function syncScopedMetrics(
   });
 }
 
-/** After the sync: the xTDH loop recomputes against the synced identities. */
-async function enqueueXTdhUniverseRecalculation(): Promise<void> {
-  await sqs.sendToQueueName({
-    queueName: XTDH_LOOP_QUEUE_NAME,
-    message: {
-      phase: XTDH_LOOP_PHASE.UNIVERSE,
-      queued_at_ms: Date.now()
-    }
-  });
-}
-
 /**
  * Tells TDH consumers the synced identities are ready. A full TDH write's
- * "TDH calculations done" event (xTDH, over-rate revocation, wave scores) is
+ * "TDH calculations done" event (over-rate revocation, wave scores) is
  * published exactly once, after its generation is synced; any other write
- * gets the partial xTDH recalculation.
+ * announces nothing. xTDH is retired: no write queues an xTDH recalculation,
+ * and its figures stay at the last run.
  */
 async function announceSynced(generation: number): Promise<void> {
-  if (await identityTdhSyncStateDb.claimFullAnnouncement(generation)) {
-    try {
-      await notifier.notifyTdhCalculationsDone();
-    } catch (error) {
-      await identityTdhSyncStateDb.rearmFullAnnouncement(generation);
-      throw error;
-    }
-    logger.info(`[TDH CALCULATIONS DONE ANNOUNCED] [GENERATION ${generation}]`);
-    return;
+  if (!(await identityTdhSyncStateDb.claimFullAnnouncement(generation))) return;
+  try {
+    await notifier.notifyTdhCalculationsDone();
+  } catch (error) {
+    await identityTdhSyncStateDb.rearmFullAnnouncement(generation);
+    throw error;
   }
-  await enqueueXTdhUniverseRecalculation();
+  logger.info(`[TDH CALCULATIONS DONE ANNOUNCED] [GENERATION ${generation}]`);
 }
 
 /**
@@ -567,7 +551,7 @@ async function syncConsolidations(generation: number): Promise<void> {
 
 /**
  * The sync for a loop whose other work must go on (delegations, the TDH block
- * record, the xTDH trigger): a failure is logged and sent to Sentry, and the
+ * record): a failure is logged and sent to Sentry, and the
  * generation stays pending for the next resume, instead of failing the
  * invocation and every one after it.
  */

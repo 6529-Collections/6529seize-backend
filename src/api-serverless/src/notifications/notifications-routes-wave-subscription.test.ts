@@ -1,22 +1,3 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn()
@@ -39,7 +20,11 @@ import { AuthenticationContext } from '@/auth-context';
 import { ForbiddenException } from '@/exceptions';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { notificationsApiService } from './notifications.api.service';
-import './notifications.routes';
+import {
+  handleGetWaveSubscription,
+  handleSubscribeToWaveNotifications,
+  handleUnsubscribeFromWaveNotifications
+} from './notifications.handlers';
 
 function proxyContext() {
   return new AuthenticationContext({
@@ -57,10 +42,17 @@ function proxyContext() {
   });
 }
 
+const HANDLERS = {
+  get: handleGetWaveSubscription,
+  post: handleSubscribeToWaveNotifications,
+  delete: handleUnsubscribeFromWaveNotifications
+};
+
+// The routes are generated since wave 3: each one sends its handler's result.
 function routeFor(method: string) {
-  return mockRoutes.find(
-    (it) => it.method === method && it.path === '/wave-subscription/:wave_id'
-  )!.handler;
+  const handler = HANDLERS[method as keyof typeof HANDLERS];
+  return async (req: unknown, res: { send: (body: unknown) => void }) =>
+    res.send(await handler(req as never));
 }
 
 describe('wave subscription routes', () => {
