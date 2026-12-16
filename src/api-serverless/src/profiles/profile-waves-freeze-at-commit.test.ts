@@ -4,11 +4,18 @@ import {
   IDENTITY_ON_CHAIN_MESSAGE,
   IdentityFrozenException
 } from '@/identity-freeze/identity-freeze';
-import { ForbiddenException, NotFoundException } from '@/exceptions';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException
+} from '@/exceptions';
 import type { ApiIdentity } from '@/api/generated/models/ApiIdentity';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
-import { profileWavesDb } from '@/profiles/profile-waves.db';
+import {
+  ProfileWaveConflictException,
+  profileWavesDb
+} from '@/profiles/profile-waves.db';
 import {
   expectCommitted,
   expectRefusedAtCommit,
@@ -145,11 +152,7 @@ describe('native profile curation after switch-on', () => {
     for (const stale of [
       request,
       { ...confirmed, expected_profile_wave_id: 'different' },
-      { ...confirmed, expected_profile_curation_id: 'different' },
-      {
-        wave_id: request.wave_id,
-        profile_curation_id: request.profile_curation_id
-      }
+      { ...confirmed, expected_profile_curation_id: 'different' }
     ]) {
       await expect(service.setProfileWave('alice', stale, ctx)).rejects.toThrow(
         'Your profile Wave selection changed'
@@ -170,6 +173,34 @@ describe('native profile curation after switch-on', () => {
     await service.setProfileWave('alice', confirmed, ctx);
     expect(set).toHaveBeenCalledTimes(1);
   });
+
+  it('requires both expected IDs before a replacement', async () => {
+    const { set } = setup();
+    const target = {
+      wave_id: request.wave_id,
+      profile_curation_id: request.profile_curation_id
+    };
+    for (const incomplete of [
+      target,
+      { ...target, expected_profile_wave_id: null },
+      { ...target, expected_profile_curation_id: null }
+    ]) {
+      await expect(
+        service.setProfileWave('alice', incomplete, ctx)
+      ).rejects.toThrow(BadRequestException);
+    }
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it.each(['set', 'clear'] as const)(
+    '%s reports a conflict after a deadlock rolls back',
+    async (step) => {
+      const stubs = setup();
+      stubs[step].mockRejectedValue({ code: 'ER_LOCK_DEADLOCK', errno: 1213 });
+      await expect(steps[step]()).rejects.toThrow(ProfileWaveConflictException);
+      expect(stubs.tx.statements.slice(-2)).toEqual(['ROLLBACK', 'RELEASE']);
+    }
+  );
 
   it('keeps direct legacy deletion and incomplete requests frozen', async () => {
     const { selected, set, clear } = setup();

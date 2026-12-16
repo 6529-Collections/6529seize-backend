@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@/exceptions';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException
+} from '@/exceptions';
 import { RequestContext } from '@/request.context';
 import { IdentityFrozenException } from '@/identity-freeze/identity-freeze';
 import {
@@ -16,6 +20,20 @@ import {
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { curationsDb } from '@/api/curations/curations.db';
+
+function rethrowPreferenceError(error: unknown): never {
+  // MySQL rolls the whole transaction back when simultaneous changes to
+  // the target curation and the previous selection deadlock.
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    (('code' in error && error.code === 'ER_LOCK_DEADLOCK') ||
+      ('errno' in error && error.errno === 1213))
+  ) {
+    throw new ProfileWaveConflictException();
+  }
+  throw error;
+}
 
 export class ProfileWavesApiService {
   public async getProfileWave(
@@ -39,11 +57,20 @@ export class ProfileWavesApiService {
     request: ApiSetProfileWaveRequest,
     ctx: RequestContext
   ): Promise<ApiIdentity> {
-    return await profileWavesDb.executeNativeQueriesInTransaction(
-      async (connection) => {
+    return await profileWavesDb
+      .executeNativeQueriesInTransaction(async (connection) => {
         const native = guardProfileWaveChange(connection);
         if (native && !isNativeProfileCuration(request)) {
           throw new IdentityFrozenException();
+        }
+        if (
+          native &&
+          (request.expected_profile_wave_id === undefined ||
+            request.expected_profile_curation_id === undefined)
+        ) {
+          throw new BadRequestException(
+            'Include expected_profile_wave_id and expected_profile_curation_id, using null for absent values.'
+          );
         }
         const txCtx = { ...ctx, connection };
         const profileId = await this.assertCanManageProfileWave(
@@ -99,8 +126,8 @@ export class ProfileWavesApiService {
           txCtx
         );
         return await this.getIdentityOrThrow(identityKey, txCtx);
-      }
-    );
+      })
+      .catch(rethrowPreferenceError);
   }
 
   private async needsPreferenceChange(
@@ -136,8 +163,8 @@ export class ProfileWavesApiService {
     identityKey: string,
     ctx: RequestContext
   ): Promise<ApiIdentity> {
-    return await profileWavesDb.executeNativeQueriesInTransaction(
-      async (connection) => {
+    return await profileWavesDb
+      .executeNativeQueriesInTransaction(async (connection) => {
         const native = guardProfileWaveChange(connection);
         const txCtx = { ...ctx, connection };
         const profileId = await this.assertCanManageProfileWave(
@@ -159,8 +186,8 @@ export class ProfileWavesApiService {
         }
         await profileWavesDb.deleteByProfileId(profileId, txCtx);
         return await this.getIdentityOrThrow(identityKey, txCtx);
-      }
-    );
+      })
+      .catch(rethrowPreferenceError);
   }
 
   private async assertCanManageProfileWave(
