@@ -25,6 +25,7 @@ import * as mcache from 'memory-cache';
 import { MetricsRecorder } from '@/metrics/MetricsRecorder';
 import fc from 'fast-check';
 import { xTdhRepository } from '@/xtdh/xtdh.repository';
+import { ApiGroupBeneficiaryGrantMatchMode } from '@/api/generated/models/ApiGroupBeneficiaryGrantMatchMode';
 import { ApiCreateGroupDescription } from '@/api/generated/models/ApiCreateGroupDescription';
 import { ApiGroupOwnsNftNameEnum } from '@/api/generated/models/ApiGroupOwnsNft';
 import { ErrorReply, SocketClosedUnexpectedlyError } from 'redis';
@@ -282,19 +283,57 @@ describe('UserGroupsService save validation', () => {
     ).rejects.toThrow('requires an xTDH grant');
   });
 
-  it('rejects all-token beneficiary grant matching for full-collection grants', async () => {
+  it.each([GroupTdhInclusionStrategy.XTDH, GroupTdhInclusionStrategy.BOTH])(
+    'rejects new %s thresholds, including a zero maximum',
+    async (strategy) => {
+      const service = buildService(buildTransactionalDbMock());
+      for (const bounds of [{ tdh_min: 1 }, { tdh_max: 0 }]) {
+        await expect(
+          service.save(
+            buildSaveUserGroup({ ...bounds, tdh_inclusion_strategy: strategy }),
+            PROFILE_ID,
+            {}
+          )
+        ).rejects.toThrow(
+          /New groups cannot use xTDH.*update the app and select TDH/
+        );
+      }
+    }
+  );
+
+  it.each([
+    GroupBeneficiaryGrantMatchMode.ANY_TOKEN,
+    GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+  ])('rejects new %s grant requirements before lookup', async (mode) => {
+    const lookup = jest.spyOn(xTdhRepository, 'getGrantById');
+    const service = buildService(buildTransactionalDbMock());
+    await expect(
+      service.save(
+        buildSaveUserGroup({
+          is_beneficiary_of_grant_id: 'grant-1',
+          is_beneficiary_of_grant_match_mode: mode
+        }),
+        PROFILE_ID,
+        {}
+      )
+    ).rejects.toThrow(
+      /New groups cannot require an xTDH grant.*remove the grant requirement/
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('still rejects all-token matching for full-collection grants in previews', async () => {
     jest.spyOn(xTdhRepository, 'getGrantById').mockResolvedValue(buildGrant());
     const userGroupsDb = buildTransactionalDbMock();
     const service = buildService(userGroupsDb as unknown as UserGroupsDb);
 
     await expect(
-      service.save(
-        buildSaveUserGroup({
+      service.getSqlAndParamsForPreview(
+        buildPreviewGroup({
           is_beneficiary_of_grant_id: 'grant-1',
           is_beneficiary_of_grant_match_mode:
-            GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+            ApiGroupBeneficiaryGrantMatchMode.AllTokens
         }),
-        PROFILE_ID,
         {}
       )
     ).rejects.toThrow(

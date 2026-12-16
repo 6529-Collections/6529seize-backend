@@ -109,7 +109,7 @@ export const GroupDescriptionSchema: Joi.ObjectSchema<ApiCreateGroupDescription>
       .allow(null)
       .default([])
       .max(20000),
-    is_beneficiary_of_grant_id: Joi.string().optional(),
+    is_beneficiary_of_grant_id: Joi.string().optional().allow(null),
     is_beneficiary_of_grant_match_mode: GroupBeneficiaryGrantMatchModeSchema
   });
 
@@ -128,6 +128,5 @@ export const PreviewGroupDescriptionSchema = GroupDescriptionSchema.fork(
     .required()
     .items(Joi.string().regex(WALLET_REGEX).lowercase())
     .allow(null)
-    .max(20000),
-  is_beneficiary_of_grant_id: Joi.string().optional().allow(null)
+    .max(20000)
 });
