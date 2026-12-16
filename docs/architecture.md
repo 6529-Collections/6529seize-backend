@@ -5247,3 +5247,9 @@ event ledger and the request-local suffix. Ratings and identity details expose
 `X-6529-Display: finalized` when serving the existing fallback. The header
 describes the displayed scores or events only. Available credit and permissions
 remain authoritative on both paths.
+
+Waves uses its own switch and expected network. After the existing site
+visibility checks, Wave REP, poll and competition responses can read
+completed totals at one root per projection. Inconsistent reads, oversized
+lists or timeouts preserve the existing response. Entry membership, final
+rank, winners, voter identities and settlement stay on the original path.
