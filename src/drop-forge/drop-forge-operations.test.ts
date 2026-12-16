@@ -371,7 +371,15 @@ describe('Museum transaction evidence before a launch', () => {
         {}
       )
     ).resolves.toBeNull();
-    expect(archive).toHaveBeenCalledWith(testConfig, 1, hash, hint, {});
+    expect(archive).toHaveBeenCalledWith(
+      testConfig,
+      1,
+      hash,
+      hint,
+      {},
+      undefined,
+      true
+    );
   });
 
   it.each([
@@ -411,59 +419,81 @@ describe('Museum transaction evidence before a launch', () => {
           {}
         )
       ).resolves.toBeNull();
-      expect(archive).toHaveBeenCalledWith(
+      expect(archive.mock.calls[0]?.slice(0, 5)).toEqual([
         testConfig,
         claim,
         hash,
         category,
         {}
+      ]);
+      expect(archive.mock.calls[0]?.[6]).toBe(
+        category === hint ? true : undefined
       );
     }
   );
 
-  it('keeps an owned artist reservation for the same recipient and quantity', async () => {
-    record.data.claim_id = 595;
-    record.data.manual_lease = {
-      id: 'artist-lease',
-      wallet: testConfig.signer,
-      action: 'ARTIST_AIRDROP',
-      previous_state: 'RUNNING',
-      nonce: 0
-    };
-    jest
-      .spyOn(dropForgeRepository, 'wallet')
-      .mockImplementation(async (_id, fn) =>
-        fn({ launch_id: null, action_id: null }, {})
+  it.each([
+    { matchingAllocation: true, category: 'ARTIST_AIRDROP' },
+    { matchingAllocation: false, category: hint }
+  ])(
+    'records an Artist-reserved transaction as $category',
+    async ({ matchingAllocation, category }) => {
+      record.data.claim_id = 595;
+      if (matchingAllocation) {
+        record.data.actions.push({
+          ...record.data.actions[1],
+          id: 'artist',
+          label: 'Airdrop - Artist',
+          state: 'PENDING',
+          recipients: [
+            { address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }
+          ]
+        });
+      }
+      record.data.manual_lease = {
+        id: 'artist-lease',
+        wallet: testConfig.signer,
+        action: 'ARTIST_AIRDROP',
+        previous_state: 'RUNNING',
+        nonce: 0
+      };
+      jest
+        .spyOn(dropForgeRepository, 'wallet')
+        .mockImplementation(async (_id, fn) =>
+          fn({ launch_id: null, action_id: null }, {})
+        );
+      jest
+        .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+        .mockResolvedValue({
+          calldata: claimAbi.encodeFunctionData('airdrop', [
+            testConfig.creator,
+            595,
+            [NETWORK_MUSEUM_ALLOCATION.address],
+            [1]
+          ]),
+          receipt: null
+        });
+      const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+
+      await coordinateManual(
+        595,
+        testConfig.signer,
+        'SUBMIT',
+        'artist-lease',
+        hash,
+        'ARTIST_AIRDROP',
+        {}
       );
-    jest
-      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
-      .mockResolvedValue({
-        calldata: claimAbi.encodeFunctionData('airdrop', [
-          testConfig.creator,
-          595,
-          [NETWORK_MUSEUM_ALLOCATION.address],
-          [1]
-        ]),
-        receipt: null
-      });
-    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
 
-    await coordinateManual(
-      595,
-      testConfig.signer,
-      'SUBMIT',
-      'artist-lease',
-      hash,
-      'ARTIST_AIRDROP',
-      {}
-    );
-
-    expect(record.data.manual_transactions).toMatchObject([
-      { hash, action: 'ARTIST_AIRDROP' }
-    ]);
-    expect(archive.mock.calls[0]?.[3]).toBeUndefined();
-    expect(archive.mock.calls[1]?.[3]).toBe('ARTIST_AIRDROP');
-  });
+      expect(record.data.manual_transactions).toMatchObject([
+        { hash, action: category }
+      ]);
+      expect(archive.mock.calls[0]?.[6]).toBe(
+        matchingAllocation ? undefined : true
+      );
+      expect(archive.mock.calls[1]?.[3]).toBe(category);
+    }
+  );
 
   it.each([false, true])(
     'updates the archive and Launch category together when the prior proof changed: %s',
@@ -528,27 +558,56 @@ describe('Museum transaction evidence before a launch', () => {
         testConfig,
         1,
         hash,
+        'TEAM_AIRDROP',
+        {},
         undefined,
-        {}
+        true
       );
       expect(lock).toHaveBeenCalledTimes(2);
     }
   );
 
-  it.each(['wallet', 'change'] as const)(
-    'keeps the Museum hash committed if the Launch %s fails',
-    async (failingOperation) => {
+  it.each([
+    { failingOperation: 'wallet', priorAction: undefined },
+    { failingOperation: 'change', priorAction: undefined },
+    { failingOperation: 'change', priorAction: 'TEAM_AIRDROP' }
+  ])(
+    'keeps the Museum hash guarded after a Launch $failingOperation failure with prior action $priorAction',
+    async ({ failingOperation, priorAction }) => {
       const archived: Awaited<ReturnType<typeof evidence.evidenceForClaim>> =
         [];
+      if (priorAction) {
+        record.data.manual_transactions = [
+          {
+            hash,
+            action: priorAction,
+            state: 'PENDING',
+            verification_error: 'Manual airdrop category is ambiguous'
+          }
+        ];
+      }
       const archiveConnection = { connection: {} };
       const archiveWrites: typeof archived = [];
       jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue(archived);
       jest
         .spyOn(evidence, 'storeEvidence')
         .mockImplementation(
-          async (_config, _claim, storedHash, action, archiveCtx) => {
-            if (archiveCtx.connection === archiveConnection)
-              archiveWrites.push({ hash: storedHash, action });
+          async (
+            _config,
+            _claim,
+            storedHash,
+            action,
+            archiveCtx,
+            _replaceAction,
+            museumTransfer
+          ) => {
+            if (archiveCtx.connection === archiveConnection) {
+              archiveWrites.push({
+                hash: storedHash,
+                action,
+                ...(museumTransfer ? { museum_transfer: true as const } : {})
+              });
+            }
           }
         );
       jest
@@ -594,8 +653,14 @@ describe('Museum transaction evidence before a launch', () => {
           launchCtx
         )
       ).rejects.toThrow('Launch write failed');
-      expect(archived).toEqual([{ hash, action: hint }]);
-      expect(record.data.manual_transactions).toBeUndefined();
+      expect(archived).toEqual([
+        {
+          hash,
+          action: priorAction ?? hint,
+          museum_transfer: true
+        }
+      ]);
+      expect(record.data.manual_transactions?.[0]?.action).toBe(priorAction);
       await expect(
         coordinateManual(
           1,
@@ -679,6 +744,9 @@ describe('Museum transaction evidence before a launch', () => {
     }
     await expect(begin).resolves.toEqual(expect.any(String));
     await submit;
+    const signerKey = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+    expect(lock.mock.calls[0]?.[0]).toBe(signerKey);
+    expect(lock.mock.calls[1]?.[0]).toBe(signerKey);
     expect(archive).toHaveBeenCalled();
     expect(record.data.manual_lease?.wallet).toBe(testConfig.receiver);
   });

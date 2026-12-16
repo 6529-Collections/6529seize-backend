@@ -253,49 +253,83 @@ it('records direct ETH payment evidence under its manual lease without treating 
   ]);
   expect(stored.data.manual_lease).toBeUndefined();
 });
-it('keeps Museum evidence after a Launch update rolls back', async () => {
-  const ready = await readyLaunch(1, {});
-  const hint = 'NETWORK_MUSEUM_AIRDROP';
-  const hash = '0x' + 'ab'.repeat(32);
-  const lease = await coordinateManual(
-    1,
-    testConfig.signer,
-    'BEGIN',
-    undefined,
-    undefined,
-    hint,
-    {}
-  );
-  expect(lease).not.toBeNull();
-  jest
-    .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
-    .mockResolvedValue({
-      calldata: claimAbi.encodeFunctionData('airdrop', [
-        testConfig.creator,
-        1,
-        [NETWORK_MUSEUM_ALLOCATION.address],
-        [1]
-      ]),
-      receipt: null
-    });
-  const save = dropForgeRepository.save.bind(dropForgeRepository);
-  jest
-    .spyOn(dropForgeRepository, 'save')
-    .mockImplementationOnce(async (...args) => {
-      await save(...args);
-      throw new Error('Launch update rolled back');
-    });
+it.each([undefined, 'TEAM_AIRDROP'])(
+  'keeps Museum evidence after a Launch update rolls back with prior category %s',
+  async (priorAction) => {
+    const ready = await readyLaunch(1, {});
+    const hint = 'NETWORK_MUSEUM_AIRDROP';
+    const hash = '0x' + 'ab'.repeat(32);
+    if (priorAction) {
+      await storeEvidence(testConfig, 1, hash, priorAction, {});
+      await dropForgeRepository.change(
+        ready.id,
+        (record) => {
+          record.data.manual_transactions = [
+            {
+              hash,
+              state: 'PENDING',
+              action: priorAction,
+              verification_error: 'Manual airdrop category is ambiguous'
+            }
+          ];
+        },
+        {}
+      );
+    }
+    const lease = await coordinateManual(
+      1,
+      testConfig.signer,
+      'BEGIN',
+      undefined,
+      undefined,
+      hint,
+      {}
+    );
+    expect(lease).not.toBeNull();
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: claimAbi.encodeFunctionData('airdrop', [
+          testConfig.creator,
+          1,
+          [NETWORK_MUSEUM_ALLOCATION.address],
+          [1]
+        ]),
+        receipt: null
+      });
+    const save = dropForgeRepository.save.bind(dropForgeRepository);
+    jest
+      .spyOn(dropForgeRepository, 'save')
+      .mockImplementationOnce(async (...args) => {
+        await save(...args);
+        throw new Error('Launch update rolled back');
+      });
 
-  await expect(
-    coordinateManual(1, testConfig.signer, 'SUBMIT', lease!, hash, hint, {})
-  ).rejects.toThrow('Launch update rolled back');
-  await expect(evidenceForClaim(testConfig, 1, {})).resolves.toEqual([
-    { hash, action: hint }
-  ]);
-  const stored = await dropForgeRepository.find(ready.id, {});
-  expect(stored?.data.manual_lease?.id).toBe(lease);
-  expect(stored?.data.manual_transactions ?? []).toEqual([]);
-});
+    await expect(
+      coordinateManual(1, testConfig.signer, 'SUBMIT', lease!, hash, hint, {})
+    ).rejects.toThrow('Launch update rolled back');
+    await expect(evidenceForClaim(testConfig, 1, {})).resolves.toEqual([
+      { hash, action: priorAction ?? hint, museum_transfer: true }
+    ]);
+    const stored = await dropForgeRepository.find(ready.id, {});
+    expect(stored?.data.manual_lease?.id).toBe(lease);
+    expect(stored?.data.manual_transactions?.[0]?.action).toBe(priorAction);
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'receipt')
+      .mockResolvedValue(null);
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      )
+    ).rejects.toThrow('requires a confirmed revert');
+  }
+);
 it('refuses reusing payment evidence on another claim without relabeling the original proof', async () => {
   const hash = '0x' + 'cd'.repeat(32);
   await storeEvidence(testConfig, 1, hash, undefined, {});

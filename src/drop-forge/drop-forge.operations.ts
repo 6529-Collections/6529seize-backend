@@ -36,16 +36,18 @@ import { dropForgePreparationRepository } from '@/drop-forge/drop-forge.preparat
 import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access';
 import {
   evidenceForClaim,
+  isMuseumEvidence,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
 import {
+  hasReservedNonMuseumAllocation,
   isNetworkMuseumTransfer,
-  tagManualConfiguration
+  tagManualConfiguration,
+  verifiedMuseumReverts
 } from '@/drop-forge/drop-forge.manual';
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
-import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
 
 export async function readyLaunch(
   claim: number,
@@ -120,7 +122,11 @@ export async function readyLaunch(
       await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
       data.manual_transactions = (
         await evidenceForClaim(config, claim, txCtx)
-      ).map((proof) => ({ ...proof, state: 'PENDING' as const }));
+      ).map(({ hash, action }) => ({
+        hash,
+        action,
+        state: 'PENDING' as const
+      }));
       const saved: LaunchRecord = {
         id,
         revision: current?.revision ?? 0,
@@ -282,6 +288,7 @@ async function prepareManualSubmission(
   const category = claimSubmissionCategory(
     claim,
     calldata,
+    data,
     owned?.action,
     hintedCategory
   );
@@ -301,6 +308,7 @@ async function prepareManualSubmission(
 function claimSubmissionCategory(
   claim: number,
   calldata: string | undefined,
+  data: LaunchRecord['data'] | undefined,
   reservedAction: string | undefined,
   category: string | undefined
 ): string | undefined {
@@ -316,11 +324,9 @@ function claimSubmissionCategory(
     throw new LaunchSafetyError(
       'The transaction must send exactly one copy to the Network Museum'
     );
-  // An exact Museum send takes precedence over an unreserved recovery hint.
-  // An owned artist or subscription reservation still identifies its own send.
-  if (museumTransfer && (!reservedAction || reservedAction === 'TEAM_AIRDROP'))
-    return 'NETWORK_MUSEUM_AIRDROP';
-  return category;
+  if (!museumTransfer || hasReservedNonMuseumAllocation(data, reservedAction))
+    return category;
+  return 'NETWORK_MUSEUM_AIRDROP';
 }
 
 function manualSignerLockId(
@@ -341,55 +347,20 @@ async function archiveMuseumSubmission(
     manualSignerLockId(config),
     async (_, txCtx) => {
       const current = await dropForgeRepository.find(id, txCtx);
-      const replaceAction = museumProofReplacement(
-        submittedProof(current?.data, hash)
-      );
-      // Keep any existing category until both records can change together.
+      const action = submittedProof(current?.data, hash)?.action;
+      // Preserve an existing category while recording the verified transfer.
       await storeEvidence(
         config,
         claim,
         hash,
-        replaceAction ? undefined : 'NETWORK_MUSEUM_AIRDROP',
-        txCtx
+        action ?? 'NETWORK_MUSEUM_AIRDROP',
+        txCtx,
+        undefined,
+        true
       );
     },
     { timer: ctx.timer }
   );
-}
-
-async function verifiedMuseumReverts(
-  config: ReturnType<typeof getDropForgeConfig>,
-  chain: EthereumLaunchChain,
-  claim: number,
-  ctx: RequestContext
-): Promise<Map<string, ChainReceipt>> {
-  const requiredConfirmations = manualClaimConfirmations(
-    'airdrop',
-    config.confirmations
-  );
-  const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
-    (proof) => proof.action === 'NETWORK_MUSEUM_AIRDROP'
-  );
-  // A missing receipt is ambiguous. Only a confirmed revert can clear the
-  // archived send, and chain lookups run outside the shared signer lock.
-  const reverts = await Promise.all(
-    proofs.map(async ({ hash }) => {
-      const receipt = await chain.receipt(hash);
-      if (receipt?.status === 1)
-        throw new LaunchSafetyError(
-          'The Network Museum airdrop is already completed'
-        );
-      if (
-        receipt?.status !== 0 ||
-        receipt.confirmations < requiredConfirmations
-      )
-        throw new LaunchSafetyError(
-          `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
-        );
-      return [hash.toLowerCase(), receipt] as const;
-    })
-  );
-  return new Map(reverts);
 }
 
 async function assertMuseumEvidenceUnchanged(
@@ -402,8 +373,7 @@ async function assertMuseumEvidenceUnchanged(
   if (
     proofs.some(
       (proof) =>
-        proof.action === 'NETWORK_MUSEUM_AIRDROP' &&
-        !reverts.has(proof.hash.toLowerCase())
+        isMuseumEvidence(proof) && !reverts.has(proof.hash.toLowerCase())
     )
   )
     throw new LaunchSafetyError(
@@ -416,11 +386,11 @@ function recordMuseumReverts(
   reverts: ReadonlyMap<string, ChainReceipt>
 ): void {
   for (const proof of record.data.manual_transactions ?? []) {
-    if (proof.action !== 'NETWORK_MUSEUM_AIRDROP' || proof.state !== 'PENDING')
-      continue;
+    if (proof.state !== 'PENDING') continue;
     const receipt = reverts.get(proof.hash.toLowerCase());
     if (!receipt) continue;
     proof.state = 'FAILED';
+    proof.method = 'airdrop';
     proof.block_number = receipt.blockNumber;
     proof.block_hash = receipt.blockHash;
     proof.confirmations = receipt.confirmations;

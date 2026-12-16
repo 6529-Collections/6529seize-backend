@@ -21,6 +21,11 @@ import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
+  evidenceForClaim,
+  isMuseumEvidence
+} from '@/drop-forge/drop-forge.evidence';
+import type { RequestContext } from '@/request.context';
+import {
   creditManualResearch,
   isResearchAirdrop
 } from '@/drop-forge/drop-forge.research';
@@ -146,6 +151,36 @@ function availableAirdrops(record: LaunchRecord): LaunchAction[] {
       it.kind === 'AIRDROP' &&
       !isResearchAirdrop(it) &&
       manualAllocationAvailable(it)
+  );
+}
+
+export function hasReservedNonMuseumAllocation(
+  data: LaunchRecord['data'] | undefined,
+  actionHint: string | undefined
+): boolean {
+  if (
+    !data ||
+    !actionHint ||
+    actionHint === 'TEAM_AIRDROP' ||
+    actionHint === 'NETWORK_MUSEUM_AIRDROP'
+  )
+    return false;
+  return data.actions.some(
+    (action) =>
+      action.kind === 'AIRDROP' &&
+      manualAllocationAvailable(action) &&
+      matchesManualAction(
+        action.label,
+        action.phase,
+        actionHint,
+        !!data.separate_public_airdrops
+      ) &&
+      (action.remaining_recipients ?? action.recipients).some(
+        (row) =>
+          row.address.toLowerCase() ===
+            NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
+          row.amount >= NETWORK_MUSEUM_ALLOCATION.count
+      )
   );
 }
 
@@ -527,4 +562,38 @@ export async function reconcileManual(
     }
   }
   return waiting.size === 0;
+}
+
+export async function verifiedMuseumReverts(
+  config: DropForgeConfig,
+  chain: Pick<LaunchChain, 'receipt'>,
+  claim: number,
+  ctx: RequestContext
+): Promise<Map<string, ChainReceipt>> {
+  const requiredConfirmations = manualClaimConfirmations(
+    'airdrop',
+    config.confirmations
+  );
+  const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
+    isMuseumEvidence
+  );
+  // A missing receipt is ambiguous. Only a confirmed revert clears the guard.
+  const reverts = await Promise.all(
+    proofs.map(async ({ hash }) => {
+      const receipt = await chain.receipt(hash);
+      if (receipt?.status === 1)
+        throw new LaunchSafetyError(
+          'The Network Museum airdrop is already completed'
+        );
+      if (
+        receipt?.status !== 0 ||
+        receipt.confirmations < requiredConfirmations
+      )
+        throw new LaunchSafetyError(
+          `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
+        );
+      return [hash.toLowerCase(), receipt] as const;
+    })
+  );
+  return new Map(reverts);
 }

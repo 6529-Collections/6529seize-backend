@@ -1,3 +1,4 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
   dueActions,
   reportActionFailure,
@@ -22,7 +23,10 @@ import {
   mirrorCompletion,
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
-import { reconcileManual } from '@/drop-forge/drop-forge.manual';
+import {
+  reconcileManual,
+  verifiedMuseumReverts
+} from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
@@ -604,6 +608,13 @@ export class DropForgeWorker {
         this.expireAction(record, action, now, attempt);
         return null;
       }
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -1354,6 +1365,13 @@ export class DropForgeWorker {
     attempt: LaunchAttempt
   ): Promise<boolean> {
     try {
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       await this.chain.verify(record.data, action, false, artistPaymentCap);
       return true;
     } catch (error) {
