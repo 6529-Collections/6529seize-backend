@@ -1,3 +1,5 @@
+import { completedRatings } from '@/identity-chain-mirror/completed-ratings';
+import { ratingActivityFor } from '@/profileActivityLogs/profile-rating-activity';
 import {
   nicActivityContext,
   decodeNicActivityCursor,
@@ -45,7 +47,8 @@ export class ProfileActivityLogsApiService {
   constructor(
     private readonly profileActivityLogsDb: ProfileActivityLogsDb,
     private readonly profilesDb: ProfilesDb,
-    private readonly userGroupsService: UserGroupsService
+    private readonly userGroupsService: UserGroupsService,
+    private readonly loadRatings?: typeof completedRatings
   ) {}
 
   private async searchActivityLogs(
@@ -54,8 +57,15 @@ export class ProfileActivityLogsApiService {
     ctx: RequestContext
   ) {
     if (request.activityScope !== 'NIC') {
+      if (this.loadRatings)
+        params.ratingActivity = await ratingActivityFor(
+          params,
+          false,
+          this.loadRatings
+        );
       return {
         logs: await this.profileActivityLogsDb.searchLogs(params, ctx),
+        display: params.ratingActivity?.window.status,
         nextCursor: null
       };
     }
@@ -63,23 +73,29 @@ export class ProfileActivityLogsApiService {
     let direction: 'incoming' | 'all' | 'outgoing' = 'outgoing';
     if (request.targetId) direction = 'incoming';
     else if (request.includeProfileIdToIncoming) direction = 'all';
+    const after = decodeNicActivityCursor(
+      request.cursor,
+      context,
+      request.pageRequest.page
+    );
+    const activity = this.loadRatings
+      ? await ratingActivityFor(params, true, this.loadRatings)
+      : undefined;
     const result = await this.profileActivityLogsDb.searchNicLogs(
       {
         profileId: request.profileId ?? request.targetId!,
         direction,
         types: request.logType ?? [],
         size: request.pageRequest.page_size,
-        after: decodeNicActivityCursor(
-          request.cursor,
-          context,
-          request.pageRequest.page
-        )
+        after
       },
       params.viewer_eligible_group_ids,
-      ctx
+      ctx,
+      activity
     );
     return {
       logs: result.logs,
+      display: activity?.window.status,
       nextCursor: result.nextPosition
         ? encodeNicActivityCursor(
             result.nextPosition,
@@ -92,7 +108,8 @@ export class ProfileActivityLogsApiService {
 
   async getProfileActivityLogsFiltered(
     unboundedRequest: ProfileActivityLogsSearchRequest,
-    ctx: RequestContext
+    ctx: RequestContext,
+    display?: (status: 'completed' | 'finalized') => void
   ): Promise<ApiProfileActivityLogPage> {
     // The search returns at most PROFILE_LOGS_MAX_PAGE_SIZE entries, so a
     // larger page size would hide the next page.
@@ -156,6 +173,7 @@ export class ProfileActivityLogsApiService {
     ctx.timer?.start(searchLogsTimerKey);
     try {
       const result = await this.searchActivityLogs(request, params, ctx);
+      display?.(result.display ?? 'finalized');
       foundLogs = result.logs;
       nextCursor = result.nextCursor;
     } finally {
@@ -229,5 +247,6 @@ export type { ApiProfileActivityLog } from '@/api/generated/models/ApiProfileAct
 export const profileActivityLogsApiService = new ProfileActivityLogsApiService(
   profileActivityLogsDb,
   profilesDb,
-  userGroupsService
+  userGroupsService,
+  completedRatings
 );

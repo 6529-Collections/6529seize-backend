@@ -4,7 +4,9 @@ import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { identitiesDb } from '@/identities/identities.db';
 import { ProfileActivityLogsApiService } from './profile-activity-logs-api.service';
 
-function createService() {
+function createService(
+  load?: ConstructorParameters<typeof ProfileActivityLogsApiService>[3]
+) {
   const profileActivityLogsDb = {
     searchLogs: jest.fn().mockResolvedValue([])
   };
@@ -14,7 +16,8 @@ function createService() {
   const service = new ProfileActivityLogsApiService(
     profileActivityLogsDb as any,
     {} as any,
-    userGroupsService as any
+    userGroupsService as any,
+    load
   );
   return { service, profileActivityLogsDb, userGroupsService };
 }
@@ -41,6 +44,45 @@ describe('ProfileActivityLogsApiService wave read context', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it('distinguishes a completed empty branch from finalized fallback on the next visitor request', async () => {
+    const load = jest
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'completed',
+        network: 'network',
+        from: 3,
+        events: []
+      })
+      .mockResolvedValueOnce({
+        status: 'finalized',
+        network: 'network',
+        from: 3,
+        events: []
+      });
+    const { service, profileActivityLogsDb } = createService(load);
+    const display = jest.fn();
+    for (let i = 0; i < 2; i++) {
+      await service.getProfileActivityLogsFiltered(
+        {
+          targetId: 'recipient',
+          logType: [ProfileActivityLogType.RATING_EDIT],
+          includeProfileIdToIncoming: false,
+          pageRequest: { page: 1, page_size: 10 },
+          order: 'desc',
+          group_id: null
+        },
+        { authenticationContext: AuthenticationContext.notAuthenticated() },
+        display
+      );
+    }
+    expect(load.mock.calls).toEqual([['recipient'], ['recipient']]);
+    expect(display.mock.calls).toEqual([['completed'], ['finalized']]);
+    expect(profileActivityLogsDb.searchLogs.mock.calls[0][0]).toMatchObject({
+      viewer_eligible_group_ids: [],
+      ratingActivity: { direction: 'incoming', profile: 'recipient' }
+    });
+  });
 
   it('omits the internal competition scope without changing retained public activity fields', async () => {
     const { service, profileActivityLogsDb } = createService();
