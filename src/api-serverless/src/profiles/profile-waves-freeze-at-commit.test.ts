@@ -23,6 +23,8 @@ describe('native profile curation after switch-on', () => {
     authenticationContext: AuthenticationContext.fromProfileId('owner')
   };
   const request = {
+    expected_profile_wave_id: null,
+    expected_profile_curation_id: null,
     wave_id: '0x' + 'a'.repeat(64),
     profile_curation_id: 'selection'
   };
@@ -67,6 +69,9 @@ describe('native profile curation after switch-on', () => {
         id: request.profile_curation_id,
         wave_id: request.wave_id
       } as Curation);
+    const effective = jest
+      .spyOn(profileWavesDb, 'findEffectiveProfileWaveByProfileId')
+      .mockResolvedValue(null);
     const selected = jest
       .spyOn(profileWavesDb, 'findByProfileId')
       .mockResolvedValue({
@@ -80,7 +85,16 @@ describe('native profile curation after switch-on', () => {
     const clear = jest
       .spyOn(profileWavesDb, 'deleteByProfileId')
       .mockResolvedValue(undefined);
-    return { tx, owner, lockWave, lockCuration, selected, set, clear };
+    return {
+      tx,
+      owner,
+      lockWave,
+      lockCuration,
+      selected,
+      effective,
+      set,
+      clear
+    };
   }
   afterEach(() => jest.restoreAllMocks());
 
@@ -98,6 +112,7 @@ describe('native profile curation after switch-on', () => {
     expect(set).toHaveBeenCalledWith(
       {
         profileId: 'owner',
+        insertOnly: true,
         waveId: request.wave_id,
         profileCurationId: request.profile_curation_id
       },
@@ -116,7 +131,47 @@ describe('native profile curation after switch-on', () => {
     expect(clear).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps legacy selections and incomplete requests frozen', async () => {
+  it('only replaces the exact previous Wave and curation shown to the owner', async () => {
+    const { effective, set } = setup();
+    effective.mockResolvedValue({
+      profile_wave_id: 'legacy',
+      profile_curation_id: 'old'
+    });
+    const confirmed = {
+      ...request,
+      expected_profile_wave_id: 'legacy',
+      expected_profile_curation_id: 'old'
+    };
+    for (const stale of [
+      request,
+      { ...confirmed, expected_profile_wave_id: 'different' },
+      { ...confirmed, expected_profile_curation_id: 'different' },
+      {
+        wave_id: request.wave_id,
+        profile_curation_id: request.profile_curation_id
+      }
+    ]) {
+      await expect(service.setProfileWave('alice', stale, ctx)).rejects.toThrow(
+        'Your profile Wave selection changed'
+      );
+    }
+    expect(set).not.toHaveBeenCalled();
+    await service.setProfileWave('alice', confirmed, ctx);
+    expect(effective).toHaveBeenCalledWith(
+      'owner',
+      expect.objectContaining({ connection: expect.anything() }),
+      true
+    );
+    expect(set).toHaveBeenCalledTimes(1);
+    effective.mockResolvedValue({
+      profile_wave_id: request.wave_id,
+      profile_curation_id: request.profile_curation_id
+    });
+    await service.setProfileWave('alice', confirmed, ctx);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps direct legacy deletion and incomplete requests frozen', async () => {
     const { selected, set, clear } = setup();
     selected.mockResolvedValue({
       profile_id: 'owner',

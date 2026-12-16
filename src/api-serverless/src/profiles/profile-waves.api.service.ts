@@ -9,7 +9,10 @@ import {
 import { ApiIdentity } from '@/api/generated/models/ApiIdentity';
 import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiSetProfileWaveRequest } from '@/api/generated/models/ApiSetProfileWaveRequest';
-import { profileWavesDb } from '@/profiles/profile-waves.db';
+import {
+  ProfileWaveConflictException,
+  profileWavesDb
+} from '@/profiles/profile-waves.db';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { curationsDb } from '@/api/curations/curations.db';
@@ -78,10 +81,19 @@ export class ProfileWavesApiService {
             );
           }
         }
+        if (
+          native &&
+          !(await this.needsPreferenceChange(profileId, request, txCtx))
+        ) {
+          return await this.getIdentityOrThrow(identityKey, txCtx);
+        }
         await profileWavesDb.setProfileWave(
           {
             profileId,
             waveId: wave.id,
+            ...(native && request.expected_profile_wave_id === null
+              ? { insertOnly: true }
+              : {}),
             profileCurationId
           },
           txCtx
@@ -89,6 +101,35 @@ export class ProfileWavesApiService {
         return await this.getIdentityOrThrow(identityKey, txCtx);
       }
     );
+  }
+
+  private async needsPreferenceChange(
+    profileId: string,
+    request: ApiSetProfileWaveRequest,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    // Compare the effective choice shown by GET, including its fallback
+    // curation. Only replace a preference the owner explicitly confirmed.
+    const selected = await profileWavesDb.findEffectiveProfileWaveByProfileId(
+      profileId,
+      ctx,
+      true
+    );
+    if (
+      selected?.profile_wave_id === request.wave_id &&
+      selected.profile_curation_id === request.profile_curation_id
+    ) {
+      return false;
+    }
+    if (
+      (selected?.profile_wave_id ?? null) !==
+        request.expected_profile_wave_id ||
+      (selected?.profile_curation_id ?? null) !==
+        request.expected_profile_curation_id
+    ) {
+      throw new ProfileWaveConflictException();
+    }
+    return true;
   }
 
   public async clearProfileWave(

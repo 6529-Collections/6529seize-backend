@@ -307,7 +307,10 @@ Once both identities and Waves have switched on, a fully authenticated owner
 can use `POST /profiles/{identity}/wave` to select a curation on a public
 Network Wave they created. The site stores this display choice in
 `profile_waves`. It grants no Wave roles and leaves the signed profile
-document unchanged. `DELETE` on the same route clears the owner's native
+document unchanged. To replace a preference, including an imported one,
+the owner confirms the existing Wave and curation shown by `GET`. Both
+expected IDs must still match at write time. A stale choice returns 409
+and leaves the preference intact. `DELETE` on the same route clears the owner's native
 Wave selection, even if its curation was removed. Proxies cannot manage
 these links. Explicit freezes and the original migration window still block
 the changes.

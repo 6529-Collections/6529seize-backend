@@ -4,7 +4,10 @@ import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
-import { ProfileWavesDb } from './profile-waves.db';
+import {
+  ProfileWaveConflictException,
+  ProfileWavesDb
+} from './profile-waves.db';
 
 const repo = new ProfileWavesDb(() => sqlExecutor);
 const ctx: RequestContext = { timer: undefined };
@@ -65,7 +68,7 @@ describeWithSeed(
             { ...ctx, connection }
           )
         )
-      ).rejects.toThrow();
+      ).rejects.toThrow(ProfileWaveConflictException);
       await expect(repo.findByProfileId('profile-1')).resolves.toMatchObject({
         wave_id: 'wave-1'
       });
@@ -250,6 +253,22 @@ describeWithSeed(
     }
   ],
   () => {
+    it('locks the same effective selection shown to the owner, including fallback', async () => {
+      await repo.clearProfileCurationByCurationId('curation-2', ctx);
+      await expect(
+        repo.executeNativeQueriesInTransaction((connection) =>
+          repo.findEffectiveProfileWaveByProfileId(
+            'profile-1',
+            { ...ctx, connection },
+            true
+          )
+        )
+      ).resolves.toEqual({
+        profile_wave_id: 'wave-1',
+        profile_curation_id: 'curation-1'
+      });
+    });
+
     it('returns the explicit profile curation when it exists in the profile wave', async () => {
       await expect(
         repo.findEffectiveProfileWaveByProfileId('profile-1', ctx)
