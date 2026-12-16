@@ -6,7 +6,8 @@ import {
   DROP_POLL_OPTIONS_TABLE,
   DROP_POLL_VOTES_TABLE,
   DROP_POLLS_TABLE,
-  DROPS_TABLE
+  DROPS_TABLE,
+  WAVES_CHAIN_MIRROR_STATE_TABLE
 } from '@/constants';
 import {
   CHAIN_POLL_DOCUMENT_METADATA_KEY,
@@ -23,6 +24,7 @@ import {
   LinkedPoll,
   PollLink,
   PollMessage,
+  PollProgress,
   PollsStore,
   PollVoteRow,
   voteChanges,
@@ -122,10 +124,56 @@ export class WavesChainPollsDb
   extends LazyDbAccessCompatibleService
   implements PollsStore
 {
-  async unlinkedChainPolls(
-    closingAfter: number,
-    limit: number
-  ): Promise<ChainPollRow[]> {
+  async loadPollProgress(network: string): Promise<PollProgress> {
+    const rows = await this.db.execute<{
+      full_after: string | null;
+      retry_ids: string;
+    }>(
+      `select full_after, retry_ids from ${WAVES_CHAIN_MIRROR_STATE_TABLE}
+        where name like 'polls:%' and network = :network order by name`,
+      { network }
+    );
+    return {
+      nextLink: rows[0]?.full_after ?? null,
+      pending: rows.flatMap((row) => JSON.parse(row.retry_ids) as string[])
+    };
+  }
+
+  // Keep retry lists in bounded rows so the text column and statement limits
+  // do not truncate a backlog. Replace all chunks in one transaction.
+  async savePollProgress(
+    network: string,
+    progress: PollProgress,
+    now: number
+  ): Promise<void> {
+    const pages = chunked(progress.pending, IDS_PER_STATEMENT);
+    if (!pages.length && progress.nextLink) pages.push([]);
+    await this.executeNativeQueriesInTransaction(async (connection) => {
+      const options = { wrappedConnection: connection };
+      await this.db.execute(
+        `delete from ${WAVES_CHAIN_MIRROR_STATE_TABLE} where name like 'polls:%'`,
+        {},
+        options
+      );
+      for (const [i, ids] of Array.from(pages.entries())) {
+        await this.db.execute(
+          `insert into ${WAVES_CHAIN_MIRROR_STATE_TABLE}
+            (name, network, full_after, retry_ids, updated_at)
+           values (:name, :network, :next, :ids, :now)`,
+          {
+            name: `polls:${String(i).padStart(8, '0')}`,
+            network,
+            next: progress.nextLink,
+            ids: JSON.stringify(ids),
+            now
+          },
+          options
+        );
+      }
+    });
+  }
+
+  async unlinkedChainPolls(closingAfter: number): Promise<ChainPollRow[]> {
     const rows = await this.db.execute<Record<string, unknown>>(
       `select p.poll_id, p.wave_id, p.data, w.legacy_id as wave_legacy_id
          from ${CHAIN_POLLS_TABLE} p
@@ -142,7 +190,7 @@ export class WavesChainPollsDb
           poll !== null && poll.closeTime >= closingAfter
       );
     const linked = await this.existingPollIds(polls.map((p) => p.pollId));
-    return polls.filter((poll) => !linked.has(poll.pollId)).slice(0, limit);
+    return polls.filter((poll) => !linked.has(poll.pollId));
   }
 
   private async existingPollIds(

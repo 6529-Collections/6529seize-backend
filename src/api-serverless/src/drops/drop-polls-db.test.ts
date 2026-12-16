@@ -571,6 +571,9 @@ describe('DropPollsDb', () => {
       expect(talliesOf('{')).toBeNull();
       expect(talliesOf({ tallies: [1, -1] })).toBeNull();
       expect(talliesOf({ tallies: ['2', 3] })).toEqual([2, 3]);
+      for (const invalid of [null, true, '', ' ', '1e2', [], { toString: 1 }]) {
+        expect(talliesOf({ tallies: [1, invalid] })).toBeNull();
+      }
     });
   });
 });

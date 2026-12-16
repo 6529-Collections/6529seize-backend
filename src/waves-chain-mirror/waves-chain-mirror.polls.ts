@@ -155,12 +155,20 @@ export interface VoteChanges {
   readonly insert: readonly PollVoteRow[];
 }
 
+export interface PollProgress {
+  readonly nextLink: string | null;
+  readonly pending: readonly string[];
+}
+
 /** What the poll step reads and writes (waves-chain-mirror.polls.db.ts). */
 export interface PollsStore {
-  unlinkedChainPolls(
-    closingAfter: number,
-    limit: number
-  ): Promise<ChainPollRow[]>;
+  loadPollProgress(network: string): Promise<PollProgress>;
+  savePollProgress(
+    network: string,
+    progress: PollProgress,
+    now: number
+  ): Promise<void>;
+  unlinkedChainPolls(closingAfter: number): Promise<ChainPollRow[]>;
   /** Messages in a 6529.io wave naming the poll, oldest first. */
   pollMessages(pollId: string, waveId: string): Promise<PollMessage[]>;
   /** Writes a poll and its options once; false when it or the message has one. */
@@ -185,7 +193,7 @@ export interface PollsReport {
   refused: number;
   refreshed: number;
   failed: number;
-  /** Polls the run had no time left for. */
+  /** Polls waiting for time, transactions or profiles. */
   left: number;
 }
 
@@ -250,6 +258,15 @@ function refuse(reason: string): LinkOutcome {
   return { kind: 'refuse', reason };
 }
 
+function latestBallots(events: readonly BallotEventRow[]): BallotEventRow[] {
+  const latest = new Map<string, BallotEventRow>();
+  for (const event of events) {
+    const was = latest.get(event.cid);
+    if (!was || isLater(event, was)) latest.set(event.cid, event);
+  }
+  return Array.from(latest.values());
+}
+
 /**
  * The votes 6529.io shows for a poll's ballots: each cluster's latest
  * ballot, under the profile of its transaction's principal; one identity's
@@ -264,14 +281,9 @@ export function votesOfBallots(
   principalOf: (txId: string) => string | null | undefined,
   profileOf: (principal: string) => string | undefined
 ): { readonly votes: PollVoteRow[]; readonly unresolved: number } {
-  const latest = new Map<string, BallotEventRow>();
-  for (const event of events) {
-    const was = latest.get(event.cid);
-    if (!was || isLater(event, was)) latest.set(event.cid, event);
-  }
   const byProfile = new Map<string, BallotEventRow>();
   let unresolved = 0;
-  for (const event of Array.from(latest.values())) {
+  for (const event of latestBallots(events)) {
     const principal = event.txId ? principalOf(event.txId) : undefined;
     const profile = principal ? profileOf(principal) : undefined;
     if (!profile) {
@@ -409,15 +421,22 @@ async function eachLimit<T>(
   fn: (item: T) => Promise<void>
 ): Promise<void> {
   let next = 0;
+  let failed = false;
+  let failure: unknown;
   const worker = async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      await fn(item);
+    while (!failed && next < items.length) {
+      try {
+        await fn(items[next++]);
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+      }
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, worker)
   );
+  if (failed) throw failure;
 }
 
 export class WavesChainPollsMirror {
@@ -434,6 +453,7 @@ export class WavesChainPollsMirror {
   ) {}
 
   async run(input: {
+    readonly network?: string | null;
     readonly write: boolean;
     readonly documents: DocumentSource;
     readonly counter: PlanCounter;
@@ -445,14 +465,69 @@ export class WavesChainPollsMirror {
   }): Promise<PollsReport> {
     const report = emptyPollsReport();
     const now = this.clock();
-    const linked = await this.link(
-      { ...input, documents: onceEach(input.documents) },
-      report,
-      now
+    const network = input.network ?? '';
+    const previous = input.write
+      ? await this.store.loadPollProgress(network)
+      : { nextLink: null, pending: [] };
+    const unlinked = await this.store.unlinkedChainPolls(now - LINK_WINDOW_MS);
+    const start = Math.max(
+      0,
+      unlinked.findIndex((p) => p.pollId === previous.nextLink)
     );
-    const ids = new Set([...Array.from(input.touched), ...linked]);
+    const page = unlinked.slice(
+      start,
+      input.write ? start + LINK_PAGE : undefined
+    );
+    const ids = new Set([...previous.pending, ...Array.from(input.touched)]);
+    const polls = await this.linkedPolls(ids, input.full, now);
+    // Keep a durable work list before linking. If the run stops after writing
+    // a link but before its first refresh, the next run can still find it.
+    const pending = new Set([
+      ...Array.from(ids).filter((id) => polls.has(id)),
+      ...Array.from(polls.keys())
+    ]);
+    const planned = new Set<string>();
+    if (input.write && (pending.size || page.length)) {
+      await this.store.savePollProgress(
+        network,
+        {
+          nextLink: previous.nextLink,
+          pending: [...Array.from(pending), ...page.map((poll) => poll.pollId)]
+        },
+        now
+      );
+    }
+    const { links, attempted } = await this.linkPage(page, input, report, now);
+    for (const poll of links) {
+      polls.set(poll.pollId, poll);
+      pending.add(poll.pollId);
+      if (!input.write) planned.add(poll.pollId);
+    }
+    await this.refreshVotes(input, report, polls, pending, planned);
+    const nextLink = unlinked[start + attempted]?.pollId ?? null;
+    if (
+      input.write &&
+      (previous.pending.length ||
+        previous.nextLink ||
+        polls.size ||
+        page.length)
+    ) {
+      await this.store.savePollProgress(
+        network,
+        { nextLink, pending: Array.from(pending) },
+        now
+      );
+    }
+    return report;
+  }
+
+  private async linkedPolls(
+    ids: ReadonlySet<string>,
+    full: boolean,
+    now: number
+  ) {
     const polls = new Map<string, LinkedPoll>();
-    if (input.full) {
+    if (full) {
       for (const poll of await this.store.linkedChainPolls(
         null,
         now - VOTES_WINDOW_MS
@@ -466,51 +541,35 @@ export class WavesChainPollsMirror {
         polls.set(poll.pollId, poll);
       }
     }
-    for (const poll of Array.from(polls.values())) {
-      if (input.outOfTime()) {
-        report.left++;
-        continue;
-      }
-      try {
-        const done = await this.mirrorVotes(
-          poll,
-          input.write,
-          input.counter,
-          input.outOfTime
-        );
-        if (done) report.refreshed++;
-        else report.left++;
-      } catch (error) {
-        report.failed++;
-        logger.error(
-          `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] ballots failed: ${error}`
-        );
-      }
-    }
-    return report;
+    return polls;
   }
 
-  private async link(
+  private async linkPage(
+    page: readonly ChainPollRow[],
     input: {
-      readonly write: boolean;
-      readonly documents: DocumentSource;
-      readonly counter: PlanCounter;
-      readonly outOfTime: () => boolean;
+      write: boolean;
+      documents: DocumentSource;
+      counter: PlanCounter;
+      outOfTime: () => boolean;
     },
     report: PollsReport,
     now: number
-  ): Promise<string[]> {
-    const linked: string[] = [];
-    const polls = await this.store.unlinkedChainPolls(
-      now - LINK_WINDOW_MS,
-      LINK_PAGE
-    );
-    for (const poll of polls) {
+  ) {
+    const links: LinkedPoll[] = [];
+    const linkInput = { ...input, documents: onceEach(input.documents) };
+    let attempted = 0;
+    for (const poll of page) {
       if (input.outOfTime()) break;
+      attempted++;
       try {
-        if (await this.linkOne(poll, input, report, now)) {
-          linked.push(poll.pollId);
-        }
+        const link = await this.linkOne(poll, linkInput, report, now);
+        if (!link) continue;
+        links.push({
+          pollId: link.pollId,
+          waveId: link.waveId,
+          dropId: link.dropId,
+          optionCount: link.options.length
+        });
       } catch (error) {
         report.failed++;
         logger.error(
@@ -518,10 +577,48 @@ export class WavesChainPollsMirror {
         );
       }
     }
-    return linked;
+    return { links, attempted };
   }
 
-  /** Links one poll to the first message that can link; true when it did. */
+  private async refreshVotes(
+    input: { write: boolean; counter: PlanCounter; outOfTime: () => boolean },
+    report: PollsReport,
+    polls: ReadonlyMap<string, LinkedPoll>,
+    pending: Set<string>,
+    planned: ReadonlySet<string>
+  ) {
+    for (const id of Array.from(pending)) {
+      if (input.outOfTime()) {
+        report.left++;
+        continue;
+      }
+      const poll = polls.get(id)!;
+      pending.delete(id);
+      try {
+        const done = await this.mirrorVotes(
+          poll,
+          input.write,
+          input.counter,
+          input.outOfTime,
+          planned.has(id)
+        );
+        if (done) {
+          report.refreshed++;
+          continue;
+        }
+        report.left++;
+      } catch (error) {
+        report.failed++;
+        logger.error(
+          `[WAVES CHAIN MIRROR] [POLL ${poll.pollId}] ballots failed: ${error}`
+        );
+      }
+      // Retry timeouts and failures after polls that did not get a turn.
+      pending.add(id);
+    }
+  }
+
+  /** Links one poll to the first message that can link. */
   private async linkOne(
     poll: ChainPollRow,
     input: {
@@ -532,11 +629,11 @@ export class WavesChainPollsMirror {
     },
     report: PollsReport,
     now: number
-  ): Promise<boolean> {
+  ): Promise<PollLink | null> {
     // A chain_polls row without its commitment yet: no message can match.
     if (!poll.optionsHash) {
       input.counter.wait('poll_options_hash');
-      return false;
+      return null;
     }
     const messages = await this.store.pollMessages(
       poll.pollId,
@@ -545,7 +642,7 @@ export class WavesChainPollsMirror {
     const open = messages.filter((m) => !this.refused.has(refusedKey(poll, m)));
     if (!open.length) {
       input.counter.wait('poll_message');
-      return false;
+      return null;
     }
     let waiting: string | null = null;
     for (const message of open) {
@@ -574,7 +671,7 @@ export class WavesChainPollsMirror {
       if (!written) {
         // Linked meanwhile, or the message got a poll of its own.
         input.counter.note('poll_link_taken');
-        return false;
+        return null;
       }
       input.counter.change('drop_polls', 'insert');
       input.counter.change(
@@ -583,10 +680,10 @@ export class WavesChainPollsMirror {
         outcome.link.options.length
       );
       report.linked++;
-      return true;
+      return outcome.link;
     }
     if (waiting) input.counter.wait(waiting);
-    return false;
+    return null;
   }
 
   private async outcomeOf(
@@ -648,16 +745,16 @@ export class WavesChainPollsMirror {
    * Replaces a linked poll's votes with those its ballots give. False when
    * the step ran out of time before every ballot's signer was read: then
    * nothing is written, as votes from part of the ballots would drop the
-   * rest. The poll's next read (a run its ballots touch, or a full pass)
-   * starts from the answers this one kept.
+   * rest. The next run retries the poll using any cached signer results.
    */
   private async mirrorVotes(
     poll: LinkedPoll,
     write: boolean,
     counter: PlanCounter,
-    outOfTime: () => boolean
+    outOfTime: () => boolean,
+    planned: boolean
   ): Promise<boolean> {
-    const events = await this.store.ballotEvents(poll.pollId);
+    const events = latestBallots(await this.store.ballotEvents(poll.pollId));
     const txIds = Array.from(
       new Set(
         events
@@ -670,13 +767,24 @@ export class WavesChainPollsMirror {
       if (outOfTime()) return;
       principals.set(txId, await this.actors.principalOf(txId));
     });
-    if (principals.size < txIds.length) return false;
+    if (outOfTime() || principals.size < txIds.length) return false;
+    // A later withdrawal may belong to a profile that also voted in another
+    // cluster. Until we know the signer, keep the last coherent vote set.
+    if (Array.from(principals.values()).includes(undefined)) {
+      counter.wait('ballot_transaction');
+      return false;
+    }
     const known = Array.from(principals.values()).filter(
       (p): p is string => typeof p === 'string'
     );
     const profiles = known.length
       ? await this.principals(Array.from(new Set(known)))
       : new Map<string, string>();
+    if (outOfTime()) return false;
+    if (known.some((principal) => !profiles.has(principal))) {
+      counter.wait('ballot_identity');
+      return false;
+    }
     const { votes, unresolved } = votesOfBallots(
       events,
       poll.optionCount,
@@ -686,7 +794,10 @@ export class WavesChainPollsMirror {
     counter.wait('ballot_identity', unresolved);
     const changes = write
       ? await this.store.replacePollVotes(poll, votes)
-      : voteChanges(await this.store.pollVotes(poll.pollId), votes);
+      : voteChanges(
+          planned ? [] : await this.store.pollVotes(poll.pollId),
+          votes
+        );
     counter.change('drop_poll_votes', 'delete', changes.deleteRows);
     counter.change('drop_poll_votes', 'insert', changes.insert.length);
     return true;

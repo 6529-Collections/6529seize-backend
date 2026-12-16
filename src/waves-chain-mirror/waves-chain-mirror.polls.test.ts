@@ -12,6 +12,7 @@ import {
   onceEach,
   PollLink,
   PollMessage,
+  PollProgress,
   PollsStore,
   PollVoteRow,
   planLink,
@@ -88,6 +89,14 @@ class FakePollsStore implements PollsStore {
   events = new Map<string, BallotEventRow[]>();
   votes = new Map<string, PollVoteRow[]>();
   linkCalls = 0;
+  progress: PollProgress = { nextLink: null, pending: [] };
+
+  async loadPollProgress() {
+    return this.progress;
+  }
+  async savePollProgress(_network: string, progress: PollProgress) {
+    this.progress = progress;
+  }
 
   async unlinkedChainPolls(closingAfter: number) {
     return this.unlinked.filter(
@@ -544,11 +553,74 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(report.linked).toBe(1);
       expect(store.linkCalls).toBe(0);
       expect(store.polls.size).toBe(0);
+      expect(store.votes.size).toBe(0);
+      expect(counter.changes.drop_poll_votes).toEqual({
+        insert: 2,
+        update: 0,
+        delete: 0
+      });
       expect(counter.changes.drop_polls).toEqual({
         insert: 1,
         update: 0,
         delete: 0
       });
+    });
+
+    it('moves past a full page of polls with no eligible message', async () => {
+      const { store, run } = world();
+      store.unlinked.unshift(
+        ...Array.from({ length: 100 }, (_, i) =>
+          chainPoll(doc, { pollId: id((i + 1000).toString(16)) })
+        )
+      );
+      expect((await run(true)).report.linked).toBe(0);
+      expect(store.progress.nextLink).toBe(P1);
+      expect((await run(true)).report.linked).toBe(1);
+      expect(store.progress.nextLink).toBeNull();
+    });
+
+    it('skips obsolete transactions and retries a missing withdrawal before replacing votes', async () => {
+      const { store, run, gateway } = world();
+      store.events.set(P1, [ballot(1, id('c1'), 1, T1)]);
+      await run(true);
+      const last = store.votes.get(P1);
+      const T3 = id('73');
+      store.events
+        .get(P1)!
+        .push(ballot(2, id('c2'), 2, T2), ballot(3, id('c2'), 0, T3));
+      gateway.getTx.mockRejectedValueOnce(
+        new ChainGatewayError('missing', 404, 'not_held', '/v1/tx')
+      );
+      const deferred = await run(true, [P1]);
+      expect(deferred.report.left).toBe(1);
+      expect(store.votes.get(P1)).toBe(last);
+      expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([T1, T3]);
+      gateway.getTx.mockResolvedValueOnce(txOf(AUTHOR));
+      expect((await run(true)).report.refreshed).toBe(1);
+      expect(store.votes.get(P1)).toEqual([]);
+    });
+
+    it('drains active reads after one fails and schedules no more until retry', async () => {
+      const { store, run, gateway } = world();
+      store.events.set(
+        P1,
+        Array.from({ length: 15 }, (_, i) =>
+          ballot(i, id((i + 10).toString(16)), 1, id((i + 50).toString(16)))
+        )
+      );
+      let active = 0;
+      gateway.getTx.mockImplementation(async (tx) => {
+        if (tx === id('32')) throw new Error('down');
+        active++;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active--;
+        return txOf(AUTHOR);
+      });
+      expect((await run(true)).report.failed).toBe(1);
+      expect(gateway.getTx).toHaveBeenCalledTimes(8);
+      expect(active).toBe(0);
+      expect(store.progress.pending).toEqual([P1]);
+      expect(store.votes.size).toBe(0);
     });
 
     it('waits for a message, a document or an identity, and links once they come', async () => {
@@ -662,7 +734,9 @@ describe('waves chain mirror: polls made on the chain', () => {
       expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([T1]);
       expect(store.votes.get(P1)).toBeUndefined();
       // The next run asks only for the other signer, then writes both votes.
-      const next = await run(true, [P1]);
+      expect(store.progress.pending).toEqual([P1]);
+      const next = await run(true);
+      expect(store.progress.pending).toEqual([]);
       expect(next.report).toMatchObject({ refreshed: 1, left: 0 });
       expect(gateway.getTx.mock.calls.map(([tx]) => tx)).toEqual([T1, T2]);
       expect(store.votes.get(P1)).toEqual([

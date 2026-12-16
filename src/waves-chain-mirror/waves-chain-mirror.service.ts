@@ -662,7 +662,7 @@ export class WavesChainMirror {
     );
     // Polls after waves (a poll's message is in a mirrored wave); a pass
     // that starts reads every linked poll's ballots again.
-    await this.mirrorPolls(
+    const pollsSaved = await this.mirrorPolls(
       settings.chainPolls === true,
       report,
       deadline,
@@ -793,7 +793,7 @@ export class WavesChainMirror {
       network: index.network,
       indexGeneration: gapPassWaits ? state.indexGeneration : index.generation,
       // Not all done: the same events and rows are read again next run.
-      eventsCursor: incrementalDone ? cursor : state.eventsCursor,
+      eventsCursor: incrementalDone && pollsSaved ? cursor : state.eventsCursor,
       indexHeight: incrementalDone ? report.height : state.indexHeight,
       retryIds: Array.from(
         new Set([...retryIds, ...Array.from(replayNext.keys())])
@@ -885,11 +885,12 @@ export class WavesChainMirror {
     deadline: number,
     touched: ReadonlySet<string>,
     full: boolean
-  ): Promise<void> {
-    if (!this.polls) return;
+  ): Promise<boolean> {
+    if (!this.polls) return true;
     const counter = new PlanCounter();
     try {
       report.polls = await this.polls.run({
+        network: report.network,
         write,
         documents: this.documents(write),
         counter,
@@ -899,10 +900,12 @@ export class WavesChainMirror {
       });
     } catch (error) {
       logger.error(`[WAVES CHAIN MIRROR] polls failed: ${error}`);
+      return !write;
     }
     addChanges(report.changes, counter.changes);
     addCounts(report.waiting, counter.waiting);
     addCounts(report.notes, counter.notes);
+    return true;
   }
 
   private outOfTime(deadline: number): boolean {

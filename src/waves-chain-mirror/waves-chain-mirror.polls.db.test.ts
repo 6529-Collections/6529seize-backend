@@ -162,6 +162,20 @@ describe('WavesChainPollsDb: polls made on the 6529 chain in the database', () =
     );
   });
 
+  it('persists a multi-page backlog independently of the event cursor', async () => {
+    const pending = Array.from(
+      { length: 205 },
+      (_, i) => `0x${i.toString(16).padStart(64, '0')}`
+    );
+    const progress = { nextLink: P2, pending };
+    await polls.savePollProgress('network', progress, NOW);
+    expect(await polls.loadPollProgress('network')).toEqual(progress);
+    const empty = { nextLink: null, pending: [] };
+    expect(await polls.loadPollProgress('other')).toEqual(empty);
+    await polls.savePollProgress('network', empty, NOW);
+    expect(await polls.loadPollProgress('network')).toEqual(empty);
+  });
+
   function mirror(principals: Record<string, string | null>) {
     const gateway = {
       getTx: jest.fn(
@@ -317,7 +331,7 @@ describe('WavesChainPollsDb: polls made on the 6529 chain in the database', () =
     await seedMessage(DROP, 'profile-author', NOW - 1_000);
     const options = Array.from({ length: 32 }, (_, i) => ({
       option_no: i + 1,
-      option_string: `${i}`.padEnd(500, 'é')
+      option_string: `${i}`.padEnd(500, 'Ã©')
     }));
     expect(
       await polls.linkPoll({
@@ -351,13 +365,13 @@ describe('WavesChainPollsDb: polls made on the 6529 chain in the database', () =
       ],
       stamp
     );
+    expect((await polls.unlinkedChainPolls(NOW)).map((p) => p.pollId)).toEqual([
+      P1
+    ]);
     expect(
-      (await polls.unlinkedChainPolls(NOW, 100)).map((p) => p.pollId)
-    ).toEqual([P1]);
-    expect(
-      (await polls.unlinkedChainPolls(NOW - 100, 100))
+      (await polls.unlinkedChainPolls(NOW - 100))
         .map((p) => p.pollId)
-        .sort()
+        .sort((a, b) => a.localeCompare(b))
     ).toEqual([P1, P2]);
     await seedMessage(LATER, 'profile-author', NOW - 500);
     await seedMessage(DROP, 'profile-author', NOW - 1_000);

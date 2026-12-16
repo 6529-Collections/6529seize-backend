@@ -83,8 +83,22 @@ export function talliesOf(data: unknown): number[] | null {
       ? (parsed as { tallies?: unknown }).tallies
       : undefined;
   if (!Array.isArray(tallies)) return null;
-  const out = tallies.map((it) => Number(it));
-  return out.every((n) => Number.isSafeInteger(n) && n >= 0) ? out : null;
+  const out: number[] = [];
+  for (const value of tallies) {
+    const count =
+      typeof value === 'string' && /^[0-9]+$/.test(value)
+        ? Number(value)
+        : value;
+    if (
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count < 0
+    ) {
+      return null;
+    }
+    out.push(count);
+  }
+  return out;
 }
 
 /**

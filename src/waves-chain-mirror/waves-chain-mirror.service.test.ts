@@ -445,6 +445,43 @@ describe('WavesChainMirror: when it runs', () => {
     expect(caps).toEqual([50, 300]);
   });
 
+  it('keeps the ballot event cursor when saving poll progress fails', async () => {
+    const { store, index } = world();
+    const pollId = chainId('b1');
+    index.events.push(anEvent(70, 0, { kind: 'POLL_BALLOT', pollId }));
+    const polls = {
+      run: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('progress unavailable'))
+        .mockResolvedValue({
+          linked: 0,
+          refused: 0,
+          refreshed: 1,
+          failed: 0,
+          left: 0
+        })
+    };
+    const runner = new WavesChainMirror(
+      store,
+      index,
+      () => ({ ...WRITE, chainPolls: true }),
+      () => NOW,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      undefined,
+      undefined,
+      polls
+    );
+    await runner.run({ budgetMs: 10_000 });
+    expect(store.state.eventsCursor).toBeNull();
+    await runner.run({ budgetMs: 10_000 });
+    expect(polls.run.mock.calls[1][0].touched).toEqual(new Set([pollId]));
+    expect(store.state.eventsCursor).not.toBeNull();
+  });
+
   it('mirrors polls after groups and waves, naming the polls its ballot events name, writing only with chain polls on', async () => {
     const P1 = chainId('b1');
     for (const [settings, writes] of [
