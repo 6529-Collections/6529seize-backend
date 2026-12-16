@@ -247,6 +247,63 @@ After those four, a `full` run ensures the two `transactions` indexes of
 scope in each environment before its next `full` run as well, so a `full` run
 never carries that build or fails on its metadata-lock wait.
 
+### Outgoing profile rating history
+
+Before deploying the profile history API, select `dbMigrationsLoop` with
+`db_schema_scope=profile-rating-rater-index`. This scope only ensures
+`idx_identity_chain_rating_events_rater` on `identity_chain_rating_events`
+in the order `(rater_profile_id, height)`. The existing target index serves
+incoming history. Outgoing and combined reads can scan the whole table
+without the rater index.
+
+The online helper requests `ALGORITHM=INPLACE, LOCK=NONE` and limits the
+metadata lock wait to two seconds. Schedule for available I/O capacity.
+A timeout calls for checking active transactions and retrying the scope
+after contention clears. A conflicting definition needs inspection. The
+scope reports one change for creation or visibility restoration and zero
+on repeat. Full schema synchronization also ensures the index.
+
+Verify on the writer and on the API read replica after it catches up.
+
+```sql
+SHOW INDEX FROM identity_chain_rating_events
+WHERE Key_name = 'idx_identity_chain_rating_events_rater';
+```
+
+Expect two visible, ascending, non-unique BTREE entries in the column
+order above, with no prefix lengths. Check an outgoing profile request
+and confirm the query plan uses the rater index on a selective profile.
+
+#### Rollback
+
+Keep this additive index during an API rollback. To reverse a query-plan
+regression, first confirm the exact definition above. Skip the change if
+already hidden or absent. In a dedicated writer session run the following
+and close the session afterward.
+
+```sql
+SET SESSION lock_wait_timeout = 2;
+ALTER TABLE identity_chain_rating_events
+  ALTER INDEX idx_identity_chain_rating_events_rater INVISIBLE,
+  ALGORITHM=INPLACE, LOCK=NONE;
+```
+
+Verify visibility and the read plan again. Hiding preserves the write
+cost. If physical removal is required, first roll back the migration
+code that ensures this index. Confirm the same definition again and skip
+if absent. Use a new dedicated session and close it afterward.
+
+```sql
+SET SESSION lock_wait_timeout = 2;
+ALTER TABLE identity_chain_rating_events
+  DROP INDEX idx_identity_chain_rating_events_rater,
+  ALGORITHM=INPLACE, LOCK=NONE;
+```
+
+Verify the index is absent. To restore it, rerun the scoped migration
+from the version containing it. Running that scope or a full schema sync
+with this version will also re-enable a hidden index.
+
 ### Member list last activity
 
 Deploy `dbMigrationsLoop` with
