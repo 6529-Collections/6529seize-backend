@@ -346,6 +346,7 @@ describe('generated deployment source guard', () => {
         'market-depth-collection-activity-index',
         'market-depth-token-kind-activity-index',
         'market-depth-kind-first-activity-index',
+        'profile-rating-rater-index',
         'transactions-address-date-indexes',
         'voting-credit-returns',
         'validator-wallets',
@@ -449,6 +450,7 @@ describe('generated deployment source guard', () => {
     'competition-entry-edit-window',
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
+    'profile-rating-rater-index',
     'transactions-address-date-indexes'
   ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
     expect(

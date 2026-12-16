@@ -1,3 +1,4 @@
+import { displayLeaderboard } from '@/api/waves/wave-completed-display';
 import { readWaveHub } from '@/api/waves/wave-hub.handlers';
 import {
   toApiCompetitionInScope,
@@ -413,8 +414,7 @@ export async function handleListCompetitionLeaderboardV3(
     ),
     ctx
   );
-  if (query.include !== 'cards') return page;
-  return withCompetitionCards(
+  const withCards = await withCompetitionCards(
     page,
     page.data.map((entry) => entry.entry_id),
     wave_id,
@@ -422,6 +422,7 @@ export async function handleListCompetitionLeaderboardV3(
     query.include,
     ctx
   );
+  return displayLeaderboard(withCards);
 }
 
 export async function handleListCompetitionVotersV3(

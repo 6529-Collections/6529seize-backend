@@ -1,3 +1,4 @@
+import { displayDropContext } from '@/api/waves/wave-completed-display';
 import { WaveHubPictureSchema } from '@/api/waves/wave-hub.schemas';
 import { competitionDropVoteSummary } from './competition-drop-votes.service';
 import * as Joi from 'joi';
@@ -477,7 +478,7 @@ export async function handleGetDropCompetitionContextV3(
     drop_id,
     ctx
   );
-  return {
+  return displayDropContext({
     competition: result.competition
       ? await toApiCompetitionInScope(result.competition, ctx)
       : null,
@@ -490,5 +491,5 @@ export async function handleGetDropCompetitionContextV3(
             ctx
           )
         : null
-  };
+  });
 }

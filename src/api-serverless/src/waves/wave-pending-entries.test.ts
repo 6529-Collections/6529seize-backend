@@ -1,0 +1,305 @@
+import {
+  chainId,
+  entryManifestDoc,
+  uuid
+} from '@/tests/fixtures/waves-chain-mirror.fixture';
+import { identityReadsGatewayClient as gateway } from '@/chain-gateway/chain-gateway.client';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { contentModerationDb } from '@/content-moderation/content-moderation.db';
+import { prePublicationModerationService as moderation } from '@/content-moderation/pre-publication-moderation.service';
+import {
+  WavesChainMirrorDb,
+  EMPTY_MIRROR_STATE
+} from '@/waves-chain-mirror/waves-chain-mirror.db';
+import { assertWaveVisible } from './wave-rep.handlers';
+import { handleGetWavePendingEntriesV2 } from './wave-pending-entries.handler';
+import { pendingEntries } from './wave-pending-entries';
+import { dbSupplier } from '@/sql-executor';
+
+jest.mock('@/waves-chain-index/waves-chain-mapping', () => ({
+  ...jest.requireActual('@/waves-chain-index/waves-chain-mapping'),
+  expectedChainNetwork: () => chainId('ab')
+}));
+jest.mock('@/waves-freeze/waves-freeze', () => ({
+  ...jest.requireActual('@/waves-freeze/waves-freeze'),
+  isWavesSwitchedOn: () => true
+}));
+jest.mock('@/sql-executor', () => ({
+  ...jest.requireActual('@/sql-executor'),
+  dbSupplier: jest.fn()
+}));
+jest.mock('@/api/auth/auth', () => ({
+  getAuthenticationContext: async () => undefined
+}));
+jest.mock('./wave-rep.handlers', () => ({ assertWaveVisible: jest.fn() }));
+jest.mock('@/waves-chain-mirror/waves-chain-mirror.entry-checks', () => ({
+  ...jest.requireActual('@/waves-chain-mirror/waves-chain-mirror.entry-checks'),
+  entryCheckReads: () => ({
+    profileHandles: async () => new Map([['p', 'Alice']]),
+    profileIdsByHandles: async () => new Map()
+  })
+}));
+
+const site = uuid(900),
+  competition = uuid(2),
+  wave = chainId('a0'),
+  author = chainId('a1'),
+  decision = chainId('d1'),
+  entry = chainId('e1'),
+  retry = chainId('e2');
+const time = 1764500000000;
+const read = {
+  network: chainId('ab'),
+  at: 'head',
+  root: chainId('ca'),
+  height: 101,
+  headHeight: 101,
+  finalizedHeight: 100
+};
+function block(id = entry, timestamp = time, opType = '0x0604') {
+  return {
+    time: timestamp,
+    complete: true,
+    records: [
+      {
+        family: '0x0603',
+        value: '0x01',
+        keyFields: { entryId: id },
+        writer: { kind: 'tx', txId: chainId('bb'), opType }
+      }
+    ]
+  };
+}
+const doc = entryManifestDoc({
+  nonce: '0x' + '5a'.repeat(16),
+  decision,
+  wave,
+  author,
+  createdAt: time,
+  fields: {
+    wave_id: site,
+    drop_type: 'PARTICIPATORY',
+    title: 'An entry',
+    parts: [{ content: 'hello', media: [] }],
+    metadata: [],
+    referenced_nfts: [],
+    mentioned_users: [],
+    mentioned_waves: []
+  }
+});
+const context = {
+  waveId: site,
+  waveName: 'Wave',
+  terms: null,
+  signatureRequired: false,
+  mainStage: false,
+  existing: new Set<string>(),
+  dropUpdatedAt: new Map(),
+  participation: {}
+};
+function fixture() {
+  const feed = jest
+    .spyOn(gateway, 'getCompletedChanges')
+    .mockResolvedValue({ read, head: [block()], blocks: [] } as never);
+  const lookup = jest.spyOn(gateway, 'read').mockImplementation(
+    async (path) =>
+      ({
+        read,
+        data: {
+          entryId: path.split('/').pop(),
+          decisionId: decision,
+          author,
+          createdMs: path.endsWith(retry) ? time + 930000 : time,
+          origin: 'native',
+          status: 'active',
+          contentCid: doc.contentCid,
+          manifestHash: doc.manifestHash
+        }
+      }) as never
+  );
+  const mirror = WavesChainMirrorDb.prototype;
+  jest.spyOn(mirror, 'loadState').mockResolvedValue({
+    ...EMPTY_MIRROR_STATE,
+    network: read.network,
+    indexHeight: 100
+  });
+  const target = jest
+    .spyOn(mirror, 'nativeEntryContext')
+    .mockResolvedValue(context);
+  const holds = jest.spyOn(mirror, 'heldEntries').mockResolvedValue(new Map());
+  jest.spyOn(mirror, 'findDocument').mockResolvedValue(null);
+  const save = jest.spyOn(mirror, 'saveDocument').mockResolvedValue(undefined);
+  const fetch = jest
+    .spyOn(gateway, 'getDocument')
+    .mockResolvedValue(Buffer.from(doc.bytes));
+  jest
+    .spyOn(chainIdResolver, 'toChainIds')
+    .mockResolvedValue(new Map([[site, wave]]));
+  jest
+    .spyOn(chainIdResolver, 'toSiteIds')
+    .mockImplementation(async (kind) =>
+      kind === 'competition'
+        ? new Map([[decision, competition]])
+        : new Map([[author, 'p']])
+    );
+  const execute = jest.fn(async (sql: string) =>
+    sql.includes('competitions') ? [{ id: competition }] : []
+  );
+  jest.mocked(dbSupplier).mockReturnValue({ execute } as never);
+  const viewer = { author_blocked: false, drop_hidden: false };
+  jest
+    .spyOn(contentModerationDb, 'getPresentations')
+    .mockImplementation(
+      async (rows) =>
+        Object.fromEntries(
+          rows.map(({ id }) => [
+            id,
+            { moderation: { status: 'VISIBLE', can_view: true }, viewer }
+          ])
+        ) as never
+    );
+  const screen = jest
+    .spyOn(moderation, 'canDisplaySubmission')
+    .mockResolvedValue(true);
+  jest.mocked(assertWaveVisible).mockResolvedValue({ id: site } as never);
+  const request = { params: { id: site }, res: { setHeader: jest.fn() } };
+  const invoke = () => handleGetWavePendingEntriesV2(request as never);
+  return {
+    feed,
+    lookup,
+    save,
+    screen,
+    holds,
+    target,
+    viewer,
+    fetch,
+    execute,
+    invoke,
+    request
+  };
+}
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.clearAllMocks();
+});
+it('returns a read-only preview then removes it on a reorg', async () => {
+  const { invoke, request, feed, save } = fixture();
+  expect(await invoke()).toEqual({
+    wave_id: site,
+    root: read.root,
+    height: 101,
+    data: [
+      {
+        chain_id: entry,
+        competition_id: competition,
+        author_handle: 'Alice',
+        created_at: time,
+        title: 'An entry',
+        text: 'hello',
+        image_url: null
+      }
+    ]
+  });
+  expect(request.res.setHeader).toHaveBeenCalledWith(
+    'Cache-Control',
+    'private, no-store'
+  );
+  expect(save).not.toHaveBeenCalled();
+  feed.mockResolvedValue({
+    read: { ...read, root: chainId('cb') },
+    head: [],
+    blocks: []
+  } as never);
+  expect((await invoke()).data).toEqual([]);
+});
+it('keeps distinct retries of the same title, even after finality, until the site row arrives', async () => {
+  const { feed, target } = fixture();
+  feed.mockResolvedValue({
+    read: { ...read, finalizedHeight: 101 },
+    blocks: [block(), block(), block(retry, time + 930000)],
+    head: []
+  } as never);
+  expect((await pendingEntries(site, {})).data.map((x) => x.chain_id)).toEqual([
+    retry,
+    entry
+  ]);
+  target.mockResolvedValue({ ...context, existing: new Set([entry]) });
+  expect((await pendingEntries(site, {})).data.map((x) => x.chain_id)).toEqual([
+    retry
+  ]);
+});
+it('recognizes same-block vote last writers only at the creation time', async () => {
+  const { feed } = fixture();
+  feed.mockResolvedValue({
+    read,
+    blocks: [],
+    head: [block(entry, time, '0x0606')]
+  } as never);
+  expect((await pendingEntries(site, {})).data).toHaveLength(1);
+  feed.mockResolvedValue({
+    read,
+    blocks: [],
+    head: [block(entry, time + 1, '0x0606')]
+  } as never);
+  expect((await pendingEntries(site, {})).data).toEqual([]);
+});
+it('checks visibility before reading the feed', async () => {
+  const { invoke, feed } = fixture();
+  jest.mocked(assertWaveVisible).mockRejectedValueOnce(new Error('restricted'));
+  await expect(invoke()).rejects.toThrow('restricted');
+  expect(feed).not.toHaveBeenCalled();
+});
+it('fails closed on incomplete or inconsistent roots', async () => {
+  const { invoke, feed, lookup } = fixture();
+  feed.mockResolvedValueOnce({ read, head: null, blocks: [] } as never);
+  await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+  lookup.mockResolvedValueOnce({
+    read: { ...read, root: chainId('ab') }
+  } as never);
+  await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+});
+it('withholds unverified, anonymous, held, blocked, hidden and unscreened entries', async () => {
+  const { invoke, fetch, target, holds, screen, viewer } = fixture();
+  fetch.mockResolvedValueOnce(Buffer.from([1]));
+  expect((await invoke()).data).toEqual([]);
+  target.mockResolvedValueOnce({ ...context, signatureRequired: true });
+  expect((await invoke()).data).toEqual([]);
+  target.mockResolvedValueOnce({
+    ...context,
+    participation: { anonymous_submissions: true }
+  });
+  expect((await invoke()).data).toEqual([]);
+  holds.mockResolvedValueOnce(new Map([[entry, {}]]) as never);
+  expect((await invoke()).data).toEqual([]);
+  screen.mockResolvedValueOnce(false);
+  expect((await invoke()).data).toEqual([]);
+  viewer.author_blocked = true;
+  expect((await invoke()).data).toEqual([]);
+  viewer.author_blocked = false;
+  viewer.drop_hidden = true;
+  expect((await invoke()).data).toEqual([]);
+  expect(screen).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { indexHeight: null },
+  { indexHeight: 0 },
+  { fullRunning: true },
+  { network: chainId('cd') },
+  { lastError: 'interrupted' }
+])(
+  'waits for a usable mirror and recovers without restarting: %j',
+  async (unavailable) => {
+    const { invoke, feed, save } = fixture();
+    jest.mocked(WavesChainMirrorDb.prototype.loadState).mockResolvedValueOnce({
+      ...EMPTY_MIRROR_STATE,
+      network: read.network,
+      indexHeight: 100,
+      ...unavailable
+    });
+    await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+    expect(feed).not.toHaveBeenCalled();
+    expect((await invoke()).data.map((item) => item.chain_id)).toEqual([entry]);
+    expect(save).not.toHaveBeenCalled();
+  }
+);

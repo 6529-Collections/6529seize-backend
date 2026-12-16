@@ -1,3 +1,5 @@
+import { profileRatingDisplay } from '@/api/profiles/profile-rating-display';
+import { isHelpBotCreditCategory } from '@/identity-chain-mirror/help-bot-credit-category';
 import { inSequence } from '@/db/in-sequence';
 import { Request } from 'express';
 import { json2csv } from 'json-2-csv';
@@ -1085,10 +1087,12 @@ export class RatingsService {
   }
 
   async getRatingsByRatersForMatter({
+    onCompleted,
     queryParams,
     identity,
     matter
   }: {
+    onCompleted?: () => void;
     queryParams: GetProfileRatingsRequest['query'];
     identity: string;
     matter: RateMatter;
@@ -1106,9 +1110,34 @@ export class RatingsService {
         page: 1
       };
     }
+    let cic = new Map<string, number>();
+    const display =
+      params.category && isHelpBotCreditCategory(params.category)
+        ? null
+        : await profileRatingDisplay(
+            params.profileId,
+            params.given ? 'outgoing' : 'incoming',
+            matter,
+            (totals) => {
+              cic = new Map(totals);
+              onCompleted?.();
+            }
+          );
     return this.ratingsDb
-      .getRatingsByRatersForMatter({ ...params, profileId: params.profileId })
-      .then((page) => this.withLevels(page));
+      .getRatingsByRatersForMatter({
+        ...params,
+        profileId: params.profileId,
+        displayRows: display?.contributors(params.category)
+      })
+      .then((page) =>
+        this.withLevels({
+          ...page,
+          data: page.data.map((row) => ({
+            ...row,
+            cic: cic.get(row.profile_id) ?? row.cic
+          }))
+        })
+      );
   }
 
   /** Adds each rater's `level` to a page of ratings by raters. */

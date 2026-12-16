@@ -1,3 +1,7 @@
+import {
+  displayRepRating,
+  displayRepOverview
+} from '@/api/waves/wave-completed-rep';
 import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
@@ -158,13 +162,20 @@ export async function handleGetWaveRepOverview(
   const query = getValidatedByJoiOrThrow(req.query, WaveRepOverviewQuerySchema);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const ctx: RequestContext = { timer, authenticationContext };
-  return waveRepOverviewApiService.getOverview(
+  const overview = await waveRepOverviewApiService.getOverview(
     {
       waveId: req.params.id,
       page: query.page,
       page_size: query.page_size
     },
     ctx
+  );
+  return displayRepOverview(
+    overview,
+    req.params.id,
+    authenticationContext.getActingAsId() ?? null,
+    ctx,
+    query.page_size
   );
 }
 
@@ -234,7 +245,15 @@ export async function handleGetWaveRepRating(
     matter: RateMatter.WAVE_REP,
     category: optionalQueryString(query, 'category') ?? null
   });
-  return { rating };
+  return {
+    rating: await displayRepRating(
+      rating,
+      req.params.id,
+      raterProfileId,
+      optionalQueryString(query, 'category') ?? null,
+      { timer, authenticationContext }
+    )
+  };
 }
 
 const ChangeWaveRepRatingSchema: Joi.ObjectSchema<ApiChangeWaveRepRating> =

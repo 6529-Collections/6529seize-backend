@@ -1,3 +1,4 @@
+import { profileRatingDisplay } from './profile-rating-display';
 import { asyncRouter } from '../async.router';
 import {
   getAuthenticationContext,
@@ -40,12 +41,15 @@ import { Timer } from '../../../time';
 import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ProfileClassification } from '../../../entities/IProfile';
 import { enums } from '../../../enums';
-import { RequestContext } from '@/request.context';
 import { profileCicOverviewApiService } from './profile-cic-overview.api.service';
 import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
 import { ApiCreateOrUpdateProfileCicStatementSchema } from '@/api/profiles/profile-cic.schemas';
 
 const router = asyncRouter({ mergeParams: true });
+router.use((req, res, next) => {
+  if (req.method === 'GET') res.setHeader('X-6529-Display', 'finalized');
+  next();
+});
 
 function toApiCicStatement(statement: CicStatement): ApiCicStatement {
   return {
@@ -86,8 +90,15 @@ router.get(
       { identityKey: raterIdentityKey },
       { timer }
     );
-    const { rating: cicRatingByRater } =
+    const display =
       targetProfileId && raterProfileId
+        ? await profileRatingDisplay(targetProfileId, 'incoming', 'CIC', () =>
+            res.setHeader('X-6529-Display', 'completed')
+          )
+        : null;
+    const { rating: cicRatingByRater } = display
+      ? { rating: display.total(raterProfileId, null) }
+      : targetProfileId && raterProfileId
         ? await ratingsService.getAggregatedRatingOnMatter({
             rater_profile_id: raterProfileId,
             matter: RateMatter.CIC,
@@ -116,6 +127,7 @@ router.get(
   ) {
     const result = await ratingsService.getRatingsByRatersForMatter({
       queryParams: req.query,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed'),
       identity: req.params.identity,
       matter: RateMatter.CIC
     });
@@ -142,7 +154,11 @@ router.get(
       ApiCicOverviewQuerySchema
     );
     const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
+    const ctx = {
+      timer,
+      authenticationContext,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed')
+    };
     const response = await profileCicOverviewApiService.getOverview(
       {
         identity: req.params.identity.toLowerCase(),
@@ -175,7 +191,11 @@ router.get(
       ApiCicContributorsQuerySchema
     );
     const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
+    const ctx = {
+      timer,
+      authenticationContext,
+      onCompleted: () => res.setHeader('X-6529-Display', 'completed')
+    };
     const response = await profileCicOverviewApiService.getContributors(
       {
         identity: req.params.identity.toLowerCase(),

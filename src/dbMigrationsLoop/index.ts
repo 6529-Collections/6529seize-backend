@@ -71,6 +71,11 @@ import {
   MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
 } from './market-depth-kind-first-activity-index';
 import {
+  applyProfileRatingRaterIndex,
+  PROFILE_RATING_RATER_INDEX_SCOPE
+} from './profile-rating-rater-index';
+import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
+import {
   applyTransactionsAddressDateIndexes,
   TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
 } from './transactions-address-date-indexes';
@@ -170,6 +175,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
+      scope !== PROFILE_RATING_RATER_INDEX_SCOPE &&
       scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'competition-entry-edit-window' &&
@@ -507,6 +513,18 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === PROFILE_RATING_RATER_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(applyProfileRatingRaterIndex, {
+      logger,
+      entities: [IdentityChainRatingEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    logger.info(
+      `[FINISHED PROFILE RATING RATER INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE) {
     const changedIndexes = await doInDbContext(
       applyTransactionsAddressDateIndexes,
@@ -583,6 +601,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+        await applyProfileRatingRaterIndex();
         await applyTransactionsAddressDateIndexes();
       }
       if (scope === 'full') {

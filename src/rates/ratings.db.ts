@@ -1,3 +1,4 @@
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { Page } from '../api-serverless/src/page-request';
 import {
   IDENTITIES_TABLE,
@@ -492,6 +493,11 @@ from general_stats
   }
 
   async getRatingsByRatersForMatter(param: {
+    displayRows?: readonly {
+      profile_id: string;
+      contribution: number;
+      modified: number;
+    }[];
     given: boolean;
     profileId: string;
     page: number;
@@ -509,6 +515,7 @@ from general_stats
         ? 'matter_target_id'
         : 'rater_profile_id';
     const sqlParams = {
+      displayRows: JSON.stringify(param.displayRows ?? []),
       profile_id: param.profileId,
       matter: param.matter,
       category: param.category
@@ -517,7 +524,16 @@ from general_stats
     const order_by = param.order_by;
     const limit = param.page_size;
     const offset = (param.page - 1) * param.page_size;
-    const sql_start = `with grouped_rates as (select r.${profile_id_field} as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
+    // JSON_TABLE otherwise inherits the connection collation, which may differ
+    // from both indexed profile IDs joined by the page and count queries.
+    const groupedRates = param.displayRows
+      ? `select x.profile_id, x.rating, from_unixtime(x.modified/1000) as last_modified
+       from json_table(:displayRows, '$[*]' columns (
+          profile_id varchar(100) character set utf8mb4 collate ${DB_TEXT_COLLATION} path '$.profile_id',
+          rating bigint path '$.contribution',
+          modified bigint path '$.modified'
+       )) x`
+      : `select r.${profile_id_field} as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
                                  from ${RATINGS_TABLE} r
                                  where r.${where_profile_id_field} = :profile_id
                                    and r.matter = :matter
@@ -527,7 +543,8 @@ from general_stats
                                        ? `and r.matter_category = :category`
                                        : withoutHelpBotCreditsSql('r')
                                    }
-                                 group by 1),
+                                 group by 1`;
+    const sql_start = `with grouped_rates as (${groupedRates}),
                rater_cic_ratings as (select matter_target_id as profile_id, sum(rating) as cic
                                      from ${RATINGS_TABLE}
                                      where matter = 'CIC'

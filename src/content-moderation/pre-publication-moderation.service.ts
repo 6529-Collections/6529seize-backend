@@ -160,6 +160,27 @@ export class PrePublicationModerationService {
     }
   }
 
+  /** Display only. Reuse the publication screen without opening a review,
+   * invoking an evaluator or issuing a publication permit. Any review or
+   * signal waits for ordinary publication through the mirror. */
+  async canDisplaySubmission(input: PrePublicationDropInput): Promise<boolean> {
+    const ctx: RequestContext = {};
+    if (
+      input.operation !== 'CREATE' ||
+      (await this.moderationDb.getProfileStatus(input.authorProfileId)) ===
+        ModeratedProfileStatus.SUSPENDED
+    )
+      return false;
+    const screen = await this.runDeterministicScreen(
+      input,
+      getPrePublicationTextContent(input),
+      getPrePublicationContentFingerprint(input),
+      ctx
+    );
+    if (screen.signal || screen.directRejectionReason) return false;
+    return !(await this.reviews.find(makeReviewInput(input, null, ctx), ctx));
+  }
+
   async evaluate(
     input: PrePublicationDropInput,
     ctx: RequestContext,
