@@ -1611,7 +1611,7 @@ import { ApiDropCuration } from '../models/ApiDropCuration';
 import { ApiDropCurationRequest } from '../models/ApiDropCurationRequest';
 import { ApiDropForgeAction                  , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
 import { ApiDropForgeAirdropBatch } from '../models/ApiDropForgeAirdropBatch';
-import { ApiDropForgeAirdropReservation  , ApiDropForgeAirdropReservationStateEnum      } from '../models/ApiDropForgeAirdropReservation';
+import { ApiDropForgeAirdropReservation  , ApiDropForgeAirdropReservationStateEnum       } from '../models/ApiDropForgeAirdropReservation';
 import { ApiDropForgeControlRequest , ApiDropForgeControlRequestOperationEnum   } from '../models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '../models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '../models/ApiDropForgeFundingResponse';
@@ -2313,7 +2313,7 @@ import { DistributionPhotoCompleteRequestPhoto } from '../models/DistributionPho
 import { DistributionPhotoCompleteResponse } from '../models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '../models/DistributionPhotosPage';
 import { LogoutWalletAuthSessionRequestClass } from '../models/LogoutWalletAuthSessionRequest';
-import { MintingClaim                     } from '../models/MintingClaim';
+import { MintingClaim                    } from '../models/MintingClaim';
 import { MintingClaimAnimationDetailsClass } from '../models/MintingClaimAnimationDetails';
 import { MintingClaimAnimationDetailsGlb , MintingClaimAnimationDetailsGlbFormatEnum    } from '../models/MintingClaimAnimationDetailsGlb';
 import { MintingClaimAnimationDetailsHtml, MintingClaimAnimationDetailsHtmlFormatEnum   } from '../models/MintingClaimAnimationDetailsHtml';

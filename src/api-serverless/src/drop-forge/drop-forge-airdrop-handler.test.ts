@@ -1,4 +1,9 @@
-import { coordinateDropForgeManualAction } from '@/api/drop-forge/drop-forge-operations.handlers';
+import * as distributions from '@/api/distributions/api.distributions.db';
+import * as launch from '@/drop-forge/drop-forge.service';
+import {
+  getDropForgeMuseumAirdrop,
+  coordinateDropForgeManualAction
+} from '@/api/drop-forge/drop-forge-operations.handlers';
 import type { CoordinateDropForgeManualActionRequest } from '@/api/generated/routes/operations';
 import * as airdrops from '@/drop-forge/drop-forge.airdrops';
 
@@ -28,6 +33,8 @@ it.each([
   { operation: 'RESERVE_AIRDROP', batches: [batch] },
   { operation: 'RECORD_AIRDROP', lease_id, hash: '0x' + 'ab'.repeat(32) },
   { operation: 'REJECT_AIRDROP', lease_id },
+  { operation: 'ABANDON_AIRDROP', lease_id },
+  { operation: 'RECOVER_AIRDROP', lease_id, hash: '0x' + 'ab'.repeat(32) },
   { operation: 'AIRDROP_STATUS' }
 ])(
   'refuses $operation outside the configured contract even without automation',
@@ -38,3 +45,29 @@ it.each([
     expect(airdrops.coordinateAirdrop).not.toHaveBeenCalled();
   }
 );
+
+it('loads only the requested claim allocation and requires one wallet with one copy', async () => {
+  const access = jest.spyOn(launch, 'assertLaunchAccess').mockResolvedValue();
+  const contract = '0x' + '22'.repeat(20);
+  const req = {
+    user: { wallet },
+    params: { contract, claim_id: 595 }
+  } as unknown as Parameters<typeof getDropForgeMuseumAirdrop>[0];
+  const fetch = jest.spyOn(distributions, 'fetchDistributionPhaseAirdrops');
+  const row = { wallet, amount: 1 };
+  for (const rows of [
+    [],
+    [row, row],
+    [{ wallet, amount: 2 }],
+    [{ wallet: '0x' + '00'.repeat(20), amount: 1 }]
+  ]) {
+    fetch.mockResolvedValueOnce(rows);
+    await expect(getDropForgeMuseumAirdrop(req)).rejects.toThrow(
+      'one Network Museum'
+    );
+  }
+  fetch.mockResolvedValueOnce([row]);
+  await expect(getDropForgeMuseumAirdrop(req)).resolves.toEqual(row);
+  expect(access).toHaveBeenCalledWith(wallet, contract);
+  expect(fetch).toHaveBeenCalledWith(contract, 595, 'Airdrop - Network Museum');
+});

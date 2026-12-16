@@ -55,6 +55,7 @@ const request = (
 const status = () => request(operator, { operation: Op.AirdropStatus });
 let ledger: AirdropAttempt[];
 const nonce = jest.fn();
+const replacementTx = jest.fn();
 beforeEach(() => {
   ledger = [];
   nonce.mockReset().mockResolvedValue(0);
@@ -68,7 +69,9 @@ beforeEach(() => {
       typeof policy.getDropForgePolicy
     >);
   jest.spyOn(rpc, 'getEthereumRpcProvider').mockReturnValue({
-    getTransactionCount: nonce
+    getTransactionCount: nonce,
+    getTransaction: replacementTx,
+    getCode: async () => '0x'
   } as unknown as JsonRpcProvider);
   jest.spyOn(dropForgeRepository, 'source').mockResolvedValue(testSource);
   jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
@@ -90,6 +93,22 @@ beforeEach(() => {
     .mockImplementation(async (id, value) => {
       ledger.find((a) => a.id === id)!.hash = value;
     });
+  jest
+    .spyOn(airdropAttempts, 'rememberSubmission')
+    .mockImplementation(async (id, submission) => {
+      ledger.find((a) => a.id === id)!.submission = submission;
+    });
+  jest
+    .spyOn(airdropAttempts, 'candidate')
+    .mockImplementation(async (id, value) => {
+      ledger.find((a) => a.id === id)!.replacement_hash = value;
+    });
+  jest.spyOn(airdropAttempts, 'adopt').mockImplementation(async (id, value) => {
+    Object.assign(ledger.find((a) => a.id === id)!, {
+      hash: value,
+      replacement_hash: undefined
+    });
+  });
   jest.spyOn(airdropAttempts, 'confirm').mockImplementation(async (id) => {
     ledger.find((a) => a.id === id)!.confirmed = true;
   });
@@ -558,4 +577,213 @@ it('releases adjacent verified reverts without skipping a later confirmation', a
     { id: 'ef', state: 'CONFIRMED' }
   ]);
   expect(ledger).toMatchObject([{ id: 'ef', confirmed: true }]);
+});
+
+const replacementHash = '0x' + 'ef'.repeat(32);
+async function submitForRecovery() {
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValue({ nonce: 4, calldata, receipt: null });
+  await request(operator, { operation: Op.RecordAirdrop, lease_id, hash });
+  return { operation: Op.RecoverAirdrop, lease_id, hash: replacementHash };
+}
+const repriced = {
+  chainId: BigInt(11155111),
+  from: operator,
+  nonce: 4,
+  to: testConfig.proxy,
+  data: calldata,
+  value: BigInt(0)
+};
+it('uses the verified nonce after reload and adopts only the confirmed speed-up', async () => {
+  const recover = await submitForRecovery();
+  replacementTx.mockResolvedValue(repriced);
+  const read = jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockResolvedValue(null);
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockRejectedValue(new Error('original dropped'));
+  const pending = await request(operator, recover);
+  expect(pending.reservations?.[0]?.error).toBeUndefined();
+  expect(ledger[0]).toMatchObject({ hash, replacement_hash: replacementHash });
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  read.mockResolvedValue(receipt);
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValue({ nonce: 4, calldata, receipt });
+  expect((await status()).reservations).toMatchObject([
+    { hash: replacementHash, state: 'CONFIRMED' }
+  ]);
+  expect(evidence.storeEvidence).toHaveBeenCalledWith(
+    expect.anything(),
+    1,
+    replacementHash,
+    batch.action,
+    {},
+    undefined,
+    false
+  );
+  await expect(request(other, reserve)).rejects.toThrow('already completed');
+});
+it('keeps a cancellation reserved until confirmed, clears the stale pending proof and allows retry', async () => {
+  const recover = await submitForRecovery();
+  const record = {
+    data: {
+      ...testLaunchData(),
+      manual_transactions: [{ hash, state: 'PENDING' as const }]
+    }
+  } as LaunchRecord;
+  jest.mocked(dropForgeRepository.find).mockResolvedValue(record);
+  jest.spyOn(dropForgeRepository, 'lockLaunch').mockResolvedValue(record);
+  jest.spyOn(dropForgeRepository, 'save').mockResolvedValue();
+  const read = jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockResolvedValue({ ...receipt, confirmations: 5 });
+  replacementTx.mockResolvedValue({ ...repriced, to: operator, data: '0x' });
+  await request(operator, recover);
+  expect(ledger).toHaveLength(1);
+  expect(record.data.manual_transactions).toHaveLength(1);
+  read.mockResolvedValue(receipt);
+  expect((await status()).reservations).toEqual([]);
+  expect(record.data.manual_transactions).toEqual([]);
+  expect(evidence.storeEvidence).not.toHaveBeenCalled();
+  jest.mocked(dropForgeRepository.find).mockResolvedValue(null);
+  await expect(request(other, reserve)).resolves.toHaveProperty('lease_id');
+});
+it.each([
+  { nonce: 0 },
+  { from: other },
+  { chainId: BigInt(1) },
+  { value: BigInt(1) },
+  { data: '0x' },
+  { to: other }
+])('rejects a different replacement %p', async (difference) => {
+  const recover = await submitForRecovery();
+  replacementTx.mockResolvedValue({ ...repriced, ...difference });
+  await expect(request(operator, recover)).rejects.toThrow('replacement');
+  expect(airdropAttempts.candidate).not.toHaveBeenCalled();
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+});
+it('does not pin a pasted hash until verified and accepts a correction', async () => {
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  const recover = { operation: Op.RecoverAirdrop, lease_id, hash };
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockRejectedValueOnce(new Error('wrong wallet'));
+  await expect(request(operator, recover)).rejects.toThrow('wrong wallet');
+  expect(ledger[0].hash).toBeUndefined();
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValue({ nonce: 1, calldata, receipt });
+  await request(operator, { ...recover, hash: replacementHash });
+  expect(ledger[0]).toMatchObject({ hash: replacementHash, confirmed: true });
+});
+it('allows only the original owner to recover a dismissed prompt with no wallet activity', async () => {
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  const abandon = { operation: Op.AbandonAirdrop, lease_id };
+  await expect(request(other, abandon)).rejects.toThrow('does not belong');
+  nonce.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+  await expect(request(operator, abandon)).rejects.toThrow('review');
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  await request(operator, abandon);
+  expect(ledger).toHaveLength(0);
+  await expect(request(other, reserve)).resolves.toHaveProperty('lease_id');
+});
+it('never abandons an already submitted batch', async () => {
+  const { lease_id } = await submitForRecovery();
+  await expect(
+    request(operator, { operation: Op.AbandonAirdrop, lease_id })
+  ).rejects.toThrow('cannot be cancelled');
+});
+it('avoids the signer lock for empty, wallet-only and settled status snapshots', async () => {
+  await status();
+  ledger = [{ id: 'one', wallet: operator, batches: [batch], nonce: 0 }];
+  await status();
+  ledger[0] = { ...ledger[0], hash, confirmed: true };
+  expect((await status()).reservations).toMatchObject([{ state: 'CONFIRMED' }]);
+  expect(dropForgeRepository.wallet).not.toHaveBeenCalled();
+  expect(chain.inspectDropForgeTransaction).not.toHaveBeenCalled();
+});
+it('rechecks under lock when a confirmed reservation is missing from Launch', async () => {
+  ledger = [
+    {
+      id: 'one',
+      wallet: operator,
+      batches: [batch],
+      nonce: 0,
+      hash,
+      confirmed: true
+    }
+  ];
+  const record = { data: testLaunchData() } as LaunchRecord;
+  jest.mocked(dropForgeRepository.find).mockResolvedValue(record);
+  jest.spyOn(dropForgeRepository, 'lockLaunch').mockResolvedValue(record);
+  jest.spyOn(dropForgeRepository, 'save').mockResolvedValue();
+  await status();
+  expect(dropForgeRepository.wallet).toHaveBeenCalledTimes(1);
+  expect(record.data.manual_transactions).toMatchObject([
+    { hash, batches: [batch] }
+  ]);
+  await status();
+  expect(dropForgeRepository.wallet).toHaveBeenCalledTimes(1);
+});
+
+it('holds automation for a pending replacement and credits the original if it wins instead', async () => {
+  const recover = await submitForRecovery();
+  replacementTx.mockResolvedValue(repriced);
+  const read = jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockResolvedValue(null);
+  await request(operator, recover);
+  const inspect = jest.fn().mockResolvedValue({ nonce: 4, calldata, receipt });
+  const held = await reconcileAirdrops(
+    ledger,
+    testConfig,
+    1,
+    null,
+    inspect,
+    {}
+  );
+  expect(held.held).toBe(true);
+  expect(inspect).not.toHaveBeenCalled();
+  read.mockImplementation(async (_provider, txHash) =>
+    txHash === hash ? receipt : null
+  );
+  const result = await reconcileAirdrops(
+    ledger,
+    testConfig,
+    1,
+    null,
+    inspect,
+    {}
+  );
+  expect(result.held).toBe(false);
+  expect(result.retained[0]).toMatchObject({ hash, confirmed: true });
+  expect(result.retained[0].replacement_hash).toBeUndefined();
+  expect(airdropAttempts.adopt).not.toHaveBeenCalled();
+});
+it('keeps the original and the replacement on RPC failure without hiding other batches', async () => {
+  const recover = await submitForRecovery();
+  replacementTx.mockResolvedValue(repriced);
+  jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockRejectedValue(new Error('RPC offline'));
+  ledger.push({
+    id: 'independent',
+    batches: [{ ...batch, action: 'TEAM_AIRDROP' }],
+    nonce: 4,
+    wallet: other
+  });
+  const result = await request(operator, recover);
+  expect(result.reservations).toMatchObject([
+    {
+      hash,
+      replacement_hash: replacementHash,
+      error: expect.stringContaining('reserved')
+    },
+    { id: 'independent', state: 'RESERVED' }
+  ]);
+  expect(airdropAttempts.release).not.toHaveBeenCalled();
 });

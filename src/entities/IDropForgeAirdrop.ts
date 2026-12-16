@@ -12,5 +12,10 @@ export class DropForgeAirdropEntity {
   @Column({ type: 'int', unsigned: true }) nonce!: number;
   @Column({ type: 'json' }) batches!: unknown;
   @Column({ type: 'varchar', length: 66, nullable: true }) hash!: string | null;
+  @Column({ type: 'json', nullable: true })
+  submission!: { nonce: number; digest: string } | null;
+  @Column({ type: 'varchar', length: 66, nullable: true }) replacement_hash!:
+    | string
+    | null;
   @Column({ type: 'boolean', default: false }) confirmed!: boolean;
 }

@@ -443,9 +443,9 @@ describeWithSeed(
         created_at: new Date(),
         updated_at: new Date(),
         card_id: CARD,
-        contract: MEMES_CONTRACT,
-        phase,
-        wallet: WALLET,
+        contract: MEMES_CONTRACT.toUpperCase(),
+        phase: phase.toUpperCase(),
+        wallet: WALLET.toUpperCase(),
         count: 1
       }))
     },

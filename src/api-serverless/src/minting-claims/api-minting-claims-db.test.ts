@@ -1,9 +1,10 @@
 import {
+  fetchMintingClaimByClaimId,
+  fetchMintingClaimByDropId,
   fetchMintingClaimsPage,
   updateMintingClaimIfEditable,
   updateMintingClaimIfNotUploading
 } from '@/api/minting-claims/api.minting-claims.db';
-import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { sqlExecutor } from '@/sql-executor';
 
 jest.mock('@/sql-executor', () => ({
@@ -31,10 +32,20 @@ it('looks up launch plan existence for the requested claim page and chain', asyn
       contract: '0xabc',
       limit: 10,
       offset: 20,
-      launchChainId: 1,
-      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      launchChainId: 1
     }
   );
+});
+
+it('does not access the distribution table on list or single claim reads', async () => {
+  const execute = jest.mocked(sqlExecutor.execute);
+  execute.mockClear().mockResolvedValue([]);
+  await fetchMintingClaimsPage('0xABC', 10, 0, null);
+  await fetchMintingClaimByClaimId('0xABC', 595);
+  await fetchMintingClaimByDropId('0xABC', 'drop');
+  expect(execute).toHaveBeenCalledTimes(3);
+  for (const [query] of execute.mock.calls)
+    expect(query).not.toMatch(/distribution|museum/i);
 });
 
 describe('updateMintingClaimIfEditable', () => {

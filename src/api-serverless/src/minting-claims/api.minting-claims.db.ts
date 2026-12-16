@@ -288,9 +288,6 @@ export async function fetchMintingAllowlists(
 
 export interface MintingClaimRow {
   collaboration_credit?: string | null;
-  network_museum_wallet?: string | null;
-  network_museum_entries?: number | string | null;
-  network_museum_count?: number | string | null;
   drop_id: string;
   contract: string;
   claim_id: number;
@@ -309,21 +306,23 @@ export interface MintingClaimRow {
   animation_details: string | null;
 }
 
-// The fixed allocation is written with the claim and survives subscription resets.
-const networkMuseumFields = `
-  museum.entries AS network_museum_entries,
-  CASE WHEN museum.entries = 1 THEN museum.wallet END AS network_museum_wallet,
-  museum.copies AS network_museum_count`;
-
-function joinNetworkMuseum(claimTable: string): string {
-  return `LEFT JOIN (
-    SELECT contract AS museum_contract, card_id AS museum_card_id, COUNT(*) AS entries,
-      MIN(wallet) AS wallet, SUM(count) AS copies
-    FROM ${DISTRIBUTION_TABLE}
-    WHERE phase = :museumPhase
-    GROUP BY contract, card_id
-  ) museum ON museum.museum_contract = ${claimTable}.contract
-    AND museum.museum_card_id = ${claimTable}.claim_id`;
+// Only legacy Team writes need to check for a conflicting saved allocation.
+export async function hasSavedMuseumAllocation(
+  contract: string,
+  cardId: number,
+  options: DbQueryOptions
+) {
+  const rows = await sqlExecutor.execute<{ present: number }>(
+    `SELECT 1 AS present FROM ${DISTRIBUTION_TABLE}
+     WHERE contract = :contract AND card_id = :cardId AND phase = :museumPhase LIMIT 1`,
+    {
+      contract: contract.toLowerCase(),
+      cardId,
+      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    },
+    options
+  );
+  return rows.length > 0;
 }
 
 export async function fetchMintingClaimByDropId(
@@ -332,16 +331,14 @@ export async function fetchMintingClaimByDropId(
   options?: DbQueryOptions
 ): Promise<MintingClaimRow | null> {
   const rows = await sqlExecutor.execute<MintingClaimRow>(
-    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit, ${networkMuseumFields}
+    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit
      FROM ${MINTING_CLAIMS_TABLE}
-     ${joinNetworkMuseum(MINTING_CLAIMS_TABLE)}
      WHERE contract = :contract
        AND drop_id = :dropId
      LIMIT 1`,
     {
       contract: contract.toLowerCase(),
-      dropId,
-      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      dropId
     },
     options
   );
@@ -354,16 +351,14 @@ export async function fetchMintingClaimByClaimId(
   options?: DbQueryOptions
 ): Promise<MintingClaimRow | null> {
   const rows = await sqlExecutor.execute<MintingClaimRow>(
-    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit, ${networkMuseumFields}
+    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit
      FROM ${MINTING_CLAIMS_TABLE}
-     ${joinNetworkMuseum(MINTING_CLAIMS_TABLE)}
      WHERE contract = :contract
        AND claim_id = :claimId
      LIMIT 1`,
     {
       contract: contract.toLowerCase(),
-      claimId,
-      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      claimId
     },
     options
   );
@@ -389,19 +384,16 @@ export async function fetchMintingClaimsPage(
   return sqlExecutor.execute<MintingClaimsPageRow>(
     `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details,
       (SELECT credit FROM ${MEME_COLLABORATIONS_TABLE} collaboration WHERE collaboration.drop_id = claim.drop_id) AS collaboration_credit,
-      ${networkMuseumFields},
       (:launchChainId IS NOT NULL AND EXISTS (SELECT 1 FROM ${DROP_FORGE_LAUNCHES_TABLE} launch
         WHERE launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id))) AS has_auto_launch_plan
      FROM ${MINTING_CLAIMS_TABLE} claim
-     ${joinNetworkMuseum('claim')}
      WHERE contract = :contract
      ORDER BY claim_id DESC LIMIT :limit OFFSET :offset`,
     {
       contract: contract.toLowerCase(),
       limit,
       offset,
-      launchChainId,
-      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      launchChainId
     }
   );
 }

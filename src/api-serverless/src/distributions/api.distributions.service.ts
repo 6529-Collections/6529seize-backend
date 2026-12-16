@@ -11,6 +11,7 @@ import {
 import {
   deleteMintingMerkleForPhase,
   fetchMintingClaimByClaimId,
+  hasSavedMuseumAllocation,
   insertMintingMerkleProofs,
   insertMintingMerkleRoot
 } from '@/api/minting-claims/api.minting-claims.db';
@@ -255,7 +256,13 @@ export async function replaceMemesTeamAirdrops(
     throw new LaunchSafetyError(
       'Build the claim before uploading Team airdrops'
     );
-  if (usesNetworkMuseumPolicy(Number(cardId), claim.network_museum_entries))
+  if (
+    usesNetworkMuseumPolicy(Number(cardId)) ||
+    (await hasSavedMuseumAllocation(contract, cardId, {
+      wrappedConnection: ctx.connection,
+      forcePool: DbPoolName.WRITE
+    }))
+  )
     throw new LaunchSafetyError(
       'Team airdrops are unavailable under the Network Museum policy'
     );

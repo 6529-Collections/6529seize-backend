@@ -27,13 +27,14 @@ it('classifies the Museum copy as free and the next copy to that wallet as a sub
   await expect(
     validateNonSubscriptionAirdrop({ ...museum, block: 101 }, manager)
   ).resolves.toMatchObject({ valid: false });
+  expect(query.mock.calls[0][0]).not.toMatch(/LOWER\(/i);
   expect(query).toHaveBeenNthCalledWith(1, expect.any(String), [
-    museum.to_address.toLowerCase(),
-    expect.any(String),
-    expect.any(String),
-    expect.any(String),
-    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM.toLowerCase(),
     MEMES_CONTRACT.toLowerCase(),
-    595
+    595,
+    'Airdrop',
+    'Airdrop - Artist',
+    'Airdrop - Team',
+    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+    museum.to_address.toLowerCase()
   ]);
 });

@@ -1,3 +1,9 @@
+import {
+  type AirdropPolicy,
+  recoverAirdrop,
+  rememberSubmission,
+  resolveReplacement
+} from './drop-forge.airdrop-recovery';
 import { randomUUID } from 'node:crypto';
 import type { RequestContext } from '@/request.context';
 import type { ApiDropForgeManualRequest as Request } from '@/api/generated/models/ApiDropForgeManualRequest';
@@ -60,6 +66,7 @@ function describe(attempt: AirdropAttempt, wallet: string, error?: string) {
     owned: owned(attempt, wallet),
     state,
     hash: attempt.hash,
+    replacement_hash: attempt.replacement_hash,
     error
   };
 }
@@ -88,11 +95,7 @@ async function assertLegacyMuseumClear(
   }
 }
 
-type ReconciliationPolicy = {
-  creator: string;
-  chainId: number;
-  confirmations: number;
-};
+type ReconciliationPolicy = AirdropPolicy;
 type ManualProof = NonNullable<
   LaunchRecord['data']['manual_transactions']
 >[number];
@@ -103,7 +106,10 @@ async function inspectReservation(
   policy: ReconciliationPolicy,
   claim: number,
   inspect: Inspect
-): Promise<{ receipt: ChainReceipt | null } | { error: string }> {
+): Promise<
+  | { receipt: ChainReceipt | null; calldata: string; nonce?: number }
+  | { error: string }
+> {
   try {
     const result = await inspect(policy.creator, claim, hash, attempt.wallet);
     if (result.nonce !== undefined && result.nonce < attempt.nonce)
@@ -113,6 +119,8 @@ async function inspectReservation(
     assertReservedTransfer(attempt.batches, result.calldata);
     const receipt = result.receipt;
     return {
+      calldata: result.calldata,
+      nonce: result.nonce,
       receipt:
         receipt &&
         receipt.confirmations >=
@@ -168,6 +176,18 @@ function attachProof(
   return false;
 }
 
+function proofFor(record: LaunchRecord | null, attempt: AirdropAttempt) {
+  return record?.data.manual_transactions?.find(
+    (p) => p.hash.toLowerCase() === attempt.hash
+  );
+}
+
+function settled(attempt: AirdropAttempt, record: LaunchRecord | null) {
+  if (!attempt.confirmed) return false;
+  const proof = proofFor(record, attempt);
+  return !record || !!proof?.batches || proof?.state === 'CONFIRMED';
+}
+
 async function reconcileAttempt(
   attempt: AirdropAttempt,
   policy: ReconciliationPolicy,
@@ -178,14 +198,8 @@ async function reconcileAttempt(
 ): Promise<{ changed?: boolean; released?: boolean; error?: string }> {
   const { hash, batches, id } = attempt;
   if (!hash) return {};
-  const proof = record?.data.manual_transactions?.find(
-    (p) => p.hash.toLowerCase() === hash
-  );
-  if (
-    attempt.confirmed &&
-    (!record || proof?.batches || proof?.state === 'CONFIRMED')
-  )
-    return {};
+  const proof = proofFor(record, attempt);
+  if (settled(attempt, record)) return {};
   const result = await inspectReservation(
     attempt,
     hash,
@@ -195,6 +209,8 @@ async function reconcileAttempt(
   );
   if ('error' in result) return result;
   const { receipt } = result;
+  if (!receipt)
+    await rememberSubmission(attempt, result.calldata, result.nonce, ctx);
   if (!attempt.confirmed && receipt?.status === 0) {
     await airdropAttempts.release(id, ctx);
     return { released: true, changed: markReverted(proof, receipt) };
@@ -212,6 +228,7 @@ async function reconcileAttempt(
     );
     await airdropAttempts.confirm(id, ctx);
     attempt.confirmed = true;
+    attempt.replacement_hash = undefined;
   }
   return { changed: attachProof(record, proof, hash, batches, action) };
 }
@@ -229,7 +246,22 @@ export async function reconcileAirdrops(
   const errors = new Map<string, string>();
   const released = new Set<string>();
   let changed = false;
+  let waiting = false;
   for (const attempt of attempts) {
+    const replacement = await resolveReplacement(policy, attempt, record, ctx);
+    if (replacement.error) {
+      errors.set(attempt.id, replacement.error);
+      continue;
+    }
+    if (replacement.waiting) {
+      waiting = true;
+      continue;
+    }
+    if (replacement.changed) changed = true;
+    if (replacement.released) {
+      released.add(attempt.id);
+      continue;
+    }
     const result = await reconcileAttempt(
       attempt,
       policy,
@@ -246,7 +278,7 @@ export async function reconcileAirdrops(
     changed,
     errors,
     retained: attempts.filter((a) => !released.has(a.id)),
-    held: errors.size > 0 || attempts.some((a) => !a.hash)
+    held: waiting || errors.size > 0 || attempts.some((a) => !a.hash)
   };
 }
 
@@ -301,7 +333,54 @@ async function reserve(
   return { lease_id: attempt.id, reservations: [describe(attempt, wallet)] };
 }
 
+async function releaseUnsent(
+  attempt: AirdropAttempt,
+  policy: Policy,
+  claim: number,
+  explicit: boolean,
+  ctx: RequestContext
+) {
+  if (
+    attempt.hash ||
+    attempt.confirmed ||
+    attempt.replacement_hash ||
+    attempt.submission
+  )
+    throw new LaunchSafetyError('A submitted airdrop cannot be cancelled');
+  const provider = getEthereumRpcProvider(policy.chainId);
+  const pending = await rpcWithDeadline(
+    provider.getTransactionCount(attempt.wallet, 'pending')
+  );
+  if (pending !== attempt.nonce)
+    throw new LaunchSafetyError(
+      'Wallet activity changed. Recover the transaction hash before retrying.'
+    );
+  if (explicit) {
+    // This operation is an explicit owner attestation, never a timeout.
+    const latest = await rpcWithDeadline(
+      provider.getTransactionCount(attempt.wallet, 'latest')
+    );
+    const record = await dropForgeRepository.find(
+      launchId(policy.chainId, policy.creator, claim),
+      ctx
+    );
+    const actions = new Set<string>(attempt.batches.map((b) => b.action));
+    const conflict = record?.data.manual_transactions?.some(
+      (p) =>
+        p.state === 'PENDING' &&
+        p.method === 'airdrop' &&
+        (!p.action || actions.has(p.action))
+    );
+    if (latest !== attempt.nonce || conflict)
+      throw new LaunchSafetyError(
+        'Wallet activity needs review. Keep the reservation and register the transaction.'
+      );
+  }
+  await airdropAttempts.release(attempt.id, ctx);
+}
+
 async function updateAttempt(
+  claim: number,
   request: Request,
   wallet: string,
   policy: Policy,
@@ -313,26 +392,49 @@ async function updateAttempt(
     throw new LaunchSafetyError(
       'Airdrop reservation does not belong to this wallet'
     );
-  if (request.operation === 'REJECT_AIRDROP') {
-    if (attempt.hash)
-      throw new LaunchSafetyError('A submitted airdrop cannot be cancelled');
-    const provider = getEthereumRpcProvider(policy.chainId);
-    const count = await rpcWithDeadline(
-      provider.getTransactionCount(wallet, 'pending')
+  if (
+    request.operation === 'REJECT_AIRDROP' ||
+    request.operation === 'ABANDON_AIRDROP'
+  )
+    return releaseUnsent(
+      attempt,
+      policy,
+      claim,
+      request.operation === 'ABANDON_AIRDROP',
+      ctx
     );
-    if (count !== attempt.nonce)
-      throw new LaunchSafetyError(
-        'Wallet activity changed. Recover the transaction hash before retrying.'
-      );
-    await airdropAttempts.release(attempt.id, ctx);
-    return;
-  }
+  if (request.operation === 'RECOVER_AIRDROP')
+    return recoverAirdrop(
+      policy,
+      claim,
+      attempt,
+      request.hash!.toLowerCase(),
+      ctx
+    );
   const hash = request.hash!.toLowerCase();
   if (attempt.hash && attempt.hash !== hash)
     throw new LaunchSafetyError(
       'A different transaction is already registered for this batch'
     );
   if (!attempt.hash) await airdropAttempts.record(attempt.id, hash, ctx);
+}
+
+// Snapshot reads are advisory. A new send always rechecks under the signer lock.
+async function statusSnapshot(
+  id: string,
+  wallet: string,
+  ctx: RequestContext
+): Promise<Response | null> {
+  const attempts = await airdropAttempts.list(id, ctx, 'snapshot');
+  if (attempts.some((a) => a.hash && !a.confirmed)) return null;
+  if (attempts.some((a) => a.confirmed)) {
+    const record = await dropForgeRepository.find(id, ctx);
+    if (attempts.some((a) => a.confirmed && !settled(a, record))) return null;
+  }
+  return {
+    lease_id: null,
+    reservations: attempts.map((a) => describe(a, wallet))
+  };
 }
 
 export async function coordinateAirdrop(
@@ -343,6 +445,10 @@ export async function coordinateAirdrop(
 ): Promise<Response> {
   const policy = getDropForgePolicy();
   const id = launchId(policy.chainId, policy.creator, claim);
+  if (request.operation === 'AIRDROP_STATUS') {
+    const snapshot = await statusSnapshot(id, wallet, ctx);
+    if (snapshot) return snapshot;
+  }
   const lock = launchConfigured()
     ? `${policy.chainId}:${getDropForgeConfig().signer.toLowerCase()}`
     : `manual:${policy.chainId}`;
@@ -359,7 +465,7 @@ export async function coordinateAirdrop(
             );
           return reserve(policy, claim, id, wallet, request, attempts, tx);
         }
-        await updateAttempt(request, wallet, policy, attempts, tx);
+        await updateAttempt(claim, request, wallet, policy, attempts, tx);
         return undefined;
       },
       ctx

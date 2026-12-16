@@ -191,6 +191,7 @@ export async function fetchDistributionPhaseAirdrops(
   phase:
     | typeof DISTRIBUTION_PHASE_AIRDROP_ARTIST
     | typeof DISTRIBUTION_PHASE_AIRDROP_TEAM
+    | typeof DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
 ): Promise<PhaseAirdrop[]> {
   return sqlExecutor.execute<PhaseAirdrop>(
     `SELECT wallet, count as amount 

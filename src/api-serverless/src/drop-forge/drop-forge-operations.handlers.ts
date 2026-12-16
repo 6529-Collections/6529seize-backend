@@ -1,7 +1,10 @@
 import { coordinateAirdrop } from '@/drop-forge/drop-forge.airdrops';
 import { airdropCategories } from '@/drop-forge/drop-forge.airdrop-allocations';
 import * as Joi from 'joi';
-import { isAddress } from 'ethers';
+import { isAddress, ZeroAddress } from 'ethers';
+import { fetchDistributionPhaseAirdrops } from '@/api/distributions/api.distributions.db';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import type { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { getAuthenticatedWalletOrNull } from '@/api/auth/auth';
 import { authenticateSubscriptionsAdmin } from '@/api/subscriptions/api.subscriptions.allowlist';
 import { assertLaunchAccess, mapLaunch } from '@/drop-forge/drop-forge.service';
@@ -30,6 +33,7 @@ import {
   ReadyDropForgeLaunchRequest,
   UpdateDropForgeMetadataRequest,
   CoordinateDropForgeManualActionRequest,
+  GetDropForgeMuseumAirdropRequest,
   GetLatestDropForgeProcessRequest,
   GetDropForgePreparationRequest,
   GetDropForgeCompletedListRequest
@@ -91,6 +95,30 @@ export async function updateDropForgeMetadata(
     );
   });
 }
+export async function getDropForgeMuseumAirdrop(
+  req: GetDropForgeMuseumAirdropRequest
+): Promise<PhaseAirdrop> {
+  const { contract, claim_id } = getValidatedByJoiOrThrow(req.params, params);
+  await assertLaunchAccess(getAuthenticatedWalletOrNull(req), contract);
+  const rows = await fetchDistributionPhaseAirdrops(
+    contract,
+    claim_id,
+    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  const [entry] = rows;
+  if (
+    rows.length !== 1 ||
+    !isAddress(entry.wallet) ||
+    entry.wallet === ZeroAddress ||
+    Number(entry.amount) !== 1
+  ) {
+    throw new BadRequestException(
+      'Expected one Network Museum wallet with one copy. Check the distribution.'
+    );
+  }
+  return { wallet: entry.wallet, amount: 1 };
+}
+
 export async function coordinateDropForgeManualAction(
   req: CoordinateDropForgeManualActionRequest
 ): Promise<ApiDropForgeManualResponse> {
@@ -118,6 +146,8 @@ export async function coordinateDropForgeManualAction(
             'AIRDROP_STATUS',
             'RESERVE_AIRDROP',
             'RECORD_AIRDROP',
+            'RECOVER_AIRDROP',
+            'ABANDON_AIRDROP',
             'REJECT_AIRDROP'
           )
           .required(),
@@ -156,13 +186,18 @@ export async function coordinateDropForgeManualAction(
         lease_id: Joi.string()
           .guid()
           .when('operation', {
-            is: Joi.valid('RECORD_AIRDROP', 'REJECT_AIRDROP'),
+            is: Joi.valid(
+              'RECORD_AIRDROP',
+              'REJECT_AIRDROP',
+              'ABANDON_AIRDROP',
+              'RECOVER_AIRDROP'
+            ),
             then: Joi.required()
           }),
         hash: Joi.string()
           .pattern(/^0x[\da-fA-F]{64}$/)
           .when('operation', {
-            is: Joi.valid('SUBMIT', 'RECORD_AIRDROP'),
+            is: Joi.valid('SUBMIT', 'RECORD_AIRDROP', 'RECOVER_AIRDROP'),
             then: Joi.required(),
             otherwise: Joi.forbidden()
           })

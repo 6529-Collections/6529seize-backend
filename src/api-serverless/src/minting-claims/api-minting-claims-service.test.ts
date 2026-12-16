@@ -35,6 +35,7 @@ jest.mock('@/minting-claims/media-inspector', () => ({
 jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
   fetchMaxSeasonId: jest.fn(),
   fetchMintingClaimByClaimId: jest.fn(),
+  hasSavedMuseumAllocation: jest.fn().mockResolvedValue(false),
   updateMintingClaimIfEditable: jest.fn(),
   updateMintingClaim: jest.fn()
 }));
@@ -491,10 +492,7 @@ describe('patchMintingClaim', () => {
   it('does not recreate the old Museum allocation when an edition size changes', async () => {
     const existing = baseClaim({
       claim_id: 595,
-      edition_size: null,
-      network_museum_wallet: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c',
-      network_museum_entries: 1,
-      network_museum_count: 1
+      edition_size: null
     });
     const updated = { ...existing, edition_size: 328 };
     fetchMintingClaimByClaimIdMock

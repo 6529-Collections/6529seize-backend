@@ -1,3 +1,4 @@
+import * as chain from './drop-forge.chain';
 import { coordinateAirdrop } from './drop-forge.airdrops';
 import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
 import * as policy from './drop-forge.policy';
@@ -463,3 +464,101 @@ it.each([
     ).rejects.toThrow('already reserved');
   }
 );
+
+it('keeps a speed-up and verified wallet nonce across separate manual-only requests until the replacement confirms', async () => {
+  jest.mocked(config.launchConfigured).mockReturnValue(false);
+  const chainId = 11155111;
+  jest
+    .spyOn(policy, 'getDropForgePolicy')
+    .mockReturnValue({ ...testConfig, chainId } as ReturnType<
+      typeof policy.getDropForgePolicy
+    >);
+  const wallet = testConfig.signer;
+  const recipient = testSource.rows[0].wallet;
+  const calldata = claimAbi.encodeFunctionData('airdrop', [
+    testConfig.creator,
+    1,
+    [recipient],
+    [1]
+  ]);
+  const original = '0x' + 'aa'.repeat(32);
+  const replacement = '0x' + 'bb'.repeat(32);
+  const receipt = {
+    status: 1,
+    confirmations: 6,
+    blockHash: 'canonical',
+    blockNumber: 1,
+    fee_wei: '0'
+  };
+  const nonce = 7;
+  jest.mocked(rpc.getEthereumRpcProvider).mockReturnValue({
+    getTransactionCount: async () => 5,
+    getTransaction: async (hash: string) =>
+      hash === replacement
+        ? {
+            from: wallet,
+            to: testConfig.proxy,
+            chainId: BigInt(chainId),
+            value: BigInt(0),
+            nonce,
+            data: calldata
+          }
+        : null
+  } as unknown as JsonRpcProvider);
+  const inspect = jest
+    .spyOn(chain, 'inspectDropForgeTransaction')
+    .mockResolvedValueOnce({ calldata, nonce, receipt: null });
+  const read = jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockResolvedValue(null);
+  const reserve = {
+    operation: Op.ReserveAirdrop,
+    batches: [
+      {
+        action: 'PHASE0_AIRDROP',
+        recipients: [{ wallet: recipient, amount: 1 }]
+      }
+    ]
+  };
+  const lease_id = (await coordinateAirdrop(1, wallet, reserve, {})).lease_id!;
+  await coordinateAirdrop(
+    1,
+    wallet,
+    { operation: Op.RecordAirdrop, lease_id, hash: original },
+    {}
+  );
+  await coordinateAirdrop(
+    1,
+    wallet,
+    { operation: Op.RecoverAirdrop, lease_id, hash: replacement },
+    {}
+  );
+  const status = () =>
+    coordinateAirdrop(
+      1,
+      testConfig.receiver,
+      { operation: Op.AirdropStatus },
+      {}
+    );
+  expect((await status()).reservations).toMatchObject([
+    {
+      owned: false,
+      hash: original,
+      replacement_hash: replacement,
+      state: 'SUBMITTED'
+    }
+  ]);
+  await expect(
+    coordinateAirdrop(1, testConfig.receiver, reserve, {})
+  ).rejects.toThrow('already reserved');
+  read.mockResolvedValue(receipt);
+  inspect.mockResolvedValue({ calldata, nonce, receipt });
+  expect((await status()).reservations).toMatchObject([
+    { hash: replacement, state: 'CONFIRMED' }
+  ]);
+  expect((await status()).reservations?.[0]?.replacement_hash).toBeUndefined();
+  expect(inspect).toHaveBeenCalledTimes(2);
+  await expect(
+    coordinateAirdrop(1, testConfig.receiver, reserve, {})
+  ).rejects.toThrow('already completed');
+});

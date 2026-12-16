@@ -404,6 +404,7 @@ import { CreateDirectMessageWaveRequest as CreateDirectMessageWaveRequestModel }
 import { DistributionPhotoCompleteRequest } from '@/api/generated/models/DistributionPhotoCompleteRequest';
 import { DistributionPhotoCompleteResponse } from '@/api/generated/models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '@/api/generated/models/DistributionPhotosPage';
+import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 
 export interface ArtworkDocumentationGetDocumentationContextPathParams {
   "id": string;
@@ -2233,6 +2234,23 @@ export type UpdateDropForgeMetadataRequest = Request<
   ApiResponse<UpdateDropForgeMetadataResponse>,
   never,
   UpdateDropForgeMetadataQuery,
+  Record<string, never>
+>;
+
+export interface GetDropForgeMuseumAirdropPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type GetDropForgeMuseumAirdropQuery = Record<string, never>;
+
+export type GetDropForgeMuseumAirdropResponse = PhaseAirdrop;
+
+export type GetDropForgeMuseumAirdropRequest = Request<
+  GetDropForgeMuseumAirdropPathParams,
+  ApiResponse<GetDropForgeMuseumAirdropResponse>,
+  never,
+  GetDropForgeMuseumAirdropQuery,
   Record<string, never>
 >;
 

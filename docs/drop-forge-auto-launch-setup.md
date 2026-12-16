@@ -314,7 +314,7 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 
 | Order | Deployment unit | What must be available before continuing |
 | ----- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Verify the evidence column `museum_transfer` and the unique chain and hash index on `drop_forge_airdrops`. |
+| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Verify the evidence column `museum_transfer`. On `drop_forge_airdrops`, verify the `submission` and `replacement_hash` columns and the unique chain and hash index. |
 | 2 | Existing `transactionsLoop` service | The configured creator consumer completes normal discovery. After enabling Automatic launch, inspect the bounded finalized scan coverage before post-mint execution |
 | 3 | New `dropForgeLaunchHandler` | Launch Lambda, queue/DLQ, alarms and shared Scheduler group |
 | 4 | New `memesDistributionHandler` | Distribution Lambda, queue/DLQ and alarms; watchdogs use the group from step 3 |
