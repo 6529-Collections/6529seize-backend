@@ -21,10 +21,17 @@ import {
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
-  normalizeSubscriptionEligibility
+  normalizeSubscriptionEligibility,
+  SUBSCRIPTION_OPENING_CARDS,
+  SubscriptionEligibilityForecast
 } from './subscription-eligibility';
 
-export const SUBSCRIPTION_OPENING_CARDS = 3;
+export {
+  SUBSCRIPTION_OPENING_CARDS,
+  getRolloverCardEligibility,
+  getSubscriptionCardCounts,
+  type SubscriptionEligibilityForecast
+} from './subscription-eligibility';
 const ELIGIBILITY_KEYS_CHUNK_SIZE = 5000;
 const PRIMARY = { forcePool: DbPoolName.WRITE };
 
@@ -51,58 +58,10 @@ interface SeasonVerification extends CardRange {
   readonly ownershipVerified?: true;
 }
 
-interface SubscriptionRolloverForecast {
-  readonly firstTokenId: number;
-  readonly lastTokenId: number;
-  /** Zero only for the preview while the preceding season’s final mint is outstanding. */
-  readonly nextCardPosition: number;
-  readonly previousSeasonEligibility: number;
-  readonly previousSeasonEstimated?: boolean;
-  readonly currentSeasonEligibility: number | null;
-}
-
-export interface SubscriptionEligibilityForecast {
-  readonly nextEligibility: number;
-  readonly rollover?: SubscriptionRolloverForecast;
-}
-
-export function getRolloverCardEligibility(
-  tokenId: number,
-  rollover: SubscriptionRolloverForecast | undefined
+export async function loadSubscriptionSeasons(
+  db: SqlExecutor,
+  options?: DbQueryOptions
 ) {
-  if (!rollover || tokenId < rollover.firstTokenId) return undefined;
-  const position = tokenId - rollover.firstTokenId + 1;
-  if (position <= SUBSCRIPTION_OPENING_CARDS) {
-    return {
-      count: rollover.previousSeasonEligibility,
-      estimated:
-        rollover.nextCardPosition === 0 || !!rollover.previousSeasonEstimated
-    };
-  }
-  if (
-    rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS &&
-    tokenId <= rollover.lastTokenId
-  ) {
-    return { count: rollover.currentSeasonEligibility, estimated: true };
-  }
-  return undefined;
-}
-
-export function getSubscriptionCardCounts(
-  tokenId: number,
-  { nextEligibility, rollover }: SubscriptionEligibilityForecast
-) {
-  const defaultCount =
-    getRolloverCardEligibility(tokenId, rollover)?.count ?? nextEligibility;
-  return {
-    defaultCount,
-    // A projection can grow before cutoff. Keep the existing request range
-    // and also allow a request for editions the target card already projects.
-    requestLimit: Math.max(nextEligibility, defaultCount)
-  };
-}
-
-async function loadSeasons(db: SqlExecutor, options?: DbQueryOptions) {
   return db.execute<IndexedSeason>(
     `SELECT id, start_index, end_index, \`count\` FROM ${MEMES_SEASONS_TABLE}
      ORDER BY id DESC LIMIT 2`,
@@ -139,7 +98,7 @@ export async function fetchSubscriptionEligibilityBasis(
   db: SqlExecutor,
   options?: DbQueryOptions
 ): Promise<SubscriptionEligibilityBasis | null> {
-  const [latest, previous] = await loadSeasons(db, options);
+  const [latest, previous] = await loadSubscriptionSeasons(db, options);
   return latest ? selectBasis(latest, previous) : null;
 }
 
@@ -147,7 +106,10 @@ export async function fetchSubscriptionEligibilityBasis(
 export async function fetchDailySubscriptionEligibilityBasis(
   tokenId: number
 ): Promise<SubscriptionEligibilityBasis> {
-  const [latest, previous] = await loadSeasons(sqlExecutor, PRIMARY);
+  const [latest, previous] = await loadSubscriptionSeasons(
+    sqlExecutor,
+    PRIMARY
+  );
   if (!latest && tokenId === 1) return { seasonId: null };
   if (
     !latest ||
@@ -294,6 +256,7 @@ function forecastWindow(latest: IndexedSeason | undefined) {
 }
 
 async function projectOpeningEligibility(
+  db: SqlExecutor,
   keys: readonly string[],
   seasonId: number,
   openingCards: CardRange,
@@ -303,16 +266,12 @@ async function projectOpeningEligibility(
 
   // Keep the last complete projection if the season index advances before
   // the mint transactions or consolidated ownership for the newest card.
-  const { ready } = await loadOwnership(sqlExecutor, openingCards, options);
+  const { ready } = await loadOwnership(db, openingCards, options);
   if (ready) {
-    return fetchSubscriptionSets(
-      sqlExecutor,
-      keys,
-      { seasonId, openingCards },
-      options
-    );
+    return fetchSubscriptionSets(db, keys, { seasonId, openingCards }, options);
   }
   return projectOpeningEligibility(
+    db,
     keys,
     seasonId,
     {
@@ -342,16 +301,30 @@ export async function fetchSubscriptionEligibilityForecasts(
   options?: DbQueryOptions
 ): Promise<Map<string, SubscriptionEligibilityForecast>> {
   const keys = distinctKeysOf(consolidationKeys);
-  const forecasts = new Map<string, SubscriptionEligibilityForecast>();
-  if (!keys.length) return forecasts;
+  if (!keys.length) return new Map();
+  const seasons = await loadSubscriptionSeasons(sqlExecutor, options);
+  return readSubscriptionEligibilityForecasts(
+    sqlExecutor,
+    keys,
+    seasons,
+    options
+  );
+}
 
-  const [latest, previous] = await loadSeasons(sqlExecutor, options);
+// Coverage loads the season index once for all of its account batches.
+export async function readSubscriptionEligibilityForecasts(
+  db: SqlExecutor,
+  keys: readonly string[],
+  [latest, previous]: readonly IndexedSeason[],
+  options?: DbQueryOptions
+): Promise<Map<string, SubscriptionEligibilityForecast>> {
+  const forecasts = new Map<string, SubscriptionEligibilityForecast>();
   const count = Number(latest?.count ?? 0);
   const opening = count > 0 && count <= SUBSCRIPTION_OPENING_CARDS;
   const season = opening ? previous : latest;
   const readSeason = () =>
     readSubscriptionSets(
-      sqlExecutor,
+      db,
       keys,
       season
         ? { seasonId: Number(season.id), verifySeason: seasonRange(season) }
@@ -361,6 +334,7 @@ export async function fetchSubscriptionEligibilityForecasts(
   const readOpening = () =>
     opening
       ? projectOpeningEligibility(
+          db,
           keys,
           Number(latest.id),
           seasonRange(latest),

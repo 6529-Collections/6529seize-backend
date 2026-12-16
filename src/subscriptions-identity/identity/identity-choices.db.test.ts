@@ -268,6 +268,34 @@ const count = (token: number, n: number): SubscriptionChange => ({
   count: n
 });
 
+async function seedOpeningCard() {
+  await insertFilled(MEMES_SEASONS_TABLE, {
+    id: 2,
+    start_index: 100,
+    end_index: 100,
+    count: 1
+  });
+  await insertFilled(NFT_OWNERS_CONSOLIDATION_TABLE, {
+    consolidation_key: W,
+    contract: MEMES_CONTRACT,
+    token_id: 100,
+    balance: 5
+  });
+  await insertFilled(TRANSACTIONS_TABLE, {
+    transaction: 'opening-mint',
+    from_address: NULL_ADDRESS,
+    to_address: W,
+    contract: MEMES_CONTRACT,
+    token_id: 100,
+    token_count: 5,
+    block: 1
+  });
+  await insertFilled(NFT_OWNERS_SYNC_STATE_TABLE, {
+    id: 1,
+    block_reference: 1
+  });
+}
+
 const upcoming: CardSeed[] = [
   { token: 102, subscribed: false, count: 1, automatic: false },
   { token: 103, subscribed: true, count: 1, automatic: true },
@@ -451,6 +479,38 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
     }
   );
 
+  it.each([
+    { type: 'subs.mode' as const, automatic: true },
+    { type: 'subs.all-editions' as const, all: true }
+  ])(
+    'syncs both open groups on $type and preserves overrides and priority',
+    async (change) => {
+      await seedBoth({
+        balance: 1,
+        mode: {
+          automatic: change.type !== 'subs.mode',
+          all: change.type !== 'subs.all-editions'
+        },
+        eligibility: 10,
+        cards: [
+          { token: 102, subscribed: true, count: 1, automatic: true },
+          { token: 103, subscribed: true, count: 1, automatic: true },
+          { token: 104, subscribed: true, count: 7, automatic: false }
+        ]
+      });
+      await seedOpeningCard();
+      await legacyChange(change);
+      await identityChange(change);
+      const legacy = await stateOf('legacy');
+      expect(legacy.cards).toEqual([
+        [102, 1, 10, 1, 'kept'],
+        [103, 1, 5, 1, 'kept'],
+        [104, 1, 7, 0, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(legacy);
+    }
+  );
+
   it('uses the same card-4 opt-in default and request limit as the legacy writer', async () => {
     await seedBoth({
       balance: 1,
@@ -458,31 +518,7 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
       cards: [],
       eligibility: 2
     });
-    await insertFilled(MEMES_SEASONS_TABLE, {
-      id: 2,
-      start_index: 100,
-      end_index: 100,
-      count: 1
-    });
-    await insertFilled(NFT_OWNERS_CONSOLIDATION_TABLE, {
-      consolidation_key: W,
-      contract: MEMES_CONTRACT,
-      token_id: 100,
-      balance: 5
-    });
-    await insertFilled(TRANSACTIONS_TABLE, {
-      transaction: 'opening-mint',
-      from_address: NULL_ADDRESS,
-      to_address: W,
-      contract: MEMES_CONTRACT,
-      token_id: 100,
-      token_count: 5,
-      block: 1
-    });
-    await insertFilled(NFT_OWNERS_SYNC_STATE_TABLE, {
-      id: 1,
-      block_reference: 1
-    });
+    await seedOpeningCard();
 
     const card = {
       type: 'subs.card',

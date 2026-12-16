@@ -10,9 +10,7 @@ import {
 import { DbQueryOptions } from '@/db-query.options';
 import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
-import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
 import {
-  MINIMUM_SUBSCRIPTION_ELIGIBILITY,
   SUBSCRIPTION_OVER_ELIGIBILITY,
   subscriptionOverEligibilityMessage
 } from '@/subscriptionsDaily/subscription-eligibility';
@@ -131,15 +129,6 @@ async function modeOf(
     : null;
 }
 
-async function eligibilityOf(scope: ChoiceScope): Promise<number> {
-  const key = scope.consolidationKey.toLowerCase();
-  return (
-    (await fetchSubscriptionEligibilityForKeys([key], scope.options)).get(
-      key
-    ) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY
-  );
-}
-
 async function cardRowsAfter(
   scope: ChoiceScope,
   tokenId: number
@@ -174,33 +163,34 @@ async function assertOpen(scope: ChoiceScope, tokenId: number): Promise<void> {
   }
 }
 
-/**
- * The legacy quantity sync for one identity: with automatic mode and all
- * editions on, its automatic rows for cards still open to changes
- * take the eligibility as their count, keeping their time.
- */
-function countSync(
+// Keep each automatic row's priority when its projected quantity changes.
+async function countSync(
+  scope: ChoiceScope,
   rows: readonly CardRow[],
-  mode: { automatic: boolean; subscribeAllEditions: boolean },
-  eligibility: number
-): CardEffect[] {
-  if (!mode.automatic || !mode.subscribeAllEditions) {
-    return [];
-  }
-  return rows
-    .filter(
-      (row) =>
-        row.subscribed &&
-        row.automaticSubscription &&
-        row.subscribedCount !== eligibility
-    )
-    .map((row) => ({
+  mode: { automatic: boolean; subscribeAllEditions: boolean }
+): Promise<CardEffect[]> {
+  if (!mode.automatic || !mode.subscribeAllEditions) return [];
+  const automatic = rows.filter(
+    (row) => row.subscribed && row.automaticSubscription
+  );
+  if (!automatic.length) return [];
+  const forecast = await fetchSubscriptionEligibilityForecast(
+    scope.consolidationKey,
+    scope.options
+  );
+  const updates: CardEffect[] = [];
+  for (const row of automatic) {
+    const { defaultCount } = getSubscriptionCardCounts(row.tokenId, forecast);
+    if (row.subscribedCount === defaultCount) continue;
+    updates.push({
       contract: MEMES_CONTRACT,
       tokenId: row.tokenId,
-      op: 'update' as const,
-      subscribedCount: eligibility,
+      op: 'update',
+      subscribedCount: defaultCount,
       touch: false
-    }));
+    });
+  }
+  return updates;
 }
 
 function effects(
@@ -239,11 +229,10 @@ async function modeEffects(
     flips.includes(row) ? { ...row, subscribed: automatic } : row
   );
   const current = await modeOf(scope);
-  const sync = countSync(
-    after,
-    { automatic, subscribeAllEditions: current?.subscribeAllEditions ?? false },
-    await eligibilityOf(scope)
-  );
+  const sync = await countSync(scope, after, {
+    automatic,
+    subscribeAllEditions: current?.subscribeAllEditions ?? false
+  });
   const line = automatic ? 'Subscribed to' : 'Unsubscribed from';
   return effects(scope, {
     mode: { automatic },
@@ -279,11 +268,10 @@ async function allEditionsEffects(
 ): Promise<ChoiceEffects> {
   const cutoff = await getSubscriptionCutoffMemeId(scope.options);
   const current = await modeOf(scope);
-  const sync = countSync(
-    await cardRowsAfter(scope, cutoff),
-    { automatic: current?.automatic ?? false, subscribeAllEditions: all },
-    await eligibilityOf(scope)
-  );
+  const sync = await countSync(scope, await cardRowsAfter(scope, cutoff), {
+    automatic: current?.automatic ?? false,
+    subscribeAllEditions: all
+  });
   return effects(scope, {
     mode: { subscribeAllEditions: all },
     cards: sync,

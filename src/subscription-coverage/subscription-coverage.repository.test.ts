@@ -8,10 +8,11 @@ function createExecutor(
   eligibilityRows: ReadonlyArray<{
     readonly consolidation_key: string;
     readonly sets: number | string;
+    readonly unique_cards?: number;
   }> = []
 ) {
   const execute = jest.fn(
-    async (sql: string, params?: { seasonId?: number }) => {
+    async (sql: string, params?: { seasonId?: number; cardCount?: number }) => {
       if (sql.includes('FROM memes_seasons')) {
         return [
           { id: 16, start_index: 527, end_index: 527, count: 1 },
@@ -86,6 +87,11 @@ describe('SubscriptionCoverageRepository source loading', () => {
         subscribeAllEditions: true
       },
       eligibilityCount: 1,
+      rollover: expect.objectContaining({
+        nextCardPosition: 2,
+        previousSeasonEligibility: 1,
+        currentSeasonEligibility: null
+      }),
       selections: [
         {
           tokenId: 528,
@@ -108,7 +114,7 @@ describe('SubscriptionCoverageRepository source loading', () => {
   it('uses previous-season sets for coverage after the first drop', async () => {
     const { executor } = createExecutor([
       { consolidation_key: 'zero-sets', sets: 0 },
-      { consolidation_key: 'multiple-sets', sets: '3' }
+      { consolidation_key: 'multiple-sets', sets: '3', unique_cards: 37 }
     ]);
     const repository = new SubscriptionCoverageRepository(() => executor);
 
@@ -121,6 +127,47 @@ describe('SubscriptionCoverageRepository source loading', () => {
     expect(result.get('zero-sets')?.eligibilityCount).toBe(1);
     expect(result.get('multiple-sets')?.eligibilityCount).toBe(3);
     expect(result.get('missing-row')?.eligibilityCount).toBe(1);
+  });
+
+  it('rechecks incomplete multi-set totals and reads the opening projection in batches', async () => {
+    const { executor, execute } = createExecutor([
+      { consolidation_key: 'skipped', sets: 10, unique_cards: 36 },
+      { consolidation_key: 'complete', sets: 10, unique_cards: 37 }
+    ]);
+    jest.mocked(executor.oneOrNull).mockResolvedValue({
+      indexed_cards: 1,
+      mint_block: 11,
+      owner_block: 12,
+      pending_mint_owner: 0
+    });
+    const read = execute.getMockImplementation()!;
+    execute.mockImplementation(async (sql, params) => {
+      if (sql.includes('FROM nft_owners_consolidation')) {
+        return params?.cardCount === 1
+          ? [{ consolidation_key: 'complete', sets: 5 }]
+          : [];
+      }
+      return read(sql, params);
+    });
+    const repository = new SubscriptionCoverageRepository(() => executor);
+    const result = await repository.loadSourceData(
+      ['skipped', 'complete'],
+      [528, 529, 530],
+      {}
+    );
+    expect(result.get('skipped')?.eligibilityCount).toBe(1);
+    expect(result.get('complete')?.eligibilityCount).toBe(10);
+    expect(result.get('complete')?.rollover?.currentSeasonEligibility).toBe(5);
+    const holdings = execute.mock.calls
+      .filter(([sql]) => sql.includes('FROM nft_owners_consolidation'))
+      .map(([, params]) => params);
+    expect(holdings).toHaveLength(2);
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ chunk: ['skipped'], cardCount: 37 })
+    );
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ chunk: ['complete', 'skipped'], cardCount: 1 })
+    );
   });
 
   it('routes only a single canonical profile row', async () => {

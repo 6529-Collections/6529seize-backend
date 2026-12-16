@@ -56,10 +56,10 @@ required.
 
 The first three cards of a season use the preceding season's complete set
 count. Card 4 onward uses complete sets of the current season's released cards.
-An account without a qualifying set has a minimum eligibility of one. The
-funding forecast uses the next drop as its estimate. During rollover, the
-profile shows previous-season eligibility for the opening three cards and a
-separate estimate for card 4 onward. The estimate uses complete sets of the
+An account without a qualifying set has a minimum eligibility of one.
+During rollover, the profile shows the previous season's eligibility for
+the opening three cards and a separate estimate for card 4 onward.
+The estimate uses complete sets of the
 opening cards whose mints and ownership are indexed so far. Until card 1 is
 indexed, there is no current-season estimate.
 
@@ -76,10 +76,13 @@ card's estimate when one is available. A lower estimate or allocation leaves
 a manual request intact.
 Finalization caps the request by eligibility and available balance.
 
-The profile, quantity checks and public report share the same forecast.
-The report reads automatic all-editions forecasts in batches and applies
-each card's estimate. While card 4 has no estimate, the report uses the
-next drop's eligibility. Manual requests and opt-outs still take precedence.
+The profile, quantity checks, public report, funding forecast and automatic
+quantity updates use the same estimates for each card. Until card 4 has an
+estimate, calculations for later cards use the next drop's eligibility.
+Manual requests and opt-outs still take precedence. For example, with all
+eligible editions selected, a balance for 15 editions covers card 3 at 10
+and card 4 at 5. For a saved request of 7 on card 4, the forecast counts
+5 editions. The request stays at 7 unless the owner changes it.
 
 When an account reports multiple sets and its distinct card count differs
 from the season's released card count, forecasts and daily lists check that

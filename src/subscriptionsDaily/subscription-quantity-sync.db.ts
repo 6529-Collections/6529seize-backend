@@ -7,14 +7,18 @@ import { getSubscriptionCutoffMemeId } from '@/api/subscriptions/subscription-cu
 import { DbQueryOptions } from '@/db-query.options';
 import { RequestContext } from '@/request.context';
 import { sqlExecutor } from '@/sql-executor';
-import { fetchSubscriptionEligibilityForKeys } from './db.subscriptions';
-import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from './subscription-eligibility';
+import { fetchSubscriptionEligibilityForecasts } from './subscription-eligibility.db';
+import {
+  getSubscriptionCardCounts,
+  MINIMUM_SUBSCRIPTION_ELIGIBILITY
+} from './subscription-eligibility';
 import { invalidateUpcomingSubscriptionCaches } from './subscription-cache';
 
 const BATCH_SIZE = 500;
 
 interface AutomaticSubscriptionQuantity {
   id: number;
+  token_id: number;
   consolidation_key: string;
   subscribed_count: number;
 }
@@ -109,7 +113,7 @@ async function fetchAutomaticQuantityPage(
   options: DbQueryOptions
 ): Promise<AutomaticSubscriptionQuantity[]> {
   return sqlExecutor.execute<AutomaticSubscriptionQuantity>(
-    `SELECT subscription.id, subscription.consolidation_key, subscription.subscribed_count
+    `SELECT subscription.id, subscription.token_id, subscription.consolidation_key, subscription.subscribed_count
          FROM ${SUBSCRIPTIONS_NFTS_TABLE} subscription
          JOIN ${SUBSCRIPTIONS_MODE_TABLE} mode USING (consolidation_key)
          WHERE subscription.contract = :contract AND subscription.token_id > :cutoff
@@ -127,16 +131,19 @@ async function synchronizeBatch(
   subscriptions: AutomaticSubscriptionQuantity[],
   options: DbQueryOptions
 ): Promise<string[]> {
-  const eligibility = await fetchSubscriptionEligibilityForKeys(
+  const forecasts = await fetchSubscriptionEligibilityForecasts(
     subscriptions.map((subscription) => subscription.consolidation_key),
     options
   );
   const idsByCount = new Map<number, number[]>();
   const changedKeys = new Set<string>();
   for (const subscription of subscriptions) {
-    const count =
-      eligibility.get(subscription.consolidation_key.toLowerCase()) ??
-      MINIMUM_SUBSCRIPTION_ELIGIBILITY;
+    const forecast = forecasts.get(
+      subscription.consolidation_key.toLowerCase()
+    );
+    const count = forecast
+      ? getSubscriptionCardCounts(subscription.token_id, forecast).defaultCount
+      : MINIMUM_SUBSCRIPTION_ELIGIBILITY;
     if (subscription.subscribed_count === count) continue;
     const ids = idsByCount.get(count) ?? [];
     ids.push(subscription.id);
