@@ -3,11 +3,15 @@ import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { RateMatter } from '@/entities/IRating';
 import { SqlExecutor, sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
-import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
+import {
+  anIdentity,
+  aRandomIdentityKey,
+  withIdentities
+} from '@/tests/fixtures/identity.fixture';
 import { RatingsDb } from './ratings.db';
 
-const first = anIdentity({});
-const second = anIdentity({});
+const first = aRandomIdentityKey();
+const second = aRandomIdentityKey();
 const displayRows = [first, second].map(({ profile_id }, i) => ({
   profile_id,
   contribution: i === 0 ? -12 : 8,
@@ -16,7 +20,7 @@ const displayRows = [first, second].map(({ profile_id }, i) => ({
 
 describeWithSeed(
   'completed ratings by rater',
-  withIdentities([first, second]),
+  withIdentities([anIdentity({}, first), anIdentity({}, second)]),
   () => {
     it.each(['utf8mb4_general_ci', DB_TEXT_COLLATION])(
       'joins projected IDs for counts and pages under %s',
