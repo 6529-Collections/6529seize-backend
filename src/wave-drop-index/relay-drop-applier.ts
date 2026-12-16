@@ -8,6 +8,11 @@ import { ApiDropType } from '@/api/generated/models/ApiDropType';
 import { ApiUpdateDropRequest } from '@/api/generated/models/ApiUpdateDropRequest';
 import { BadRequestException } from '@/exceptions';
 import { Logger } from '@/logging';
+import { chainPollPointerOf } from '@/drops/chain-poll-pointer';
+import {
+  ChainPollsNotOpenException,
+  chainPollsOpen
+} from '@/waves-freeze/waves-chain-polls';
 import { IngestedEvent } from './drop-index.db';
 
 /**
@@ -179,6 +184,13 @@ class Wait extends Error {
 export const POST_WAIT_MS = 60 * 60 * 1000;
 /** How long a waiting event stays out of the write batches. */
 export const WAIT_RETRY_MS = 5 * 60 * 1000;
+/**
+ * How long a post naming a chain poll waits for 6529.io to take them: a day,
+ * 288 tries five minutes apart. Then it's refused.
+ */
+export const CHAIN_POLL_WAIT_MS = 24 * 60 * 60 * 1000;
+export const CHAIN_POLL_WAIT_OVER_REASON =
+  '6529.io took no polls made on the 6529 Network within a day of this post';
 
 function reasonOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -195,6 +207,35 @@ function bodyOf(event: IngestedEvent): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Throws ChainPollsNotOpenException for a post naming a poll made on the
+ * 6529 chain while 6529.io takes none. It runs before the grant, the
+ * signature check and the reservation, so a waiting post costs one read of
+ * its wave a try.
+ * Drop creation would refuse it the same way (assertChainPollPointerAllowed).
+ * A body that doesn't parse, or a pointer that isn't valid, goes on to the
+ * write path as before.
+ */
+function assertChainPollsOpenFor(event: IngestedEvent): void {
+  if (event.kind !== DeviceEventKind.POST || chainPollsOpen()) return;
+  let body: unknown;
+  try {
+    body = bodyOf(event);
+  } catch {
+    return;
+  }
+  if (!isRecord(body) || !Array.isArray(body.metadata)) return;
+  const metadata = body.metadata.filter(
+    (row): row is { data_key: string; data_value: string } =>
+      isRecord(row) &&
+      typeof row.data_key === 'string' &&
+      typeof row.data_value === 'string'
+  );
+  if (chainPollPointerOf(metadata).kind === 'pointer') {
+    throw new ChainPollsNotOpenException();
+  }
 }
 
 const logger = Logger.get('WAVE_DROP_INDEX_APPLY');
@@ -341,6 +382,14 @@ export class RelayDropApplier {
     ) {
       return new Wait(reasonOf(thrown));
     }
+    // A message naming a chain poll before 6529.io takes them (the setting
+    // off in this process, or before the switch-on) is written once it does,
+    // within a day.
+    if (thrown instanceof ChainPollsNotOpenException) {
+      return this.now() - event.received_at < CHAIN_POLL_WAIT_MS
+        ? new Wait(reasonOf(thrown))
+        : new Refused(CHAIN_POLL_WAIT_OVER_REASON);
+    }
     if (
       /already used/.test(reasonOf(thrown)) &&
       (await this.store.hasPendingReservation(event.event_id))
@@ -386,6 +435,7 @@ export class RelayDropApplier {
   /** Writes one event; returns the drop it wrote or touched. */
   private async apply(event: IngestedEvent): Promise<string | null> {
     await this.assertWaveMoved(event);
+    assertChainPollsOpenFor(event);
     if (event.grant_check !== 'known' && event.grant_check !== 'signature') {
       // A contract wallet's grant 6529.io never verified.
       throw new Refused("the event's grant could not be verified here");

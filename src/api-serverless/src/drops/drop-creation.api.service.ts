@@ -41,7 +41,11 @@ import {
   assertNotMovedOnChain,
   isWaveFrozen
 } from '@/waves-freeze/waves-freeze-scope';
-import { assertPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
+import {
+  assertChainPollPointerAllowed,
+  assertNoChainPollPointerOnEdit,
+  assertPollCreationOpen
+} from '@/waves-freeze/waves-chain-polls';
 import {
   wsListenersNotifier,
   WsListenersNotifier
@@ -318,6 +322,9 @@ export class DropCreationApiService {
     // service check them again). A wave that stays on 6529.io takes both.
     if (createDropRequest.poll)
       await assertPollCreationOpen(createDropRequest.wave_id, ctx);
+    // A message naming a poll made on the 6529 chain (the mirror shows the
+    // poll on it): only where such polls are made.
+    await assertChainPollPointerAllowed(createDropRequest, ctx);
     if (createDropRequest.drop_type === ApiDropType.Participatory)
       await assertDecisionWritable({ wave_id: createDropRequest.wave_id }, ctx);
     const preResolvedIdentityNomination =
@@ -1133,6 +1140,7 @@ export class DropCreationApiService {
     ctx: RequestContext
   ): Promise<{ drop: ApiDrop; changed: boolean }> {
     assertProxyMayEditDrops(ctx.authenticationContext);
+    assertNoChainPollPointerOnEdit(request.metadata);
     const drop = await this.dropsDb.findDropById(dropId);
     if (!drop) {
       throw new NotFoundException(`Drop ${dropId} not found`);
