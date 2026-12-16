@@ -1,0 +1,11 @@
+{
+  "name": "identity-content-image-decoder",
+  "private": true,
+  "scripts": {
+    "preinstall": "node ../../../scripts/require-6529-command.cjs"
+  },
+  "packageManager": "npm@10.9.8",
+  "dependencies": {
+    "sharp": "0.35.5"
+  }
+}

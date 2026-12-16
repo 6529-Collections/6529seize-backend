@@ -428,3 +428,21 @@ describe('ceDocPrincipal', () => {
     expect(ceDocPrincipal(Buffer.alloc(2))).toBeNull();
   });
 });
+
+it('records a block arriving during screening without pinning the bytes', async () => {
+  const db = fakeDb();
+  db.blockedOf
+    .mockResolvedValueOnce(new Set<string>())
+    .mockResolvedValueOnce(new Set([rawCidOf(clean)]));
+  const pinner = pinnerOf();
+  const answer = await intake(
+    db,
+    gateAnswering({ verdict: 'pass', provider: 'test' }),
+    pinner
+  ).submitImage({ bytes: clean, profileId: PROFILE, contentType: 'image/png' });
+  expect(answer.status).toBe(451);
+  expect(pinner.pin).not.toHaveBeenCalled();
+  expect(db.recordUpload).toHaveBeenCalledWith(
+    expect.objectContaining({ verdict: 'blocked' })
+  );
+});

@@ -1,4 +1,4 @@
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import * as Joi from 'joi';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { ApiIdentityContentBlock } from '@/api/generated/models/ApiIdentityContentBlock';
@@ -9,6 +9,11 @@ import {
 import {
   AddIdentityContentBlockRequest,
   GetIdentityContentBlocksRequest,
+  GetIdentityContentCapabilitiesRequest,
+  GetIdentityContentCapabilitiesResponse,
+  GetIdentityContentDenylistRequest,
+  GetIdentityContentImageRequest,
+  GetIdentityContentImageResponse,
   RemoveIdentityContentBlockRequest,
   UploadIdentityContentDocumentRequest,
   UploadIdentityContentImageRequest
@@ -34,7 +39,15 @@ import {
 } from '@/identity-content/identity-content-intake';
 import { IpfsAddPinner } from '@/identity-content/ipfs-add-pinner';
 import { rawCidText } from '@/identity-content/raw-cid';
-import { closedScreeningGate } from '@/identity-content/screening-gate';
+import { exportBlockList } from '@/identity-content/block-list-export';
+import {
+  imageGateway,
+  pinEndpoint,
+  publishesDenylist,
+  readPinnedImage,
+  screeningGate,
+  uploadCapabilities
+} from '@/identity-content/content-services';
 import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 
@@ -124,11 +137,10 @@ async function uploader(
 }
 
 function intake(): IdentityContentIntake {
-  const endpoint = process.env.IPFS_API_ENDPOINT;
+  const endpoint = pinEndpoint();
   return new IdentityContentIntake({
     db: identityContentDb,
-    // No screening provider yet: nothing passes, nothing is stored.
-    gate: closedScreeningGate,
+    gate: screeningGate(),
     // A new pinner per upload, so one upload never waits on another's.
     pinner: endpoint
       ? new IpfsAddPinner({
@@ -267,4 +279,68 @@ export async function handleRemoveIdentityContentBlock(
     throw new NotFoundException('The CID is not on the block list');
   }
   return blockAfter(cid);
+}
+
+export async function handleGetIdentityContentCapabilities(
+  req: GetIdentityContentCapabilitiesRequest
+): Promise<GetIdentityContentCapabilitiesResponse> {
+  req.res?.setHeader('Cache-Control', 'no-store');
+  return uploadCapabilities();
+}
+
+function unavailable(): never {
+  throw new CustomApiCompliantException(
+    503,
+    'Identity content unavailable',
+    'IDENTITY_CONTENT_UNAVAILABLE'
+  );
+}
+
+let denylist: { text: string; expires: number } | undefined;
+export async function handleGetIdentityContentDenylist(
+  _req: GetIdentityContentDenylistRequest,
+  res: Response<string>
+): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!publishesDenylist()) unavailable();
+  const now = Date.now();
+  if (!denylist || denylist.expires <= now) {
+    const sequence = await identityContentDb.blockSequence();
+    const list = exportBlockList(await identityContentDb.activeBlocks(), {
+      name: '6529',
+      sequence
+    });
+    denylist = { text: list.bytes.toString('utf8'), expires: now + 15_000 };
+  }
+  res.type('text/plain').send(denylist.text);
+}
+
+async function assertImageAvailable(cid: string): Promise<void> {
+  if ((await identityContentDb.blockedOf([cid])).has(cid)) {
+    throw new CustomApiCompliantException(
+      451,
+      INTAKE_ERRORS.blocked,
+      'BLOCKED'
+    );
+  }
+  if (!(await identityContentDb.passedUpload(cid))) {
+    throw new NotFoundException('No screened image is available');
+  }
+}
+
+export async function handleGetIdentityContentImage(
+  req: GetIdentityContentImageRequest
+): Promise<GetIdentityContentImageResponse> {
+  req.res?.setHeader('Cache-Control', 'no-store');
+  const endpoint = imageGateway();
+  if (!publishesDenylist() || !endpoint) unavailable();
+  if (req.query.format !== 'base64')
+    throw new BadRequestException('Expected base64 image format');
+  const cid = cidOrThrow(req.params.cid);
+  await assertImageAvailable(cid);
+  const bytes = await readPinnedImage(endpoint, cid);
+  if (!bytes) unavailable();
+  // A moderator may have removed the image during the store read.
+  await assertImageAvailable(cid);
+  return { data: bytes.toString('base64') };
 }

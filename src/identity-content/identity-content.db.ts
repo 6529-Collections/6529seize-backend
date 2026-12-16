@@ -343,6 +343,14 @@ export class IdentityContentDb extends LazyDbAccessCompatibleService {
     return new Set(rows.map((row) => row.cid));
   }
 
+  /** Include removals so an empty list after unblocking cannot look like the initial list. */
+  async blockSequence(): Promise<number> {
+    const result = await this.db.oneOrNull<{ latest: number | null }>(
+      `select max(coalesce(removed_at, added_at)) as latest from ${IDENTITY_CONTENT_BLOCKS_TABLE}`
+    );
+    return Number(result?.latest ?? 1);
+  }
+
   /** The block list, oldest first. */
   async activeBlocks(): Promise<
     Pick<IdentityContentBlockEntity, 'cid' | 'added_at'>[]
@@ -472,7 +480,7 @@ export class IdentityContentDb extends LazyDbAccessCompatibleService {
   async passedUpload(cid: string): Promise<boolean> {
     const row = await this.db.oneOrNull<{ id: string }>(
       `select u.id from ${IDENTITY_CONTENT_UPLOADS_TABLE} u
-       where u.cid = :cid and u.verdict = 'pass' and u.pinned_at is not null
+       where u.cid = :cid and u.kind = 'image' and u.verdict = 'pass' and u.pinned_at is not null
          and not exists (select 1 from ${IDENTITY_CONTENT_BLOCKS_TABLE} b
                          where b.cid = u.cid and b.removed_at is null)
        limit 1`,
