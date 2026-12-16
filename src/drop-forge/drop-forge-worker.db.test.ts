@@ -18,7 +18,9 @@ import {
   LaunchRpcUnavailableError
 } from '@/drop-forge/drop-forge.types';
 import {
+  museumReceiptCases,
   testConfig,
+  testMuseumSource,
   testLaunchData,
   testPlan,
   testSource,
@@ -131,45 +133,123 @@ describe('Drop Forge durable worker', () => {
     expect(saved.data.actions[1].hash).toBeUndefined();
     expect(saved.data.manual_transactions?.[0].state).toBe('PENDING');
   });
+  const museumHash = '0x' + '99'.repeat(32);
+  function initializedMuseumPlan() {
+    const data = buildLaunchPlan(testConfig, 1, testPlan, testMuseumSource, 0);
+    data.actions[0].state = 'CONFIRMED';
+    jest.mocked(repository.source).mockResolvedValue(testMuseumSource);
+    return data;
+  }
+
+  async function seedSignedMuseum(
+    broadcastPossible: boolean,
+    priorAction?: string
+  ) {
+    const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+    const data = initializedMuseumPlan();
+    const action = data.actions[1];
+    const unsigned = Transaction.from(await chain.prepare(data, action));
+    unsigned.data = encodeLaunchAction(data, action);
+    const raw = await signer.sign(unsigned.unsignedSerialized);
+    await repository.wallet(
+      walletId,
+      async (pending, ctx) => {
+        await repository.change(
+          id,
+          (record) => {
+            record.data = data;
+            action.state = 'SIGNED';
+            action.hash = Transaction.from(raw).hash!;
+            action.signed_tx = raw;
+            action.broadcast_possible = broadcastPossible;
+            pending.action_id = action.id;
+            pending.launch_id = id;
+          },
+          ctx
+        );
+        await storeEvidence(
+          testConfig,
+          1,
+          museumHash,
+          priorAction,
+          ctx,
+          undefined,
+          true
+        );
+      },
+      {}
+    );
+
+    return { walletId, raw };
+  }
+
+  describe.each(museumReceiptCases)(
+    'Museum transfer flagged under Team with a $description',
+    ({ receipt, error }) => {
+      beforeEach(() => {
+        chain.receipt.mockImplementation(async (hash) =>
+          hash === museumHash ? receipt : null
+        );
+      });
+
+      it('checks the earlier transfer before preparing an automatic send', async () => {
+        const data = initializedMuseumPlan();
+        await repository.change(
+          id,
+          (record) => {
+            record.data = data;
+          },
+          {}
+        );
+        await storeEvidence(
+          testConfig,
+          1,
+          museumHash,
+          'TEAM_AIRDROP',
+          {},
+          undefined,
+          true
+        );
+
+        await worker.tick(id);
+
+        expect(chain.receipt).toHaveBeenCalledWith(museumHash);
+        if (error) {
+          expect(chain.prepare).not.toHaveBeenCalled();
+          expect(signer.sign).not.toHaveBeenCalled();
+          expect(chain.broadcast).not.toHaveBeenCalled();
+          expect((await read())!.data.actions[1].attempt_error).toContain(
+            error
+          );
+        } else {
+          expect(chain.prepare).toHaveBeenCalledTimes(1);
+          expect(chain.prepare.mock.calls[0][1].label).toBe(
+            DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+          );
+        }
+      });
+
+      it('rechecks the earlier transfer after signing and before broadcast', async () => {
+        const { raw } = await seedSignedMuseum(false, 'TEAM_AIRDROP');
+        await worker.tick(id);
+        expect(chain.receipt).toHaveBeenCalledWith(museumHash);
+        if (error) {
+          expect(chain.broadcast).not.toHaveBeenCalled();
+          expect((await read())!.data.actions[1].attempt_error).toContain(
+            error
+          );
+        } else {
+          expect(chain.broadcast).toHaveBeenCalledTimes(1);
+          expect(chain.broadcast).toHaveBeenCalledWith(raw);
+        }
+      });
+    }
+  );
+
   it.each([false, true])(
     'holds a Museum signature only if broadcast was possible: %s',
     async (broadcastPossible) => {
-      const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
-      const draft = testLaunchData();
-      const raw = await signer.sign(
-        await chain.prepare(draft, draft.actions[1])
-      );
-      const museumHash = '0x' + '99'.repeat(32);
-      await repository.wallet(
-        walletId,
-        async (pending, ctx) => {
-          await repository.change(
-            id,
-            (record) => {
-              const action = record.data.actions[1];
-              action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
-              action.state = 'SIGNED';
-              action.hash = Transaction.from(raw).hash!;
-              action.signed_tx = raw;
-              action.broadcast_possible = broadcastPossible;
-              pending.action_id = action.id;
-              pending.launch_id = id;
-            },
-            ctx
-          );
-          await storeEvidence(
-            testConfig,
-            1,
-            museumHash,
-            undefined,
-            ctx,
-            undefined,
-            true
-          );
-        },
-        {}
-      );
-
+      const { walletId, raw } = await seedSignedMuseum(broadcastPossible);
       await worker.tick(id);
 
       expect(chain.broadcast).not.toHaveBeenCalled();

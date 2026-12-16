@@ -1,4 +1,6 @@
 import { parseUnits, Wallet } from 'ethers';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import {
   LaunchSource,
@@ -36,6 +38,42 @@ export const testSource: LaunchSource = {
     }
   ]
 };
+export const testMuseumSource: LaunchSource = {
+  ...testSource,
+  rows: [
+    { ...testSource.rows[0], count: 1, count_airdrop: 0 },
+    {
+      phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+      wallet: NETWORK_MUSEUM_ALLOCATION.address,
+      count: 1,
+      count_airdrop: 1,
+      count_allowlist: 0
+    }
+  ]
+};
+
+// Fix the boundary in the test data independently of the policy under test.
+const mined = { blockNumber: 10, blockHash: 'canonical', fee_wei: '0' };
+const uncertain = 'Drop Forge requires a confirmed revert before it can retry.';
+export const museumReceiptCases = [
+  {
+    description: 'successful transfer',
+    receipt: { ...mined, status: 1, confirmations: 20 },
+    error: 'already completed'
+  },
+  { description: 'missing receipt', receipt: null, error: uncertain },
+  {
+    description: 'revert with five confirmations',
+    receipt: { ...mined, status: 0, confirmations: 5 },
+    error: uncertain
+  },
+  {
+    description: 'revert with six confirmations',
+    receipt: { ...mined, status: 0, confirmations: 6 },
+    error: null
+  }
+];
+
 export const testPlan: LaunchPlanInput = {
   initialize_at: 1000,
   include_artist_airdrops: false,

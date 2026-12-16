@@ -1,4 +1,5 @@
 import { JsonRpcProvider } from 'ethers';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import { buildLaunchPlan } from './drop-forge.plan';
@@ -17,6 +18,8 @@ import * as policy from './drop-forge.policy';
 import * as evidence from './drop-forge.evidence';
 import * as chain from './drop-forge.chain';
 import {
+  museumReceiptCases,
+  testMuseumSource,
   testSource,
   testConfig,
   testPlan,
@@ -99,6 +102,42 @@ beforeEach(() => {
     .mockResolvedValue({ calldata, receipt: null });
 });
 afterEach(() => jest.restoreAllMocks());
+
+it.each(museumReceiptCases)(
+  'checks flagged Team evidence before a manual-only Museum reservation for a $description',
+  async ({ receipt: outcome, error }) => {
+    jest.mocked(dropForgeRepository.source).mockResolvedValue(testMuseumSource);
+    jest
+      .spyOn(evidence, 'evidenceForClaim')
+      .mockResolvedValue([
+        { hash, action: 'TEAM_AIRDROP', museum_transfer: true }
+      ]);
+    const read = jest
+      .spyOn(chain, 'readDropForgeReceipt')
+      .mockResolvedValue(outcome);
+    const attempt = request(operator, {
+      operation: Op.ReserveAirdrop,
+      batches: [
+        {
+          action: 'NETWORK_MUSEUM_AIRDROP',
+          recipients: [{ wallet: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }]
+        }
+      ]
+    });
+    if (error) {
+      await expect(attempt).rejects.toThrow(
+        'already complete or pending verification'
+      );
+      expect(ledger).toHaveLength(0);
+    } else {
+      await expect(attempt).resolves.toMatchObject({
+        lease_id: expect.any(String)
+      });
+      expect(ledger).toHaveLength(1);
+    }
+    expect(read).toHaveBeenCalledWith(expect.anything(), hash);
+  }
+);
 
 it('holds the same manual-only batch across operators before and after the hash and across reloads', async () => {
   const id = (await request(operator, reserve)).lease_id!;
