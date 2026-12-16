@@ -315,6 +315,7 @@ export * from '../models/ApiCompleteAttachmentMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequestPart';
 export * from '../models/ApiCompleteMultipartUploadResponse';
+export * from '../models/ApiCompletedWave';
 export * from '../models/ApiConsolidatedTdh';
 export * from '../models/ApiConsolidatedTdhMetrics';
 export * from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -1491,6 +1492,7 @@ import { ApiCompleteAttachmentMultipartUploadRequest } from '../models/ApiComple
 import { ApiCompleteMultipartUploadRequest } from '../models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadRequestPart } from '../models/ApiCompleteMultipartUploadRequestPart';
 import { ApiCompleteMultipartUploadResponse      } from '../models/ApiCompleteMultipartUploadResponse';
+import { ApiCompletedWave     , ApiCompletedWaveSiteStateEnum   } from '../models/ApiCompletedWave';
 import { ApiConsolidatedTdh } from '../models/ApiConsolidatedTdh';
 import { ApiConsolidatedTdhMetrics                   } from '../models/ApiConsolidatedTdhMetrics';
 import { ApiConsolidatedTdhMetricsCollector } from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -2485,6 +2487,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCompetitionRulesInputTypeEnum",
     "ApiCompetitionSortDirection",
     "ApiCompetitionType",
+    "ApiCompletedWaveSiteStateEnum",
     "ApiConsolidatedTdhMetricsCollector",
     "ApiConsolidatedTdhMetricsContent",
     "ApiConsolidatedTdhMetricsSort",
@@ -3027,6 +3030,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCompleteMultipartUploadRequest": ApiCompleteMultipartUploadRequest,
     "ApiCompleteMultipartUploadRequestPart": ApiCompleteMultipartUploadRequestPart,
     "ApiCompleteMultipartUploadResponse": ApiCompleteMultipartUploadResponse,
+    "ApiCompletedWave": ApiCompletedWave,
     "ApiConsolidatedTdh": ApiConsolidatedTdh,
     "ApiConsolidatedTdhMetrics": ApiConsolidatedTdhMetrics,
     "ApiConsolidatedTdhMetricsPage": ApiConsolidatedTdhMetricsPage,

@@ -106,6 +106,7 @@ import { ApiCompetitionOutcomePage } from '@/api/generated/models/ApiCompetition
 import { ApiCompetitionPage } from '@/api/generated/models/ApiCompetitionPage';
 import { ApiCompetitionPausePage } from '@/api/generated/models/ApiCompetitionPausePage';
 import { ApiCompetitionVoterPage } from '@/api/generated/models/ApiCompetitionVoterPage';
+import { ApiCompletedWave } from '@/api/generated/models/ApiCompletedWave';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
@@ -6218,6 +6219,22 @@ export type GetWaveCompetitionDropsV2Request = Request<
   ApiResponse<GetWaveCompetitionDropsV2Response>,
   never,
   GetWaveCompetitionDropsV2Query,
+  Record<string, never>
+>;
+
+export interface GetCompletedWaveV2PathParams {
+  "id": string;
+}
+
+export type GetCompletedWaveV2Query = Record<string, never>;
+
+export type GetCompletedWaveV2Response = ApiCompletedWave;
+
+export type GetCompletedWaveV2Request = Request<
+  GetCompletedWaveV2PathParams,
+  ApiResponse<GetCompletedWaveV2Response>,
+  never,
+  GetCompletedWaveV2Query,
   Record<string, never>
 >;
 
