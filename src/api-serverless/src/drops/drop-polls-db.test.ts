@@ -1,4 +1,5 @@
 import {
+  CHAIN_POLLS_TABLE,
   DROP_POLL_OPTIONS_TABLE,
   DROP_POLL_VOTES_TABLE,
   DROP_POLLS_TABLE
@@ -9,7 +10,8 @@ import {
   CreateDropPollCommand,
   DropPollsDb,
   DropPollsOrderBy,
-  DropPollState
+  DropPollState,
+  talliesOf
 } from './drop-polls.db';
 
 function createPollCommand(): CreateDropPollCommand {
@@ -434,5 +436,144 @@ describe('DropPollsDb', () => {
       'target_votes.poll_id = source_votes.poll_id'
     );
     expect(execute.mock.calls[0][0]).not.toContain('target_votes.option_no');
+  });
+
+  describe("a poll made on the 6529 chain shows the chain's counts", () => {
+    const CHAIN_POLL = `0x${'b7'.repeat(32)}`;
+    const optionRow = (
+      optionNo: number,
+      votes: string,
+      voted: number,
+      id = CHAIN_POLL
+    ) => ({
+      id,
+      wave_id: 'wave-1',
+      drop_id: `drop-${id}`,
+      closing_time: '2000',
+      multichoice: 1,
+      anonymous: 0,
+      only_droppers_can_respond: 0,
+      option_no: optionNo,
+      option_string: `Choice ${optionNo}`,
+      votes,
+      voted_by_context_profile: voted
+    });
+
+    it('takes each count from the tally, keeping who answered from the rows', async () => {
+      const { service, execute } = createDb();
+      execute
+        // One identity's ballot is known; the chain counts three.
+        .mockResolvedValueOnce([
+          optionRow(1, '1', 1),
+          optionRow(2, '0', 0),
+          optionRow(1, '4', 0, 'poll-6529'),
+          optionRow(2, '2', 0, 'poll-6529')
+        ])
+        .mockResolvedValueOnce([
+          { poll_id: CHAIN_POLL, data: { tallies: [2, 1], ballots: 3 } }
+        ]);
+
+      const result = await service.findPollsByDropIds(
+        [`drop-${CHAIN_POLL}`, 'drop-poll-6529'],
+        { authenticationContext: AuthenticationContext.fromProfileId('v-1') }
+      );
+
+      expect(
+        result[`drop-${CHAIN_POLL}`].options.map((o) => [o.option_no, o.votes])
+      ).toEqual([
+        [1, 2],
+        [2, 1]
+      ]);
+      expect(result[`drop-${CHAIN_POLL}`].voted).toEqual([1]);
+      // A poll of 6529.io's own counts its rows.
+      expect(
+        result['drop-poll-6529'].options.map((o) => [o.option_no, o.votes])
+      ).toEqual([
+        [1, 4],
+        [2, 2]
+      ]);
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(execute.mock.calls[1][0]).toContain(CHAIN_POLLS_TABLE);
+      expect(execute.mock.calls[1][1]).toEqual({ ids: [CHAIN_POLL] });
+    });
+
+    it('takes the tallies on the wave polls list too, as JSON text or parsed', async () => {
+      const { service, execute } = createDb();
+      execute
+        .mockResolvedValueOnce([
+          {
+            id: CHAIN_POLL,
+            wave_id: 'wave-1',
+            drop_id: 'drop-1',
+            closing_time: '2000',
+            multichoice: 0,
+            anonymous: 0,
+            only_droppers_can_respond: 0,
+            created_at: '1000'
+          }
+        ])
+        .mockResolvedValueOnce([
+          {
+            poll_id: CHAIN_POLL,
+            wave_id: 'wave-1',
+            drop_id: 'drop-1',
+            option_no: 1,
+            option_string: 'Yes',
+            votes: '0',
+            voted_by_context_profile: 0
+          },
+          {
+            poll_id: CHAIN_POLL,
+            wave_id: 'wave-1',
+            drop_id: 'drop-1',
+            option_no: 2,
+            option_string: 'No',
+            votes: '0',
+            voted_by_context_profile: 0
+          }
+        ])
+        .mockResolvedValueOnce([
+          { poll_id: CHAIN_POLL, data: '{"tallies":[7,3]}' }
+        ]);
+
+      const [poll] = await service.findWavePolls(
+        {
+          waveId: 'wave-1',
+          limit: 20,
+          offset: 0,
+          order: PageSortDirection.ASC,
+          orderBy: DropPollsOrderBy.CREATED_AT,
+          state: null,
+          now: 1_500
+        },
+        {}
+      );
+
+      expect(poll.options.map((o) => o.votes)).toEqual([7, 3]);
+    });
+
+    it('keeps the counted rows when the chain row has no readable tallies', async () => {
+      const { service, execute } = createDb();
+      execute
+        .mockResolvedValueOnce([optionRow(1, '1', 0), optionRow(2, '1', 0)])
+        .mockResolvedValueOnce([
+          { poll_id: CHAIN_POLL, data: { tallies: ['x', 1] } }
+        ]);
+
+      const result = await service.findPollsByDropIds(
+        [`drop-${CHAIN_POLL}`],
+        {}
+      );
+
+      expect(result[`drop-${CHAIN_POLL}`].options.map((o) => o.votes)).toEqual([
+        1, 1
+      ]);
+      expect(talliesOf('{')).toBeNull();
+      expect(talliesOf({ tallies: [1, -1] })).toBeNull();
+      expect(talliesOf({ tallies: ['2', 3] })).toEqual([2, 3]);
+      for (const invalid of [null, true, '', ' ', '1e2', [], { toString: 1 }]) {
+        expect(talliesOf({ tallies: [1, invalid] })).toBeNull();
+      }
+    });
   });
 });

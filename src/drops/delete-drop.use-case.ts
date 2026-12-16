@@ -356,14 +356,24 @@ export class DeleteDropUseCase {
         // and staying waves are not exported, and the backend's own deletes
         // (SYSTEM_DELETE, today only the cleanup of duplicate identity
         // nominations) stay open.
+        // A message naming a poll made on the chain counts as having it
+        // before the mirror shows the poll (src/drops/chain-poll-pointer.ts),
+        // for an edit only: anyone who can post can name a poll, so a delete
+        // of such a message goes through until the poll is linked, and the
+        // poll then shows only if its maker names it again.
         if (
           !isBackendDelete &&
           !wave?.is_direct_message &&
           (await isWaveFrozen(waveId, { timer, connection })) &&
-          (await this.dropPollsDb.findPollByDropIdForUpdate(dropId, {
+          ((await this.dropPollsDb.findPollByDropIdForUpdate(dropId, {
             timer,
             connection
-          }))
+          })) ||
+            (!isPermanentDelete &&
+              (await this.dropsDb.hasChainPollPointer(dropId, {
+                timer,
+                connection
+              }))))
         )
           throw movingWaveRefusal(WAVES_FROZEN_POLL_MESSAGE);
         await inSequence([
