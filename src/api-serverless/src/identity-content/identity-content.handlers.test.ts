@@ -1,3 +1,5 @@
+import { IpfsAddPinner } from '@/identity-content/ipfs-add-pinner';
+import * as services from '@/identity-content/content-services';
 import {
   AddIdentityContentBlockRequest,
   GetIdentityContentBlocksRequest,
@@ -23,6 +25,9 @@ import { encodeTestProfileDoc } from '@/tests/fixtures/profile-cms-chain.fixture
 import {
   handleAddIdentityContentBlock,
   handleGetIdentityContentBlocks,
+  handleGetIdentityContentCapabilities,
+  handleGetIdentityContentDenylist,
+  handleGetIdentityContentImage,
   handleRemoveIdentityContentBlock,
   handleUploadIdentityContentDocument,
   handleUploadIdentityContentImage,
@@ -47,12 +52,21 @@ jest.mock('@/api/auth/auth', () => ({
 jest.mock('@/content-moderation/moderation-developer-access', () => ({
   assertModerationDeveloper: jest.fn()
 }));
+jest.mock('@/profiles/abusiveness-check.service', () => ({
+  abusivenessCheckService: { checkBio: jest.fn() }
+}));
+jest.mock('@/profiles/profiles.db', () => ({
+  profilesDb: { getProfileById: jest.fn() }
+}));
 jest.mock('@/time', () => ({ Timer: { getFromRequest: jest.fn() } }));
 jest.mock('@/identity-content/identity-content.db', () => ({
   identityContentDb: {
+    activeBlocks: jest.fn(),
+    blockSequence: jest.fn(async () => 1),
     blockedOf: jest.fn(),
     countUploadsSince: jest.fn(),
     recordUpload: jest.fn(),
+    markUploadPinned: jest.fn(),
     passedUpload: jest.fn(),
     principalOfProfile: jest.fn(),
     listBlocks: jest.fn(),
@@ -65,7 +79,9 @@ jest.mock('@/identity-content/identity-content.db', () => ({
 const db = identityContentDb as unknown as Record<string, jest.Mock>;
 const assertModerator = assertModerationDeveloper as jest.Mock;
 
-function request<T>(parts: { body?: unknown; params?: unknown } = {}): T {
+function request<T>(
+  parts: { body?: unknown; params?: unknown; query?: unknown } = {}
+): T {
   const res = { setHeader: jest.fn(), status: jest.fn() };
   return { query: {}, params: {}, ...parts, res } as unknown as T;
 }
@@ -407,5 +423,139 @@ describe('identity content block list', () => {
         )
       )
     ).toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('public identity content', () => {
+  afterEach(() => {
+    delete process.env.FEATURE_IDENTITY_CONTENT_DENYLIST;
+    delete process.env.IDENTITY_CONTENT_IMAGE_GATEWAY;
+  });
+
+  it('advertises no uploads when the screening service is not configured', async () => {
+    expect(await handleGetIdentityContentCapabilities(request())).toEqual({
+      images: false,
+      documents: false
+    });
+  });
+
+  it('does not publish block details or bytes while off', async () => {
+    const res = {
+      setHeader: jest.fn()
+    } as unknown as import('express').Response;
+    expect(
+      statusOf(
+        await rejection(handleGetIdentityContentDenylist(request(), res))
+      )
+    ).toBe(503);
+    expect(
+      statusOf(await rejection(handleGetIdentityContentImage(request())))
+    ).toBe(503);
+    expect(db.activeBlocks).not.toHaveBeenCalled();
+    expect(db.blockedOf).not.toHaveBeenCalled();
+  });
+
+  it('pins only decoded synthetic image bytes without a historical watcher', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    process.env.FEATURE_IDENTITY_CONTENT_UPLOADS = 'true';
+    const cid = rawCidOf(clean);
+    const pin = jest
+      .spyOn(IpfsAddPinner.prototype, 'pin')
+      .mockResolvedValue([{ cid, status: 'pinned' }]);
+    try {
+      const answer = await handleUploadIdentityContentImage(
+        imageRequest(clean)
+      );
+      expect(answer).toMatchObject({
+        status: 'stored',
+        cid,
+        size: clean.length
+      });
+      expect(pin).toHaveBeenCalledWith([{ cid, bytes: clean }]);
+      expect(db.markUploadPinned).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.FEATURE_IDENTITY_CONTENT_UPLOADS;
+      pin.mockRestore();
+    }
+  });
+
+  it('serves the initial empty list and refreshes it after moderation', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    db.activeBlocks.mockResolvedValue([]);
+    const send = jest.fn();
+    const res = {
+      setHeader: jest.fn(),
+      type: () => ({ send })
+    } as unknown as import('express').Response<string>;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await handleGetIdentityContentDenylist(request(), res);
+      expect(send).toHaveBeenCalledWith(
+        'version: 1\nname: 6529\nsequence: 1\n---\n'
+      );
+      now.mockReturnValue(17000);
+      db.activeBlocks.mockResolvedValue([{ cid: rawCidOf(clean) }]);
+      db.blockSequence.mockResolvedValueOnce(2000);
+      await handleGetIdentityContentDenylist(request(), res);
+      expect(send.mock.calls[1][0]).toContain('sequence: 2000');
+      expect(send.mock.calls[1][0]).toContain('//');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('serves verified bytes only while the image remains available', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    const cid = rawCidOf(clean);
+    const read = () =>
+      handleGetIdentityContentImage(
+        request({ params: { cid }, query: { format: 'base64' } })
+      );
+    const gateway = jest
+      .spyOn(services, 'readPinnedImage')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(clean);
+    db.passedUpload.mockResolvedValue(true);
+    try {
+      expect(statusOf(await rejection(read()))).toBe(503);
+      db.blockedOf
+        .mockResolvedValueOnce(new Set())
+        .mockResolvedValueOnce(new Set([cid]));
+      expect(statusOf(await rejection(read()))).toBe(451);
+      expect(await read()).toEqual({ data: clean.toString('base64') });
+    } finally {
+      gateway.mockRestore();
+    }
+  });
+
+  it('publishes only double hashes', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    db.activeBlocks.mockResolvedValue([
+      { cid: rawCidOf(clean), note: 'not-for-publication' }
+    ]);
+    const send = jest.fn();
+    const res = {
+      setHeader: jest.fn(),
+      type: () => ({ send })
+    } as unknown as import('express').Response<string>;
+    await handleGetIdentityContentDenylist(request(), res);
+    const list = send.mock.calls[0][0];
+    expect(list).toContain('//');
+    expect(list).not.toContain('not-for-publication');
+    expect(list).not.toContain(rawCidOf(clean));
+  });
+
+  it('rejects blocked and unscreened CIDs before a store lookup', async () => {
+    process.env.FEATURE_IDENTITY_CONTENT_DENYLIST = 'true';
+    process.env.IDENTITY_CONTENT_IMAGE_GATEWAY = 'https://read.example.test';
+    const cid = rawCidOf(clean);
+    const read = () =>
+      handleGetIdentityContentImage(
+        request({ params: { cid }, query: { format: 'base64' } })
+      );
+    db.blockedOf.mockResolvedValueOnce(new Set([cid]));
+    expect(statusOf(await rejection(read()))).toBe(451);
+    db.passedUpload.mockResolvedValue(false);
+    expect(statusOf(await rejection(read()))).toBe(404);
   });
 });

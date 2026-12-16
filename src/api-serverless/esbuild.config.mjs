@@ -8,6 +8,7 @@ const repoSrc = path.resolve(__dirname, '..');
 await esbuild.build({
   entryPoints: ['src/handler.ts'],
   bundle: true,
+  external: ['sharp'],
   sourcemap: true,
   platform: 'node',
   target: 'es2020',
