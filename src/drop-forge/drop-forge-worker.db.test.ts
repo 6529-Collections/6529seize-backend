@@ -796,12 +796,22 @@ describe('Drop Forge durable worker', () => {
     );
     await worker.tick();
     expect(chain.broadcast).toHaveBeenCalledTimes(1);
-    chain.receipt.mockResolvedValue({
+    const revision = (await read())!.revision;
+    const receipt = {
       status: 1,
       blockNumber: 100,
       blockHash: 'block',
-      confirmations: 12
+      confirmations: 5
+    };
+    chain.receipt.mockResolvedValue(receipt);
+    await worker.tick();
+    const confirming = (await read())!;
+    expect(confirming.revision).toBe(revision);
+    expect(confirming.data.actions[0]).toMatchObject({
+      state: 'SIGNED',
+      confirmations: 5
     });
+    chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
     await worker.tick();
     expect((await read())!.state).toBe('PAUSED');
     expect((await read())!.data.actions[0].state).toBe('CONFIRMED');

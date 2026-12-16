@@ -47,6 +47,158 @@ jest.mock('@/api/minting-claims/minting-claim-actions.db', () => ({
   }
 }));
 
+it.each([
+  ['INITIALIZE', null],
+  ['AIRDROP', 'new-block']
+] as const)(
+  'settles %s after six confirmations and stops if its receipt changes',
+  async (kind, replacementBlock) => {
+    const {
+      worker,
+      data,
+      record,
+      pending,
+      chain,
+      acknowledge,
+      signer,
+      save,
+      workerProgressSave
+    } = setup();
+    const index = data.actions.findIndex(
+      (action) => action.kind === kind && action.phase === 0
+    );
+    const action = data.actions[index];
+    const next = data.actions[index + 1];
+    Object.assign(action, { state: 'SIGNED', hash: 'original-transaction' });
+    next.state = 'PENDING';
+    pending.launch_id = record.id;
+    pending.action_id = action.id;
+    chain.now.mockResolvedValue(action.due);
+    chain.completed.mockResolvedValue(null);
+    const receipt: ChainReceipt = {
+      status: 1,
+      blockNumber: 101,
+      blockHash: 'original-block',
+      confirmations: 5
+    };
+    chain.receipt.mockResolvedValue(receipt);
+
+    await worker.tick(record.id);
+    expect(action).toMatchObject({ state: 'SIGNED', confirmations: 5 });
+    expect(pending.action_id).toBe(action.id);
+    expect(workerProgressSave).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+
+    chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
+    await worker.tick(record.id);
+    expect(action.state).toBe('CONFIRMED');
+    expect(action.confirmations).toBeUndefined();
+    expect(pending.action_id).toBeNull();
+    expect(save).toHaveBeenCalled();
+
+    acknowledge();
+    chain.now.mockResolvedValue(next.due);
+    chain.receipt.mockResolvedValue(
+      replacementBlock
+        ? { ...receipt, confirmations: 7, blockHash: replacementBlock }
+        : null
+    );
+    await worker.tick(record.id);
+    expect(record.error).toContain('no longer canonical');
+    expect(record.state).toBe('BLOCKED');
+    expect(next.state).toBe('PENDING');
+    expect(signer.sign).not.toHaveBeenCalled();
+  }
+);
+
+it('records newer airdrop confirmations without advancing the launch revision while settlement verification is deferred', async () => {
+  const {
+    worker,
+    data,
+    record,
+    pending,
+    chain,
+    acknowledge,
+    save,
+    workerProgressSave
+  } = setup();
+  save.mockImplementation(async (launch: LaunchRecord) => {
+    launch.revision++;
+  });
+  const action = data.actions.find(
+    (item) => item.kind === 'AIRDROP' && item.phase === 0
+  )!;
+  Object.assign(action, {
+    state: 'SIGNED',
+    hash: 'airdrop-transaction',
+    confirmations: 5
+  });
+  pending.launch_id = record.id;
+  pending.action_id = action.id;
+  chain.now.mockResolvedValue(action.due);
+  const receipt: ChainReceipt = {
+    status: 1,
+    blockNumber: 101,
+    blockHash: 'canonical',
+    confirmations: 6
+  };
+  chain.receipt.mockResolvedValue(receipt);
+  chain.verifySettlement.mockRejectedValueOnce(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1, block_number: 101 },
+      'Waiting for finalized supply'
+    )
+  );
+
+  await worker.tick(record.id);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(workerProgressSave).not.toHaveBeenCalled();
+  expect(action).toMatchObject({ state: 'SIGNED', confirmations: 6 });
+  expect(pending.action_id).toBe(action.id);
+  const revision = record.revision;
+
+  acknowledge();
+  chain.receipt.mockResolvedValue({ ...receipt, confirmations: 7 });
+  await worker.tick(record.id);
+  expect(chain.verifySettlement).toHaveBeenCalledTimes(1);
+  expect(action).toMatchObject({ state: 'SIGNED', confirmations: 7 });
+  expect(pending.action_id).toBe(action.id);
+  expect(record.revision).toBe(revision);
+  expect(workerProgressSave).toHaveBeenCalledTimes(1);
+
+  await worker.tick(record.id);
+  expect(record.revision).toBe(revision);
+  expect(workerProgressSave).toHaveBeenCalledTimes(1);
+});
+
+it.each(['UPDATE', 'METADATA', 'PAY_ARTIST'] as const)(
+  'keeps %s pending at eleven confirmations',
+  async (kind) => {
+    const { worker, data, record, pending, chain } = setup();
+    const action = data.actions.find((item) => item.kind === kind) ?? {
+      ...data.actions[0],
+      kind,
+      id: 'metadata'
+    };
+    if (kind === 'METADATA') data.actions.push(action);
+    Object.assign(action, { state: 'SIGNED', hash: 'original-transaction' });
+    pending.launch_id = record.id;
+    pending.action_id = action.id;
+    chain.now.mockResolvedValue(action.due);
+    chain.receipt.mockResolvedValue({
+      status: 1,
+      blockNumber: 101,
+      blockHash: 'original-block',
+      confirmations: 11
+    });
+
+    await worker.tick(record.id);
+
+    expect(action.state).toBe('SIGNED');
+    expect(pending.action_id).toBe(action.id);
+  }
+);
+
 function setup(total = 287) {
   const config = { ...testConfig, creator: MEMES_CONTRACT };
   const source = { ...testSource, edition: 305 };
@@ -106,6 +258,7 @@ function setup(total = 287) {
     broadcast: jest.fn().mockResolvedValue(undefined)
   };
   const save = jest.fn().mockResolvedValue(undefined);
+  const workerProgressSave = jest.fn().mockResolvedValue(undefined);
   const repository = {
     wallet: async (
       _: string,
@@ -115,6 +268,7 @@ function setup(total = 287) {
     find: async () => record,
     lockLaunch: async () => record,
     save,
+    saveConfirmationProgress: workerProgressSave,
     source: async () => source
   } as unknown as DropForgeRepository;
   const signer = {
@@ -142,6 +296,7 @@ function setup(total = 287) {
     chain,
     repository,
     save,
+    workerProgressSave,
     acknowledge,
     advance: (seconds: number) => {
       now += seconds;
