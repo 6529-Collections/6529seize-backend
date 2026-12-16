@@ -1,3 +1,5 @@
+import { dropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
+import { CLOUDFRONT_LINK } from '@/constants/media';
 import { chainId, uuid } from '@/tests/fixtures/waves-chain-mirror.fixture';
 import { aWaveDoc } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
 import { identityReadsGatewayClient as gateway } from '@/chain-gateway/chain-gateway.client';
@@ -279,3 +281,127 @@ it('fails closed on holds, moderation, bad content, missing writer proof and inc
   } as never);
   await expect(invoke()).rejects.toThrow('Wave revision unavailable');
 });
+
+function displayFixture(name = 'Reviewed title') {
+  const state = fixture();
+  const id = uuid(44);
+  const key = 'waves/author_' + author + '/' + id + '.png';
+  const picture = CLOUDFRONT_LINK + '/' + key;
+  const bytes = Buffer.from(JSON.stringify(aWaveDoc({ name, picture })));
+  state.fetch.mockResolvedValue(bytes);
+  const policy = Object.assign(state.policy, {
+    adminGroup: { groupId: chainId(0), version: 0 },
+    postGroup: { groupId: chainId(0), version: 0 },
+    metadataCid: docCid(bytes)
+  });
+  const upload = {
+    id,
+    public_key: key,
+    public_url: picture,
+    declared_mime_type: 'image/png',
+    profile_id: author,
+    source: 'wave',
+    purpose: 'chat',
+    status: 'ready',
+    sanitizer_enqueued_at: 1,
+    completed_at: 2
+  };
+  const media = jest
+    .spyOn(dropMediaUploadsDb, 'findById')
+    .mockResolvedValue(upload as never);
+  return { ...state, policy, picture, upload, media };
+}
+
+it('shows validated name and sanitized image only under a current public policy', async () => {
+  const { invoke, picture, policy, screen, media } = displayFixture();
+  expect(await invoke()).toEqual({
+    wave_id: wave,
+    chain_id: wave,
+    policy_version: 1,
+    height: 101,
+    root: stamp.root,
+    site_state: 'CREATING',
+    name: 'Reviewed title',
+    picture
+  });
+  expect(screen).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: 'Reviewed title',
+      authorProfileId: author
+    })
+  );
+  policy.adminGroup.groupId = chainId('ab');
+  expect(await invoke()).not.toHaveProperty('name');
+  expect(media).toHaveBeenCalledTimes(1);
+  policy.adminGroup.groupId = chainId(0);
+  screen.mockResolvedValueOnce(false);
+  await expect(invoke()).rejects.toThrow('Wave unavailable');
+  expect(media).toHaveBeenCalledTimes(1);
+});
+it('removes pending name and picture after the branch reverts an edit', async () => {
+  const { invoke, policy, find, visible, record, read, picture } =
+    displayFixture();
+  find.mockResolvedValue(site as never);
+  visible.mockResolvedValue(site as never);
+  const before = docCid(Buffer.from('previous document'));
+  record.mockResolvedValue(
+    new Map([
+      [
+        wave,
+        {
+          waveId: wave,
+          written: JSON.stringify([
+            1,
+            before,
+            controller,
+            'open',
+            null,
+            null,
+            null
+          ])
+        }
+      ]
+    ]) as never
+  );
+  policy.policyVersion = 2;
+  expect(await invoke()).toMatchObject({
+    name: 'Reviewed title',
+    picture,
+    site_state: 'UPDATING'
+  });
+  policy.policyVersion = 1;
+  policy.metadataCid = before;
+  read.root = chainId('cd');
+  expect(await invoke()).toEqual({
+    wave_id: wave,
+    chain_id: wave,
+    policy_version: 1,
+    height: 101,
+    root: read.root,
+    site_state: 'CURRENT'
+  });
+});
+it.each([
+  { status: 'processing' },
+  { source: 'drop' },
+  { purpose: 'decision_entry' },
+  { profile_id: uuid(3) },
+  { sanitizer_enqueued_at: null },
+  { wave_id: uuid(4) },
+  { public_key: 'other' },
+  { declared_mime_type: 'text/html' }
+])('withholds unsupported image evidence %j', async (patch) => {
+  const { invoke, media, upload } = displayFixture();
+  media.mockResolvedValueOnce({ ...upload, ...patch } as never);
+  const result = await invoke();
+  expect(result.name).toBe('Reviewed title');
+  expect(result).not.toHaveProperty('picture');
+});
+it.each(['<img>', 'unsafe\u202etitle', 'name\nwith break'])(
+  'withholds unsafe title %j',
+  async (name) => {
+    const { invoke, media } = displayFixture(name);
+    expect(await invoke()).not.toHaveProperty('name');
+    expect(media).not.toHaveBeenCalled();
+  }
+);

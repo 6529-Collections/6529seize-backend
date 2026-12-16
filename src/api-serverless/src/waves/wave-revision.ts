@@ -1,3 +1,4 @@
+import { waveDisplayFields, type DisplayPolicy } from './wave-revision-display';
 import { identityReadsGatewayClient as gateway } from '@/chain-gateway/chain-gateway.client';
 import type { ChainReadStamp } from '@/chain-gateway/chain-gateway.types';
 import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
@@ -34,10 +35,9 @@ import { NotFoundException } from '@/exceptions';
 const mirror = new WavesChainMirrorDb(dbSupplier);
 const objects = new WavesChainObjectsDb(dbSupplier);
 const ZERO = '0x' + '0'.repeat(64);
-interface Policy {
+interface Policy extends DisplayPolicy {
   waveId: string;
   legacyId: string | null;
-  controller: string;
   origin: string;
   status: string;
   type: string;
@@ -294,6 +294,7 @@ export async function completedWave(
     if (site.parent_wave_id)
       await checkParent(site.parent_wave_id, null, read, ctx);
   }
+  let display = {};
   if (status !== SiteState.Current) {
     const doc = await documentOf(p.metadataCid);
     if (!site && doc.parentWave)
@@ -308,8 +309,18 @@ export async function completedWave(
         parts: doc.description
       })
     );
+    display = await waveDisplayFields({
+      policy: p,
+      doc,
+      author,
+      waveId: siteId,
+      creating: !site,
+      objects,
+      ctx
+    });
   }
   return {
+    ...display,
     wave_id: siteId,
     chain_id: chain,
     root: read.root,
