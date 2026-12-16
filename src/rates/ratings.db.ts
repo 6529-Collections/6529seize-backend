@@ -1,3 +1,4 @@
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { Page } from '../api-serverless/src/page-request';
 import {
   IDENTITIES_TABLE,
@@ -523,10 +524,12 @@ from general_stats
     const order_by = param.order_by;
     const limit = param.page_size;
     const offset = (param.page - 1) * param.page_size;
+    // JSON_TABLE otherwise inherits the connection collation, which may differ
+    // from both indexed profile IDs joined by the page and count queries.
     const groupedRates = param.displayRows
       ? `select x.profile_id, x.rating, from_unixtime(x.modified/1000) as last_modified
        from json_table(:displayRows, '$[*]' columns (
-          profile_id varchar(100) path '$.profile_id',
+          profile_id varchar(100) character set utf8mb4 collate ${DB_TEXT_COLLATION} path '$.profile_id',
           rating bigint path '$.contribution',
           modified bigint path '$.modified'
        )) x`
