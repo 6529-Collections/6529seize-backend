@@ -1066,6 +1066,8 @@ export * from '../models/ApiWaveParticipationRequirement';
 export * from '../models/ApiWaveParticipationSubmissionStrategy';
 export * from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 export * from '../models/ApiWaveParticipationSubmissionStrategyType';
+export * from '../models/ApiWavePendingEntries';
+export * from '../models/ApiWavePendingEntry';
 export * from '../models/ApiWavePoll';
 export * from '../models/ApiWaveRepCategoriesPage';
 export * from '../models/ApiWaveRepCategory';
@@ -2240,6 +2242,8 @@ import { ApiWaveParticipationRequirement } from '../models/ApiWaveParticipationR
 import { ApiWaveParticipationSubmissionStrategy   } from '../models/ApiWaveParticipationSubmissionStrategy';
 import { ApiWaveParticipationSubmissionStrategyIdentityConf   } from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 import { ApiWaveParticipationSubmissionStrategyType } from '../models/ApiWaveParticipationSubmissionStrategyType';
+import { ApiWavePendingEntries } from '../models/ApiWavePendingEntries';
+import { ApiWavePendingEntry } from '../models/ApiWavePendingEntry';
 import { ApiWavePoll } from '../models/ApiWavePoll';
 import { ApiWaveRepCategoriesPage } from '../models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepCategory } from '../models/ApiWaveRepCategory';
@@ -3712,6 +3716,8 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveParticipationConfig": ApiWaveParticipationConfig,
     "ApiWaveParticipationSubmissionStrategy": ApiWaveParticipationSubmissionStrategy,
     "ApiWaveParticipationSubmissionStrategyIdentityConf": ApiWaveParticipationSubmissionStrategyIdentityConf,
+    "ApiWavePendingEntries": ApiWavePendingEntries,
+    "ApiWavePendingEntry": ApiWavePendingEntry,
     "ApiWavePoll": ApiWavePoll,
     "ApiWaveRepCategoriesPage": ApiWaveRepCategoriesPage,
     "ApiWaveRepCategory": ApiWaveRepCategory,

@@ -1,0 +1,344 @@
+import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
+import { identityReadsGatewayClient as gateway } from '@/chain-gateway/chain-gateway.client';
+import type {
+  ChainFeedBlock,
+  ChainReadStamp
+} from '@/chain-gateway/chain-gateway.types';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { contentModerationDb } from '@/content-moderation/content-moderation.db';
+import { prePublicationModerationService } from '@/content-moderation/pre-publication-moderation.service';
+import { isAcceptedMediaUrl } from '@/constants/media';
+import { dbSupplier } from '@/sql-executor';
+import { WavesChainMirrorDb } from '@/waves-chain-mirror/waves-chain-mirror.db';
+import {
+  checkEntryManifest,
+  DOC_CLASS,
+  StoredDocuments
+} from '@/waves-chain-mirror/waves-chain-mirror.docs';
+import {
+  entryCheckReads,
+  ParticipationEntryChecker
+} from '@/waves-chain-mirror/waves-chain-mirror.entry-checks';
+import { moderationSubjectId } from '@/waves-chain-mirror/waves-chain-mirror.gate';
+import {
+  nativeEntryContent,
+  participationRulesOf,
+  type NativeEntryContent
+} from '@/waves-chain-mirror/waves-chain-mirror.native-entries';
+import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
+import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
+import { getWaveReadContextProfileId } from '@/api/waves/wave-access.helpers';
+import { word } from '@/api/waves/wave-completed-display';
+import type { ApiWavePendingEntry } from '@/api/generated/models/ApiWavePendingEntry';
+import type { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
+import type { RequestContext } from '@/request.context';
+import { COMPETITIONS_TABLE, DROPS_TABLE } from '@/constants';
+
+const mirror = new WavesChainMirrorDb(dbSupplier);
+const reads = entryCheckReads(dbSupplier);
+const checker = new ParticipationEntryChecker(reads);
+const SUBMISSION_CREATE = 0x0604;
+const VOTE = 0x0606;
+const LOOKBACK = 32;
+const MAX_CANDIDATES = 64;
+
+type Candidate = {
+  entryId: string;
+  author: string;
+  decisionId: string;
+  contentCid: string;
+  manifestHash: string;
+  createdMs: number;
+};
+
+function requireView(ok: unknown): asserts ok {
+  if (!ok) throw new Error('Incomplete Wave submission view');
+}
+
+/** A creation committed in a canonical block. Ordinary votes also touch
+ * Entry rows. An edit is never a fresh drop, even on a later block. */
+export function createdEntries(blocks: readonly ChainFeedBlock[]) {
+  const created = new Map<string, number>();
+  const edits = new Set<string>();
+  for (const block of blocks) {
+    requireView(block.complete === true);
+    for (const row of block.records) {
+      const id = row.keyFields?.entryId;
+      requireView(word(id));
+      if (row.family.toLowerCase() === '0x0617') {
+        edits.add(id);
+        const next = row.valueFields?.next;
+        requireView(word(next));
+        edits.add(next);
+      } else if (row.value === null) {
+        created.delete(id);
+      } else if (
+        row.family.toLowerCase() === '0x0603' &&
+        row.writer?.kind === 'tx' &&
+        word(row.writer.txId)
+      ) {
+        const op = Number(row.writer.opType);
+        if (op === SUBMISSION_CREATE) {
+          requireView(!created.has(id) || created.get(id) === block.time);
+          created.set(id, block.time);
+        } else if (op === VOTE && !created.has(id)) {
+          // The feed records the last writer. A same-block vote can obscure
+          // creation. loadCandidate independently verifies the creation time.
+          const ms = row.valueFields?.createdMs;
+          if (ms == null || Number(ms) === block.time)
+            created.set(id, block.time);
+        }
+      }
+    }
+  }
+  edits.forEach((id) => created.delete(id));
+  requireView(created.size <= MAX_CANDIDATES);
+  return Array.from(created.entries());
+}
+
+async function loadCandidate(
+  [id, time]: [string, number],
+  stamp: ChainReadStamp
+) {
+  const a = await gateway.read<Candidate & { status: string; origin: string }>(
+    '/v1/entries/' + id,
+    {},
+    { at: 'head', network: stamp.network }
+  );
+  requireView(
+    a &&
+      !a.next &&
+      a.read.at === 'head' &&
+      a.read.network === stamp.network &&
+      a.read.height === stamp.height &&
+      a.read.root === stamp.root
+  );
+  const entry = a.data;
+  requireView(
+    entry.entryId === id && word(entry.decisionId) && word(entry.author)
+  );
+  if (
+    entry.status !== 'active' ||
+    entry.origin !== 'native' ||
+    entry.createdMs !== time
+  )
+    return null;
+  return entry;
+}
+
+async function imageOf(content: NativeEntryContent, author: string) {
+  for (const part of content.parts) {
+    for (const media of part.media) {
+      if (
+        !media.mediaUploadId ||
+        !/^image\/(?:jpeg|jpg|png|gif|webp)$/.test(media.mimeType) ||
+        !isAcceptedMediaUrl(media.url)
+      )
+        continue;
+      const upload = await reads.mediaUpload(media.mediaUploadId);
+      if (
+        upload?.status === DropMediaUploadStatus.READY &&
+        upload.profileId === author &&
+        upload.publicUrl === media.url
+      )
+        return media.url;
+    }
+  }
+  return null;
+}
+
+async function permitted(
+  entry: Candidate,
+  author: string,
+  ctx: RequestContext
+) {
+  const key = moderationSubjectId(entry.entryId);
+  const rows = await contentModerationDb.getPresentations(
+    [entry.entryId, key].map((id) => ({ id, author_id: author })),
+    getWaveReadContextProfileId(ctx.authenticationContext),
+    ctx.connection
+  );
+  return [entry.entryId, key].every((id) => {
+    const p = rows[id];
+    return (
+      p?.moderation.can_view &&
+      p.moderation.status === 'VISIBLE' &&
+      !p.viewer.author_blocked &&
+      !p.viewer.drop_hidden
+    );
+  });
+}
+
+async function preview(
+  entry: Candidate,
+  competitionId: string,
+  waveId: string,
+  chainWaveId: string,
+  ctx: RequestContext
+): Promise<ApiWavePendingEntry | null> {
+  const context = await mirror.nativeEntryContext(competitionId, [
+    entry.entryId
+  ]);
+  if (
+    !context ||
+    context.waveId !== waveId ||
+    context.existing.has(entry.entryId)
+  )
+    return null;
+  const rules = participationRulesOf(context.participation);
+  if (rules.anonymous || context.participation.anonymous_submissions === 'true')
+    return null;
+  const author = (
+    await chainIdResolver.toSiteIds('identity', [entry.author], ctx)
+  ).get(entry.author);
+  if (!author || !(await permitted(entry, author, ctx))) return null;
+  if (
+    !word(entry.manifestHash) ||
+    !/^0x01551220[0-9a-f]{64}$/.test(entry.contentCid)
+  )
+    return null;
+  const bytes = await new StoredDocuments(mirror, gateway, false).get(
+    entry.contentCid,
+    DOC_CLASS.ENTRY_MANIFEST
+  );
+  if (!bytes) return null;
+  const checked = checkEntryManifest(bytes, entry);
+  if (!checked.ok || checked.manifest.wave !== chainWaveId) return null;
+  const content = nativeEntryContent(checked.manifest, { waveId, rules });
+  if (!content.ok || content.content.collaboratorIds.length) return null;
+  const validated = await checker.check({
+    manifest: checked.manifest,
+    content: content.content,
+    authorProfileId: author,
+    context: { ...context, competitionId }
+  });
+  if (!validated.ok) return null;
+  const { title, parts } = validated.content;
+  if (
+    !(await prePublicationModerationService.canDisplaySubmission({
+      operation: 'CREATE',
+      dropId: moderationSubjectId(entry.entryId),
+      waveId,
+      authorProfileId: author,
+      title,
+      parts
+    }))
+  )
+    return null;
+  const text =
+    parts
+      .map((p) => p.content)
+      .filter(Boolean)
+      .join('\n') || null;
+  const image_url = await imageOf(validated.content, author);
+  if (!title && !text && !image_url) return null;
+  const author_handle =
+    (await reads.profileHandles([author])).get(author) ?? null;
+  return {
+    competition_id: competitionId,
+    chain_id: entry.entryId,
+    created_at: entry.createdMs,
+    title,
+    text,
+    image_url,
+    author_handle
+  };
+}
+
+async function batches<T, U>(
+  items: readonly T[],
+  fn: (item: T) => Promise<U>,
+  deadline: number
+): Promise<U[]> {
+  const result: U[] = [];
+  for (let i = 0; i < items.length; i += 4) {
+    requireView(Date.now() < deadline);
+    result.push(...(await Promise.all(items.slice(i, i + 4).map(fn))));
+  }
+  return result;
+}
+
+/** Never insert these items into the site feed or give them a serial number.
+ * Rebuild on each read, including finalized blocks awaiting the site mirror. */
+export async function pendingEntries(
+  waveId: string,
+  ctx: RequestContext
+): Promise<ApiWavePendingEntries> {
+  const network = expectedChainNetwork();
+  requireView(word(network) && isWavesSwitchedOn());
+  const deadline = Date.now() + 4500;
+  const state = await mirror.loadState();
+  requireView(
+    state.network === network &&
+      !state.fullRunning &&
+      !state.lastError &&
+      state.indexHeight !== null &&
+      state.indexHeight > 0
+  );
+  const page = await gateway.getCompletedChanges(
+    Math.max(1, state.indexHeight - LOOKBACK + 1),
+    { network, families: ['0x0603', '0x0617'] }
+  );
+  const { read } = page;
+  requireView(
+    page.head &&
+      read.network === network &&
+      read.at === 'head' &&
+      read.height === read.headHeight &&
+      read.finalizedHeight >= state.indexHeight &&
+      word(read.root)
+  );
+  const result: ApiWavePendingEntries = {
+    wave_id: waveId,
+    root: read.root,
+    height: read.height,
+    data: []
+  };
+  const creators = createdEntries([...page.blocks, ...page.head]);
+  if (!creators.length) return result;
+  const chainWave = (
+    await chainIdResolver.toChainIds('wave', [waveId], ctx)
+  ).get(waveId);
+  if (!word(chainWave)) return result;
+  const active = (
+    await batches(creators, (c) => loadCandidate(c, read), deadline)
+  ).filter((e): e is NonNullable<typeof e> => e !== null);
+  const aliases = await chainIdResolver.toSiteIds(
+    'competition',
+    active.map((e) => e.decisionId),
+    ctx
+  );
+  if (!aliases.size) return result;
+  const allowed = await dbSupplier().execute<{ id: string }>(
+    `select id from ${COMPETITIONS_TABLE}
+   where wave_id=:waveId and lifecycle='PUBLISHED' and id in (:ids)`,
+    { waveId, ids: Array.from(aliases.values()) }
+  );
+  const ids = new Set(allowed.map((c) => c.id));
+  const eligible = active.filter((e) =>
+    ids.has(aliases.get(e.decisionId) ?? '')
+  );
+  if (!eligible.length) return result;
+  const held = await mirror.heldEntries(eligible.map((e) => e.entryId));
+  const cards = await batches(
+    eligible.filter((e) => !held.has(e.entryId)),
+    (e) => preview(e, aliases.get(e.decisionId)!, waveId, chainWave, ctx),
+    deadline
+  );
+  const rendered = cards.filter(
+    (card): card is ApiWavePendingEntry => card !== null
+  );
+  if (!rendered.length) return result;
+  const existing = await dbSupplier().execute<{ id: string }>(
+    `select id from ${DROPS_TABLE} where id in (:ids)`,
+    { ids: rendered.map((c) => c.chain_id) }
+  );
+  const materialized = new Set(existing.map((e) => e.id));
+  result.data = rendered
+    .filter((c) => !materialized.has(c.chain_id))
+    .sort(
+      (a, b) =>
+        b.created_at - a.created_at || a.chain_id.localeCompare(b.chain_id)
+    );
+  return result;
+}

@@ -392,6 +392,7 @@ import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiW
 import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
 import { ApiWaveOverviewPage } from '@/api/generated/models/ApiWaveOverviewPage';
+import { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
 import { ApiWaveRepCategoriesPage } from '@/api/generated/models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
 import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
@@ -6357,6 +6358,22 @@ export type DeleteWaveMetadataRequest = Request<
   ApiResponse<DeleteWaveMetadataResponse>,
   never,
   DeleteWaveMetadataQuery,
+  Record<string, never>
+>;
+
+export interface GetWavePendingEntriesV2PathParams {
+  "id": string;
+}
+
+export type GetWavePendingEntriesV2Query = Record<string, never>;
+
+export type GetWavePendingEntriesV2Response = ApiWavePendingEntries;
+
+export type GetWavePendingEntriesV2Request = Request<
+  GetWavePendingEntriesV2PathParams,
+  ApiResponse<GetWavePendingEntriesV2Response>,
+  never,
+  GetWavePendingEntriesV2Query,
   Record<string, never>
 >;
 
