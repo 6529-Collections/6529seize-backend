@@ -398,26 +398,23 @@ export async function handleListCompetitionLeaderboardV3(
   );
   const query = getValidatedByJoiOrThrow(req.query, LeaderboardQuerySchema);
   const ctx = await getContext(req);
-  const page = await displayLeaderboard(
-    await toApiLeaderboardPage(
-      await competitionService.listLeaderboard(
-        wave_id,
-        competition_id,
-        {
-          ...toCursorRequest(query),
-          sort: query.sort,
-          price_currency: query.price_currency,
-          min_price: query.min_price,
-          max_price: query.max_price,
-          is_additional_action_promised: query.is_additional_action_promised
-        },
-        ctx
-      ),
+  const page = await toApiLeaderboardPage(
+    await competitionService.listLeaderboard(
+      wave_id,
+      competition_id,
+      {
+        ...toCursorRequest(query),
+        sort: query.sort,
+        price_currency: query.price_currency,
+        min_price: query.min_price,
+        max_price: query.max_price,
+        is_additional_action_promised: query.is_additional_action_promised
+      },
       ctx
-    )
+    ),
+    ctx
   );
-  if (query.include !== 'cards') return page;
-  return withCompetitionCards(
+  const withCards = await withCompetitionCards(
     page,
     page.data.map((entry) => entry.entry_id),
     wave_id,
@@ -425,6 +422,7 @@ export async function handleListCompetitionLeaderboardV3(
     query.include,
     ctx
   );
+  return displayLeaderboard(withCards);
 }
 
 export async function handleListCompetitionVotersV3(

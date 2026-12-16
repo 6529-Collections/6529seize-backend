@@ -1,3 +1,9 @@
+import type { ApiCompetitionEntryContext } from '@/api/generated/models/ApiCompetitionEntryContext';
+import type { ApiCompetitionEntryContextPage } from '@/api/generated/models/ApiCompetitionEntryContextPage';
+import type { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
+import type { ApiCompetitionEntry } from '@/api/generated/models/ApiCompetitionEntry';
+import type { ApiCompetitionDropVoteSummary } from '@/api/generated/models/ApiCompetitionDropVoteSummary';
+import { ApiCompetitionEntryStatus } from '@/api/generated/models/ApiCompetitionEntryStatus';
 import { identityReadsGatewayClient } from '@/chain-gateway/chain-gateway.client';
 import type { ChainReadStamp } from '@/chain-gateway/chain-gateway.types';
 import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
@@ -106,12 +112,17 @@ export async function displayOnly<T>(
 }
 
 type Score = { total: number; score: number };
-async function board(r: DisplayRead, id: string): Promise<Map<string, Score>> {
+async function board(
+  r: DisplayRead,
+  id: string,
+  decision?: string | null
+): Promise<Map<string, Score>> {
   const entry = await r.get('/v1/entries/' + id);
   const values = new Map<string, Score>();
   if (
     entry.entryId !== id ||
     entry.status !== 'active' ||
+    (decision && decision !== entry.decisionId) ||
     !word(entry.decisionId)
   )
     return values;
@@ -195,26 +206,29 @@ function readableEntry(d: ApiDropV2) {
   );
 }
 
+function displayVoting(d: ApiDropV2, score: Score): ApiDropV2 {
+  const submission = d.submission_context;
+  if (submission?.status !== ApiSubmissionDropStatus.Active) return d;
+  return {
+    ...d,
+    submission_context: {
+      ...submission,
+      voting: {
+        ...submission.voting,
+        total_votes_given: score.total,
+        current_calculated_vote: score.score
+      }
+    }
+  };
+}
 function withDisplay(
   d: ApiDropV2,
   scores: Map<string, Score>,
   polls: Map<string, RecordValue>
 ): ApiDropV2 {
-  const submission = d.submission_context;
-  const score =
-    readableEntry(d) && d.chain_id ? scores.get(d.chain_id) : undefined;
-  if (score && submission) {
-    return {
-      ...d,
-      submission_context: {
-        ...submission,
-        voting: {
-          ...submission.voting,
-          total_votes_given: score.total,
-          current_calculated_vote: score.score
-        }
-      }
-    };
+  if (readableEntry(d) && d.chain_id) {
+    const score = scores.get(d.chain_id);
+    if (score) return displayVoting(d, score);
   }
   const poll = visible(d) && d.poll ? polls.get(d.poll.id) : undefined;
   return poll && d.poll ? { ...d, poll: pollDisplay(d.poll, poll) } : d;
@@ -240,6 +254,90 @@ export function displayDrops(drops: ApiDropV2[]): Promise<ApiDropV2[]> {
   });
 }
 
+function activeEntry(entry: ApiCompetitionEntry) {
+  return (
+    entry.status === ApiCompetitionEntryStatus.Active &&
+    entry.won_at == null &&
+    !entry.submitter?.is_anonymous &&
+    word(entry.chain_id)
+  );
+}
+function displaySummary(summary: ApiCompetitionDropVoteSummary, score: Score) {
+  return { ...summary, rating: score.score, realtime_rating: score.total };
+}
+function eligibleCard({ entry, drop }: ApiCompetitionEntryContext) {
+  if (!activeEntry(entry)) return false;
+  return (
+    !drop ||
+    (drop.id === entry.drop_id &&
+      visible(drop) &&
+      !drop.author?.is_anonymous &&
+      !drop.viewer_context?.drop_hidden &&
+      !drop.viewer_context?.author_blocked &&
+      drop.submission_context?.status !== ApiSubmissionDropStatus.Winner)
+  );
+}
+function displayCard(
+  card: ApiCompetitionEntryContext,
+  score: Score | undefined
+): ApiCompetitionEntryContext {
+  if (!score || !eligibleCard(card)) return card;
+  return {
+    ...card,
+    vote_summary: displaySummary(card.vote_summary, score),
+    ...(card.drop ? { drop: displayVoting(card.drop, score) } : {})
+  };
+}
+
+/** Entry-context refetches must use the same display fields as seeded leaderboard cards. */
+export function displayEntryContexts(
+  page: ApiCompetitionEntryContextPage
+): Promise<ApiCompetitionEntryContextPage> {
+  return displayOnly(page, async (r) => {
+    if (page.competition.stays_on_site) return page;
+    const id = page.data.find(eligibleCard)?.entry.chain_id;
+    if (!id) return page;
+    const values = await board(r, id, page.competition.chain_id);
+    return {
+      ...page,
+      data: page.data.map((c) =>
+        displayCard(c, values.get(c.entry.chain_id ?? ''))
+      )
+    };
+  });
+}
+
+export function displayDropContext(
+  context: ApiDropCompetitionContext
+): Promise<ApiDropCompetitionContext> {
+  return displayOnly(context, async (r) => {
+    const { entry, competition, vote_summary } = context;
+    if (
+      !competition ||
+      competition.stays_on_site ||
+      !entry ||
+      !activeEntry(entry) ||
+      !vote_summary
+    )
+      return context;
+    const live = await r.get('/v1/entries/' + entry.chain_id);
+    if (
+      live.entryId !== entry.chain_id ||
+      live.status !== 'active' ||
+      !word(live.decisionId) ||
+      (competition.chain_id && competition.chain_id !== live.decisionId)
+    )
+      return context;
+    const total = integer(live.total),
+      score = integer(live.score);
+    if (total === null || score === null) return context;
+    return {
+      ...context,
+      vote_summary: displaySummary(vote_summary, { score, total })
+    };
+  });
+}
+
 export function displayLeaderboard(
   page: ApiCompetitionLeaderboardPage
 ): Promise<ApiCompetitionLeaderboardPage> {
@@ -247,8 +345,22 @@ export function displayLeaderboard(
     const id = page.data.find((e) => word(e.chain_id))?.chain_id;
     if (!id) return page;
     const values = await board(r, id);
+    // The site returns a sparse, potentially reordered set of authorized cards.
+    const rows = new Map(page.data.map((e) => [e.entry_id, e]));
+    const cards = page.cards?.map((card) => {
+      const row = rows.get(card.entry.id);
+      if (
+        !row?.chain_id ||
+        row.chain_id !== card.entry.chain_id ||
+        row.drop_id !== card.entry.drop_id ||
+        row.competition_id !== card.entry.competition_id
+      )
+        return card;
+      return displayCard(card, values.get(row.chain_id));
+    });
     return {
       ...page,
+      ...(cards ? { cards } : {}),
       data: page.data.map((e) => {
         const live = e.chain_id ? values.get(e.chain_id) : undefined;
         return live
