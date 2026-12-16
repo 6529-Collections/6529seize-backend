@@ -174,7 +174,8 @@ export async function handleGetWaveRepOverview(
     overview,
     req.params.id,
     authenticationContext.getActingAsId() ?? null,
-    ctx
+    ctx,
+    query.page_size
   );
 }
 

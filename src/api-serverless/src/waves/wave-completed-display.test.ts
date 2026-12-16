@@ -1,3 +1,6 @@
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import type { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
 import type { ApiCompetitionEntryContextPage } from '@/api/generated/models/ApiCompetitionEntryContextPage';
 import type { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
 import {
@@ -17,6 +20,12 @@ import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { chainPollsOpen } from '@/waves-freeze/waves-chain-polls';
 import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
 import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
+jest.mock('@/chain-ids/chain-id.resolver', () => ({
+  chainIdResolver: { toSiteIds: jest.fn() }
+}));
+jest.mock('@/api/identities/identity.fetcher', () => ({
+  identityFetcher: { getOverviewsByIds: jest.fn() }
+}));
 jest.mock('@/chain-gateway/chain-gateway.client', () => ({
   identityReadsGatewayClient: { read: jest.fn(), getHead: jest.fn() }
 }));
@@ -84,6 +93,12 @@ const active = answer({ entryId, decisionId, status: 'active' });
 const board = { decisionId, rows: [{ entryId, total: '-12', score: '3' }] };
 beforeEach(() => {
   jest.resetAllMocks();
+  jest
+    .mocked(chainIdResolver.toSiteIds)
+    .mockResolvedValue(new Map([[rater, 'p']]));
+  jest
+    .mocked(identityFetcher.getOverviewsByIds)
+    .mockResolvedValue({ p: { id: 'p', chain_id: rater } as ApiProfileMin });
   jest.mocked(identityReadsGatewayClient.getHead).mockResolvedValue({
     headHeight: 80,
     finalizedHeight: 65,
@@ -195,9 +210,13 @@ it('sums complete REP lists with exact aliases and one contributor across catego
   );
   const overview = {
     authenticated_user_contribution: 1,
-    contributors: { data: [{ profile: { chain_id: rater }, contribution: 1 }] }
+    contributors: {
+      page: 1,
+      next: false,
+      data: [{ profile: { chain_id: rater }, contribution: 1 }]
+    }
   } as ApiWaveRepOverview;
-  expect(await displayRepOverview(overview, 'w', 'p', {})).toMatchObject({
+  expect(await displayRepOverview(overview, 'w', 'p', {}, 10)).toMatchObject({
     positive_rep: 4,
     negative_rep: -2,
     total_rep: 2,
@@ -209,7 +228,7 @@ it('sums complete REP lists with exact aliases and one contributor across catego
   read
     .mockResolvedValueOnce({ ...answer([]), next: 'page-2' })
     .mockResolvedValueOnce(null);
-  expect(await displayRepOverview(overview, 'w', 'p', {})).toBe(overview);
+  expect(await displayRepOverview(overview, 'w', 'p', {}, 10)).toBe(overview);
 });
 
 it('replays duplicate ballot displays once and retains anonymous status', async () => {
@@ -384,4 +403,67 @@ it('leaves individual entry summaries unchanged on Decision mismatch', async () 
     answer({ ...active.data, score: '3', total: '-12' })
   );
   expect(await displayDropContext(context)).toBe(context);
+});
+
+it('repaginates new and removed REP contributors using mapped profiles, then rolls back', async () => {
+  const overview = {
+    authenticated_user_contribution: null,
+    contributors: { page: 1, next: false, data: [] }
+  } as unknown as ApiWaveRepOverview;
+  const newRater = id('5');
+  jest.mocked(toChainIdsForOutput).mockResolvedValue(new Map([['w', waveId]]));
+  jest.mocked(chainIdResolver.toSiteIds).mockResolvedValue(
+    new Map([
+      [rater, 'p'],
+      [newRater, 'q']
+    ])
+  );
+  jest.mocked(identityFetcher.getOverviewsByIds).mockResolvedValue({
+    p: { id: 'p', chain_id: rater } as ApiProfileMin,
+    q: { id: 'q', chain_id: newRater } as ApiProfileMin
+  });
+  const ratings = [
+    { rater, waveId, value: 1, category: null },
+    { rater: newRater, waveId, value: 2, category: null }
+  ];
+  read
+    .mockResolvedValueOnce(answer(ratings))
+    .mockResolvedValueOnce(answer(ratings.slice(0, 1), { root: id('4') }));
+  expect(
+    (await displayRepOverview(overview, 'w', null, {}, 1)).contributors
+  ).toMatchObject({
+    next: true,
+    page: 1,
+    data: [{ profile: { id: 'q' }, contribution: 2 }]
+  });
+  expect(
+    (await displayRepOverview(overview, 'w', null, {}, 1)).contributors
+  ).toMatchObject({
+    next: false,
+    page: 1,
+    data: [{ profile: { id: 'p' }, contribution: 1 }]
+  });
+});
+it('retains the whole site overview when a principal mapping is unavailable', async () => {
+  const overview = {
+    contributors: { page: 1, next: false, data: [] }
+  } as unknown as ApiWaveRepOverview;
+  jest.mocked(toChainIdsForOutput).mockResolvedValue(new Map([['w', waveId]]));
+  read.mockResolvedValue(
+    answer([{ rater: id('2'), waveId, value: 4, category: null }])
+  );
+  expect(await displayRepOverview(overview, 'w', null, {}, 1)).toBe(overview);
+});
+it('removes the last contributor without requesting an empty profile page', async () => {
+  const overview = {
+    contributors: { page: 1, next: false, data: [] }
+  } as unknown as ApiWaveRepOverview;
+  jest.mocked(toChainIdsForOutput).mockResolvedValue(new Map([['w', waveId]]));
+  read.mockResolvedValue(answer([]));
+  expect(await displayRepOverview(overview, 'w', null, {}, 1)).toMatchObject({
+    total_rep: 0,
+    contributor_count: 0,
+    contributors: { page: 1, next: false, data: [] }
+  });
+  expect(identityFetcher.getOverviewsByIds).not.toHaveBeenCalled();
 });
