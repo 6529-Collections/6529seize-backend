@@ -316,6 +316,7 @@ export * from '../models/ApiCompleteMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequestPart';
 export * from '../models/ApiCompleteMultipartUploadResponse';
 export * from '../models/ApiCompletedIdentity';
+export * from '../models/ApiCompletedWave';
 export * from '../models/ApiConsolidatedTdh';
 export * from '../models/ApiConsolidatedTdhMetrics';
 export * from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -1493,6 +1494,7 @@ import { ApiCompleteMultipartUploadRequest } from '../models/ApiCompleteMultipar
 import { ApiCompleteMultipartUploadRequestPart } from '../models/ApiCompleteMultipartUploadRequestPart';
 import { ApiCompleteMultipartUploadResponse      } from '../models/ApiCompleteMultipartUploadResponse';
 import { ApiCompletedIdentity } from '../models/ApiCompletedIdentity';
+import { ApiCompletedWave     , ApiCompletedWaveSiteStateEnum   } from '../models/ApiCompletedWave';
 import { ApiConsolidatedTdh } from '../models/ApiConsolidatedTdh';
 import { ApiConsolidatedTdhMetrics                   } from '../models/ApiConsolidatedTdhMetrics';
 import { ApiConsolidatedTdhMetricsCollector } from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -2487,6 +2489,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCompetitionRulesInputTypeEnum",
     "ApiCompetitionSortDirection",
     "ApiCompetitionType",
+    "ApiCompletedWaveSiteStateEnum",
     "ApiConsolidatedTdhMetricsCollector",
     "ApiConsolidatedTdhMetricsContent",
     "ApiConsolidatedTdhMetricsSort",
@@ -3030,6 +3033,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCompleteMultipartUploadRequestPart": ApiCompleteMultipartUploadRequestPart,
     "ApiCompleteMultipartUploadResponse": ApiCompleteMultipartUploadResponse,
     "ApiCompletedIdentity": ApiCompletedIdentity,
+    "ApiCompletedWave": ApiCompletedWave,
     "ApiConsolidatedTdh": ApiConsolidatedTdh,
     "ApiConsolidatedTdhMetrics": ApiConsolidatedTdhMetrics,
     "ApiConsolidatedTdhMetricsPage": ApiConsolidatedTdhMetricsPage,
