@@ -3,6 +3,7 @@ import {
   IDENTITY_CHAIN_MIRROR_STATE_TABLE,
   IDENTITY_CHAIN_RATING_EVENTS_TABLE
 } from '@/constants';
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import type { completedRatings } from '@/identity-chain-mirror/completed-ratings';
@@ -87,16 +88,19 @@ const eventColumns = [
   'new_rating',
   'origin'
 ] as const;
+// JSON_TABLE otherwise inherits the client collation, which can differ from
+// the indexed mirror columns even when both use utf8mb4.
+const projectedText = `character set utf8mb4 collate ${DB_TEXT_COLLATION}`;
 const pendingRows = `json_table(:activityPending, '$[*]' columns (
   height bigint path '$.height',
   block_time_ms bigint path '$.block_time_ms',
-  rater_profile_id varchar(100) path '$.rater_profile_id',
-  target_profile_id varchar(100) path '$.target_profile_id',
-  matter varchar(50) path '$.matter',
-  matter_category varchar(100) path '$.matter_category',
+  rater_profile_id varchar(100) ${projectedText} path '$.rater_profile_id',
+  target_profile_id varchar(100) ${projectedText} path '$.target_profile_id',
+  matter varchar(50) ${projectedText} path '$.matter',
+  matter_category varchar(100) ${projectedText} path '$.matter_category',
   old_rating bigint path '$.old_rating',
   new_rating bigint path '$.new_rating',
-  origin varchar(32) path '$.origin'
+  origin varchar(32) ${projectedText} path '$.origin'
 ))`;
 
 function events(scope: RatingActivity, pending: boolean) {
