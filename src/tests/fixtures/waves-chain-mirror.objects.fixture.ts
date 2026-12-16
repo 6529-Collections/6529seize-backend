@@ -770,6 +770,7 @@ export function aChainDecisionRow(
     voteGroup?: string | null;
     status?: string;
     height?: number;
+    kind?: string;
     config?: Record<string, unknown>;
   } = {}
 ) {
@@ -785,7 +786,7 @@ export function aChainDecisionRow(
       legacyId: null,
       origin: 'native',
       status: fields.status ?? 'published',
-      kind: 'rank',
+      kind: fields.kind ?? 'rank',
       configVersion: fields.configVersion ?? 1,
       metadataCid: fields.metadataCid === undefined ? null : fields.metadataCid,
       submitGroup: { groupId: fields.submitGroup ?? zero, version: 1 },

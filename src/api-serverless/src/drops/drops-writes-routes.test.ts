@@ -16,7 +16,6 @@ import { ApiDrop } from '@/api/generated/models/ApiDrop';
 import { ApiDropSubscriptionTargetAction } from '@/api/generated/models/ApiDropSubscriptionTargetAction';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
-import { CustomApiCompliantException } from '@/exceptions';
 import { Timer } from '@/time';
 
 jest.mock('@/api/auth/auth', () => ({
@@ -231,24 +230,20 @@ describe('drop writes on the generated router', () => {
     }
   );
 
-  it('passes on the 409 for following a drop made on the 6529 Network', async () => {
+  it('supports following a drop made on the 6529 Network', async () => {
     const chainDropId = `0x${'cd'.repeat(32)}`;
     const call = jest
       .spyOn(dropsService, 'addDropSubscriptionActions')
-      .mockRejectedValue(
-        new CustomApiCompliantException(
-          409,
-          `Following posts made on the 6529 Network isn't open yet.`,
-          'CHAIN_DROP_FOLLOW_NOT_OPEN'
-        )
-      );
+      .mockResolvedValue([ApiDropSubscriptionTargetAction.Replied]);
 
     const response = await send('POST', `/drops/${chainDropId}/subscriptions`, {
       actions: [ApiDropSubscriptionTargetAction.Replied]
     });
 
-    expect(response.status).toBe(409);
-    expect(response.json).toMatchObject({ code: 'CHAIN_DROP_FOLLOW_NOT_OPEN' });
+    expect(response).toEqual({
+      status: 200,
+      json: { actions: [ApiDropSubscriptionTargetAction.Replied] }
+    });
     expect(call).toHaveBeenCalledWith(
       expect.objectContaining({ dropId: chainDropId })
     );

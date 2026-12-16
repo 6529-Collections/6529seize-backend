@@ -70,6 +70,46 @@ export function canonicalDocBytes(doc: unknown): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(canonical(doc))}\n`);
 }
 
+/** A version 1 poll document, as the website's poll writer makes it. */
+export function pollDoc(input: {
+  nonce: string;
+  wave: string;
+  author: string;
+  options: string[];
+  multichoice?: boolean;
+  anonymous?: boolean;
+  question?: string;
+  createdAt?: number;
+  docClass?: number;
+  extra?: Record<string, unknown>;
+}) {
+  const doc = {
+    v: 1,
+    kind: 'poll',
+    nonce: input.nonce,
+    wave: input.wave,
+    author: input.author,
+    question: input.question ?? 'Which one?',
+    options: input.options,
+    multichoice: input.multichoice ?? false,
+    anonymous: input.anonymous ?? false,
+    created_at: input.createdAt ?? 1_764_000_000_000,
+    ...input.extra
+  };
+  const bytes = canonicalDocBytes(doc);
+  const nonceWord = nonceWordOf(input.nonce) ?? `0x${'00'.repeat(32)}`;
+  return {
+    doc,
+    bytes,
+    optionsHash: docCommitment(
+      input.docClass ?? DOC_CLASS.POLL,
+      nonceWord,
+      bytes
+    ),
+    documentCid: docCid(bytes)
+  };
+}
+
 /** A version 1 entry manifest, as the frontend's entryManifest.ts makes it. */
 export function entryManifestDoc(input: {
   nonce: string;
