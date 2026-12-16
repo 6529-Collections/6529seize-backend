@@ -1,3 +1,4 @@
+import { displayPage } from '@/api/waves/wave-completed-display';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import {
   dropPollsApiService,
@@ -149,15 +150,17 @@ export async function handleGetWavePollsV2(
   const query = getValidatedByJoiOrThrow(req.query, WavePollsQuerySchema);
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
-  return dropPollsApiService.findWavePolls(
-    {
-      wave_id: id,
-      page: query.page,
-      page_size: query.page_size,
-      sort_direction: query.sort_direction,
-      sort: query.sort,
-      state: query.state
-    },
-    { authenticationContext, timer }
+  return displayPage(
+    await dropPollsApiService.findWavePolls(
+      {
+        wave_id: id,
+        page: query.page,
+        page_size: query.page_size,
+        sort_direction: query.sort_direction,
+        sort: query.sort,
+        state: query.state
+      },
+      { authenticationContext, timer }
+    )
   );
 }
