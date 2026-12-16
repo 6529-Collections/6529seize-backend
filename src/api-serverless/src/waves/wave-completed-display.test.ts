@@ -467,3 +467,64 @@ it('removes the last contributor without requesting an empty profile page', asyn
   });
   expect(identityFetcher.getOverviewsByIds).not.toHaveBeenCalled();
 });
+
+it('refreshes later Decisions and duplicate rows from one canonical entry read', async () => {
+  const other = { ...entry, chain_id: id('8') };
+  read
+    .mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(
+      answer({
+        entryId: other.chain_id,
+        decisionId: id('9'),
+        status: 'active',
+        score: '44',
+        total: '50'
+      })
+    );
+  const out = await displayDrops([entry, other, other]);
+  expect(
+    out.map((d) => d.submission_context?.voting.total_votes_given)
+  ).toEqual([-12, 50, 50]);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+it('batches remaining poll Waves across a mixed feed without a first-Wave cutoff', async () => {
+  const data = ['1', '2', '3', '4', '5', '6', '7'].map((c) => ({
+    ...poll,
+    poll: { ...poll.poll!, id: id(c) }
+  }));
+  const rows = data.map((d, i) => ({
+    ...result,
+    pollId: d.poll.id,
+    waveId: id(String(i + 1))
+  }));
+  read
+    .mockResolvedValueOnce(answer(rows[0]))
+    .mockResolvedValueOnce(answer(rows.slice(0, 1)));
+  for (const row of rows.slice(1)) read.mockResolvedValueOnce(answer(row));
+  const out = await displayDrops(data);
+  expect(out.map((d) => d.poll?.options[0].votes)).toEqual([
+    5, 5, 5, 5, 5, 5, 5
+  ]);
+  expect(read).toHaveBeenCalledTimes(8);
+});
+it('discards the whole mixed feed if a later decision uses a different root', async () => {
+  const other = { ...entry, chain_id: id('8') };
+  const data = [entry, other];
+  read
+    .mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(
+      answer(
+        {
+          entryId: other.chain_id,
+          decisionId: id('9'),
+          status: 'active',
+          score: '44',
+          total: '50'
+        },
+        { root: id('7') }
+      )
+    );
+  expect(await displayDrops(data)).toBe(data);
+});

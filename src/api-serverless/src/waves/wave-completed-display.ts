@@ -112,6 +112,53 @@ export async function displayOnly<T>(
 }
 
 type Score = { total: number; score: number };
+/** The first bulk read commonly covers the page. For mixed feeds and
+ * entries below the leaderboard window, read only the remaining authorized
+ * IDs. Each lane has two concurrent requests under the same root and deadline. */
+async function fillMissing<T>(
+  ids: readonly string[],
+  values: Map<string, T>,
+  read: (id: string) => Promise<T | null>
+) {
+  const missing = Array.from(new Set(ids.filter((id) => !values.has(id))));
+  for (let i = 0; i < missing.length; i += 2) {
+    await Promise.all(
+      missing.slice(i, i + 2).map(async (id) => {
+        const v = await read(id);
+        if (v !== null) values.set(id, v);
+      })
+    );
+  }
+  return values;
+}
+async function entryScore(
+  r: DisplayRead,
+  id: string,
+  decision?: string | null
+): Promise<Score | null> {
+  const live = await r.get('/v1/entries/' + id);
+  if (
+    live.entryId !== id ||
+    live.status !== 'active' ||
+    !word(live.decisionId) ||
+    (decision && decision !== live.decisionId)
+  )
+    return null;
+  const total = integer(live.total),
+    score = integer(live.score);
+  if (total === null || score === null) throw new Error('Invalid live entry');
+  return { score, total };
+}
+async function scoresFor(
+  r: DisplayRead,
+  ids: readonly string[],
+  decision?: string | null
+) {
+  const values = ids.length
+    ? await board(r, ids[0], decision)
+    : new Map<string, Score>();
+  return fillMissing(ids, values, (id) => entryScore(r, id, decision));
+}
 async function board(
   r: DisplayRead,
   id: string,
@@ -161,21 +208,16 @@ function pollDisplay(p: ApiDropPoll, current: RecordValue): ApiDropPoll {
 }
 
 async function pollTotals(r: DisplayRead, polls: ApiDropPoll[]) {
-  const unique = Array.from(new Map(polls.map((p) => [p.id, p])).values());
-  if (unique.length <= 3) {
-    return new Map(
-      await Promise.all(
-        unique.map(
-          async (p) => [p.id, await r.get('/v1/polls/' + p.id)] as const
-        )
-      )
-    );
-  }
-  // One per-Wave walk instead of a request per drop. Mixed feeds retain
-  // the site's rows for any other Wave. Only site-visible IDs are joined.
-  const first = await r.get('/v1/polls/' + unique[0].id);
-  if (first.pollId !== unique[0].id || !word(first.waveId))
-    return new Map<string, RecordValue>();
+  const ids = Array.from(new Set(polls.map((p) => p.id)));
+  const read = async (id: string) => {
+    const row = await r.get('/v1/polls/' + id);
+    if (row.pollId !== id) throw new Error('Unexpected poll ID');
+    return row;
+  };
+  if (ids.length <= 3)
+    return fillMissing(ids, new Map<string, RecordValue>(), read);
+  const first = await read(ids[0]);
+  if (!word(first.waveId)) throw new Error('Unexpected poll Wave');
   const rows = await r.list<RecordValue>(
     '/v1/waves/' + first.waveId + '/polls',
     100
@@ -190,7 +232,7 @@ async function pollTotals(r: DisplayRead, polls: ApiDropPoll[]) {
       throw new Error('Unexpected Wave poll');
     byId.set(row.pollId, row);
   }
-  return byId;
+  return fillMissing(ids, byId, read);
 }
 
 function visible(d: ApiDropV2) {
@@ -238,16 +280,17 @@ function withDisplay(
  * Keep voter identities, winner state, place, cursors and eligibility finalized. */
 export function displayDrops(drops: ApiDropV2[]): Promise<ApiDropV2[]> {
   return displayOnly(drops, async (r) => {
-    const id = drops.find(readableEntry)?.chain_id;
-    // Bound fan-out on mixed feeds. Additional rows retain the durable totals.
+    const ids = drops.flatMap((d) =>
+      readableEntry(d) && d.chain_id ? [d.chain_id] : []
+    );
     const polls = chainPollsOpen()
       ? drops.flatMap((d) =>
           visible(d) && word(d.poll?.id) && d.poll ? [d.poll] : []
         )
       : [];
-    if (!id && !polls.length) return drops;
+    if (!ids.length && !polls.length) return drops;
     const [scores, updated] = await Promise.all([
-      id ? board(r, id) : new Map<string, Score>(),
+      scoresFor(r, ids),
       pollTotals(r, polls)
     ]);
     return drops.map((d) => withDisplay(d, scores, updated));
@@ -295,9 +338,11 @@ export function displayEntryContexts(
 ): Promise<ApiCompetitionEntryContextPage> {
   return displayOnly(page, async (r) => {
     if (page.competition.stays_on_site) return page;
-    const id = page.data.find(eligibleCard)?.entry.chain_id;
-    if (!id) return page;
-    const values = await board(r, id, page.competition.chain_id);
+    const ids = page.data.flatMap((c) =>
+      eligibleCard(c) && c.entry.chain_id ? [c.entry.chain_id] : []
+    );
+    if (!ids.length) return page;
+    const values = await scoresFor(r, ids, page.competition.chain_id);
     return {
       ...page,
       data: page.data.map((c) =>
@@ -320,21 +365,10 @@ export function displayDropContext(
       !vote_summary
     )
       return context;
-    const live = await r.get('/v1/entries/' + entry.chain_id);
-    if (
-      live.entryId !== entry.chain_id ||
-      live.status !== 'active' ||
-      !word(live.decisionId) ||
-      (competition.chain_id && competition.chain_id !== live.decisionId)
-    )
-      return context;
-    const total = integer(live.total),
-      score = integer(live.score);
-    if (total === null || score === null) return context;
-    return {
-      ...context,
-      vote_summary: displaySummary(vote_summary, { score, total })
-    };
+    const live = await entryScore(r, entry.chain_id!, competition.chain_id);
+    return live
+      ? { ...context, vote_summary: displaySummary(vote_summary, live) }
+      : context;
   });
 }
 
@@ -342,9 +376,9 @@ export function displayLeaderboard(
   page: ApiCompetitionLeaderboardPage
 ): Promise<ApiCompetitionLeaderboardPage> {
   return displayOnly(page, async (r) => {
-    const id = page.data.find((e) => word(e.chain_id))?.chain_id;
-    if (!id) return page;
-    const values = await board(r, id);
+    const ids = page.data.map((e) => e.chain_id).filter(word);
+    if (!ids.length) return page;
+    const values = await scoresFor(r, ids);
     // The site returns a sparse, potentially reordered set of authorized cards.
     const rows = new Map(page.data.map((e) => [e.entry_id, e]));
     const cards = page.cards?.map((card) => {
