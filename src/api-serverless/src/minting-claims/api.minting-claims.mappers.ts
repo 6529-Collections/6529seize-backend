@@ -1,7 +1,8 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { isAddress, ZeroAddress } from 'ethers';
 import { isMemesContract } from '@/minting-claims/external-url';
 import { Logger } from '@/logging';
 
@@ -22,7 +23,10 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
   const editionSize =
     row.edition_size == null ? undefined : Number(row.edition_size);
 
-  const museumPolicy = Number(row.network_museum_entries) > 0;
+  const isMemes = isMemesContract(row.contract);
+  const museumPolicy =
+    isMemes &&
+    usesNetworkMuseumPolicy(Number(row.claim_id), row.network_museum_entries);
   const policy = museumPolicy
     ? ApiMemesAirdropPolicy.NetworkMuseum
     : ApiMemesAirdropPolicy.Epoch1;
@@ -30,9 +34,11 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
   const museumCount = Number(row.network_museum_count);
   const validMuseum =
     museumPolicy &&
-    museumWallet?.toLowerCase() ===
-      NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
-    museumCount === NETWORK_MUSEUM_ALLOCATION.count;
+    Number(row.network_museum_entries) === 1 &&
+    !!museumWallet &&
+    isAddress(museumWallet) &&
+    museumWallet !== ZeroAddress &&
+    museumCount === 1;
 
   return {
     collaboration_credit: row.collaboration_credit
@@ -44,7 +50,7 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
       : undefined,
     drop_id: row.drop_id,
     contract: row.contract,
-    airdrop_policy: isMemesContract(row.contract) ? policy : undefined,
+    airdrop_policy: isMemes ? policy : undefined,
     network_museum_airdrop: validMuseum
       ? { wallet: museumWallet, amount: museumCount }
       : undefined,

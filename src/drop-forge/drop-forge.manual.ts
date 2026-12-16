@@ -1,6 +1,6 @@
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { TransactionDescription } from 'ethers';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+
 import {
   claimAbi,
   LaunchChain,
@@ -30,30 +30,37 @@ import {
   isResearchAirdrop
 } from '@/drop-forge/drop-forge.research';
 
+export function plannedMuseumWallet(data?: LaunchRecord['data']) {
+  return data?.actions.find(
+    (it) => it.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  )?.recipients[0]?.address;
+}
+
 export function isNetworkMuseumTransfer(
-  decoded: TransactionDescription | null
+  decoded: TransactionDescription | null,
+  museumWallet: string | undefined
 ): boolean {
   if (decoded?.name !== 'airdrop') return false;
   const wallets = decoded.args[2] as string[];
   const amounts = decoded.args[3] as bigint[];
   return (
     wallets.length === 1 &&
-    wallets[0].toLowerCase() ===
-      NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() &&
+    wallets[0].toLowerCase() === museumWallet?.toLowerCase() &&
     amounts.length === 1 &&
-    amounts[0] === BigInt(NETWORK_MUSEUM_ALLOCATION.count)
+    amounts[0] === BigInt(1)
   );
 }
 
 export function museumCopiesInTransfer(
-  decoded: TransactionDescription | null
+  decoded: TransactionDescription | null,
+  museumWallet: string | undefined
 ): bigint {
   if (decoded?.name !== 'airdrop') return BigInt(0);
   const recipients = decoded.args[2] as string[];
   const amounts = decoded.args[3] as bigint[];
   return recipients.reduce(
     (copies, address, index) =>
-      address.toLowerCase() === NETWORK_MUSEUM_ALLOCATION.address.toLowerCase()
+      address.toLowerCase() === museumWallet?.toLowerCase()
         ? copies + (amounts[index] ?? BigInt(0))
         : copies,
     BigInt(0)
@@ -172,18 +179,16 @@ function availableAirdrops(record: LaunchRecord): LaunchAction[] {
 export function hasReservedNonMuseumAllocation(
   data: LaunchRecord['data'] | undefined,
   actionHint: string | undefined,
-  copies = BigInt(NETWORK_MUSEUM_ALLOCATION.count)
+  museumWallet: string | undefined,
+  copies = BigInt(1)
 ): boolean {
-  if (
-    !data ||
-    !actionHint ||
-    actionHint === 'TEAM_AIRDROP' ||
-    actionHint === 'NETWORK_MUSEUM_AIRDROP'
-  )
+  if (!data || !museumWallet || actionHint === 'NETWORK_MUSEUM_AIRDROP')
     return false;
   const matchingActions = data.actions.filter(
     (action) =>
       action.kind === 'AIRDROP' &&
+      action.label !== DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM &&
+      !isResearchAirdrop(action) &&
       manualAllocationAvailable(action) &&
       matchesManualAction(
         action.label,
@@ -196,8 +201,7 @@ export function hasReservedNonMuseumAllocation(
     .flatMap((action) => action.remaining_recipients ?? action.recipients)
     .reduce(
       (count, row) =>
-        row.address.toLowerCase() ===
-        NETWORK_MUSEUM_ALLOCATION.address.toLowerCase()
+        row.address.toLowerCase() === museumWallet?.toLowerCase()
           ? count + BigInt(row.amount)
           : count,
       BigInt(0)
@@ -291,11 +295,48 @@ function creditPlannedAirdrops(
   proof: ManualProof,
   receipt: ChainReceipt
 ): void {
+  if (proof.batches) {
+    for (const batch of proof.batches) {
+      const allocations = new Map<string, number>();
+      for (const row of batch.recipients) {
+        const address = row.wallet.toLowerCase();
+        allocations.set(address, (allocations.get(address) ?? 0) + row.amount);
+      }
+      creditCategory(
+        record,
+        availableAirdrops(record),
+        allocations,
+        { ...proof, action: batch.action },
+        receipt
+      );
+    }
+    return;
+  }
   const allocations = manualAllocations(
     decoded,
     'Invalid manual airdrop amount'
   );
-  const available = availableAirdrops(record);
+  const museum = plannedMuseumWallet(record.data);
+  const copies = museumCopiesInTransfer(decoded, museum);
+  const accountedFor =
+    !proof.action &&
+    copies > BigInt(0) &&
+    hasReservedNonMuseumAllocation(record.data, undefined, museum, copies);
+  const available = availableAirdrops(record).filter(
+    (action) =>
+      !accountedFor ||
+      action.label !== DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  creditCategory(record, available, allocations, proof, receipt);
+}
+
+function creditCategory(
+  record: LaunchRecord,
+  available: LaunchAction[],
+  allocations: Map<string, number>,
+  proof: ManualProof,
+  receipt: ChainReceipt
+) {
   if (!proof.action) assertUnambiguousAllocations(available, allocations);
   const selected = available.filter((it) =>
     matchesManualAction(
@@ -343,7 +384,7 @@ function applyManualTransaction(
       creditPlannedAirdrops(record, decoded, proof, receipt);
     else if (
       (!proof.action || proof.action === 'NETWORK_MUSEUM_AIRDROP') &&
-      isNetworkMuseumTransfer(decoded) &&
+      isNetworkMuseumTransfer(decoded, plannedMuseumWallet(record.data)) &&
       record.data.actions.some(
         (action) => action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
       )
@@ -605,8 +646,8 @@ export async function verifiedMuseumReverts(
     proofs.map(async ({ hash }) => {
       const receipt = await chain.receipt(hash);
       if (receipt?.status === 1)
-        throw new MuseumTransferEvidenceError(
-          'The Network Museum airdrop is already completed'
+        throw new LaunchSafetyError(
+          'The Network Museum airdrop is already completed. Review the recorded transaction before resuming.'
         );
       if (
         receipt?.status !== 0 ||

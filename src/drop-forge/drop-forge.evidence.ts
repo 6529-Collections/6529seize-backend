@@ -40,7 +40,7 @@ export async function evidenceForClaim(
   }
 }
 export async function storeEvidence(
-  config: DropForgeConfig,
+  config: Pick<DropForgeConfig, 'creator' | 'chainId'>,
   claim: number,
   hash: string,
   action: string | undefined,

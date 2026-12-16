@@ -1,3 +1,5 @@
+import { coordinateAirdrop } from '@/drop-forge/drop-forge.airdrops';
+import { airdropCategories } from '@/drop-forge/drop-forge.airdrop-allocations';
 import * as Joi from 'joi';
 import { isAddress } from 'ethers';
 import { getAuthenticatedWalletOrNull } from '@/api/auth/auth';
@@ -108,17 +110,71 @@ export async function coordinateDropForgeManualAction(
           'RESEARCH_AIRDROP',
           'PAY_ARTIST'
         ),
-        operation: Joi.string().valid('BEGIN', 'SUBMIT', 'CANCEL').required(),
-        lease_id: Joi.string().guid(),
+        operation: Joi.string()
+          .valid(
+            'BEGIN',
+            'SUBMIT',
+            'CANCEL',
+            'AIRDROP_STATUS',
+            'RESERVE_AIRDROP',
+            'RECORD_AIRDROP',
+            'REJECT_AIRDROP'
+          )
+          .required(),
+        batches: Joi.array()
+          .min(1)
+          .max(8)
+          .items(
+            Joi.object({
+              action: Joi.string()
+                .valid(...airdropCategories)
+                .required(),
+              recipients: Joi.array()
+                .min(1)
+                .max(1000)
+                .items(
+                  Joi.object({
+                    wallet: Joi.string()
+                      .lowercase()
+                      .pattern(/^0x[0-9a-f]{40}$/)
+                      .required(),
+                    amount: Joi.number()
+                      .integer()
+                      .min(1)
+                      .max(0xffffffff)
+                      .required()
+                  })
+                )
+                .required()
+            })
+          )
+          .when('operation', {
+            is: 'RESERVE_AIRDROP',
+            then: Joi.required(),
+            otherwise: Joi.forbidden()
+          }),
+        lease_id: Joi.string()
+          .guid()
+          .when('operation', {
+            is: Joi.valid('RECORD_AIRDROP', 'REJECT_AIRDROP'),
+            then: Joi.required()
+          }),
         hash: Joi.string()
           .pattern(/^0x[\da-fA-F]{64}$/)
           .when('operation', {
-            is: 'SUBMIT',
+            is: Joi.valid('SUBMIT', 'RECORD_AIRDROP'),
             then: Joi.required(),
             otherwise: Joi.forbidden()
           })
       })
     );
+    if (body.operation.includes('AIRDROP')) {
+      const wallet = getAuthenticatedWalletOrNull(req);
+      await assertLaunchAccess(wallet, contract);
+      return coordinateAirdrop(claim_id, wallet!, body, {
+        timer: Timer.getFromRequest(req)
+      });
+    }
     // The legacy manual UI still operates when the new automation is disabled.
     if (
       !launchConfigured() ||

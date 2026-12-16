@@ -1,3 +1,9 @@
+import type { JsonRpcProvider } from 'ethers';
+import * as ethereum from '@/ethereum-rpc/ethereum-rpc-provider';
+import {
+  NETWORK_MUSEUM_ENS,
+  resolveNetworkMuseumAllocation
+} from './memes-airdrop-policy';
 import * as distributions from '@/api/distributions/api.distributions.service';
 import { sqlExecutor } from '@/sql-executor';
 import {
@@ -6,7 +12,7 @@ import {
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import { MEMES_CONTRACT } from '@/constants';
-import { NETWORK_MUSEUM_ALLOCATION } from './memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from './museum.test-fixtures';
 import { DropsDb } from '@/drops/drops.db';
 import { fetchPublicUrlToBuffer } from '@/http/safe-fetch';
 import {
@@ -400,6 +406,12 @@ describe('Memes airdrop policy at the Epoch 2 boundary', () => {
     [595, DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM],
     [751, DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM]
   ])('creates claim %i with the scheduled policy', async (claimId, phase) => {
+    const resolveName = jest
+      .fn()
+      .mockResolvedValue(NETWORK_MUSEUM_ALLOCATION.address);
+    jest
+      .spyOn(ethereum, 'getEthereumRpcProvider')
+      .mockReturnValue({ resolveName } as unknown as JsonRpcProvider);
     const artist = '0x0000000000000000000000000000000000000001';
     const artistChoice = '0x0000000000000000000000000000000000000002';
     const team = '0x0000000000000000000000000000000000000003';
@@ -467,8 +479,37 @@ describe('Memes airdrop policy at the Epoch 2 boundary', () => {
         true
       ]
     ]);
+    expect(resolveName).toHaveBeenCalledTimes(claimId >= 595 ? 1 : 0);
+    if (claimId >= 595)
+      expect(resolveName).toHaveBeenCalledWith(
+        'thememes.networkmuseum.6529.eth'
+      );
     expect(wallets).toHaveBeenCalledTimes(
       phase === DISTRIBUTION_PHASE_AIRDROP_TEAM ? 1 : 0
     );
+  });
+
+  it('retries missing and unavailable ENS without a fallback and resolves each new claim independently', async () => {
+    const resolveName = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(NETWORK_MUSEUM_ALLOCATION.address)
+      .mockResolvedValueOnce('0x' + '77'.repeat(20));
+    jest
+      .spyOn(ethereum, 'getEthereumRpcProvider')
+      .mockReturnValue({ resolveName } as unknown as JsonRpcProvider);
+    await expect(resolveNetworkMuseumAllocation()).rejects.toThrow(
+      NETWORK_MUSEUM_ENS
+    );
+    await expect(resolveNetworkMuseumAllocation()).rejects.toThrow(
+      NETWORK_MUSEUM_ENS
+    );
+    const first = await resolveNetworkMuseumAllocation();
+    expect((await resolveNetworkMuseumAllocation()).address).toBe(
+      '0x' + '77'.repeat(20)
+    );
+    expect(first).toEqual(NETWORK_MUSEUM_ALLOCATION);
+    expect(resolveName.mock.calls).toEqual(Array(4).fill([NETWORK_MUSEUM_ENS]));
   });
 });

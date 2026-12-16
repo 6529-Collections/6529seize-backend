@@ -1,3 +1,6 @@
+import { coordinateAirdrop } from './drop-forge.airdrops';
+import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
+import * as policy from './drop-forge.policy';
 import { JsonRpcProvider } from 'ethers';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import {
@@ -18,7 +21,7 @@ import {
   evidenceForClaim,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { dropForgeRepository } from '@/drop-forge/drop-forge.repository';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as schedule from '@/drop-forge/drop-forge.schedule';
@@ -258,6 +261,19 @@ it.each([undefined, 'TEAM_AIRDROP'])(
   async (priorAction) => {
     const ready = await readyLaunch(1, {});
     const hint = 'NETWORK_MUSEUM_AIRDROP';
+    jest.mocked(dropForgeRepository.source).mockResolvedValue({
+      ...testSource,
+      rows: [
+        ...testSource.rows,
+        {
+          ...testSource.rows[0],
+          phase: 'Airdrop - Network Museum',
+          wallet: NETWORK_MUSEUM_ALLOCATION.address,
+          count: 1,
+          count_airdrop: 1
+        }
+      ]
+    });
     const hash = '0x' + 'ab'.repeat(32);
     if (priorAction) {
       await storeEvidence(testConfig, 1, hash, priorAction, {});
@@ -344,4 +360,49 @@ it('refuses reusing payment evidence on another claim without relabeling the ori
     { hash }
   );
   expect(row).toMatchObject({ claim_id: 1, action: null });
+});
+
+it('serializes competing manual-only operators before the wallet and after recording the hash', async () => {
+  jest.mocked(config.launchConfigured).mockReturnValue(false);
+  jest
+    .spyOn(policy, 'getDropForgePolicy')
+    .mockReturnValue({ ...testConfig, chainId: 11155111 } as ReturnType<
+      typeof policy.getDropForgePolicy
+    >);
+  jest.mocked(rpc.getEthereumRpcProvider).mockReturnValue({
+    getTransactionCount: async () => 0,
+    getTransaction: async () => null
+  } as unknown as JsonRpcProvider);
+  const reserve = {
+    operation: Op.ReserveAirdrop,
+    batches: [
+      {
+        action: 'PHASE0_AIRDROP',
+        recipients: [{ wallet: testSource.rows[0].wallet, amount: 1 }]
+      }
+    ]
+  };
+  const operators = [testConfig.receiver, testConfig.signer];
+  const results = await Promise.allSettled(
+    operators.map((wallet) => coordinateAirdrop(1, wallet, reserve, {}))
+  );
+  expect(
+    results.filter((result) => result.status === 'fulfilled')
+  ).toHaveLength(1);
+  const winner = results.findIndex((result) => result.status === 'fulfilled');
+  const result = results[winner];
+  if (result.status !== 'fulfilled') throw new Error('Reservation failed');
+  await coordinateAirdrop(
+    1,
+    operators[winner],
+    {
+      operation: Op.RecordAirdrop,
+      lease_id: result.value.lease_id!,
+      hash: '0x' + 'aa'.repeat(32)
+    },
+    {}
+  );
+  await expect(
+    coordinateAirdrop(1, operators[1 - winner], reserve, {})
+  ).rejects.toThrow('already reserved');
 });

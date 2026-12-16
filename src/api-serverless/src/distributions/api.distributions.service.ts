@@ -1,3 +1,4 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
@@ -254,7 +255,7 @@ export async function replaceMemesTeamAirdrops(
     throw new LaunchSafetyError(
       'Build the claim before uploading Team airdrops'
     );
-  if (Number(claim.network_museum_entries ?? 0) > 0)
+  if (usesNetworkMuseumPolicy(Number(cardId), claim.network_museum_entries))
     throw new LaunchSafetyError(
       'Team airdrops are unavailable under the Network Museum policy'
     );

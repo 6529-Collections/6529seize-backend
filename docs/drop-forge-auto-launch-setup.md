@@ -314,12 +314,24 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 
 | Order | Deployment unit | What must be available before continuing |
 | ----- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Confirm the Drop Forge evidence table has the `museum_transfer` column before updating the API or launch worker. This also synchronizes launch, signer, preparation/jobs, settings, funding, readiness and `transaction_scan_checkpoints` tables. |
+| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Verify the evidence column `museum_transfer` and the unique chain and hash index on `drop_forge_airdrops`. |
 | 2 | Existing `transactionsLoop` service | The configured creator consumer completes normal discovery. After enabling Automatic launch, inspect the bounded finalized scan coverage before post-mint execution |
 | 3 | New `dropForgeLaunchHandler` | Launch Lambda, queue/DLQ, alarms and shared Scheduler group |
 | 4 | New `memesDistributionHandler` | Distribution Lambda, queue/DLQ and alarms; watchdogs use the group from step 3 |
 | 5 | Existing `api` | Endpoints, targeted dispatch, mint-accounting evidence and mention resolution |
 | 6 | Frontend | Processing, Craft controls, execution/recovery and evidence display |
+
+The full migration also synchronizes launch, signer, preparation, job, settings,
+funding, readiness and `transaction_scan_checkpoints` tables.
+
+For the Network Museum release, update the schema first. Deploy the launch
+worker before the API so it observes manual reservations. Deploy the web UI
+after the API supports batch reservations. Update `memesDistributionHandler`
+and `transactionsProcessingLoop` before the claim writer. Release
+`claimsBuilder` last, before preparation of Meme 595. The writer needs mainnet
+ENS access for `thememes.networkmuseum.6529.eth`. If the name has no valid
+address, resolve the ENS issue and retry claim creation. Do not substitute
+the parent name.
 
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).

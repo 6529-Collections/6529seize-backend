@@ -1,5 +1,5 @@
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import * as emma from '@/api/subscriptions/api.subscriptions.allowlist';
 import * as preparation from '@/drop-forge/drop-forge.preparation';
 import {

@@ -1,3 +1,4 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import { RequestContext } from '@/request.context';
 import {
@@ -291,11 +292,16 @@ export async function fetchDistributionOverview(
   const museumCount = Number(
     automaticAirdropsResult[0]?.museum_total_count ?? 0
   );
-  const museumPolicy = Number(automaticAirdropsResult[0]?.museum_entries) > 0;
+  const isMemes = contractLower === MEMES_CONTRACT.toLowerCase();
+  const museumPolicy =
+    isMemes &&
+    usesNetworkMuseumPolicy(
+      Number(cardId),
+      automaticAirdropsResult[0]?.museum_entries
+    );
   const airdropPolicy = museumPolicy
     ? ApiMemesAirdropPolicy.NetworkMuseum
     : ApiMemesAirdropPolicy.Epoch1;
-  const isMemes = contractLower === MEMES_CONTRACT.toLowerCase();
   const overview = {
     airdrop_policy: isMemes ? airdropPolicy : undefined,
     network_museum_airdrops_count: isMemes ? museumCount : undefined,

@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { getAddress, ZeroHash } from 'ethers';
+import { getAddress, ZeroAddress, ZeroHash } from 'ethers';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY
+} from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
@@ -246,17 +249,22 @@ function buildPhaseActions(
   return actions;
 }
 
-function validateNetworkMuseumAllocation(rows: DistributionRow[]): boolean {
+function validateNetworkMuseumAllocation(
+  claim: number,
+  rows: DistributionRow[]
+): boolean {
   const museum = deriveAirdropRecipients(rows, [
     DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
   ]);
-  if (museum.length > 0) {
+  if (
+    museum.length > 0 ||
+    airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY
+  ) {
     const [recipient] = museum;
     if (
       museum.length !== 1 ||
-      recipient.address.toLowerCase() !==
-        NETWORK_MUSEUM_ALLOCATION.address.toLowerCase() ||
-      recipient.amount !== NETWORK_MUSEUM_ALLOCATION.count ||
+      recipient.address === ZeroAddress ||
+      recipient.amount !== 1 ||
       rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
     )
       throw new LaunchSafetyError(
@@ -276,7 +284,7 @@ export function buildLaunchPlan(
 ): LaunchData {
   validateLaunchInput(claim, input, source, now, immediate);
   const phases = buildPhases(input, source);
-  const networkMuseum = validateNetworkMuseumAllocation(source.rows);
+  const networkMuseum = validateNetworkMuseumAllocation(claim, source.rows);
   const categories = DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.filter(
     (name) =>
       name === 'Airdrop' ||
@@ -375,7 +383,7 @@ export function buildLaunchPlan(
   };
 }
 
-function subscriptionRecipients(
+export function subscriptionRecipients(
   source: LaunchSource,
   name: string
 ): LaunchAction['recipients'] {
@@ -403,7 +411,7 @@ function subscriptionRecipients(
   return Array.from(wallets, ([address, amount]) => ({ address, amount }));
 }
 
-function deriveAirdropRecipients(
+export function deriveAirdropRecipients(
   rows: DistributionRow[],
   categories: readonly string[]
 ): Array<{ address: string; amount: number }> {

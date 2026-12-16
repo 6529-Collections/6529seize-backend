@@ -1,15 +1,42 @@
+import { getAddress, ZeroAddress } from 'ethers';
+import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
 import { getMintTimelineDetails } from '@/memes-calendar';
 
 export const EPOCH_1_AIRDROP_POLICY = 'EPOCH_1';
 export const NETWORK_MUSEUM_AIRDROP_POLICY = 'NETWORK_MUSEUM';
 
-export const NETWORK_MUSEUM_ALLOCATION = {
-  address: '0xbECfa2bA5a782D11E1a0e821E8F2e30b6684178c',
-  count: 1
-} as const;
+export const NETWORK_MUSEUM_ENS = 'thememes.networkmuseum.6529.eth';
+
+export async function resolveNetworkMuseumAllocation() {
+  try {
+    const wallet =
+      await getEthereumRpcProvider(1).resolveName(NETWORK_MUSEUM_ENS);
+    if (wallet && getAddress(wallet) !== ZeroAddress)
+      return { address: getAddress(wallet), count: 1 };
+  } catch {
+    throw new Error(
+      `Could not resolve ${NETWORK_MUSEUM_ENS}. Retry claim preparation.`
+    );
+  }
+  throw new Error(
+    `No wallet registered for ${NETWORK_MUSEUM_ENS}. Retry claim preparation.`
+  );
+}
 
 export function airdropPolicyForMint(mintNumber: number) {
   return getMintTimelineDetails(mintNumber).epochNumber >= 2
     ? NETWORK_MUSEUM_AIRDROP_POLICY
     : EPOCH_1_AIRDROP_POLICY;
+}
+
+export function usesNetworkMuseumPolicy(
+  claim: number,
+  entries?: number | string | null
+): boolean {
+  return (
+    Number(entries) > 0 ||
+    (Number.isSafeInteger(claim) &&
+      claim > 0 &&
+      airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY)
+  );
 }

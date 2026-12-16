@@ -174,6 +174,7 @@ export interface LaunchData {
     reverted?: boolean;
     verification_error?: string;
     action?: string;
+    batches?: import('@/api/generated/models/ApiDropForgeAirdropBatch').ApiDropForgeAirdropBatch[];
     method?: string;
     phase?: number;
     display_phase?: number;

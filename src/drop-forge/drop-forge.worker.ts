@@ -1,3 +1,5 @@
+import { reconcileAirdrops } from './drop-forge.airdrops';
+import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
   dueActions,
@@ -282,6 +284,19 @@ export class DropForgeWorker {
           : await this.repository.active(await this.chain.now(), ctx);
         for (const candidate of candidates) {
           const record = await this.repository.lockLaunch(candidate.id, ctx);
+          if (ctx.connection) {
+            const attempts = await airdropAttempts.list(record.id, ctx);
+            const { changed, held } = await reconcileAirdrops(
+              attempts,
+              this.config,
+              record.data.claim_id,
+              record,
+              (...args) => this.chain.inspectTransaction!(...args),
+              ctx
+            );
+            if (changed) await this.repository.save(record, ctx);
+            if (held) continue;
+          }
           if (await this.reconcileDisabled(record, ctx, settings, targeted))
             continue;
           if (!runnable(record)) {

@@ -2,7 +2,7 @@ import {
   DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { waitingForPhaseAirdrops } from '@/drop-forge/drop-forge.worker';
 import { formatLaunchReport } from '@/drop-forge/drop-forge.reports';
 import {

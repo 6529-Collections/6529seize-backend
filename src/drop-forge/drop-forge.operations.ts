@@ -1,3 +1,4 @@
+import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import {
@@ -40,6 +41,7 @@ import {
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
 import {
+  plannedMuseumWallet,
   hasReservedNonMuseumAllocation,
   isNetworkMuseumTransfer,
   museumCopiesInTransfer,
@@ -286,11 +288,23 @@ async function prepareManualSubmission(
     calldata = (
       await chain.inspectTransaction(config.creator, claim, hash, wallet)
     ).calldata;
+  let museumWallet = plannedMuseumWallet(data);
+  if (
+    !museumWallet &&
+    calldata &&
+    (hintedCategory === 'NETWORK_MUSEUM_AIRDROP' ||
+      airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY)
+  ) {
+    const source = await dropForgeRepository.source(config.creator, claim, ctx);
+    museumWallet = source.rows.find(
+      (row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    )?.wallet;
+  }
   const { category, museumTransfer } = classifyClaimSubmission(
     claim,
     calldata,
     data,
-    owned?.action,
+    museumWallet,
     hintedCategory
   );
   if (museumTransfer) {
@@ -310,7 +324,7 @@ function classifyClaimSubmission(
   claim: number,
   calldata: string | undefined,
   data: LaunchRecord['data'] | undefined,
-  reservedAction: string | undefined,
+  museumWallet: string | undefined,
   category: string | undefined
 ): { category: string | undefined; museumTransfer: boolean } {
   const ordinary = { category, museumTransfer: false };
@@ -322,24 +336,24 @@ function classifyClaimSubmission(
   const decoded = calldata
     ? claimAbi.parseTransaction({ data: calldata })
     : null;
-  const exactMuseumTransfer = isNetworkMuseumTransfer(decoded);
+  const exactMuseumTransfer = isNetworkMuseumTransfer(decoded, museumWallet);
   if (category === 'NETWORK_MUSEUM_AIRDROP' && !exactMuseumTransfer)
     throw new LaunchSafetyError(
       'The transaction must send exactly one copy to the Network Museum'
     );
   if (exactMuseumTransfer)
-    return hasReservedNonMuseumAllocation(data, reservedAction)
+    return hasReservedNonMuseumAllocation(data, category, museumWallet)
       ? ordinary
       : { category: 'NETWORK_MUSEUM_AIRDROP', museumTransfer: true };
 
   // A mixed airdrop keeps its category for reconciliation. Guard the Museum
   // copy independently when the category cannot account for what was sent.
-  const copies = museumCopiesInTransfer(decoded);
+  const copies = museumCopiesInTransfer(decoded, museumWallet);
   return {
     category,
     museumTransfer:
       copies > BigInt(0) &&
-      !hasReservedNonMuseumAllocation(data, category, copies)
+      !hasReservedNonMuseumAllocation(data, category, museumWallet, copies)
   };
 }
 
@@ -475,6 +489,17 @@ export async function coordinateManual(
     manualSignerLockId(config),
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
+      if (
+        operation === 'BEGIN' &&
+        txCtx.connection &&
+        actionHint?.endsWith('_AIRDROP')
+      ) {
+        const attempts = await airdropAttempts.list(id, txCtx);
+        if (
+          attempts.some((a) => a.batches.some((b) => b.action === actionHint))
+        )
+          throw new LaunchSafetyError('Airdrop already reserved or completed');
+      }
       if (museumBegin)
         await assertMuseumEvidenceUnchanged(config, claim, reverts, txCtx);
       if (!found) return;

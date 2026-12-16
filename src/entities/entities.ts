@@ -411,3 +411,5 @@ export {
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from './IValidatorWallet';
+
+export * from './IDropForgeAirdrop';

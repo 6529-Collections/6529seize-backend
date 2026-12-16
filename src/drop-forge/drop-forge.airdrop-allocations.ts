@@ -1,0 +1,196 @@
+import { ZeroAddress } from 'ethers';
+import type { ApiDropForgeAirdropBatch as Batch } from '@/api/generated/models/ApiDropForgeAirdropBatch';
+import {
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM as museum,
+  DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_TEAM
+} from '@/airdrop-phases';
+import { claimAbi } from './drop-forge.chain';
+import { LaunchSafetyError, LaunchData } from './drop-forge.types';
+import { matchesManualAction } from './drop-forge.manual';
+import {
+  RESEARCH_AIRDROP_ADDRESS,
+  isResearchAirdrop
+} from './drop-forge.research';
+import {
+  LaunchSource,
+  deriveAirdropRecipients,
+  subscriptionRecipients
+} from './drop-forge.plan';
+import type { AirdropAttempt } from './drop-forge.airdrops.repository';
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+
+const fixed: Record<string, string> = {
+  NETWORK_MUSEUM_AIRDROP: museum,
+  ARTIST_AIRDROP: DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  TEAM_AIRDROP: DISTRIBUTION_PHASE_AIRDROP_TEAM
+};
+const subscriptionPhases: Record<string, string> = {
+  PHASE0_AIRDROP: 'Phase 0',
+  PHASE1_AIRDROP: 'Phase 1',
+  PHASE2_AIRDROP: 'Phase 2',
+  PUBLIC_PHASE_AIRDROP: 'Public'
+};
+export const airdropCategories = [
+  ...Object.keys(fixed),
+  ...Object.keys(subscriptionPhases),
+  'RESEARCH_AIRDROP'
+];
+
+function totals(rows: Batch['recipients']) {
+  const map = new Map<string, number>();
+  for (const { wallet, amount } of rows) {
+    const key = wallet.toLowerCase();
+    if (key === ZeroAddress || !Number.isSafeInteger(amount) || amount <= 0)
+      throw new LaunchSafetyError('Invalid airdrop allocation');
+    map.set(key, (map.get(key) ?? 0) + amount);
+  }
+  return map;
+}
+
+export function assertReservedTransfer(batches: Batch[], calldata: string) {
+  const tx = claimAbi.parseTransaction({ data: calldata });
+  if (tx?.name !== 'airdrop' || tx.args[2].length !== tx.args[3].length)
+    throw new LaunchSafetyError('Expected an airdrop transaction');
+  const expected = totals(batches.flatMap((b) => b.recipients));
+  const actual = totals(
+    (tx.args[2] as string[]).map((wallet, index) => ({
+      wallet,
+      amount: Number(tx.args[3][index])
+    }))
+  );
+  if (
+    actual.size !== expected.size ||
+    Array.from(actual).some(
+      ([address, count]) => expected.get(address) !== count
+    )
+  )
+    throw new LaunchSafetyError(
+      'Transaction does not match the reserved recipients and amounts'
+    );
+}
+
+function planned(claim: number, source: LaunchSource, action: string) {
+  const phase = subscriptionPhases[action];
+  if (phase) return subscriptionRecipients(source, phase);
+  const rows = deriveAirdropRecipients(source.rows, [fixed[action]]);
+  if (
+    action === 'NETWORK_MUSEUM_AIRDROP' &&
+    (rows.length !== 1 || rows[0].amount !== 1)
+  )
+    throw new LaunchSafetyError(
+      'Network Museum recipient is missing or invalid'
+    );
+  if (
+    action === 'TEAM_AIRDROP' &&
+    usesNetworkMuseumPolicy(
+      claim,
+      source.rows.filter((r) => r.phase === museum).length
+    )
+  )
+    throw new LaunchSafetyError('Team airdrops do not apply to this claim');
+  return rows;
+}
+
+function outstanding(data: LaunchData, action: string) {
+  return data.actions
+    .filter(
+      (a) =>
+        a.kind === 'AIRDROP' &&
+        !isResearchAirdrop(a) &&
+        matchesManualAction(
+          a.label,
+          a.phase,
+          action,
+          !!data.separate_public_airdrops
+        ) &&
+        (a.state === 'PENDING' ||
+          (a.recovery?.outcome &&
+            a.recovery.outcome !== 'EXECUTED' &&
+            ['FAILED', 'CANCELLED'].includes(a.state)))
+    )
+    .flatMap((a) => a.remaining_recipients ?? a.recipients);
+}
+
+function checkReservation(
+  batch: Batch,
+  attempts: AirdropAttempt[],
+  requested: Map<string, number>,
+  data?: LaunchData
+) {
+  const { action } = batch;
+  for (const attempt of attempts) {
+    const prior = attempt.batches.find((b) => b.action === action);
+    if (prior?.recipients.some((r) => requested.has(r.wallet.toLowerCase())))
+      throw new LaunchSafetyError(
+        attempt.confirmed
+          ? 'This airdrop batch is already completed'
+          : 'This airdrop batch is already reserved. Check its transaction before retrying.'
+      );
+  }
+  if (
+    data?.manual_transactions?.some(
+      (p) =>
+        p.state === 'PENDING' &&
+        !p.batches &&
+        (p.action === action || (!p.action && p.method === 'airdrop'))
+    )
+  )
+    throw new LaunchSafetyError(
+      'Wait for the earlier manual airdrop to be verified'
+    );
+}
+
+export function assertAvailableBatches(
+  claim: number,
+  source: LaunchSource,
+  batches: Batch[],
+  attempts: AirdropAttempt[],
+  data?: LaunchData
+) {
+  if (
+    !batches.length ||
+    new Set(batches.map((b) => b.action)).size !== batches.length
+  )
+    throw new LaunchSafetyError('Provide one batch per airdrop category');
+  for (const batch of batches) {
+    const { action, recipients } = batch;
+    const requested = totals(recipients);
+    checkReservation(batch, attempts, requested, data);
+    if (action === 'RESEARCH_AIRDROP') {
+      if (
+        batches.length !== 1 ||
+        requested.size !== 1 ||
+        (requested.get(RESEARCH_AIRDROP_ADDRESS.toLowerCase()) ?? Infinity) >
+          source.edition ||
+        data?.actions.some(
+          (a) => isResearchAirdrop(a) && a.state === 'CONFIRMED'
+        )
+      )
+        throw new LaunchSafetyError('Invalid or completed Research airdrop');
+      continue;
+    }
+    const allocations = planned(claim, source, action);
+    const available = totals(
+      allocations.map(({ address, amount }) => ({ wallet: address, amount }))
+    );
+    const remaining = data
+      ? totals(
+          outstanding(data, action).map(({ address, amount }) => ({
+            wallet: address,
+            amount
+          }))
+        )
+      : available;
+    for (const [wallet, count] of Array.from(requested)) {
+      if (
+        count > (remaining.get(wallet) ?? 0) ||
+        (!subscriptionPhases[action] && count !== remaining.get(wallet)) ||
+        count > (available.get(wallet) ?? 0)
+      )
+        throw new LaunchSafetyError(
+          'Airdrop does not match outstanding allocations. Refresh this claim.'
+        );
+    }
+  }
+}

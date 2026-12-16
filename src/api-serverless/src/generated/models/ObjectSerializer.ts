@@ -433,6 +433,8 @@ export * from '../models/ApiDropContextProfileContext';
 export * from '../models/ApiDropCuration';
 export * from '../models/ApiDropCurationRequest';
 export * from '../models/ApiDropForgeAction';
+export * from '../models/ApiDropForgeAirdropBatch';
+export * from '../models/ApiDropForgeAirdropReservation';
 export * from '../models/ApiDropForgeControlRequest';
 export * from '../models/ApiDropForgeFundingRequest';
 export * from '../models/ApiDropForgeFundingResponse';
@@ -1606,6 +1608,8 @@ import { ApiDropContextProfileContext } from '../models/ApiDropContextProfileCon
 import { ApiDropCuration } from '../models/ApiDropCuration';
 import { ApiDropCurationRequest } from '../models/ApiDropCurationRequest';
 import { ApiDropForgeAction                  , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
+import { ApiDropForgeAirdropBatch } from '../models/ApiDropForgeAirdropBatch';
+import { ApiDropForgeAirdropReservation  , ApiDropForgeAirdropReservationStateEnum      } from '../models/ApiDropForgeAirdropReservation';
 import { ApiDropForgeControlRequest , ApiDropForgeControlRequestOperationEnum   } from '../models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '../models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '../models/ApiDropForgeFundingResponse';
@@ -1615,7 +1619,7 @@ import { ApiDropForgeLaunch      , ApiDropForgeLaunchStateEnum             } fro
 import { ApiDropForgeListPage } from '../models/ApiDropForgeListPage';
 import { ApiDropForgeListPageRowsInner } from '../models/ApiDropForgeListPageRowsInner';
 import { ApiDropForgeManualProgress , ApiDropForgeManualProgressStateEnum      } from '../models/ApiDropForgeManualProgress';
-import { ApiDropForgeManualRequest, ApiDropForgeManualRequestActionEnum  , ApiDropForgeManualRequestOperationEnum     } from '../models/ApiDropForgeManualRequest';
+import { ApiDropForgeManualRequest, ApiDropForgeManualRequestActionEnum  , ApiDropForgeManualRequestOperationEnum      } from '../models/ApiDropForgeManualRequest';
 import { ApiDropForgeManualResponse } from '../models/ApiDropForgeManualResponse';
 import { ApiDropForgePhase } from '../models/ApiDropForgePhase';
 import { ApiDropForgePhaseInput } from '../models/ApiDropForgePhaseInput';
@@ -2495,6 +2499,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiDecentralizedMediaProtocol",
     "ApiDropForgeActionKindEnum",
     "ApiDropForgeActionStateEnum",
+    "ApiDropForgeAirdropReservationStateEnum",
     "ApiDropForgeControlRequestOperationEnum",
     "ApiDropForgeJobKindEnum",
     "ApiDropForgeJobStatusEnum",
@@ -3132,6 +3137,8 @@ let typeMap: {[index: string]: any} = {
     "ApiDropCuration": ApiDropCuration,
     "ApiDropCurationRequest": ApiDropCurationRequest,
     "ApiDropForgeAction": ApiDropForgeAction,
+    "ApiDropForgeAirdropBatch": ApiDropForgeAirdropBatch,
+    "ApiDropForgeAirdropReservation": ApiDropForgeAirdropReservation,
     "ApiDropForgeControlRequest": ApiDropForgeControlRequest,
     "ApiDropForgeFundingRequest": ApiDropForgeFundingRequest,
     "ApiDropForgeFundingResponse": ApiDropForgeFundingResponse,

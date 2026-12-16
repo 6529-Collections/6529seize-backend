@@ -1,5 +1,5 @@
 import { JsonRpcProvider } from 'ethers';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import * as wake from '@/drop-forge/drop-forge.wake';
@@ -134,6 +134,21 @@ it('leaves manual operations available without automation configuration', async 
 
 describe('Museum transaction evidence before a launch', () => {
   const hint = 'NETWORK_MUSEUM_AIRDROP';
+  beforeEach(() => {
+    jest.mocked(dropForgeRepository.source).mockResolvedValue({
+      ...testSource,
+      rows: [
+        ...testSource.rows,
+        {
+          ...testSource.rows[0],
+          phase: 'Airdrop - Network Museum',
+          wallet: NETWORK_MUSEUM_ALLOCATION.address,
+          count: 1,
+          count_airdrop: 1
+        }
+      ]
+    });
+  });
   const hash = '0x' + 'ab'.repeat(32);
   const receipt = {
     blockNumber: 10,
@@ -431,6 +446,50 @@ describe('Museum transaction evidence before a launch', () => {
       );
     }
   );
+
+  it('does not archive the Museum subscriber as a Museum transfer for an unhinted mixed submission', async () => {
+    record.data.claim_id = 595;
+    record.data.actions.push({
+      ...record.data.actions[1],
+      id: 'subscription',
+      label: 'Phase 0 Subscription Airdrops',
+      state: 'PENDING',
+      recipients: [
+        { address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 },
+        { address: testConfig.receiver, amount: 2 }
+      ]
+    });
+    const archive = jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    jest
+      .spyOn(EthereumLaunchChain.prototype, 'inspectTransaction')
+      .mockResolvedValue({
+        calldata: claimAbi.encodeFunctionData('airdrop', [
+          testConfig.creator,
+          595,
+          [testConfig.receiver, NETWORK_MUSEUM_ALLOCATION.address],
+          [2, 1]
+        ]),
+        receipt: null
+      });
+    await coordinateManual(
+      595,
+      testConfig.signer,
+      'SUBMIT',
+      undefined,
+      hash,
+      undefined,
+      {}
+    );
+    expect(archive).toHaveBeenCalled();
+    expect(archive.mock.calls.some((call) => call[6] || call[3] === hint)).toBe(
+      false
+    );
+  });
 
   it('guards a Museum copy archived as part of an unclassified airdrop', async () => {
     record.data.claim_id = 595;

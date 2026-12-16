@@ -1,0 +1,333 @@
+import { JsonRpcProvider } from 'ethers';
+import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
+import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
+import { coordinateAirdrop, reconcileAirdrops } from './drop-forge.airdrops';
+import {
+  assertReservedTransfer,
+  assertAvailableBatches
+} from './drop-forge.airdrop-allocations';
+import {
+  airdropAttempts,
+  AirdropAttempt
+} from './drop-forge.airdrops.repository';
+import { dropForgeRepository } from './drop-forge.repository';
+import * as config from './drop-forge.config';
+import * as policy from './drop-forge.policy';
+import * as evidence from './drop-forge.evidence';
+import * as chain from './drop-forge.chain';
+import {
+  testSource,
+  testConfig,
+  testLaunchData
+} from './drop-forge.test-fixtures';
+import { LaunchRecord } from './drop-forge.types';
+import { RESEARCH_AIRDROP_ADDRESS } from './drop-forge.research';
+import { reconcileManual } from './drop-forge.manual';
+
+const wallet = testSource.rows[0].wallet;
+const operator = testConfig.signer;
+const other = testConfig.receiver;
+const hash = '0x' + 'ab'.repeat(32);
+const receipt = {
+  status: 1,
+  confirmations: 6,
+  blockHash: 'canonical',
+  blockNumber: 1,
+  fee_wei: '0'
+};
+const calldata = chain.claimAbi.encodeFunctionData('airdrop', [
+  testConfig.creator,
+  1,
+  [wallet],
+  [1]
+]);
+const batch = { action: 'PHASE0_AIRDROP', recipients: [{ wallet, amount: 1 }] };
+const reserve = { operation: Op.ReserveAirdrop, batches: [batch] };
+const request = (
+  wallet: string,
+  body: Parameters<typeof coordinateAirdrop>[2]
+) => coordinateAirdrop(1, wallet, body, {});
+const status = () => request(operator, { operation: Op.AirdropStatus });
+let ledger: AirdropAttempt[];
+const nonce = jest.fn();
+beforeEach(() => {
+  ledger = [];
+  nonce.mockReset().mockResolvedValue(0);
+  jest.spyOn(config, 'launchConfigured').mockReturnValue(false);
+  jest.spyOn(config, 'getDropForgeConfig').mockImplementation(() => {
+    throw new Error('No KMS');
+  });
+  jest
+    .spyOn(policy, 'getDropForgePolicy')
+    .mockReturnValue({ ...testConfig, chainId: 11155111 } as ReturnType<
+      typeof policy.getDropForgePolicy
+    >);
+  jest.spyOn(rpc, 'getEthereumRpcProvider').mockReturnValue({
+    getTransactionCount: nonce
+  } as unknown as JsonRpcProvider);
+  jest.spyOn(dropForgeRepository, 'source').mockResolvedValue(testSource);
+  jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
+  jest
+    .spyOn(dropForgeRepository, 'wallet')
+    .mockImplementation(async (_key, fn) =>
+      fn({ launch_id: null, action_id: null }, {})
+    );
+  jest
+    .spyOn(airdropAttempts, 'list')
+    .mockImplementation(async () => ledger.map((row) => ({ ...row })));
+  jest
+    .spyOn(airdropAttempts, 'insert')
+    .mockImplementation(async (_id, _chain, attempt) => {
+      ledger.push({ ...attempt });
+    });
+  jest
+    .spyOn(airdropAttempts, 'record')
+    .mockImplementation(async (id, value) => {
+      ledger.find((a) => a.id === id)!.hash = value;
+    });
+  jest.spyOn(airdropAttempts, 'confirm').mockImplementation(async (id) => {
+    ledger.find((a) => a.id === id)!.confirmed = true;
+  });
+  jest.spyOn(airdropAttempts, 'release').mockImplementation(async (id) => {
+    ledger = ledger.filter((a) => a.id !== id);
+  });
+  jest.spyOn(evidence, 'storeEvidence').mockResolvedValue();
+  jest
+    .spyOn(chain, 'inspectDropForgeTransaction')
+    .mockResolvedValue({ calldata, receipt: null });
+});
+afterEach(() => jest.restoreAllMocks());
+
+it('holds the same manual-only batch across operators before and after the hash and across reloads', async () => {
+  const id = (await request(operator, reserve)).lease_id!;
+  const submit = { operation: Op.RecordAirdrop, lease_id: id, hash };
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  await expect(request(other, submit)).rejects.toThrow('does not belong');
+  expect((await request(operator, submit)).reservations).toMatchObject([
+    { state: 'SUBMITTED', hash, owned: true }
+  ]);
+  expect(
+    (await request(other, { operation: Op.AirdropStatus })).reservations
+  ).toMatchObject([{ hash, owned: false }]);
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  await expect(
+    request(operator, { ...submit, hash: '0x' + 'cc'.repeat(32) })
+  ).rejects.toThrow('different transaction');
+  await expect(
+    request(operator, { operation: Op.RejectAirdrop, lease_id: id })
+  ).rejects.toThrow('cannot be cancelled');
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValue({ calldata, receipt });
+  expect((await status()).reservations).toMatchObject([
+    { state: 'CONFIRMED', hash }
+  ]);
+  await expect(request(operator, reserve)).rejects.toThrow('already completed');
+  expect(evidence.storeEvidence).toHaveBeenCalledTimes(1);
+});
+
+it('permits retry after definite rejection, and only after a verified revert for a submitted transaction', async () => {
+  const cancel = {
+    operation: Op.RejectAirdrop,
+    lease_id: (await request(operator, reserve)).lease_id!
+  };
+  nonce.mockResolvedValueOnce(1);
+  await expect(request(operator, cancel)).rejects.toThrow(
+    'Wallet activity changed'
+  );
+  await request(operator, cancel);
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  jest.mocked(chain.inspectDropForgeTransaction).mockResolvedValue({
+    calldata,
+    receipt: { ...receipt, status: 0, confirmations: 5 }
+  });
+  await request(operator, { operation: Op.RecordAirdrop, lease_id, hash });
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockResolvedValue({ calldata, receipt: { ...receipt, status: 0 } });
+  expect((await status()).reservations).toEqual([]);
+  expect((await request(other, reserve)).lease_id).toBeTruthy();
+});
+
+it('does not unlock a new reservation with an earlier reverted transaction', async () => {
+  nonce.mockResolvedValue(17);
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  jest.mocked(chain.inspectDropForgeTransaction).mockResolvedValue({
+    calldata,
+    nonce: 16,
+    receipt: { ...receipt, status: 0 }
+  });
+  const result = await request(operator, {
+    operation: Op.RecordAirdrop,
+    lease_id,
+    hash
+  });
+  expect(result.reservations).toMatchObject([
+    { hash, state: 'SUBMITTED', error: expect.stringContaining('predates') }
+  ]);
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+});
+
+it('keeps the submitted hash even if Launch cannot save it and an RPC later fails', async () => {
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  const record: LaunchRecord = {
+    data: testLaunchData(),
+    id: 'test',
+    revision: 0,
+    state: 'ARMED',
+    updated_at: 0,
+    error: null
+  };
+  jest.mocked(dropForgeRepository.find).mockResolvedValue(record);
+  jest.spyOn(dropForgeRepository, 'lockLaunch').mockResolvedValue(record);
+  jest
+    .spyOn(dropForgeRepository, 'save')
+    .mockRejectedValue(new Error('Launch save failed'));
+  await expect(
+    request(operator, { operation: Op.RecordAirdrop, lease_id, hash })
+  ).rejects.toThrow('Launch save failed');
+  expect(ledger[0].hash).toEqual(hash);
+  jest
+    .mocked(chain.inspectDropForgeTransaction)
+    .mockRejectedValue(new Error('offline'));
+  expect((await status()).reservations).toMatchObject([
+    { hash, state: 'SUBMITTED', error: expect.any(String) }
+  ]);
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+});
+
+it('blocks a manual prompt while the signer is active and holds automation before a manual hash exists', async () => {
+  jest
+    .mocked(dropForgeRepository.wallet)
+    .mockImplementationOnce(async (_key, fn) =>
+      fn(
+        {
+          launch_id: `11155111:${testConfig.creator}:1`,
+          action_id: 'automatic'
+        },
+        {}
+      )
+    );
+  await expect(request(operator, reserve)).rejects.toThrow(
+    'automatic transaction'
+  );
+  await request(operator, reserve);
+  expect(
+    (await reconcileAirdrops(ledger, testConfig, 1, null, jest.fn(), {})).held
+  ).toBe(true);
+});
+
+it.each([
+  ['ARTIST_AIRDROP', 'Airdrop - Artist'],
+  ['TEAM_AIRDROP', 'Airdrop - Team'],
+  ['NETWORK_MUSEUM_AIRDROP', 'Airdrop - Network Museum'],
+  ['PHASE0_AIRDROP', 'Phase 0'],
+  ['PHASE1_AIRDROP', 'Phase 1'],
+  ['PHASE2_AIRDROP', 'Phase 2'],
+  ['PUBLIC_PHASE_AIRDROP', 'Public'],
+  ['RESEARCH_AIRDROP', 'Research']
+])(
+  'protects %s without locking unrelated wallets or categories',
+  (action, phase) => {
+    const target =
+      action === 'RESEARCH_AIRDROP' ? RESEARCH_AIRDROP_ADDRESS : wallet;
+    const input = { action, recipients: [{ wallet: target, amount: 1 }] };
+    const source = {
+      ...testSource,
+      rows: [
+        { ...testSource.rows[0], phase },
+        { ...testSource.rows[0], phase: 'Phase 1', wallet: other }
+      ]
+    };
+    const attempts = [
+      { wallet: operator, nonce: 0, id: 'a', batches: [input] }
+    ];
+    expect(() => assertAvailableBatches(1, source, [input], [])).not.toThrow();
+    expect(() => assertAvailableBatches(1, source, [input], attempts)).toThrow(
+      'already reserved'
+    );
+    expect(() =>
+      assertAvailableBatches(
+        1,
+        source,
+        [
+          {
+            action: 'PHASE1_AIRDROP',
+            recipients: [{ wallet: other, amount: 1 }]
+          }
+        ],
+        attempts
+      )
+    ).not.toThrow();
+  }
+);
+
+it('credits a mixed transaction by category when the Museum also subscribed', async () => {
+  const data = testLaunchData();
+  data.actions[1].label = 'Phase 0 Subscription Airdrops';
+  data.actions.push({
+    ...data.actions[1],
+    label: 'Airdrop - Network Museum',
+    id: 'museum'
+  });
+  const record: LaunchRecord = {
+    data,
+    id: 'mixed',
+    revision: 0,
+    state: 'ARMED',
+    updated_at: 0,
+    error: null
+  };
+  const batches = [batch, { ...batch, action: 'NETWORK_MUSEUM_AIRDROP' }];
+  const source = {
+    ...testSource,
+    rows: [
+      ...testSource.rows,
+      { ...testSource.rows[0], phase: 'Airdrop - Network Museum' }
+    ]
+  };
+  ledger = [{ id: 'one', wallet: operator, nonce: 0, batches, hash }];
+  const attempts = ledger.map((attempt) => ({ ...attempt }));
+  assertAvailableBatches(595, source, batches, [], data);
+  expect(() =>
+    assertAvailableBatches(595, source, [batch], attempts, data)
+  ).toThrow('already reserved');
+  expect(() => assertReservedTransfer(batches, calldata)).toThrow(
+    'does not match'
+  );
+  const inspectTransaction = jest.fn().mockResolvedValue({
+    calldata: chain.claimAbi.encodeFunctionData('airdrop', [
+      testConfig.creator,
+      1,
+      [wallet],
+      [2]
+    ]),
+    receipt
+  });
+  await reconcileAirdrops(
+    attempts,
+    testConfig,
+    1,
+    record,
+    inspectTransaction,
+    {}
+  );
+  await reconcileManual(
+    record,
+    { inspectTransaction } as unknown as chain.LaunchChain,
+    testConfig
+  );
+  expect(
+    data.actions.filter((action) => action.manual_hashes?.includes(hash))
+  ).toHaveLength(2);
+  expect(evidence.storeEvidence).toHaveBeenCalledWith(
+    testConfig,
+    1,
+    hash,
+    undefined,
+    {},
+    undefined,
+    true
+  );
+});

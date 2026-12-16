@@ -3739,6 +3739,28 @@ KMS signing authority; the distribution handler uses the clicking operator's
 encrypted EMMA authorization, and the wave posting profile is configured separately
 from the on-chain wallet. All execution flags default to disabled.
 
+### Manual airdrop protection
+
+Claim creation selects the scheduled mint's airdrop policy. Starting with Meme
+595 it resolves `thememes.networkmuseum.6529.eth` on Ethereum mainnet and
+stores one copy for that wallet in the same transaction as the claim.
+A failed or zero-address lookup leaves preparation retryable. Neither manual
+nor automatic execution looks the name up again. Existing claims retain their
+recipient when ENS changes.
+
+The manual endpoint reserves each batch in `drop_forge_airdrops` before the
+wallet opens. Reservations belong to a chain, creator, claim and operator.
+Conflicts compare recipients within the same category, so a Museum wallet can
+also receive its subscription. The launch worker and API serialize decisions
+under the same signer lock. Manual-only claims need no Launch plan or KMS key.
+
+The API commits a submitted hash before trying to update Launch. A reload or
+the launch worker can recover that evidence. Receipt checks include the
+sending wallet, proxy, claim, exact recipients and quantities, canonical block,
+confirmation depth and mint events. Verified deliveries remain protected.
+A rejected wallet request with unchanged nonce or a verified revert frees
+the batch. When the outcome is unknown the reservation stays in place.
+
 ### Drop Forge exceptional transaction recovery
 
 The existing Launch API queues revision-checked administrator recovery requests.

@@ -2,7 +2,7 @@ import { EntityManager } from 'typeorm';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { MEMES_CONTRACT } from '@/constants';
 import { Transaction } from '@/entities/ITransaction';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { validateNonSubscriptionAirdrop } from './subscriptions';
 
 it('classifies the Museum copy as free and the next copy to that wallet as a subscription', async () => {

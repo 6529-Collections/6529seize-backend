@@ -1,5 +1,5 @@
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
-import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/memes-airdrop-policy';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { assertMuseumAirdropCanStart } from '@/drop-forge/drop-forge.operations';
 import { claimAbi, LaunchChain } from '@/drop-forge/drop-forge.chain';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';

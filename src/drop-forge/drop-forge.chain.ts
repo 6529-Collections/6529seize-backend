@@ -127,7 +127,11 @@ export interface LaunchChain {
     claim: number,
     hash: string,
     sender?: string
-  ): Promise<{ calldata: string; receipt: ChainReceipt | null }>;
+  ): Promise<{
+    calldata: string;
+    receipt: ChainReceipt | null;
+    nonce?: number;
+  }>;
   inspectRecovery?(hash: string): Promise<string>;
   prepareRecovery?(
     data: LaunchData,
@@ -252,7 +256,7 @@ export async function inspectDropForgeTransaction(
   hash: string,
   sender?: string,
   readReceipt = (hash: string) => readDropForgeReceipt(provider, hash)
-): Promise<{ calldata: string; receipt: ChainReceipt | null }> {
+): Promise<{ calldata: string; receipt: ChainReceipt | null; nonce?: number }> {
   const tx = await rpcWithDeadline(provider.getTransaction(hash));
   if (!tx)
     throw new LaunchSafetyError(
@@ -297,7 +301,7 @@ export async function inspectDropForgeTransaction(
       mined.logs
     );
   }
-  return { calldata: tx.data, receipt };
+  return { calldata: tx.data, receipt, nonce: tx.nonce };
 }
 
 export class EthereumLaunchChain implements LaunchChain {
@@ -723,7 +727,11 @@ export class EthereumLaunchChain implements LaunchChain {
     claim: number,
     hash: string,
     sender?: string
-  ): Promise<{ calldata: string; receipt: ChainReceipt | null }> {
+  ): Promise<{
+    calldata: string;
+    receipt: ChainReceipt | null;
+    nonce?: number;
+  }> {
     return inspectDropForgeTransaction(
       this.config,
       this.provider,
