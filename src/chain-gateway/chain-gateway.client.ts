@@ -8,6 +8,8 @@ import {
   ChainDraftRequest,
   ChainFeedCursor,
   ChainFeedPage,
+  ChainCompletedBlock,
+  ChainCompletedChanges,
   ChainHandle,
   ChainHandleClaim,
   ChainHandleRules,
@@ -2674,6 +2676,93 @@ export class ChainGatewayClient {
       opts,
       (it) => lower(String((it as { key?: unknown }).key ?? '')) === asked
     );
+  }
+
+  /** Uncached display only. Never mix a partial branch into finalized rows. */
+  async getCompletedChanges(
+    from: number,
+    opts: { readonly network: string; readonly families?: string[] }
+  ): Promise<ChainCompletedChanges> {
+    const path = '/v1/feed';
+    const cursor = parseFeedCursor(from);
+    type Tip = Pick<ChainReadStamp, 'height' | 'root'>;
+    const page = await this.read<{
+      from: number;
+      through: number;
+      blocks: (ChainFeedPage['blocks'][number] & { final: boolean })[];
+      finalized: Tip;
+      head?: Tip;
+    }>(
+      path,
+      { from: String(from), limit: 1000, families: opts.families?.join(',') },
+      { at: 'head', network: opts.network }
+    );
+    if (!page) throw badAnswer(path, 'no completed page');
+    const { read, data, next } = page;
+    const { head, finalized, blocks } = data;
+    if (!head) return { read, blocks: [], head: null };
+    if (
+      read.at !== 'head' ||
+      data.from !== from ||
+      finalized?.height !== read.finalizedHeight ||
+      !NETWORK_ID.test(finalized.root) ||
+      head.height !== read.height ||
+      head.height !== read.headHeight ||
+      head.root !== read.root ||
+      data.through !== head.height ||
+      from > finalized.height + 1 ||
+      next !== String(finalized.height + 1)
+    ) {
+      throw badAnswer(path, 'inconsistent completed page');
+    }
+    // The head cursor rewinds to finalized + 1. Validate the whole page
+    // against its logical end before checking each link above finality.
+    checkFeedPage(
+      path,
+      cursor,
+      data.through,
+      blocks,
+      String(head.height + 1),
+      !!opts.families?.length
+    );
+    const branch: ChainCompletedBlock[] = [];
+    let parent = finalized;
+    for (const block of blocks) {
+      if (
+        !block.complete ||
+        !NETWORK_ID.test(block.root) ||
+        !Number.isSafeInteger(block.time)
+      ) {
+        throw badAnswer(path, 'invalid completed block');
+      }
+      if (block.height <= finalized.height) {
+        if (
+          block.final !== true ||
+          (block.height === finalized.height && block.root !== finalized.root)
+        ) {
+          throw badAnswer(path, 'invalid finalized prefix');
+        }
+        continue;
+      }
+      if (
+        block.final !== false ||
+        block.height !== parent.height + 1 ||
+        !('parentRoot' in block) ||
+        block.parentRoot !== parent.root
+      ) {
+        throw badAnswer(path, 'disconnected completed branch');
+      }
+      branch.push({ ...block, final: false, parentRoot: parent.root });
+      parent = block;
+    }
+    if (parent.height !== head.height || parent.root !== head.root) {
+      throw badAnswer(path, 'wrong completed tip');
+    }
+    return {
+      read,
+      blocks: blocks.filter((block) => block.final),
+      head: branch
+    };
   }
 
   /**
