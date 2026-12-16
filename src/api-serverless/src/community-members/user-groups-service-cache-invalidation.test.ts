@@ -233,6 +233,20 @@ describe('UserGroupsService eligibility cache invalidation scoping', () => {
       return userGroupsDb;
     }
 
+    it('stores TDH for older clients sending BOTH without thresholds', async () => {
+      const db = await saveGroup(
+        aNewGroup({ tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH })
+      );
+      expect(db.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.TDH,
+          tdh_min: null,
+          tdh_max: null
+        }),
+        expect.anything()
+      );
+    });
+
     it('skips the global version bump for a pure inclusion-list group but evicts the blob and invalidates the creator', async () => {
       await saveGroup(aNewGroup());
       expect(clearWaveGroupsCache).not.toHaveBeenCalled();
