@@ -1,8 +1,12 @@
+import type { ApiCompetitionEntryContextPage } from '@/api/generated/models/ApiCompetitionEntryContextPage';
+import type { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
 import {
   displayDrops,
   displayFeed,
   displayPage,
-  displayLeaderboard
+  displayLeaderboard,
+  displayEntryContexts,
+  displayDropContext
 } from './wave-completed-display';
 import { displayRepOverview, displayRepRating } from './wave-completed-rep';
 import type { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
@@ -47,7 +51,7 @@ const stamp = {
   slot: 80,
   time: 1000
 };
-const answer = (data: unknown, changes: Partial<typeof stamp> = {}) => ({
+const answer = <T>(data: T, changes: Partial<typeof stamp> = {}) => ({
   data,
   read: { ...stamp, ...changes },
   next: null
@@ -278,4 +282,106 @@ it('refuses duplicate REP rows rather than double-counting', async () => {
   const row = { rater, waveId, category: null, value: 5 };
   read.mockResolvedValue(answer([row, row]));
   expect(await displayRepRating(8, 'w', 'p', null, {})).toBe(8);
+});
+
+const activeCard = {
+  entry: {
+    id: 'site-entry',
+    competition_id: 'site-comp',
+    chain_id: entryId,
+    drop_id: 'site-drop',
+    status: 'ACTIVE',
+    won_at: null
+  },
+  drop: { ...entry, id: 'site-drop' },
+  vote_summary: {
+    rating: 1,
+    realtime_rating: 1,
+    rank: 5,
+    rating_prediction: 3,
+    user_vote: 4
+  }
+};
+const row = {
+  entry_id: 'site-entry',
+  drop_id: 'site-drop',
+  competition_id: 'site-comp',
+  rank: 5,
+  chain_id: entryId
+};
+it('updates included cards by authorized entry identity despite sparse ordering, with one root', async () => {
+  read.mockResolvedValueOnce(active).mockResolvedValueOnce(answer(board));
+  const other = { ...activeCard, entry: { ...activeCard.entry, id: 'other' } };
+  const page = {
+    data: [row],
+    cards: [other, activeCard]
+  } as unknown as ApiCompetitionLeaderboardPage;
+  const out = await displayLeaderboard(page);
+  expect(out.cards?.[0]).toBe(other);
+  expect(out.cards?.[1].vote_summary).toEqual({
+    ...activeCard.vote_summary,
+    rating: 3,
+    realtime_rating: -12
+  });
+  expect(out.cards?.[1].drop?.submission_context?.voting).toEqual({
+    ...entry.submission_context!.voting,
+    current_calculated_vote: 3,
+    total_votes_given: -12
+  });
+  expect(out.data[0]).toMatchObject({
+    rating: 3,
+    real_time_rating: -12,
+    rank: 5
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(activeCard.vote_summary.rating).toBe(1);
+});
+it.each([
+  { status: 'WINNER' },
+  { won_at: 2 },
+  { submitter: { is_anonymous: true } },
+  { chain_id: null },
+  { competition_id: 'other' },
+  { drop_id: 'other' }
+])('preserves masked, historical and mismatched cards %#', async (change) => {
+  read.mockResolvedValueOnce(active).mockResolvedValueOnce(answer(board));
+  const card = { ...activeCard, entry: { ...activeCard.entry, ...change } };
+  const out = await displayLeaderboard({
+    data: [row],
+    cards: [card]
+  } as unknown as ApiCompetitionLeaderboardPage);
+  expect(out.cards?.[0]).toBe(card);
+});
+it('keeps entry context refresh and individual drop summaries consistent', async () => {
+  const competition = { chain_id: decisionId, stays_on_site: false };
+  read
+    .mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(
+      answer({ ...active.data, score: '3', total: '-12' })
+    );
+  const page = await displayEntryContexts({
+    competition,
+    data: [activeCard]
+  } as unknown as ApiCompetitionEntryContextPage);
+  const one = await displayDropContext({
+    ...activeCard,
+    competition
+  } as unknown as ApiDropCompetitionContext);
+  expect(page.data[0].vote_summary).toEqual({
+    ...activeCard.vote_summary,
+    rating: 3,
+    realtime_rating: -12
+  });
+  expect(one.vote_summary).toEqual(page.data[0].vote_summary);
+});
+it('leaves individual entry summaries unchanged on Decision mismatch', async () => {
+  const context = {
+    ...activeCard,
+    competition: { chain_id: id('8') }
+  } as unknown as ApiDropCompetitionContext;
+  read.mockResolvedValueOnce(
+    answer({ ...active.data, score: '3', total: '-12' })
+  );
+  expect(await displayDropContext(context)).toBe(context);
 });
