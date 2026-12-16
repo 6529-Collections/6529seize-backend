@@ -388,6 +388,19 @@ export class UserGroupsService {
     ctx: RequestContext & { connection: ConnectionWrapper<unknown> },
     isVisible: boolean
   ): Promise<string> {
+    if (group.is_beneficiary_of_grant_id != null) {
+      throw new BadRequestException(
+        'New groups cannot require an xTDH grant. Refresh the page or update the app and remove the grant requirement.'
+      );
+    }
+    if (
+      group.tdh_inclusion_strategy !== GroupTdhInclusionStrategy.TDH &&
+      (group.tdh_min != null || group.tdh_max != null)
+    ) {
+      throw new BadRequestException(
+        'New groups cannot use xTDH in their thresholds. Refresh the page or update the app and select TDH.'
+      );
+    }
     const id =
       slugify(group.name, {
         replacement: '-',
@@ -417,6 +430,8 @@ export class UserGroupsService {
     await this.userGroupsDb.save(
       {
         ...group,
+        // Older clients send BOTH even when the group has no TDH bounds.
+        tdh_inclusion_strategy: GroupTdhInclusionStrategy.TDH,
         id,
         created_at: new Date(),
         created_by: createdBy,
