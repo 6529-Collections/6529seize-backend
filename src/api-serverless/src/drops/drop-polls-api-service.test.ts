@@ -9,6 +9,7 @@ import { DropPollsOrderBy, DropPollState } from '@/api/drops/drop-polls.db';
 import { PageSortDirection } from '@/api/page-request';
 import { DropType } from '@/entities/IDrop';
 import { Time } from '@/time';
+import { WavesOnChainException } from '@/waves-freeze/waves-freeze';
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -295,6 +296,53 @@ describe('DropPollsApiService', () => {
     ).rejects.toThrow('Only wave creators and admins can create polls');
     expect(deps.dropPollsDb.createPoll).not.toHaveBeenCalled();
   });
+
+  it.each(['false', 'true'])(
+    'refuses a local ballot on a mirrored poll with the freeze off and chain polls %s',
+    async (enabled) => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        FEATURE_WAVES_FROZEN: 'false',
+        FEATURE_WAVES_ON_CHAIN: 'false',
+        FEATURE_WAVES_CHAIN_POLLS: enabled
+      });
+      delete process.env.WAVES_FREEZE_AT;
+      delete process.env.WAVES_SWITCH_ON_AT;
+      jest.spyOn(Time, 'currentMillis').mockReturnValue(1_000);
+      const { service, deps } = createService();
+      const pollId = `0x${'ab'.repeat(32)}`;
+      deps.dropPollsDb.findPollByDropIdForUpdate.mockResolvedValue({
+        id: pollId,
+        wave_id: 'wave-1',
+        drop_id: 'drop-1',
+        closing_time: 2_000,
+        multichoice: false
+      });
+      deps.dropPollsDb.findOptionsByPollId.mockResolvedValue([
+        { poll_id: pollId, option_no: 1, option_string: 'First' }
+      ]);
+
+      await expect(
+        service.vote(
+          { dropId: 'drop-1', voterId: 'voter-1', options: [1] },
+          {
+            authenticationContext:
+              AuthenticationContext.fromProfileId('voter-1')
+          }
+        )
+      ).rejects.toBeInstanceOf(WavesOnChainException);
+      expect(deps.dropPollsDb.findPollByDropIdForUpdate).toHaveBeenCalledWith(
+        'drop-1',
+        expect.objectContaining({ connection: 'tx-connection' })
+      );
+      expect(deps.dropPollsDb.findOptionsByPollId).not.toHaveBeenCalled();
+      expect(deps.dropPollsDb.replaceVoterVotes).not.toHaveBeenCalled();
+      expect(deps.userNotifier.notifyOfDropPollVote).not.toHaveBeenCalled();
+      expect(
+        deps.wsListenersNotifier.notifyAboutDropUpdate
+      ).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects multiple vote options for single-choice polls', async () => {
     jest.spyOn(Time, 'currentMillis').mockReturnValue(1_000);
