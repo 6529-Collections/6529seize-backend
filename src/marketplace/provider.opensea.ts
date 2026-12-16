@@ -1,4 +1,5 @@
-import { formatEther, keccak256, toUtf8Bytes, TypedDataEncoder } from 'ethers';
+import { formatEther, keccak256, toUtf8Bytes } from 'ethers';
+import { seaportOrderHash as orderHash } from '@/marketplace/seaport.hash';
 import { Logger } from '@/logging';
 import { z } from 'zod';
 import {
@@ -29,8 +30,7 @@ import {
   marketOrderParametersSchema,
   marketUintSchema,
   parseMarketValue,
-  parseMarketTimestampSeconds,
-  SEAPORT_ORDER_TYPES
+  parseMarketTimestampSeconds
 } from '@/marketplace/seaport.schema';
 import {
   assertMarketIntent,
@@ -205,9 +205,6 @@ function normalizeComponents(value: unknown): SeaportOrderComponents {
   }
   return parseMarketValue(marketOrderComponentsSchema, raw);
 }
-function orderHash(c: SeaportOrderComponents): string {
-  return TypedDataEncoder.hashStruct('OrderComponents', SEAPORT_ORDER_TYPES, c);
-}
 function parseProviderOrder(value: unknown): MarketProviderOrder {
   const raw = record(value),
     protocol = record(raw.protocol_data);
@@ -342,6 +339,33 @@ export function describeIndexedMarketOrder(
       'Indexed price references require exact-token signed terms.'
     );
   return describeMarketOrder(provider, asset, side, quantity);
+}
+
+function plainRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Every part of a stored provider order that describeIndexedMarketListing
+ * reads (see parseProviderOrder). A remembered result may be keyed on these:
+ * the rest of the provider's response can differ on every fetch. Keep this in
+ * step with parseProviderOrder.
+ */
+export function indexedListingCheckInputs(value: unknown): unknown {
+  const raw = plainRecord(value);
+  if (raw === null) return value;
+  const protocol = plainRecord(raw.protocol_data);
+  return {
+    chain: raw.chain,
+    protocol_address: raw.protocol_address,
+    order_hash: raw.order_hash,
+    protocol_data:
+      protocol === null
+        ? raw.protocol_data
+        : { parameters: protocol.parameters, signature: protocol.signature }
+  };
 }
 
 /** Recheck indexed discovery with the same signed-order boundary as live orders. */

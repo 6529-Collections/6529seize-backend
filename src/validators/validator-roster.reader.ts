@@ -29,10 +29,26 @@ export interface RosterRecord {
   readonly accounts: number;
 }
 
+/** One of an account's keys: `KeyAuth[keyId]` (0x0C13), as the job reads it. */
+export interface KeyAuthRecord {
+  /** 1 NAMED, 2 DROPPED, 3 BARRED. */
+  readonly status: number;
+  /** The day an authorization of the account named it, kept while named. */
+  readonly changedDay: number;
+}
+
+/** `KeyAuth.status` of a key an applied authorization names. */
+export const KEY_NAMED = 1;
+
+const VALIDATOR_AUTH_FAMILY = '0x0c12';
+const KEY_AUTH_FAMILY = '0x0c13';
+const KEY_AUTH_AT_FAMILY = '0x0c14';
 const ROSTER_SCAN_KEY = '0x0c16';
 const CANDIDATE_AT_FAMILY = '0x0c15';
 const ROSTER_FAMILY = '0x0c17';
 const U32_MAX = 0xffffffff;
+const U8_MAX = 0xff;
+const WORD = /^0x[0-9a-fA-F]{64}$/;
 /**
  * The most candidates a run reads: far above the few hundred listed today.
  * A larger count is taken as a bad answer, not read for the whole timeout.
@@ -52,6 +68,30 @@ export function candidateAtKey(index: number): string {
 
 export function rosterKey(day: number): string {
   return u32Key(ROSTER_FAMILY, day);
+}
+
+/** A 32-byte word's 64 hex digits, lowercase, for a state key. */
+function wordHex(word: string): string {
+  if (!WORD.test(word)) {
+    throw new Error(`Not a 32-byte state key word: ${word}`);
+  }
+  return word.slice(2).toLowerCase();
+}
+
+export function validatorAuthKey(account: string): string {
+  return `${VALIDATOR_AUTH_FAMILY}${wordHex(account)}`;
+}
+
+/** `KeyAuthAt[(account, i)]`: the account word, then `i` as a u8. */
+export function keyAuthAtKey(account: string, index: number): string {
+  if (!Number.isInteger(index) || index < 0 || index > U8_MAX) {
+    throw new Error(`Not a u8 state key index: ${index}`);
+  }
+  return `${KEY_AUTH_AT_FAMILY}${wordHex(account)}${index.toString(16).padStart(2, '0')}`;
+}
+
+export function keyAuthKey(keyId: string): string {
+  return `${KEY_AUTH_FAMILY}${wordHex(keyId)}`;
 }
 
 function field(
@@ -95,10 +135,15 @@ function u64(
   throw new Error(`${where}: ${name} is not a whole number`);
 }
 
-function account(fields: Record<string, unknown>, where: string): string {
-  const raw = field(fields, 'account', where);
-  if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(raw)) {
-    throw new Error(`${where}: account is not a 32-byte word`);
+/** A 32-byte word field, as 0x-prefixed lowercase hex. */
+function word(
+  fields: Record<string, unknown>,
+  name: string,
+  where: string
+): string {
+  const raw = field(fields, name, where);
+  if (typeof raw !== 'string' || !WORD.test(raw)) {
+    throw new Error(`${where}: ${name} is not a 32-byte word`);
   }
   return raw.toLowerCase();
 }
@@ -118,7 +163,7 @@ export function parseCandidate(
 ): RosterCandidate {
   const where = `CandidateAt[${index}]`;
   return {
-    account: account(fields, where),
+    account: word(fields, 'account', where),
     weight: u64(fields, 'weight', where),
     keys: safeInt(fields, 'keys', where),
     flags: safeInt(fields, 'flags', where),
@@ -133,6 +178,33 @@ export function parseRoster(
   fields: Record<string, unknown>
 ): RosterRecord {
   return { accounts: safeInt(fields, 'accounts', `Roster[${day}]`) };
+}
+
+/** `ValidatorAuth.listed`: how many KeyAuthAt entries the account has. */
+export function parseListedKeys(
+  account: string,
+  fields: Record<string, unknown>
+): number {
+  return safeInt(fields, 'listed', `ValidatorAuth[${account}]`);
+}
+
+export function parseKeyAuthAt(
+  account: string,
+  index: number,
+  fields: Record<string, unknown>
+): string {
+  return word(fields, 'keyId', `KeyAuthAt[${account}, ${index}]`);
+}
+
+export function parseKeyAuth(
+  keyId: string,
+  fields: Record<string, unknown>
+): KeyAuthRecord {
+  const where = `KeyAuth[${keyId}]`;
+  return {
+    status: safeInt(fields, 'status', where),
+    changedDay: safeInt(fields, 'changedDay', where)
+  };
 }
 
 /**
@@ -176,23 +248,92 @@ export class ValidatorRosterReader {
       );
     }
     const out: RosterCandidate[] = new Array(count);
+    await this.inTurns(count, async (index) => {
+      const fields = await this.readFields(candidateAtKey(index), pin);
+      if (!fields) {
+        throw new Error(
+          `CandidateAt[${index}] is absent in a list of ${count} at height ${pin.height}`
+        );
+      }
+      out[index] = parseCandidate(index, fields);
+    });
+    return out;
+  }
+
+  /**
+   * Each account's named day, `concurrency` accounts at a time: the
+   * smallest `changedDay` among the keys its KeyAuthAt list holds with
+   * status NAMED. For each such key that is the day an authorization named
+   * it; a renewal that names the same key keeps it, and so does a key's
+   * move from a wallet to its identity. Null for an account whose list
+   * holds no NAMED key. A listed record that is absent throws.
+   */
+  async readNamedDays(
+    accounts: readonly string[],
+    pin: RosterPin
+  ): Promise<Map<string, number | null>> {
+    const days: (number | null)[] = new Array(accounts.length);
+    await this.inTurns(accounts.length, async (index) => {
+      days[index] = await this.readNamedDay(accounts[index], pin);
+    });
+    return new Map(accounts.map((account, i) => [account, days[i]]));
+  }
+
+  /**
+   * ValidatorAuth[account] for `listed`, then KeyAuthAt[(account, i)] and
+   * KeyAuth[keyId] for each i below it, one read after another.
+   */
+  private async readNamedDay(
+    account: string,
+    pin: RosterPin
+  ): Promise<number | null> {
+    const auth = await this.readFields(validatorAuthKey(account), pin);
+    if (!auth) {
+      throw new Error(
+        `ValidatorAuth[${account}] is absent at height ${pin.height}`
+      );
+    }
+    const listed = parseListedKeys(account, auth);
+    let namedDay: number | null = null;
+    for (let i = 0; i < listed; i++) {
+      const at = await this.readFields(keyAuthAtKey(account, i), pin);
+      if (!at) {
+        throw new Error(
+          `KeyAuthAt[${account}, ${i}] is absent in a list of ${listed} at height ${pin.height}`
+        );
+      }
+      const keyId = parseKeyAuthAt(account, i, at);
+      const fields = await this.readFields(keyAuthKey(keyId), pin);
+      if (!fields) {
+        throw new Error(
+          `KeyAuth[${keyId}] of ${account} is absent at height ${pin.height}`
+        );
+      }
+      const key = parseKeyAuth(keyId, fields);
+      if (key.status === KEY_NAMED) {
+        namedDay =
+          namedDay === null
+            ? key.changedDay
+            : Math.min(namedDay, key.changedDay);
+      }
+    }
+    return namedDay;
+  }
+
+  /** Runs `read(0 … count − 1)`, at most `concurrency` at a time. */
+  private async inTurns(
+    count: number,
+    read: (index: number) => Promise<void>
+  ): Promise<void> {
     let next = 0;
     const worker = async () => {
       while (next < count) {
-        const index = next++;
-        const fields = await this.readFields(candidateAtKey(index), pin);
-        if (!fields) {
-          throw new Error(
-            `CandidateAt[${index}] is absent in a list of ${count} at height ${pin.height}`
-          );
-        }
-        out[index] = parseCandidate(index, fields);
+        await read(next++);
       }
     };
     await Promise.all(
       Array.from({ length: Math.min(this.concurrency, count) }, worker)
     );
-    return out;
   }
 
   private async readFields(

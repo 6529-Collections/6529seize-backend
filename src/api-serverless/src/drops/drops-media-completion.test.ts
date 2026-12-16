@@ -16,7 +16,7 @@ import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
 import { uploadMediaService } from '../media/upload-media.service';
-import dropsMediaRoutes from './drops-media.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 /** An error shaped like the AWS SDK v3 S3 service exceptions. */
 function s3Error(name: string, message: string): Error {
@@ -33,7 +33,7 @@ describe('POST /drop-media/multipart-upload/completion', () => {
   beforeAll(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/drop-media', dropsMediaRoutes);
+    app.use(generatedOpenApiRoutes);
     app.use(customErrorMiddleware());
     server = await new Promise<Server>((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));

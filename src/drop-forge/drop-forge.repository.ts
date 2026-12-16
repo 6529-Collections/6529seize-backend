@@ -137,6 +137,22 @@ export class DropForgeRepository {
       ctx.timer?.stop(timer);
     }
   }
+  async saveConfirmationProgress(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!ctx.connection)
+      throw new LaunchSafetyError(
+        'Confirmation progress requires a transaction'
+      );
+    // The caller holds the launch row lock. Receipt progress should not
+    // invalidate the revision used by operator controls.
+    await sqlExecutor.execute(
+      `UPDATE ${DROP_FORGE_LAUNCHES_TABLE} SET data = :data WHERE id = :id`,
+      { id: record.id, data: JSON.stringify(record.data) },
+      { wrappedConnection: ctx.connection }
+    );
+  }
   async change<T>(
     id: string,
     fn: (launch: LaunchRecord, ctx: RequestContext) => T | Promise<T>,
