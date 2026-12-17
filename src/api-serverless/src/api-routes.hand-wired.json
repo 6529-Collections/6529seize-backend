@@ -240,11 +240,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/nextgen/collections/:id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
     "reason": "legacy, migrate"
@@ -262,16 +257,6 @@
   {
     "method": "POST",
     "path": "/nextgen/register_burn_collection",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id/traits",
     "reason": "legacy, migrate"
   },
   {
@@ -497,11 +482,6 @@
   {
     "method": "GET",
     "path": "/waves/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/undiscovered-drop",
     "reason": "legacy, migrate"
   },
   {

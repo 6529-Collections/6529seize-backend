@@ -313,6 +313,7 @@ import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationChec
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNextgenAllowlistPhase } from '@/api/generated/models/ApiNextgenAllowlistPhase';
+import { ApiNextgenCollection } from '@/api/generated/models/ApiNextgenCollection';
 import { ApiNextgenCollectionLogsPage } from '@/api/generated/models/ApiNextgenCollectionLogsPage';
 import { ApiNextgenCollectionOnlyLogsPage } from '@/api/generated/models/ApiNextgenCollectionOnlyLogsPage';
 import { ApiNextgenCollectionsPage } from '@/api/generated/models/ApiNextgenCollectionsPage';
@@ -320,6 +321,8 @@ import { ApiNextgenCollectionTokensPage } from '@/api/generated/models/ApiNextge
 import { ApiNextgenCollectionTrait } from '@/api/generated/models/ApiNextgenCollectionTrait';
 import { ApiNextgenFeaturedCollectionResponse } from '@/api/generated/models/ApiNextgenFeaturedCollectionResponse';
 import { ApiNextgenTdhPage } from '@/api/generated/models/ApiNextgenTdhPage';
+import { ApiNextgenToken } from '@/api/generated/models/ApiNextgenToken';
+import { ApiNextgenTokenTrait } from '@/api/generated/models/ApiNextgenTokenTrait';
 import { ApiNextgenTraitSetsPage } from '@/api/generated/models/ApiNextgenTraitSetsPage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
@@ -395,6 +398,7 @@ import { ApiTelemetryDiagnosticsBundle } from '@/api/generated/models/ApiTelemet
 import { ApiTelemetryDiagnosticsPage } from '@/api/generated/models/ApiTelemetryDiagnosticsPage';
 import { ApiToggleHideLinkPreviewRequest } from '@/api/generated/models/ApiToggleHideLinkPreviewRequest';
 import { ApiTransactionPage } from '@/api/generated/models/ApiTransactionPage';
+import { ApiUndiscoveredDrop } from '@/api/generated/models/ApiUndiscoveredDrop';
 import { ApiUndiscoveredDrops } from '@/api/generated/models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '@/api/generated/models/ApiUnpublishProfileCmsPackageRequest';
 import { ApiUpcomingMemeSubscriptionStatus } from '@/api/generated/models/ApiUpcomingMemeSubscriptionStatus';
@@ -4934,6 +4938,22 @@ export type GetNextgenCollectionsRequest = Request<
   Record<string, never>
 >;
 
+export interface GetNextgenCollectionPathParams {
+  "id": string;
+}
+
+export type GetNextgenCollectionQuery = Record<string, never>;
+
+export type GetNextgenCollectionResponse = ApiNextgenCollection;
+
+export type GetNextgenCollectionRequest = Request<
+  GetNextgenCollectionPathParams,
+  ApiResponse<GetNextgenCollectionResponse>,
+  never,
+  GetNextgenCollectionQuery,
+  Record<string, never>
+>;
+
 export interface GetNextgenCollectionLogsPathParams {
   "id": number;
 }
@@ -5085,6 +5105,38 @@ export type GetNextgenTokenTdhRequest = Request<
   ApiResponse<GetNextgenTokenTdhResponse>,
   never,
   GetNextgenTokenTdhQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenTokenPathParams {
+  "id": number;
+}
+
+export type GetNextgenTokenQuery = Record<string, never>;
+
+export type GetNextgenTokenResponse = ApiNextgenToken;
+
+export type GetNextgenTokenRequest = Request<
+  GetNextgenTokenPathParams,
+  ApiResponse<GetNextgenTokenResponse>,
+  never,
+  GetNextgenTokenQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenTokenTraitsPathParams {
+  "id": number;
+}
+
+export type GetNextgenTokenTraitsQuery = Record<string, never>;
+
+export type GetNextgenTokenTraitsResponse = ApiNextgenTokenTrait[];
+
+export type GetNextgenTokenTraitsRequest = Request<
+  GetNextgenTokenTraitsPathParams,
+  ApiResponse<GetNextgenTokenTraitsResponse>,
+  never,
+  GetNextgenTokenTraitsQuery,
   Record<string, never>
 >;
 
@@ -9058,6 +9110,24 @@ export type ListWaveSubwavesRequest = Request<
   ApiResponse<ListWaveSubwavesResponse>,
   never,
   ListWaveSubwavesQuery,
+  Record<string, never>
+>;
+
+export interface GetWaveUndiscoveredDropPathParams {
+  "id": string;
+}
+
+export interface GetWaveUndiscoveredDropQuery {
+  "skip"?: number;
+}
+
+export type GetWaveUndiscoveredDropResponse = ApiUndiscoveredDrop;
+
+export type GetWaveUndiscoveredDropRequest = Request<
+  GetWaveUndiscoveredDropPathParams,
+  ApiResponse<GetWaveUndiscoveredDropResponse>,
+  never,
+  GetWaveUndiscoveredDropQuery,
   Record<string, never>
 >;
 
