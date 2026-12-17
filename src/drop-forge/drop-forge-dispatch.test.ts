@@ -116,6 +116,30 @@ it('schedules a supply recheck independently from new receipt polling while auto
     })
   );
 });
+it.each(['preview', 'payment'])(
+  'backs off when the %s recheck is overdue',
+  async (kind) => {
+    const launch = record();
+    launch.state = 'PAUSED';
+    launch.data.events = [];
+    if (kind === 'preview') launch.data.preview_retry_at = 999;
+    else
+      launch.data.manual_transactions = [
+        {
+          hash: 'payment',
+          action: 'PAY_ARTIST',
+          state: 'PENDING',
+          verification_retry_at: 999
+        }
+      ];
+    await continueLaunch(launch, 1000, true);
+    expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    );
+  }
+);
 it('checks a manual receipt after 15 seconds while the wallet waits to retry', async () => {
   const launch = record();
   launch.data.events = [];

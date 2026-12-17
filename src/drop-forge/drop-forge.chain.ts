@@ -822,7 +822,12 @@ export class EthereumLaunchChain implements LaunchChain {
           minimumBlock
         )
       );
-      delete data.indexing_delay;
+      if (
+        data.indexing_delay &&
+        evidence.block_number !== undefined &&
+        evidence.block_number >= (data.indexing_delay.minimum_block ?? 0)
+      )
+        delete data.indexing_delay;
       if (action) action.supply_evidence = evidence;
       return evidence;
     } catch (error) {

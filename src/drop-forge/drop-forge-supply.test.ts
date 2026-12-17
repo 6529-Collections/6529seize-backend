@@ -134,7 +134,10 @@ it('distinguishes the #587 scan gap from the subsequent wait for the Research bl
   await expect(f.run()).resolves.toMatchObject({ status: 'VERIFIED' });
   await expect(f.run(research)).rejects.toMatchObject({ issue: 'FINALITY' });
   finalized = { ...scanned, number: research, timestamp: 7700 };
-  await expect(f.run(research)).rejects.toMatchObject({ issue: 'INDEXING' });
+  await expect(f.run(research)).rejects.toMatchObject({
+    issue: 'INDEXING',
+    minimumBlock: research
+  });
 });
 it.each([
   { reader: readScanCheckpoint, code: 'ER_LOCK_DEADLOCK' },

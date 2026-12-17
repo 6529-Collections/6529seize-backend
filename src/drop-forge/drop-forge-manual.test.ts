@@ -1,4 +1,11 @@
-import { claimAbi, LaunchChain } from '@/drop-forge/drop-forge.chain';
+import { JsonRpcProvider } from 'ethers';
+import {
+  claimAbi,
+  EthereumLaunchChain,
+  LaunchChain
+} from '@/drop-forge/drop-forge.chain';
+import * as supply from '@/drop-forge/drop-forge.supply';
+import { deferSupplyVerification } from '@/drop-forge/drop-forge.verification';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { reportPhaseCompletion } from '@/drop-forge/drop-forge.groups';
 import { mapLaunch } from '@/drop-forge/drop-forge.service';
@@ -364,6 +371,54 @@ it('credits a confirmed manual artist payment once without crediting airdrop all
   });
   await reconcileManual(record, chain, testConfig);
   expect(inspect).toHaveBeenCalledTimes(1);
+});
+it('preserves the indexing timer across unrelated finality waits and lower-block previews', async () => {
+  const { record } = setup();
+  const verifier = new EthereumLaunchChain(testConfig, {} as JsonRpcProvider);
+  const verify = jest.spyOn(supply, 'verifyIndexedSupply');
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000000);
+  const wait = (issue: 'INDEXING' | 'FINALITY', minimumBlock: number) =>
+    deferSupplyVerification(
+      record,
+      new SupplyEvidenceError(
+        { status: 'WAITING', checked_at: Date.now() },
+        issue,
+        issue,
+        minimumBlock
+      )
+    );
+  const preview = async (block_number: number) => {
+    verify.mockResolvedValueOnce({
+      status: 'VERIFIED',
+      checked_at: Date.now(),
+      block_number
+    });
+    await verifier.verifiedSupply(record.data);
+  };
+  try {
+    wait('INDEXING', 101);
+    now.mockReturnValue(1300000);
+    wait('FINALITY', 120);
+    wait('INDEXING', 100);
+    await preview(100);
+    expect(record.data.indexing_delay).toEqual({
+      since: 1000,
+      minimum_block: 101
+    });
+    now.mockReturnValue(1600000);
+    wait('INDEXING', 101);
+    wait('FINALITY', 120);
+    await preview(100);
+    wait('INDEXING', 101);
+    expect(record.data.events).toMatchObject([
+      { error: true, content: expect.stringContaining('10 minutes') }
+    ]);
+    await preview(101);
+    expect(record.data.indexing_delay).toBeUndefined();
+  } finally {
+    verify.mockRestore();
+    now.mockRestore();
+  }
 });
 it('pages once for ten elapsed minutes of indexing delay across retries and restarts, excluding finality', async () => {
   const { record, chain } = setup();

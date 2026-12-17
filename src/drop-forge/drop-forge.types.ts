@@ -145,7 +145,7 @@ export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
   !event.audit_only && !event.drop_id;
 
 export interface LaunchData {
-  indexing_delay?: { since: number; alerted?: true };
+  indexing_delay?: { since: number; alerted?: true; minimum_block?: number };
   preview_retry_at?: number;
   wallet_blocks?: Record<
     string,
@@ -260,7 +260,8 @@ export class SupplyEvidenceError extends LaunchSafetyError {
   constructor(
     public readonly evidence: SupplyEvidence,
     reason: string,
-    readonly issue?: 'INDEXING' | 'FINALITY' | 'INVALID'
+    readonly issue?: 'INDEXING' | 'FINALITY' | 'INVALID',
+    readonly minimumBlock = 0
   ) {
     super(reason);
     evidence.reason = reason;

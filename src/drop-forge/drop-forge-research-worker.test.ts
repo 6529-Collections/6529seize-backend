@@ -640,6 +640,40 @@ it('immediately flags a real manual Research accounting discrepancy', async () =
   expect(chain.prepare).not.toHaveBeenCalled();
 });
 
+it.each(['INDEXING', 'FINALITY', 'READY'] as const)(
+  'closes the window when pre-broadcast verification reaches the cutoff (%s)',
+  async (result) => {
+    const f = setup();
+    f.start();
+    await f.worker.tick();
+    f.acknowledge();
+    const verify = f.chain.verify.getMockImplementation()!;
+    f.chain.verify.mockImplementation(async () => {
+      if (f.research.state !== 'SIGNED') return verify();
+      f.advance(
+        f.research.deadline - SUBMISSION_CUTOFF_SECONDS - (await f.chain.now())
+      );
+      if (result !== 'READY')
+        throw new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          result,
+          result
+        );
+    });
+    await f.worker.tick();
+    expect(f.record.state).toBe('BLOCKED');
+    expect(f.record.error).toContain('Execution deadline reached');
+    expect(f.research).toMatchObject({
+      state: 'SIGNED',
+      window_reported: true,
+      hash: expect.any(String)
+    });
+    expect(f.research.retry_at).toBeUndefined();
+    expect(f.pending.launch_id).toBe(f.record.id);
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  }
+);
+
 it('warns once when an indexing gap threatens a scheduled delivery before ten minutes elapse', async () => {
   const f = setup();
   f.start();

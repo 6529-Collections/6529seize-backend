@@ -12,6 +12,7 @@ import {
   LaunchChain
 } from '@/drop-forge/drop-forge.chain';
 import {
+  LaunchData,
   LaunchWalletBlockError,
   SupplyEvidenceError,
   isPendingLaunchReport,
@@ -32,6 +33,7 @@ import { sqlExecutor } from '@/sql-executor';
 import { buildLaunchPlan } from '@/drop-forge/drop-forge.plan';
 import { updateForgeSettings } from '@/drop-forge/drop-forge.settings';
 import { formatLaunchReport } from '@/drop-forge/drop-forge.reports';
+import * as supply from '@/drop-forge/drop-forge.supply';
 
 describe('Drop Forge durable worker', () => {
   beforeEach(clearDropForgeTestTables);
@@ -324,6 +326,99 @@ describe('Drop Forge durable worker', () => {
     await start();
     expect(signer.sign).toHaveBeenCalledTimes(1);
   });
+  it('retains the signed Research transaction and settlement delay across a MySQL reload and missing receipt', async () => {
+    const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+    const data = testLaunchData();
+    const research = data.actions.find(
+      (action) => action.id === 'research-airdrop'
+    )!;
+    const raw = await signer.sign(await chain.prepare(data, research));
+    const hash = Transaction.from(raw).hash!;
+    await repository.wallet(
+      walletId,
+      async (pending, ctx) => {
+        await repository.change(
+          id,
+          async (record) => {
+            const action = record.data.actions.find(
+              (item) => item.id === research.id
+            )!;
+            action.state = 'SIGNED';
+            action.hash = hash;
+            action.signed_tx = raw;
+            action.broadcast_possible = true;
+            pending.launch_id = id;
+            pending.action_id = action.id;
+          },
+          ctx
+        );
+      },
+      {}
+    );
+    chain.now.mockResolvedValue(20000);
+    chain.receipt.mockResolvedValue({
+      status: 1,
+      blockNumber: 100,
+      blockHash: 'canonical',
+      confirmations: 12
+    });
+    chain.verifySettlement = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: 1 },
+          'Indexing',
+          'INDEXING',
+          100
+        )
+      );
+    await worker.tick(id);
+    const saved = (await read())!;
+    expect(saved.data.indexing_delay).toMatchObject({
+      since: expect.any(Number),
+      minimum_block: 100
+    });
+    expect(
+      saved.data.actions.find((item) => item.id === research.id)
+    ).toMatchObject({
+      hash,
+      state: 'SIGNED',
+      settlement_retry_at: 20060,
+      supply_evidence: { wait_for: 'INDEXING' }
+    });
+    expect(
+      mapLaunch(saved).actions.find((item) => item.id === research.id)
+        ?.waiting_for_finalized_supply
+    ).toBe(true);
+    const restarted = new DropForgeWorker(
+      testConfig,
+      new DropForgeRepository(),
+      chain,
+      signer
+    );
+    await restarted.tick(id);
+    expect(chain.verifySettlement).toHaveBeenCalledTimes(1);
+    chain.receipt.mockResolvedValue(null);
+    await restarted.tick(id);
+    const blocked = (await read())!;
+    expect(blocked.state).toBe('BLOCKED');
+    expect(blocked.error).toContain('receipt disappeared');
+    expect(
+      blocked.data.actions.find((item) => item.id === research.id)
+    ).toMatchObject({ hash, state: 'SIGNED' });
+    await repository.wallet(
+      walletId,
+      async (pending) => {
+        expect(pending).toMatchObject({
+          launch_id: id,
+          action_id: research.id
+        });
+      },
+      {}
+    );
+    expect(signer.sign).toHaveBeenCalledTimes(1);
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
   it('replays #587 with automation off, one manual confirmation per transfer and no stale block', async () => {
     await updateForgeSettings(testConfig, testConfig.signer, {
       revision: 0,
@@ -353,6 +448,12 @@ describe('Drop Forge durable worker', () => {
       ]),
       receipt
     });
+    const verifier = new EthereumLaunchChain(testConfig, {} as JsonRpcProvider);
+    jest.spyOn(supply, 'verifyIndexedSupply').mockResolvedValueOnce({
+      status: 'VERIFIED',
+      checked_at: Date.now(),
+      block_number: 26648995
+    });
     chain.inspectPayment = jest
       .fn()
       .mockRejectedValueOnce(
@@ -362,7 +463,10 @@ describe('Drop Forge durable worker', () => {
           'INDEXING'
         )
       )
-      .mockResolvedValue(paid);
+      .mockImplementation(async (data: LaunchData) => {
+        await verifier.verifiedSupply(data);
+        return paid;
+      });
     chain.completed = jest
       .fn()
       .mockRejectedValueOnce(

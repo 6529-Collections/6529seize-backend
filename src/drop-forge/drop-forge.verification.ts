@@ -10,10 +10,17 @@ const INDEXING_ALERT_SECONDS = 10 * 60;
 
 // Ethereum can advance finality by more than five minutes between successive
 // scans. Measure how long verification actually waits, across worker invocations.
-function trackIndexingDelay(record: LaunchRecord, atRisk: boolean): void {
+function trackIndexingDelay(
+  record: LaunchRecord,
+  atRisk: boolean,
+  minimumBlock: number
+): void {
   const now = Math.floor(Date.now() / 1000);
   record.data.indexing_delay ??= { since: now };
   const delay = record.data.indexing_delay;
+  // A lower-block preview cannot prove that a settlement is indexed yet.
+  if (minimumBlock > (delay.minimum_block ?? 0))
+    delay.minimum_block = minimumBlock;
   const overdue = now - delay.since >= INDEXING_ALERT_SECONDS;
   if (delay.alerted || (!overdue && !atRisk)) return;
   delay.alerted = true;
@@ -27,16 +34,24 @@ function trackIndexingDelay(record: LaunchRecord, atRisk: boolean): void {
   );
 }
 
+export function isSupplyWait(error: unknown): error is SupplyEvidenceError & {
+  issue: 'INDEXING' | 'FINALITY';
+} {
+  return (
+    error instanceof SupplyEvidenceError &&
+    (error.issue === 'INDEXING' || error.issue === 'FINALITY')
+  );
+}
+
 export function deferSupplyVerification(
   record: LaunchRecord,
   error: unknown,
   action?: LaunchAction,
   atRisk = false
 ): boolean {
-  if (!(error instanceof SupplyEvidenceError)) return false;
-  if (error.issue === 'INDEXING') trackIndexingDelay(record, atRisk);
-  else if (error.issue === 'FINALITY') delete record.data.indexing_delay;
-  else return false;
+  if (!isSupplyWait(error)) return false;
+  if (error.issue === 'INDEXING')
+    trackIndexingDelay(record, atRisk, error.minimumBlock);
   if (action) {
     action.supply_evidence = { ...error.evidence, wait_for: error.issue };
     delete action.attempt_error;

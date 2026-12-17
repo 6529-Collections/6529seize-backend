@@ -227,7 +227,7 @@ export async function continueLaunch(
     pendingReceiptDelay(record, now) ?? Infinity,
     record.data.preview_retry_at === undefined
       ? Infinity
-      : Math.max(1, record.data.preview_retry_at - now),
+      : verificationDelay(record.data.preview_retry_at, now),
     researchDelay,
     actionDue ||
       actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
@@ -245,6 +245,10 @@ export async function continueLaunch(
     );
 }
 
+function verificationDelay(retryAt: number, now: number): number {
+  return retryAt > now ? Math.min(900, retryAt - now) : RECEIPT_POLL_SECONDS;
+}
+
 function pendingReceiptDelay(
   record: LaunchRecord,
   now: number
@@ -258,7 +262,7 @@ function pendingReceiptDelay(
   return Math.min(
     ...proofs.map((proof) => {
       if (proof.verification_retry_at !== undefined)
-        return Math.max(1, proof.verification_retry_at - now);
+        return verificationDelay(proof.verification_retry_at, now);
       return proof.mined || now - (proof.submitted_at ?? now) < 900
         ? RECEIPT_POLL_SECONDS
         : 120;

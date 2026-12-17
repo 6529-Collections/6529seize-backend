@@ -74,7 +74,8 @@ async function finalizedSupplyBlock(
     throw new SupplyEvidenceError(
       evidence,
       'Transaction indexing has not completed through the comparison block',
-      'INDEXING'
+      'INDEXING',
+      minimumBlock
     );
   if (!Number.isSafeInteger(Number(checkpoint.block)))
     throw new LaunchSafetyError(
@@ -108,7 +109,8 @@ async function finalizedSupplyBlock(
     throw new SupplyEvidenceError(
       evidence,
       'Waiting for transaction indexing to catch up',
-      'INDEXING'
+      'INDEXING',
+      minimumBlock
     );
   return { number: block.number, hash: block.hash, timestamp: block.timestamp };
 }

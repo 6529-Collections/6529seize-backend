@@ -138,11 +138,18 @@ function automatedReceiptProgress(action: LaunchAction, confirmations: number) {
   };
 }
 
-function supplyProgress(evidence: LaunchAction['supply_evidence']) {
-  if (!evidence) return {};
+function supplyProgress(record: LaunchRecord, action: LaunchAction) {
+  const manualWait = awaitsManualResearchSupply(record.data, action);
+  const evidence = action.supply_evidence;
+  if (!evidence) return { waitingForSupply: manualWait, supply: undefined };
   const { wait_for, ...fields } = evidence;
   return {
-    waiting: !!wait_for,
+    waitingForSupply:
+      manualWait ||
+      (!!wait_for &&
+        ['PENDING', 'SIGNED'].includes(action.state) &&
+        !action.attempt_error &&
+        !action.settlement_error),
     supply: {
       ...fields,
       status: fields.status as ApiDropForgeSupplyEvidence['status']
@@ -197,8 +204,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
         disabled_reason,
         unfilled_tokens,
         payment,
-        observed,
-        supply_evidence: evidence
+        observed
       }) => {
         const inspection =
           recovery ??
@@ -211,13 +217,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           (action) => action.id === id
         )!;
         const group = launchGroup(original);
-        const { waiting, supply } = supplyProgress(evidence);
-        const waitingForSupply =
-          awaitsManualResearchSupply(record.data, original) ||
-          (waiting &&
-            (state === 'PENDING' || state === 'SIGNED') &&
-            !attempt_error &&
-            !original.settlement_error);
+        const { waitingForSupply, supply } = supplyProgress(record, original);
         const walletBlock =
           ['PENDING', 'SIGNED'].includes(state) &&
           !waitingForSupply &&
