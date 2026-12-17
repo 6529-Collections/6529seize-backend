@@ -1,3 +1,4 @@
+import { DropSavedRefreshException } from './drop-saved-refresh';
 import { findCommittedDropOnWriter } from '@/api/drops/drop-writer-read';
 import { metricEnvironment } from '@/metric-environment';
 import {
@@ -277,21 +278,6 @@ function recordClientDropOutcome(
 
 const POST_COMMIT_READ_RETRY_DELAY_MS = 200;
 
-/**
- * The drop was saved but could not be read back for the response. Not a
- * 2xx (the web inserts the response as a drop), and a status no client
- * retries; the message tells the author not to post it again.
- */
-class DropSavedRefreshException extends CustomApiCompliantException {
-  constructor() {
-    super(
-      409,
-      'Your drop was posted. Refresh to see it.',
-      'DROP_SAVED_REFRESH'
-    );
-  }
-}
-
 export class DropCreationApiService {
   private readonly logger = Logger.get(this.constructor.name);
 
@@ -504,7 +490,16 @@ export class DropCreationApiService {
         },
         ctx
       );
-      throw new DropSavedRefreshException();
+      const waveId =
+        notify && !created.replayed && representativeId === authorId
+          ? await this.confirmSavedWave(
+              committedDropId,
+              createModel.wave_id,
+              authorId,
+              ctx
+            )
+          : undefined;
+      throw new DropSavedRefreshException(committedDropId, waveId);
     }
     if (clientDrop) {
       drop.client_drop_id = clientDrop.clientDropId;
@@ -749,6 +744,41 @@ export class DropCreationApiService {
     });
   }
 
+  private async confirmSavedWave(
+    dropId: string,
+    waveId: string,
+    authorId: string,
+    ctx: RequestContext
+  ): Promise<string | undefined> {
+    try {
+      const auth = ctx.authenticationContext;
+      if (
+        !auth?.authenticatedWallet ||
+        !auth.isUserFullyAuthenticated() ||
+        auth.isAuthenticatedAsProxy() ||
+        auth.getLoggedInUsersProfileId() !== authorId ||
+        auth.getActingAsId() !== authorId ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(dropId)
+      ) {
+        return undefined;
+      }
+      const row = await this.dropsDb.executeNativeQueriesInTransaction(
+        (connection) => this.dropsDb.findPublicDropReceipt(dropId, connection),
+        { isolationLevel: 'READ COMMITTED' }
+      );
+      if (
+        row?.id === dropId &&
+        row.author_id === authorId &&
+        row.wave_id === waveId
+      ) {
+        return waveId;
+      }
+    } catch {
+      // The write already committed. A failed proof must keep the plain 409.
+    }
+    return undefined;
+  }
+
   /**
    * The committed drop, read after commit (staging's after-commit stage):
    * retried once after a short pause, then null (logged) rather than an
@@ -945,6 +975,7 @@ export class DropCreationApiService {
   ): Promise<{
     drop: ApiDrop | null;
     dropId: string;
+    replayed: boolean;
     outboxId: number | null;
     pendingPushNotificationIds: number[];
     dmUnreadRecipientIds: string[];
@@ -1015,6 +1046,7 @@ export class DropCreationApiService {
     return {
       drop,
       dropId: drop_id,
+      replayed: !!replayed,
       outboxId: outbox_id ?? null,
       pendingPushNotificationIds: pending_push_notification_ids,
       dmUnreadRecipientIds: dm_unread_recipient_ids ?? []

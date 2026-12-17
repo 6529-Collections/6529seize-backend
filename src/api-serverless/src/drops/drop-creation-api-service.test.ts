@@ -1,3 +1,4 @@
+import { apiCompliantErrorBody } from '@/exceptions';
 import { DropCreationApiService } from '@/api/drops/drop-creation.api.service';
 jest.mock('@/competitions/competition-entry-drop-hooks');
 import { waveScoreService } from '@/api/waves/wave-score.service';
@@ -392,6 +393,142 @@ describe('DropCreationApiService.createDrop', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     jest.clearAllMocks();
+  });
+
+  describe('after the post committed', () => {
+    function serviceWithReadBack(
+      findDropByIdOrThrow: jest.Mock,
+      dropId = 'drop-1',
+      replayed = false
+    ) {
+      const dropsDb = {
+        findPublicDropReceipt: jest.fn(),
+        executeNativeQueriesInTransaction: jest.fn(
+          async (callback: (connection: unknown) => Promise<unknown>) =>
+            await callback({})
+        )
+      };
+      const createOrUpdateDrop = {
+        preResolveIdentityNomination: jest.fn().mockResolvedValue(null),
+        preparePrePublication: jest.fn().mockResolvedValue({
+          dropId,
+          operation: 'CREATE'
+        }),
+        execute: jest.fn().mockResolvedValue({
+          drop_id: dropId,
+          replayed,
+          pending_push_notification_ids: [41]
+        })
+      };
+      const wsListenersNotifier = {
+        notifyAboutDropUpdate: jest.fn().mockResolvedValue(undefined)
+      };
+      const service = new DropCreationApiService(
+        {
+          findDropByIdOrThrow: jest.fn().mockResolvedValue({ id: dropId })
+        } as never,
+        dropsDb as never,
+        {
+          createDropApiToUseCaseModel: jest.fn().mockReturnValue({
+            wave_id: 'wave-1',
+            drop_type: DropType.CHAT
+          })
+        } as never,
+        createOrUpdateDrop as never,
+        {} as never,
+        wsListenersNotifier as never,
+        { findByDropId: jest.fn().mockResolvedValue([]) } as never,
+        {} as never,
+        {
+          createPollForDrop: jest.fn().mockResolvedValue(undefined)
+        } as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          readCommittedDrop: findDropByIdOrThrow,
+          processOutbox: async () => undefined
+        }
+      );
+      const push = jest
+        .spyOn(service as any, 'sendPendingPushNotifications')
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(waveScoreService, 'requestWaveScoreRefreshBestEffort')
+        .mockResolvedValue(undefined);
+      return {
+        service,
+        push,
+        wsListenersNotifier,
+        dropsDb,
+        createOrUpdateDrop
+      };
+    }
+
+    it.each([
+      'public',
+      'missing',
+      'other-drop',
+      'other-author',
+      'other-wave',
+      'unavailable',
+      'proxy',
+      'different-actor',
+      'relay',
+      'replayed'
+    ])('checks the committed creator receipt for %s', async (scenario) => {
+      const id = '01234567-89ab-cdef-0123-456789abcdef';
+      const read = jest.fn().mockRejectedValue(new Error('read failed'));
+      const { service, dropsDb, createOrUpdateDrop } = serviceWithReadBack(
+        read,
+        id,
+        scenario === 'replayed'
+      );
+      const auth = new AuthenticationContext({
+        authenticatedWallet: '0xauthor',
+        authenticatedProfileId:
+          scenario === 'different-actor' ? 'other' : 'author-profile',
+        roleProfileId: scenario === 'proxy' ? 'other' : null,
+        activeProxyActions: []
+      });
+      const probe = dropsDb.findPublicDropReceipt;
+      if (scenario === 'unavailable') {
+        probe.mockRejectedValue(new Error('read unavailable'));
+      } else {
+        probe.mockResolvedValue(
+          scenario === 'missing'
+            ? null
+            : {
+                id: scenario === 'other-drop' ? 'other' : id,
+                author_id:
+                  scenario === 'other-author' ? 'other' : 'author-profile',
+                wave_id: scenario === 'other-wave' ? 'other' : 'wave-1'
+              }
+        );
+      }
+      const error = await service
+        .createDrop(
+          {
+            createDropRequest: {} as never,
+            authorId: 'author-profile',
+            representativeId: 'author-profile',
+            notify: scenario !== 'relay'
+          },
+          { authenticationContext: auth }
+        )
+        .catch((err) => err);
+      expect(error.getStatusCode()).toBe(409);
+      expect(apiCompliantErrorBody(error)).toEqual({
+        code: 'DROP_SAVED_REFRESH',
+        error: 'Your drop was posted. Refresh to see it.',
+        ...(scenario === 'public' ? { drop_id: id, wave_id: 'wave-1' } : {})
+      });
+      const skips = ['proxy', 'different-actor', 'relay', 'replayed'];
+      expect(probe).toHaveBeenCalledTimes(skips.includes(scenario) ? 0 : 1);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(createOrUpdateDrop.execute).toHaveBeenCalledTimes(1);
+    });
   });
 
   it.each([true, false])(
