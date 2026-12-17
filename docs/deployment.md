@@ -68,6 +68,9 @@ actual deployment.
   or release completion. Unrelated PR E2E (for example, Museum tests for a change
   outside Museum) must not delay a release; keep relevant CI checks and report
   the separate E2E status accurately.
+- A request that times out writes no API request record. After a deploy or
+  a schema change, also watch the `seizeAPI` Errors metric and the API
+  Gateway log for "Execution failed due to a timeout error".
 - Coordinate potentially conflicting deployments through GitHub run visibility;
   existing concurrency is repository-scoped. Do not cancel another developer's
   run. Wait for that work to finish when the environment would conflict.
@@ -311,6 +314,25 @@ ALTER TABLE identity_chain_rating_events
 Verify the index is absent. To restore it, rerun the scoped migration
 from the version containing it. Running that scope or a full schema sync
 with this version will also re-enable a hidden index.
+
+### DDL on a table the readers scan
+
+Before a DDL on a table that readers scan heavily, even an online
+`ADD INDEX`:
+
+- Run it at the table's quietest hour.
+- If the new code works without the new index, deploy it first, so that it
+  leaves the scan soon after the build.
+- Otherwise, accept a slow window and say so in the PR.
+
+After the DDL commits, every Aurora reader reads the table from storage
+again for a few minutes. Statements that scan many of its rows are much
+slower until the readers' caches refill. Creating the index invisible and
+showing it later, or running `ANALYZE TABLE`, does not help: the plan does
+not change, and changing index visibility is itself a DDL. On 17 December
+2026 an 11-second index build on `competition_outbox` left all five readers
+cold for about 2.5 minutes, and six API requests passed the 30-second Lambda
+timeout.
 
 ### Competition entry origin lookup
 
