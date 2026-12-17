@@ -265,31 +265,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/:merkle_root/proofs/:address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/allowlists",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/roots",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/claims/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "PATCH",
     "path": "/minting-claims/:contract/claims/:claim_id",
     "reason": "legacy, migrate"
@@ -596,11 +571,6 @@
   },
   {
     "method": "GET",
-    "path": "/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/subscriptions/consolidation/logs/:consolidation_key",
     "reason": "legacy, migrate"
   },
@@ -617,16 +587,6 @@
   {
     "method": "GET",
     "path": "/subscriptions/consolidation/upcoming-memes/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/upcoming-memes/:meme_id/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/final/:contract/:token_id/phases/:phase_name",
     "reason": "legacy, migrate"
   },
   {

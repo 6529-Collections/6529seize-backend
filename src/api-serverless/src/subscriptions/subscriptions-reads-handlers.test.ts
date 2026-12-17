@@ -20,6 +20,9 @@ jest.mock('@/api/request-cache', () => ({
   }
 }));
 jest.mock('@/api/subscriptions/api.subscriptions.db', () => ({
+  fetchFinalSubscription: jest.fn(),
+  fetchFinalSubscriptionsByPhase: jest.fn(),
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey: jest.fn(),
   fetchMemeSubscriptionCount: jest.fn(),
   fetchPastMemeSubscriptionCounts: jest.fn(),
   fetchRedeemedMemeSubscriptionCountsDownload: jest.fn(),
@@ -29,12 +32,16 @@ jest.mock('@/api/subscriptions/api.subscriptions.db', () => ({
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import {
+  fetchFinalSubscription,
+  fetchFinalSubscriptionsByPhase,
   fetchMemeSubscriptionCount,
   fetchPastMemeSubscriptionCounts,
   fetchRedeemedMemeSubscriptionCountsDownload,
   fetchSubscriptionUploads,
-  fetchUpcomingMemeSubscriptionCounts
+  fetchUpcomingMemeSubscriptionCounts,
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey
 } from '@/api/subscriptions/api.subscriptions.db';
+import { BadRequestException } from '@/exceptions';
 
 type Answer = {
   status: number;
@@ -188,5 +195,140 @@ describe('subscription reads on the generated router', () => {
       text: JSON.stringify({ error: 'Contract is required' })
     });
     expect(fetchSubscriptionUploads).not.toHaveBeenCalled();
+  });
+
+  describe('text answers kept as they are', () => {
+    const KEY = '0xabc-0xdef';
+    const CONTRACT = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
+
+    it('reads a meme status for a lowercased key, cached', async () => {
+      const status = { subscribed: true, eligibility: 1, count: 2 };
+      jest
+        .mocked(fetchUpcomingMemeSubscriptionStatusForConsolidationKey)
+        .mockResolvedValue(status as never);
+
+      const answer = await get(
+        '/subscriptions/consolidation/upcoming-memes/400/0xABC-0xDEF'
+      );
+
+      expect(answer.status).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual(status);
+      expect(answer.headers.get('x-test-request-cache')).toBe('yes');
+      expect(
+        fetchUpcomingMemeSubscriptionStatusForConsolidationKey
+      ).toHaveBeenCalledWith(KEY, 400);
+    });
+
+    it.each(['0', 'abc'])(
+      'answers meme %s with the plain text error',
+      async (memeId) => {
+        const answer = await get(
+          `/subscriptions/consolidation/upcoming-memes/${memeId}/${KEY}`
+        );
+
+        expect(answer).toMatchObject({ status: 400, text: 'Invalid meme ID' });
+        expect(answer.headers.get('content-type')).toBe(
+          'text/html; charset=utf-8'
+        );
+        expect(
+          fetchUpcomingMemeSubscriptionStatusForConsolidationKey
+        ).not.toHaveBeenCalled();
+      }
+    );
+
+    it('passes a dropped meme through as the JSON error', async () => {
+      jest
+        .mocked(fetchUpcomingMemeSubscriptionStatusForConsolidationKey)
+        .mockRejectedValue(
+          new BadRequestException('Meme #400 already dropped.')
+        );
+
+      await expect(
+        get(`/subscriptions/consolidation/upcoming-memes/400/${KEY}`)
+      ).resolves.toMatchObject({
+        status: 400,
+        text: JSON.stringify({ error: 'Meme #400 already dropped.' })
+      });
+    });
+
+    it.each([
+      ['phase 1', 'Phase 1'],
+      ['PHASE0', 'Phase 0'],
+      ['public phase', 'Public'],
+      ['  Allowlist  ', 'Allowlist']
+    ])('reads phase airdrops for %j as %j', async (phase, expected) => {
+      const airdrops = [
+        { wallet: '0x0000000000000000000000000000000000000abc', amount: 2 }
+      ];
+      jest.mocked(fetchFinalSubscriptionsByPhase).mockResolvedValue(airdrops);
+
+      const answer = await get(
+        `/subscriptions/final/${CONTRACT}/7/phases/${encodeURIComponent(phase)}`
+      );
+
+      expect(answer.status).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual(airdrops);
+      expect(answer.headers.get('x-test-request-cache')).toBeNull();
+      expect(fetchFinalSubscriptionsByPhase).toHaveBeenCalledWith(
+        CONTRACT,
+        7,
+        expected
+      );
+    });
+
+    it('answers a phase read for a bad token with plain text', async () => {
+      const answer = await get(`/subscriptions/final/${CONTRACT}/x/phases/p1`);
+
+      expect(answer).toMatchObject({ status: 400, text: 'Invalid token ID' });
+      expect(answer.headers.get('content-type')).toBe(
+        'text/html; charset=utf-8'
+      );
+      expect(fetchFinalSubscriptionsByPhase).not.toHaveBeenCalled();
+    });
+
+    it('reads a final subscription for a lowercased key', async () => {
+      const subscription = {
+        consolidation_key: KEY,
+        contract: CONTRACT,
+        token_id: 7,
+        subscribed_count: 1,
+        airdrop_address: '0x1',
+        balance: 0
+      };
+      jest
+        .mocked(fetchFinalSubscription)
+        .mockResolvedValue(subscription as never);
+
+      const answer = await get(
+        `/subscriptions/consolidation/final/0xABC-0xDEF/${CONTRACT}/7`
+      );
+
+      expect(answer.status).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual(subscription);
+      expect(answer.headers.get('x-test-request-cache')).toBeNull();
+      expect(fetchFinalSubscription).toHaveBeenCalledWith(KEY, CONTRACT, 7);
+    });
+
+    it('answers a missing final subscription with plain text', async () => {
+      jest.mocked(fetchFinalSubscription).mockResolvedValue(null as never);
+
+      const answer = await get(
+        `/subscriptions/consolidation/final/${KEY}/${CONTRACT}/7`
+      );
+
+      expect(answer).toMatchObject({ status: 404, text: 'Not found' });
+      expect(answer.headers.get('content-type')).toBe(
+        'text/html; charset=utf-8'
+      );
+    });
+
+    it('answers a final read for a bad token with plain text', async () => {
+      const answer = await get(
+        `/subscriptions/consolidation/final/${KEY}/${CONTRACT}/x`
+      );
+
+      expect(answer).toMatchObject({ status: 400, text: 'Invalid token ID' });
+      expect(fetchFinalSubscription).not.toHaveBeenCalled();
+    });
   });
 });
