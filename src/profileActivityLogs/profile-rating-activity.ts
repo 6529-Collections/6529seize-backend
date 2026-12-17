@@ -103,20 +103,61 @@ const pendingRows = `json_table(:activityPending, '$[*]' columns (
   origin varchar(32) ${projectedText} path '$.origin'
 ))`;
 
-function events(scope: RatingActivity, pending: boolean) {
-  const table = pending ? pendingRows : IDENTITY_CHAIN_RATING_EVENTS_TABLE;
-  const condition = pending
-    ? 'ev.height >= :activityFrom and s.events_next_height = :activityFrom and s.events_rebuild_height is null'
-    : 'ev.height < s.events_next_height';
-  return `select ${eventColumns.map((c) => 'ev.' + c).join(', ')}
-    from ${table} ev
-    join ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} s on s.id='identity' and s.chain_id=:activityNetwork
-    where ${condition} and ${filters(scope)}`;
+const eventId = `concat('rating-',sha2(json_array(:activityNetwork,ev.height,ev.rater_profile_id,ev.target_profile_id,ev.matter,ev.matter_category),256))`;
+const eventDate = `date_add(cast('1970-01-01' as datetime),interval (ev.block_time_ms div 1000) second)`;
+const selectedColumns = eventColumns.map((c) => 'ev.' + c).join(', ');
+const mirrorJoin = `join ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} s
+      on s.id='identity' and s.chain_id=:activityNetwork`;
+
+function pendingEvents(scope: RatingActivity) {
+  return `select ${selectedColumns} from ${pendingRows} ev
+    ${mirrorJoin}
+    where ev.height >= :activityFrom and s.events_next_height = :activityFrom
+      and s.events_rebuild_height is null and ${filters(scope)}`;
+}
+
+// Slot time increases with height. An indexed prefix per direction therefore
+// contains every strictly better second, but LIMIT can split a second (even one block
+// can have many edits). Refill that second only, deduplicate by ledger PK, and
+// leave the stable activity hash as the final tie breaker.
+function durableEvents(
+  scope: RatingActivity,
+  order: 'ASC' | 'DESC',
+  after: ProfileNicActivityPosition | null
+) {
+  const page = scope.direction === 'incoming' ? 'received' : 'given';
+  const edge = `${page}_edge`;
+  const last = order === 'ASC' ? 'max' : 'min';
+  const cursor = after
+    ? ` and (${eventDate} < :nicAfterTime or
+        (${eventDate} = :nicAfterTime and ${eventId} < :nicAfterId))`
+    : '';
+  const criteria = `ev.height < s.events_next_height and ${filters(scope)}${cursor}`;
+  const ledger = IDENTITY_CHAIN_RATING_EVENTS_TABLE;
+  return {
+    ctes: `${page} as (
+      select ev.id, ev.block_time_ms from ${ledger} ev
+      ${mirrorJoin}
+      where ${criteria}
+      order by ev.height ${order} limit :activityCandidates
+    ), ${edge} as (
+      select (${last}(block_time_ms) div 1000) * 1000 as first_ms
+      from ${page} having count(*) = :activityCandidates
+    )`,
+    rows: `select ${selectedColumns} from (
+      select id from ${page}
+      union distinct
+      select ev.id from ${ledger} ev force index (idx_identity_chain_rating_events_time)
+      ${mirrorJoin}
+      where ev.block_time_ms between (select first_ms from ${edge})
+        and (select first_ms + 999 from ${edge})
+        and ${criteria}
+    ) selected straight_join ${ledger} ev on ev.id = selected.id`
+  };
 }
 
 function boundary(after: ProfileNicActivityPosition | null) {
   if (!after) return '';
-  if (after.createdAt === null) return 'where false';
   return 'where created_at < :nicAfterTime or (created_at = :nicAfterTime and id < :nicAfterId)';
 }
 
@@ -129,7 +170,7 @@ export function withRatingActivity(
   order: 'ASC' | 'DESC',
   nic?: { after: ProfileNicActivityPosition | null }
 ): Query {
-  if (!scope) return query;
+  if (!scope || nic?.after?.createdAt === null) return query;
   const offset = nic ? 0 : Number(query.params.offset);
   const size = Number(nic ? query.params.nicLimit : query.params.limit);
   const columns = profileActivityLogColumns.join(', ');
@@ -139,20 +180,31 @@ export function withRatingActivity(
   const pending = scope.window.events.map((e) =>
     Object.fromEntries(eventColumns.map((key) => [key, e[key]]))
   );
-  const sources = [events(scope, false)];
-  if (pending.length) sources.push(events(scope, true));
+  const directions: RatingActivity[] =
+    scope.direction === 'all'
+      ? [
+          { ...scope, direction: 'outgoing' },
+          { ...scope, direction: 'incoming' }
+        ]
+      : [scope];
+  const durable = directions.map((branch) =>
+    durableEvents(branch, order, nic?.after ?? null)
+  );
+  const sources = durable.map(({ rows }) => rows);
+  if (pending.length) sources.push(pendingEvents(scope));
   return {
     sql: `with site_activity as (${query.sql}),
+    ${durable.map(({ ctes }) => ctes).join(',\n    ')},
     event_rows as (${sources.join(' union all ')}),
     network_activity as (
-      select concat('rating-',sha2(json_array(:activityNetwork,height,rater_profile_id,target_profile_id,matter,matter_category),256)) as id,
+      select ${eventId} as id,
         rater_profile_id as profile_id, target_profile_id as target_id,
         cast(json_object('old_rating',old_rating,'new_rating',new_rating,
          'rating_matter',matter,'rating_category',matter_category) as char) as contents,
         'RATING_EDIT' as type, null as proxy_id,
-        date_add(cast('1970-01-01' as datetime),interval (block_time_ms div 1000) second) as created_at,
+        ${eventDate} as created_at,
         matter as additional_data_1,matter_category as additional_data_2,null as competition_id
-      from event_rows
+      from event_rows ev
     ), combined_activity as (
       select ${columns} from site_activity
       union all

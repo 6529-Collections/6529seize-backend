@@ -158,6 +158,7 @@ export async function handleGetWaveRepRatingsByRater(
 export async function handleGetWaveRepOverview(
   req: GetWaveRepOverviewRequest
 ): Promise<GetWaveRepOverviewResponse> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const query = getValidatedByJoiOrThrow(req.query, WaveRepOverviewQuerySchema);
   const authenticationContext = await getAuthenticationContext(req, timer);
@@ -224,6 +225,7 @@ export async function handleGetWaveRepCategoryContributors(
 export async function handleGetWaveRepRating(
   req: GetWaveRepRatingRequest
 ): Promise<GetWaveRepRatingResponse> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const query = req.query as Record<string, unknown>;
   const authenticationContext = await getAuthenticationContext(req, timer);

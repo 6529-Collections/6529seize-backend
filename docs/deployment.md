@@ -273,6 +273,14 @@ WHERE Key_name = 'idx_identity_chain_rating_events_rater';
 Expect two visible, ascending, non-unique BTREE entries in the column
 order above, with no prefix lengths. Check an outgoing profile request
 and confirm the query plan uses the rater index on a selective profile.
+Check that the corresponding target index on `(target_profile_id, height)`
+and `idx_identity_chain_rating_events_time` on `(block_time_ms)` are
+visible. Inspect incoming, outgoing and combined plans. Each direction
+can read a height-ordered prefix up to the offset, page size and sentinel.
+The time index retrieves ties in the last second of each prefix before
+the final sort by timestamp and activity ID. Selective filters and deep
+pages can require additional index reads. Check for unexpected full scans
+or sorts of the entire ledger.
 
 #### Rollback
 

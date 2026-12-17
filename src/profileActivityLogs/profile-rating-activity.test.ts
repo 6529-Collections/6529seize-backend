@@ -160,14 +160,55 @@ describe('profile rating activity', () => {
     );
     expect(out.sql).toContain('nic_cursor_created_at');
   });
-  it('includes either side once in an all-directions search', async () => {
-    const scope = await ratingActivityFor(
-      { ...request, includeProfileIdToIncoming: true },
-      false,
-      load
-    );
-    expect(withRatingActivity(site, scope, 'DESC').sql).toContain(
-      'ev.rater_profile_id = :activityProfile or ev.target_profile_id = :activityProfile'
-    );
+  it.each(['ASC', 'DESC'] as const)(
+    'bounds both profile indexes before merging the %s stream',
+    async (order) => {
+      const scope = await ratingActivityFor(
+        { ...request, includeProfileIdToIncoming: true },
+        false,
+        load
+      );
+      const out = withRatingActivity(site, scope, order);
+      expect(out.params.activityCandidates).toBe(11);
+      expect(
+        out.sql.split(`order by ev.height ${order} limit :activityCandidates`)
+      ).toHaveLength(3);
+      const durable = out.sql.split('json_table(')[0];
+      expect(durable).toContain('ev.rater_profile_id = :activityProfile');
+      expect(durable).toContain('ev.target_profile_id = :activityProfile');
+      expect(durable).not.toContain(':activityProfile or ev.target_profile_id');
+      expect(out.sql).toContain('select id from given');
+      expect(out.sql).toContain('select id from received');
+      expect(out.sql).toContain('ev.rater_profile_id <> ev.target_profile_id');
+      expect(out.sql).toContain('ev.block_time_ms between');
+      expect(out.sql).toContain('having count(*) = :activityCandidates');
+      expect(out.sql).toContain('union distinct');
+      expect(out.sql.indexOf('order by ev.height')).toBeLessThan(
+        out.sql.indexOf('sha2(json_array(')
+      );
+    }
+  );
+
+  it('applies the strict NIC tie boundary before choosing durable candidates', async () => {
+    const scope = await ratingActivityFor(request, true, load);
+    const after = { createdAt: '2026-12-16 00:00:00', id: 'a' };
+    const query = {
+      sql: 'select * from site limit :nicLimit',
+      params: {
+        nicLimit: 7,
+        nicAfterTime: after.createdAt,
+        nicAfterId: after.id
+      }
+    };
+    const out = withRatingActivity(query, scope, 'DESC', { after });
+    const prefix = out.sql.split('order by ev.height')[0];
+    expect(prefix).toContain('= :nicAfterTime');
+    expect(prefix).toContain('< :nicAfterId');
+    expect(out.params.activityCandidates).toBe(7);
+    expect(
+      withRatingActivity(query, scope, 'DESC', {
+        after: { id: 'a', createdAt: null }
+      })
+    ).toBe(query);
   });
 });

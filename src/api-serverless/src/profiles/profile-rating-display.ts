@@ -178,6 +178,27 @@ export class ContributorScores {
   }
 }
 
+// Each input must fit in full. A partial base or branch changes totals,
+// contributor rankings and removals even on the first page.
+const MAX_DISPLAY_ROWS = 10_000;
+// Outgoing REP spans many targets and categories per giver.
+const MAX_OUTGOING_REP_ROWS = 25_000;
+
+function loadRatingBase(
+  profileId: string,
+  incoming: boolean,
+  matter: string,
+  limit: number
+) {
+  return dbSupplier().execute<Row>(
+    `select ${incoming ? 'rater_profile_id' : 'matter_target_id'} as profile_id, matter_category as category,
+      rating, unix_timestamp(last_modified)*1000 as modified from ${RATINGS_TABLE}
+      where ${incoming ? 'matter_target_id' : 'rater_profile_id'}=:profileId and matter=:matter and rating<>0
+      limit :limitPlusOne`,
+    { profileId, matter, limitPlusOne: limit + 1 }
+  );
+}
+
 /** Use the ratings mirror's own cursor, independent of the history ledger. */
 export async function profileRatingDisplay(
   profileId: string,
@@ -202,6 +223,11 @@ export async function profileRatingDisplay(
       state.next_height
     );
     if (!blocks) return null;
+    let records = 0;
+    for (const block of blocks) {
+      records += block.records.length;
+      if (records > MAX_DISPLAY_ROWS) return null;
+    }
     const result = await mappedChanges(blocks);
     if (!result) return null;
     // The same branch carries target NIC totals for secondary badges.
@@ -236,16 +262,12 @@ export async function profileRatingDisplay(
         modified: change.blockTimeMs
       });
     }
-    if (!updates.length) {
-      onCompleted?.(cic, rep);
-      return null;
-    }
-    const base = await dbSupplier().execute<Row>(
-      `select ${incoming ? 'rater_profile_id' : 'matter_target_id'} as profile_id, matter_category as category,
-        rating, unix_timestamp(last_modified)*1000 as modified from ${RATINGS_TABLE}
-        where ${incoming ? 'matter_target_id' : 'rater_profile_id'}=:profileId and matter=:matter and rating<>0`,
-      { profileId, matter }
-    );
+    const limit =
+      !incoming && matter === 'REP' ? MAX_OUTGOING_REP_ROWS : MAX_DISPLAY_ROWS;
+    const base = updates.length
+      ? await loadRatingBase(profileId, incoming, matter, limit)
+      : [];
+    if (base.length > limit) return null;
     const after = await identityChainMirrorDb.getState();
     if (
       after?.chain_id !== state.chain_id ||
@@ -253,8 +275,11 @@ export async function profileRatingDisplay(
       after.sync_phase !== null
     )
       return null;
-    onCompleted?.(cic, rep);
-    return new ProfileRatingDisplay(
+    if (!updates.length) {
+      onCompleted?.(cic, rep);
+      return null;
+    }
+    const display = new ProfileRatingDisplay(
       base
         .filter(
           (row) => matter !== 'REP' || !isHelpBotCreditCategory(row.category)
@@ -266,6 +291,8 @@ export async function profileRatingDisplay(
         })),
       updates
     );
+    onCompleted?.(cic, rep);
+    return display;
   } catch {
     return null;
   }
