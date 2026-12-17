@@ -72,6 +72,9 @@ const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
 // subscription reads moved to generated routes; matched by mounted path instead.
 const SUBSCRIPTIONS_ROUTE_SOURCE =
   'src/api-serverless/src/subscriptions/api.subscriptions.routes.ts';
+// Keeps the NextGen reads not yet generated, far from their baseline lines
+// since ten reads moved to generated routes; matched by mounted path instead.
+const NEXTGEN_ROUTE_SOURCE = 'src/api-serverless/src/nextgen/nextgen.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -84,7 +87,8 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
   [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])],
-  [SUBSCRIPTIONS_ROUTE_SOURCE, new Map([['router', '/api/subscriptions']])]
+  [SUBSCRIPTIONS_ROUTE_SOURCE, new Map([['router', '/api/subscriptions']])],
+  [NEXTGEN_ROUTE_SOURCE, new Map([['router', '/api/nextgen']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -261,6 +265,46 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // Wave 4 reads, PR B.
   ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q1.
+  ['/api/cms/my/sites', GENERATED_ROUTE_SOURCE],
+  ['/api/cms/packages/:package_hash', GENERATED_ROUTE_SOURCE],
+  ['/api/cms/profile/:identity/primary', GENERATED_ROUTE_SOURCE],
+  ['/api/distribution_phases/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  ['/api/distributions', GENERATED_ROUTE_SOURCE],
+  ['/api/distributions/:contract/:id/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/drop-ids', GENERATED_ROUTE_SOURCE],
+  ['/api/drops-bookmarked', GENERATED_ROUTE_SOURCE],
+  ['/api/feed', GENERATED_ROUTE_SOURCE],
+  ['/api/light-drops', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/allowlist_phases/:collection_id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/logs', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/logs/:tokenId', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/tokens', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/trait_sets/:trait', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/traits', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id/ultimate_trait_set', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/featured', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/tdh', GENERATED_ROUTE_SOURCE],
+  ['/api/rememes', GENERATED_ROUTE_SOURCE],
+  ['/api/waves-overview', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/waves-overview/favourites-of-identity/:identityKey',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/waves-overview/hot', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q2.
+  ['/api/nextgen/collections/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/tokens/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/tokens/:id/traits', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/undiscovered-drop', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q5.
+  ['/api/distributions/:contract/:id/artist-airdrops', GENERATED_ROUTE_SOURCE],
+  ['/api/distributions/:contract/:id/team-airdrops', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/burn_proofs/:merkle_root/:tokenId', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/proofs/:merkle_root/:address', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q4.
+  ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
@@ -355,7 +399,13 @@ function authMode(text: string): ManifestRoute['auth'] | 'unknown' {
 }
 
 function cacheMode(text: string): ManifestRoute['cache'] {
-  return /cache|Cache|redisGet/.test(text) ? 'cached' : 'uncached';
+  // A generated route's fixed Cache-Control header (for example
+  // `private, no-store`) tells clients not to cache; it is no response cache.
+  const withoutHeaders = text.replace(
+    /res\.setHeader\('Cache-Control', '[^']*'\);/g,
+    ''
+  );
+  return /cache|Cache|redisGet/.test(withoutHeaders) ? 'cached' : 'uncached';
 }
 
 function getCalls(
@@ -518,11 +568,19 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_RATINGS_SNAPSHOTS_PATH);
   });
 
-  it('mounts the Quick Vote router only at the documented waves prefix', () => {
-    const mounts = appSource.matchAll(
-      /\bapiRouter\.use\(\s*['"`]([^'"`]+)['"`],\s*waveQuickVoteRoutes\s*,?\s*\)/g
+  it('serves the Quick Vote read only at the documented waves path', () => {
+    // The read is a generated route now; no hand-wired Quick Vote router is
+    // mounted, so the retired /wave alias cannot come back through one.
+    expect(appSource).not.toMatch(/\bwaveQuickVoteRoutes\b/);
+    const generated = fs.readFileSync(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE),
+      'utf8'
     );
-    expect(Array.from(mounts, ([, prefix]) => prefix)).toEqual(['/waves']);
+    const paths = Array.from(
+      generated.matchAll(/['"`]([^'"`]*\/undiscovered-drop)['"`]/g),
+      ([, routePath]) => routePath
+    );
+    expect(paths).toEqual(['/waves/:id/undiscovered-drop']);
   });
 
   it('keeps the profile subtype lookup retired', () => {

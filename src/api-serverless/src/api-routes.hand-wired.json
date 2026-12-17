@@ -115,21 +115,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/cms/my/sites",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/cms/packages/:package_hash",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/cms/profile/:identity/primary",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/cms/sites",
     "reason": "legacy, migrate"
@@ -180,21 +165,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/distribution_phases/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distributions",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/artist-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/distributions/:contract/:id/artist-airdrops",
     "reason": "legacy, migrate"
@@ -210,43 +180,13 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/team-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/distributions/:contract/:id/team-airdrops",
     "reason": "legacy, migrate"
   },
   {
     "method": "GET",
-    "path": "/drop-ids",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drops-bookmarked",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/feed",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/light-drops",
     "reason": "legacy, migrate"
   },
   {
@@ -285,63 +225,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/nextgen/allowlist_phases/:collection_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/burn_proofs/:merkle_root/:tokenId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/logs/:tokenId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/tokens",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/trait_sets/:trait",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/traits",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/ultimate_trait_set",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/featured",
     "reason": "legacy, migrate"
   },
   {
@@ -350,28 +235,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/nextgen/proofs/:merkle_root/:address",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/nextgen/register_burn_collection",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tdh",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id/traits",
     "reason": "legacy, migrate"
   },
   {
@@ -510,11 +375,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/rememes",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/rememes/add",
     "reason": "legacy, migrate"
@@ -566,32 +426,7 @@
   },
   {
     "method": "GET",
-    "path": "/waves-overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves-overview/favourites-of-identity/:identityKey",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves-overview/hot",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/undiscovered-drop",
     "reason": "legacy, migrate"
   },
   {

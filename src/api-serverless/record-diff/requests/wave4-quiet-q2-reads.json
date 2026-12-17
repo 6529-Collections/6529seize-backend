@@ -1,0 +1,132 @@
+{
+  "description": "Wave 4 quiet batch Q2, anonymous: GET /api/nextgen/collections/{id} (by id and by name), /api/nextgen/tokens/{id} and /api/nextgen/tokens/{id}/traits, with their 400 and 404 answers and trailing slashes, a path next to them that the hand-wired allowlist_merkle route answers, and the 401 of GET /api/waves/{id}/undiscovered-drop. Production sends these paths with no query string (24 hours to 17 December 16:00 UTC). No request carries a token. Every request names the tool in its user agent. Signed-in requests are in wave4-quiet-q2-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "nextgen collection: id 1",
+      "path": "/api/nextgen/collections/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen collection: name",
+      "path": "/api/nextgen/collections/pebbles",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen collection: name, capitals",
+      "path": "/api/nextgen/collections/Pebbles",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen collection: trailing slash",
+      "path": "/api/nextgen/collections/1/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen collection: unknown id",
+      "path": "/api/nextgen/collections/999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen collection: unknown name",
+      "path": "/api/nextgen/collections/no-such-collection-q2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token",
+      "path": "/api/nextgen/tokens/10000000315",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token: another",
+      "path": "/api/nextgen/tokens/10000000140",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token: trailing slash",
+      "path": "/api/nextgen/tokens/10000000315/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token: unknown",
+      "path": "/api/nextgen/tokens/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token: not a number",
+      "path": "/api/nextgen/tokens/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token traits",
+      "path": "/api/nextgen/tokens/10000000315/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token traits: another",
+      "path": "/api/nextgen/tokens/10000000140/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token traits: unknown token",
+      "path": "/api/nextgen/tokens/99999999999/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen token traits: not a number",
+      "path": "/api/nextgen/tokens/abc/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "nextgen: allowlist_merkle next to the moved paths",
+      "path": "/api/nextgen/tokens/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "undiscovered drop: anonymous",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    },
+    {
+      "name": "undiscovered drop: anonymous, skip",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop?skip=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2"
+      }
+    }
+  ]
+}

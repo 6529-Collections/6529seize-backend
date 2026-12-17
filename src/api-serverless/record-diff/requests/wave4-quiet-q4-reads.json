@@ -1,0 +1,139 @@
+{
+  "description": "Wave 4 quiet batch Q4, anonymous: GET /api/waves/{id}/logs on a public RANK identity wave (all log types, one type, an empty and a two-type list, one drop, paging both ways, a trailing slash), a RANK and an APPROVE wave, a private wave, unknown ids, and the 400 answers for a bad log type, offset, limit or direction. The timeout 503 cannot be caused on purpose; the route test covers it. No request carries a token. Every request names the tool in its user agent. Signed-in requests are in wave4-quiet-q4-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "identity wave: default page",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: second page of 5, oldest first",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?limit=5&offset=5&sort_direction=ASC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: one log type",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=DROP_CREATED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: two other log types",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=DROP_VOTE_EDIT,DROP_CLAPPED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: empty log types",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: one drop",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?drop_id=b33aecaf-c2f4-4233-a4e4-fcd46f669ec6",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "identity wave: trailing slash",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "rank wave: 100 entries",
+      "path": "/api/waves/0cf342e4-471c-47f4-8574-c13f4c7f5109/logs?limit=100",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "approve wave: default page",
+      "path": "/api/waves/4a447457-22ca-4a00-87f1-a69c51d7379a/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "private wave: anonymous",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "unknown wave id",
+      "path": "/api/waves/00000000-0000-0000-0000-000000000000/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "unknown chain id",
+      "path": "/api/waves/0xabababababababababababababababababababababababababababababababab/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "unknown log type",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=NOPE",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "repeated log types",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=DROP_CREATED&log_types=DROP_CLAPPED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "negative offset",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?offset=-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "offset not a number",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?offset=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "limit 0",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?limit=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "limit 101",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?limit=101",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    },
+    {
+      "name": "lower case direction",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?sort_direction=asc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4"
+      }
+    }
+  ]
+}
