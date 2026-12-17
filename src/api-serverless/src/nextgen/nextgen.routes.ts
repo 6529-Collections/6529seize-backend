@@ -24,11 +24,9 @@ import {
   DISTRIBUTION_PAGE_SIZE,
   JSON_HEADER_VALUE
 } from '../api-constants';
-import { NextGenCollectionStatus } from '../api-filters';
-import { getPage, getPageSize, returnPaginatedResult } from '../api-helpers';
+import { getPage, getPageSize } from '../api-helpers';
 import { asyncRouter } from '../async.router';
 import { initMulterSingleMiddleware } from '../multer-middleware';
-import { PageSortDirection } from '../page-request';
 import { cacheRequest } from '../request-cache';
 import * as db from './nextgen.db-api';
 import {
@@ -81,25 +79,6 @@ export function nextgenWriteSpec(
 }
 
 const router = asyncRouter();
-
-interface TokenValueCount {
-  key: string;
-  count: number;
-}
-interface TokenTraitWithCount {
-  trait: string;
-  values: string[];
-  value_counts: TokenValueCount[];
-}
-
-function validateCollectionId(req: any, _: any, next: any) {
-  const id = numbers.parseIntOrNull(req.params.id);
-  if (id === null) {
-    throw new BadRequestException('Collection ID must be a number.');
-  }
-  req.params.id = id;
-  next();
-}
 
 // This internal NextGen admin endpoint is intentionally omitted from
 // the public OpenAPI spec (openapi.yaml).
@@ -230,43 +209,6 @@ router.get(
 );
 
 router.get(
-  `/allowlist_phases/:collection_id`,
-  async function (req: any, res: any) {
-    const id = numbers.parseIntOrNull(req.params.collection_id);
-    if (id === null) {
-      return res.status(404).send({});
-    }
-
-    logger.info(`[FETCHING ALLOWLIST PHASES COLLECTION ID ${id}]`);
-    await db.fetchAllowlistPhasesForCollection(id).then(async (result) => {
-      return returnPaginatedResult(result as unknown as any, req, res);
-    });
-  }
-);
-
-router.get(`/featured`, cacheRequest(), async function (req: any, res: any) {
-  await db.fetchFeaturedCollection().then(async (result) => {
-    return res.json(result);
-  });
-});
-
-router.get(`/collections`, cacheRequest(), async function (req: any, res: any) {
-  const pageSize = getPageSize(req);
-  const page = getPage(req);
-  const statusKey =
-    req.query.status?.toUpperCase() as keyof typeof NextGenCollectionStatus;
-  const status =
-    statusKey in NextGenCollectionStatus
-      ? NextGenCollectionStatus[statusKey]
-      : null;
-  await db
-    .fetchNextGenCollections(pageSize, page, status)
-    .then(async (result) => {
-      return returnPaginatedResult(result, req, res);
-    });
-});
-
-router.get(
   `/collections/:id`,
   cacheRequest(),
   async function (req: any, res: any) {
@@ -284,180 +226,6 @@ router.get(
       return res.json(result);
     }
     return res.status(404).send({});
-  }
-);
-
-router.get(
-  `/collections/:id/tokens`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-    const traits = req.query.traits ? req.query.traits.split(',') : [];
-    const sortDir: PageSortDirection =
-      PageSortDirection[
-        req.query.sort_direction?.toUpperCase() as keyof typeof PageSortDirection
-      ] || PageSortDirection.ASC;
-
-    const sort: db.TokensSort =
-      db.TokensSort[
-        req.query.sort?.toUpperCase() as keyof typeof db.TokensSort
-      ] || db.TokensSort.ID;
-
-    const showNormalised = req.query.show_normalised === 'true';
-    const showTraitCount = req.query.show_trait_count === 'true';
-
-    let listed: db.ListedType = db.ListedType.ALL;
-    if (req.query.listed === 'true') {
-      listed = db.ListedType.LISTED;
-    } else if (req.query.listed === 'false') {
-      listed = db.ListedType.NOT_LISTED;
-    }
-
-    await db
-      .fetchNextGenCollectionTokens(
-        id,
-        pageSize,
-        page,
-        traits,
-        sort,
-        sortDir,
-        showNormalised,
-        showTraitCount,
-        listed
-      )
-      .then(async (result) => {
-        return returnPaginatedResult(result, req, res);
-      });
-  }
-);
-
-router.get(
-  `/collections/:id/logs`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-
-    await db
-      .fetchNextGenCollectionLogs(id, pageSize, page)
-      .then(async (result) => {
-        return res.json(result);
-      });
-  }
-);
-
-router.get(
-  `/collections/:id/logs/:tokenId`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-    const tokenId = numbers.parseIntOrNull(req.params.tokenId);
-
-    if (tokenId === null) {
-      throw new BadRequestException('Token ID must be a number.');
-    }
-
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-
-    await db
-      .fetchNextGenCollectionOnlyLogs(id, pageSize, page)
-      .then(async (result) => {
-        return res.json(result);
-      });
-  }
-);
-
-router.get(
-  `/collections/:id/traits`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-
-    await db.fetchNextGenCollectionTraits(id).then(async (result) => {
-      const uniqueKeys: string[] = [];
-      result.forEach((r: any) => {
-        if (!uniqueKeys.includes(r.trait)) {
-          uniqueKeys.push(r.trait);
-        }
-      });
-
-      const traits: TokenTraitWithCount[] = [];
-      uniqueKeys.forEach((key) => {
-        const values = result
-          .filter((r: any) => r.trait === key)
-          .map((r: any) => {
-            return {
-              key: r.value,
-              count: r.count
-            };
-          });
-        const sortedValues = [...values]
-          .sort((a: any, b: any) => a.key.localeCompare(b.key))
-          .sort((a: any, b: any) => a.count - b.count);
-        const trait: TokenTraitWithCount = {
-          trait: key,
-          values: sortedValues.map((v: TokenValueCount) => v.key),
-          value_counts: sortedValues
-        };
-
-        traits.push(trait);
-      });
-      const sortedTraits = traits
-        .sort((a, b) => a.trait.localeCompare(b.trait))
-        .sort((a, b) => b.values.length - a.values.length);
-      return res.json(sortedTraits);
-    });
-  }
-);
-
-router.get(
-  `/collections/:id/ultimate_trait_set`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-    const traits = req.query.trait;
-
-    if (!traits) {
-      throw new BadRequestException('Traits must be supplied.');
-    }
-
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-
-    await db
-      .fetchNextGenCollectionTraitSetsUltimate(id, traits, pageSize, page)
-      .then(async (result) => {
-        return res.json(result);
-      });
-  }
-);
-
-router.get(
-  `/collections/:id/trait_sets/:trait`,
-  validateCollectionId,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id: number = req.params.id;
-    const trait: string = req.params.trait;
-
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-    const search = req.query.search;
-
-    await db
-      .fetchNextGenCollectionTraitSets(id, trait, pageSize, page, search)
-      .then(async (result) => {
-        return res.json(result);
-      });
   }
 );
 
@@ -490,22 +258,6 @@ router.get(
     });
   }
 );
-
-router.get(`/tdh`, cacheRequest(), async function (req: any, res: any) {
-  const pageSize = getPageSize(req);
-  const page = getPage(req);
-
-  const consolidationKeys = req.query.consolidation_key;
-  const tokenIds = req.query.token_id;
-
-  logger.info(`[FETCHING TOKEN TDH]`);
-
-  await db
-    .fetchNextGenTokenTDH(consolidationKeys, tokenIds, pageSize, page)
-    .then(async (result) => {
-      return res.json(result);
-    });
-});
 
 export async function persistAllowlist(body: {
   collection_id: number;
