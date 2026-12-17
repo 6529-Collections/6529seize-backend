@@ -68,6 +68,10 @@ const GENERATED_ROUTE_SOURCE =
 // Keeps only GET /waves/:id and its logs, far from their baseline lines since
 // the wave writes moved to generated routes; matched by mounted path instead.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
+// Keeps seven subscription reads far from their baseline lines since the other
+// subscription reads moved to generated routes; matched by mounted path instead.
+const SUBSCRIPTIONS_ROUTE_SOURCE =
+  'src/api-serverless/src/subscriptions/api.subscriptions.routes.ts';
 // Keeps the NextGen reads not yet generated, far from their baseline lines
 // since ten reads moved to generated routes; matched by mounted path instead.
 const NEXTGEN_ROUTE_SOURCE = 'src/api-serverless/src/nextgen/nextgen.routes.ts';
@@ -83,6 +87,7 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
   [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])],
+  [SUBSCRIPTIONS_ROUTE_SOURCE, new Map([['router', '/api/subscriptions']])],
   [NEXTGEN_ROUTE_SOURCE, new Map([['router', '/api/nextgen']])]
 ]);
 
@@ -116,6 +121,10 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
   [
     '/api/groups/:group_id/identity_groups/:identity_group_id',
     '/api/groups/:id/identity_groups/:identity_group_id'
+  ],
+  [
+    '/api/profiles/:identity/cic/statements/:statementId',
+    '/api/profiles/:identity/cic/statements/:statement_id'
   ]
 ]);
 
@@ -231,6 +240,32 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/identities/:identity_key', GENERATED_ROUTE_SOURCE],
   ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
   ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR A.
+  [
+    '/api/aggregated-activity/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/aggregated-activity/consolidation/:consolidation_key/memes',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/aggregated-activity/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/aggregated-activity/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/profiles/:identity/cic/statements/:statementId',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/profiles/:identity/collected', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies/granted', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies/received', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/wave', GENERATED_ROUTE_SOURCE],
+  ['/api/royalties/uploads', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/consolidation/:identity', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR B.
+  ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q1.
   ['/api/cms/my/sites', GENERATED_ROUTE_SOURCE],
   ['/api/cms/packages/:package_hash', GENERATED_ROUTE_SOURCE],
   ['/api/cms/profile/:identity/primary', GENERATED_ROUTE_SOURCE],
@@ -260,7 +295,38 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves-overview/hot', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
-  ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
+  ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
+  ['/api/attachments/:attachment_id', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/claims', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/actions/:contract/types', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/actions/:contract/:claim_id', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/roots', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/airdrops', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/allowlists', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/claims/:claim_id', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/minting-claims/:contract/:card_id/:merkle_root/proofs/:address',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/push-notifications/devices', GENERATED_ROUTE_SOURCE],
+  ['/api/push-notifications/settings/:device_id', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/memes/:token_id/count', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/redeemed-memes-counts', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/redeemed-memes-counts/download', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/upcoming-memes-counts', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/uploads', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/subscriptions/consolidation/upcoming-memes/:meme_id/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/final/:contract/:token_id/phases/:phase_name',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id',
+    GENERATED_ROUTE_SOURCE
+  ]
 ]);
 
 // The manifest still names app.ts for the /api routes it used to declare.

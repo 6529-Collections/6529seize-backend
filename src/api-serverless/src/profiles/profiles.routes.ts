@@ -23,15 +23,12 @@ import {
 import { profilesService } from '../../../profiles/profiles.service';
 import profileCicRoutes from './profile-cic.routes';
 import profileRepRoutes from './profile-rep.routes';
-import profileCollectedRoutes from './collected/collected.routes';
 import profilePrimaryAddressRoutes from './profile-primary-address.routes';
-import profileProfileProxiesRoutes from './proxies/profile-proxies.routes';
 import { giveReadReplicaTimeToCatchUp } from '../api-helpers';
 import { resolveSubClassification } from './profile.helper';
 import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ApiCreateOrUpdateProfileRequest } from '../generated/models/ApiCreateOrUpdateProfileRequest';
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
-import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiSetProfileWaveRequest } from '../generated/models/ApiSetProfileWaveRequest';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
@@ -226,29 +223,6 @@ router.post(
   }
 );
 
-router.get(
-  `/:identity/wave`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiProfileWave>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const response = await profileWavesApiService.getProfileWave(
-      req.params.identity.toLowerCase(),
-      { timer }
-    );
-    res.status(200).send(response);
-  }
-);
-
 router.post(
   `/:identity/wave`,
   needsAuthenticatedUser(),
@@ -340,8 +314,6 @@ const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest>
 
 router.use('/:identity/cic', profileCicRoutes);
 router.use('/:identity/rep', profileRepRoutes);
-router.use('/:identity/collected', profileCollectedRoutes);
 router.use('/:identity/primary-address', profilePrimaryAddressRoutes);
-router.use('/:identity/proxies', profileProfileProxiesRoutes);
 
 export default router;
