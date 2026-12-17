@@ -91,19 +91,22 @@ While ownership is catching up, forecasts retain the cached count and mark
 affected opening rows as estimates. A transfer that preserves the distinct
 count still depends on the normal balance refresh.
 
-Before either daily writer builds a list, the job checks the last released
-card of the season used for eligibility. Its mints must be indexed, the
-ownership checkpoint must cover its latest mint and its mint recipients
-must have no pending ownership replay. Both writers use this one result,
-even when the two lists include different accounts. Only the accounts with
-inconsistent totals need a per-card lookup.
+Both daily writers check that the target follows the latest indexed card.
+Outside card 4, consistent season totals need no mint history. If a batch
+contains an inconsistent multi-set count, the writers share one check of
+the last released card in that season before reading the affected accounts.
 
-For card 4, the job reads the indexed holdings of all three opening cards
-directly since the cached season set totals may still reflect the first two.
-The job waits for mint transactions for all three cards, an ownership
-checkpoint through the latest of those transactions, and completion of any
-pending ownership replay for those mint recipients. The owner loop advances
-that checkpoint after saving the consolidated per-card holdings.
+For card 4, the job reads consolidated holdings for cards 1–3 directly.
+One query checks for mints of each card and compares their latest blocks
+with the ownership checkpoint. Both writers wait for all three cards.
+Forecasts use consecutive cards starting at card 1 and stay estimates until
+all three are ready. If card 4 is next and none are ready, an All eligible
+opt-in asks the subscriber to retry and leaves the saved choice intact.
+
+An unrelated trade by a mint recipient has no effect on these checks.
+Transfers discovered below the checkpoint still rely on normal ownership
+replay. The owner loop advances the checkpoint after saving the consolidated
+holdings.
 
 If the season or owner index is behind, the job fails before publishing and
 the existing daily subscription priority alert reports which index is behind

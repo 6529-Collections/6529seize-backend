@@ -222,14 +222,9 @@ describeWithSeed(
       );
       await sqlExecutor.execute(
         `INSERT INTO ${TRANSFER_RECONCILIATIONS_TABLE} (consumer, wallet, revision, requested_at)
-         VALUES ('owners', 'wallet-1', 'late-mint', 1)`
+         VALUES ('owners', 'wallet-1', 'unrelated-transfer', 1)`
       );
-      await expect(eligibilityFor(104)).rejects.toThrow(
-        'pending mint owner true'
-      );
-      await sqlExecutor.execute(
-        `DELETE FROM ${TRANSFER_RECONCILIATIONS_TABLE} WHERE consumer = 'owners' AND wallet = 'wallet-1'`
-      );
+      // A mint recipient can have unrelated work queued at this checkpoint.
       expect(await eligibilityFor(104)).toEqual(
         new Map([
           ['regular', 8],

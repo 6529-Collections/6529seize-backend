@@ -1,4 +1,7 @@
 export const MINIMUM_SUBSCRIPTION_ELIGIBILITY = 1;
+export const SUBSCRIPTION_ELIGIBILITY_PENDING = 'ELIGIBILITY_PENDING';
+export const ELIGIBILITY_PENDING_MESSAGE =
+  'Eligibility is still updating. Please try again shortly.';
 export const SUBSCRIPTION_OVER_ELIGIBILITY = 'OVER_ELIGIBILITY';
 
 export function subscriptionOverEligibilityMessage(
@@ -27,6 +30,7 @@ export interface SubscriptionRolloverForecast {
   /** Zero only for the preview while the preceding season’s final mint is outstanding. */
   readonly nextCardPosition: number;
   readonly previousSeasonEligibility: number;
+  readonly openingIncomplete?: boolean;
   readonly previousSeasonEstimated?: boolean;
   readonly currentSeasonEligibility: number | null;
 }
@@ -50,7 +54,8 @@ export function getRolloverCardEligibility(
     };
   }
   if (
-    rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS &&
+    (rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS ||
+      rollover.openingIncomplete) &&
     tokenId <= rollover.lastTokenId
   ) {
     return { count: rollover.currentSeasonEligibility, estimated: true };
@@ -62,10 +67,13 @@ export function getSubscriptionCardCounts(
   tokenId: number,
   { nextEligibility, rollover }: SubscriptionEligibilityForecast
 ) {
-  const defaultCount =
-    getRolloverCardEligibility(tokenId, rollover)?.count ?? nextEligibility;
+  const projection = getRolloverCardEligibility(tokenId, rollover);
+  const defaultCount = projection?.count ?? nextEligibility;
   return {
     defaultCount,
+    // Once card 4 is next, there is no previous-season default for All eligible.
+    awaitingHoldings:
+      !!rollover?.openingIncomplete && projection?.count === null,
     // A projection can grow before cutoff. Keep the existing request range
     // and also allow a request for editions the target card already projects.
     requestLimit: Math.max(nextEligibility, defaultCount)

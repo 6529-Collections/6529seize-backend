@@ -39,6 +39,8 @@ import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
+  ELIGIBILITY_PENDING_MESSAGE,
+  SUBSCRIPTION_ELIGIBILITY_PENDING,
   SUBSCRIPTION_OVER_ELIGIBILITY,
   subscriptionOverEligibilityMessage
 } from '@/subscriptionsDaily/subscription-eligibility';
@@ -592,10 +594,18 @@ export async function updateSubscription(
 
   const mode = await fetchSubscriptionModeForConsolidationKey(consolidationKey);
   let subscribedCount = 1;
-  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
-    tokenId,
-    await fetchSubscriptionEligibilityForecast(consolidationKey)
-  );
+  const { defaultCount: subscriptionEligibility, awaitingHoldings } =
+    getSubscriptionCardCounts(
+      tokenId,
+      await fetchSubscriptionEligibilityForecast(consolidationKey)
+    );
+  if (subscribed && mode?.subscribe_all_editions && awaitingHoldings) {
+    throw new CustomApiCompliantException(
+      400,
+      ELIGIBILITY_PENDING_MESSAGE,
+      SUBSCRIPTION_ELIGIBILITY_PENDING
+    );
+  }
   if (mode?.subscribe_all_editions) {
     subscribedCount = subscriptionEligibility;
   }

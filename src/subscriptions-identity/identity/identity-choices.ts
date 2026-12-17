@@ -11,6 +11,8 @@ import { DbQueryOptions } from '@/db-query.options';
 import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
 import {
+  ELIGIBILITY_PENDING_MESSAGE,
+  SUBSCRIPTION_ELIGIBILITY_PENDING,
   SUBSCRIPTION_OVER_ELIGIBILITY,
   subscriptionOverEligibilityMessage
 } from '@/subscriptionsDaily/subscription-eligibility';
@@ -303,13 +305,25 @@ async function cardEffects(
     await assertOpen(scope, tokenId);
   }
   const mode = await modeOf(scope);
-  const { defaultCount: eligibility } = getSubscriptionCardCounts(
-    tokenId,
-    await fetchSubscriptionEligibilityForecast(
-      scope.consolidationKey,
-      scope.options
-    )
-  );
+  const { defaultCount: eligibility, awaitingHoldings } =
+    getSubscriptionCardCounts(
+      tokenId,
+      await fetchSubscriptionEligibilityForecast(
+        scope.consolidationKey,
+        scope.options
+      )
+    );
+  if (
+    scope.rules &&
+    subscribed &&
+    mode?.subscribeAllEditions &&
+    awaitingHoldings
+  ) {
+    throw new RecordRuleError(
+      ELIGIBILITY_PENDING_MESSAGE,
+      SUBSCRIPTION_ELIGIBILITY_PENDING
+    );
+  }
   const count = mode?.subscribeAllEditions ? eligibility : 1;
   return effects(scope, {
     mode: null,
