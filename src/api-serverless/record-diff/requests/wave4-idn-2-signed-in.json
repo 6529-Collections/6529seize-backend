@@ -1,5 +1,5 @@
 {
-  "description": "Wave 4 identities and notifications, PR 2, signed-in requests. Run on STAGING only by rec-w4-idn-2.sh: \"auth\": true as the test identity with a profile, \"auth\": \"noprofile\" as a pool wallet with no profile. The admin-only minting claim read as a non-admin and as a wallet with no profile (403, before validation), proofs (card 584, a root production has; 404 on staging, which has no roots) and roots signed in (per-viewer cache), a final phase read, and the route-order paths whose answering route changes (4xx before and after). GETs only: nothing is created, changed or marked read. User agent openapi-w4-idn-2.",
+  "description": "Wave 4 identities and notifications, PR 2, signed-in requests. Run on STAGING only by rec-w4-idn-2.sh: \"auth\": true as the test identity with a profile, \"auth\": \"noprofile\" as a pool wallet with no profile. The admin-only minting claim read as a non-admin and as a wallet with no profile (403, before validation), proofs (card 584, a root production has; 404 on staging, which has no roots) and roots signed in (per-viewer cache), a final phase read, and the route-order paths, which keep their answering route (registerAfter). GETs only: nothing is created, changed or marked read. User agent openapi-w4-idn-2.",
   "ignore": [],
   "requests": [
     {
@@ -77,7 +77,7 @@
       "auth": true
     },
     {
-      "name": "route order signed in: actions/{x}/roots (400 contract before and after)",
+      "name": "route order signed in: actions/{x}/roots (roots route, 400 contract, before and after)",
       "path": "/api/minting-claims/actions/p2/roots",
       "headers": {
         "user-agent": "openapi-w4-idn-2"
@@ -85,7 +85,7 @@
       "auth": true
     },
     {
-      "name": "route order signed in: actions/claims/types (today 403, after 400 contract)",
+      "name": "route order signed in: actions/claims/types (claim route, 403, before and after)",
       "path": "/api/minting-claims/actions/claims/types",
       "headers": {
         "user-agent": "openapi-w4-idn-2"
@@ -93,7 +93,7 @@
       "auth": true
     },
     {
-      "name": "route order signed in: {memes}/claims/roots (today 400 card, after 403)",
+      "name": "route order signed in: {memes}/claims/roots (roots route, 400 card_id, before and after)",
       "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/roots",
       "headers": {
         "user-agent": "openapi-w4-idn-2"

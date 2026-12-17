@@ -3112,30 +3112,6 @@ router.get(
 );
 
 router.get(
-  '/minting-claims/actions/:contract/types',
-  openApiOperation('getMintingClaimActionTypes'),
-  needsAuthenticatedUser(),
-  async (
-    req: GetMintingClaimActionTypesRequest,
-    res: Response<ApiResponse<GetMintingClaimActionTypesResponse>>
-  ) => {
-    await runOpenApiOperation(req, res, () => handleGetMintingClaimActionTypes(req));
-  }
-);
-
-router.get(
-  '/minting-claims/actions/:contract/:claim_id',
-  openApiOperation('getMintingClaimActions'),
-  needsAuthenticatedUser(),
-  async (
-    req: GetMintingClaimActionsRequest,
-    res: Response<ApiResponse<GetMintingClaimActionsResponse>>
-  ) => {
-    await runOpenApiOperation(req, res, () => handleGetMintingClaimActions(req));
-  }
-);
-
-router.get(
   '/minting-claims/:contract/claims',
   openApiOperation('getMintingClaims'),
   needsAuthenticatedUser(),
@@ -3144,20 +3120,6 @@ router.get(
     res: Response<ApiResponse<GetMintingClaimsResponse>>
   ) => {
     await runOpenApiOperation(req, res, () => handleGetMintingClaims(req));
-  }
-);
-
-router.get(
-  '/minting-claims/:contract/claims/:claim_id',
-  openApiOperation('getMintingClaimById'),
-  needsAuthenticatedUser(),
-  async (
-    req: GetMintingClaimByIdRequest,
-    res: Response<GetMintingClaimByIdResponse>
-  ) => {
-    await runOpenApiRawOperation(req, res, () =>
-      handleGetMintingClaimById(req, res)
-    );
   }
 );
 
@@ -3198,6 +3160,44 @@ router.get(
     await runOpenApiRawOperation(req, res, () =>
       handleGetMintingClaimsRoots(req, res)
     );
+  }
+);
+
+router.get(
+  '/minting-claims/:contract/claims/:claim_id',
+  openApiOperation('getMintingClaimById'),
+  needsAuthenticatedUser(),
+  async (
+    req: GetMintingClaimByIdRequest,
+    res: Response<GetMintingClaimByIdResponse>
+  ) => {
+    await runOpenApiRawOperation(req, res, () =>
+      handleGetMintingClaimById(req, res)
+    );
+  }
+);
+
+router.get(
+  '/minting-claims/actions/:contract/types',
+  openApiOperation('getMintingClaimActionTypes'),
+  needsAuthenticatedUser(),
+  async (
+    req: GetMintingClaimActionTypesRequest,
+    res: Response<ApiResponse<GetMintingClaimActionTypesResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetMintingClaimActionTypes(req));
+  }
+);
+
+router.get(
+  '/minting-claims/actions/:contract/:claim_id',
+  openApiOperation('getMintingClaimActions'),
+  needsAuthenticatedUser(),
+  async (
+    req: GetMintingClaimActionsRequest,
+    res: Response<ApiResponse<GetMintingClaimActionsResponse>>
+  ) => {
+    await runOpenApiOperation(req, res, () => handleGetMintingClaimActions(req));
   }
 );
 
