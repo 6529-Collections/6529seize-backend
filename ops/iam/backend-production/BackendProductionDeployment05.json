@@ -80,9 +80,7 @@
         "arn:aws:s3:::wavedecisionexecutionloop-serverlessdeploymentbuck-hl2ls8n3gcag",
         "arn:aws:s3:::wavedropmetricsrefreshloo-serverlessdeploymentbuck-dfpwbsmvegx6",
         "arn:aws:s3:::waveleaderboardsnapshotte-serverlessdeploymentbuck-ld5ty3bl2hce",
-        "arn:aws:s3:::wavescorerefreshloop-prod-serverlessdeploymentbuck-qxuwvhyosren",
-        "arn:aws:s3:::xtdhgrantsreviewerloop-pr-serverlessdeploymentbuck-cf2pel3qwxzs",
-        "arn:aws:s3:::xtdhloop-prod-serverlessdeploymentbucket-x0ofhwkkmnhy"
+        "arn:aws:s3:::wavescorerefreshloop-prod-serverlessdeploymentbuck-qxuwvhyosren"
       ],
       "Condition": {
         "StringEquals": {

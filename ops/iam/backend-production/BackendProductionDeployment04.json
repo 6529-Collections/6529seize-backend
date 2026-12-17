@@ -76,9 +76,7 @@
         "arn:aws:cloudformation:us-east-1:987989283142:stack/waveDecisionExecutionLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/waveDropMetricsRefreshLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/waveLeaderboardSnapshotterLoop-prod/*",
-        "arn:aws:cloudformation:us-east-1:987989283142:stack/waveScoreRefreshLoop-prod/*",
-        "arn:aws:cloudformation:us-east-1:987989283142:stack/xTdhGrantsReviewerLoop-prod/*",
-        "arn:aws:cloudformation:us-east-1:987989283142:stack/xTdhLoop-prod/*"
+        "arn:aws:cloudformation:us-east-1:987989283142:stack/waveScoreRefreshLoop-prod/*"
       ],
       "Condition": {
         "StringEquals": {
