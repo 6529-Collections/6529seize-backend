@@ -46,7 +46,10 @@ function createTestApp() {
   return app;
 }
 
-async function get(path: string): Promise<{ status: number; body: unknown }> {
+async function get(
+  path: string,
+  checkHeaders?: (headers: Headers) => void
+): Promise<{ status: number; body: unknown }> {
   const app = createTestApp();
   const server = await new Promise<Server>((resolve) => {
     const listening = app.listen(0, () => resolve(listening));
@@ -57,7 +60,9 @@ async function get(path: string): Promise<{ status: number; body: unknown }> {
       throw new Error('Expected test server to listen on a TCP port');
     }
     const response = await fetch(`http://127.0.0.1:${address.port}${path}`);
-    return { status: response.status, body: await response.json() };
+    const body = await response.json();
+    checkHeaders?.(response.headers);
+    return { status: response.status, body };
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -92,6 +97,13 @@ describe('wave reads on the generated router', () => {
       .mockResolvedValue({ id: 'wave-1' } as never);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('does not cache provisional Wave REP routes even on a fallback', async () => {
+    const result = await get('/waves/wave-1/rep/rating', (headers) => {
+      expect(headers.get('cache-control')).toBe('private, no-store');
+    });
+    expect(result).toEqual({ status: 200, body: { rating: 0 } });
+  });
 
   it('serves an order_by the spec does not list but the route accepts', async () => {
     const page = { page: 1, next: false, count: 0, data: [] };

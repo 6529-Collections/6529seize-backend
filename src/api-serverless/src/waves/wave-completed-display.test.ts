@@ -528,3 +528,34 @@ it('discards the whole mixed feed if a later decision uses a different root', as
     );
   expect(await displayDrops(data)).toBe(data);
 });
+
+it('refreshes both tallies on an entry with a poll without mutating it', async () => {
+  const item = { ...entry, ...poll };
+  read
+    .mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(answer(result))
+    .mockResolvedValueOnce(answer(board));
+  const [out] = await displayDrops([item]);
+  expect(out.submission_context?.voting.total_votes_given).toBe(-12);
+  expect(out.poll?.options[0].votes).toBe(5);
+  expect(item.submission_context?.voting.total_votes_given).toBe(1);
+  expect(item.poll?.options[0].votes).toBe(1);
+});
+
+it('bounds gateway pages across both lanes and discards a partial feed', async () => {
+  const mixed = [
+    entry,
+    ...Array.from({ length: 16 }, (_, i) => ({
+      ...poll,
+      poll: { ...poll.poll!, id: id(i.toString(16)) }
+    }))
+  ];
+  read.mockImplementation(async (path) => {
+    if (path.startsWith('/v1/entries/')) return active;
+    if (path.startsWith('/v1/decisions/')) return answer(board);
+    if (path.startsWith('/v1/waves/')) return answer([]);
+    return answer({ ...result, waveId, pollId: path.slice(-66) });
+  });
+  expect(await displayDrops(mixed)).toBe(mixed);
+  expect(read).toHaveBeenCalledTimes(16);
+});

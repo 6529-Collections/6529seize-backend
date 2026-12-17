@@ -392,6 +392,7 @@ export async function handleListCompetitionEntryVotesV3(
 export async function handleListCompetitionLeaderboardV3(
   req: ListCompetitionLeaderboardV3Request
 ): Promise<ApiCompetitionLeaderboardPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { wave_id, competition_id } = getValidatedByJoiOrThrow(
     req.params,
     CompetitionPathSchema

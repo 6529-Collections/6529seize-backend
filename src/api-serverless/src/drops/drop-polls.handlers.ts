@@ -143,6 +143,7 @@ export async function handleVoteDropPollV2(
 export async function handleGetWavePollsV2(
   req: GetWavePollsV2Request
 ): Promise<ApiDropPollsPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     WavePollsPathParamsSchema

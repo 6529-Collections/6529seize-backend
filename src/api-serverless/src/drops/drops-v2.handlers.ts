@@ -195,6 +195,7 @@ export async function handleGetBoostedDropsV2(
 export async function handleGetCuratedProfileWaveDropsV2(
   req: GetCuratedProfileWaveDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const request =
@@ -213,6 +214,7 @@ export async function handleGetCuratedProfileWaveDropsV2(
 export async function handleGetDropsV2(
   req: GetDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const query = getValidatedByJoiOrThrow(req.query, FindDropsV2QuerySchema);
@@ -227,6 +229,7 @@ export async function handleGetDropsV2(
 export async function handleGetDropV2ById(
   req: GetDropV2ByIdRequest
 ): Promise<ApiDropAndWave> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id } = getValidatedByJoiOrThrow(

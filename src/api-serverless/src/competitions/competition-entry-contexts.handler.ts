@@ -9,6 +9,7 @@ import { readCompetitionEntryContexts } from './competition-entry-context.reader
 export async function handleGetCompetitionEntryContextsV3(
   req: GetCompetitionEntryContextsV3Request
 ): Promise<ApiCompetitionEntryContextPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { wave_id, competition_id } = getValidatedByJoiOrThrow(
     req.params,
     Joi.object({

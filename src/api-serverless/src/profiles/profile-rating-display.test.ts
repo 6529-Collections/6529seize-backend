@@ -1,7 +1,28 @@
 import {
   ContributorScores,
-  ProfileRatingDisplay
+  ProfileRatingDisplay,
+  profileRatingDisplay
 } from './profile-rating-display';
+
+const mockState = jest.fn();
+const mockBlocks = jest.fn();
+const mockMapped = jest.fn();
+const mockExecute = jest.fn();
+
+jest.mock('@/identity-freeze/identity-freeze', () => ({
+  isIdentityOnChain: () => true
+}));
+jest.mock('@/identity-chain-mirror/identity-chain-mirror.db', () => ({
+  identityChainMirrorDb: { getState: () => mockState() }
+}));
+jest.mock('@/identity-chain-mirror/completed-ratings', () => ({
+  completedRatingBlocks: () => mockBlocks(),
+  mappedChanges: () => mockMapped()
+}));
+jest.mock('@/sql-executor', () => ({
+  dbSupplier: () => ({ execute: mockExecute })
+}));
+
 const row = (profile_id: string, rating: number, category = 'Art') => ({
   profile_id,
   rating,
@@ -79,4 +100,87 @@ it('copies nested contributor totals without changing the shared profile', () =>
   expect(scores.display(profile)).toEqual({ ...profile, cic: 0, rep: -8 });
   expect(profile.rep).toBe(2);
   expect(scores.display({ ...profile, is_anonymous: true }).cic).toBe(1);
+});
+
+describe('completed rating input bounds', () => {
+  const state = { chain_id: 'network', next_height: 7, sync_phase: null };
+  const capture = jest.fn();
+  const read = () => profileRatingDisplay('target', 'incoming', 'REP', capture);
+  const rows = (length: number) =>
+    Array.from({ length }, (_, i) => row(String(i), 1));
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    mockState.mockResolvedValue(state);
+    mockBlocks.mockResolvedValue([{ records: [{}] }]);
+    mockMapped.mockResolvedValue({
+      changes: [
+        {
+          matter: 'REP',
+          rater: 'a',
+          target: 'b',
+          categoryId: 'art',
+          height: 7,
+          blockTimeMs: 1,
+          value: 0
+        }
+      ],
+      mapped: new Map([
+        ['a', '0'],
+        ['b', 'target']
+      ]),
+      categoryNames: new Map([['art', 'Art']]),
+      totals: new Map()
+    });
+  });
+
+  it('removes a rating from an exactly full base before counting', async () => {
+    mockBlocks.mockResolvedValue([
+      { records: Array.from({ length: 10_000 }) }
+    ]);
+    mockExecute.mockResolvedValue(rows(10_000));
+    const display = await read();
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining('limit :limitPlusOne'),
+      { profileId: 'target', matter: 'REP', limitPlusOne: 10_001 }
+    );
+    expect(display?.total(null, null)).toBe(9999);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back before merging a deletion into an oversized base', async () => {
+    mockExecute.mockResolvedValue([row('target', 1), ...rows(10_000)]);
+    await expect(
+      profileRatingDisplay('0', 'outgoing', 'REP', capture)
+    ).resolves.toBeNull();
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining('rater_profile_id=:profileId'),
+      { profileId: '0', matter: 'REP', limitPlusOne: 10_001 }
+    );
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('bounds combined records across blocks before mapping principals', async () => {
+    mockBlocks.mockResolvedValue([
+      { records: Array.from({ length: 10_000 }) },
+      { records: [{}] }
+    ]);
+    await expect(read()).resolves.toBeNull();
+    expect(mockMapped).not.toHaveBeenCalled();
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the cursor even for badge-only changes', async () => {
+    mockState.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      next_height: 8
+    });
+    await expect(
+      profileRatingDisplay('target', 'incoming', 'CIC', capture)
+    ).resolves.toBeNull();
+    expect(mockState).toHaveBeenCalledTimes(2);
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
 });

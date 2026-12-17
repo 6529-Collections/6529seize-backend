@@ -400,6 +400,7 @@ export async function handleDeleteWaveMetadata(
 export async function handleGetWaveDropsV2(
   req: GetWaveDropsV2Request
 ): Promise<ApiWaveDropsFeedV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveDropsV2PathParamsSchema
@@ -434,6 +435,7 @@ export async function handleGetWaveDropsV2(
 export async function handleGetWaveCompetitionDropsV2(
   req: GetWaveCompetitionDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveCompetitionDropsV2PathParamsSchema
@@ -465,6 +467,7 @@ export async function handleGetWaveCompetitionDropsV2(
 export async function handleGetDropRepliesV2(
   req: GetDropRepliesV2Request
 ): Promise<ApiWaveDropsFeedV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetDropRepliesV2PathParamsSchema
@@ -491,6 +494,7 @@ export async function handleGetDropRepliesV2(
 export async function handleListWaveCurationDropsV2(
   req: ListWaveCurationDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id, curation_id } = getValidatedByJoiOrThrow(
@@ -536,6 +540,7 @@ export async function handleGetWaveDecisionsV2(
 export async function handleGetWaveLeaderboardV2(
   req: GetWaveLeaderboardV2Request
 ): Promise<ApiDropsLeaderboardPageV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveLeaderboardV2PathParamsSchema

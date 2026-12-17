@@ -5241,6 +5241,12 @@ gateway reads leave the finalized view intact. A fresh request reconstructs
 the branch, including after a same-height replacement. No provisional row
 is written to the database or published as a notification.
 
+Rating detail reads can project up to 10,000 feed records. Only a change
+for the requested profile, direction and matter requires reading the base
+positions. A sentinel after 10,000 nonzero positions triggers the same
+finalized fallback as an incomplete branch. No partial list contributes
+to scores or badges. These limits do not cap the durable event history.
+
 Profile logs preserve visibility filters and pagination across the finalized
 event ledger and the request-local suffix. Ratings and identity details expose
 `X-6529-Display: completed` when the canonical read succeeds, or
@@ -5258,5 +5264,9 @@ uncached lookup never grants access, resolves a session or writes a profile.
 Waves uses its own switch and expected network. After the existing site
 visibility checks, Wave REP, poll and competition responses can read
 completed totals at one root per projection. Inconsistent reads, oversized
-lists or timeouts preserve the existing response. Entry membership, final
-rank, winners, voter identities and settlement stay on the original path.
+lists or timeouts preserve the existing response. A mixed feed shares a
+16-page gateway limit across bulk and individual lookups. Exhausting it
+discards the entire projection. Display routes send private, no-store
+responses so a replacement at the same height takes effect on refresh.
+Entry membership, final rank, winners, voter identities and settlement
+stay on the original path.

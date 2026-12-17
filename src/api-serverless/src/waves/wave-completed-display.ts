@@ -40,6 +40,9 @@ function validStamp(s: ChainReadStamp, network: string): boolean {
  * If the head moves between constituent reads discard the whole overlay. */
 class DisplayRead {
   private stamp?: ChainReadStamp;
+  // Bound bulk pages and both mixed-feed lanes together. Fall back to the
+  // entire original page on exhaustion rather than splicing partial scores.
+  private pagesLeft = 16;
   constructor(private readonly network: string) {}
   private readonly deadline = Date.now() + 1200;
   async get<T = RecordValue>(
@@ -68,6 +71,8 @@ class DisplayRead {
   }
   private async page<T>(path: string, query: Record<string, number | string>) {
     if (Date.now() > this.deadline) throw new Error('Wave display deadline');
+    if (this.pagesLeft <= 0) throw new Error('Wave display page budget');
+    this.pagesLeft--;
     const a = await identityReadsGatewayClient.read<T>(path, query, {
       at: 'head',
       network: this.network
@@ -268,12 +273,13 @@ function withDisplay(
   scores: Map<string, Score>,
   polls: Map<string, RecordValue>
 ): ApiDropV2 {
-  if (readableEntry(d) && d.chain_id) {
-    const score = scores.get(d.chain_id);
-    if (score) return displayVoting(d, score);
-  }
+  const score =
+    readableEntry(d) && d.chain_id ? scores.get(d.chain_id) : undefined;
+  const updated = score ? displayVoting(d, score) : d;
   const poll = visible(d) && d.poll ? polls.get(d.poll.id) : undefined;
-  return poll && d.poll ? { ...d, poll: pollDisplay(d.poll, poll) } : d;
+  return poll && d.poll
+    ? { ...updated, poll: pollDisplay(d.poll, poll) }
+    : updated;
 }
 
 /** Called only after site authorization, moderation, alias and anonymity mapping.

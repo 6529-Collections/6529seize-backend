@@ -436,6 +436,7 @@ export async function handleListCompetitionAwardsV3(
 export async function handleGetDropCompetitionContextV3(
   req: GetDropCompetitionContextV3Request
 ): Promise<ApiDropCompetitionContext> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   noQuery(req.query);
   const { wave_id, drop_id } = getValidatedByJoiOrThrow(
     req.params,
