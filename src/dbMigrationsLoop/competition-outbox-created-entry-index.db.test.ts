@@ -7,7 +7,14 @@ import {
 } from '@/entities/ICompetitionRuntime';
 import { env } from '@/env';
 import { describeWithSeed } from '@/tests/_setup/seed';
-import { applyCompetitionOutboxCreatedEntryIndex } from './competition-outbox-created-entry-index';
+import {
+  SchemaSyncUnexpectedPlanError,
+  synchronizeSchemaBounded
+} from '@/db/bounded-schema-sync';
+import {
+  applyCompetitionOutboxCreatedEntryIndex,
+  isCompetitionOutboxCreatedEntryColumnStatement
+} from './competition-outbox-created-entry-index';
 
 const index = COMPETITION_OUTBOX_CREATED_ENTRY_INDEX.name;
 
@@ -137,6 +144,79 @@ describeWithSeed(
         await expect(apply()).rejects.toThrow('incompatible');
       } finally {
         await drop();
+        await apply();
+      }
+    });
+
+    it('refuses its schema sync when the plan holds anything else, leaving the table untouched', async () => {
+      const handAdded = 'idx_competition_outbox_added_by_hand';
+      const noSleep = async () => undefined;
+      const scopedSync = () =>
+        synchronizeSchemaBounded(source, {
+          sleep: noSleep,
+          allowStatement: isCompetitionOutboxCreatedEntryColumnStatement
+        });
+      const shape = async () => ({
+        columns: await source.query(
+          `SELECT column_name AS name, column_type AS type, extra AS extra
+             FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = ?
+            ORDER BY ordinal_position`,
+          [table]
+        ),
+        indexes: await source.query(
+          `SELECT index_name AS name, seq_in_index AS seq, column_name AS column_name, is_visible AS visible
+             FROM information_schema.statistics
+            WHERE table_schema = DATABASE() AND table_name = ?
+            ORDER BY index_name, seq_in_index`,
+          [table]
+        ),
+        metadata: await source.query(
+          'SELECT `name` AS name, `value` AS value FROM typeorm_metadata WHERE `table` = ? ORDER BY `name`',
+          [table]
+        )
+      });
+      // The outbox as production has it before this release, plus an index
+      // someone added by hand, which the entity does not declare.
+      await drop();
+      await source.query(`ALTER TABLE ${table} DROP COLUMN created_entry_id`);
+      await source.query(
+        'DELETE FROM typeorm_metadata WHERE `table` = ? AND `name` = ?',
+        [table, 'created_entry_id']
+      );
+      await source.query(
+        `ALTER TABLE ${table} ADD INDEX ${handAdded} (wave_id)`
+      );
+      try {
+        const before = await shape();
+        expect(before.indexes).toContainEqual(
+          expect.objectContaining({ name: handAdded })
+        );
+        // Plain sync would drop the hand-added index along with the change.
+        const plan = await source.driver.createSchemaBuilder().log();
+        expect(plan.upQueries.map(({ query }) => query)).toContainEqual(
+          expect.stringContaining(`DROP INDEX \`${handAdded}\``)
+        );
+        await expect(scopedSync()).rejects.toBeInstanceOf(
+          SchemaSyncUnexpectedPlanError
+        );
+        expect(await shape()).toEqual(before);
+        // Without it, the plan is the two statements the scope allows.
+        await source.query(`ALTER TABLE ${table} DROP INDEX ${handAdded}`);
+        await expect(scopedSync()).resolves.toEqual({
+          planned: 2,
+          applied: 2
+        });
+        await expect(scopedSync()).resolves.toEqual({
+          planned: 0,
+          applied: 0
+        });
+        await expect(apply()).resolves.toBe(1);
+      } finally {
+        await source
+          .query(`ALTER TABLE ${table} DROP INDEX ${handAdded}`)
+          .catch(() => undefined);
+        await synchronizeSchemaBounded(source, { sleep: noSleep });
         await apply();
       }
     });

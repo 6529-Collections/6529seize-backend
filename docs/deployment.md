@@ -319,7 +319,10 @@ Deploy `dbMigrationsLoop` with
 then in production. The scope syncs only `competition_outbox`. Sync adds
 the VIRTUAL generated column `created_entry_id`, a metadata-only
 `ALGORITHM=INSTANT` change that waits at most three seconds for its
-metadata lock. The scope then builds
+metadata lock. The sync may run only that column add and its
+`typeorm_metadata` row. If its plan holds any other statement, for example
+TypeORM dropping an index someone added by hand, the scope applies nothing
+and fails; `[SCHEMA_SYNC_FAILED]` lists the plan. The scope then builds
 `idx_competition_outbox_created_entry (created_entry_id, competition_id)`
 with `ALGORITHM=INPLACE, LOCK=NONE` and a two-second metadata lock wait.
 Writes continue while it builds. The build reads every outbox row once.
