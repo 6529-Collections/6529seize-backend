@@ -421,7 +421,7 @@ describe('DeviceSignedWritesService', () => {
       );
     });
 
-    it('finalizes a committed signed post even without a hydrated response', async () => {
+    it('records a committed post without changing a later signature', async () => {
       const id = dropIdOfEvent(VECTOR_EVENT_ID);
       const receipt = new DropSavedRefreshException(id);
       const write = jest.fn().mockRejectedValue(receipt);
@@ -434,6 +434,25 @@ describe('DeviceSignedWritesService', () => {
         { eventId: VECTOR_EVENT_ID, dropId: id },
         expect.anything()
       );
+      expect(db.upsertDropAuthorSignature).not.toHaveBeenCalled();
+      expect(db.deleteDropAuthorSignature).not.toHaveBeenCalled();
+    });
+
+    it('does not restore a signature cleared by an edit before a delayed receipt', async () => {
+      const id = dropIdOfEvent(VECTOR_EVENT_ID);
+      const receipt = new DropSavedRefreshException(id, WAVE_ID);
+      const write = jest.fn().mockImplementation(async () => {
+        await db.deleteDropAuthorSignature(id, { timer: undefined });
+        throw receipt;
+      });
+      await expect(createVectorDrop(VECTOR_ENVELOPE, write)).rejects.toBe(
+        receipt
+      );
+      expect(db.attachEventToDrop).toHaveBeenCalledTimes(1);
+      expect(db.touchGrantLastUsed).toHaveBeenCalledTimes(1);
+      expect(db.deleteReservedEvent).not.toHaveBeenCalled();
+      expect(db.upsertDropAuthorSignature).not.toHaveBeenCalled();
+      expect(db.deleteDropAuthorSignature).toHaveBeenCalledTimes(1);
     });
 
     it('does not attach an event to a mismatched committed drop', async () => {
