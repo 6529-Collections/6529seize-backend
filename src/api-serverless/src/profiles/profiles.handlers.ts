@@ -3,6 +3,8 @@ import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGrou
 import type {
   GetProfileCicStatementRequest,
   GetProfileCicStatementResponse,
+  GetProfileCicStatementsRequest,
+  GetProfileCicStatementsResponse,
   GetProfileCollectedRequest,
   GetProfileCollectedResponse,
   GetProfileProxiesRequest,
@@ -83,6 +85,28 @@ export async function handleGetProxiesGranted(
   return await profileProxyApiService.getProfileGrantedProfileProxies({
     created_by: targetProfile
   });
+}
+
+export async function handleGetProfileCicStatements(
+  req: GetProfileCicStatementsRequest
+): Promise<GetProfileCicStatementsResponse> {
+  const identity = req.params.identity.toLowerCase();
+  const resolvedProfileId = await identityFetcher.getProfileIdByIdentityKey(
+    { identityKey: identity },
+    { timer: Timer.getFromRequest(req) }
+  );
+  if (!resolvedProfileId) {
+    return [];
+  }
+  const statements =
+    await cicService.getCicStatementsByProfileId(resolvedProfileId);
+  const visibleStatements = await moderationPresentationService.cicStatements(
+    statements,
+    {
+      timer: Timer.getFromRequest(req)
+    }
+  );
+  return visibleStatements.map(toApiCicStatement);
 }
 
 export async function handleGetProfileCicStatement(

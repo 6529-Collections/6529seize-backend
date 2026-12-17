@@ -505,11 +505,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/statements",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/cic/statements",
     "reason": "legacy, migrate"
