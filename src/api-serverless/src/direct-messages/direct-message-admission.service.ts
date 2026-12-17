@@ -55,6 +55,18 @@ export interface DirectMessageAdmissionContext {
 
 type DirectMessageRefusal = Extract<DirectMessageAdmission, { allowed: false }>;
 
+// The same group ID can acquire a grant or xTDH condition. Discard the
+// previous probe and ask the existing eligibility service on each request.
+function requiresFreshMembership(group: UserGroupEntity): boolean {
+  return (
+    group.is_beneficiary_of_grant_id != null ||
+    (group.is_beneficiary_of_grant_match_mode != null &&
+      group.is_beneficiary_of_grant_match_mode !== 'ANY_TOKEN') ||
+    (group.tdh_inclusion_strategy !== 'TDH' &&
+      (group.tdh_min != null || group.tdh_max != null))
+  );
+}
+
 function isGroupUsable(group: UserGroupEntity | undefined): boolean {
   return !!group && !group.is_direct_message;
 }
@@ -76,7 +88,7 @@ function isGroupUsable(group: UserGroupEntity | undefined): boolean {
  * of a conversation. Group membership is evaluated with the platform's group
  * eligibility rules at call time (TDH and REP change daily). Calls that pass a
  * `connection` (conversation creation) always evaluate it fresh; other calls
- * may reuse a result for {@link DIRECT_MESSAGE_GROUP_MEMBERSHIP_CACHE_TTL_MS}
+ * may reuse an ordinary group result for {@link DIRECT_MESSAGE_GROUP_MEMBERSHIP_CACHE_TTL_MS}
  * per sender and group.
  */
 export class DirectMessageAdmissionService {
@@ -267,7 +279,7 @@ export class DirectMessageAdmissionService {
     );
     const memberOf = await this.getMemberships(
       senderProfileId,
-      Array.from(usableGroups.keys()),
+      Array.from(usableGroups.values()),
       ctx
     );
     const publicNames = await this.getPublicGroupNames(
@@ -304,24 +316,30 @@ export class DirectMessageAdmissionService {
   }
 
   /**
-   * The sender's memberships among `groupIds`. A transactional evaluation
+   * The sender's memberships among `groups`. A transactional evaluation
    * (one that passes a connection, such as conversation creation) always
    * evaluates eligibility fresh; only non-transactional checks, such as an
    * eligibility probe before creating a conversation, reuse recent results.
    */
   private async getMemberships(
     senderProfileId: string,
-    groupIds: string[],
+    groups: UserGroupEntity[],
     ctx: DirectMessageAdmissionContext
   ): Promise<Set<string>> {
     const now = this.now();
-    const useCache = !ctx.connection;
     const memberOf = new Set<string>();
+    const freshOnly = new Set<string>();
     const toEvaluate: string[] = [];
-    for (const groupId of groupIds) {
-      const cached = useCache
-        ? this.membershipCache.get(this.membershipKey(senderProfileId, groupId))
-        : undefined;
+    for (const group of groups) {
+      const groupId = group.id;
+      const key = this.membershipKey(senderProfileId, groupId);
+      if (requiresFreshMembership(group)) {
+        freshOnly.add(groupId);
+        this.membershipCache.delete(key);
+        toEvaluate.push(groupId);
+        continue;
+      }
+      const cached = ctx.connection ? undefined : this.membershipCache.get(key);
       if (cached && cached.expiresAt > now) {
         if (cached.member) memberOf.add(groupId);
       } else {
@@ -339,11 +357,13 @@ export class DirectMessageAdmissionService {
     const expiresAt = now + DIRECT_MESSAGE_GROUP_MEMBERSHIP_CACHE_TTL_MS;
     for (const groupId of toEvaluate) {
       const member = eligible.has(groupId);
-      this.rememberMembership(
-        this.membershipKey(senderProfileId, groupId),
-        member,
-        expiresAt
-      );
+      if (!freshOnly.has(groupId)) {
+        this.rememberMembership(
+          this.membershipKey(senderProfileId, groupId),
+          member,
+          expiresAt
+        );
+      }
       if (member) memberOf.add(groupId);
     }
     return memberOf;
