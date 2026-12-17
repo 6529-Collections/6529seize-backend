@@ -638,6 +638,10 @@ export class DeviceSignedWritesService {
         const id = dropIdOfEvent(reservation.eventId);
         if (error.matchesCommittedDrop(id)) {
           await this.finalize(reservation, id, ctx);
+        } else {
+          this.logger.warn(
+            'Signed post receipt mismatch. Keeping the event reserved.'
+          );
         }
       } else {
         await this.releaseReservation(reservation, ctx);

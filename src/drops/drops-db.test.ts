@@ -30,6 +30,8 @@ describe('DropsDb', () => {
     const [sql, params, options] = oneOrNull.mock.calls[0];
     expect(sql).toContain('w.visibility_group_id is null');
     expect(sql).toContain('access_parent.visibility_group_id is null');
+    expect(sql).toContain('access_parent.id = w.parent_wave_id');
+    expect(sql).toContain('p.id = w.parent_wave_id');
     expect(sql).toContain('w.is_direct_message = 0');
     expect(sql).toContain('p.is_direct_message = 0');
     expect(params).toEqual({ id: 'id' });
