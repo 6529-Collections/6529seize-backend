@@ -245,6 +245,11 @@ export async function handleGetNextgenCollectionTraitSets(
   const pageSize = getPageSize(req);
   const page = getPage(req);
   const search = rawQueryOf(req).search;
+  if (search !== undefined && typeof search !== 'string') {
+    // A repeated or nested search has always failed in the ENS lookup with
+    // a 500. Fail the same way before the lookup.
+    throw new TypeError('search must be a single value');
+  }
 
   return (await db.fetchNextGenCollectionTraitSets(
     id,

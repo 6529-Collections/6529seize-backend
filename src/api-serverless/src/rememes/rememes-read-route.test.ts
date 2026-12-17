@@ -58,6 +58,8 @@ const row = () => ({
 describe('GET /rememes on the generated router', () => {
   afterEach(() => jest.restoreAllMocks());
 
+  // The direction reaches ORDER BY as its keyword, ASC or DESC, which sorts
+  // as the caller's own spelling of it did.
   it('reads the filters and sort as before and makes the rows public', async () => {
     const rememes = jest.spyOn(db, 'fetchRememes').mockResolvedValue({
       count: 1,
@@ -91,7 +93,7 @@ describe('GET /rememes on the generated router', () => {
       undefined,
       undefined,
       'created_at',
-      'asc'
+      'ASC'
     );
   });
 
