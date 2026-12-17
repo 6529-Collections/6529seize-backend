@@ -1,0 +1,381 @@
+{
+  "description": "Wave 4 identities and notifications, PR 1 (W1 + W2, 19 reads), anonymous requests. Subscription reads (airdrop address, upcoming memes for a key, one card's count, upcoming and redeemed counts, the redeemed CSV, uploads) with their 400s and edge values; every signed-in read of the PR (content moderation, mention aliases, push notification devices and settings, attachments, minting claims list and actions) without a token (401), the content moderation ones showing Cache-Control: private, no-store on the refusal. Two neighbours that stay hand-wired, and one route-order path. GETs only; every request names the tool in its user agent. The signed-in requests are in wave4-idn-1-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      },
+      "capture": {
+        "ckey": "/consolidation_key",
+        "wallet": "/primary_wallet"
+      }
+    },
+    {
+      "name": "upcoming counts (seed: next card)",
+      "path": "/api/subscriptions/upcoming-memes-counts",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      },
+      "capture": {
+        "token": "/0/token_id"
+      }
+    },
+    {
+      "name": "redeemed counts page 1 (seed: a redeemed card)",
+      "path": "/api/subscriptions/redeemed-memes-counts?page_size=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      },
+      "capture": {
+        "redeemed": "/data/0/token_id",
+        "szn": "/data/0/szn"
+      }
+    },
+    {
+      "name": "airdrop address: consolidation key",
+      "path": "/api/subscriptions/consolidation/{ckey}/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "airdrop address: primary wallet",
+      "path": "/api/subscriptions/consolidation/{wallet}/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "airdrop address: unknown wallet",
+      "path": "/api/subscriptions/consolidation/0x0000000000000000000000000000000000000001/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "airdrop address: upper-case wallet",
+      "path": "/api/subscriptions/consolidation/0xABCDEF0000000000000000000000000000000001/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "route order: coverage/airdrop-address (airdrop route answers)",
+      "path": "/api/subscriptions/consolidation/coverage/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "route order: upcoming-memes/airdrop-address (upcoming route answers)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "route order: actions/{x}/roots (roots route answers)",
+      "path": "/api/minting-claims/actions/p2/roots",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "route order: actions/claims/types (claim route answers)",
+      "path": "/api/minting-claims/actions/claims/types",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes: consolidation key",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes: wallet, card_count=5",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{wallet}?card_count=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes: card_count=abc",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{wallet}?card_count=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes: card_count=0",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{wallet}?card_count=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes: card_count=1000",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{wallet}?card_count=1000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming memes per card (stays hand-wired)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{token}/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "details (stays hand-wired)",
+      "path": "/api/subscriptions/consolidation/details/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "card count: next card",
+      "path": "/api/subscriptions/memes/{token}/count",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "card count: redeemed card",
+      "path": "/api/subscriptions/memes/{redeemed}/count",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "card count: 0 (400)",
+      "path": "/api/subscriptions/memes/0/count",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "card count: abc (400)",
+      "path": "/api/subscriptions/memes/abc/count",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "card count: -1 (400)",
+      "path": "/api/subscriptions/memes/-1/count",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming counts: card_count=10",
+      "path": "/api/subscriptions/upcoming-memes-counts?card_count=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "upcoming counts: card_count=abc",
+      "path": "/api/subscriptions/upcoming-memes-counts?card_count=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed counts: page 2 of 5",
+      "path": "/api/subscriptions/redeemed-memes-counts?page=2&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed counts: bad page values",
+      "path": "/api/subscriptions/redeemed-memes-counts?page=0&page_size=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed counts: page_size=1000",
+      "path": "/api/subscriptions/redeemed-memes-counts?page_size=1000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed download: all",
+      "path": "/api/subscriptions/redeemed-memes-counts/download",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed download: one season",
+      "path": "/api/subscriptions/redeemed-memes-counts/download?szn={szn}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed download: szn=abc (400)",
+      "path": "/api/subscriptions/redeemed-memes-counts/download?szn=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed download: szn=0 (400)",
+      "path": "/api/subscriptions/redeemed-memes-counts/download?szn=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "redeemed download: szn=999 (empty)",
+      "path": "/api/subscriptions/redeemed-memes-counts/download?szn=999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "uploads: memes",
+      "path": "/api/subscriptions/uploads?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "uploads: memes page 2 of 5",
+      "path": "/api/subscriptions/uploads?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1&page=2&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "uploads: other contract",
+      "path": "/api/subscriptions/uploads?contract=0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "uploads: no contract (400)",
+      "path": "/api/subscriptions/uploads",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/blocked-profiles",
+      "path": "/api/content-moderation/blocked-profiles",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/moderator-access",
+      "path": "/api/content-moderation/moderator-access",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/reports/mine",
+      "path": "/api/content-moderation/reports/mine",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/reports",
+      "path": "/api/content-moderation/reports",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/reports",
+      "path": "/api/content-moderation/reports?view=RESOLVED&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): content-moderation/profiles/suspended",
+      "path": "/api/content-moderation/profiles/suspended",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): mention-aliases",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): push-notifications/devices",
+      "path": "/api/push-notifications/devices",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): push-notifications/settings/device-1",
+      "path": "/api/push-notifications/settings/device-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): attachments/attachment-1",
+      "path": "/api/attachments/attachment-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): minting-claims/{memes}/claims",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): minting-claims/{memes}/claims",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims?page=2&page_size=20",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): minting-claims/actions/{memes}/types",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/types",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "no token (401): minting-claims/actions/{memes}/1",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    },
+    {
+      "name": "route order: /minting-claims/actions/claims (401 both)",
+      "path": "/api/minting-claims/actions/claims",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-1"
+      }
+    }
+  ]
+}

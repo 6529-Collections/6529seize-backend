@@ -1,14 +1,12 @@
 import { ApiResponse } from '@/api/api-response';
 import { asyncRouter } from '@/api/async.router';
 import {
-  getAuthenticatedWalletOrNull,
   maybeAuthenticatedUser,
   needsAuthenticatedUser
 } from '@/api/auth/auth';
 import type { ApiMintingClaimsPhaseTotalItem } from '@/api/generated/models/ApiMintingClaimsPhaseTotalItem';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimUpdateRequest } from '@/api/generated/models/MintingClaimUpdateRequest';
-import type { MintingClaimsPageResponse } from '@/api/generated/models/MintingClaimsPageResponse';
 import type { MintingClaimsProofsResponse } from '@/api/generated/models/MintingClaimsProofsResponse';
 import type { MintingClaimsRootItem } from '@/api/generated/models/MintingClaimsRootItem';
 import {
@@ -16,8 +14,6 @@ import {
   fetchMintingAirdrops,
   fetchMintingAllowlists,
   fetchMintingClaimByClaimId,
-  fetchMintingClaimsPage,
-  fetchMintingClaimsTotalCount,
   fetchMintingMerkleProofs,
   fetchMintingMerkleRoots,
   type MintingClaimRow,
@@ -28,7 +24,6 @@ import mintingClaimActionsRoutes from '@/api/minting-claims/api.minting-claims.a
 import {
   ContractCardParamsSchema,
   ContractClaimParamsSchema,
-  ContractOnlyParamsSchema,
   ProofsPathParamsSchema,
   type ContractCardParams,
   type ContractClaimParams,
@@ -38,7 +33,6 @@ import { rowToMintingClaim } from '@/api/minting-claims/api.minting-claims.mappe
 import { patchMintingClaim } from '@/api/minting-claims/api.minting-claims.service';
 import { enqueueClaimMediaArweaveUpload } from '@/api/minting-claims/claims-media-arweave-upload-publisher';
 import { cacheRequest } from '@/api/request-cache';
-import { getDistributionAdminWallets } from '@/api/seize-settings';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { DbPoolName } from '@/db-query.options';
 import { CustomApiCompliantException, ForbiddenException } from '@/exceptions';
@@ -49,7 +43,6 @@ import {
 } from '@/minting-claims/claims-media-arweave-upload';
 import { isMemesContract } from '@/minting-claims/external-url';
 import { numbers } from '@/numbers';
-import { equalIgnoreCase } from '@/strings';
 import {
   adminWriteSpec,
   MINT_ADMIN_ROUTES,
@@ -57,24 +50,14 @@ import {
   mintCard
 } from '@/mint-log/mint-log-http';
 import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
-import { findDropForgePolicy } from '@/drop-forge/drop-forge.policy';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { NextFunction, Request, Response } from 'express';
 import * as Joi from 'joi';
+import { isDistributionAdmin } from '@/api/minting-claims/minting-claims-access';
 
 const router = asyncRouter();
 const logger = Logger.get('api.minting-claims.routes');
-
-function isDistributionAdmin(req: Request): boolean {
-  const wallet = getAuthenticatedWalletOrNull(req);
-  return !!(
-    wallet &&
-    getDistributionAdminWallets().some((adminWallet) =>
-      equalIgnoreCase(adminWallet, wallet)
-    )
-  );
-}
 
 router.get(
   '/:contract/:card_id/roots',
@@ -162,18 +145,6 @@ router.get(
   }
 );
 
-const DEFAULT_PAGE_SIZE = 10;
-const MAX_PAGE_SIZE = 20;
-
-const ClaimsListQuerySchema = Joi.object({
-  page: Joi.number().integer().min(1).default(1),
-  page_size: Joi.number()
-    .integer()
-    .min(1)
-    .max(MAX_PAGE_SIZE)
-    .default(DEFAULT_PAGE_SIZE)
-});
-
 const MintingClaimAttributeSchema = Joi.object({
   trait_type: Joi.string().trim().min(1).required(),
   value: Joi.alternatives()
@@ -220,70 +191,6 @@ const RelaxedMintingClaimUpdateRequestSchema = Joi.object({
   attributes: Joi.array().optional(),
   animation_url: Joi.string().allow(null, '').optional()
 }).unknown(true);
-
-router.get(
-  '/:contract/claims',
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<
-      { contract: string },
-      any,
-      any,
-      { page?: string; page_size?: string },
-      any
-    >,
-    res: Response<ApiResponse<MintingClaimsPageResponse>>
-  ) {
-    if (!isDistributionAdmin(req)) {
-      throw new ForbiddenException(
-        'Only distribution admins can access minting claims'
-      );
-    }
-
-    const params = getValidatedByJoiOrThrow(
-      req.params,
-      ContractOnlyParamsSchema
-    );
-    const contract = params.contract;
-
-    const query = getValidatedByJoiOrThrow(
-      {
-        page: req.query.page == null ? undefined : Number(req.query.page),
-        page_size:
-          req.query.page_size == null ? undefined : Number(req.query.page_size)
-      },
-      ClaimsListQuerySchema
-    );
-
-    const page = query.page ?? 1;
-    const pageSize = query.page_size ?? DEFAULT_PAGE_SIZE;
-    const offset = (page - 1) * pageSize;
-    const policy = findDropForgePolicy();
-    // Drop Forge plans are visible for the creator on this deployment's chain.
-    const launchChainId =
-      policy && equalIgnoreCase(policy.creator, contract)
-        ? policy.chainId
-        : null;
-
-    const [rows, total] = await Promise.all([
-      fetchMintingClaimsPage(contract, pageSize, offset, launchChainId),
-      fetchMintingClaimsTotalCount(contract)
-    ]);
-
-    const response: MintingClaimsPageResponse = {
-      claims: rows.map((row) => ({
-        ...rowToMintingClaim(row),
-        has_auto_launch_plan: Number(row.has_auto_launch_plan) === 1
-      })),
-      count: total,
-      page,
-      page_size: pageSize,
-      next: page * pageSize < total
-    };
-
-    return res.json(response);
-  }
-);
 
 router.get(
   '/:contract/claims/:claim_id',
