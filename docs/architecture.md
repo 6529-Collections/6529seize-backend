@@ -2361,6 +2361,13 @@ wave drops are read through `GET /api/v2/drops/{id}`,
 `GET /api/v2/curated-profile-wave-drops`. Drop edits and boost actions continue
 to use the unversioned write operations.
 
+`GET /api/drops/{dropId}` (`getDropById`) is deprecated but served again
+for outside clients that still call it. It was retired on 4 December 2026 and
+restored on 17 December 2026. It answers the full `ApiDrop`, as before, with
+optional auth and no response cache. Its replacement is
+`GET /api/v2/drops/{id}`, which answers a different shape. The other three
+reads retired at the same time stay retired.
+
 `GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
 callers can list waves with `GET /api/waves` and read wave details with
 `GET /api/waves/{id}`. Roll out the route removal by deploying `api`.
