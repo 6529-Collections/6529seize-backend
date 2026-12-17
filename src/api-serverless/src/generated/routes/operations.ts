@@ -5549,6 +5549,22 @@ export type PutProfilePreferencesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetProfileCicStatementsPathParams {
+  "identity": string;
+}
+
+export type GetProfileCicStatementsQuery = Record<string, never>;
+
+export type GetProfileCicStatementsResponse = ApiCicStatement[];
+
+export type GetProfileCicStatementsRequest = Request<
+  GetProfileCicStatementsPathParams,
+  ApiResponse<GetProfileCicStatementsResponse>,
+  never,
+  GetProfileCicStatementsQuery,
+  Record<string, never>
+>;
+
 export interface GetProfileCicStatementPathParams {
   "identity": string;
   "statement_id": string;

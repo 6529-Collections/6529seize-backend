@@ -254,6 +254,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/royalties/uploads', GENERATED_ROUTE_SOURCE],
   ['/api/tdh/consolidation/:identity', GENERATED_ROUTE_SOURCE],
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR B.
+  ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
