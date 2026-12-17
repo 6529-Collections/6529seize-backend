@@ -334,6 +334,7 @@ import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/A
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
+import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '@/api/generated/models/ApiRenameDeviceRequest';
 import { ApiReviewProfileCmsAgentProposalRequest } from '@/api/generated/models/ApiReviewProfileCmsAgentProposalRequest';
 import { ApiRevokePushInstallationRequest } from '@/api/generated/models/ApiRevokePushInstallationRequest';
@@ -2516,6 +2517,22 @@ export type DeleteDropByIdRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropByIdPathParams {
+  "dropId": string;
+}
+
+export type GetDropByIdQuery = Record<string, never>;
+
+export type GetDropByIdResponse = ApiDrop;
+
+export type GetDropByIdRequest = Request<
+  GetDropByIdPathParams,
+  ApiResponse<GetDropByIdResponse>,
+  never,
+  GetDropByIdQuery,
+  Record<string, never>
+>;
+
 export interface UpdateDropByIdPathParams {
   "dropId": string;
 }
@@ -2687,7 +2704,7 @@ export type RemoveReactionFromDropResponse = ApiDrop;
 export type RemoveReactionFromDropRequest = Request<
   RemoveReactionFromDropPathParams,
   ApiResponse<RemoveReactionFromDropResponse>,
-  ApiAddReactionToDropRequest,
+  ApiRemoveReactionFromDropRequest,
   RemoveReactionFromDropQuery,
   Record<string, never>
 >;

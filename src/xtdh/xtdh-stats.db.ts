@@ -3,8 +3,8 @@ import { RequestContext } from '@/request.context';
 
 export class XTdhStatsDb {
   constructor(
-    // API consumers also import XTdhRepository, but only xTdhLoop owns the
-    // TypeORM data source. Do not load the loop DB module at import time.
+    // API consumers also import XTdhRepository, but the API has no TypeORM
+    // data source. Do not load the loop DB module at import time.
     private readonly dataSource: () =>
       | DataSource
       | Promise<DataSource> = async () => (await import('@/db')).getDataSource()
