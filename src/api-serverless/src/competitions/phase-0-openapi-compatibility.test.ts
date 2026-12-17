@@ -100,6 +100,27 @@ const ACCEPTED_RELAXED_REQUIRED_FLAGS = new Set([
   'GET /identities.parameters.query:handle.required'
 ]);
 
+// Consolidated activity value fields hold ETH amounts with decimals, as the
+// wallet activity schemas already say.
+const AGGREGATED_ACTIVITY_VALUE_FIELDS: Readonly<Record<string, string[]>> = {
+  ApiAggregatedActivity: ['', '_memes', '_memelab', '_gradients', '_nextgen'],
+  ApiAggregatedActivityMemes: ['']
+};
+const AGGREGATED_ACTIVITY_VALUE_CORRECTIONS: [string, unknown][] =
+  Object.entries(AGGREGATED_ACTIVITY_VALUE_FIELDS).flatMap(
+    ([schema, suffixes]) =>
+      suffixes.flatMap((suffix) =>
+        [
+          'primary_purchases_value',
+          'secondary_purchases_value',
+          'sales_value'
+        ].map((field): [string, unknown] => [
+          `schema ${schema}.properties.${field}${suffix}`,
+          { type: 'number', format: 'double' }
+        ])
+      )
+  );
+
 // The snapshot described these reads differently from what the API has always
 // returned or accepted. Each value is the corrected contract, so any other
 // change at these locations still fails.
@@ -299,6 +320,17 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   [
     'schema ApiWaveDecisionWinner.properties.awards.items',
     { $ref: '#/components/schemas/ApiWaveDecisionWinnerAward' }
+  ],
+  ...AGGREGATED_ACTIVITY_VALUE_CORRECTIONS,
+  // NextGen token ids come from a BIGINT column and have always been sent as
+  // strings; The Memes and gradients keep the shared integer-id schemas.
+  [
+    'schema ApiConsolidatedTdh.properties.nextgen.items',
+    { $ref: '#/components/schemas/ApiNextgenTokenTdh' }
+  ],
+  [
+    'schema ApiConsolidatedTdh.properties.nextgen_ranks.items',
+    { $ref: '#/components/schemas/ApiNextgenTokenTdhRank' }
   ]
 ]);
 
