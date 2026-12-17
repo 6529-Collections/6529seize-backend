@@ -1,3 +1,4 @@
+import { DropSavedRefreshException } from '@/api/drops/drop-saved-refresh';
 import * as Joi from 'joi';
 import { AuthenticationContext } from '@/auth-context';
 import { dropsDb, DropsDb } from '@/drops/drops.db';
@@ -21,6 +22,7 @@ import {
   DEVICE_EVENT_KEY_TYPE,
   DEVICE_EVENT_KIND_VERSION,
   DeviceEventKind,
+  dropIdOfEvent,
   verifyEd25519EventSignature
 } from './device-event';
 import {
@@ -629,7 +631,17 @@ export class DeviceSignedWritesService {
     try {
       result = await write();
     } catch (error) {
-      await this.releaseReservation(reservation, ctx);
+      if (
+        reservation.kind === DeviceEventKind.POST &&
+        error instanceof DropSavedRefreshException
+      ) {
+        const id = dropIdOfEvent(reservation.eventId);
+        if (error.matchesCommittedDrop(id)) {
+          await this.finalize(reservation, id, ctx);
+        }
+      } else {
+        await this.releaseReservation(reservation, ctx);
+      }
       throw error;
     }
     await this.finalize(reservation, dropIdOf(result), ctx);
