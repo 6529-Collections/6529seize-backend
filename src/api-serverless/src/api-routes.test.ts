@@ -99,13 +99,14 @@ interface SpecOperation {
   readonly generated: boolean;
 }
 
+const MEMES = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
+
 /**
  * GET requests that two routes both match, and the route that answers each
  * today. Express answers from the first matching route; generated routes put
  * literal segments before parameters, so moving one of these routes to
  * `x-6529-router` can change the answer unless `registerAfter` keeps it.
  */
-const MEMES = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
 const OVERLAP_WINNERS: readonly { path: string; route: string }[] = [
   {
     path: '/subscriptions/consolidation/coverage/airdrop-address',

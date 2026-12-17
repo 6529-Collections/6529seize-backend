@@ -334,6 +334,26 @@ function specOperationIdsOf(document: OpenApiDocument): Set<string> {
   );
 }
 
+/**
+ * Operations that declare `registerAfter` but are not on the generated
+ * router: the key would do nothing until the route moves, and is checked only
+ * then.
+ */
+function describeRegisterAfterOffRouter(document: OpenApiDocument): string[] {
+  return Object.entries(document.paths ?? {}).flatMap(
+    ([openApiPath, pathItem]) =>
+      SUPPORTED_METHODS.flatMap((method) => {
+        const operation = pathItem[method];
+        const config = operation?.[ROUTER_EXTENSION];
+        return config && !config.enabled && config.registerAfter !== undefined
+          ? [
+              `${operation.operationId ?? `${method.toUpperCase()} ${openApiPath}`}: declares registerAfter but is not on the generated router; add it when the route moves`
+            ]
+          : [];
+      })
+  );
+}
+
 /** Fails generation on a `registerAfter` that is wrong or changes nothing. */
 function checkRegisterAfter(
   operations: GeneratedOperation[],
@@ -343,13 +363,21 @@ function checkRegisterAfter(
     operations.map((operation) => [operation.operationId, operation])
   );
   const specOperationIds = specOperationIdsOf(document);
-  const problems = operations.flatMap((operation) =>
-    operation.registerAfter
-      .map((id) =>
-        describeRegisterAfterProblem(operation, id, generated, specOperationIds)
-      )
-      .filter((problem): problem is string => problem !== null)
-  );
+  const problems = [
+    ...describeRegisterAfterOffRouter(document),
+    ...operations.flatMap((operation) =>
+      operation.registerAfter
+        .map((id) =>
+          describeRegisterAfterProblem(
+            operation,
+            id,
+            generated,
+            specOperationIds
+          )
+        )
+        .filter((problem): problem is string => problem !== null)
+    )
+  ];
   if (problems.length) {
     throw new Error(
       [
